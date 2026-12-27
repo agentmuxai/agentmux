@@ -18,18 +18,15 @@ function guard(html, before = () => {}) {
     window = new JSDOM(html, { url: "https://shop.example/", runScripts: "outside-only" }).window;
     window.opener = {};
     before(window.document);
-    // jsdom lays nothing out: what is drawn has a size here unless it is hidden.
-    window.Element.prototype.getBoundingClientRect = function () {
-        return this.closest("[hidden]") ? { width: 0, height: 0 } : { width: 10, height: 10 };
-    };
-    window.Element.prototype.checkVisibility = function () {
-        for (let el = this; el; el = el.parentElement) if (el.hidden || el.style.opacity === "0" || el.style.visibility === "hidden") return false;
-        return true;
-    };
     ({ fields } = window.eval(`(${src})("check")`));
 }
-/** The words of the page that could be a key. */
-const words = () => [...window.checklook.keys().words];
+/** The words of the page that could be a key, by the kind of place they are in. */
+const told = () => {
+    const { words, beside, held } = window.checklook.keys();
+    return Object.fromEntries(Object.entries({ words, beside, held }).filter(([, list]) => list.length).map(([kind, list]) => [kind, [...list]]));
+};
+/** All of them. */
+const words = () => [...new Set(Object.values(told()).flat())];
 /** What the host does when it says yes to the fields. */
 const allow = () => window.eval(`(${src})("check", true)`);
 const run = (script) => {
@@ -272,15 +269,32 @@ describe("read_guard: the words it answers that could be a key", () => {
         }
     });
 
-    it("are only those not drawn beside a Reveal or Show button", () => {
-        const beside = (inner, name = "Show key") => guard(`<div>${inner}<button aria-label="${name}"></button></div>`);
-        for (const inner of [`<i hidden>${KEY}</i>`, `<i style="visibility:hidden">${KEY}</i>`, `<p style="opacity:0"><i>${KEY}</i></p>`]) {
-            beside(inner);
-            expect(words(), inner).toEqual([KEY]);
+    it("are told by where they are, as only the host knows what is drawn", () => {
+        const places = [
+            ["words", `<code>${KEY}</code>`],
+            ["words", `<pre hidden>${KEY}</pre>`],
+            ["words", `<div><i>${KEY}</i> <button>Copy</button></div>`],
+            ["beside", `<div><i>${KEY}</i> <button>Reveal</button></div>`],
+            ["beside", `<div><i hidden>${KEY}</i> <button aria-label="Show key"></button></div>`],
+            ["held", `<input readonly value=${KEY}>`],
+            ["held", `<template><code>${KEY}</code></template>`],
+            ["held", `<div><i data-k=${KEY}></i><button>Copy</button></div>`],
+            ["held", `<div><i data-k=${KEY}></i><button>Reveal</button></div>`],
+            ["held", `<div><i></i><made-copy-button text=${KEY}></made-copy-button></div>`],
+            ["held", `<div><i></i><template>${KEY}</template><button>Copy</button></div>`],
+        ];
+        for (const [kind, html] of places) {
+            guard(html);
+            expect(told(), html).toEqual({ [kind]: [KEY] });
         }
-        for (const [inner, name] of [[`<i>${KEY}</i>`], [`<style>${KEY}</style>`], [`<select hidden><option>${KEY}</select>`], [`<i hidden>${KEY}</i>`, "Showcase"]]) {
-            beside(inner, name);
-            expect(words(), inner).toEqual([]);
+        guard(`<code>${KEY}</code><template><code>${KEY}</code></template>`);
+        expect(told()).toEqual({ words: [KEY], held: [KEY] });
+    });
+
+    it("are no style text, no dropdown's entries and nothing beside a Showcase link, for a Reveal or Show button", () => {
+        for (const html of [`<div><style>${KEY}</style><button>Show</button></div>`, `<div><select hidden><option>${KEY}</select><button>Show</button></div>`, `<div><i hidden>${KEY}</i><a>Showcase</a></div>`]) {
+            guard(html);
+            expect(told(), html).toEqual({});
         }
     });
 
@@ -336,7 +350,7 @@ describe("read_guard: the words it answers that could be a key", () => {
             expect(beside(inside, name), `${inside}, ${name}`).toEqual([KEY]);
         }
         expect(beside(`<p>${KEY}</p>`, "Copy", "template")).toEqual([KEY]);
-        for (const [inside, name] of [[`<i>${KEY}</i>`, "Show"], [`<style>${KEY}</style>`, "Copy"], [`<i>${KEY}</i>`, "More"]]) expect(beside(inside, name), `${inside}, ${name}`).toEqual([]);
+        for (const [inside, name] of [[`<style>${KEY}</style>`, "Copy"], [`<i>${KEY}</i>`, "More"]]) expect(beside(inside, name), `${inside}, ${name}`).toEqual([]);
     });
 
     it("are no names that a page gives its elements for its own tests", () => {
@@ -346,13 +360,12 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(words()).toEqual(["made-up-plain-pass-phrase"]);
     });
 
-    it("are those not drawn between the tags of an element whose shadow root a Copy, Reveal or Show button is in", () => {
+    it("are those between the tags of an element whose shadow root a Copy, Reveal or Show button is in", () => {
         const between = (light, name) => {
             guard(`<made-secret>${light}</made-secret>`, (doc) => (doc.querySelector("made-secret").attachShadow({ mode: "open" }).innerHTML = `<style>b{}</style><p><slot></slot><button>${name}</button></p>`));
             return words();
         };
         for (const name of ["Copy", "Reveal", "Show"]) expect(between(`<i hidden>${KEY}</i>`, name), name).toEqual([KEY]);
-        expect(between(`<i>${KEY}</i>`, "Show")).toEqual([]);
         expect(between(`<i hidden>${KEY}</i>`, "More")).toEqual([]);
     });
 
@@ -361,12 +374,14 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(words()).toEqual([KEY]);
     });
 
-    it("are told from drawn text in a slot beside a Show button at the top of a shadow root, which has no box of its own", () => {
-        const beside = (host) => guard(host, (doc) => (doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = `<slot style="display:contents">${KEY}</slot><button>Show</button>`));
-        beside("<div></div>");
-        expect(words()).toEqual([]);
-        beside("<div hidden></div>");
-        expect(words()).toEqual([KEY]);
+    it("are those in a slot beside a Show button at the top of a shadow root", () => {
+        guard("<div></div>", (doc) => (doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = `<slot style="display:contents">${KEY}</slot><button>Show</button>`));
+        expect(told()).toEqual({ beside: [KEY] });
+    });
+
+    it("don't have the text of a button beside them at their end", () => {
+        guard(`<div><i>${KEY}</i><button>Copy</button><b>0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f</b><button>Copy</button></div>`);
+        expect(told()).toEqual({ words: [KEY] });
     });
 
     it("are looked for once in a box, however many buttons are in it", () => {

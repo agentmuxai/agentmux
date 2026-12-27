@@ -189,13 +189,23 @@ pub fn has_shown_once(text: &str) -> bool {
 /// `text` with every value of that shape replaced by [`SHOWN_ONCE`]; the rest, and
 /// its spacing, as it was.
 pub fn mask(text: &str) -> String {
-    if !has_shown_once(text) {
+    mask_by(text, looks_shown_once)
+}
+
+/// The same with every value that [could be one](may_be_shown_once): for text of which it isn't known whether the page draws it.
+pub fn mask_all(text: &str) -> String {
+    mask_by(text, may_be_shown_once)
+}
+
+/// `text` with every word that `is_one` says yes to replaced by [`SHOWN_ONCE`].
+pub fn mask_by(text: &str, is_one: impl Fn(&str) -> bool) -> String {
+    if !text.split_whitespace().any(&is_one) {
         return text.to_string();
     }
     let mut out = String::with_capacity(text.len());
     let mut word = String::new();
     let flush = |word: &mut String, out: &mut String| {
-        if looks_shown_once(word) {
+        if is_one(word) {
             out.push_str(SHOWN_ONCE);
         } else {
             out.push_str(word);
@@ -369,6 +379,8 @@ mod tests {
         let text = "Client secret:  Xy8Q~abcDEF1234ghijKLmnoPQRstu.vwxYZ0123 (copy it now)";
         assert_eq!(mask(text), format!("Client secret:  {SHOWN_ONCE} (copy it now)"));
         assert_eq!(mask("nothing secret here"), "nothing secret here");
+        assert_eq!(mask("an undrawn made_up_plain_silver_river word"), "an undrawn made_up_plain_silver_river word");
+        assert_eq!(mask_all("an undrawn made_up_plain_silver_river word"), format!("an undrawn {SHOWN_ONCE} word"));
         assert!(has_shown_once(text) && !has_shown_once("app id 0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f"));
     }
 }

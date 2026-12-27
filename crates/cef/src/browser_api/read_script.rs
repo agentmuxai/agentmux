@@ -21,7 +21,10 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use agentmux_common::shown_once::{looks_shown_once, may_be_shown_once};
+
 use super::cdp::CdpSession;
+use super::drawn::Drawn;
 use super::page_gate::{self, PAGE_LEFT};
 use super::secret::words_of;
 use super::snapshot::{self, DomFacts};
@@ -301,9 +304,16 @@ fn is_expiry(field: &DomFacts) -> bool {
 /// snapshot withholds one. The quick looks come first. A page that can't be judged, or not in time, is refused too.
 async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str, look: Duration) -> Result<(), String> {
     let looks = async {
-        no_key(cdp, world, name).await?;
+        let keys = evaluate(cdp, world, &format!("{name}look.keys()")).await.map_err(left)?;
+        let keys = Keys::of(&keys).ok_or("the page's text couldn't be checked for secrets")?;
+        keys.refuse(None)?;
         let tree = evaluate(cdp, world, &format!("{name}look.tree()")).await.map_err(left)?;
-        if whole_page::holds_secret(&tree)? || whole_page::snapshot_withholds(cdp).await.map_err(left)? {
+        if whole_page::holds_secret(&tree)? {
+            return Err(HOLDS_KEY.to_string());
+        }
+        let layout = whole_page::layout_of(cdp).await.map_err(left)?;
+        keys.refuse(Some(&layout.drawn))?;
+        if whole_page::snapshot_withholds(cdp, &layout).await.map_err(left)? {
             return Err(HOLDS_KEY.to_string());
         }
         Ok(())
@@ -311,18 +321,46 @@ async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str, look: Duration)
     tokio::time::timeout(look, looks).await.unwrap_or_else(|_| Err(TOO_SLOW.to_string()))
 }
 
+/// The words of the page that could be a key, from `keys` of `read_guard.js`, by where they are.
+struct Keys<'a> {
+    /// In code, in a box with a Copy button.
+    words: Vec<&'a str>,
+    /// Beside a Reveal or Show button: just text where it is drawn.
+    beside: Vec<&'a str>,
+    /// In an attribute, a read-only field or a template: never drawn text.
+    held: Vec<&'a str>,
+    /// The Vault filled in something there.
+    vault: bool,
+}
+
+impl<'a> Keys<'a> {
+    fn of(told: &'a Value) -> Option<Self> {
+        let list = |key: &str| told.get(key)?.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<&str>>>();
+        Some(Self { words: list("words")?, beside: list("beside")?, held: list("held")?, vault: told.get("vault")?.as_bool()? })
+    }
+
+    /// What isn't certainly drawn goes by the wide rule. Without `drawn`: what can be refused before the layout is known.
+    fn refuse(&self, drawn: Option<&Drawn>) -> Result<(), String> {
+        let why = if self.vault {
+            "the Vault's"
+        } else if self.held.iter().any(|w| may_be_shown_once(w)) {
+            "held"
+        } else if self.words.iter().any(|w| looks_shown_once(w)) {
+            "shown"
+        } else if drawn.is_some_and(|d| self.words.iter().chain(&self.beside).any(|w| may_be_shown_once(w) && !d.is_drawn(w))) {
+            "not drawn"
+        } else {
+            return Ok(());
+        };
+        // Which kind of word, never the word.
+        tracing::info!(kind = why, "[eval] refused: the page holds what looks like a secret shown once");
+        Err(HOLDS_KEY.to_string())
+    }
+}
+
 /// `error` of a call to the page, in the words for a page that went away when it did.
 fn left(error: String) -> String {
     if page_gate::page_went(&error) { PAGE_LEFT.to_string() } else { error }
-}
-
-async fn no_key(cdp: &mut CdpSession, world: i64, name: &str) -> Result<(), String> {
-    let keys = evaluate(cdp, world, &format!("{name}look.keys()")).await.map_err(left)?;
-    let words = keys.get("words").and_then(Value::as_array).ok_or("the page's text couldn't be checked for secrets")?;
-    if keys.get("vault").and_then(Value::as_bool) != Some(false) || words.iter().filter_map(Value::as_str).any(agentmux_common::shown_once::looks_shown_once) {
-        return Err(HOLDS_KEY.to_string());
-    }
-    Ok(())
 }
 
 /// Why no script runs while this field holds something: what [`snapshot::secret_reason`] says of it. A form's hidden anti-forgery

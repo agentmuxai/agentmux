@@ -70,15 +70,15 @@
         return el.isContentEditable && !el.parentElement?.isContentEditable && el.textContent !== "";
     };
 
-    // `seen` for every element of `root`, also those in open shadow roots and templates, with the root it is in. No generator: the
-    // browser stops one as a change.
-    const eachElement = (root, seen) => {
+    // `seen` for every element of `root`, also those in open shadow roots and templates, with the root it is in and whether that is in
+    // a template. No generator: the browser stops one as a change.
+    const eachElement = (root, seen, inTemplate = false) => {
         for (const el of root.querySelectorAll("*")) {
-            seen(el, root);
-            if (el.shadowRoot) eachElement(el.shadowRoot, seen);
+            seen(el, root, inTemplate);
+            if (el.shadowRoot) eachElement(el.shadowRoot, seen, inTemplate);
         }
         // What a template holds is no part of the page yet, and a script can read it.
-        for (const { content } of root.querySelectorAll("template")) if (content) eachElement(content, seen);
+        for (const { content } of root.querySelectorAll("template")) if (content) eachElement(content, seen, true);
     };
     const isFrame = (el) => ["iframe", "frame", "object"].includes(el.localName);
     const isField = (el) => ["input", "textarea", "select"].includes(el.localName) || el.isContentEditable;
@@ -107,44 +107,32 @@
 
     // What is in `el`: in its open shadow root, in itself when it is a template, and between its tags.
     const within = (el) => [...(el.shadowRoot?.childNodes ?? []), ...(el.localName === "template" ? (el.content?.childNodes ?? []) : []), ...el.childNodes];
-    // Whether `el` is visible. One without a box of its own is drawn as its parent, at the top of a shadow root as the element holding it.
-    const visible = (el, display = window.getComputedStyle(el).display) => {
-        return (display === "contents" ? (el.parentElement ?? el.parentNode?.host ?? el) : el).checkVisibility({ opacityProperty: true, visibilityProperty: true });
-    };
-    // The text of `el` that isn't drawn: without a size, invisible, see-through or in a closed fold. `done`: each element once.
     const NOT_TEXT = new Set(["script", "style", "noscript", "option"]);
-    const undrawnText = (el, done, gone = false) => {
-        if (NOT_TEXT.has(el.localName) || done.has(el)) return " ";
-        done.add(el);
-        const { width, height } = el.getBoundingClientRect();
-        const { display, overflow } = window.getComputedStyle(el);
-        const flat = display !== "contents" && (width === 0 || height === 0);
-        const all = gone || (flat && overflow !== "visible");
-        const here = all || flat || !visible(el, display);
-        // Text beside a shadow root is drawn where a slot there takes it, or not at all.
-        const leftOut = (n) => el.shadowRoot && n.parentNode === el && !(n.assignedSlot && visible(n.assignedSlot));
-        let text = display.startsWith("inline") ? "" : " ";
-        for (const n of within(el)) {
-            if (n.nodeType === 3) text += here || leftOut(n) ? n.data : " ";
-            else if (n.nodeType === 1) text += undrawnText(n, done, all);
-        }
-        return display.startsWith("inline") ? text : text + " ";
-    };
-    // The elements of a box and all its text, also of those in open shadow roots and templates in it. `boxes`: each box once.
+    // The elements of a box and all its text, also of those in open shadow roots in it; apart from that, the text of templates in it.
+    // `boxes`: each box once.
     const lookedAt = (box, boxes) => {
         if (boxes.has(box)) return boxes.get(box);
         const elements = [];
         const roots = [];
-        const seen = (el) => {
+        const templates = [];
+        const seen = (el, root, inTemplate) => {
             elements.push(el);
-            if (el.shadowRoot) roots.push(el.shadowRoot);
-            if (el.localName === "template" && el.content) roots.push(el.content);
+            if (el.shadowRoot) (inTemplate ? templates : roots).push(el.shadowRoot);
+            if (el.localName === "template" && el.content) templates.push(el.content);
         };
-        seen(box);
+        seen(box, null, false);
         eachElement(box, seen);
         if (box.shadowRoot) eachElement(box.shadowRoot, seen);
-        const text = (n) => (n.nodeType === 3 ? n.data : NOT_TEXT.has(n.localName) ? " " : [...n.childNodes].map(text).join(""));
-        const look = { elements, text: [box.textContent, ...roots.map(text)].join(" ") };
+        // What a button says is no part of the word before it.
+        const text = (n, skip = NOT_TEXT) => {
+            if (n.nodeType === 3) return n.data;
+            if (n.nodeType === 8) return "";
+            if (skip.has(n.localName)) return " ";
+            const inside = [...n.childNodes].map((c) => text(c, skip)).join("");
+            return ["button", "a"].includes(n.localName) ? ` ${inside} ` : inside;
+        };
+        const all = (list) => list.map((n) => text(n)).join(" ");
+        const look = { elements, whole: `${text(box, new Set())} ${all(roots)}`, text: all([box, ...roots]), templates: all(templates) };
         boxes.set(box, look);
         return look;
     };
@@ -173,44 +161,45 @@
     };
     // What `el` is in: at the top of a shadow root or a template, that itself, which is no element.
     const above = (el) => el.parentElement ?? (el.parentNode?.nodeType === 11 ? el.parentNode : null);
-    // The text a page shows a key in, as page_state.rs looks for one that is drawn: code, a read-only field and what is beside a
-    // Copy button. Here it counts drawn or not. Beside a Reveal or Show button only what isn't drawn does: the rest is just text.
-    // What the button or an element beside it holds counts in both. An element that is named for copying is a Copy button, whatever
-    // it says: its own button can be in a closed shadow root.
+    // The text a page shows a key in, as page_state.rs looks for one that is drawn, by what the host judges it as (`Keys` in
+    // read_script.rs; it alone knows what is drawn):
+    // - `words`: code, and what is in a box with a Copy button.
+    // - `beside`: what is in a box with a Reveal or Show button. Where it is drawn it is just text.
+    // - `held`: what is never drawn as text: a read-only field, a template, and what the button or an element beside it holds.
+    // An element that is named for copying is a Copy button, whatever it says: its own button can be in a closed shadow root.
     const keyText = (el, root, done) => {
         const tag = el.localName;
-        if (["code", "pre", "kbd", "samp"].includes(tag)) return el.textContent;
-        if (tag === "input" || tag === "textarea") return el.readOnly ? el.value : "";
-        if (!copies(el) && !["button", "a"].includes(tag) && el.getAttribute("role") !== "button") return "";
+        if (["code", "pre", "kbd", "samp"].includes(tag)) return { words: el.textContent };
+        if (tag === "input" || tag === "textarea") return { held: el.readOnly ? el.value : "" };
+        if (!copies(el) && !["button", "a"].includes(tag) && el.getAttribute("role") !== "button") return {};
         const name = `${el.textContent} ${el.getAttribute("aria-label") ?? ""} ${el.getAttribute("title") ?? ""}`.toLowerCase();
         const copy = copies(el) || name.includes("copy");
-        if (!copy && !/\b(reveal|show)\b/.test(name)) return "";
+        if (!copy && !/\b(reveal|show)\b/.test(name)) return {};
         // The whole of a small shadow root or template, when the button is alone in it.
         let beside = above(el) ?? el;
         for (let i = 0; beside.children.length <= 1 && i < 4 && above(beside); i++) beside = above(beside);
-        // Laying the page out is slow: not for a box in which no word is long enough.
-        const undrawnIn = (boxes) => boxes.filter((box) => /\S{20}/.test(lookedAt(box, done.boxes).text)).map((box) => undrawnText(box, done.undrawn)).join(" ");
         // The element whose shadow root the button is in can hold the key as well, in an attribute or between its tags. A document has
         // none, nor has a template.
         const host = root.nodeType === 11 && !done.hosts.has(root.host) ? root.host : null;
         done.hosts.add(host);
-        const more = `${heldIn(beside, host, done)} ${host ? undrawnIn([host]) : ""}`;
-        if (copy) {
-            const again = done.copied.has(beside);
-            done.copied.add(beside);
-            return `${more} ${again ? "" : lookedAt(beside, done.boxes).text}`;
-        }
-        return `${more} ${undrawnIn(beside.nodeType === 11 ? [...beside.children] : [beside])}`;
+        const told = { held: heldIn(beside, host, done), beside: host ? lookedAt(host, done.boxes).text : "" };
+        const once = copy ? done.copied : done.shown;
+        if (once.has(beside)) return told;
+        once.add(beside);
+        const { whole, text, templates } = lookedAt(beside, done.boxes);
+        told.held += ` ${templates}`;
+        if (copy) told.words = whole;
+        else told.beside += ` ${text}`;
+        return told;
     };
-    // Every word that `looks_shown_once` can take for a key, and few others: the host has the last word.
+    // Every word that `may_be_shown_once` can take for a key, and few others: the host has the last word.
     const couldBeKey = (w) =>
         w.length >= 20 && w.length <= 1024 && !/^[0-9a-f]+$/i.test(w) && !/^\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?$/i.test(w) && !w.includes("://") &&
         [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((kind) => kind.test(w)).length >= 2;
-    const keyWords = (el, root, done) => keyText(el, root, done).split(/\s+/).filter(couldBeKey);
     const keys = () => {
-        const words = new Set();
+        const found = { words: new Set(), beside: new Set(), held: new Set() };
         const seen = new Set();
-        const done = { boxes: new Map(), undrawn: new Set(), held: new Set(), hosts: new Set(), copied: new Set() };
+        const done = { boxes: new Map(), held: new Set(), hosts: new Set(), copied: new Set(), shown: new Set() };
         let vault = false;
         const visit = (win) => {
             if (!win || seen.has(win)) return;
@@ -222,17 +211,19 @@
                 // Another site's: the script can't read it either.
             }
             if (doc) {
-                eachElement(doc, (el, root) => {
+                eachElement(doc, (el, root, inTemplate) => {
                     if (isFrame(el)) visit(el.contentWindow);
                     // A field that the Vault marked is judged as a field.
                     if (el.hasAttribute("data-agentmux-vault") && !isField(el) && el.textContent !== "") vault = true;
-                    for (const w of keyWords(el, root, done)) words.add(w);
+                    for (const [kind, text] of Object.entries(keyText(el, root, done))) {
+                        for (const w of text.split(/\s+/)) if (couldBeKey(w)) found[inTemplate ? "held" : kind].add(w);
+                    }
                 });
             }
             for (let i = 0; i < win.length; i++) visit(win[i]);
         };
         visit(window);
-        return { words: [...words], vault };
+        return { words: [...found.words], beside: [...found.beside], held: [...found.held], vault };
     };
 
     // All text a script can reach, in the elements it is in: `parents` (by place, -1 for none), `roles` and `names`. Text is a role of

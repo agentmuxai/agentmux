@@ -952,6 +952,8 @@ describe("R13 — Browser watch and eval run in the real browser when the runtim
             "crates/cef/src/browser_api/vault_slots.rs",
             "crates/cef/src/browser_api/devtools.rs",
             "crates/cef/src/browser_api/whole_page.rs",
+            "crates/cef/src/browser_api/drawn.rs",
+            "crates/cef/src/browser_api/shown_once.rs",
             "crates/cef/src/browser_api/hidden_secrets.rs",
             "crates/cef/src/browser_api/visibility.rs",
             "crates/common/src/shown_once.rs",

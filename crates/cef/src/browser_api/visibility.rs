@@ -18,9 +18,10 @@ use std::collections::{HashMap, HashSet};
 use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
+use super::drawn::Drawn;
 
-/// The styles asked for, in the order `layout.styles` returns them.
-const STYLES: [&str; 3] = ["opacity", "overflow-x", "overflow-y"];
+/// The styles asked for: the first three are read here, and all of them by [`Drawn`].
+const STYLES: [&str; 15] = super::drawn::STYLES;
 
 /// A page with more nodes than this is not read: the answer would cost more than it saves.
 const MAX_NODES: usize = 60_000;
@@ -126,6 +127,8 @@ pub(super) struct Layout {
     pub hidden: HashSet<i64>,
     /// The layout could not be read, so what is hidden is not known (`hidden_secrets`).
     pub unknown: bool,
+    /// The words that are certainly drawn: none when the layout could not be read.
+    pub drawn: Drawn,
     /// What responds to a click (`clickable.rs`).
     pub clickable: HashSet<i64>,
     /// What each control the page gives no name looks like (`icon_hints.rs`).
@@ -140,6 +143,7 @@ pub(super) async fn capture(cdp: &mut CdpSession) -> Layout {
             let hidden = hidden_ids(&r);
             Layout {
                 unknown: hidden.is_none(),
+                drawn: if hidden.is_some() { Drawn::from_snapshot(&r) } else { Drawn::default() },
                 hidden: hidden.unwrap_or_default(),
                 clickable: super::clickable::clickable_backend_ids(&r),
                 hints: super::icon_hints::hints(&r),
@@ -162,12 +166,14 @@ pub(super) fn apply(nodes: &mut [Value], layout: &Layout, include_hidden: bool) 
 }
 
 /// What every read of a page's tree does before an agent sees it, in a frame as on the top page: whatever is
-/// left of the hidden text (all of it with `include_hidden`) never carries a secret, and a control the page
+/// left of the hidden text (all of it with `include_hidden`) never carries a secret, where a page shows a secret
+/// once a word that isn't certainly drawn goes by the wide rule, and a control the page
 /// gives no name is named for what it looks like. The names come first, so a tooltip that repeats a secret
 /// withheld elsewhere in its row is cleaned with every other repeat of it.
 pub(super) fn guard(nodes: &mut [Value], layout: &Layout) {
     super::icon_hints::mark(nodes, &layout.hints);
     super::hidden_secrets::withhold(nodes, &layout.hidden, layout.unknown);
+    super::shown_once::mask_not_drawn(nodes, &layout.drawn);
 }
 
 /// The line a snapshot ends with when it left hidden text out.
