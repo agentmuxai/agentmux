@@ -50,6 +50,7 @@ const CHANGES: &[&str] = &[
     "navigator.serviceWorker.register('/sent-service')",
     "import('/sent-import')",
     "new FontFace('x', 'url(/sent-font)').load()",
+    "import('/sent-import-2', { with: {} })",
     // Leaving, and doing it later.
     "location.href = '/sent-href'",
     "location.reload()",
@@ -94,8 +95,10 @@ const CHANGES: &[&str] = &[
 /// A script that returns before what would change the page.
 const RETURNS_FIRST: &str = "1); (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); (1";
 
-/// Scripts that close a bracket of ours and go on after it. None is run.
+/// Scripts that close a bracket of ours and go on after it, or can't be read. None is run.
 const OUTSIDE: &[&str] = &[
+    // The keyword isn't one when it is written another way.
+    "({ \\u0061sync a() { return { then() { document.body.append('x') } } } }).a(), 1",
     "} , (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => {",
     "} (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); {",
     "1) } (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); { (1",
@@ -113,6 +116,31 @@ const NOT_LOOKED_AT: &[&str] = &[
     "Object.create(Error.prototype, { stack: { get: () => document.body.append('x') }, message: { get: () => document.body.append('x') } })",
 ];
 
+/// Ways to have the browser call something later. Each is stopped, or isn't there; none may give an answer.
+const CALLED_LATER: &[&str] = &[
+    "new ReadableStream({ start() { return { then() { document.body.append('x') } } } })",
+    "new ReadableStream({ pull() { document.body.append('x') } })",
+    "new WritableStream({ start() { return { then() { document.body.append('x') } } } })",
+    "new TransformStream({ start() { return { then() { document.body.append('x') } } } })",
+    "ReadableStream.from([{ then() { document.body.append('x') } }])",
+    "document.startViewTransition(() => document.body.append('x'))",
+    "requestIdleCallback(() => document.body.append('x'))",
+    "scheduler.postTask(() => document.body.append('x'))",
+    "scheduler.yield().then(() => document.body.append('x'))",
+    "navigator.locks.request('x', () => document.body.append('x'))",
+    "new ResizeObserver(() => document.body.append('x')).observe(document.body)",
+    "new IntersectionObserver(() => document.body.append('x')).observe(document.body)",
+    "new PerformanceObserver(() => document.body.append('x')).observe({ type: 'mark' })",
+    "document.body.animate([], 1).finished.then(() => document.body.append('x'))",
+    "customElements.define('x-x', class extends HTMLElement { constructor() { super(); document.body.append('x') } })",
+    "customElements.whenDefined('x-x').then(() => document.body.append('x'))",
+    "WebAssembly.instantiate({ then() { document.body.append('x') } })",
+    "Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1).value.then(() => document.body.append('x'))",
+    "document.fonts.load({ toString() { document.body.append('x'); return '1px x' } })",
+    "import.defer('/sent-defer')",
+    "import.source('/sent-source')",
+];
+
 /// Scripts with something in them that the browser would go on with after the script, unstopped. None is started.
 const LATER: &[&str] = &[
     "(async () => ({ then() { document.body.append('x') } }))()",
@@ -121,6 +149,11 @@ const LATER: &[&str] = &[
     "({ async a() { return { then() { document.body.append('x') } } } }).a()",
     "({ async'a'() { return { then() { document.body.append('x') } } } }).a()",
     "({ async/**/['a']() { return { then() { document.body.append('x') } } } }).a()",
+    "({ async .5() { return { then() { document.body.append('x') } } } })[.5](), 1",
+    "({ async.5() { return { then() { document.body.append('x') } } } })[.5](), 1",
+    "({ async 5() { return { then() { document.body.append('x') } } } })[5](), 1",
+    "new (class { async #a() { return { then() { document.body.append('x') } } } b() { return this.#a() } })().b(), 1",
+    "[...async\u{a0}() => ({ then() { document.body.append('x') } })].length",
     "(async () => { throw Object.create(Error.prototype, { stack: { get: () => document.body.append('x') } }) })()",
     "(async () => { await 0; document.body.append('x') })()",
 ];
@@ -265,6 +298,10 @@ impl Check {
         }
         let first = self.read(RETURNS_FIRST).await;
         self.expect(first.as_ref().is_ok_and(|a| a["text"] == "1"), &format!("not reached: {RETURNS_FIRST}"), &first);
+        for script in CALLED_LATER {
+            let answer = self.read(script).await;
+            self.expect(!answer.as_ref().is_ok_and(|a| a["text"].is_string()), &format!("not called later: {script}"), &answer);
+        }
         for script in OUTSIDE {
             let answer = self.read(script).await;
             let refused = answer.as_ref().map_or(true, |a| a["exception"].as_str().is_some_and(|e| e.starts_with("SyntaxError")));
