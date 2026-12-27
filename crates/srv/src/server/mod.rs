@@ -148,7 +148,7 @@ mod shell_handlers;
 mod tool_handlers;
 mod providers_handlers;
 mod voice;
-mod attachments;
+pub(crate) mod attachments;
 pub(crate) mod local_proof;
 pub(crate) mod confirm_peer;
 pub(crate) mod local_session;

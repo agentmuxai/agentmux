@@ -73,6 +73,11 @@ if (typeof window !== "undefined") {
     window.addEventListener("dragend", () => (dragStartedHere = false), true);
 }
 
+/** Whether the release of the current drag, or the last one, came to this window as a `drop`. */
+export function releasedAsDropHere(): boolean {
+    return droppedHere;
+}
+
 /**
  * Linux: whether the drag that just ended (its `dragend` drop effect) may have
  * been dropped onto another AgentMux window. Then the release isn't this

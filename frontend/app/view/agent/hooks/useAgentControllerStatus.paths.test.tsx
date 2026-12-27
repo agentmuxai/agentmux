@@ -27,6 +27,8 @@ const hub = vi.hoisted(() => ({
     resolveProviderCli: vi.fn(),
     checkCliAuth: vi.fn(),
     linkedAccountFor: vi.fn(),
+    boundAccountDir: vi.fn(async (_agentId?: string, _provId?: string) => ({})),
+    getIdentityAccount: vi.fn(),
     logInAndConfirm: vi.fn(),
     registerController: vi.fn(),
     ensureProviderAuthDir: vi.fn(),
@@ -50,6 +52,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         SetMetaCommand: (...a: unknown[]) => hub.setMeta(...a),
         AgentAccountSwitchCommand: (...a: unknown[]) => hub.accountSwitch(...a),
+        GetIdentityAccountCommand: (...a: unknown[]) => hub.getIdentityAccount(...a),
     },
 }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${b}` }));
@@ -72,6 +75,7 @@ vi.mock("../agent-launch-env", () => ({ ensureProviderAuthDir: (...a: unknown[])
 vi.mock("../flows/launch-flow", () => ({
     runLaunchFlow: (...a: unknown[]) => hub.runLaunchFlow(...a),
     prestartContainerAgent: (...a: unknown[]) => hub.prestartContainerAgent(...a),
+    boundAccountDir: (a: string, b: string) => hub.boundAccountDir(a, b),
 }));
 vi.mock("../flows/login-and-confirm", () => ({
     resolveProviderCli: (...a: unknown[]) => hub.resolveProviderCli(...a),
@@ -1211,6 +1215,40 @@ describe("rechecking the login after a bind", () => {
             expect(hub.checkCliAuth).toHaveBeenCalledWith("/bin/claude", "claude auth status", { A: "1" }, 10000);
             expect(status.canRetry()).toBe(false);
             expect(status.authNotice()).toBeNull();
+        });
+    });
+
+    it("runs the CLI check with the block's updated env without writing back cmd:env from the window", async () => {
+        setMeta("agentId", "def-1");
+        setMeta("cmd:env", { CLAUDE_CONFIG_DIR: "/home/u/.claude-custom" });
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "acct-1",
+            dir: "/home/u/.claude-custom",
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).toHaveBeenCalledWith("/bin/claude", "claude auth status", expect.objectContaining({ CLAUDE_CONFIG_DIR: "/home/u/.claude-custom" }), 10000);
+            expect(hub.setMeta).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
+    it("treats an API key account as authenticated without needing a CLI check", async () => {
+        setMeta("agentId", "def-1");
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "key-1",
+            key: true,
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
         });
     });
 

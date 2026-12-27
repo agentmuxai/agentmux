@@ -88,7 +88,7 @@ export async function awaitPoolPromote(): Promise<{ initialView: string | null; 
                 markPoolPromoted();
                 // The torn-off tab's picture, until its content reveals.
                 if (payload.snapshot) {
-                    showTearOffSnapshot(payload.snapshot, () => getApi().setWindowInitStatus("snapshot-shown"));
+                    showTearOffSnapshot(payload.snapshot, () => getApi().setWindowInitStatus("snapshot-shown"), moveThisWindow);
                 }
                 const url = new URL(window.location.href);
                 url.searchParams.set("workspaceId", payload.workspaceId);
@@ -123,6 +123,14 @@ export async function awaitPoolPromote(): Promise<{ initialView: string | null; 
     });
 }
 
+/** Move this window with the held button (the host's move loop, which goes on as the content arrives). Its label is
+ *  read at the press: a promoted pane window is renamed. */
+function moveThisWindow(): void {
+    void import("@/store/global")
+        .then(async ({ getApi }) => getApi().windows.startDrag(await getApi().getWindowLabel()))
+        .catch((e) => console.warn("[tearoff] the new window could not be moved", e));
+}
+
 /**
  * Wait for the host's `pool:pane-promote` event.
  *
@@ -151,7 +159,7 @@ export async function awaitPanePoolPromote(): Promise<void> {
                 markPoolPromoted(() => getApi().setWindowInitStatus("revealed"));
                 // The source's picture of the pane, until its content reveals.
                 if (payload.snapshot) {
-                    showTearOffSnapshot(payload.snapshot, () => getApi().setWindowInitStatus("snapshot-shown"));
+                    showTearOffSnapshot(payload.snapshot, () => getApi().setWindowInitStatus("snapshot-shown"), moveThisWindow);
                 }
                 const url = new URL(window.location.href);
                 url.searchParams.set("floatingPaneId", payload.paneId);

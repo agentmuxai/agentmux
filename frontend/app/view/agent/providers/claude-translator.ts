@@ -237,7 +237,11 @@ export class ClaudeTranslator implements OutputTranslator {
             // via stream_event → content_block_delta before each snapshot,
             // so processing it here would produce duplicate document nodes.
             if (rawEvent.partial === true) return [];
-            return this.handleAssistantMessage(rawEvent.message, rawEvent.parent_tool_use_id == null);
+            return this.handleAssistantMessage(
+                rawEvent.message,
+                rawEvent.parent_tool_use_id == null,
+                rawEvent.isApiErrorMessage === true || rawEvent.error != null,
+            );
         }
 
         // Case 4: Top-level "user" event (tool results). Pass the full
@@ -265,76 +269,7 @@ export class ClaudeTranslator implements OutputTranslator {
 
         // Case 5a: Top-level "result" event — session complete with stats
         if (rawEvent.type === "result") {
-            const events: StreamEvent[] = [];
-            // Surface errors as an inline transcript node so the user sees the
-            // failure reason in context. Covers both HTTP API errors (401/429/…
-            // with api_error_status) and CLI-level/network errors (is_error:true
-            // but no numeric api_error_status). Spec: SPEC_AGENT_ERROR_FRAMEWORK §P1.3
-            if (rawEvent.is_error === true) {
-                const code = typeof rawEvent.api_error_status === "number"
-                    ? rawEvent.api_error_status
-                    : 0; // 0 = non-HTTP error (network / CLI crash)
-                // Field priority: result → error.message → error (string)
-                // → generic fallback. NOTE this deliberately differs from
-                // the backend classifier's frame_error_text
-                // (agents/failure.rs), which checks error.message FIRST —
-                // real Claude-CLI error frames put their primary text in
-                // `result`, and keeping it first preserves that existing
-                // behavior; the new fields only fill the gap when `result`
-                // is absent. That gap: AgentMux's own synthesized frames
-                // (e.g. the identity spawn gate's error_during_execution
-                // refusal, agent_io.rs/input.rs) carry their detail in
-                // `error.message` with no `result` at all — reading only
-                // `result` rendered every gate refusal as a bare "Agent
-                // encountered an error" with the actionable "bind an
-                // account in Connectors" text silently dropped (live
-                // repro: claudius v0.54.14 Agent1, 2026-08-09). The CLI's own
-                // failures before a turn ("No conversation found with session
-                // ID: …") come only in `errors`.
-                const firstError = Array.isArray(rawEvent.errors) ? rawEvent.errors.find((e: unknown) => typeof e === "string" && e) : undefined;
-                const message = typeof rawEvent.result === "string"
-                    ? rawEvent.result
-                    : typeof rawEvent.error?.message === "string"
-                        ? rawEvent.error.message
-                        : typeof rawEvent.error === "string"
-                            ? rawEvent.error
-                            : firstError ?? (code > 0 ? `API error ${code}` : "Agent encountered an error");
-                // A `--resume` the CLI can't find (the session was recorded under another account or
-                // config dir) is not a failure of the turn: srv clears the id and starts the agent
-                // fresh with its record, and the pane's resume notice says so. No error row.
-                const unresumable = typeof rawEvent.result !== "string" && /^No conversation found with session ID/.test(message);
-                if (!unresumable) events.push({ type: "error_result", code, message });
-            }
-            const stats: SessionStats = {};
-            if (typeof rawEvent.cost_usd === "number") stats.cost_usd = rawEvent.cost_usd;
-            if (typeof rawEvent.duration_ms === "number") stats.duration_ms = rawEvent.duration_ms;
-            if (typeof rawEvent.num_turns === "number") stats.num_turns = rawEvent.num_turns;
-            // input_tokens is only the uncached prompt; cache_creation/cache_read
-            // carry the rest of the real prompt size. Preserve the split (not
-            // just the sum) — see SessionStats' fresh_input_tokens doc comment.
-            const usage = rawEvent.usage;
-            if (usage && typeof usage === "object") {
-                const cacheCreation = usage.cache_creation_input_tokens ?? 0;
-                const cacheRead = usage.cache_read_input_tokens ?? 0;
-                // Claude: input_tokens is the uncached share. A CLI whose
-                // input_tokens already counts the cache would be summed twice.
-                const input = this.opts.inputIncludesCache
-                    ? (usage.input_tokens ?? 0)
-                    : (usage.input_tokens ?? 0) + cacheCreation + cacheRead;
-                const freshInput = this.opts.inputIncludesCache
-                    ? Math.max(0, input - cacheCreation - cacheRead)
-                    : (usage.input_tokens ?? 0);
-                const output = usage.output_tokens ?? 0;
-                if (input > 0) {
-                    stats.input_tokens = input;
-                    stats.fresh_input_tokens = freshInput;
-                    stats.cache_creation_input_tokens = cacheCreation;
-                    stats.cache_read_input_tokens = cacheRead;
-                }
-                if (output > 0) stats.output_tokens = output;
-            }
-            events.push({ type: "session_end", stats });
-            return events;
+            return this.handleResultEvent(rawEvent);
         }
 
         // Case 5: Raw Anthropic API event (content_block_delta, etc.)
@@ -344,6 +279,87 @@ export class ClaudeTranslator implements OutputTranslator {
 
         // Unknown format - discard
         return [];
+    }
+
+    private handleResultEvent(rawEvent: any): StreamEvent[] {
+        const events: StreamEvent[] = [];
+        // Surface errors as an inline transcript node so the user sees the
+        // failure reason in context. Covers both HTTP API errors (401/429/…
+        // with api_error_status) and CLI-level/network errors (is_error:true
+        // but no numeric api_error_status). Spec: SPEC_AGENT_ERROR_FRAMEWORK §P1.3
+        let failed = false;
+        if (rawEvent.is_error === true) {
+            const code = typeof rawEvent.api_error_status === "number"
+                ? rawEvent.api_error_status
+                : 0; // 0 = non-HTTP error (network / CLI crash)
+            // Field priority: result → error.message → error (string)
+            // → generic fallback. NOTE this deliberately differs from
+            // the backend classifier's frame_error_text
+            // (agents/failure.rs), which checks error.message FIRST —
+            // real Claude-CLI error frames put their primary text in
+            // `result`, and keeping it first preserves that existing
+            // behavior; the new fields only fill the gap when `result`
+            // is absent. That gap: AgentMux's own synthesized frames
+            // (e.g. the identity spawn gate's error_during_execution
+            // refusal, agent_io.rs/input.rs) carry their detail in
+            // `error.message` with no `result` at all — reading only
+            // `result` rendered every gate refusal as a bare "Agent
+            // encountered an error" with the actionable "bind an
+            // account in Connectors" text silently dropped (live
+            // repro: claudius v0.54.14 Agent1, 2026-08-09). The CLI's own
+            // failures before a turn ("No conversation found with session
+            // ID: …") come only in `errors`.
+            const firstError = Array.isArray(rawEvent.errors) ? rawEvent.errors.find((e: unknown) => typeof e === "string" && e) : undefined;
+            const message = typeof rawEvent.result === "string"
+                ? rawEvent.result
+                : typeof rawEvent.error?.message === "string"
+                    ? rawEvent.error.message
+                    : typeof rawEvent.error === "string"
+                        ? rawEvent.error
+                        : firstError ?? (code > 0 ? `API error ${code}` : "Agent encountered an error");
+            // A `--resume` the CLI can't find (the session was recorded under another account or
+            // config dir) is not a failure of the turn: srv clears the id and starts the agent
+            // fresh with its record, and the pane's resume notice says so. No error row.
+            const unresumable = typeof rawEvent.result !== "string" && /^No conversation found with session ID/.test(message);
+            if (!unresumable) {
+                // Turns AgentMux interrupted on purpose (loop guard, spend cap, Supervisor cancel, pane close)
+                // carry `agentmux_stopped: true`: show their reason, but do not mark the turn failed.
+                if (rawEvent.agentmux_stopped !== true) {
+                    failed = true;
+                }
+                events.push({ type: "error_result", code, message });
+            }
+        }
+        const stats: SessionStats = {};
+        if (typeof rawEvent.cost_usd === "number") stats.cost_usd = rawEvent.cost_usd;
+        if (typeof rawEvent.duration_ms === "number") stats.duration_ms = rawEvent.duration_ms;
+        if (typeof rawEvent.num_turns === "number") stats.num_turns = rawEvent.num_turns;
+        // input_tokens is only the uncached prompt; cache_creation/cache_read
+        // carry the rest of the real prompt size. Preserve the split (not
+        // just the sum) — see SessionStats' fresh_input_tokens doc comment.
+        const usage = rawEvent.usage;
+        if (usage && typeof usage === "object") {
+            const cacheCreation = usage.cache_creation_input_tokens ?? 0;
+            const cacheRead = usage.cache_read_input_tokens ?? 0;
+            // Claude: input_tokens is the uncached share. A CLI whose
+            // input_tokens already counts the cache would be summed twice.
+            const input = this.opts.inputIncludesCache
+                ? (usage.input_tokens ?? 0)
+                : (usage.input_tokens ?? 0) + cacheCreation + cacheRead;
+            const freshInput = this.opts.inputIncludesCache
+                ? Math.max(0, input - cacheCreation - cacheRead)
+                : (usage.input_tokens ?? 0);
+            const output = usage.output_tokens ?? 0;
+            if (input > 0) {
+                stats.input_tokens = input;
+                stats.fresh_input_tokens = freshInput;
+                stats.cache_creation_input_tokens = cacheCreation;
+                stats.cache_read_input_tokens = cacheRead;
+            }
+            if (output > 0) stats.output_tokens = output;
+        }
+        events.push({ type: "session_end", stats, ...(failed ? { failed: true } : {}) });
+        return events;
     }
 
     reset(): void {
@@ -459,7 +475,7 @@ export class ClaudeTranslator implements OutputTranslator {
      * content_block_stop may not have fully resolved yet. Node-ID deduplication in useAgentStream handles the case
      * where the tool node was already added via streaming.
      */
-    private handleAssistantMessage(message: any, mainThread = true): StreamEvent[] {
+    private handleAssistantMessage(message: any, mainThread = true, apiError = false): StreamEvent[] {
         if (!message || !Array.isArray(message.content)) return [];
 
         const events: StreamEvent[] = [];
@@ -542,7 +558,7 @@ export class ClaudeTranslator implements OutputTranslator {
         // doesn't stamp it) and every terminal reason still end the turn, so
         // this cannot reintroduce #1757's stuck-forever failure; the 180s
         // liveness watchdog remains the backstop either way.
-        if (!hasToolUse && hasText && message.stop_reason !== "tool_use") {
+        if (!hasToolUse && hasText && message.stop_reason !== "tool_use" && !apiError) {
             events.push({ type: "session_end", stats: {} });
         }
         return events;

@@ -54,6 +54,19 @@ pub const BLOCK_CONTROLLER_ACP: &str = "acp";
 /// `stopReason`; it can't tell from an error alone, which may answer only a
 /// mid-turn steering prompt while the first one still runs.
 const TURN_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"error"}}"#;
+/// Written after an error answering a prompt AgentMux itself cancelled
+/// (`srv_cancelled_prompts`): ends the turn and open tool calls without marking
+/// it failed.
+const TURN_ENDED_BY_CANCEL: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"cancelled"}}"#;
+/// Closes a failed attempt's text run and open tool calls in the transcript without ending the pane's turn or
+/// marking it failed (used when a queued next prompt is already in flight).
+const ATTEMPT_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"attempt_error"}}"#;
+/// Same as [`ATTEMPT_ENDED_BY_ERROR`], for a busy-retry wait: also lets the pane settle back to Idle during the wait
+/// after the error text flushes, without marking the turn failed.
+const ATTEMPT_RETRYING: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"retrying"}}"#;
+/// Closes a non-turn JSON-RPC error (e.g. a refused `session/set_config_option` on an idle pane) so the error text
+/// flushes and the pane settles back to Idle without marking a turn failed.
+const NON_TURN_ERROR_END: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"notice"}}"#;
 
 // ---- ACP v1 messages (SPEC_ACP_CLIENT_CONFORMANCE_2026_10_07.md) ----
 // Checked against @agentclientprotocol/sdk 0.26.0 (`PROTOCOL_VERSION = 1`).
@@ -222,6 +235,8 @@ pub(crate) struct PendingModelChoice {
 struct AcpInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     session_id: Option<String>,
     current_pid: Option<u32>,
@@ -511,6 +526,7 @@ impl AcpController {
             inner: Arc::new(Mutex::new(AcpInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 session_id: None,
                 current_pid: None,
@@ -566,6 +582,11 @@ impl AcpController {
     fn set_status(inner: &mut AcpInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn get_status_snapshot(&self) -> BlockControllerRuntimeStatus {
@@ -1248,6 +1269,7 @@ impl Controller for AcpController {
             // A change still waiting for the harness's answer ends now: dropping it tells its caller the agent stopped.
             inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
+            inner.stop_asked |= inner.kill_tx.is_some();
             (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
         };
         spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage);

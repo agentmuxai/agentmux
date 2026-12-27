@@ -428,11 +428,17 @@ pub fn tear_off_pool_promote(
     // across the handoff (Chrome-style no-teleport tear-off).
     let tab_anchor_x = args.get("tabAnchorX").and_then(|v| v.as_f64()).map(|n| n as i32);
     let tab_anchor_y = args.get("tabAnchorY").and_then(|v| v.as_f64()).map(|n| n as i32);
-    // A picture that followed the cursor (live_follow.rs) says where the window opens: where the user saw it.
+    // A picture that followed the cursor (live_follow.rs) says where the window opens: where the user saw it,
+    // whole on the monitor the pointer is on.
     #[cfg(target_os = "windows")]
-    let (tab_anchor_x, tab_anchor_y) = match super::live_follow::landing() {
-        Some((x, y)) => (Some(x), Some(y)),
-        None => (tab_anchor_x, tab_anchor_y),
+    let (screen_x, screen_y, tab_anchor_x, tab_anchor_y) = match super::live_follow::landing() {
+        Some(landing) => {
+            use super::window_pool::{POOL_HEIGHT, POOL_WIDTH};
+            let size = (width.unwrap_or(POOL_WIDTH) as f64, height.unwrap_or(POOL_HEIGHT) as f64);
+            let (x, y) = landing.open_at(size);
+            (landing.pointer.0, landing.pointer.1, Some(x), Some(y))
+        }
+        None => (screen_x, screen_y, tab_anchor_x, tab_anchor_y),
     };
 
     match super::window_pool::promote_pool_window(

@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::agent_resolve::resolve_agent_id;
 use crate::backend::blockcontroller;
+use crate::backend::eventbus::EventBus;
 use crate::backend::obj::{self, Block};
 use crate::backend::storage::identities::{IdentityAccount, SecretRef};
+use crate::backend::storage::store::Store;
 use crate::server::app_api::agent_spawn::account_label_in;
 use crate::server::AppState;
 
@@ -137,7 +139,11 @@ pub struct AgentAccountSwitchResult {
 }
 
 pub(super) fn open_panes(state: &AppState, def_id: &str) -> Vec<Block> {
-    tab_blocks(&state.mstore).into_iter().filter(|b| obj::meta_get_string(&b.meta, "agentId", "") == def_id).collect()
+    open_panes_in(&state.mstore, def_id)
+}
+
+pub fn open_panes_in(mstore: &Store, def_id: &str) -> Vec<Block> {
+    tab_blocks(mstore).into_iter().filter(|b| obj::meta_get_string(&b.meta, "agentId", "") == def_id).collect()
 }
 
 /// Whether the agent `def_id` runs in a container. A container agent signs in on its own (`container::own_login`), so no login of
@@ -168,6 +174,11 @@ fn set_pending(state: &AppState, blocks: &[Block], pending: Option<(&str, &str)>
 /// Point the pane's own `cmd:env` config-dir variable at `to`. The spawn injects the linked
 /// account over it, but the window's auth re-check and login recovery read `cmd:env` as it is.
 pub(super) fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAccount, provider: &str) {
+    refresh_auth_env_in(&state.mstore, &state.event_bus, block, to, provider);
+}
+
+/// [`refresh_auth_env`], taking the stores directly.
+pub fn refresh_auth_env_in(mstore: &Store, event_bus: &EventBus, block: &Block, to: &IdentityAccount, provider: &str) {
     let SecretRef::OAuthConfigDir { dir } = &to.secret_ref else { return };
     let Some(var) = crate::backend::providers::get_provider(provider).map(|p| p.auth_config_dir_env_var).filter(|v| !v.is_empty()) else { return };
     // The write below replaces `cmd:env` whole: with a value the Vault key could not open in it, the map read here would
@@ -178,11 +189,39 @@ pub(super) fn refresh_auth_env(state: &AppState, block: &Block, to: &IdentityAcc
     }
     let mut env = blockcontroller::cmd_env_of(&block.meta);
     env.insert(var.to_string(), dir.clone());
+    if canonical(provider) == "agy" {
+        env.insert(crate::backend::agy_signin::FILE_STORAGE_VAR.to_string(), "1".to_string());
+    }
     let mut update = obj::MetaMapType::new();
     update.insert("cmd:env".to_string(), serde_json::json!(env));
-    match crate::server::service::update_object_meta(&state.mstore, &format!("block:{}", block.oid), &update) {
-        Ok(()) => blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &block.oid),
+    match crate::server::service::update_object_meta(mstore, &format!("block:{}", block.oid), &update) {
+        Ok(()) => blockcontroller::core::broadcast_block_update(mstore, event_bus, &block.oid),
         Err(e) => tracing::warn!(block_id = %block.oid, error = %e, "agent.account.switch: the pane's auth env was not updated"),
+    }
+}
+
+/// When an account is linked to an agent, update each of its open panes with the new account's
+/// config directory, so that in-pane auth rechecks and retries run against the right folder.
+pub fn refresh_linked_auth_env(
+    panes: &Store,
+    event_bus: &EventBus,
+    identity_store: &Store,
+    agent_id: &str,
+    account_id: &str,
+    provider: &str,
+) {
+    if account_id.is_empty() {
+        return;
+    }
+    let account = identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .or_else(|| panes.identity_get(account_id).ok().flatten());
+    let Some(to) = account else { return };
+    let blocks = open_panes_in(panes, agent_id);
+    for block in blocks {
+        refresh_auth_env_in(panes, event_bus, &block, &to, provider);
     }
 }
 

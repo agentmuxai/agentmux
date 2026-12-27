@@ -22,6 +22,7 @@ import { MOS } from "@/app/store/global";
 import type { MuxObjUpdate } from "@/types/rpc/MuxObjUpdate";
 import { NO_BACKGROUND_TASKS } from "./swarm-background";
 import type { ActiveCron, ActiveShell, ActiveSubagent, AgentTreeNode, SwarmViewModel, WorkflowDispatch } from "./swarm-model";
+import { PARKED_ROW_TITLE } from "./swarm-open-parked";
 import { AgentRow } from "./swarm-view";
 
 const NOW = 1_800_000_000_000;
@@ -176,6 +177,10 @@ describe("AgentRow markup", () => {
     it("an agent with no pane: the mark, and the hover title that says a click opens it", async () => {
         seedBlockMeta({ "agent:parked": true, agentId: "uid-1" });
         const v = mount(treeNode({ agentStatus: "idle" }), true);
+        // The card's description is what `aria-describedby` points at, which replaces the tooltip's: the hint is in it.
+        const ids = v.container.querySelector(".swarm-agent-card")!.getAttribute("aria-describedby")!.split(" ");
+        const described = ids.map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+        expect(described).toContain(PARKED_ROW_TITLE);
         await expect(markup(v.container.querySelector(".swarm-agent-group"))).toMatchFileSnapshot(snap("parked"));
     });
 

@@ -145,7 +145,7 @@ struct Switch {
 }
 
 /// What became of a busy answer.
-enum Busy {
+pub(super) enum Busy {
     /// The same prompt is sent again after the wait.
     Retrying,
     /// Every wait was spent: the pane shows the refusal.
@@ -156,30 +156,31 @@ enum Busy {
 
 impl AcpStdoutReader {
     /// The turn ended on a JSON-RPC `error` (`json`): when that is the provider being busy, send it again after the wait the error
-    /// asks for (or srv's own); `false` when it is some other error, or the turn is the person's to continue.
-    pub(super) fn answer_busy_error(&self, json: &Value) -> bool {
-        let Some(error) = json.get("error").filter(|e| busy_error(e)) else { return false };
-        self.answer_busy(&json.to_string(), retry_after_secs(error))
+    /// asks for (or srv's own) and report what became of it; `None` when it is some other error.
+    pub(super) fn answer_busy_error(&self, json: &Value) -> Option<Busy> {
+        let error = json.get("error").filter(|e| busy_error(e))?;
+        Some(self.answer_busy_outcome(&json.to_string(), retry_after_secs(error)))
     }
 
     /// The turn ended on a busy answer (`said`): send it again after a wait, or show it as rate-limited once the ladder is
     /// spent. `false` when the turn is the person's to continue (they sent something since), so it ends as it would have.
     pub(super) fn answer_busy(&self, said: &str, retry_after: Option<u64>) -> bool {
-        match self.retry_busy_turn(said, retry_after) {
-            Busy::Retrying => true,
-            Busy::Superseded => false,
-            Busy::Spent => {
-                let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
-                crate::backend::blockcontroller::persistent::surface_failure(
-                    &self.block_id_stdout,
-                    &failure,
-                    self.broker_clone.as_deref(),
-                    &self.mstore_clone,
-                    &self.event_bus_clone,
-                );
-                true
-            }
+        !matches!(self.answer_busy_outcome(said, retry_after), Busy::Superseded)
+    }
+
+    fn answer_busy_outcome(&self, said: &str, retry_after: Option<u64>) -> Busy {
+        let outcome = self.retry_busy_turn(said, retry_after);
+        if matches!(outcome, Busy::Spent) {
+            let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
+            crate::backend::blockcontroller::persistent::surface_failure(
+                &self.block_id_stdout,
+                &failure,
+                self.broker_clone.as_deref(),
+                &self.mstore_clone,
+                &self.event_bus_clone,
+            );
         }
+        outcome
     }
 
     /// Ask the harness to move the running session to the fallback model of its current one ([`fallback_for`]): the switch
