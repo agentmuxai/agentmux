@@ -34,6 +34,7 @@ import {
     waitingOn,
 } from "./kanban-columns";
 import type { KanbanAgent, KanbanAgentState, KanbanTask, TaskState } from "./kanban-types";
+import repositoryNames from "./repository-names.json";
 
 function agent(name: string, state: KanbanAgentState, uid = `uid-${name}`): KanbanAgent {
     return { name, uid, block_id: `b-${name}`, state };
@@ -155,6 +156,18 @@ describe("which column a task is in", () => {
         for (const repo of ["local:/home/x/proj", "local:C:/w/x", "gitlab.example.com/group/project", ""]) {
             const t = task(1, "claimed", { ...working, card: { repo, pr_url, pr: { merged_at: 5 } } as KanbanTask["card"] });
             expect(columnOf(t), repo).toBe("merged");
+        }
+    });
+
+    it("judges a card repository by the shared name table", () => {
+        const working = { holder: agent("Naki-2", "working") };
+        const pr_url = "https://github.com/acme/engine/pull/7";
+        for (const row of repositoryNames) {
+            const t = task(1, "claimed", {
+                ...working,
+                card: { repo: row.repo, pr_url, pr: { merged_at: 5 } } as KanbanTask["card"],
+            });
+            expect(columnOf(t), row.repo).toBe(row.github ? "progress" : "merged");
         }
     });
 

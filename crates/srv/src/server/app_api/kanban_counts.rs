@@ -309,6 +309,12 @@ mod tests {
     use crate::backend::storage::work_spend::factory_stage_of;
     use crate::backend::storage::work_spend::CardTokens;
 
+    #[derive(serde::Deserialize)]
+    struct RepoName {
+        repo: String,
+        github: bool,
+    }
+
     fn task(state: &str) -> BoardTask {
         BoardTask {
             item: WorkItem {
@@ -399,6 +405,29 @@ mod tests {
         t.card.pr_url = "https://github.com/acme/app/pull/8".into();
         assert_eq!(column_of(&t, Some("working")), "merged");
         assert_eq!(factory_stage_of(&t), "merged");
+    }
+
+    /// The same names as `frontend/app/view/kanban/repository-names.json`, which the page test reads.
+    #[test]
+    fn a_card_repository_is_judged_as_the_page_judges_it() {
+        let rows: Vec<RepoName> = serde_json::from_str(include_str!(
+            "../../../../../frontend/app/view/kanban/repository-names.json"
+        ))
+        .unwrap();
+        for row in rows {
+            assert_eq!(
+                crate::backend::storage::work_card_prs::github_repo(&row.repo).is_some(),
+                row.github,
+                "{}",
+                row.repo
+            );
+            let mut t = task("claimed");
+            t.card.repo = row.repo.clone();
+            t.card.pr_url = "https://github.com/acme/engine/pull/7".into();
+            t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+            let column = if row.github { "progress" } else { "merged" };
+            assert_eq!(column_of(&t, Some("working")), column, "{}", row.repo);
+        }
     }
 
     #[test]
