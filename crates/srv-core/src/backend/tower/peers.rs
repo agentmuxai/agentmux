@@ -376,10 +376,13 @@ pub(crate) async fn keep(peers: &'static Peers, peer: Peer, token: String, priva
     // can't be cancelled: never on an async worker.
     let kept = peer.clone();
     tokio::task::spawn_blocking(move || {
-        let mut secrets = vec![(peer.secret_key(), token)];
+        // The key before the token: an entry that is connected anew is read token first, so whoever sees the new
+        // token finds the new key.
+        let mut secrets = Vec::new();
         if let Some(private) = private_key {
             secrets.push((peer.signing_key_secret(), private));
         }
+        secrets.push((peer.secret_key(), token));
         let mut written = Vec::new();
         let mut result = Ok(());
         for (name, value) in &secrets {

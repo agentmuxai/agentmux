@@ -19,6 +19,8 @@ use crate::backend::viewer::client::pinned_client;
 
 pub const CHALLENGE_PATH: &str = "/agentmux/viewer/computer/challenge";
 pub const PAIR_PATH: &str = "/agentmux/viewer/computer/pair";
+/// The `reason` of a host that does not tick the computer asking. Any other refusal may pass.
+pub const NOT_TICKED: &str = "not_ticked";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// The body of the second request.
@@ -58,11 +60,34 @@ struct Token {
     channel: String,
 }
 
-/// Connect to `offered` as `my_name`, signing with this install's key `seed`, and keep the pairing.
+/// A request to the host of `peer`, signed with this install's key `seed`.
+fn signed(client: &reqwest::Client, peer: &Peer, seed: &[u8; 32], path: &str, body: Vec<u8>) -> reqwest::RequestBuilder {
+    let mut req = client.post(peer.url(&peer.host, path)).header("Content-Type", "application/json");
+    for (name, value) in envelope::sign(seed, "POST", path, &body, &peer.install_id, agentmux_common::time::now_secs()) {
+        req = req.header(name, value);
+    }
+    req.body(body)
+}
+
+/// Whether the host `peer` was made with, by its list, now says this computer is not ticked. It asks the first half of
+/// [`connect`], which changes nothing there. `false` when it lets this computer in, and when it can't be asked.
+pub async fn says_not_ticked(peer: &Peer, seed: &[u8; 32]) -> bool {
+    let Ok(client) = pinned_client(&peer.fingerprint, TIMEOUT) else { return false };
+    match signed(&client, peer, seed, CHALLENGE_PATH, b"{}".to_vec()).send().await {
+        Ok(resp) if resp.status() == reqwest::StatusCode::FORBIDDEN => {
+            resp.json::<serde_json::Value>().await.is_ok_and(|body| body["reason"] == NOT_TICKED)
+        }
+        _ => false,
+    }
+}
+
+/// Connect to `offered` as `my_name`, signing with this install's key `seed`, and keep the pairing. A computer already
+/// paired by its list keeps its entry, so what is open on it goes on with the new address and token.
 pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], my_name: &str) -> Result<Peer, String> {
     let client = pinned_client(&offered.fingerprint, TIMEOUT)?;
+    let earlier = peers.computers().into_iter().find(|p| !p.install_id.is_empty() && p.install_id == offered.install_id);
     let mut peer = Peer {
-        id: uuid::Uuid::new_v4().to_string(),
+        id: earlier.map_or_else(|| uuid::Uuid::new_v4().to_string(), |p| p.id),
         hostname: offered.hostname.clone(),
         host: offered.address.clone(),
         port: offered.port,
@@ -74,13 +99,7 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
         install_id: offered.install_id.clone(),
     };
     let key = ComputerKey::generate()?;
-    let post = |path: &'static str, body: Vec<u8>| {
-        let mut req = client.post(peer.url(&peer.host, path)).header("Content-Type", "application/json");
-        for (name, value) in envelope::sign(seed, "POST", path, &body, &offered.install_id, agentmux_common::time::now_secs()) {
-            req = req.header(name, value);
-        }
-        req.body(body).send()
-    };
+    let post = |path: &'static str, body: Vec<u8>| signed(&client, &peer, seed, path, body).send();
     let unreachable = |e: reqwest::Error| format!("Can't reach {} at {}:{}: {e}", offered.hostname, offered.address, offered.port);
     let refused = |status: reqwest::StatusCode| format!("{} did not let this computer in ({status}).", offered.hostname);
 

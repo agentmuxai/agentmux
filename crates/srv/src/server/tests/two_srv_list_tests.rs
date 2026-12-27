@@ -5,7 +5,7 @@
 //! (docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md sections 5, 6 and 10): refused until ticked,
 //! connected with no code, held to what is ticked now, and nothing else changed for any other device.
 
-use super::two_srv::{start_host, start_viewer, Host, Seeded};
+use super::two_srv::{listen_again, start_host, start_viewer, Host, Seeded};
 use crate::backend::lan::envelope;
 use crate::backend::remote_panes::by_list::{self, Offered, PairProof, CHALLENGE_PATH, PAIR_PATH};
 use crate::backend::remote_panes::host::{Host as There, Refusal};
@@ -261,7 +261,7 @@ async fn an_unticked_computer_is_told_the_access_ended_not_to_pair_again() {
     let dir = tempfile::tempdir().unwrap();
     let (peers, _tokens) = peers_in(dir.path());
     let (peer, _device) = connected(peers, &host, &own, &mine).await;
-    let panes = Panes::new(peers);
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(|| Some(SEED)));
     let pane = panes.open(&peer.id, &agent.name).unwrap();
     for _ in 0..200 {
         if pane.facts().connection == Some(Connection::Live) {
@@ -314,6 +314,7 @@ async fn a_view_cut_by_a_block_says_why_and_comes_back_by_itself_once_unblocked(
         host.state.config_watcher.update_settings(settings);
     };
     block(true);
+    assert!(!by_list::says_not_ticked(&peer, &SEED).await, "a block is not an untick");
     // The feed notices at its next event.
     host.append(&agent, r#"{"type":"assistant","message":{"role":"assistant","content":"after the block"}}"#);
     let held = until_connection(&pane, |c| matches!(c, Connection::OnHold { .. } | Connection::Ended { .. })).await;
@@ -321,4 +322,67 @@ async fn a_view_cut_by_a_block_says_why_and_comes_back_by_itself_once_unblocked(
 
     block(false);
     until_connection(&pane, |c| *c == Connection::Live).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_goes_on_by_itself_when_the_watched_computer_offers_itself_from_another_port() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+    use crate::server::lan_viewer_offer::{take, ViewerOffer};
+    let (host, own, _mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-moved");
+
+    // The watching computer: an srv state with an install key of its own, paired on the watched one as its own.
+    let watcher = crate::server::tests::test_state();
+    let _ = peer_id(&watcher);
+    let watcher_id = crate::server::lan_gate::origin::own_install_id(&watcher).unwrap();
+    let seed = crate::server::lan_computers::identity(&watcher).unwrap().instance_ensure(&watcher.hostname).unwrap().private_key;
+    let wan = crate::server::lan_computers::identity(&host.state).unwrap();
+    wan.lan_pairing_put(&Pairing { install_id: watcher_id.clone(), public_key: String::new(), host_hint: "laptop".into(), person_id: "loc:test".into(), person_name: "Test".into(), nickname: "laptop".into(), relation: Relation::Own, made: Made::Hand, paired_at: 1, last_seen_at: 1, seal: String::new() }).unwrap();
+    tick(&host, &watcher_id, true, false).await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let offer = |port: u16| ViewerOffer {
+        purpose: String::new(),
+        to: watcher_id.clone(),
+        hostname: "studio".to_string(),
+        channel: String::new(),
+        port,
+        fingerprint: host.fingerprint.clone(),
+        watch: true,
+        drive: false,
+        counter: 1,
+    };
+    take(&watcher, peers, &own, host.addr.ip(), offer(host.addr.port())).await;
+    let id = peers.computers()[0].id.clone();
+    let device = || host.state.mstore.viewer_device_list().unwrap()[0].id.clone();
+    let first = device();
+
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(move || Some(seed)));
+    let pane = panes.open(&id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    // Between the old token going and the new one being held, the list still ticked: the view keeps trying.
+    crate::server::app_api::viewer::revoke_impl(&host.state, &first).unwrap();
+    let between = until_connection(&pane, |c| {
+        matches!(c, Connection::Ended { .. }) || matches!(c, Connection::Reconnecting { why } if why.contains("again"))
+    })
+    .await;
+    assert!(matches!(between, Connection::Reconnecting { .. }), "{between:?}");
+
+    // It is back on another port and offers itself again: the same entry, and the open view is live by itself.
+    let (moved, _stop) = listen_again(&host);
+    host.stop.cancel();
+    take(&watcher, peers, &own, moved.ip(), offer(moved.port())).await;
+    let kept = peers.computers();
+    assert_eq!(kept.len(), 1);
+    assert_eq!((kept[0].id.as_str(), kept[0].port), (id.as_str(), moved.port()));
+    for _ in 0..900 {
+        if host.state.viewer.has_feed(&device()) && pane.facts().connection == Some(Connection::Live) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the view did not come back: {:?}", pane.facts().connection);
 }

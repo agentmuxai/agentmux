@@ -21,7 +21,8 @@ use axum::Json;
 use serde_json::json;
 
 use crate::backend::reactive::types::LanOrigin;
-use crate::backend::remote_panes::by_list::{PairProof, CHALLENGE_PATH, PAIR_PATH};
+use super::http_viewer_computers::COMPUTERS_OFF;
+use crate::backend::remote_panes::by_list::{PairProof, CHALLENGE_PATH, NOT_TICKED, PAIR_PATH};
 use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::backend::viewer::audit::{self, Proof, ViewerActor};
 use crate::backend::viewer::{pairing, signing};
@@ -29,9 +30,6 @@ use crate::server::{lan_computers, AppState};
 
 /// Both bodies are a few short strings.
 pub(crate) const MAX_BODY: usize = 8 * 1024;
-
-/// What a computer that is not let in is told, as `reason`.
-pub(crate) const NOT_TICKED: &str = "not_ticked";
 
 fn refuse(status: StatusCode, reason: &str, error: &str) -> Response {
     (status, Json(json!({ "error": error, "reason": reason }))).into_response()
@@ -48,8 +46,12 @@ async fn ticked_sender(state: &AppState, path: &str, headers: &HeaderMap, body: 
         return Err(super::auth::unauthorized());
     };
     let ticked = lan_computers::identity(state).and_then(|wan| wan.lan_grant_get(&install_id).ok()).is_some_and(|g| g.watch);
-    if !ticked || !lan_computers::allowed(state, &install_id).await.watch {
+    if !ticked {
         return Err(not_let_in());
+    }
+    // Ticked, but not let in just now (every computer is blocked, or it isn't known to be mine): not an untick.
+    if !lan_computers::allowed(state, &install_id).await.watch {
+        return Err(refuse(StatusCode::FORBIDDEN, COMPUTERS_OFF, "this computer is not letting that computer in now"));
     }
     Ok(install_id)
 }

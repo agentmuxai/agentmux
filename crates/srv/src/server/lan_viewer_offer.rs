@@ -240,7 +240,8 @@ pub(crate) async fn take(state: &AppState, peers: &'static Peers, host: &str, ad
             if kept.iter().any(|old| old.fingerprint != fingerprint) {
                 crate::backend::viewer::audit::certificate_changed(&new.hostname);
             }
-            for old in kept {
+            // The entry it was connected under stays (the same id); any other one for that install goes.
+            for old in kept.into_iter().filter(|old| old.id != new.id) {
                 forget(peers, old.id).await;
             }
             tracing::info!(host = %new.hostname, "viewer offer: connected, with no code");

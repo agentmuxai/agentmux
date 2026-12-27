@@ -22,11 +22,18 @@ fn the_windows(ctx: &RpcContext) -> Result<(), String> {
 }
 
 /// The app's panes, publishing their changes on `broker`.
-pub(crate) fn panes(broker: Arc<crate::backend::mps::Broker>) -> &'static Panes {
+pub(crate) fn panes(state: &AppState) -> &'static Panes {
+    let broker = state.broker.clone();
     let publish: crate::backend::remote_panes::pane::OnChange = Arc::new(move |computer: &str, agent: &str, change| {
         broker.publish_event_for::<RemotePaneChanged>(&wire::event_id(computer, agent), &wire::change(change), vec![], 0);
     });
-    Panes::install_global(Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish))
+    let state = state.clone();
+    let install_key: crate::backend::remote_panes::pane::InstallKey = Arc::new(move || {
+        let identity = crate::server::lan_computers::identity(&state)?;
+        identity.instance_ensure(&state.hostname).ok().map(|instance| instance.private_key)
+    });
+    let panes = Panes::new(crate::backend::tower::peers::Peers::global()).with_on_change(publish).with_install_key(install_key);
+    Panes::install_global(panes)
 }
 
 /// The blocks an event says are gone: a deleted pane, or every pane of a deleted tab or workspace.
@@ -63,7 +70,7 @@ fn computers(panes: &Panes) -> RemoteComputersResult {
 }
 
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let panes = panes(state.broker.clone());
+    let panes = panes(state);
     engine.register_typed(COMMAND_REMOTE_PANE_COMPUTERS, move |_req: Option<NoArgsReq>, ctx| async move {
         the_windows(&ctx)?;
         Ok(computers(panes))

@@ -20,6 +20,7 @@ use serde::Serialize;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+use super::by_list;
 use super::host::{self, outdated_text, Host, Refusal};
 use super::ring::{Ring, SseEvent, SseParser, RING_BYTES};
 use crate::backend::tower::peers::Peers;
@@ -227,8 +228,11 @@ impl RemotePane {
     }
 }
 
-/// What a refusal ends the feed with when the host had let this computer in by its list (`listed_host`): its person
-/// unticked it, so the token is gone. `None` for any other refusal or host.
+/// This computer's install key, to ask a host that let it in by its list whether it still does.
+pub type InstallKey = Arc<dyn Fn() -> Option<[u8; 32]> + Send + Sync>;
+
+/// What a refused token ends the feed with when the host had let this computer in by its list (`listed_host`), once
+/// the host has said it no longer does ([`host_ended_it`]). `None` for any other refusal or host.
 fn access_ended(refusal: &Refusal, listed_host: Option<&str>) -> Option<Connection> {
     let host = listed_host?;
     let message = format!("Access ended by {host}: it no longer lets this computer watch it.");
@@ -241,6 +245,16 @@ fn on_hold(refusal: &Refusal, listed_host: Option<&str>) -> Option<Connection> {
     let held = matches!(refusal, Refusal::Refused { status: 403, reason, .. } if reason == "computers_off");
     let message = format!("{host} is not letting this computer watch it now. It connects again by itself once it does.");
     held.then(|| Connection::OnHold { message })
+}
+
+/// Whether the host paired as `peer_id` says it no longer ticks this computer. `false` when it can't be asked: a token
+/// it refuses may only be on its way to being replaced.
+async fn host_ended_it(peers: &'static Peers, peer_id: &str, install_key: Option<&InstallKey>) -> bool {
+    let peer = peers.computers().into_iter().find(|p| p.id == peer_id);
+    match (peer, install_key.and_then(|key| key())) {
+        (Some(peer), Some(seed)) => by_list::says_not_ticked(&peer, &seed).await,
+        _ => false,
+    }
 }
 
 /// What a refusal ends the feed with, or `None` when it is worth trying again. `host` is the computer's name (empty
@@ -342,7 +356,7 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
                             // A computer that let this one in by its list says "hidden" too when it stops letting it in:
                             // ask again, and its answer says which it is.
                             Step::End(reason) if reason == "hidden" && pane.facts.lock().listed_host.is_some() => {
-                                return Lost::Retry { why: "the host stopped showing it".into(), brought_lines: false, resume: true };
+                                return Lost::Retry { why: "the host stopped showing it".into(), brought_lines, resume: true };
                             }
                             Step::End(reason) => {
                                 let message = "That agent is no longer shown to other computers.".to_string();
@@ -363,7 +377,7 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response) -> Lost {
 }
 
 /// Runs `pane`'s feed until it is stopped or the host refuses.
-async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
+async fn run(pane: Arc<RemotePane>, peers: &'static Peers, install_key: Option<InstallKey>) {
     let mut backoff = FIRST_BACKOFF;
     let mut resume = true;
     pane.tell(Change::Connection(Connection::Connecting));
@@ -394,7 +408,22 @@ async fn run(pane: Arc<RemotePane>, peers: &'static Peers) {
                 let listed_host = pane.facts.lock().listed_host.clone();
                 if let Some(hold) = on_hold(&refusal, listed_host.as_deref()) {
                     (hold, false)
-                } else if let Some(end) = access_ended(&refusal, listed_host.as_deref()).or_else(|| ending(&refusal, &name)) {
+                } else if let Some(end) = access_ended(&refusal, listed_host.as_deref()) {
+                    // With the entry gone here the host has withdrawn it; otherwise the host is asked.
+                    let gone = matches!(&refusal, Refusal::Refused { reason, .. } if reason == "forgotten");
+                    let ended = gone
+                        || tokio::select! {
+                            biased;
+                            _ = pane.stop.cancelled() => return,
+                            ended = host_ended_it(peers, &pane.peer_id, install_key.as_ref()) => ended,
+                        };
+                    if ended {
+                        pane.tell(Change::Connection(end));
+                        return;
+                    }
+                    let why = format!("{} is setting up the connection again.", listed_host.as_deref().unwrap_or_default());
+                    (Connection::Reconnecting { why }, false)
+                } else if let Some(end) = ending(&refusal, &name) {
                     pane.tell(Change::Connection(end));
                     return;
                 } else {
@@ -421,13 +450,20 @@ pub struct Panes {
     blocks: Mutex<HashMap<String, (String, String)>>,
     peers: &'static Peers,
     on_change: Option<OnChange>,
+    install_key: Option<InstallKey>,
 }
 
 static GLOBAL: std::sync::OnceLock<Panes> = std::sync::OnceLock::new();
 
 impl Panes {
     pub fn new(peers: &'static Peers) -> Self {
-        Self { open: Mutex::new(HashMap::new()), blocks: Mutex::new(HashMap::new()), peers, on_change: None }
+        Self { open: Mutex::new(HashMap::new()), blocks: Mutex::new(HashMap::new()), peers, on_change: None, install_key: None }
+    }
+
+    /// The same, asking a host that refuses its token with `install_key` whether the access ended.
+    pub fn with_install_key(mut self, install_key: InstallKey) -> Self {
+        self.install_key = Some(install_key);
+        self
     }
 
     /// The same, telling `on_change` every change of every pane.
@@ -468,7 +504,7 @@ impl Panes {
             return Err(format!("At most {MAX_PANES} agents of other computers can be open at once: close one first."));
         }
         let pane = Arc::new(RemotePane { on_change: self.on_change.clone(), ..RemotePane::new(peer_id, agent) });
-        tokio::spawn(run(pane.clone(), self.peers));
+        tokio::spawn(run(pane.clone(), self.peers, self.install_key.clone()));
         open.insert(key, (pane.clone(), 1));
         Ok(pane)
     }
