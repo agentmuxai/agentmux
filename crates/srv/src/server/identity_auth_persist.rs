@@ -84,8 +84,9 @@ fn persist_oauth_direct_account(
         created_at: now,
         updated_at: now,
     };
-    // A new sign-in, maybe of someone else: with no address of its own it must not keep the one stored.
-    if account.context.get("email").is_none() {
+    // A new sign-in, maybe of someone else: unless it reports an address (a user name is not one), none from before stays.
+    let reports_address = account.context.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
+    if !reports_address {
         for store in [mstore, identity_store] {
             if let Err(e) = store.identity_forget_address(account_id) {
                 tracing::warn!(target: "identity", account_id, error = %e, "auth success (direct-account): old address not removed");
