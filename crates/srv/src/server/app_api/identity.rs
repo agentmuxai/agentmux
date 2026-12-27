@@ -155,6 +155,9 @@ pub(crate) fn set_address(state: &AppState, req: &IdentityAccountSetAddressReq, 
     let fail = |why: &str| format!("identity.account.set_address: {why}");
     let wanted = crate::backend::storage::identities::typed_address(&req.email).map_err(fail)?;
     let account = state.id_store.identity_get(&req.account_id).map_err(|e| fail(&e.to_string()))?.ok_or_else(|| fail("no such account"))?;
+    if wanted.is_some() && !crate::backend::storage::identities::takes_typed_address(&account) {
+        return Err(fail("only a browser sign-in takes an address; an API key goes by its name"));
+    }
     let reported = account.context.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
     if reported && wanted.is_some() {
         return Err(fail("the provider reports this account's address, which stands"));
@@ -213,6 +216,13 @@ pub(crate) async fn identity_account_upsert(
 
     let is_new = req.account_id.is_empty();
     let account_id = if is_new { uuid::Uuid::new_v4().to_string() } else { owned_account_id(state, &def_id, &req)? };
+
+    // The name first: a key that cannot be saved under it is not stored.
+    let named = account_to_store(state, &req, &account_id, "", "");
+    let stored = state.id_store.identity_list(None).map_err(|e| format!("identity.account.upsert: {e}"))?;
+    if let Some(why) = crate::backend::storage::identities::key_name_refusal(&named, &stored) {
+        return Err(format!("identity.account.upsert: {why}"));
+    }
 
     // Step 1: store in keychain unconditionally.
     {
@@ -297,7 +307,7 @@ fn account_to_store(
 
     IdentityAccount {
         id: account_id.to_string(),
-        name: req.name.clone(),
+        name: req.name.trim().to_string(),
         provider: req.provider.clone(),
         kind: if req.kind.is_empty() { "api_key".to_string() } else { req.kind.clone() },
         display_name: String::new(),
@@ -779,12 +789,12 @@ mod set_address_tests {
     #[tokio::test]
     async fn a_typed_address_says_who_added_it_and_never_replaces_a_reported_one() {
         let state = test_state();
-        let add = |id: &str, context: serde_json::Value| {
+        let add = |id: &str, kind: &str, context: serde_json::Value| {
             let account = IdentityAccount {
                 id: id.into(),
                 name: id.into(),
                 provider: "openrouter".into(),
-                kind: "api_key".into(),
+                kind: kind.into(),
                 display_name: String::new(),
                 secret_ref: SecretRef::Env { env_var: "KEY".into() },
                 context,
@@ -797,7 +807,7 @@ mod set_address_tests {
         let set = |id: &str, email: &str, by: Option<&str>| set_address(&state, &IdentityAccountSetAddressReq { account_id: id.into(), email: email.into() }, by);
         let typed = |id: &str| state.id_store.identity_get(id).unwrap().unwrap().context.get("typed_email").cloned();
 
-        add("a", json!({}));
+        add("a", "oauth", json!({}));
         assert_eq!(set("a", " me@example.com ", Some("agent-x")).unwrap().email.as_deref(), Some("me@example.com"));
         assert_eq!(typed("a"), Some(json!({ "address": "me@example.com", "by": "agent-x" })));
         let stored = state.id_store.identity_get("a").unwrap().unwrap();
@@ -807,7 +817,11 @@ mod set_address_tests {
         assert_eq!(set("a", "", None).unwrap().email, None);
         assert_eq!(typed("a"), None);
 
-        add("b", json!({ "email": "real@example.com" }));
+        add("k", "api_key", json!({}));
+        assert!(set("k", "me@example.com", None).is_err(), "a key goes by its name");
+        assert_eq!(typed("k"), None);
+
+        add("b", "oauth", json!({ "email": "real@example.com" }));
         assert!(set("b", "me@example.com", None).is_err());
         assert_eq!(typed("b"), None);
         assert!(set("no-such", "me@example.com", None).is_err());

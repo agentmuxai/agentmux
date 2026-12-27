@@ -6,8 +6,7 @@
 // `anthropic`, not `claude`, so the provider match the menu uses for plans does not see it; these
 // helpers are the one place that says what a key is, what it is called and where it is offered.
 
-import { accountAddress, accountLabel, boundAccountEmail, type Account } from "@/app/view/identity/identity-model";
-import type { BoundName } from "../components/typed-address";
+import { accountLabel, boundAccountEmail, isApiKey, keyName, type Account } from "@/app/view/identity/identity-model";
 import { resolveProviderAlias } from "../providers";
 import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 
@@ -20,18 +19,14 @@ export function isKeyAccount(a: { provider?: string; kind?: string } | null | un
 }
 
 /** The name the person gave the key: its display name, else its account name. */
-function keyName(a: Pick<Account, "name" | "display_name">): string {
-    return a.display_name?.trim() || a.name;
-}
-
-/** What the chip and its notices call a key: its address and the mark of what pays, or its name while it has none. */
-function keyLabel(a: Pick<Account, "name" | "display_name" | "context">): string {
-    return `${accountAddress(a)?.email ?? keyName(a)} · ${API_MARK}`;
+/** What the chip and its notices call a key: "Work key · API". */
+function keyLabel(a: Account): string {
+    return `${keyName(a)} · ${API_MARK}`;
 }
 
 /** What a plan or a key is called in the chip: a plan by its login, a key by its name and mark. */
 export function chipLabel(a: Account, all: readonly Account[]): string {
-    return isKeyAccount(a) ? keyLabel(a) : accountLabel(a, all);
+    return isApiKey(a) ? keyLabel(a) : accountLabel(a, all);
 }
 
 /** Whether `a` can be offered in the chip menu of a `providerId` agent: its provider's signed-in plans, and, for Claude,
@@ -50,20 +45,18 @@ export function currentAccountId(links: Array<{ provider: string; account_id: st
     return lastLinkedAccountId(links, providerId);
 }
 
-/** The address the chip shows for the account the agent is on, a key's with its mark; none when it has none. */
+/** What the chip shows for the account the agent is on: a key's name and mark, a sign-in's address, or none. */
 export function boundLabel(accounts: readonly Account[], linkedId: string | undefined): string | undefined {
     const bound = accounts.find((a) => a.id === linkedId);
-    if (!bound || !isKeyAccount(bound)) return boundAccountEmail(accounts, linkedId);
-    return accountAddress(bound) ? keyLabel(bound) : undefined;
+    return bound && isApiKey(bound) ? keyLabel(bound) : boundAccountEmail(accounts, linkedId);
 }
 
-/** The name of the account the agent is on that its chip does not show: a key's, or a reported user name. */
-export function boundName(accounts: readonly Account[], linkedId: string | undefined): BoundName | undefined {
+/** The user name a sign-in reports in place of an address, which the chip does not show. */
+export function boundUser(accounts: readonly Account[], linkedId: string | undefined): string | undefined {
     const bound = accounts.find((a) => a.id === linkedId);
-    if (!bound) return undefined;
-    if (isKeyAccount(bound)) return { key: true, name: keyName(bound) };
+    if (!bound || isApiKey(bound)) return undefined;
     const reported = bound.context?.email?.trim();
-    return reported && !reported.includes("@") ? { key: false, name: reported } : undefined;
+    return reported && !reported.includes("@") ? reported : undefined;
 }
 
 /** The accounts the chip menu offers a providerId agent, newest first. A container agent is offered the same as a native one:
@@ -77,11 +70,10 @@ export function menuChoices(accounts: readonly Account[], providerId: string): A
 
 /** One account's row in the chip menu: a plan by its login and quota note, a key by its name and the mark. */
 export function menuRow(a: Account, all: readonly Account[], current: string | undefined, quotaNote: string | undefined, click: () => void): ContextMenuItem {
-    const key = isKeyAccount(a);
+    const key = isApiKey(a);
     return {
-        label: key ? (accountAddress(a)?.email ?? keyName(a)) : accountLabel(a, all),
-        // A key shown by its address keeps its name beside the mark: two keys can carry one address.
-        sublabel: key ? (accountAddress(a) ? `${keyName(a)} · ${API_MARK}` : API_MARK) : quotaNote,
+        label: key ? keyName(a) : accountLabel(a, all),
+        sublabel: key ? API_MARK : quotaNote,
         type: "checkbox",
         checked: a.id === current,
         click,

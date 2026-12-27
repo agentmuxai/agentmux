@@ -12,21 +12,13 @@ import { t } from "@/app/i18n/i18n";
 export const typedNoteText = (by: string | null | undefined): string =>
     by ? t("composerStrip.typedByAgent", { agent: by }) : t("composerStrip.typedByPerson");
 
-/** What the linked account is called besides its address: a key by its name, a login that reports only a user name by that. */
-export interface BoundName {
-    key: boolean;
-    name: string;
-}
-
 /** One "@" with something on both sides, no spaces, at most an address's length. */
 export function isTypedAddress(text: string): boolean {
     return text.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(text);
 }
 
-/** Present only for an agent on an account that can take a typed address: it has a record and reports none. */
+/** Present only for an agent on a browser sign-in that reports no address. */
 export interface AddressControl {
-    /** The account is a key: its chip keeps the mark of what pays. */
-    key: boolean;
     /** No address at all: the chip says "add email", and a click opens the panel. */
     missing: boolean;
     /** The typed address, "" when none. */

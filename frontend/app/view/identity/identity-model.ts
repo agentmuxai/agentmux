@@ -422,9 +422,8 @@ function accountToBackend(a: Account): Partial<IdentityAccount> {
     };
 }
 
-/** Store the address a form's field holds for an account; `undefined` means the field was not touched. */
-export async function saveTypedAddress(accountId: string, email: string | undefined): Promise<void> {
-    if (email === undefined) return;
+/** Store the address typed for an account; "" takes it off. */
+export async function saveTypedAddress(accountId: string, email: string): Promise<void> {
     await RpcApi.IdentityAccountSetAddressCommand(TabRpcClient, { account_id: accountId, email: email.trim() });
 }
 
@@ -495,6 +494,19 @@ export function accountAddress(a: Pick<Account, "context">): { email: string; ty
     return typed?.address ? { email: typed.address, typed: true, by: typed.by ?? null } : undefined;
 }
 
+/** An API key: called by the name the person gave it, never by an address. A GitHub token is shown as its account. */
+export function isApiKey(a: Partial<Pick<Account, "kind" | "provider">>): boolean {
+    return a.kind === "api_key" && a.provider !== "github";
+}
+
+/** A key's name; one saved before names were required goes by its provider and the masked end of the key. */
+export function keyName(a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider" | "display_name">>): string {
+    const given = a.display_name?.trim() || a.name?.trim();
+    if (given) return given;
+    const provider = a.provider ? (PROVIDER_LABELS[a.provider] ?? a.provider) : "";
+    return `${provider} ${a.context?.masked_tail ?? ""}`.trim();
+}
+
 /**
  * What an account is called in Connectors: its address (`accountAddress`), else
  * the user name its provider reports, else its generic name (`claude-oauth`) — the
@@ -502,9 +514,10 @@ export function accountAddress(a: Pick<Account, "context">): { email: string; ty
  * (SPEC_ACCOUNT_EMAIL_IN_ARMORY_2026_09_23.md §3).
  */
 export function accountLabel(
-    a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider">>,
+    a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider" | "kind" | "display_name">>,
     all?: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
+    if (isApiKey(a)) return keyName(a);
     const base = accountAddress(a)?.email || a.context?.email || a.name;
     return all ? sharedEmailLabel(a, base, all) : base;
 }
@@ -726,7 +739,7 @@ export class IdentityViewModel implements ViewModel {
 
     // ── CRUD ────────────────────────────────────────────────────────────────
 
-    createAccount = async (data: Omit<Account, "id" | "status" | "created_at" | "updated_at">, email?: string): Promise<void> => {
+    createAccount = async (data: Omit<Account, "id" | "status" | "created_at" | "updated_at">): Promise<void> => {
         const now = new Date().toISOString();
         // Build a frontend-shape Account, then ship to backend. Backend mints
         // the canonical id + timestamps; we accept whatever it returns.
@@ -742,7 +755,6 @@ export class IdentityViewModel implements ViewModel {
                 TabRpcClient,
                 accountToBackend(draft),
             );
-            await saveTypedAddress(saved.id, email);
             await refreshAccountCache();
             this.setFormOpen(false);
             this.setEditingAccount(null);
@@ -756,7 +768,7 @@ export class IdentityViewModel implements ViewModel {
         }
     };
 
-    updateAccount = async (id: string, data: Partial<Omit<Account, "id" | "created_at">>, email?: string): Promise<void> => {
+    updateAccount = async (id: string, data: Partial<Omit<Account, "id" | "created_at">>): Promise<void> => {
         const existing = this.accountsAtom().find((a) => a.id === id);
         if (!existing) {
             this.setFormError(t("identityModel.notFound", { id }));
@@ -765,7 +777,6 @@ export class IdentityViewModel implements ViewModel {
         const merged: Account = { ...existing, ...data, updated_at: new Date().toISOString() };
         try {
             await RpcApi.UpsertIdentityAccountCommand(TabRpcClient, accountToBackend(merged));
-            await saveTypedAddress(id, email);
             await refreshAccountCache();
             this.setFormOpen(false);
             this.setEditingAccount(null);

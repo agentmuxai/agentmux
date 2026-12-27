@@ -24,9 +24,9 @@ import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 import { accountPickerItems, planBind, type BindMode } from "./account-picker";
 import { AnotherAccountLogin } from "./AnotherAccountLogin";
 import { useAddressControl } from "./useAddressControl";
-import type { AddressControl, BoundName } from "../components/typed-address";
+import type { AddressControl } from "../components/typed-address";
 import { computeAccountBindCandidates } from "./bind-account-candidates";
-import { boundLabel, boundName, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
+import { boundLabel, boundUser, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
 import { usePrepWindow, type PrepMeta } from "./prep-window";
 import { switchNotice } from "./switch-notice";
 import { t } from "@/app/i18n/i18n";
@@ -75,8 +75,8 @@ interface AccountBinding {
     authEmail: Accessor<string | undefined>;
     /** The linked account takes a typed address (it reports none). */
     address: Accessor<AddressControl | undefined>;
-    /** The linked account's name that the chip does not show. */
-    accountName: Accessor<BoundName | undefined>;
+    /** The user name the linked account reports in place of an address. */
+    userName: Accessor<string | undefined>;
     /** The account linked for this agent's provider, if any. */
     currentAccount: Accessor<Account | undefined>;
     /** Other signed-in accounts this agent could switch to, outside an open limit episode. */
@@ -351,7 +351,7 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
 
     return {
         authEmail,
-        address, accountName: () => boundName(accountCache(), linkedAccountId()),
+        address, userName: () => boundUser(accountCache(), linkedAccountId()),
         currentAccount,
         switchCandidates,
         switchToAccount: (account: Account) => void switchTo(account),

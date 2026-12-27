@@ -60,7 +60,6 @@ export function LoginPanels(part: Part): JSX.Element {
                 authProviderId={p.authProviderId}
                 launchPhase={p.status.launchPhase}
                 blockId={p.blockId}
-                agentName={p.agentName}
                 onKeyChosen={() => void p.status.startAfterKey()}
             />
 

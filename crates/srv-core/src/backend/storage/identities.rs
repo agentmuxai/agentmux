@@ -61,6 +61,54 @@ pub fn shown_address(a: &IdentityAccount) -> Option<&str> {
     reported.or_else(|| a.context.get(TYPED_ADDRESS)?.get("address")?.as_str().filter(|e| !e.is_empty()))
 }
 
+/// An API key: called by the name the person gave it, everywhere, and never by an address. (A GitHub token is its
+/// own thing, shown as the GitHub account.)
+pub fn is_api_key(a: &IdentityAccount) -> bool {
+    a.kind == "api_key" && a.provider != "github"
+}
+
+/// Only a browser sign-in takes a typed address: it is somebody's, and its provider may not say whose.
+pub fn takes_typed_address(a: &IdentityAccount) -> bool {
+    a.kind == "oauth"
+}
+
+/// The name given to a key: its display name, else its name. Empty only for a key saved before names were required.
+fn given_name(a: &IdentityAccount) -> &str {
+    [a.display_name.trim(), a.name.trim()].into_iter().find(|n| !n.is_empty()).unwrap_or("")
+}
+
+/// What a key is called. One with no name is called by its provider and the masked end of the key.
+pub fn key_name(a: &IdentityAccount) -> String {
+    if !given_name(a).is_empty() {
+        return given_name(a).to_string();
+    }
+    let provider = match a.provider.as_str() {
+        "anthropic" => "Anthropic",
+        "openai" => "OpenAI",
+        "google" => "Google",
+        other => other,
+    };
+    let tail = a.context.get("masked_tail").and_then(|t| t.as_str()).unwrap_or("");
+    format!("{provider} {tail}").trim().to_string()
+}
+
+/// Why an API key cannot be saved under its name, if it cannot: it has none, or another key of its provider has it
+/// (ignoring case). `stored` is every account. A key that already shares its name can still be saved under it.
+pub fn key_name_refusal(account: &IdentityAccount, stored: &[IdentityAccount]) -> Option<&'static str> {
+    if !is_api_key(account) {
+        return None;
+    }
+    let name = given_name(account).to_lowercase();
+    if name.is_empty() {
+        return Some("Give this key a name");
+    }
+    let unchanged = stored.iter().any(|o| o.id == account.id && given_name(o).to_lowercase() == name);
+    let taken = stored
+        .iter()
+        .any(|o| o.id != account.id && is_api_key(o) && o.provider.eq_ignore_ascii_case(&account.provider) && given_name(o).to_lowercase() == name);
+    (taken && !unchanged).then_some("Another key of this provider has that name")
+}
+
 /// Whether two stored `secret_ref`s are the same sign-in: the same place for the key or the login folder.
 fn same_sign_in(a: &str, b: &str) -> bool {
     let place = |text: &str| {
@@ -921,6 +969,25 @@ mod tests {
         assert!(store.identity_forget_address("acc-e").unwrap());
         store.identity_upsert(&account).unwrap();
         assert_eq!(email(&store), None);
+    }
+
+    #[test]
+    fn a_key_goes_by_its_name_and_one_saved_without_by_its_provider_and_tail() {
+        let key = |name: &str, display: &str| -> IdentityAccount {
+            serde_json::from_value(serde_json::json!({
+                "id": "k", "name": name, "display_name": display, "provider": "anthropic", "kind": "api_key",
+                "secret_ref": { "backend": "env", "env_var": "K" }, "context": { "masked_tail": "…wxyz" },
+            }))
+            .unwrap()
+        };
+        assert_eq!(key_name(&key("work", "Work key")), "Work key");
+        assert_eq!(key_name(&key("work", "")), "work");
+        assert_eq!(key_name(&key("", " ")), "Anthropic …wxyz");
+        assert_eq!(key_name_refusal(&key("", ""), &[]), Some("Give this key a name"));
+        // Two that already share a name, from before this was refused, can each still be saved.
+        let other = IdentityAccount { id: "o".into(), ..key("work", "") };
+        assert_eq!(key_name_refusal(&key("Work", ""), &[other.clone()]), Some("Another key of this provider has that name"));
+        assert_eq!(key_name_refusal(&key("work", ""), &[other, key("work", "")]), None);
     }
 
     #[test]

@@ -31,9 +31,9 @@ export function unknownAccount(providerId: string | undefined): { label: string;
     return { label: t("composerStrip.accountUnknown", { provider }), why: t("composerStrip.accountUnknownWhy", { provider }), name: provider };
 }
 
-/** The chip's text for an account that has no address and can be given one; a key keeps its mark. */
-export function addAddressLabel(providerId: string | undefined, key: boolean): string {
-    return t(key ? "composerStrip.accountAddEmailKey" : "composerStrip.accountAddEmail", { provider: unknownAccount(providerId).name });
+/** The chip's text for a sign-in that has no address and can be given one. */
+export function addAddressLabel(providerId: string | undefined): string {
+    return t("composerStrip.accountAddEmail", { provider: unknownAccount(providerId).name });
 }
 
 /**
@@ -42,7 +42,7 @@ export function addAddressLabel(providerId: string | undefined, key: boolean): s
  * narrow chip still reads as a word or a statement and not half a sentence ("Copilot (no em…"). The hover says the rest.
  */
 export function fitChipLabel(label: string, room: number, providerId: string | undefined): string {
-    if (label.length > room && (label === addAddressLabel(providerId, false) || label === addAddressLabel(providerId, true))) {
+    if (label.length > room && label === addAddressLabel(providerId)) {
         return middleTruncate(t("composerStrip.accountAddEmailShort"), room);
     }
     if (providerId && label === unknownAccount(providerId).label && label.length > room) {

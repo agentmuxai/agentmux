@@ -9,6 +9,7 @@ use std::sync::Arc;
 use super::{merge_json_object, reject_ambient_home_dir_binding, AccountKeyVerifyResult, VerifyKeyReq};
 use crate::backend::mps::Broker;
 use crate::backend::storage::store::{IdentityAccount, SecretRef, Store};
+use crate::backend::storage::identities::{is_api_key, key_name_refusal};
 
 /// On the blocking pool: the email backfill reads each OAuth account's `.claude.json` and canonicalizes
 /// its dir (#3617), like this module's other fs/keyring calls.
@@ -100,11 +101,22 @@ pub(super) fn upsert_identity_account(
     }
     account.updated_at = now;
     keep_vault_place(mstore, &mut account)?;
+    check_key_name(mstore, &mut account)?;
     mstore
         .identity_upsert_with_mirror(identity_store, &account)
         .map_err(|e| format!("upsertidentityaccount: {e}"))?;
     broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
     Ok(account)
+}
+
+/// An API key is saved under a name of its own, trimmed; refused before anything is written or any key stored.
+fn check_key_name(mstore: &Store, account: &mut IdentityAccount) -> Result<(), String> {
+    if is_api_key(account) {
+        account.name = account.name.trim().to_string();
+        account.display_name = account.display_name.trim().to_string();
+    }
+    let stored = mstore.identity_list(None).map_err(|e| e.to_string())?;
+    key_name_refusal(account, &stored).map_or(Ok(()), |why| Err(why.to_string()))
 }
 
 /// A form opened before the account's key moved into the Vault still holds the old keychain place, and saving it must not
@@ -146,15 +158,20 @@ pub(super) async fn verify_account_key(
     let is_new = req.account_id.is_empty();
     let account_id = if is_new { uuid::Uuid::new_v4().to_string() } else { req.account_id.clone() };
 
+    // The name first: a key that cannot be saved under it is neither probed nor stored.
+    let existing = mstore.identity_get(&account_id).ok().flatten();
+    let unsaved = SecretRef::Keychain { service: String::new(), account: String::new() };
+    let mut named = key_account_row(&req, &account_id, existing.as_ref(), unsaved, String::new(), serde_json::json!({}), "");
+    check_key_name(&mstore, &mut named)?;
+
     let probe = match probe_key(&req).await {
         Ok(probe) => probe,
         // Nothing stored: a structured error keeps the UI in the entry state.
         Err(rejected) => return Ok(rejected),
     };
-    // The existing row, once (replacement path): preserves created_at and any previously stored context.
-    let existing = mstore.identity_get(&account_id).ok().flatten();
     let StoredSecret { secret_ref, created: made_here } = store_secret(&identity_store, &account_id, &req, existing.as_ref()).await?;
-    let account = key_account_row(&req, &account_id, existing.as_ref(), secret_ref, probe.status, probe.metadata, &probe.masked_tail);
+    let mut account = key_account_row(&req, &account_id, existing.as_ref(), secret_ref, probe.status, probe.metadata, &probe.masked_tail);
+    (account.name, account.display_name) = (named.name, named.display_name);
     if let Err(e) = mstore.identity_upsert_with_mirror(&identity_store, &account) {
         // The DB write failed after the key was stored. A key stored for a new account (or in a new Vault entry)
         // has nothing referencing it yet, so it is rolled back rather than orphaned. A replacement keeps it: the
@@ -312,6 +329,20 @@ mod tests {
         let mut base = json!({ "provider": "openai", "name": "work", "apiKey": "sk-secret-1234" });
         base.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn a_key_is_not_saved_without_a_name_or_under_another_keys_name() {
+        let (mstore, mirror, broker) = (Store::open_in_memory().unwrap(), Store::open_in_memory().unwrap(), Broker::new());
+        let save = |id: &str, name: &str| {
+            let data = json!({ "id": id, "name": name, "provider": "openai", "kind": "api_key", "secret_ref": { "backend": "env", "env_var": "K" }, "context": {} });
+            upsert_identity_account(&mstore, &mirror, &broker, data)
+        };
+        assert_eq!(save("a", "  ").unwrap_err(), "Give this key a name");
+        assert_eq!(save("a", " Work ").unwrap().name, "Work");
+        assert_eq!(save("b", "WORK").unwrap_err(), "Another key of this provider has that name");
+        assert!(mstore.identity_get("b").unwrap().is_none());
+        assert!(save("a", "Work").is_ok(), "saving a key again keeps its own name");
     }
 
     #[test]

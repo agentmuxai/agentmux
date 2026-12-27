@@ -81,34 +81,30 @@ describe("an API key account in the chip menu", () => {
         m.dispose();
     });
 
-    it("is ticked when the agent is on it, and with no address the chip is offered one for a key", async () => {
+    it("is ticked when the agent is on it, and the chip then shows its name and the mark", async () => {
         const m = mount({ accounts: [plan("p", "a@x"), key("k", "Work key")], links: [{ provider: "anthropic", account_id: "k" }] });
         await flush();
-        expect(m.authEmail()).toBeUndefined();
-        expect(m.address()).toMatchObject({ key: true, missing: true, value: "" });
+        expect(m.authEmail()).toBe("Work key · API");
         const rows = items(m).filter((i) => i.type === "checkbox");
         expect(rows.map((i) => [i.label, i.checked])).toEqual([["a@x", false], ["Work key", true]]);
         m.dispose();
     });
 
-    it("shows the typed address and the mark, and its menu row keeps the key's name", async () => {
-        const typed = { ...key("k", "Work key"), context: { typed_email: { address: "made@up.example", by: null } } } as Account;
-        const m = mount({ accounts: [typed], links: [{ provider: "anthropic", account_id: "k" }] });
+    it("is called by its name even with an address stored on it, and is offered none to type", async () => {
+        const stored = { ...key("k", "Work key"), context: { typed_email: { address: "made@up.example", by: null } } } as Account;
+        const m = mount({ accounts: [stored], links: [{ provider: "anthropic", account_id: "k" }] });
         await flush();
-        expect(m.authEmail()).toBe("made@up.example · API");
-        expect(m.address()).toMatchObject({ key: true, missing: false, value: "made@up.example", by: null });
-        const rows = items(m);
-        expect(rows.filter((i) => i.type === "checkbox").map((i) => [i.label, i.sublabel])).toEqual([["made@up.example", "Work key · API"]]);
-        expect(rows.some((i) => i.label === "Change email…")).toBe(true);
+        expect(m.authEmail()).toBe("Work key · API");
+        expect(m.address()).toBeUndefined();
+        expect(items(m).some((i) => i.label === "Change email…")).toBe(false);
         m.dispose();
     });
 
-    it("offers no typed address for a login whose provider reports one", async () => {
-        const m = mount({ accounts: [plan("p", "a@x")], links: [{ provider: "claude", account_id: "p" }] });
+    it("saved before names were required, goes by its provider and the end of the key", async () => {
+        const nameless = { ...key("k", ""), name: "", context: { masked_tail: "…wxyz" } } as Account;
+        const m = mount({ accounts: [nameless], links: [{ provider: "anthropic", account_id: "k" }] });
         await flush();
-        // "a@x" has an "@": it is the reported address.
-        expect(m.address()).toBeUndefined();
-        expect(items(m).some((i) => i.label === "Change email…")).toBe(false);
+        expect(m.authEmail()).toBe("Anthropic …wxyz · API");
         m.dispose();
     });
 

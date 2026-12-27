@@ -8,7 +8,7 @@ import { t } from "@/app/i18n/i18n";
 import { accountKindLabel } from "../failure/google-account-kind";
 import { addAddressLabel, unknownAccount } from "./account-unknown";
 import { type RunIdentity, runIdentityHow } from "./run-identity";
-import { type AddressControl, type BoundName, typedNoteText } from "./typed-address";
+import { type AddressControl, typedNoteText } from "./typed-address";
 
 export interface AccountChipProps {
     authStatus?: "authenticated" | "unauthenticated" | "unknown";
@@ -23,7 +23,7 @@ export interface AccountChipProps {
     loading?: boolean;
     compacting?: unknown;
     address?: AddressControl;
-    accountName?: BoundName;
+    userName?: string;
 }
 
 /** A container agent that is signed in elsewhere still shows its account, when it is known and switchable. */
@@ -45,7 +45,7 @@ export const switchable = (props: AccountChipProps): boolean => !!props.canSwitc
 export function chipText(props: AccountChipProps, cut: (email: string) => string): string {
     const email = emailOf(props);
     const unnamed = (otherwise: string) =>
-        canAddAddress(props) ? addAddressLabel(props.providerId, addressControlOf(props)!.key) : otherwise;
+        canAddAddress(props) ? addAddressLabel(props.providerId) : otherwise;
     const base = accountKnown(props)
         ? (email ? cut(email) : unnamed(t("composerStrip.account")))
         : props.authStatus !== "authenticated"
@@ -72,13 +72,12 @@ function signedInText(props: AccountChipProps): string {
 }
 
 /**
- * What the hover adds about the linked account: the name the chip does not show (a key's, or a user name), and that a
- * typed address was never checked. None of it for a run signed in with something else.
+ * What the hover adds about the linked account: the user name the chip does not show, and that a typed address was
+ * never checked. None of it for a run signed in with something else.
  */
 function accountNotes(props: AccountChipProps, text: string): string {
     const notes: string[] = [];
-    const bound = props.runIdentity ? undefined : props.accountName;
-    if (bound) notes.push(t(bound.key ? "composerStrip.keyNamed" : "composerStrip.userNamed", { name: bound.name }));
+    if (!props.runIdentity && props.userName) notes.push(t("composerStrip.userNamed", { name: props.userName }));
     const control = addressControlOf(props);
     if (control && !control.missing) notes.push(typedNoteText(control.by));
     return notes.reduce((out, note) => `${out}${out.endsWith(".") ? "" : "."} ${note}`, text);

@@ -12,23 +12,24 @@
 
 use std::collections::HashMap;
 
-use crate::backend::storage::identities::shown_address;
+use crate::backend::storage::identities::{is_api_key, key_name, shown_address};
 use crate::backend::storage::store::{AgentIdentityLink, IdentityAccount};
 
 pub(super) const NO_AUTH: &str = "No auth";
 
-/// What each account is shown by, by id: its address, else its name. This channel's own accounts win; the global mirror fills
+/// What each account is shown by, by id: a key by its name, a sign-in by its address, else its name. This channel's own accounts win; the global mirror fills
 /// the rest, the order `identity::resolver::resolve_account` uses for display, so
 /// an isolated channel whose links point at accounts only the mirror holds does
 /// not read as unbound.
 pub(super) fn names_by_id<'a>(
     own: &'a [IdentityAccount],
     mirror: &'a [IdentityAccount],
-) -> HashMap<&'a str, &'a str> {
-    fn shown(a: &IdentityAccount) -> (&str, &str) {
-        (a.id.as_str(), shown_address(a).unwrap_or(a.name.as_str()))
+) -> HashMap<&'a str, String> {
+    fn shown(a: &IdentityAccount) -> (&str, String) {
+        let by = if is_api_key(a) { key_name(a) } else { shown_address(a).unwrap_or(a.name.as_str()).to_string() };
+        (a.id.as_str(), by)
     }
-    let mut names: HashMap<&str, &str> = mirror.iter().map(shown).collect();
+    let mut names: HashMap<&str, String> = mirror.iter().map(shown).collect();
     names.extend(own.iter().map(shown));
     names
 }
@@ -56,7 +57,7 @@ pub(super) struct Degraded {
 
 pub(super) fn account_line(
     links: Option<&[&AgentIdentityLink]>,
-    names: &HashMap<&str, &str>,
+    names: &HashMap<&str, String>,
     degraded: Degraded,
 ) -> AccountLine {
     let links = links.unwrap_or(&[]);
@@ -64,7 +65,7 @@ pub(super) fn account_line(
         let text = if degraded.links { String::new() } else { NO_AUTH.to_string() };
         return AccountLine { text, unresolved: 0 };
     }
-    let mut resolved: Vec<String> = links.iter().filter_map(|l| names.get(l.account_id.as_str()).map(|n| n.to_string())).collect();
+    let mut resolved: Vec<String> = links.iter().filter_map(|l| names.get(l.account_id.as_str()).cloned()).collect();
     let unresolved = links.len() - resolved.len();
     resolved.sort();
     resolved.dedup();

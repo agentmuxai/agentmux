@@ -22,7 +22,7 @@ const h = vi.hoisted(() => ({
     verify: vi.fn<(client: unknown, args: Record<string, unknown>) => Promise<{ valid: boolean; error?: string; accountId?: string }>>(),
     refresh: vi.fn<() => Promise<unknown[]>>(),
     panelProps: null as Record<string, unknown> | null,
-    saveAddress: vi.fn<(accountId: string, email: string | undefined) => Promise<void>>(),
+    saveAddress: vi.fn<(accountId: string, email: string) => Promise<void>>(),
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -43,7 +43,7 @@ vi.mock("./identity-model", () => ({
         agentmux: "AgentMux",
     },
     refreshAccountCache: () => h.refresh(),
-    saveTypedAddress: (accountId: string, email: string | undefined) => h.saveAddress(accountId, email),
+    saveTypedAddress: (accountId: string, email: string) => h.saveAddress(accountId, email),
 }));
 vi.mock("@/app/view/accounts/OAuthConnectPanel", () => ({
     OAuthConnectPanel: (props: Record<string, unknown> & { name: () => string; onConnected: () => void }) => {
@@ -425,7 +425,7 @@ describe("AccountForm: generic Add and Save", () => {
             secret_ref: { backend: "env", env_var: "GH_TOKEN" },
             context: { github_username: "octo", github_scopes: ["repo", "workflow"], description: "for CI" },
             assigned_agents: [],
-        }, undefined);
+        });
     });
 
     it("leaves display_name undefined when it is blank", () => {
@@ -961,59 +961,49 @@ describe("AccountForm: language", () => {
 
 describe("AccountForm: the address of an account that reports none", () => {
     const emailField = () => screen.queryByLabelText("Email") as HTMLInputElement | null;
-    const typedKey = (context: AccountContext = {}) =>
-        makeAccount({ id: "acc-7", provider: "openai", kind: "api_key", context: { typed_email: { address: "old@up.example", by: null }, ...context } });
+    const login = (context: AccountContext = {}) =>
+        makeAccount({ id: "acc-7", provider: "claude" as AccountProvider, kind: "oauth", secret_ref: { backend: "oauth_config_dir", dir: "/d" }, context });
 
-    it("has the field, and none once the provider reports an address", () => {
-        renderForm();
+    it("has the field for a sign-in that reports none, and none once it reports an address", () => {
+        renderForm({ editing: login() });
         expect(emailField()).not.toBeNull();
         cleanup();
-        renderForm({ editing: makeAccount({ context: { email: "made@up.example" } }) });
+        renderForm({ editing: login({ email: "made@up.example" }) });
         expect(emailField()).toBeNull();
     });
 
     it("keeps the field for a user name that is not an address", () => {
-        renderForm({ editing: makeAccount({ context: { email: "octo" } }) });
+        renderForm({ editing: login({ email: "octo" }) });
         expect(emailField()).not.toBeNull();
     });
 
-    it("stores the address entered with a new key on the account the check made", async () => {
-        h.verify.mockResolvedValue({ valid: true, accountId: "acc-9" });
-        const { cancelForm } = renderForm();
-        typeInto(inputOf("Name *"), "gh");
-        typeInto(emailField()!, "made@up.example");
-        typeInto(inputOf("Key / token"), "k");
-        fireEvent.click(button("Validate & Save"));
-        await waitFor(() => expect(cancelForm).toHaveBeenCalledTimes(1));
-        expect(h.saveAddress).toHaveBeenCalledWith("acc-9", "made@up.example");
-    });
-
-    it("stores the address the form shows again with a replaced key", async () => {
-        h.verify.mockResolvedValue({ valid: true, accountId: "acc-7" });
-        const { cancelForm } = renderForm({ editing: typedKey() });
-        fireEvent.click(button("Replace key"));
-        typeInto(inputOf("Key / token"), "sk-new");
-        fireEvent.click(button("Validate & Save"));
-        await waitFor(() => expect(cancelForm).toHaveBeenCalledTimes(1));
-        expect(h.saveAddress).toHaveBeenCalledWith("acc-7", "old@up.example");
-    });
-
-    it("hands an entered address to the save of an account without a key to check", () => {
-        const { createAccount } = renderForm();
-        useBackend("env");
-        typeInto(inputOf("Name *"), "gh");
+    it("saves the typed address of a sign-in, and nothing else about it", async () => {
+        const { updateAccount, cancelForm } = renderForm({ editing: login() });
         typeInto(emailField()!, " made@up.example ");
-        fireEvent.click(button("Add Account"));
-        expect(createAccount.mock.calls[0][1]).toBe("made@up.example");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(cancelForm).toHaveBeenCalledTimes(1));
+        expect(h.saveAddress).toHaveBeenCalledWith("acc-7", "made@up.example");
+        expect(updateAccount).not.toHaveBeenCalled();
     });
 
-    it("refuses what is not an address before the key is sent", async () => {
-        renderForm();
-        typeInto(inputOf("Name *"), "gh");
+    it("saves nothing that is not an address", async () => {
+        renderForm({ editing: login() });
         typeInto(emailField()!, "nope");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(text()).toContain("Enter an email address."));
+        expect(h.saveAddress).not.toHaveBeenCalled();
+    });
+
+    it("has no address field for a key: it goes by its name", () => {
+        renderForm({ preset: { provider: "openai", kind: "api_key" } });
+        expect(emailField()).toBeNull();
+    });
+
+    it("asks a key for a name in so many words, and sends nothing without one", async () => {
+        renderForm({ preset: { provider: "openai", kind: "api_key" } });
         typeInto(inputOf("Key / token"), "k");
         fireEvent.click(button("Validate & Save"));
-        await waitFor(() => expect(text()).toContain("Enter an email address."));
+        await waitFor(() => expect(text()).toContain("Give this key a name"));
         expect(h.verify).not.toHaveBeenCalled();
     });
 });

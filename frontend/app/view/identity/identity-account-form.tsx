@@ -10,11 +10,7 @@ import type {
     IdentityViewModel,
     SecretRef,
 } from "./identity-model";
-import {
-    PROVIDER_LABELS,
-    refreshAccountCache,
-    saveTypedAddress,
-} from "./identity-model";
+import { PROVIDER_LABELS, refreshAccountCache, saveTypedAddress } from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -206,11 +202,15 @@ function buildContext({ f, editing }: FormCtx): AccountContext {
     return context;
 }
 
+/** What a form with no name says: a key is asked for one in so many words. */
+const nameMissing = (f: FormFields): string =>
+    t(f.kind() === "api_key" ? "accountForm.keyNameRequired" : "accountForm.nameRequired");
+
 function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at" | "updated_at"> | null {
     const { model, editing, f } = ctx;
     const n = f.name().trim();
     if (!n) {
-        model["setFormError"](t("accountForm.nameRequired"));
+        model["setFormError"](nameMissing(f));
         return null;
     }
 
@@ -250,27 +250,35 @@ function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at
     };
 }
 
-/** The email field's text when it was changed, so a save that leaves it alone keeps who added the address. */
-function changedEmail({ f, editing }: FormCtx): string | undefined {
-    const typed = f.email().trim();
-    return typed === (editing()?.context.typed_email?.address ?? "") ? undefined : typed;
+/** A browser sign-in whose provider reports no address has one thing to save here: the address typed for it. */
+function takesAddress({ editing }: FormCtx): boolean {
+    const account = editing();
+    return account?.kind === "oauth" && !account.context.email?.includes("@");
 }
 
-/** Whether the field holds something that cannot be an address. */
-const badEmail = (f: FormFields): boolean => !!f.email().trim() && !isTypedAddress(f.email().trim());
-
-function handleSubmit(ctx: FormCtx): void {
-    const { model, editing, isEdit, f } = ctx;
-    const data = buildAccount(ctx);
-    if (!data) return;
-    if (badEmail(f)) {
+async function saveAddress({ model, editing, f }: FormCtx): Promise<void> {
+    const typed = f.email().trim();
+    if (typed && !isTypedAddress(typed)) {
         model["setFormError"](t("composerStrip.addressInvalid"));
         return;
     }
+    try {
+        await saveTypedAddress(editing()!.id, typed);
+        await refreshAccountCache();
+        model.cancelForm();
+    } catch (err) {
+        model["setFormError"]((err as Error)?.message ?? String(err));
+    }
+}
+
+function handleSubmit(ctx: FormCtx): void {
+    const { model, editing, isEdit } = ctx;
+    const data = buildAccount(ctx);
+    if (!data) return;
     if (isEdit()) {
-        model.updateAccount(editing()!.id, data, changedEmail(ctx));
+        model.updateAccount(editing()!.id, data);
     } else {
-        model.createAccount(data, changedEmail(ctx));
+        model.createAccount(data);
     }
 }
 
@@ -282,15 +290,11 @@ async function submitKey(ctx: FormCtx, validate: boolean): Promise<void> {
     const { model, editing, isEdit, f, key } = ctx;
     const n = f.name().trim();
     if (!n) {
-        key.setKeyError(t("accountForm.nameRequired"));
+        key.setKeyError(nameMissing(f));
         return;
     }
     if (!key.keychainKey().trim()) {
         key.setKeyError(t("accountForm.keyRequired"));
-        return;
-    }
-    if (badEmail(f)) {
-        key.setKeyError(t("composerStrip.addressInvalid"));
         return;
     }
     key.setKeyBusy(true);
@@ -314,9 +318,6 @@ async function submitKey(ctx: FormCtx, validate: boolean): Promise<void> {
             key.setKeyError(res.error ?? t("accountForm.validationFailed"));
             return;
         }
-        // A new key drops the typed address, so what the field shows is stored again, as added by whoever saves.
-        const address = f.email().trim();
-        if (res.accountId && (address || changedEmail(ctx) !== undefined)) await saveTypedAddress(res.accountId, address);
         await refreshAccountCache();
         model.cancelForm();
     } catch (err) {
@@ -374,7 +375,7 @@ export function AccountForm({ model, inline }: { model: IdentityViewModel; inlin
                     />
                 </FormField>
 
-                <Show when={!editing()?.context.email?.includes("@")}>
+                <Show when={takesAddress(ctx)}>
                     <Field label={t("composerStrip.addressLabel")} description={t("composerStrip.addressHelp")} layout="compact">
                         <TextInput type="text" inputMode="email" maxLength={254} value={f.email()} onInput={(e) => f.setEmail(e.currentTarget.value)} />
                     </Field>
@@ -738,6 +739,11 @@ function FormFooter({ ctx }: { ctx: FormCtx }): JSX.Element {
             <Show when={f.kind() !== "oauth" && (f.secretBackend() !== "keychain" || (isEdit() && !key.keyReplacing()))}>
                 <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => handleSubmit(ctx)}>
                     {isEdit() ? t("accountForm.save") : t("accountForm.addAccount")}
+                </Button>
+            </Show>
+            <Show when={takesAddress(ctx)}>
+                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => void saveAddress(ctx)}>
+                    {t("accountForm.save")}
                 </Button>
             </Show>
         </div>

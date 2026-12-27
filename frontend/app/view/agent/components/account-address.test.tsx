@@ -20,7 +20,6 @@ function control(over: Partial<AddressControl> = {}) {
     const [open, setOpen] = createSignal(false);
     const save = vi.fn<(email: string) => Promise<unknown>>(async () => ({}));
     const value: AddressControl = {
-        key: false,
         missing: true,
         value: "",
         get open() {
@@ -49,12 +48,6 @@ describe("the account chip with no address", () => {
         expect(panel(container)).toBeNull();
         fireEvent.click(link(container)!);
         expect(panel(container)).not.toBeNull();
-    });
-
-    it("keeps the mark of what pays on a key", () => {
-        const a = control({ key: true });
-        const { container } = render(() => <AgentComposerStrip {...baseProps} address={a.value} />);
-        expect(chip(container)).toHaveTextContent("Claude account: add email · API");
     });
 
     it("opens the field rather than the account menu, and the panel still reaches the menu", () => {
@@ -170,17 +163,11 @@ describe("the hover's words besides the address", () => {
     const hovered = (props: Partial<Parameters<typeof AgentComposerStrip>[0]>) =>
         hover(render(() => <AgentComposerStrip {...baseProps} {...props} />).container);
 
-    it("names a key, with an address and without", () => {
-        const accountName = { key: true, name: "Work key" };
-        expect(hovered({ address: control({ key: true }).value, accountName })).toContain("Key: Work key.");
+    it("names the user of a login that reports no address, with a typed address and without", () => {
+        expect(hovered({ providerId: "copilot", address: control().value, userName: "octo" })).toContain("User name: octo.");
         cleanup();
-        const typed = control({ key: true, missing: false, value: "made@up.example", by: null }).value;
-        expect(hovered({ authEmail: "made@up.example · API", address: typed, accountName })).toContain("Key: Work key.");
-    });
-
-    it("names the user of a login that reports no address", () => {
-        const accountName = { key: false, name: "octo" };
-        expect(hovered({ providerId: "copilot", address: control().value, accountName })).toContain("User name: octo.");
+        const typed = control({ missing: false, value: "made@up.example", by: null }).value;
+        expect(hovered({ providerId: "copilot", authEmail: "made@up.example", address: typed, userName: "octo" })).toContain("User name: octo.");
     });
 
     it("says what a click does while a switch is being prepared, not that it adds an address", () => {
