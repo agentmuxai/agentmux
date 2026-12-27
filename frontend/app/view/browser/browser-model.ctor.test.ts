@@ -324,6 +324,26 @@ describe("the host's events", () => {
         await expect(out()).toMatchFileSnapshot(snap("title-favicon-events"));
     });
 
+    it("forwards page_url from browser-pane-favicon-urls to the reducer so an early icon caches under its own page", async () => {
+        build({ url: "https://a.example/" });
+        await settle();
+        fire("browser-pane-favicon-urls", {
+            block_id: BLOCK,
+            page_url: "https://a.example/",
+            urls: ["https://a.example/a.png"],
+        });
+        // Icon for b.example arrives before nav-state confirms b.example.
+        fire("browser-pane-favicon-urls", {
+            block_id: BLOCK,
+            page_url: "https://b.example/",
+            urls: ["https://b.example/b.png"],
+        });
+        expect(bpSnapshot(BLOCK)?.tabs[0]?.pageIcons).toEqual({
+            "https://a.example/": "https://a.example/a.png",
+            "https://b.example/": "https://b.example/b.png",
+        });
+    });
+
     it("nav-state: confirms the url, takes back/forward unless url_only, and holds the end of a load briefly", async () => {
         const m = build({ url: "https://a.example/" });
         await settle();
