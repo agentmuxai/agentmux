@@ -23,7 +23,16 @@ describe("files-path", () => {
             { label: "\\\\srv\\share", path: "\\\\srv\\share\\" },
             { label: "x", path: "\\\\srv\\share\\x" },
         ]);
+        expect(crumbsOf("\\\\srv\\share")).toEqual([
+            { label: "\\\\srv\\share", path: "\\\\srv\\share\\" },
+        ]);
         expect(parentOf("\\\\srv\\share\\")).toBeNull();
+        expect(crumbsOf("\\\\server")).toEqual([{ label: "\\\\server", path: "\\\\server" }]);
+        expect(crumbsOf("//server")).toEqual([{ label: "//server", path: "//server" }]);
+    });
+
+    it("returns empty crumbs for an empty path", () => {
+        expect(crumbsOf("")).toEqual([]);
     });
 
     it("breaks a POSIX path into crumbs, / first", () => {
@@ -43,6 +52,9 @@ describe("files-path", () => {
         expect(joinPath("/home", "a")).toBe("/home/a");
         expect(joinPath("/", "a")).toBe("/a");
         expect(baseName("C:\\Users\\a.txt")).toBe("a.txt");
+        expect(baseName("C:\\")).toBe("C:");
+        expect(baseName("/")).toBe("/");
+        expect(baseName("")).toBe("");
     });
 
     it("compares Windows paths without case, POSIX paths with it", () => {
@@ -50,10 +62,17 @@ describe("files-path", () => {
         expect(samePath("/home/A", "/home/a")).toBe(false);
         expect(isWithin("C:\\Users\\a\\Documents\\x", "C:\\Users\\a\\Documents")).toBe(true);
         expect(isWithin("C:\\Users\\a\\Documents2", "C:\\Users\\a\\Documents")).toBe(false);
+        expect(isWithin("C:\\Users\\a", "C:\\Users\\a")).toBe(true);
+        expect(isWithin("C:\\Users\\a\\", "c:/users/a")).toBe(true);
+        expect(isWithin("/home/a", "/home/a")).toBe(true);
     });
 
     it.each([
         ["", true, "A name can't be empty."],
+        ["   ", false, "A name can't be empty."],
+        ["   ", true, "A name can't be empty."],
+        ["file\u0000name", false, "A name can't contain a NUL character."],
+        ["file\u0000name", true, "A name can't contain a NUL character."],
         ["..", false, '".." isn\'t a valid name.'],
         ["a/b", false, "A name can't contain / or \\."],
         ["a:b", true, 'A name can\'t contain < > : " | ? * or control characters.'],
@@ -71,6 +90,12 @@ describe("files-path", () => {
         expect(normalizePath("/Users/a/Desktop/../Documents/./x", "/Users/a")).toBe("/Users/a/Documents/x");
         expect(normalizePath("C:\\Users\\a\\..\\b", "")).toBe("C:\\Users\\b");
         expect(normalizePath("/..", "")).toBe("/");
+        expect(normalizePath("   /Users/a/Documents   ", "")).toBe("/Users/a/Documents");
+        expect(normalizePath("/a/..", "")).toBe("/");
+        expect(normalizePath("C:\\Users\\..", "")).toBe("C:\\");
+        expect(normalizePath("\\\\srv\\share\\a\\..\\b", "")).toBe("\\\\srv\\share\\b");
+        expect(normalizePath("\\\\srv\\share\\a\\..", "")).toBe("\\\\srv\\share\\");
+        expect(normalizePath("", "")).toBe("");
     });
 
     it("selects the stem of a file name for a rename", () => {
