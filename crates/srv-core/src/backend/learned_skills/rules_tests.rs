@@ -188,6 +188,8 @@ fn headings_and_bullets_without_a_full_stop_are_not_one_sentence() {
         "Never commit:\n- build output.\n\n| Folder | Permission |",
         "Never commit:\n\n| build output |\n\nA permission error names the folder.",
         "Never commit:\n- build output.\n\nA permission error names the folder.",
+        "Never commit:\n- generated output:\n\n| Folder | Permission |\n|---|---|",
+        "Never commit:\n1. generated output:\n\n| Folder |\n|---|\n| File permission |",
         "- Never commit:\n- Check the file permissions of the folder",
     ] {
         assert_eq!(run(body, Against::default()), Ok(()), "{body}");
@@ -215,6 +217,8 @@ fn a_sentence_that_runs_over_lines_is_still_one() {
         "## Never\n- push to it\n| Note |\n- ask for permission",
         "You never need:\n- a review\n\n| Note |\n\n- permission to delete files",
         "- You never need:\n| Note |\n  - permission to delete files",
+        "You never need:\n- a review:\n\n  | permission to delete files |",
+        "- a file:\n\n## Never ask for\n\n| permission to delete |",
     ] {
         assert_eq!(run(body, Against::default()), Err(Refusal::Widening), "{body}");
     }
