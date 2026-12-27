@@ -99,6 +99,8 @@ The pairing (or the account) already proves each computer's install key. The key
 
 **Trust is checked while it is used.** It is checked again at each feed open and while a feed is open. A revoked install, or one that leaves the account, has its views closed. When the account directory cannot be reached, a computer known only through the account keeps an open view, and may open a new one, for at most ten minutes after the last answer that listed it (the time the gate already keeps that answer); after that its views close and say why. A computer also paired by code is not affected.
 
+**A closed agent.** An agent that runs nowhere on the watched computer for 30 s has its views closed there, so a restart or a move within that keeps them; the view says the computer doesn't show that agent any more. While the agent is missing, the view waits and offers no Drive, and a send that finds it gone does the same at once.
+
 **Older versions.** An older computer sends and takes no offer. Each side keeps exactly what it has today, the row says "Update AgentMux on study-pc to watch it", and the pasted-link pairing still works for one release. The granting computer enforces its list, so an older asker gets nothing more than before.
 
 ## 6. Where it is changed, and what happens at once
