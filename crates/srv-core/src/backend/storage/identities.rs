@@ -35,6 +35,35 @@ use super::store::Store;
 /// `server::account_episodes::failover` re-exports it.
 pub const NEVER_FAILOVER: &str = "never_failover";
 
+/// The context key of an address somebody typed for an account whose sign-in reports none: `{address, by}`, `by` the
+/// agent that added it (null: the person). Nothing checked it, so it is kept apart from a reported `email`, which
+/// drops it. Written only by `identity_set_typed_address`: a save neither adds nor changes it.
+pub const TYPED_ADDRESS: &str = "typed_email";
+
+/// What may be kept as a typed address: something with one `@` in it, no spaces, at most an address's length.
+/// `Ok(None)` for an empty field. The error never repeats what was typed.
+pub fn typed_address(raw: &str) -> Result<Option<String>, &'static str> {
+    let text = raw.trim();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let two_parts = text.split_once('@').is_some_and(|(name, domain)| !name.is_empty() && !domain.is_empty() && !domain.contains('@'));
+    if !two_parts || text.len() > 254 || text.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("not an email address");
+    }
+    Ok(Some(text.to_string()))
+}
+
+/// Whether two stored `secret_ref`s are the same sign-in: the same place for the key or the login folder.
+fn same_sign_in(a: &str, b: &str) -> bool {
+    let place = |text: &str| {
+        let mut value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+        value.as_object_mut()?.remove("link_id");
+        Some(value)
+    };
+    place(a) == place(b)
+}
+
 /// Provider-specific credential reference. Stored as JSON in
 /// `db_accounts.secret_ref`. `backend` is the discriminator.
 /// The actual secret value is NEVER stored in the DB — only how to
@@ -350,6 +379,40 @@ impl Store {
               WHERE id = ?1",
             params![id, email],
         )?;
+        // An address the provider reports wins over a typed one, which goes. A user name is not one.
+        if email.contains('@') {
+            conn.execute(
+                "UPDATE db_accounts SET context = json_remove(context, '$.typed_email') WHERE id = ?1",
+                params![id],
+            )?;
+        }
+        Ok(n > 0)
+    }
+
+    /// `identity_set_typed_address` here, then in `mirror` as far as it goes (`identity_upsert_with_mirror`).
+    pub fn identity_set_typed_address_with_mirror(&self, mirror: &Store, id: &str, address: Option<(&str, Option<&str>)>) -> Result<bool, StoreError> {
+        let found = self.identity_set_typed_address(id, address)?;
+        if let Err(e) = mirror.identity_set_typed_address(id, address) {
+            tracing::warn!(target: "identity", account_id = %id, error = %e, "typed address: mirror write failed (non-fatal)");
+        }
+        Ok(found)
+    }
+
+    /// Set or take off the typed address of one account (`TYPED_ADDRESS`), and change nothing else. `address` is one
+    /// `typed_address` accepted, with the agent that added it. Returns whether the account is there.
+    pub fn identity_set_typed_address(&self, id: &str, address: Option<(&str, Option<&str>)>) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let object = "CASE WHEN json_valid(context) AND json_type(context) = 'object' THEN context ELSE '{}' END";
+        let n = match address {
+            Some((address, by)) => conn.execute(
+                &format!("UPDATE db_accounts SET context = json_set({object}, '$.typed_email', json(?2)) WHERE id = ?1"),
+                params![id, serde_json::json!({ "address": address, "by": by }).to_string()],
+            )?,
+            None => conn.execute(
+                &format!("UPDATE db_accounts SET context = json_remove({object}, '$.typed_email') WHERE id = ?1"),
+                params![id],
+            )?,
+        };
         Ok(n > 0)
     }
 
@@ -358,7 +421,7 @@ impl Store {
     pub fn identity_forget_address(&self, id: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         let n = conn.execute(
-            "UPDATE db_accounts SET context = json_remove(context, '$.email') WHERE id = ?1 AND json_valid(context)",
+            "UPDATE db_accounts SET context = json_remove(context, '$.email', '$.typed_email') WHERE id = ?1 AND json_valid(context)",
             params![id],
         )?;
         Ok(n > 0)
@@ -392,8 +455,14 @@ impl Store {
         let conn = self.conn.lock().unwrap();
         let secret_ref_json = serde_json::to_string(&account.secret_ref)?;
         let mut context = account.context.clone();
-        let stored: Option<String> = conn.query_row("SELECT context FROM db_accounts WHERE id = ?1", params![account.id], |r| r.get(0)).ok();
-        if let Some(stored) = stored.and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()) {
+        let stored: Option<(String, String)> = conn
+            .query_row("SELECT context, secret_ref FROM db_accounts WHERE id = ?1", params![account.id], |r| Ok((r.get(0)?, r.get(1)?)))
+            .ok();
+        let stored = stored.and_then(|(c, r)| Some((serde_json::from_str::<serde_json::Value>(&c).ok()?, r)));
+        if let Some(ctx) = context.as_object_mut() {
+            ctx.remove(TYPED_ADDRESS);
+        }
+        if let Some((stored, stored_ref)) = stored {
             // The operator's "never fail over to this" mark and the account's address survive a save that
             // says nothing about them (registering an existing login, a rebuilt context). A new sign-in
             // drops the address first (`identity_forget_address`).
@@ -402,6 +471,11 @@ impl Store {
                     if let Some(kept) = stored.get(key) {
                         ctx.entry(key).or_insert_with(|| kept.clone());
                     }
+                }
+                // A typed address stays while the sign-in is the same one and reports no address of its own.
+                let reported = ctx.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
+                if let Some(typed) = stored.get(TYPED_ADDRESS).filter(|_| !reported && same_sign_in(&stored_ref, &secret_ref_json)) {
+                    ctx.insert(TYPED_ADDRESS.to_string(), typed.clone());
                 }
             }
         }
@@ -840,6 +914,54 @@ mod tests {
         assert!(store.identity_forget_address("acc-e").unwrap());
         store.identity_upsert(&account).unwrap();
         assert_eq!(email(&store), None);
+    }
+
+    #[test]
+    fn a_typed_address_is_one_address_and_nothing_else() {
+        assert_eq!(typed_address("  me@example.com "), Ok(Some("me@example.com".to_string())));
+        assert_eq!(typed_address("   "), Ok(None));
+        for wrong in ["me", "@example.com", "me@", "a@b@c", "me @example.com", "me@exa\nmple.com"] {
+            assert!(typed_address(wrong).is_err(), "{wrong:?}");
+        }
+        assert!(typed_address(&format!("{}@example.com", "x".repeat(250))).is_err());
+    }
+
+    #[test]
+    fn a_typed_address_lasts_as_long_as_the_sign_in_it_was_typed_for() {
+        let store = Store::open_in_memory().unwrap();
+        let mut account = sample_account("acc-t", "openrouter");
+        account.context = serde_json::json!({});
+        store.identity_upsert(&account).unwrap();
+        let typed = |store: &Store| store.identity_get("acc-t").unwrap().unwrap().context.get(TYPED_ADDRESS).cloned();
+        let set = |store: &Store| assert!(store.identity_set_typed_address("acc-t", Some(("me@example.com", None))).unwrap());
+
+        set(&store);
+        let kept = serde_json::json!({ "address": "me@example.com", "by": null });
+        assert_eq!(typed(&store), Some(kept.clone()));
+        // A save of the same sign-in keeps it, and cannot write one of its own.
+        account.context = serde_json::json!({ "typed_email": { "address": "stale@example.com" } });
+        store.identity_upsert(&account).unwrap();
+        assert_eq!(typed(&store), Some(kept));
+
+        // The provider's own address drops it; a user name is not one.
+        store.identity_set_context_email("acc-t", "octocat").unwrap();
+        assert!(typed(&store).is_some());
+        store.identity_set_context_email("acc-t", "real@example.com").unwrap();
+        assert_eq!(typed(&store), None);
+
+        // Another place for the key is another sign-in.
+        store.identity_forget_address("acc-t").unwrap();
+        account.context = serde_json::json!({});
+        store.identity_upsert(&account).unwrap();
+        set(&store);
+        account.secret_ref = SecretRef::OAuthConfigDir { dir: "/another".to_string() };
+        store.identity_upsert(&account).unwrap();
+        assert_eq!(typed(&store), None);
+
+        // Emptying the field takes it off.
+        set(&store);
+        store.identity_set_typed_address("acc-t", None).unwrap();
+        assert_eq!(typed(&store), None);
     }
 
     #[test]

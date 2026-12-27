@@ -168,6 +168,7 @@ pub const ALWAYS: &[&str] = &[
     "hidenamedagent",
     "history.reclaim",
     "identity.account.move_agents",
+    "identity.account.set_address",
     "identity.account.set_failover",
     "identity.account.signed_in",
     "identity.account.upsert",

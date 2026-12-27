@@ -119,7 +119,54 @@ pub struct IdentitySelfUnlinkResult {
     pub unlinked: bool,
 }
 
+/// `identity.account.set_address`: the address typed for an account whose sign-in reports none; empty takes it off.
+#[derive(Debug, Clone, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct IdentityAccountSetAddressReq {
+    pub account_id: String,
+    pub email: String,
+}
+
+/// `identity.account.set_address`: the typed address as it now stands.
+#[derive(Debug, Clone, serde::Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct IdentityAccountSetAddressResult {
+    pub account_id: String,
+    pub email: Option<String>,
+}
+
+fn register_identity_account_set_address(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let state = state.clone();
+    engine.register_typed(COMMAND_IDENTITY_ACCOUNT_SET_ADDRESS, move |req: IdentityAccountSetAddressReq, ctx| {
+        let state = state.clone();
+        async move {
+            if ctx.agent_id.is_empty() {
+                ctx.operator_only("only the AgentMux window or an agent sets an account's address")?;
+            }
+            // Who added it is kept beside it, so the chip can say so.
+            let by = Some(ctx.agent_id.clone()).filter(|agent| !agent.is_empty());
+            tokio::task::spawn_blocking(move || set_address(&state, &req, by.as_deref())).await.map_err(|e| e.to_string())?
+        }
+    });
+}
+
+/// BLOCKING (store writes). Never logs or repeats the address.
+pub(crate) fn set_address(state: &AppState, req: &IdentityAccountSetAddressReq, by: Option<&str>) -> Result<IdentityAccountSetAddressResult, String> {
+    let fail = |why: &str| format!("identity.account.set_address: {why}");
+    let wanted = crate::backend::storage::identities::typed_address(&req.email).map_err(fail)?;
+    let account = state.id_store.identity_get(&req.account_id).map_err(|e| fail(&e.to_string()))?.ok_or_else(|| fail("no such account"))?;
+    let reported = account.context.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
+    if reported && wanted.is_some() {
+        return Err(fail("the provider reports this account's address, which stands"));
+    }
+    let typed = wanted.as_deref().map(|address| (address, by));
+    state.id_store.identity_set_typed_address_with_mirror(&state.identity_store, &req.account_id, typed).map_err(|e| fail(&e.to_string()))?;
+    state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+    Ok(IdentityAccountSetAddressResult { account_id: req.account_id.clone(), email: wanted })
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    register_identity_account_set_address(engine, state);
     register_identity_self_accounts(engine, state);
     register_identity_account_upsert(engine, state);
     register_identity_account_validate(engine, state);
@@ -192,6 +239,11 @@ pub(crate) async fn identity_account_upsert(
 
     let account = account_to_store(state, &req, &account_id, &masked_tail, &status);
     store_account(state, &account, is_new).await?;
+    if !is_new {
+        if let Err(e) = state.id_store.identity_set_typed_address_with_mirror(&state.identity_store, &account_id, None) {
+            tracing::warn!(target: "identity", account_id = %account_id, error = %e, "identity.account.upsert: typed address not removed");
+        }
+    }
     link_account(state, &def_id, (&account_id, valid), &req.provider, is_new).await?;
     announce_account(state, &req.agent_id, &account_id, valid);
 
@@ -715,5 +767,47 @@ mod handler_tests {
         let state = state_with_agent("idagent");
         let result = identity_self_unlink(&state, &caller("idagent"), IdentitySelfUnlinkReq { agent_id: "idagent".into(), provider: "claude".into() }).unwrap();
         assert!(!result.unlinked);
+    }
+}
+
+#[cfg(test)]
+mod set_address_tests {
+    use super::*;
+    use crate::backend::storage::identities::SecretRef;
+    use crate::server::tests::test_state;
+
+    #[test]
+    fn a_typed_address_says_who_added_it_and_never_replaces_a_reported_one() {
+        let state = test_state();
+        let add = |id: &str, context: serde_json::Value| {
+            let account = IdentityAccount {
+                id: id.into(),
+                name: id.into(),
+                provider: "openrouter".into(),
+                kind: "api_key".into(),
+                display_name: String::new(),
+                secret_ref: SecretRef::Env { env_var: "KEY".into() },
+                context,
+                status: "valid".into(),
+                created_at: 0,
+                updated_at: 0,
+            };
+            state.id_store.identity_upsert(&account).unwrap();
+        };
+        let set = |id: &str, email: &str, by: Option<&str>| set_address(&state, &IdentityAccountSetAddressReq { account_id: id.into(), email: email.into() }, by);
+        let typed = |id: &str| state.id_store.identity_get(id).unwrap().unwrap().context.get("typed_email").cloned();
+
+        add("a", json!({}));
+        assert_eq!(set("a", " me@example.com ", Some("agent-x")).unwrap().email.as_deref(), Some("me@example.com"));
+        assert_eq!(typed("a"), Some(json!({ "address": "me@example.com", "by": "agent-x" })));
+        let refused = set("a", "secret words", None).unwrap_err();
+        assert!(!refused.contains("secret words"), "the error repeats nothing that was typed");
+        assert_eq!(set("a", "", None).unwrap().email, None);
+        assert_eq!(typed("a"), None);
+
+        add("b", json!({ "email": "real@example.com" }));
+        assert!(set("b", "me@example.com", None).is_err());
+        assert_eq!(typed("b"), None);
+        assert!(set("no-such", "me@example.com", None).is_err());
     }
 }

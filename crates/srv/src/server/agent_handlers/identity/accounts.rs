@@ -165,6 +165,12 @@ pub(super) async fn verify_account_key(
         }
         return Err(format!("account.key.verify: {e}"));
     }
+    // A key put in place of another is a new sign-in: an address typed for the old one goes.
+    if existing.is_some() {
+        if let Err(e) = mstore.identity_set_typed_address_with_mirror(&identity_store, &account_id, None) {
+            tracing::warn!(target: "identity", account_id = %account_id, error = %e, "account.key.verify: typed address not removed");
+        }
+    }
     broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
     if matches!(account.secret_ref, SecretRef::Vault { .. }) {
         crate::server::vault_handlers::publish_change(&broker);

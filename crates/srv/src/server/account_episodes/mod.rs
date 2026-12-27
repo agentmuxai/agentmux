@@ -747,6 +747,10 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
             let cleared = tokio::task::spawn_blocking(move || {
                 link_unlinked::link(&s, &req.account_id);
+                // Signed in again, maybe as someone else: an address typed for the account goes.
+                if let Err(e) = s.id_store.identity_set_typed_address_with_mirror(&s.identity_store, &req.account_id, None) {
+                    tracing::warn!(target: "identity", account_id = %req.account_id, error = %e, "identity.account.signed_in: typed address not removed");
+                }
                 clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id)
             })
             .await

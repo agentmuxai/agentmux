@@ -833,6 +833,8 @@ pub const COMMAND_IDENTITY_ACCOUNT_SIGNED_IN: &str = "identity.account.signed_in
 /// Mark an account "never fail over to this" (or take the mark off): an agent that hit its
 /// limit is never moved onto it by itself (`server::account_episodes::failover`).
 pub const COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER: &str = "identity.account.set_failover";
+/// Set or empty the address somebody typed for an account whose sign-in reports none. The window or an agent.
+pub const COMMAND_IDENTITY_ACCOUNT_SET_ADDRESS: &str = "identity.account.set_address";
 // Bundle MuxAPI commands (Preset → Bundle, spec Phase 2). The `preset.*`
 // constants below are retained as wire aliases for one release.
 pub const COMMAND_BUNDLE_LIST: &str = "bundle.list";
