@@ -10,12 +10,16 @@
 // Nobody looking, no reading (step 4): while the window is away (minimized or hidden) a change or a poll reads nothing,
 // and the board is read once when the window comes back; while it is only watched (another window has the keys) the
 // reads come a quarter as often. The level is the window-wide attention signal (`app/attention`).
+//
+// A poll's or a change's read also waits while the person types (`typing-pace.ts`): applying a board takes the UI
+// thread. The person's own moves (`readBoardNow`) do not wait.
 
 import { attentionLevel, attentionPeriod, onAttention } from "@/app/attention/attention";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { afterTypingPause } from "@/app/view/agent/typing-pace";
 import { createSignal } from "solid-js";
 
 import { publishBoardTasks } from "./kanban-links";
@@ -59,6 +63,10 @@ let forceNext = false;
 let unwatch: (() => void) | null = null;
 /** A change or a poll came while nobody could see the board: it is read once when the window is seen again. */
 let stale = false;
+/** Cancels the read that waits for a pause in the person's typing. */
+let held: (() => void) | null = null;
+/** A read failed and the followers were told: the next one that succeeds hands them the board, moved or not. */
+let failed = false;
 /** Whether older finished tasks remain to page in (from the full list or the last page). */
 const [finishedMore, setFinishedMore] = createSignal(false);
 let loadingOlder = false;
@@ -68,6 +76,15 @@ const readWaiters: (() => void)[] = [];
 
 const FINISHED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const isFinishedState = (state: string): boolean => state === "done" || state === "cancelled" || state === "failed";
+
+/** A read found the held board unmoved: nothing to say, unless the followers still show that the last one failed. */
+function unmoved(previous: KanbanBoard, answer: KanbanBoard): void {
+    latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
+    if (!failed) return;
+    failed = false;
+    // The small rows of an index read never reach a follower of the full board.
+    for (const f of [...followers]) if (!latestIsIndex || f.index === true) f.onBoard(latest);
+}
 
 /** The agents by `key`, keeping the first of two with the same one (one agent in two panes), as srv's holder_of does. */
 function firstBy(agents: readonly KanbanAgent[], key: (a: KanbanAgent) => string | null | undefined): Map<string, KanbanAgent> {
@@ -181,6 +198,17 @@ function sameMeta(prev: KanbanBoard, delta: KanbanBoard): boolean {
     return true;
 }
 
+/**
+ * Whether every row of a delta is one already held, by its version. A delta always carries the newest row again (its
+ * stamp is that row's time), so "no rows" alone never happens on a board with a task on it.
+ */
+function sameRows(prev: KanbanBoard, delta: KanbanBoard): boolean {
+    const rows = delta.tasks ?? [];
+    if (rows.length === 0) return true;
+    const versions = new Map(prev.tasks.map((t) => [t.id, t.v]));
+    return rows.every((t) => t.v !== undefined && versions.get(t.id) === t.v);
+}
+
 function boardWantsIndex(): boolean {
     return followers.size > 0 && [...followers].every((f) => f.index === true);
 }
@@ -193,13 +221,13 @@ function listRequest(index: boolean, since: number) {
     };
 }
 
-async function read(): Promise<void> {
+async function read(turn = Date.now()): Promise<void> {
     if (inflight) {
         again = true;
         return;
     }
     inflight = true;
-    lastStart = Date.now();
+    lastStart = turn;
     const index = boardWantsIndex();
     readingIndex = index;
     try {
@@ -211,20 +239,14 @@ async function read(): Promise<void> {
         let answer = await RpcApi.KanbanListCommand(TabRpcClient, listRequest(index, since));
         let finalIndex = index;
         const previous = latest;
-        if (previous && answer.partial && answer.page == null && (answer.tasks?.length ?? 0) === 0 && sameMeta(previous, answer)) {
+        if (previous && answer.partial && answer.page == null && sameRows(previous, answer) && sameMeta(previous, answer)) {
             // Nothing moved (the server still answers the metadata and the live count): don't rebuild, publish or
             // rerender any follower for it. A count mismatch still takes the resync path below.
-            if (answer.task_total == null) {
-                latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
-                return;
-            }
+            if (answer.task_total == null) return unmoved(previous, answer);
             const cutoff = answer.now - FINISHED_WINDOW_MS;
             const heldInWindow = previous.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
             const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
-            if (heldCount === answer.task_total) {
-                latest = { ...previous, stamp: answer.stamp ?? previous.stamp, now: answer.now ?? previous.now };
-                return;
-            }
+            if (heldCount === answer.task_total) return unmoved(previous, answer);
         }
         let heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS || ((previous?.tasks.length ?? 0) > 500 && answer.partial === true);
         if (heavy) await yieldToMain();
@@ -250,6 +272,7 @@ async function read(): Promise<void> {
         publishBoardTasks(board);
         latest = board;
         latestIsIndex = finalIndex;
+        failed = false;
         if (heavy) await yieldToMain();
         for (const f of [...followers]) {
             if (!followers.has(f)) continue;
@@ -259,6 +282,7 @@ async function read(): Promise<void> {
             if (heavy) await yieldToMain();
         }
     } catch (err) {
+        failed = true;
         for (const f of [...followers]) {
             if (readingIndex && f.index !== true) continue;
             f.onError?.(err);
@@ -311,13 +335,32 @@ function readWhenDue(): void {
         timer = setTimeout(readWhenDue, early);
         return;
     }
-    void read();
+    readWhenQuiet();
+}
+
+/** Read for a poll or a change, at once or at the person's next pause. */
+function readWhenQuiet(): void {
+    if (held) return;
+    // The read's turn is now, however long it then waits for a pause: the poll's next turn is counted from here.
+    const asked = Date.now();
+    held = afterTypingPause(() => {
+        held = null;
+        if (followers.size === 0) return;
+        if (attentionLevel() === "away") stale = true;
+        else void read(asked);
+    });
+}
+
+function dropHeld(): void {
+    held?.();
+    held = null;
 }
 
 /** Read now, for the operator's own move or a view that was just shown; a read already running reads once more after. */
 export function readBoardNow(): Promise<void> {
     if (timer) clearTimeout(timer);
     timer = null;
+    dropHeld();
     return read();
 }
 
@@ -356,6 +399,7 @@ export async function loadOlderFinished(limit = 50): Promise<void> {
         publishBoardTasks(board);
         for (const f of [...followers]) f.onBoard(board);
     } catch (err) {
+        failed = true;
         for (const f of [...followers]) f.onError?.(err);
     } finally {
         loadingOlder = false;
@@ -370,7 +414,7 @@ function pollTurn(): void {
         stale = true;
         return;
     }
-    if (Date.now() - lastStart >= period - 50) void read();
+    if (Date.now() - lastStart >= period - 50) readWhenQuiet();
 }
 
 function setPoll(): void {
@@ -384,9 +428,10 @@ function setPoll(): void {
 /** The window is seen again after a change or a poll that went unread: one read, so the first thing seen is current. */
 function onAttentionChange(next: string): void {
     if (next === "away") {
-        if (timer) stale = true;
+        if (timer || held) stale = true;
         if (timer) clearTimeout(timer);
         timer = null;
+        dropHeld();
     } else if (stale) {
         stale = false;
         void readBoardNow();
@@ -424,6 +469,7 @@ export function followBoard(follower: BoardFollower): () => void {
         unwatch = null;
         if (timer) clearTimeout(timer);
         timer = null;
+        dropHeld();
         stale = false;
     };
 }
@@ -438,6 +484,8 @@ export function resetBoardFollowing(): void {
     if (timer) clearTimeout(timer);
     if (poll) clearInterval(poll);
     timer = poll = null;
+    dropHeld();
+    failed = false;
     pollEvery = 0;
     inflight = again = stale = false;
     lastDone = lastStart = burstStart = 0;

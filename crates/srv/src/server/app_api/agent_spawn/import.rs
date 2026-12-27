@@ -155,7 +155,12 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let path = file;
     let name = plan.name.clone();
     let by = leader.def.slug.clone();
-    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan, &by))
+    // A quit waits for it: it makes the agent last, after its conversations and memory, so a cut one leaves half.
+    let quit = crate::server::quit_holds::QUIT_HOLDS.hold("agent import");
+    let outcome = tokio::task::spawn_blocking(move || {
+        let _quit = quit;
+        apply(&st, &path, &loaded, plan, &by)
+    })
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))?;
     match outcome {

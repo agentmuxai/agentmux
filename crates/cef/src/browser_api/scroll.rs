@@ -6,6 +6,7 @@
 //! and the answer says where the page is, so the agent knows how much is left above and below. A page can keep its own place
 //! while a part of it scrolls (a list, a panel): the answer then says where that part is.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::act::{call_on, fail, isolated_context, resolve};
+use super::act::{call_on, fail, isolated_context, resolve_in_group};
 use super::cdp::CdpSession;
 use super::types::ApiResponse;
 use crate::state::AppState;
@@ -132,17 +133,17 @@ async fn position(cdp: &mut CdpSession) -> Result<ScrollData, String> {
 }
 
 /// Holds the parts that scroll on their own, around the element or under the middle of the view, to read again after the
-/// scroll. `None` when the page can't be asked: the answer then speaks of the page only, as it always did.
-async fn hold_parts(cdp: &mut CdpSession, element: Option<(i64, &str)>, at: &ScrollData) -> Option<String> {
+/// scroll, in `group`. `None` when the page can't be asked: the answer then speaks of the page only, as it always did.
+async fn hold_parts(cdp: &mut CdpSession, element: Option<(i64, &str)>, at: &ScrollData, group: &str) -> Option<String> {
     let ctx = isolated_context(cdp, None).await.ok()?;
     let held = match element {
         Some((backend, r)) => {
-            let node = resolve(cdp, backend, ctx, r).await.ok()?;
-            cdp.call("Runtime.callFunctionOn", json!({ "objectId": node, "functionDeclaration": SCROLLERS })).await
+            let node = resolve_in_group(cdp, backend, ctx, r, group).await.ok()?;
+            cdp.call("Runtime.callFunctionOn", json!({ "objectId": node, "functionDeclaration": SCROLLERS, "objectGroup": group })).await
         }
         None => {
             let expression = format!("{SCROLLERS}.call(null, {}, {})", at.viewport.0 / 2.0, at.viewport.1 / 2.0);
-            cdp.call("Runtime.evaluate", json!({ "expression": expression, "contextId": ctx })).await
+            cdp.call("Runtime.evaluate", json!({ "expression": expression, "contextId": ctx, "objectGroup": group })).await
         }
     };
     held.ok().filter(|v| v.get("exceptionDetails").is_none())?.pointer("/result/objectId")?.as_str().map(str::to_string)
@@ -180,6 +181,37 @@ async fn settled(cdp: &mut CdpSession, from: (f64, f64), held: Option<&str>) -> 
     Ok(last)
 }
 
+/// One scroll of the page, to `element` or by the wheel, and where it ended.
+async fn scroll_page(cdp: &mut CdpSession, element: Option<(i64, &str)>, by: (f64, f64)) -> Result<ScrollData, String> {
+    static CALLS: AtomicU64 = AtomicU64::new(0);
+    let before = position(cdp).await?;
+    // The page keeps what is held of it, also a part it has removed, until it is let go: on every way out, and by a group of
+    // this call's own, so two scrolls of one page don't let go of each other's.
+    let group = format!("agentmux-scroll-{}", CALLS.fetch_add(1, Ordering::Relaxed));
+    let done = scroll_from(cdp, &before, element, by, &group).await;
+    let _ = cdp.call("Runtime.releaseObjectGroup", json!({ "objectGroup": group })).await;
+    done
+}
+
+async fn scroll_from(cdp: &mut CdpSession, before: &ScrollData, element: Option<(i64, &str)>, by: (f64, f64), group: &str) -> Result<ScrollData, String> {
+    let held = hold_parts(cdp, element, before, group).await;
+    let parts = read_parts(cdp, held.as_deref()).await;
+    match element {
+        Some((backend, r)) => {
+            cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend }))
+                .await
+                .map_err(|_| format!("the element for {r} is gone from the page; take a new snapshot"))?;
+        }
+        None => wheel(cdp, before, by.0, by.1).await?,
+    }
+    let (mut now, parts_now) = settled(cdp, (before.x, before.y), held.as_deref()).await?;
+    now.by_ref = element.is_some();
+    now.over_frame = parts.frame && !now.by_ref;
+    let page_moved = now.from != (now.x, now.y);
+    now.inner = inner_scroll(&parts.boxes, &parts_now.boxes, page_moved, (!now.by_ref).then_some(by));
+    Ok(now)
+}
+
 pub async fn scroll_route(State(state): State<Arc<AppState>>, Json(req): Json<ScrollReq>) -> (StatusCode, Json<ApiResponse<ScrollData>>) {
     let (dx, dy) = match deltas(&req) {
         Ok(d) => d,
@@ -211,28 +243,8 @@ pub async fn scroll_route(State(state): State<Arc<AppState>>, Json(req): Json<Sc
             return fail("the page closed while this was starting; take a new snapshot");
         }
     }
-    let result = async {
-        let before = position(&mut cdp).await?;
-        let element = backend.map(|(b, _)| (b, req.ref_.as_deref().unwrap_or("")));
-        let held = hold_parts(&mut cdp, element, &before).await;
-        let parts = read_parts(&mut cdp, held.as_deref()).await;
-        match backend {
-            Some((b, _)) => {
-                cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": b }))
-                    .await
-                    .map_err(|_| format!("the element for {} is gone from the page; take a new snapshot", req.ref_.as_deref().unwrap_or("")))?;
-            }
-            None => wheel(&mut cdp, &before, dx, dy).await?,
-        }
-        let (mut now, parts_now) = settled(&mut cdp, (before.x, before.y), held.as_deref()).await?;
-        now.by_ref = backend.is_some();
-        now.over_frame = parts.frame && !now.by_ref;
-        let page_moved = now.from != (now.x, now.y);
-        now.inner = inner_scroll(&parts.boxes, &parts_now.boxes, page_moved, (!now.by_ref).then_some((dx, dy)));
-        Ok::<ScrollData, String>(now)
-    }
-    .await;
-    match result {
+    let element = backend.map(|(b, _)| (b, req.ref_.as_deref().unwrap_or("")));
+    match scroll_page(&mut cdp, element, (dx, dy)).await {
         Ok(data) => (StatusCode::OK, Json(ApiResponse::ok(data))),
         Err(e) => fail(e),
     }
@@ -292,6 +304,62 @@ mod tests {
         let plain = ScrollData { x: 0.0, y: 0.0, content: (1.0, 1.0), viewport: (1.0, 1.0), from: (0.0, 0.0), by_ref: false, inner: None, over_frame: false };
         let v = serde_json::to_value(plain).unwrap();
         assert!(v.get("inner").is_none() && v.get("over_frame").is_none(), "{v}");
+    }
+
+    /// Scrolls a made-up page that fails the call `broken`: how it went, and the groups things were held in and let go of.
+    async fn held_and_released(element: Option<(i64, &str)>, broken: &'static str) -> (bool, Vec<String>, Vec<String>) {
+        let calls = Arc::new(parking_lot::Mutex::new(Vec::<(String, Value)>::new()));
+        let seen = calls.clone();
+        let mut cdp = CdpSession::scripted(move |method, params| {
+            seen.lock().push((method.to_string(), params.clone()));
+            if method == broken {
+                return Err("broken".into());
+            }
+            Ok(match method {
+                "Page.getLayoutMetrics" => json!({
+                    "cssLayoutViewport": { "pageX": 0, "pageY": 0, "clientWidth": 300, "clientHeight": 400 },
+                    "cssContentSize": { "width": 300, "height": 900 },
+                }),
+                "Page.getFrameTree" => json!({ "frameTree": { "frame": { "id": "main" } } }),
+                "Page.createIsolatedWorld" => json!({ "executionContextId": 1 }),
+                "DOM.resolveNode" => json!({ "object": { "objectId": "node" } }),
+                "Runtime.callFunctionOn" if params["returnByValue"] == true => json!({ "result": { "value": { "v": true, "frame": false, "boxes": [] } } }),
+                "Runtime.callFunctionOn" | "Runtime.evaluate" => json!({ "result": { "objectId": "parts" } }),
+                _ => json!({}),
+            })
+        });
+        let went = scroll_page(&mut cdp, element, (0.0, 600.0)).await.is_ok();
+        let groups_of = |methods: &[&str]| {
+            let mut groups: Vec<String> = calls
+                .lock()
+                .iter()
+                .filter(|(m, p)| methods.contains(&m.as_str()) && p["returnByValue"] != true)
+                .map(|(_, p)| p["objectGroup"].as_str().unwrap_or("").to_string())
+                .collect();
+            groups.dedup();
+            groups
+        };
+        (went, groups_of(&["DOM.resolveNode", "Runtime.callFunctionOn", "Runtime.evaluate"]), groups_of(&["Runtime.releaseObjectGroup"]))
+    }
+
+    #[tokio::test]
+    async fn what_a_scroll_holds_of_the_page_is_let_go_however_it_ends() {
+        let mut groups = Vec::new();
+        for (element, broken) in [
+            (None, ""),
+            (Some((7, "e7")), ""),
+            (None, "Input.dispatchMouseEvent"),
+            (Some((7, "e7")), "DOM.scrollIntoViewIfNeeded"),
+        ] {
+            let (went, held, released) = held_and_released(element, broken).await;
+            assert_eq!(went, broken.is_empty(), "{element:?} {broken}");
+            assert!(held.len() == 1 && !held[0].is_empty(), "{element:?} {broken}: held in {held:?}");
+            assert_eq!(released, held, "{element:?} {broken}");
+            groups.extend(held);
+        }
+        groups.sort();
+        groups.dedup();
+        assert_eq!(groups.len(), 4, "each scroll lets go of its own only");
     }
 
     #[test]

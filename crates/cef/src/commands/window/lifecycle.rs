@@ -11,7 +11,7 @@
 // how do we close it." The motion / chrome / transparency / meta /
 // creation handlers stay in `mod.rs` (later carves).
 //
-// `resolve_window_hwnd` and `find_all_own_windows` are `pub(super)`: they
+// `resolve_own_window_hwnd` and `find_all_own_windows` are `pub(super)`: they
 // are consumed by the motion / transparency handlers that still live in
 // `mod.rs`. `close_window` / `close_window_by_label` are `pub` (dispatched
 // by ipc.rs); `find_own_top_level_window` / `capture_hwnd_for_label` are
@@ -196,7 +196,7 @@ pub fn close_command(cmd: &str, state: &Arc<AppState>, args: &serde_json::Value)
 }
 
 /// Close the window. Args: optional `{ "label": string }`; defaults to "main".
-/// Routes by label via `resolve_window_hwnd` — without that the floater
+/// Routes by label via `resolve_own_window_hwnd` — without that the floater
 /// (owned, drawn above its owner in Z-order) would always swallow the
 /// close because `find_own_top_level_window` returns the topmost-Z
 /// visible top-level of the process.
@@ -234,10 +234,9 @@ pub fn close_window(state: &Arc<AppState>, args: &serde_json::Value) -> Result<s
     #[cfg(target_os = "windows")]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-        let hwnd = resolve_window_hwnd(state, label);
-        if !hwnd.is_null() {
+        // Only the label's own window: with none left, the close is already done.
+        if let Some(hwnd) = resolve_own_window_hwnd(state, label) {
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
-            return Ok(serde_json::Value::Null);
         }
     }
     #[cfg(not(target_os = "windows"))]
@@ -299,18 +298,21 @@ pub fn close_window_by_label(
     #[cfg(target_os = "windows")]
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
-        // Route through resolve_window_hwnd so we hit the cached OUTER
+        // Route through resolve_own_window_hwnd so we hit the cached OUTER
         // top-level HWND. The reducer registry returns CEF's inner
         // WS_CHILD for `set_as_child` browsers (and for floaters our
         // outer popup HWND is only in the cache), so going straight to
         // `host.window_handle()` would WM_CLOSE the embedded child —
         // after a redock that leaves the outer popup as an empty shell.
-        let hwnd = resolve_window_hwnd(state, &label);
-        if !hwnd.is_null() {
+        //
+        // A label with no window left is closed already, and that is an Ok:
+        // a redock closes its floating window twice on purpose
+        // (floater-close.ts), and the second close can find it gone. It
+        // must never land on another window.
+        if let Some(hwnd) = resolve_own_window_hwnd(state, &label) {
             PostMessageW(hwnd, WM_CLOSE, 0, 0);
-            return Ok(serde_json::Value::Null);
         }
-        return Err(format!("no top-level HWND for label {}", label));
+        Ok(serde_json::Value::Null)
     }
 
     #[cfg(not(target_os = "windows"))]
@@ -436,10 +438,94 @@ pub unsafe fn find_main_window() -> *mut std::ffi::c_void {
     result
 }
 
+/// The window the table (`window_hwnds`) holds for a label: alive, and whether it has the floating windows' class.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Copy)]
+struct TableWindow {
+    hwnd: isize,
+    is_floater: bool,
+}
+
+/// Which window a command that closes, hides or moves the window of `label` may act on: the label's own, or none. Never
+/// some other window of ours: a floating window's second close, after it was gone, once closed the main window.
+///
+/// - `floating-*`: only the window in the table, and only while it still has the floating windows' class (Windows gives a
+///   closed window's handle to a new one). Not through its browser: that one's root window can be the main one.
+/// - a browser pane: none. It is no window, and its browser's root is the window that shows it.
+/// - any other label: the table, then its browser's root window (`browser_root`), and `main` then its own `lookup`.
+#[cfg(any(target_os = "windows", test))]
+fn own_window(
+    label: &str,
+    in_table: Option<TableWindow>,
+    browser_root: impl FnOnce() -> Option<isize>,
+    lookup: impl FnOnce() -> Option<isize>,
+) -> Option<isize> {
+    if label.starts_with("floating-") {
+        return in_table.filter(|w| w.is_floater).map(|w| w.hwnd);
+    }
+    if crate::browser_pane::label::is_pane_label(label) {
+        return None;
+    }
+    in_table.map(|w| w.hwnd).or_else(browser_root).or_else(|| if label == "main" { lookup() } else { None })
+}
+
+/// Whether `hwnd` has the floating windows' class.
+#[cfg(target_os = "windows")]
+unsafe fn has_floater_class(hwnd: *mut std::ffi::c_void) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
+    let mut buf: [u16; 256] = [0; 256]; // the longest a class name can be
+    let len = GetClassNameW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+    len > 0 && String::from_utf16_lossy(&buf[..len as usize]) == floating_pane_class_name()
+}
+
+/// [`own_window`] asked of the table, the browser registry and, for `main`, `lookup`. A dead entry leaves the table.
+#[cfg(target_os = "windows")]
+unsafe fn find_own_window(
+    state: &Arc<AppState>,
+    label: &str,
+    lookup: impl FnOnce() -> Option<isize>,
+) -> Option<*mut std::ffi::c_void> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOT};
+
+    // The table holds the outer top-level window itself: no GA_ROOT walk (see `resolve_window_hwnd`).
+    let in_table = state.window_hwnd(label).filter(|h| *h != 0).and_then(|hwnd| {
+        let raw = hwnd as *mut std::ffi::c_void;
+        if IsWindow(raw) == 0 {
+            state.evict_window_hwnd(label);
+            return None;
+        }
+        Some(TableWindow { hwnd, is_floater: has_floater_class(raw) })
+    });
+    let browser_root = || {
+        let raw = state.get_browser(label)?.host()?.window_handle().0 as *mut std::ffi::c_void;
+        if raw.is_null() {
+            return None;
+        }
+        let root = GetAncestor(raw, GA_ROOT);
+        let top = if root.is_null() { raw } else { root };
+        (IsWindow(top) != 0).then_some(top as isize)
+    };
+    own_window(label, in_table, browser_root, lookup).map(|h| h as *mut std::ffi::c_void)
+}
+
+/// The window of `label` for a command that closes, hides or moves it, or `None` when it has none (any more): see
+/// [`own_window`]. `main` is also looked up among our windows, as it can be in neither the table nor the registry.
+#[cfg(target_os = "windows")]
+pub(super) unsafe fn resolve_own_window_hwnd(state: &Arc<AppState>, label: &str) -> Option<*mut std::ffi::c_void> {
+    let found = find_own_window(state, label, || {
+        let main = find_main_window();
+        (!main.is_null()).then_some(main as isize)
+    });
+    if found.is_none() {
+        tracing::info!(target: "win-resolve", label = %label, "[win-resolve] the label has no window of its own");
+    }
+    found
+}
+
 /// Round 4 (SPEC_WINDOW_LIFECYCLE_CLOSE_RELIABILITY §4b follow-up) — the
-/// STRICT subset of `resolve_window_hwnd`: validated per-label cache hit,
-/// or reducer registry + GA_ROOT. Returns `None` instead of ever falling
-/// back to EnumWindows. Callers that DESTROY the resolved window (native
+/// STRICT subset of `resolve_window_hwnd`: the label's own window as
+/// [`own_window`] picks it. Returns `None` instead of ever falling
+/// back to EnumWindows, for `main` too. Callers that DESTROY the resolved window (native
 /// `DestroyWindow` in `CloseWindowTask`) must use this — the EnumWindows
 /// fallback returns "some top-level of ours", which for an unknown label
 /// can be MAIN, and destroying main mid-session is catastrophic.
@@ -448,37 +534,7 @@ pub(crate) unsafe fn resolve_window_hwnd_strict(
     state: &Arc<AppState>,
     label: &str,
 ) -> Option<*mut std::ffi::c_void> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOT};
-
-    if label.is_empty() {
-        return None;
-    }
-    // Validated cache hit (same semantics as resolve_window_hwnd step 1:
-    // no GA_ROOT walk — the cache already stores the outer top-level).
-    let cached = state.window_hwnd(label);
-    if let Some(raw_isize) = cached {
-        let raw = raw_isize as *mut std::ffi::c_void;
-        if !raw.is_null() {
-            if IsWindow(raw) != 0 {
-                return Some(raw);
-            }
-            state.evict_window_hwnd(label);
-        }
-    }
-    // Reducer registry + GA_ROOT (same as step 2).
-    if let Some(browser) = state.get_browser(label) {
-        if let Some(host) = browser.host() {
-            let raw = host.window_handle().0 as *mut std::ffi::c_void;
-            if !raw.is_null() {
-                let root = GetAncestor(raw, GA_ROOT);
-                let resolved = if root.is_null() { raw } else { root };
-                if IsWindow(resolved) != 0 {
-                    return Some(resolved);
-                }
-            }
-        }
-    }
-    None
+    find_own_window(state, label, || None)
 }
 
 #[cfg(target_os = "windows")]
@@ -618,9 +674,9 @@ pub(super) fn find_all_own_windows() -> Vec<*mut std::ffi::c_void> {
 /// exists this returns the *floater*, not main. That is the root of the
 /// recurring "wrong window" bug class (#1165, #1166, the 2026-05-30
 /// browser-pane parent bug). Any handler that has a `label` must resolve via
-/// [`resolve_window_hwnd`] instead. The only legitimate callers are the
+/// [`resolve_own_window_hwnd`] instead. The only legitimate callers are the
 /// non-"main" fallback inside `resolve_window_hwnd` and genuinely label-less
-/// paths (the floater's own owner at create, the deprecated `move_window_by`).
+/// paths (the floater's own owner at create).
 /// See P1 in docs/architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md.
 #[cfg(target_os = "windows")]
 pub(crate) unsafe fn find_own_top_level_window() -> *mut std::ffi::c_void {
@@ -762,6 +818,64 @@ pub(crate) fn reports_close_at_once(label: &str) -> bool {
 /// unit-testable without constructing CEF browser objects.
 pub(crate) fn should_route_close_through_task(label: &str, has_registered_browser: bool) -> bool {
     label.starts_with("window-") && has_registered_browser
+}
+
+#[cfg(test)]
+mod own_window_tests {
+    use super::{own_window, TableWindow};
+
+    const MAIN: isize = 0x200b6;
+    const FLOATER: isize = 0x20266;
+
+    fn in_table(hwnd: isize, is_floater: bool) -> Option<TableWindow> {
+        Some(TableWindow { hwnd, is_floater })
+    }
+
+    /// Redock closes the floating window twice. The second close can come when it is gone, and it closed the main
+    /// window, and with it the app.
+    #[test]
+    fn a_floating_window_that_is_gone_picks_no_window() {
+        assert_eq!(own_window("floating-abc123", None, || None, || Some(MAIN)), None);
+    }
+
+    /// Its browser's root window can be the main one, so the browser is not asked.
+    #[test]
+    fn a_floating_window_is_never_found_through_its_browser() {
+        assert_eq!(own_window("floating-abc123", None, || Some(MAIN), || Some(MAIN)), None);
+    }
+
+    /// Windows gives a closed window's handle to a new one.
+    #[test]
+    fn a_floating_label_whose_handle_is_another_window_now_picks_none() {
+        assert_eq!(own_window("floating-abc123", in_table(MAIN, false), || None, || Some(MAIN)), None);
+    }
+
+    #[test]
+    fn a_floating_window_that_is_open_is_its_own() {
+        assert_eq!(own_window("floating-abc123", in_table(FLOATER, true), || Some(MAIN), || Some(MAIN)), Some(FLOATER));
+        assert_eq!(own_window("floating-pool-abc123", in_table(FLOATER, true), || None, || None), Some(FLOATER));
+    }
+
+    /// A browser pane is no window: its browser's root is the window that shows it.
+    #[test]
+    fn a_browser_pane_picks_no_window() {
+        assert_eq!(own_window("browser-pane-abc123", None, || Some(MAIN), || Some(MAIN)), None);
+    }
+
+    #[test]
+    fn a_second_window_is_its_own_or_none() {
+        assert_eq!(own_window("window-abc123", in_table(0x30, false), || None, || Some(MAIN)), Some(0x30));
+        assert_eq!(own_window("window-abc123", None, || Some(0x30), || Some(MAIN)), Some(0x30));
+        assert_eq!(own_window("window-abc123", None, || None, || Some(MAIN)), None);
+    }
+
+    /// The main window keeps its own lookup: early on it can be in neither the table nor the registry.
+    #[test]
+    fn the_main_window_is_looked_up() {
+        assert_eq!(own_window("main", in_table(MAIN, false), || None, || None), Some(MAIN));
+        assert_eq!(own_window("main", None, || None, || Some(MAIN)), Some(MAIN));
+        assert_eq!(own_window("main", None, || None, || None), None);
+    }
 }
 
 #[cfg(test)]
