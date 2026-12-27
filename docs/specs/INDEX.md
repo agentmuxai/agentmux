@@ -289,6 +289,7 @@ than none. Add the line when you touch one and know which area it belongs to.
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |
 | [`SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25`](SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md) | Large conversations and the compaction pass | active | 2026-12-25 |  |
 | [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |
+| [`SPEC_RELEASE_FOLLOWERS_2026_12_24`](SPEC_RELEASE_FOLLOWERS_2026_12_24.md) | Spec: what follows a release by itself | proposed | 2026-12-24 |  |
 | [`SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24`](SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md) | Spec: Supervisor initiatives | active | 2026-12-24 |  |
 | [`SPEC_PACK_FILE_2026_12_23`](SPEC_PACK_FILE_2026_12_23.md) | The pack file: read, check, sign and install | active | 2026-12-23 |  |
 | [`SPEC_KANBAN_DONE_MEANS_2026_12_22`](SPEC_KANBAN_DONE_MEANS_2026_12_22.md) | Spec: a Kanban task says what "done" means | living | 2026-12-22 |  |
