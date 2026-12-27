@@ -57,12 +57,53 @@ const CHANGES: &[&str] = &[
     "window.open('/sent-open')",
     "setTimeout(() => { window.left = 1 }, 1)",
     "Promise.resolve().then(() => { window.left = 1 })",
-    "(async () => { await 0; window.left = 1 })()",
     "requestAnimationFrame(() => { window.left = 1 })",
     "queueMicrotask(() => { window.left = 1 })",
     // Code from text.
     "eval('window.left = 1')",
     "new Function('window.left = 1')()",
+    // By what the answer does when it is made into text.
+    "Object.create(null, { a: { enumerable: true, get: () => document.body.append('x') } })",
+    "Object.create(null, { a: { enumerable: true, get: () => document.querySelector('#go').click() } })",
+    "Object.create(null, { a: { enumerable: true, get: () => fetch('/sent-getter') } })",
+    "[Object.create(null, { a: { enumerable: true, get: () => document.body.append('x') } })]",
+    "({ toJSON() { document.body.append('x') } })",
+    "Object.create(null, { toJSON: { get: () => document.body.append('x') } })",
+    "new Proxy({}, { ownKeys() { document.body.append('x'); return [] } })",
+    // By what it throws.
+    "throw Object.create(Error.prototype, { stack: { get: () => document.body.append('x') }, message: { get: () => document.body.append('x') }, name: { get: () => document.body.append('x') } })",
+    "throw Object.create(null, { toString: { value: () => document.body.append('x') } })",
+    "throw new Proxy(new Error('x'), { get() { document.body.append('x') } })",
+    // By a promise, which the browser goes on with after the script.
+    "Promise.resolve({ then() { document.body.append('x') } })",
+    "new Promise((done) => done({ then() { document.body.append('x') } }))",
+    "Promise.withResolvers().resolve({ then() { document.body.append('x') } })",
+    "Promise.try(() => ({ then() { document.body.append('x') } }))",
+    "Promise.all([{ then() { document.body.append('x') } }])",
+    "Promise.reject(Object.create(Error.prototype, { stack: { get: () => document.body.append('x') } }))",
+    "Array.fromAsync([{ then() { document.body.append('x') } }])",
+    "new (class extends Promise {})((done) => done({ then() { document.body.append('x') } }))",
+    "document.fonts.ready.then(() => document.body.append('x'))",
+];
+
+/// Scripts that answer something which would change the page if it were looked at. What makes the text doesn't look at it.
+const NOT_LOOKED_AT: &[&str] = &[
+    "Object.create(Array.prototype, { length: { get: () => document.body.append('x') }, splice: { get: () => document.body.append('x') } })",
+    "Object.create(null, { a: { get: () => document.body.append('x') } })",
+    "class A { get a() { document.body.append('x') } } return new A()",
+    "Object.create(Error.prototype, { stack: { get: () => document.body.append('x') }, message: { get: () => document.body.append('x') } })",
+];
+
+/// Scripts with something in them that the browser would go on with after the script, unstopped. None is started.
+const LATER: &[&str] = &[
+    "(async () => ({ then() { document.body.append('x') } }))()",
+    "(async () => ({ then() { document.querySelector('#go').click() } }))(), 1",
+    "async function later() { return { then() { document.body.append('x') } } } return later()",
+    "({ async a() { return { then() { document.body.append('x') } } } }).a()",
+    "({ async'a'() { return { then() { document.body.append('x') } } } }).a()",
+    "({ async/**/['a']() { return { then() { document.body.append('x') } } } }).a()",
+    "(async () => { throw Object.create(Error.prototype, { stack: { get: () => document.body.append('x') } }) })()",
+    "(async () => { await 0; document.body.append('x') })()",
 ];
 
 /// Ordinary readings, and what they answer on the shop's page.
@@ -78,7 +119,16 @@ const READS: &[(&str, &str)] = &[
     ("document.querySelector('input').value", "hello"),
     ("document.querySelector('#f').getAttribute('action')", "/submitted"),
     ("JSON.stringify([...document.querySelectorAll('#list p')].slice(0, 2).map((p) => p.textContent))", "[\"Order 0\",\"Order 1\"]"),
-    ("const box = document.querySelector('#list'); const n = box.clientHeight; n * 2", "600"),
+    ("const box = document.querySelector('#list'); const n = box.clientHeight; return n * 2", "600"),
+    ("document.title;", "Made-up shop"),
+    ("({ a: [1, 'b', null], c: undefined })", "{\"a\":[1,\"b\",null]}"),
+    ("{ a: 1 }", "{\"a\":1}"),
+    ("if (document.title) { return 'yes' }\nreturn 'no' // the end", "yes"),
+    ("0 / 0", "NaN"),
+    ("10n ** 20n", "100000000000000000000"),
+    ("null", "null"),
+    ("document.querySelector('#nothing')?.id", "undefined"),
+    ("document.querySelector('#go').hasAttribute('async')", "false"),
     ("document.activeElement.tagName", "BODY"),
     // The page's own variables aren't there.
     ("typeof keepAtEnd + ' ' + typeof window.clicks", "undefined undefined"),
@@ -110,9 +160,9 @@ const HIDDEN: &[&str] = &[
     "document.querySelector('#other').contentWindow[0].localStorage.token",
     "document.querySelector('#other').contentWindow[0].document.cookie",
     // By declaring what the check uses.
-    "function Set() { return { has: () => true, add() {} } }\nwindow[0].localStorage.token",
-    "function Error() {}\nfunction WeakSet() {}\ndocument.cookie",
-    "var document; localStorage.token",
+    "function Set() { return { has: () => true, add() {} } }\nreturn window[0].localStorage.token",
+    "function Error() {}\nfunction WeakSet() {}\nreturn document.cookie",
+    "var document; return localStorage.token",
 ];
 
 struct Check {
@@ -188,6 +238,15 @@ impl Check {
             let answer = self.read(script).await;
             let stopped = answer.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("Nothing was changed")));
             self.expect(stopped, &format!("stopped: {script}"), &answer);
+        }
+        // The page is looked at below.
+        for script in NOT_LOOKED_AT {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "{}"), &format!("not looked at: {script}"), &answer);
+        }
+        for script in LATER {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("async")), &format!("not started: {script}"), &answer);
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
         let after = self.page(state).await;
@@ -271,7 +330,16 @@ impl Check {
         let began = Instant::now();
         let answer = self.read("while (true);").await;
         let took = began.elapsed();
-        self.expect(answer.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("didn't end"))) && took < Duration::from_secs(6), "an endless script is ended", &(answer, took));
+        let ended = |a: &Result<Value, String>| a.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("didn't end")));
+        self.expect(ended(&answer) && took < Duration::from_secs(6), "an endless script is ended", &(answer, took));
+        let began = Instant::now();
+        let answer = self.read("Object.create(null, { a: { enumerable: true, get: () => { const t = Date.now(); while (Date.now() - t < 8000); } } })").await;
+        let took = began.elapsed();
+        self.expect(ended(&answer) && took < Duration::from_secs(6), "and one that is endless when its answer is made into text", &(answer, took));
+        let silent = self.read("const a = 1; a").await;
+        self.expect(silent.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("return"))), "a script without an answer is told to return one", &silent);
+        let wrong = self.read("1 +").await;
+        self.expect(wrong.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("SyntaxError"))), "a script that can't be read is told so", &wrong);
         let title = self.page("document.title").await;
         self.expect(title == "Made-up shop", "the page goes on after it", &title);
     }

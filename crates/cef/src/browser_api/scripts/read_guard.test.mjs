@@ -64,6 +64,52 @@ describe("read_guard: the check in the same step as the script", () => {
     });
 });
 
+describe("read_guard: the script's answer", () => {
+    const answer = (script) => JSON.parse(window.eval(`check();\ncheck.answer(${script})`));
+
+    it("is text, whatever the script gave", () => {
+        for (const [script, kind, text] of [
+            ["() => 'a \"b\"'", "string", 'a "b"'],
+            ["() => ({ a: [1, 'b', null], c: undefined })", "object", '{"a":[1,"b",null]}'],
+            ["() => [1]", "array", "[1]"],
+            ["() => null", "null", "null"],
+            ["() => {}", "undefined", "undefined"],
+            ["() => 0 / 0", "number", "NaN"],
+            ["() => 10n", "bigint", "10"],
+            ["() => Symbol('q')", "symbol", "Symbol(q)"],
+            ["() => ({ toJSON: () => undefined })", "object", "object"],
+        ]) {
+            expect(answer(script), script).toEqual(["value", kind, text]);
+        }
+        expect(answer("() => 'x'.repeat(200000)")[2]).toHaveLength(80_000);
+    });
+
+    it("runs what the answer does while it is made into text before it ends", () => {
+        for (const script of [
+            "() => Object.create(null, { a: { enumerable: true, get: () => { window.ran = 1; return 2 } } })",
+            "() => ({ toJSON() { window.ran = 1 } })",
+            "() => { throw Object.create(null, { message: { get: () => { window.ran = 1 } } }) }",
+            "() => { throw { toString() { window.ran = 1; return 'x' } } }",
+        ]) {
+            // In one step: the text is there, and nothing of the script's is left that could still run.
+            expect(window.eval(`delete window.ran; const text = check.answer(${script}); [typeof text, window.ran]`), script).toEqual(["string", 1]);
+        }
+    });
+
+    it("tells what the script threw, a promise, and what can't be sent", () => {
+        expect(answer("() => null.x")[2]).toMatch(/^TypeError: /);
+        expect(answer("() => { throw 'made-up' }")).toEqual(["threw", "", "made-up"]);
+        expect(answer("() => { throw null }")).toEqual(["threw", "", "null"]);
+        expect(answer("() => { throw { get message() { throw 1 } } }")).toEqual(["threw", "", "the script failed"]);
+        expect(answer("() => Promise.resolve(1)")).toEqual(["stopped", "promise", ""]);
+        expect(answer("() => { const a = {}; a.a = a; return a }")).toEqual(["stopped", "unsendable", ""]);
+    });
+
+    it("can't be made by functions the script declares", () => {
+        expect(answer("() => { function String() { return {} } const JSON = 1; return 7 }")).toEqual(["value", "number", "7"]);
+    });
+});
+
 describe("read_guard: the fields it answers", () => {
     it("are those that hold something, with what tells their kind and never what they hold", () => {
         guard(`<label>Password <input type=password name=pw value=made-up-secret></label><input name=empty><input type=checkbox value=on>
