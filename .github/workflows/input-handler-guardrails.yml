@@ -29,13 +29,13 @@ jobs:
     # Catches the 22 ms-per-keystroke reflow regression (see
     # agent-typing-lag-trace-2026-04-12 for the prior incident).
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 3
       - name: Wait before retrying Checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -45,7 +45,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 3
       - name: Wait before the final Checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -53,7 +53,7 @@ jobs:
       - name: Final Checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
-        timeout-minutes: 5
+        timeout-minutes: 3
 
       - name: Run check
         run: bash tools/lint/check-input-handler-layout-reads.sh
@@ -67,13 +67,13 @@ jobs:
     # but must never BLOCK on it before paint. See
     # ANALYSIS_KEYDOWN_IPC_AUDIT_2026_05_29 for the audit baseline.
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 3
       - name: Wait before retrying Checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -83,7 +83,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
-        timeout-minutes: 5
+        timeout-minutes: 3
       - name: Wait before the final Checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -91,7 +91,7 @@ jobs:
       - name: Final Checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
-        timeout-minutes: 5
+        timeout-minutes: 3
 
       - name: Run check
         run: bash tools/lint/check-input-handler-sync-ipc.sh

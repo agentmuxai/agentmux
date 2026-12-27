@@ -2,4 +2,4 @@
 type: patch
 ---
 
-Add timeout-minutes to CI checkouts and jobs to stop hanging runners
+Bound CI checkout steps to 3 minutes and ensure job timeout-minutes accommodate retries plus waits.
