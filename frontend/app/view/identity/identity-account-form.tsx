@@ -314,8 +314,9 @@ async function submitKey(ctx: FormCtx, validate: boolean): Promise<void> {
             key.setKeyError(res.error ?? t("accountForm.validationFailed"));
             return;
         }
-        // A new key drops the address typed for the old one, so only an address entered in this save is stored.
-        if (res.accountId) await saveTypedAddress(res.accountId, changedEmail(ctx));
+        // A new key drops the typed address, so what the field shows is stored again, as added by whoever saves.
+        const address = f.email().trim();
+        if (res.accountId && (address || changedEmail(ctx) !== undefined)) await saveTypedAddress(res.accountId, address);
         await refreshAccountCache();
         model.cancelForm();
     } catch (err) {

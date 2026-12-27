@@ -67,6 +67,7 @@ export function AccountAddressPanel(props: AddressPanelProps): JSX.Element {
                     type="text"
                     inputMode="email"
                     autocomplete="off"
+                    placeholder={t("composerStrip.addressExample")}
                     maxLength={254}
                     value={email()}
                     onInput={(e) => {

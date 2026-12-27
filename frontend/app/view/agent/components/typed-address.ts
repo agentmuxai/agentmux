@@ -6,6 +6,18 @@
  * `typed_address`) and what the chip's account hook hands the strip.
  */
 
+import { t } from "@/app/i18n/i18n";
+
+/** Who typed an address, and that nothing checked it: `by` is the agent, or null for the person. */
+export const typedNoteText = (by: string | null | undefined): string =>
+    by ? t("composerStrip.typedByAgent", { agent: by }) : t("composerStrip.typedByPerson");
+
+/** What the linked account is called besides its address: a key by its name, a login that reports only a user name by that. */
+export interface BoundName {
+    key: boolean;
+    name: string;
+}
+
 /** One "@" with something on both sides, no spaces, at most an address's length. */
 export function isTypedAddress(text: string): boolean {
     return text.length <= 254 && /^[^@\s]+@[^@\s]+$/.test(text);

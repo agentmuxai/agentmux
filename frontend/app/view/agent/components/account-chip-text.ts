@@ -8,7 +8,7 @@ import { t } from "@/app/i18n/i18n";
 import { accountKindLabel } from "../failure/google-account-kind";
 import { addAddressLabel, unknownAccount } from "./account-unknown";
 import { type RunIdentity, runIdentityHow } from "./run-identity";
-import type { AddressControl } from "./typed-address";
+import { type AddressControl, type BoundName, typedNoteText } from "./typed-address";
 
 export interface AccountChipProps {
     authStatus?: "authenticated" | "unauthenticated" | "unknown";
@@ -23,6 +23,7 @@ export interface AccountChipProps {
     loading?: boolean;
     compacting?: unknown;
     address?: AddressControl;
+    accountName?: BoundName;
 }
 
 /** A container agent that is signed in elsewhere still shows its account, when it is known and switchable. */
@@ -70,27 +71,36 @@ function signedInText(props: AccountChipProps): string {
     return run ? t("composerStrip.runUnknownWhy", { how: runIdentityHow(run) }) : unknownAccount(props.providerId).why;
 }
 
-/** A typed address is never to look like a proven one: the hover says who added it, and that nothing checked it. */
-function typedNote(props: AccountChipProps, text: string): string {
+/**
+ * What the hover adds about the linked account: the name the chip does not show (a key's, or a user name), and that a
+ * typed address was never checked. None of it for a run signed in with something else.
+ */
+function accountNotes(props: AccountChipProps, text: string): string {
+    const notes: string[] = [];
+    const bound = props.runIdentity ? undefined : props.accountName;
+    if (bound) notes.push(t(bound.key ? "composerStrip.keyNamed" : "composerStrip.userNamed", { name: bound.name }));
     const control = addressControlOf(props);
-    if (!control || control.missing) return text;
-    const note = control.by ? t("composerStrip.typedByAgent", { agent: control.by }) : t("composerStrip.typedByPerson");
-    return `${text}${text.endsWith(".") ? "" : "."} ${note}`;
+    if (control && !control.missing) notes.push(typedNoteText(control.by));
+    return notes.reduce((out, note) => `${out}${out.endsWith(".") ? "" : "."} ${note}`, text);
 }
 
-export function chipTitle(props: AccountChipProps): string {
-    const others = switchable(props);
-    if (props.authStatus !== "authenticated" && !accountKnown(props)) {
-        return others ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
-    }
-    if (canAddAddress(props)) return t("composerStrip.accountAddEmailWhy", { provider: unknownAccount(props.providerId).name });
+/** The hover of a signed-in account, before the notes. A click while a switch is prepared switches now, so those come first. */
+function signedInTitle(props: AccountChipProps): string {
     const base = signedInText(props);
     if (props.prepCountdown) {
         return t("composerStrip.switchingPrep", { base, to: props.pendingAccountLabel ?? t("composerStrip.anotherAccount"), countdown: props.prepCountdown });
     }
     if (props.pendingAccountLabel) return t("composerStrip.switchingPending", { base, to: props.pendingAccountLabel });
-    if (!others) return typedNote(props, base);
+    if (canAddAddress(props)) return t("composerStrip.accountAddEmailWhy", { provider: unknownAccount(props.providerId).name });
+    if (!switchable(props)) return base;
     // srv holds a switch asked for in a turn until it ends (agent.account.switch).
     const busy = !!props.loading || props.compacting != null;
-    return typedNote(props, busy ? t("composerStrip.switchBusy", { base }) : t("composerStrip.switchIdle", { base }));
+    return busy ? t("composerStrip.switchBusy", { base }) : t("composerStrip.switchIdle", { base });
+}
+
+export function chipTitle(props: AccountChipProps): string {
+    if (props.authStatus !== "authenticated" && !accountKnown(props)) {
+        return switchable(props) ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
+    }
+    return accountNotes(props, signedInTitle(props));
 }

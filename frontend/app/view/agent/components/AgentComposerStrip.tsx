@@ -53,7 +53,7 @@ import { AccountAddressPanel } from "./account-address-panel";
 import { accountKnown, addressControlOf, canAddAddress, chipText, chipTitle, switchable } from "./account-chip-text";
 import { fitChipLabel } from "./account-unknown";
 import type { RunIdentity } from "./run-identity";
-import type { AddressControl } from "./typed-address";
+import type { AddressControl, BoundName } from "./typed-address";
 
 // ── Props ──────────────────────────────────────────────────────────────────
 
@@ -98,6 +98,8 @@ interface AgentComposerStripProps {
     runIdentity?: RunIdentity;
     /** The linked account takes a typed address (it reports none): whether it has one, and the panel to type it. */
     address?: AddressControl;
+    /** The linked account's key name, or the user name its provider reports: the hover says it, the chip does not. */
+    accountName?: BoundName;
     /** A container agent: its sign-in is checked when a turn starts, so `authStatus` stays "unknown"
      *  and the chip still shows the account (when known and switchable). */
     signInCheckedLater?: boolean;

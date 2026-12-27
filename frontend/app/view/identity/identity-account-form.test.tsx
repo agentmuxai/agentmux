@@ -988,14 +988,14 @@ describe("AccountForm: the address of an account that reports none", () => {
         expect(h.saveAddress).toHaveBeenCalledWith("acc-9", "made@up.example");
     });
 
-    it("does not store the old address again with a replaced key", async () => {
+    it("stores the address the form shows again with a replaced key", async () => {
         h.verify.mockResolvedValue({ valid: true, accountId: "acc-7" });
         const { cancelForm } = renderForm({ editing: typedKey() });
         fireEvent.click(button("Replace key"));
         typeInto(inputOf("Key / token"), "sk-new");
         fireEvent.click(button("Validate & Save"));
         await waitFor(() => expect(cancelForm).toHaveBeenCalledTimes(1));
-        expect(h.saveAddress).toHaveBeenCalledWith("acc-7", undefined);
+        expect(h.saveAddress).toHaveBeenCalledWith("acc-7", "old@up.example");
     });
 
     it("hands an entered address to the save of an account without a key to check", () => {

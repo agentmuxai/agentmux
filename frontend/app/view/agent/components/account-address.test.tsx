@@ -166,6 +166,30 @@ describe("a typed address never looks proven", () => {
     });
 });
 
+describe("the hover's words besides the address", () => {
+    const hovered = (props: Partial<Parameters<typeof AgentComposerStrip>[0]>) =>
+        hover(render(() => <AgentComposerStrip {...baseProps} {...props} />).container);
+
+    it("names a key, with an address and without", () => {
+        const accountName = { key: true, name: "Work key" };
+        expect(hovered({ address: control({ key: true }).value, accountName })).toContain("Key: Work key.");
+        cleanup();
+        const typed = control({ key: true, missing: false, value: "made@up.example", by: null }).value;
+        expect(hovered({ authEmail: "made@up.example · API", address: typed, accountName })).toContain("Key: Work key.");
+    });
+
+    it("names the user of a login that reports no address", () => {
+        const accountName = { key: false, name: "octo" };
+        expect(hovered({ providerId: "copilot", address: control().value, accountName })).toContain("User name: octo.");
+    });
+
+    it("says what a click does while a switch is being prepared, not that it adds an address", () => {
+        const text = hovered({ address: control().value, pendingAccountLabel: "b@up.example", prepCountdown: "switching · 9s" });
+        expect(text).toContain("b@up.example");
+        expect(text).not.toContain("Click to add one");
+    });
+});
+
 describe("isTypedAddress", () => {
     it("takes one @ with something on both sides, no spaces, at most an address's length", () => {
         expect(isTypedAddress("a@b")).toBe(true);

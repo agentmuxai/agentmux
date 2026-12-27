@@ -302,7 +302,7 @@ function freshFns() {
     };
     h.fns.account = h.withAny({
         authEmail: () => null,
-        runIdentity: () => undefined, address: () => undefined,
+        runIdentity: () => undefined, address: () => undefined, accountName: () => undefined,
         canSwitchAccount: () => false,
         pendingAccountLabel: () => null,
         refreshLinkedAccountId: vi.fn(),

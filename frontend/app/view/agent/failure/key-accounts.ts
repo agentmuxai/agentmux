@@ -7,6 +7,7 @@
 // helpers are the one place that says what a key is, what it is called and where it is offered.
 
 import { accountAddress, accountLabel, boundAccountEmail, type Account } from "@/app/view/identity/identity-model";
+import type { BoundName } from "../components/typed-address";
 import { resolveProviderAlias } from "../providers";
 import { lastLinkedAccountId } from "../providers/provider-id-aliases";
 
@@ -54,6 +55,15 @@ export function boundLabel(accounts: readonly Account[], linkedId: string | unde
     const bound = accounts.find((a) => a.id === linkedId);
     if (!bound || !isKeyAccount(bound)) return boundAccountEmail(accounts, linkedId);
     return accountAddress(bound) ? keyLabel(bound) : undefined;
+}
+
+/** The name of the account the agent is on that its chip does not show: a key's, or a reported user name. */
+export function boundName(accounts: readonly Account[], linkedId: string | undefined): BoundName | undefined {
+    const bound = accounts.find((a) => a.id === linkedId);
+    if (!bound) return undefined;
+    if (isKeyAccount(bound)) return { key: true, name: keyName(bound) };
+    const reported = bound.context?.email?.trim();
+    return reported && !reported.includes("@") ? { key: false, name: reported } : undefined;
 }
 
 /** The accounts the chip menu offers a providerId agent, newest first. A container agent is offered the same as a native one:

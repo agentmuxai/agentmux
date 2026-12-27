@@ -485,12 +485,6 @@ export function primeAccountCache(): void {
 // ── ViewModel ────────────────────────────────────────────────────────────────
 
 /**
- * What an account is called in Connectors: its login email when the provider
- * recorded one, else its generic name (`claude-oauth`) — the email is what
- * tells two accounts on one provider apart
- * (SPEC_ACCOUNT_EMAIL_IN_ARMORY_2026_09_23.md §3).
- */
-/**
  * The address an account is known by: the one its provider reports, else the one typed for it (`typed`, with the
  * agent that added it, or null for the person). A user name standing in `email` (Copilot's) is not an address.
  */
@@ -501,6 +495,12 @@ export function accountAddress(a: Pick<Account, "context">): { email: string; ty
     return typed?.address ? { email: typed.address, typed: true, by: typed.by ?? null } : undefined;
 }
 
+/**
+ * What an account is called in Connectors: its address (`accountAddress`), else
+ * the user name its provider reports, else its generic name (`claude-oauth`) — the
+ * address is what tells two accounts on one provider apart
+ * (SPEC_ACCOUNT_EMAIL_IN_ARMORY_2026_09_23.md §3).
+ */
 export function accountLabel(
     a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider">>,
     all?: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
