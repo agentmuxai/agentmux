@@ -168,7 +168,7 @@ export function computeInsertionPoint(clientX: number): InsertionPoint | null {
 // Spec: SPEC_TAB_TEAROFF_POSITION_AND_PAINT_2026-05-07.md §4.2.
 export const TEAR_PAST_PX = 5;
 
-type TabRelease = "abort" | "tear-off" | "reorder" | "none";
+type TabRelease = "abort" | "tear-off" | "reorder" | "outside" | "stay" | "none";
 
 /**
  * What releasing a window-tab drag does, from the strip's rect and the
@@ -184,6 +184,7 @@ export function decideTabRelease(r: {
     draggedTabId: string | null;
     /** The host can open a torn-off tab as its own window (`HostCaps.tearOff`). */
     canTearOff: boolean;
+    viewportWidth: number;
 }): TabRelease {
     if (r.escaped) return "abort";
     const { input, stripRect: rect } = r;

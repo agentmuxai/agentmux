@@ -51,6 +51,7 @@ pub(crate) fn picture_wanted(
     tear_line_y: Option<i32>,
     over_other_window: bool,
     quiet: Option<(i32, i32, i32, i32)>,
+    _past: Option<(i32, i32, i32)>,
 ) -> bool {
     match tear_line_y {
         Some(line) => cursor.1 > line && !over_other_window,
@@ -144,6 +145,13 @@ pub(crate) fn fade_step(shown: u8, target: u8) -> u8 {
     } else {
         shown.saturating_sub(FADE_STEP).max(target)
     }
+}
+
+/// The source window's edges a window tab has to be carried past, above and beside, to be out of it (left, top,
+/// right, screen pixels): a margin of `margin_dip` around its client area.
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn past_edges(client_origin: (i32, i32), client_width: i32, _margin_dip: f64, _scale: f64) -> (i32, i32, i32) {
+    (client_origin.0.saturating_sub(i32::MAX), i32::MIN, client_origin.0.saturating_add(client_width.max(i32::MAX)))
 }
 
 /// Where the cursor holds a picture of `size`, made from one of `source_size` that was pressed at `grab`: the
@@ -513,7 +521,7 @@ mod win {
             unsafe { PostMessageW(hwnd, WM_FOLLOW_RESCALE, 0, 0) };
         }
         let quiet = if f.quiet_on { f.quiet } else { None };
-        if !super::picture_wanted((x, y), f.tear_line_y, over_other_window, quiet) {
+        if !super::picture_wanted((x, y), f.tear_line_y, over_other_window, quiet, None) {
             if f.shown {
                 f.shown = false;
                 PICTURE_SHOWN.store(false, Ordering::Release);
@@ -945,7 +953,7 @@ mod win {
 
 #[cfg(test)]
 mod tests {
-    use super::{alpha_of, fade_step, follow_origin, offset_within, picture_wanted, place_within};
+    use super::{alpha_of, fade_step, follow_origin, offset_within, past_edges, picture_wanted, place_within};
 
     #[test]
     fn a_faded_picture_is_never_solid_or_gone_by_accident() {
@@ -1010,22 +1018,22 @@ mod tests {
 
     #[test]
     fn a_window_tabs_picture_shows_only_below_the_tear_line() {
-        assert!(picture_wanted((0, 301), Some(300), false, None));
-        assert!(!picture_wanted((0, 300), Some(300), false, None));
-        assert!(!picture_wanted((0, 120), Some(300), false, None));
+        assert!(picture_wanted((0, 301), Some(300), false, None, None));
+        assert!(!picture_wanted((0, 300), Some(300), false, None, None));
+        assert!(!picture_wanted((0, 120), Some(300), false, None, None));
     }
 
     #[test]
     fn a_window_tabs_picture_stays_hidden_over_another_window() {
-        assert!(!picture_wanted((0, 900), Some(300), true, None));
+        assert!(!picture_wanted((0, 900), Some(300), true, None, None));
     }
 
     #[test]
     fn a_panes_picture_with_no_quiet_area_shows_everywhere_from_the_first_move() {
-        assert!(picture_wanted((0, 0), None, false, None));
-        assert!(picture_wanted((0, -5_000), None, false, None));
+        assert!(picture_wanted((0, 0), None, false, None, None));
+        assert!(picture_wanted((0, -5_000), None, false, None, None));
         // Over another AgentMux window too.
-        assert!(picture_wanted((0, 0), None, true, None));
+        assert!(picture_wanted((0, 0), None, true, None, None));
     }
 
     #[test]
@@ -1033,16 +1041,47 @@ mod tests {
         // The layout's body on screen: 100..1300 across, 133..933 down.
         let body = Some((100, 133, 1300, 933));
         // Over the body, to its last pixel: the layout shows the pane where it would land.
-        assert!(!picture_wanted((700, 500), None, false, body));
-        assert!(!picture_wanted((100, 133), None, false, body));
-        assert!(!picture_wanted((1299, 932), None, false, body));
+        assert!(!picture_wanted((700, 500), None, false, body, None));
+        assert!(!picture_wanted((100, 133), None, false, body, None));
+        assert!(!picture_wanted((1299, 932), None, false, body, None));
         // Over the window's tab bar above it, and outside the window on every side: the pane, as it is.
-        assert!(picture_wanted((700, 120), None, false, body));
-        assert!(picture_wanted((1300, 500), None, false, body));
-        assert!(picture_wanted((99, 500), None, false, body));
-        assert!(picture_wanted((700, 933), None, false, body));
-        assert!(picture_wanted((-400, 500), None, false, body));
+        assert!(picture_wanted((700, 120), None, false, body, None));
+        assert!(picture_wanted((1300, 500), None, false, body, None));
+        assert!(picture_wanted((99, 500), None, false, body, None));
+        assert!(picture_wanted((700, 933), None, false, body, None));
+        assert!(picture_wanted((-400, 500), None, false, body, None));
         // A window tab has a tear line and no quiet area: the body is where its picture shows.
-        assert!(picture_wanted((700, 500), Some(133), false, body));
+        assert!(picture_wanted((700, 500), Some(133), false, body, None));
+    }
+
+    #[test]
+    fn a_window_tabs_picture_shows_out_of_its_window_on_every_side_past_the_margin() {
+        // A window at 100,100, 800 wide, its tear line at 141; a 30 px tab makes the margin.
+        let past = past_edges((100, 100), 800, 30.0, 1.0);
+        assert_eq!(past, (70, 70, 930));
+        let shown = |x, y| picture_wanted((x, y), Some(141), false, None, Some(past));
+        // Above: inside the margin nothing, past it the picture.
+        assert!(!shown(400, 70));
+        assert!(shown(400, 69));
+        // Left and right, at the height of the strip.
+        assert!(!shown(70, 120));
+        assert!(shown(69, 120));
+        assert!(!shown(929, 120));
+        assert!(shown(930, 120));
+        // Below the tear line it shows as before, in the window or not.
+        assert!(shown(400, 142));
+        // Over another AgentMux window a release joins it: no picture.
+        assert!(!picture_wanted((400, -500), Some(141), true, None, Some(past)));
+    }
+
+    #[test]
+    fn a_window_tabs_margin_follows_the_windows_monitor_and_its_scale() {
+        // A monitor above and to the left: negative coordinates.
+        let past = past_edges((-2000, -1400), 1200, 30.0, 1.5);
+        assert_eq!(past, (-2045, -1445, -755));
+        assert!(!picture_wanted((-1500, -1445), Some(-1340), false, None, Some(past)));
+        assert!(picture_wanted((-1500, -1446), Some(-1340), false, None, Some(past)));
+        // A monitor above the window's own is out of it, though its tear line is far below.
+        assert!(picture_wanted((500, -900), Some(141), false, None, Some(past_edges((0, 0), 1920, 30.0, 1.0))));
     }
 }
