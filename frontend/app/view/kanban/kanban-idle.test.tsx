@@ -346,6 +346,21 @@ describe("an open Kanban on a board of 600 cards", () => {
         expect(h.reads).toBe(reads);
         await vi.advanceTimersByTimeAsync(TYPING_PAUSE_MS);
         expect(h.reads).toBe(reads + 1);
+        // The held read took the 15 s turn: the 30 s one is not skipped for having run late.
+        await vi.advanceTimersByTimeAsync(13_800);
+        expect(h.reads).toBe(reads + 2);
+    });
+
+    it("builds no list again when a large board falls back under the line", async () => {
+        const { server, view } = await mount(121);
+        // In progress: a list of about 20, windowed only because the board is large. Its newest card heads it.
+        const id = server.rows.filter((r) => r.state === "claimed").at(-1)?.id;
+        const before = view.container.querySelector(`[data-task="${id}"]`);
+        expect(before).not.toBeNull();
+        server.rows.splice(0, 1); // 120 tasks
+        view.getByRole("button", { name: /refresh/i }).click();
+        await flush();
+        expect(view.container.querySelector(`[data-task="${id}"]`)).toBe(before);
     });
 
     it("holds the tick while the person types", async () => {

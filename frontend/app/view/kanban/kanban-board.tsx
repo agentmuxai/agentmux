@@ -286,7 +286,10 @@ function createBoardState(props: BoardProps): BoardState {
     // The tasks in Review are sorted out when the board changes; a tick only ages them.
     const inReview = createMemo(() => props.tasks.filter((t) => columnOf(t) === "review"));
     const review = createMemo(() => reviewLoad(inReview(), props.now));
-    const windowMin = () => (props.tasks.length > LARGE_BOARD ? LARGE_BOARD_WINDOW_MIN : undefined);
+    // Once large, the board stays drawn as large: a task or a filter taking it back under the line would swap every
+    // middling list between drawn whole and drawn in part, and build all its cards again.
+    const large = createMemo<boolean>((was) => was || props.tasks.length > LARGE_BOARD, false);
+    const windowMin = () => (large() ? LARGE_BOARD_WINDOW_MIN : undefined);
     const over = () => props.reviewLimit > 0 && props.reviewTotal > props.reviewLimit;
     const [showCancelled, setShowCancelled] = createSignal(false);
     return {

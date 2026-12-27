@@ -221,13 +221,13 @@ function listRequest(index: boolean, since: number) {
     };
 }
 
-async function read(): Promise<void> {
+async function read(turn = Date.now()): Promise<void> {
     if (inflight) {
         again = true;
         return;
     }
     inflight = true;
-    lastStart = Date.now();
+    lastStart = turn;
     const index = boardWantsIndex();
     readingIndex = index;
     try {
@@ -341,11 +341,13 @@ function readWhenDue(): void {
 /** Read for a poll or a change, at once or at the person's next pause. */
 function readWhenQuiet(): void {
     if (held) return;
+    // The read's turn is now, however long it then waits for a pause: the poll's next turn is counted from here.
+    const asked = Date.now();
     held = afterTypingPause(() => {
         held = null;
         if (followers.size === 0) return;
         if (attentionLevel() === "away") stale = true;
-        else void read();
+        else void read(asked);
     });
 }
 
