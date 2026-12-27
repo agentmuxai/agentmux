@@ -240,6 +240,45 @@ async fn an_agent_the_cut_off_close_had_parked_is_kept_and_the_rest_is_closed() 
     assert!(next.saga_log.unresolved_sagas().unwrap().is_empty());
 }
 
+/// The window leaves an agent's pane in the layout until srv has closed it, so srv's end can leave it there with its agent
+/// parked already. The start keeps a parked agent's place, for a window that opens again: this pane goes all the same.
+#[tokio::test]
+async fn the_pane_of_an_agent_the_cut_off_close_had_parked_goes_from_the_layout() {
+    for (case, with_term) in [("beside a terminal", true), ("alone in its pane", false)] {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let shown = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        let agent = seed_agent_block(&state, &tabs[0], "cut-off-in-place").await;
+        let term = if with_term { Some(seed_block(&state, &tabs[0], json!({ "view": "term" })).await) } else { None };
+        let mut pane = in_row(&agent, 5.0);
+        if let (Some(term), Some(data)) = (&term, pane.data.as_mut()) {
+            data.block_stack = vec![agent.clone(), term.clone()];
+            data.active_block_id = agent.clone();
+        }
+        let tree = LayoutNode { id: "root".into(), size: 10.0, children: vec![in_row(&shown, 5.0), pane], ..Default::default() };
+        show(&state, &tabs[0], tree).await;
+        if let Some(term) = &term {
+            close_cut_off(&state, &[&agent, term], term, Default::default()).await;
+        } else {
+            let input = json!({ "tab_id": tabs[0], "block_ids": [agent], "park_agents": true });
+            state.saga_log.start_saga(900, "close_pane", &input).unwrap();
+            dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: agent.clone() }).await;
+        }
+        assert_eq!(in_tab(&state, &agent).await.as_deref(), Some(""), "{case}: parked before the cut");
+        assert!(on_screen(&state, &tabs[0], &agent), "{case}: its pane is still in the layout");
+
+        let next = next_start(&state, true).await;
+
+        assert!(!on_screen(&next, &tabs[0], &agent), "{case}: the closed pane is gone");
+        assert!(stored(&next, &agent), "{case}: the agent is kept");
+        assert_eq!(in_tab(&next, &agent).await.as_deref(), Some(""), "{case}: still parked");
+        assert!(term.iter().all(|t| !stored(&next, t) && !on_screen(&next, &tabs[0], t)), "{case}: the terminal is closed");
+        assert_eq!(stored_tab(&next, &tabs[0]).0, vec![shown.clone()], "{case}");
+        assert!(on_screen(&next, &tabs[0], &shown), "{case}");
+        assert!(next.saga_log.unresolved_sagas().unwrap().is_empty(), "{case}");
+    }
+}
+
 /// Cut off before the park: what the close meant for the agent still holds. A close with `agents:always_available` on,
 /// and a detach whatever the setting says, park it. Only a close with the setting off deletes it, as it always has.
 #[tokio::test]

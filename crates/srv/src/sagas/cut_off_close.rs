@@ -12,6 +12,7 @@ use tokio::time::Instant;
 
 use super::close_pane::{self, CloseOpts};
 use super::log::{SagaOutcome, UnresolvedSaga};
+use crate::server::service::layout_intents::remove_block_from_layout;
 use crate::server::AppState;
 
 /// How long the start waits for all of them together. Nothing of the last run is left to stop, so each takes a moment; what
@@ -63,10 +64,17 @@ pub(super) async fn finish(state: &AppState, saga_id: u64, close: CutOffClose, u
 
 /// Returns the blocks it closed or parked. Those the close had deleted are gone, and those it had parked are in no tab.
 async fn close_what_is_left(state: &AppState, close: CutOffClose) -> Result<Vec<String>, String> {
-    let left: Vec<String> = {
+    let (left, done): (Vec<String>, Vec<String>) = {
         let s = state.srv_state.lock().await;
-        close.block_ids.into_iter().filter(|id| s.blocks.get(id).is_some_and(|b| b.tab_id == close.tab_id)).collect()
+        close.block_ids.into_iter().partition(|id| s.blocks.get(id).is_some_and(|b| b.tab_id == close.tab_id))
     };
+    // The pane can still be in the layout, where the start keeps the place of a parked agent. First, so that the pane goes
+    // with the last of its blocks.
+    for id in &done {
+        if let Err(e) = remove_block_from_layout(state, &close.tab_id, id).await {
+            tracing::warn!(block_id = %id, tab_id = %close.tab_id, "[saga] taking a closed block out of the layout failed: {e}");
+        }
+    }
     if !left.is_empty() {
         close_pane::run_with(state, left.clone(), CloseOpts { park_agents: close.park_agents, ..Default::default() }).await?;
     }
