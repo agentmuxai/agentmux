@@ -26,11 +26,17 @@ const running = new Set<() => void>();
 
 // A failed try to connect again closes too. What was asked for while the connection was down is only sent once it is back.
 let connected = true;
-addWSReconnectHandler(() => void (connected = true));
-addWSCloseHandler(() => {
-    if (!connected) return;
-    connected = false;
+const endAll = () => {
     for (const end of [...running]) end();
+};
+addWSCloseHandler(() => {
+    if (connected) endAll();
+    connected = false;
+});
+addWSReconnectHandler(() => {
+    // A new connection and no close before it: a restarted server's address came before the old socket was seen closing.
+    if (connected) endAll();
+    connected = true;
 });
 
 /** Whether a save of `tab` is under way. */
@@ -57,7 +63,12 @@ function take<T>(waited: boolean, save: (turn: Turn) => Promise<T>, lost: () => 
         const end = () => {
             live = false;
             running.delete(end);
-            resolve(lost());
+            // Runs inside the socket's own handlers: an error there would keep the page from connecting again.
+            try {
+                resolve(lost());
+            } catch (e) {
+                reject(e);
+            }
         };
         running.add(end);
         save({ waited, live: () => live })

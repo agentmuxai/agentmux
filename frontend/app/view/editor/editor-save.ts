@@ -56,7 +56,9 @@ export async function saveTab(host: SaveHost, opts?: { overwrite?: boolean }): P
             if (!tab || (turn.waited && !tab.dirty)) return;
             await writeTab(host, tab, turn, opts);
         },
-        () => fail(host, asked.id, t("editorModel.saveFailed", { message: t("editorModel.saveNoAnswer") }))
+        () => {
+            if (openTab(host, asked.id)) fail(host, asked.id, t("editorModel.saveFailed", { message: t("editorModel.saveNoAnswer") }));
+        }
     );
     if (waits) waiting.set(line, save);
     return save;
@@ -138,7 +140,7 @@ export async function saveScratchAs(host: SaveHost, destPath: string, report: bo
         (turn) => moveScratch(host, asked, destPath, report, turn, tabId !== undefined),
         () => {
             const message = t("editorModel.saveNoAnswer");
-            if (report) fail(host, asked, t("editorModel.saveAsFailed", { message }));
+            if (report && openTab(host, asked)) fail(host, asked, t("editorModel.saveAsFailed", { message }));
             return message;
         }
     );

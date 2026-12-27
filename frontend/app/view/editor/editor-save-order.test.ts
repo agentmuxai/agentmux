@@ -329,6 +329,21 @@ describe("a save whose answer never comes, because the connection to the server 
         expect(tabAt(model, A).loadError).toBeNull();
     });
 
+    it("does not hold up the saves after it when the connection was replaced and nobody saw it close", async () => {
+        const model = modelOf();
+        const { done } = await savingSlowly(model, A, "v1");
+        model.onContentChange("v2");
+        void model.saveFile();
+        h.pending.length = 0;
+        for (const open of h.opened) open(); // a restarted server's address, before the old socket was seen closing
+        await done;
+        await flush();
+        await land("v2");
+        expect(h.files.get(A)).toBe("v2");
+        expect(tabAt(model, A).dirty).toBe(false);
+        expect(tabAt(model, A).loadError).toBeNull();
+    });
+
     it("is not taken for somebody else's change when it did reach the disk", async () => {
         const model = modelOf();
         const { done } = await savingSlowly(model, A, "v1");
@@ -353,6 +368,17 @@ describe("a save whose answer never comes, because the connection to the server 
         await model.saveFile();
         expect(model.diskConflicts.has(tabAt(model, A).id)).toBe(true);
         expect(h.files.get(A)).toBe("somebody else's");
+    });
+
+    it("ends quietly when its pane is gone by then: the page goes on to connect again", async () => {
+        const model = modelOf();
+        const { done } = await savingSlowly(model, A, "v1");
+        const other = modelOf();
+        const { done: second } = await savingSlowly(other, B, "b1");
+        model.dispose();
+        expect(connectionCloses).not.toThrow();
+        await Promise.all([done, second]);
+        expect(tabAt(other, B).loadError).toContain("the connection to AgentMux closed");
     });
 
     it("waits when it was asked for while the connection was down: it is sent once that is back", async () => {
