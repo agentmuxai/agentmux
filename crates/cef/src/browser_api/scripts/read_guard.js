@@ -112,11 +112,12 @@
         done.add(el);
         const { width, height } = el.getBoundingClientRect();
         const { display, overflow } = window.getComputedStyle(el);
-        // One without a box of its own: its text is drawn as its parent's.
+        // One without a box of its own: its text is drawn as its parent's, at the top of a shadow root as that of the element holding it.
         const boxless = display === "contents";
+        const drawnAs = boxless ? (el.parentElement ?? el.parentNode?.host ?? el) : el;
         const flat = !boxless && (width === 0 || height === 0);
         const all = gone || (flat && overflow !== "visible");
-        const here = all || flat || !(boxless ? el.parentElement : el).checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        const here = all || flat || !drawnAs.checkVisibility({ opacityProperty: true, visibilityProperty: true });
         let text = display.startsWith("inline") ? "" : " ";
         for (const n of el.childNodes) {
             if (n.nodeType === 3) text += here ? n.data : " ";
