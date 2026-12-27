@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it } from "vitest";
 import { takeTitle, giveTitleBack } from "@/app/element/title-tooltip";
 import { RowHead } from "./swarm-row-head";
+import { SwarmSeatPill } from "./swarm-seats";
 
 afterEach(cleanup);
 
@@ -97,6 +98,20 @@ describe("a tag cut on a Fleet row's line", () => {
         size(pill, 60, 30);
         fireEvent.pointerOver(pill);
         expect(pill.title).toBe("stopped");
+    });
+
+    it("gives the words to the tag under the pointer when two share a wrapper", () => {
+        const { container } = render(() => (
+            <RowHead>
+                <SwarmSeatPill seat={{ role: "tester", steward: true }} />
+            </RowHead>
+        ));
+        const [seat, steward] = container.querySelectorAll<HTMLElement>(".ui-tag");
+        const before = seat.title;
+        size(steward, 60, 30);
+        fireEvent.pointerOver(steward);
+        expect(steward.title).toBe("Steward");
+        expect(seat.title).toBe(before);
     });
 
     it("leaves a whole one alone", () => {

@@ -48,10 +48,12 @@ export function onCutTipPointerOver(e: Event): void {
     const target = e.target instanceof Element ? e.target : null;
     const item = target?.closest<HTMLElement>(ITEMS);
     if (!target || !item) return;
-    // The labelled element under the pointer, else the tag (a wrapper may sit around it), else the note itself.
+    // The labelled element under the pointer, else the tag under it, else the first tag (a wrapper may sit around
+    // it, and may hold two: a seat and a steward's), else the note itself.
     const labelled = target.closest<HTMLElement>("[title], [data-hover-tip]");
-    const mark =
-        labelled && item.contains(labelled) ? labelled : (item.querySelector<HTMLElement>(".ui-tag") ?? item);
+    const tagUnder = target.closest<HTMLElement>(".ui-tag");
+    const inItem = (el: HTMLElement | null) => (el && item.contains(el) ? el : null);
+    const mark = inItem(labelled) ?? inItem(tagUnder) ?? item.querySelector<HTMLElement>(".ui-tag") ?? item;
     // A tag with a detail has a tooltip of its own, which already has the words.
     if (mark.hasAttribute("aria-describedby")) return;
     labelWithWords(mark, isCut(mark) ? shownWords(mark) : null);
