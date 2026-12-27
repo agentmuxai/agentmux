@@ -91,8 +91,9 @@ export function ClearCompletedButton(props: { model: SwarmViewModel; count: numb
 /**
  * The agents of other AgentMux instances, as rows of the Swarm's one list after
  * this instance's own (docs/specs/SPEC_SWARM_REFINEMENTS_2026_10_17.md §5). Each
- * has the same selection checkbox as a local row and says where it runs: the
- * machine (and channel), how it was found, and its platform
+ * has the same selection checkbox as a local row. Where it runs (the machine and
+ * channel, how it was found, its platform) is on its computer's heading, or on
+ * the row itself where there is none
  * (SPEC_SWARM_OTHER_HOSTS_AND_CHANNELS_2026_10_02.md,
  * SPEC_SWARM_REMOTE_AGENTS_PLATFORM_TAG_AND_SELECTION_2026_10_03.md). A stale
  * agent can't be selected and says when it was last seen: it is about to
@@ -308,7 +309,7 @@ function createRowSources(node: Accessor<AgentTreeNode>) {
     // Ticks in the view rather than the model because promotion is time-based:
     // the list changes with the clock, not only with backend events.
     const tick = useTick(1000);
-    // When the agent last produced output: "3m ago" beside its name. The text
+    // When the agent last produced output: its age ("3m") beside a resting status. The text
     // changes about once a minute, so the 1 s tick re-renders nothing most ticks.
     const lastActive = createMemo(() => lastActiveMs(blockMeta()));
     const lastActiveText = createMemo(() => {

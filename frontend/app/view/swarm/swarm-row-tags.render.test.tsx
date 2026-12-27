@@ -9,6 +9,7 @@
  */
 
 import { cleanup, render } from "@solidjs/testing-library";
+import { Show } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const BLOCK = "tags-b1";
@@ -47,6 +48,7 @@ import { NO_BACKGROUND_TASKS } from "./swarm-background";
 import type { AgentTreeNode, SwarmViewModel } from "./swarm-model";
 import type { RemoteRow } from "./swarm-remote";
 import { StoppedAgents } from "./swarm-stopped-agents";
+import { RowHead } from "./swarm-row-head";
 import { AgentRow, RemoteAgentRow } from "./swarm-view";
 
 afterEach(() => {
@@ -223,5 +225,37 @@ describe("Fleet row marks", () => {
             <StoppedAgents agents={() => [stopped]} hasLive={() => false} onOpen={async () => undefined} onStart={async () => undefined} />
         ));
         expectSaidOnce(rows.container.querySelector(".swarm-stopped__row")!, ["2 held"]);
+    });
+
+    it("say where another computer's agent runs on the row itself when no heading does", () => {
+        const { container } = render(() => <RemoteAgentRow model={model} row={remoteRow(false)} />);
+        const marks = container.querySelector(".swarm-row-marks")!;
+        expect(marks.querySelector(".swarm-remote-title")!.textContent).toBe("Oak");
+        expect([...marks.querySelectorAll(":scope > .ui-tag")].map((t) => t.textContent)).toEqual(["LAN", "macOS"]);
+    });
+});
+
+describe("Fleet row head", () => {
+    it("builds its status and its buttons once", () => {
+        let made = 0;
+        const Probe = () => {
+            made++;
+            return <span>probe</span>;
+        };
+        render(() => (
+            <RowHead status={<Probe />} actions={<Probe />}>
+                <span>mark</span>
+            </RowHead>
+        ));
+        expect(made).toBe(2);
+    });
+
+    it("keeps no box for a status that turns out to be nothing", () => {
+        const { container } = render(() => (
+            <RowHead status={<Show when={false}>never</Show>}>
+                <span>mark</span>
+            </RowHead>
+        ));
+        expect(container.querySelector(".swarm-row-status")).toBeNull();
     });
 });

@@ -10,7 +10,7 @@
  * docs/specs/SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md
  */
 
-import { onMount, Show, type JSX } from "solid-js";
+import { children, onMount, Show, type JSX } from "solid-js";
 import { installCutTips } from "./swarm-row-cut-tips";
 
 export function RowHead(props: {
@@ -33,6 +33,10 @@ export function RowHead(props: {
     children: JSX.Element;
 }): JSX.Element {
     let line!: HTMLDivElement;
+    // Each read of a JSX prop builds it again, so what is both tested for and drawn is resolved once. A status that
+    // turns out to be nothing (another computer's row with no state to report) then keeps no box.
+    const status = children(() => props.status);
+    const actions = children(() => props.actions);
     onMount(() => installCutTips(line.ownerDocument.defaultView));
     return (
         <div class={`swarm-agent-row${props.class ? ` ${props.class}` : ""}`}>
@@ -42,9 +46,9 @@ export function RowHead(props: {
                 <span class="swarm-row-lead__chevron">{props.chevron}</span>
             </span>
             <div class="swarm-row-line" ref={line}>
-                <Show when={props.status}>
+                <Show when={status()}>
                     <span class="swarm-row-status" id={props.id && `${props.id}-status`}>
-                        {props.status}
+                        {status()}
                     </span>
                 </Show>
                 {props.identity}
@@ -52,8 +56,8 @@ export function RowHead(props: {
                     {props.children}
                 </span>
             </div>
-            <Show when={props.actions}>
-                <span class="swarm-row-actions">{props.actions}</span>
+            <Show when={actions()}>
+                <span class="swarm-row-actions">{actions()}</span>
             </Show>
         </div>
     );

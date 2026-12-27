@@ -1844,6 +1844,19 @@
     text-transform: uppercase;
     color: var(--secondary-text-color);
     border-bottom: 1px solid var(--border-color);
+    flex-wrap: wrap;
+    row-gap: 2px;
+
+    // The tags its rows leave out, in their own letters. They wrap under the name, and none is wider than the heading.
+    .ui-tag {
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        text-transform: none;
+        letter-spacing: normal;
+    }
 
     &:first-child {
         padding-top: 0;

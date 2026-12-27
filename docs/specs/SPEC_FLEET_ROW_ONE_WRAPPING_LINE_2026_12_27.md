@@ -61,7 +61,7 @@ It is one rule in the stylesheet, not a list of cases.
 
 Other rows use the same structure:
 
-- **Another computer's agent:** checkbox, empty Supervisor cell, icon, name (still the link that opens it), seat, "seen ...", status top right. Under its computer's heading the row has no computer name, no "LAN" and no platform tag: the heading says it. A row with no heading keeps them. The line under it and the pairing panel are unchanged.
+- **Another computer's agent:** checkbox, empty Supervisor cell, icon, name (still the link that opens it), seat, "seen ...", status top right. Under its computer's heading the row has no computer name, no "LAN" and no platform tag: the heading shows the name, with "LAN" and the platform as the same tags, which wrap under the name in a narrow pane. A row with no heading keeps them. The line under it and the pairing panel are unchanged.
 - **Stopped agent:** two empty cells, icon, name, seat, held messages; "stopped" at the top right, then Start and Open together at the row's end, on a line of their own where the name would otherwise be squeezed (at 300 px). No checkbox: a selection feeds Broadcast, Stop and Mode, which act on agents that run here or on another computer, and a stopped agent's two actions are already on its row. A box that nothing can act on would mislead. The cell stays empty so names line up.
 
 ## 4. One place for tags
@@ -117,7 +117,7 @@ Decided:
 1. Wrapped lines start under the icon.
 2. At 280 px and below, later lines use the whole width.
 3. A resting agent's age sits beside its status, not on the line.
-4. Rows under a computer's heading carry no computer name, "LAN" or platform tag.
+4. Rows under a computer's heading carry no computer name, "LAN" or platform tag; the heading carries all three.
 5. The privacy tag reads "Privacy: limited". The setting's own level keeps its name.
 6. No bare numbers: a message icon before unread messages, "4 hidden" for collapsed rows, "64k context" for context size.
 

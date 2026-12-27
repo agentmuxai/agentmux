@@ -13,6 +13,7 @@ import { paneZoom } from "@/app/store/pane-zoom-local";
 import { selectTrace } from "@/app/util/select-trace";
 import { createFrameMemo } from "@/util/frame-memo";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
+import { Tag } from "@/app/element/ui";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
 import { phaseToDisplayStatus } from "./swarm-display-status";
@@ -186,6 +187,7 @@ function OriginPart(props: {
                 <div class="swarm-origin-heading" role="heading" aria-level={2} data-origin={props.id}>
                     <span class="swarm-origin-heading__label">{props.part?.label}</span>
                     <span class="swarm-origin-heading__count">{props.part?.keys.length}</span>
+                    <For each={props.part?.tags}>{(tag) => <Tag size="xs">{tag}</Tag>}</For>
                 </div>
             </Show>
             <SwarmSeatList seats={props.seats} order={() => props.part?.keys ?? []}>
