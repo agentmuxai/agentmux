@@ -84,6 +84,7 @@ function setupComposerKeys(
         autocompleteIndex?: number;
         visibleSuggestion?: string;
         onStopAgentReturn?: boolean | void;
+        hasOnStopAgent?: boolean;
         onRecallLatestQueued?: () => Recalled | Promise<Recalled | null> | null;
     } = {},
 ): TestHarness {
@@ -144,14 +145,14 @@ function setupComposerKeys(
         const props: ComposerCallbacks = {
             onSendMessage,
             onTyping,
-            onStopAgent,
+            onStopAgent: options.hasOnStopAgent !== false ? onStopAgent : undefined,
             onRecallLatestQueued,
         };
 
         ctx = {
             props,
             textarea: () => textarea,
-            draftBlockId: options.draftBlockId !== undefined ? options.draftBlockId : "test-block",
+            draftBlockId: "draftBlockId" in options ? options.draftBlockId : "test-block",
             historyAgent: options.historyAgent !== undefined ? options.historyAgent : "test-agent",
             attachmentDraft: options.hasAttachmentDraft !== false ? (attachmentDraft as unknown as AttachmentDraft) : undefined,
             sentHistory,
@@ -425,6 +426,20 @@ describe("composer-keys", () => {
             expectCounts(h, {});
             expectState(h, { value: "a" });
         });
+
+        it("exactly one file attached is enough to move into tray", () => {
+            h = setupComposerKeys({ initialText: "a", selectionStart: 0, selectionEnd: 0, attachmentCount: 1 });
+            const { prevDefault } = pressKey(h, "Backspace");
+
+            expect(prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { focusLastTile: 1 });
+        });
+
+        it("with no attachmentDraft at all, Backspace at start does not throw", () => {
+            h = setupComposerKeys({ initialText: "a", selectionStart: 0, selectionEnd: 0, hasAttachmentDraft: false });
+            expect(() => pressKey(h, "Backspace")).not.toThrow();
+            expectCounts(h, { focusLastTile: 0 });
+        });
     });
 
     describe("3. PageUp and PageDown scrolling", () => {
@@ -509,6 +524,52 @@ describe("composer-keys", () => {
             expect(resArrow.prevDefault).not.toHaveBeenCalled();
             expectCounts(h, {});
             expectState(h, { value: "" });
+        });
+
+        it("Enter in an empty box with a suggestion does not take it", () => {
+            h = setupComposerKeys({ initialText: "", visibleSuggestion: "suggested prompt" });
+            const { prevDefault } = pressKey(h, "Enter");
+
+            expect(prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { suggestionTaken: 0, sendMessage: 0 });
+            expectState(h, { value: "" });
+        });
+
+        it("a box with only blanks does not take suggestion on Tab or ArrowRight", () => {
+            h = setupComposerKeys({ initialText: "   ", visibleSuggestion: "suggested prompt" });
+            const resTab = pressKey(h, "Tab");
+            expect(resTab.prevDefault).not.toHaveBeenCalled();
+            expectCounts(h, { suggestionTaken: 0 });
+            expectState(h, { value: "   " });
+
+            const resArrow = pressKey(h, "ArrowRight");
+            expect(resArrow.prevDefault).not.toHaveBeenCalled();
+            expectCounts(h, { suggestionTaken: 0 });
+            expectState(h, { value: "   " });
+        });
+
+        it("with no draftBlockId, suggestion is taken but not counted", () => {
+            h = setupComposerKeys({ initialText: "", visibleSuggestion: "suggested prompt", draftBlockId: undefined });
+            const { prevDefault } = pressKey(h, "Tab");
+
+            expect(prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { suggestionTaken: 0, typing: 1 });
+            expect(feedbackHub.noteSuggestionTaken).not.toHaveBeenCalled();
+            expectState(h, { value: "suggested prompt" });
+        });
+
+        it("suggestion starting with / fills in suggestion only and does not also accept autocomplete list entry", () => {
+            const commands = [{ name: "history" }] as unknown as SlashCommand[];
+            h = setupComposerKeys({
+                initialText: "",
+                visibleSuggestion: "/hist",
+                completions: commands,
+            });
+
+            const resTab = pressKey(h, "Tab");
+            expect(resTab.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { typing: 1, sendMessage: 0, suggestionTaken: 1 });
+            expectState(h, { value: "/hist" });
         });
     });
 
@@ -599,6 +660,50 @@ describe("composer-keys", () => {
             expectState(h, { value: "", autocompletePrefix: null });
         });
 
+        it("Enter takes the selected row (index 1 of 3), not the first", () => {
+            h = setupComposerKeys({
+                initialText: "/h",
+                autocompletePrefix: "h",
+                completions: commands,
+                autocompleteIndex: 1, // "history"
+            });
+
+            const res = pressKey(h, "Enter");
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { typing: 2, sendMessage: 1, maskSuggestion: 1 });
+            expect(h.callbacks.onSendMessage).toHaveBeenCalledWith("/history ");
+            expectState(h, { value: "", autocompletePrefix: null });
+        });
+
+        it("Enter with an index past the list sends nothing", () => {
+            h = setupComposerKeys({
+                initialText: "/h",
+                autocompletePrefix: "h",
+                completions: commands,
+                autocompleteIndex: 99,
+            });
+
+            const res = pressKey(h, "Enter");
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { sendMessage: 0 });
+            expectState(h, { value: "/h" });
+        });
+
+        it("Shift+Enter with list open fills in completion and sends", () => {
+            h = setupComposerKeys({
+                initialText: "/h",
+                autocompletePrefix: "h",
+                completions: commands,
+                autocompleteIndex: 0,
+            });
+
+            const res = pressKey(h, "Enter", { shiftKey: true });
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { typing: 2, sendMessage: 1, maskSuggestion: 1 });
+            expect(h.callbacks.onSendMessage).toHaveBeenCalledWith("/help ");
+            expectState(h, { value: "", autocompletePrefix: null });
+        });
+
         it("Escape closes dropdown without clearing text or stopping agent", () => {
             h = setupComposerKeys({
                 initialText: "/h",
@@ -634,6 +739,15 @@ describe("composer-keys", () => {
     });
 
     describe("6. Ctrl+R history search", () => {
+        it("a plain r without Ctrl does not open history search", () => {
+            h = setupComposerKeys({ historyAgent: "my-agent" });
+            const res = pressKey(h, "r");
+
+            expect(res.prevDefault).not.toHaveBeenCalled();
+            expectCounts(h, { historySearch: 0 });
+            expect(h.setHistorySearch).not.toHaveBeenCalled();
+        });
+
         it("Ctrl+R opens history search only when historyAgent is set and no extra modifiers", () => {
             h = setupComposerKeys({ historyAgent: "my-agent" });
             const res = pressKey(h, "r", { ctrlKey: true });
@@ -753,6 +867,50 @@ describe("composer-keys", () => {
             // History walk stepped back instead!
             expectState(h, { value: "sent msg", histPos: 0 });
         });
+
+        it("ArrowDown in an empty box does not recall queued message", () => {
+            h = setupComposerKeys({
+                initialText: "",
+                onRecallLatestQueued: () => ({ text: "queued" }),
+            });
+
+            const res = pressKey(h, "ArrowDown");
+            expect(res.prevDefault).not.toHaveBeenCalled();
+            expectCounts(h, { recallQueued: 0 });
+            expectState(h, { value: "" });
+        });
+
+        it("recall promise that answers null changes nothing, also with text typed meanwhile", async () => {
+            let resolveRecall!: (r: Recalled | null) => void;
+            const promise = new Promise<Recalled | null>((resolve) => {
+                resolveRecall = resolve;
+            });
+
+            h = setupComposerKeys({
+                initialText: "",
+                onRecallLatestQueued: () => promise,
+            });
+
+            pressKey(h, "ArrowUp");
+            h.textarea.value = "typed meanwhile";
+            resolveRecall(null);
+            await promise;
+
+            expectState(h, { value: "typed meanwhile" });
+        });
+
+        it("recalled message with empty attachments list does not call restoreRefs", () => {
+            h = setupComposerKeys({
+                initialText: "",
+                onRecallLatestQueued: () => ({ text: "recalled", attachments: [] }),
+            });
+
+            const res = pressKey(h, "ArrowUp");
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { recallQueued: 1, typing: 1 });
+            expectState(h, { value: "recalled" });
+            expect(h.attachmentDraft.restoreRefs).not.toHaveBeenCalled();
+        });
     });
 
     describe("8. Sent-message history walk", () => {
@@ -786,6 +944,32 @@ describe("composer-keys", () => {
             const res4 = pressKey(h, "ArrowUp");
             expect(res4.prevDefault).not.toHaveBeenCalled();
             expectState(h, { value: "first", histPos: 0 });
+        });
+
+        it("ArrowUp twice from typed draft keeps original typed draft, and ArrowDown brings it back", () => {
+            h = setupComposerKeys({
+                initialText: "typed draft",
+                selectionStart: 0,
+                selectionEnd: 0,
+                sentHistory: ["entry1", "entry2"],
+                histPos: 2,
+            });
+
+            // ArrowUp 1: steps to entry2, stashes hist.draft = "typed draft"
+            pressKey(h, "ArrowUp");
+            expectState(h, { value: "entry2", histPos: 1, histDraft: "typed draft" });
+
+            // ArrowUp 2: steps to entry1; hist.draft remains "typed draft" (navigating was true)
+            pressKey(h, "ArrowUp");
+            expectState(h, { value: "entry1", histPos: 0, histDraft: "typed draft" });
+
+            // ArrowDown 1: steps forward to entry2
+            pressKey(h, "ArrowDown");
+            expectState(h, { value: "entry2", histPos: 1 });
+
+            // ArrowDown 2: steps forward to live draft
+            pressKey(h, "ArrowDown");
+            expectState(h, { value: "typed draft", histPos: 2 });
         });
 
         it("ArrowUp does not walk history when caret is not at start", () => {
@@ -897,6 +1081,50 @@ describe("composer-keys", () => {
             expect(hub.loadOlderAgentHistory).not.toHaveBeenCalled();
         });
 
+        it("position 11 does not ask for older page, position 10 does", () => {
+            // Position 11
+            h = setupComposerKeys({
+                initialText: "x",
+                selectionStart: 0,
+                selectionEnd: 0,
+                sentHistory: Array.from({ length: 20 }, (_, i) => `msg-${i}`),
+                histPos: 11,
+                historyAgent: "agent-1",
+            });
+            pressKey(h, "ArrowUp");
+            expect(hub.loadOlderAgentHistory).not.toHaveBeenCalled();
+
+            h.dispose();
+            h.textarea.remove();
+            hub.loadOlderAgentHistory.mockClear();
+
+            // Position 10
+            h = setupComposerKeys({
+                initialText: "x",
+                selectionStart: 0,
+                selectionEnd: 0,
+                sentHistory: Array.from({ length: 20 }, (_, i) => `msg-${i}`),
+                histPos: 10,
+                historyAgent: "agent-1",
+            });
+            pressKey(h, "ArrowUp");
+            expect(hub.loadOlderAgentHistory).toHaveBeenCalledWith("agent-1");
+        });
+
+        it("ArrowDown at position 10 or lower with caret at start does not ask for older page", () => {
+            h = setupComposerKeys({
+                initialText: "first",
+                selectionStart: 0,
+                selectionEnd: 0,
+                sentHistory: ["first", "second"],
+                histPos: 0,
+                historyAgent: "agent-1",
+            });
+
+            pressKey(h, "ArrowDown");
+            expect(hub.loadOlderAgentHistory).not.toHaveBeenCalled();
+        });
+
         it("modified arrow keys do not walk history", () => {
             h = setupComposerKeys({
                 initialText: "test",
@@ -915,6 +1143,36 @@ describe("composer-keys", () => {
     });
 
     describe("9. Undo (Ctrl+Z, Cmd+Z)", () => {
+        it("a plain z without Ctrl/Cmd does not bring back Esc-cleared draft", () => {
+            h = setupComposerKeys({ initialText: "draft" });
+            pressKey(h, "Escape");
+            expectState(h, { value: "", escClearedDraft: "draft", undoWhile: "" });
+
+            const res = pressKey(h, "z");
+            expect(res.prevDefault).not.toHaveBeenCalled();
+            expectState(h, { value: "", escClearedDraft: "draft" });
+        });
+
+        it("Ctrl+Z with Caps Lock (key uppercase Z, no Shift) undoes too", () => {
+            h = setupComposerKeys({ initialText: "draft" });
+            pressKey(h, "Escape");
+            expectState(h, { value: "", escClearedDraft: "draft", undoWhile: "" });
+
+            const res = pressKey(h, "Z", { ctrlKey: true, shiftKey: false });
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectState(h, { value: "draft" });
+        });
+
+        it("an empty kept draft (empty string) is restored by Ctrl+Z", () => {
+            h = setupComposerKeys({ initialText: "picked search result" });
+            h.ctx.escClearedDraft = "";
+            h.ctx.undoWhile = "picked search result";
+
+            const res = pressKey(h, "z", { ctrlKey: true });
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expectState(h, { value: "" });
+        });
+
         it("restores Esc-cleared draft while text matches undoWhile and prevents default", () => {
             h = setupComposerKeys({ initialText: "cleared draft" });
             // Esc clears it and sets escClearedDraft & undoWhile
@@ -1010,6 +1268,13 @@ describe("composer-keys", () => {
             const res = pressKey(h, "Escape");
             expect(res.prevDefault).not.toHaveBeenCalled();
             expectCounts(h, { stopAgent: 1 });
+        });
+
+        it("Escape in empty box with no onStopAgent does not throw and is stopped", () => {
+            h = setupComposerKeys({ initialText: "", hasOnStopAgent: false });
+            const res = pressKey(h, "Escape");
+
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
         });
     });
 
