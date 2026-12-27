@@ -347,7 +347,7 @@ async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<
         if let Some(name) = host::who_stopped(&pane.peer_id) {
             pane.facts.lock().listed_host = Some(name);
         }
-        let message = "This computer is not set up to watch that computer any more. Open the agent again from Fleet.".to_string();
+        let message = "This view's connection to that computer is gone. Open the agent again from Fleet.".to_string();
         return Err(Refusal::Refused { status: 401, reason: "forgotten".into(), error: message });
     };
     if !kept.install_id.is_empty() {
