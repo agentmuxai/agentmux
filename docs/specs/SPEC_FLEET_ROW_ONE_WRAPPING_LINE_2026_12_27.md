@@ -70,7 +70,7 @@ Other rows use the same structure:
 
 A test (`swarm-row-tags.render.test.tsx`) draws each row kind with every mark on and fails if one is drawn in the card outside the line. The privacy and spend chips are plain tags: they no longer bring a line of their own.
 
-A cut tag's tooltip is filled in by one listener per window (`swarm-row-cut-tips.ts`), before the shared tooltip reads the label.
+A cut tag's tooltip is filled in by one listener per window (`swarm-row-cut-tips.ts`), before the shared tooltip reads the label. It leaves a tag's screen-reader word out, and adds nothing to a tooltip that already starts with the words. The held and tools notes have a popup of their own, which starts with their words.
 
 The Supervisor button draws its icon only; `SupervisorWords` draws its words as a tag.
 
@@ -83,8 +83,9 @@ The row's card is labelled with the name and then the status, and described by t
 | A 32-letter name | Shown whole. It wraps at hyphens and spaces, and inside a word only if the word is longer than a whole line. |
 | No tags | One line, 36 px minimum. |
 | Every tag at once | The row grows: about 180 px tall at 520, more when narrower, with the lines under it. Nothing is hidden. |
-| Narrowing from 300 px | A stopped agent's Start and Open stay side by side, on the next line when they do not fit. Nothing runs past the row. The status word is not cut. |
+| Narrowing from 300 px | A stopped agent's Start and Open stay side by side, on the next line when they do not fit, and one under the other where the row is narrower than the two. At 160 px and below its row drops the empty checkbox and Supervisor cells. Nothing runs past the row. The status word is not cut. |
 | 128 px, the narrowest a pane goes | Rows take 2 to 7 tag lines, and long tags are cut ("Leader · modul..."). A long status may start under the checkbox and the Supervisor button. |
+| 128 px at 200% zoom (56 px of list) | The row gives up most of its side margin, the checkbox and the Supervisor button may stack, the status takes a line of its own, and tags take one line each. |
 | Wide | Most rows are one line plus the lines under it. |
 | Zoom | Zoom narrows the pane in CSS px, so the width rule applies. |
 | Long status against a long name | The status takes at most 60% and is cut; the full words are in its tooltip and the activity line. "Check now" is its icon alone below 620 px. |
