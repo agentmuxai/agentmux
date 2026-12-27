@@ -43,9 +43,9 @@ fn chosen(answers: &Answers, instances: &HashMap<String, LanInstance>) -> Vec<(S
 #[test]
 fn of_two_that_answer_at_one_address_the_one_known_longer_is_chosen() {
     let answers = Answers::default();
-    let (working, claim) = (entry(OLD, 29701, "a", 100, 500), entry(OLD, 29703, "b", 200, 500));
-    let mut instances = table(&[("one", &working), ("two", &claim)]);
-    answers.round(&[answered(&working), answered(&claim)], &mut instances);
+    let (working, later) = (entry(OLD, 29701, "a", 100, 500), entry(OLD, 29703, "b", 200, 500));
+    let mut instances = table(&[("one", &working), ("two", &later)]);
+    answers.round(&[answered(&working), answered(&later)], &mut instances);
     assert_eq!(chosen(&answers, &instances), [(OLD.to_string(), 29701)]);
 }
 

@@ -4,9 +4,9 @@
 //! The entry a computer leaves behind when its AgentMux restarts, and which entry of an install to send to.
 //!
 //! The table is keyed by the service name, which carries the web port, so a restart on another port adds an entry beside
-//! the old one, and the old one stays until its record expires. An announcement is only a claim, so none removes an
-//! entry. An entry is not listed once it gives no answer (no connection, or 401) while another entry of the same install
-//! on that computer and channel does answer, and it leaves the table after two such rounds if it had answered before.
+//! the old one, and the old one stays until its record expires. No announcement removes an entry. An entry is not listed
+//! once it gives no answer (no connection, or 401) while another entry of the same install on that computer and channel
+//! does answer, and it leaves the table after two such rounds if it had answered before.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -80,7 +80,7 @@ impl Answers {
 
     /// The entry of `entries`, all of one install, to send to: one that has not stopped answering, then one that has
     /// answered, then the install's first address, then the better address. Of two that answer, the one known longer, so
-    /// a new claim does not take over from one that works; of two never polled, the one heard from last.
+    /// a later entry does not take over from one that works; of two never polled, the one heard from last.
     fn best(&self, entries: impl Iterator<Item = LanInstance>) -> Option<LanInstance> {
         let unanswered = self.unanswered.lock();
         let home = self.home.lock();

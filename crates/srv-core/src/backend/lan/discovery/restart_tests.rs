@@ -108,9 +108,9 @@ async fn another_channel_and_another_install_on_the_same_computer_are_left_alone
 }
 
 #[tokio::test]
-async fn a_new_claim_that_does_not_answer_removes_nothing() {
-    let (running, claimed) = (answering("200 OK").await, closed().await);
-    let discovery = table(vec![entry("install-a", "stable", running, "k", now() - 20), entry("install-a", "stable", claimed, "other", 0)]);
+async fn a_new_entry_that_does_not_answer_removes_nothing() {
+    let (running, other) = (answering("200 OK").await, closed().await);
+    let discovery = table(vec![entry("install-a", "stable", running, "k", now() - 20), entry("install-a", "stable", other, "other", 0)]);
     poll(&discovery).await;
     poll(&discovery).await;
     assert_eq!(discovery.instances.read().len(), 2);
