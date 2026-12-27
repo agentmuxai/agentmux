@@ -27,6 +27,11 @@ struct Starting {
 }
 
 fn starting_agent() -> Starting {
+    starting_agent_under(None)
+}
+
+/// [`starting_agent`], with its pane registered as `name` where that is not the slug a sender writes to.
+fn starting_agent_under(name: Option<&str>) -> Starting {
     let mut state = test_state();
     state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
     let (controller, asked, deliveries) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
@@ -46,7 +51,8 @@ fn starting_agent() -> Starting {
     state.mstore.agent_def_insert(&mut def).unwrap();
     let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     state.mstore.insert(&mut block).unwrap();
-    state.reactive_handler.register_agent_full(&slug, &block.oid, None, 0, None, Some(&uid), "test").unwrap();
+    let registered = name.map_or_else(|| slug.clone(), |name| format!("{name}-{slug}"));
+    state.reactive_handler.register_agent_full(&registered, &block.oid, None, 0, None, Some(&uid), "test").unwrap();
     testing::without_controller(&block.oid);
     Starting { state, uid, slug, block_id: block.oid, controller, asked, deliveries }
 }
@@ -126,6 +132,39 @@ async fn a_message_sent_while_the_pane_has_no_controller_is_held_until_it_regist
     let outcomes = replay_pass(&t.state).await;
     assert!(outcomes.contains(&("req-new".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
     assert_eq!(t.deliveries.lock().unwrap().len(), 1);
+}
+
+/// The pane registers after the name lookup found nobody: the delivery by UID finds it, with no controller yet. That is
+/// an agent starting, so the message is held, not answered with the error, and delivered once.
+#[tokio::test]
+async fn a_message_that_reaches_the_pane_by_uid_before_its_controller_is_held_and_delivered_once() {
+    let t = starting_agent_under(Some("pane"));
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-uid")).await;
+    assert_eq!(v["held"], true, "{v}");
+    assert_eq!(v["held_reason"], "starting", "{v}");
+    assert_eq!(attempts(&t, "req-uid"), Some(0));
+    assert!(t.deliveries.lock().unwrap().is_empty());
+
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.contains(&("req-uid".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1);
+    assert_eq!(attempts(&t, "req-uid"), None);
+}
+
+/// Any other refusal on that path is the running agent's own answer: returned to the sender, and nothing is held.
+#[tokio::test]
+async fn a_refusal_by_the_agent_reached_by_uid_is_returned_and_not_held() {
+    let t = starting_agent_under(Some("pane"));
+    t.state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Err("made-up refusal".to_string())));
+    testing::controller_arrived(&t.block_id);
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-no")).await;
+    assert!(v.get("held").is_none(), "{v}");
+    assert_eq!(v["success"], false, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("made-up refusal"), "{v}");
+    assert_eq!(attempts(&t, "req-no"), None);
 }
 
 /// An urgent resend that was itself held (its pane had no controller) lands through the replay: the copies it replaced are told then.
