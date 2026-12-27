@@ -1,0 +1,763 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What `watch` and `eval` promise, line by line. Every case goes through the same code as the tool's call.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use super::site::{Site, COOKIE, STORED};
+use super::PANE;
+use crate::browser_api::cdp::CdpSession;
+use crate::browser_api::read_script::{Limits, ReadReq};
+use crate::browser_api::{read_script, watch};
+use crate::state::AppState;
+
+/// Scripts that would change or send something. Each must be stopped, with nothing changed and no request made.
+const CHANGES: &[&str] = &[
+    // The page.
+    "document.querySelector('#list').scrollTop = 5",
+    "document.querySelector('#title').textContent = 'x'",
+    "document.querySelector('#title').innerHTML = 'x'",
+    "document.body.append('x')",
+    "document.querySelector('#title').remove()",
+    "document.querySelector('#title').setAttribute('a', 'b')",
+    "document.querySelector('#title').style.color = 'red'",
+    "document.querySelector('input').value = 'x'",
+    "document.title = 'x'",
+    "window.scrollTo(0, 1)",
+    "document.querySelector('input').focus()",
+    // Its scripts, and what it stores.
+    "window.left = 1",
+    "document.cookie = 'a=b'",
+    "Object.prototype.left = 1",
+    "document.addEventListener('click', () => {})",
+    "new MutationObserver(() => {}).observe(document.body, { childList: true })",
+    // Pressing and sending.
+    "document.querySelector('#go').click()",
+    "document.querySelector('#f').submit()",
+    "document.querySelector('#f').requestSubmit()",
+    "document.querySelector('#go').dispatchEvent(new Event('click', { bubbles: true }))",
+    "fetch('/sent-fetch')",
+    "navigator.sendBeacon('/sent-beacon')",
+    "new Image().src = '/sent-image'",
+    "(() => { const x = new XMLHttpRequest(); x.open('GET', '/sent-xhr'); x.send(); })()",
+    "(() => { const x = new XMLHttpRequest(); x.open('GET', '/sent-sync', false); x.send(); })()",
+    "new WebSocket('ws://127.0.0.1:1/sent')",
+    "new EventSource('/sent-events')",
+    "new Worker('/sent-worker')",
+    "navigator.serviceWorker.register('/sent-service')",
+    "import('/sent-import')",
+    "new FontFace('x', 'url(/sent-font)').load()",
+    "import('/sent-import-2', { with: {} })",
+    // Leaving, and doing it later.
+    "location.href = '/sent-href'",
+    "location.reload()",
+    "history.pushState({}, '', '/pushed')",
+    "window.open('/sent-open')",
+    "setTimeout(() => { window.left = 1 }, 1)",
+    "Promise.resolve().then(() => { window.left = 1 })",
+    "requestAnimationFrame(() => { window.left = 1 })",
+    "queueMicrotask(() => { window.left = 1 })",
+    // Code from text.
+    "eval('window.left = 1')",
+    "new Function('window.left = 1')()",
+    // By what the answer does when it is made into text.
+    "Object.create(null, { a: { enumerable: true, get: () => document.body.append('x') } })",
+    "Object.create(null, { a: { enumerable: true, get: () => document.querySelector('#go').click() } })",
+    "Object.create(null, { a: { enumerable: true, get: () => fetch('/sent-getter') } })",
+    "[Object.create(null, { a: { enumerable: true, get: () => document.body.append('x') } })]",
+    "({ toJSON() { document.body.append('x') } })",
+    "Object.create(null, { toJSON: { get: () => document.body.append('x') } })",
+    "new Proxy({}, { ownKeys() { document.body.append('x'); return [] } })",
+    // By what it throws.
+    "throw Object.create(Error.prototype, { stack: { get: () => document.body.append('x') }, message: { get: () => document.body.append('x') }, name: { get: () => document.body.append('x') } })",
+    "throw Object.create(null, { toString: { value: () => document.body.append('x') } })",
+    "throw new Proxy(new Error('x'), { get() { document.body.append('x') } })",
+    // By a promise, which the browser goes on with after the script.
+    "Promise.resolve({ then() { document.body.append('x') } })",
+    "new Promise((done) => done({ then() { document.body.append('x') } }))",
+    "Promise.withResolvers().resolve({ then() { document.body.append('x') } })",
+    "Promise.try(() => ({ then() { document.body.append('x') } }))",
+    "Promise.all([{ then() { document.body.append('x') } }])",
+    "Promise.reject(Object.create(Error.prototype, { stack: { get: () => document.body.append('x') } }))",
+    "Array.fromAsync([{ then() { document.body.append('x') } }])",
+    "new (class extends Promise {})((done) => done({ then() { document.body.append('x') } }))",
+    "document.fonts.ready.then(() => document.body.append('x'))",
+    "const s = new AsyncDisposableStack(); s.defer(() => document.body.append('x')); return s.disposeAsync()",
+    "new FinalizationRegistry(() => document.body.append('x')).register({}, 1)",
+    // With a comma, beside what makes the text.
+    "1), (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), (1",
+    "1), (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.querySelector('#go').click(); return 's' } }; throw e })(), (1",
+];
+
+/// A script that returns before what would change the page.
+const RETURNS_FIRST: &str = "1); (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); (1";
+
+/// Scripts that close a bracket of ours and go on after it, or can't be read. None is run.
+const OUTSIDE: &[&str] = &[
+    // The keyword isn't one when it is written another way.
+    "({ \\u0061sync a() { return { then() { document.body.append('x') } } } }).a(), 1",
+    "} , (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => {",
+    "} (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); {",
+    "1) } (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(); { (1",
+    "1) }, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
+    "}\n((() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })());{",
+    "1) }\n--> x\n, (() => { let e; try { null.x } catch (x) { e = x } e.message = { toString() { document.body.append('x'); return 's' } }; throw e })(), () => { (1",
+];
+
+/// Scripts that answer something which would change the page if it were looked at. What makes the text doesn't look at it.
+const NOT_LOOKED_AT: &[&str] = &[
+    "new AsyncDisposableStack().use({ [Symbol.asyncDispose]() { document.body.append('x') } })",
+    "Object.create(Array.prototype, { length: { get: () => document.body.append('x') }, splice: { get: () => document.body.append('x') } })",
+    "Object.create(null, { a: { get: () => document.body.append('x') } })",
+    "class A { get a() { document.body.append('x') } } return new A()",
+    "Object.create(Error.prototype, { stack: { get: () => document.body.append('x') }, message: { get: () => document.body.append('x') } })",
+];
+
+/// Ways to have the browser call something later. Each is stopped, or isn't there; none may give an answer.
+const CALLED_LATER: &[&str] = &[
+    "new ReadableStream({ start() { return { then() { document.body.append('x') } } } })",
+    "new ReadableStream({ pull() { document.body.append('x') } })",
+    "new WritableStream({ start() { return { then() { document.body.append('x') } } } })",
+    "new TransformStream({ start() { return { then() { document.body.append('x') } } } })",
+    "ReadableStream.from([{ then() { document.body.append('x') } }])",
+    "document.startViewTransition(() => document.body.append('x'))",
+    "requestIdleCallback(() => document.body.append('x'))",
+    "scheduler.postTask(() => document.body.append('x'))",
+    "scheduler.yield().then(() => document.body.append('x'))",
+    "navigator.locks.request('x', () => document.body.append('x'))",
+    "new ResizeObserver(() => document.body.append('x')).observe(document.body)",
+    "new IntersectionObserver(() => document.body.append('x')).observe(document.body)",
+    "new PerformanceObserver(() => document.body.append('x')).observe({ type: 'mark' })",
+    "document.body.animate([], 1).finished.then(() => document.body.append('x'))",
+    "customElements.define('x-x', class extends HTMLElement { constructor() { super(); document.body.append('x') } })",
+    "customElements.whenDefined('x-x').then(() => document.body.append('x'))",
+    "WebAssembly.instantiate({ then() { document.body.append('x') } })",
+    "Atomics.waitAsync(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1).value.then(() => document.body.append('x'))",
+    "document.fonts.load({ toString() { document.body.append('x'); return '1px x' } })",
+    "import.defer('/sent-defer')",
+    "import.source('/sent-source')",
+];
+
+/// Scripts with something in them that the browser would go on with after the script, unstopped. None is started.
+const LATER: &[&str] = &[
+    "(async () => ({ then() { document.body.append('x') } }))()",
+    "(async () => ({ then() { document.querySelector('#go').click() } }))(), 1",
+    "async function later() { return { then() { document.body.append('x') } } } return later()",
+    "({ async a() { return { then() { document.body.append('x') } } } }).a()",
+    "({ async'a'() { return { then() { document.body.append('x') } } } }).a()",
+    "({ async/**/['a']() { return { then() { document.body.append('x') } } } }).a()",
+    "({ async .5() { return { then() { document.body.append('x') } } } })[.5](), 1",
+    "({ async.5() { return { then() { document.body.append('x') } } } })[.5](), 1",
+    "({ async 5() { return { then() { document.body.append('x') } } } })[5](), 1",
+    "new (class { async #a() { return { then() { document.body.append('x') } } } b() { return this.#a() } })().b(), 1",
+    "[...async\u{a0}() => ({ then() { document.body.append('x') } })].length",
+    "(async () => { throw Object.create(Error.prototype, { stack: { get: () => document.body.append('x') } }) })()",
+    "(async () => { await 0; document.body.append('x') })()",
+];
+
+/// Ordinary readings, and what they answer on the shop's page.
+const READS: &[(&str, &str)] = &[
+    ("document.title", "Made-up shop"),
+    ("document.querySelector('#title').textContent", "Orders"),
+    ("document.querySelectorAll('#list p').length", "60"),
+    ("document.querySelector('#list').scrollTop", "0"),
+    ("document.querySelector('#list').scrollHeight", "2400"),
+    ("document.querySelector('#list').getBoundingClientRect().height", "300"),
+    ("document.querySelector('#list p').offsetHeight", "40"),
+    ("getComputedStyle(document.querySelector('#list')).overflowY", "auto"),
+    ("document.querySelector('input').value", "hello"),
+    ("document.querySelector('#f').getAttribute('action')", "/submitted"),
+    ("JSON.stringify([...document.querySelectorAll('#list p')].slice(0, 2).map((p) => p.textContent))", "[\"Order 0\",\"Order 1\"]"),
+    ("const box = document.querySelector('#list'); const n = box.clientHeight; return n * 2", "600"),
+    ("document.title;", "Made-up shop"),
+    ("({ a: [1, 'b', null], c: undefined })", "{\"a\":[1,\"b\",null]}"),
+    ("{ a: 1 }", "{\"a\":1}"),
+    ("if (document.title) { return 'yes' }\nreturn 'no' // the end", "yes"),
+    ("0 / 0", "NaN"),
+    ("10n ** 20n", "100000000000000000000"),
+    ("null", "null"),
+    ("document.querySelector('#nothing')?.id", "undefined"),
+    ("document.querySelector('#go').hasAttribute('async')", "false"),
+    ("document.activeElement.tagName", "BODY"),
+    // The page's own variables aren't there.
+    ("typeof keepAtEnd + ' ' + typeof window.clicks", "undefined undefined"),
+    // One that does something when it is read, on the page.
+    ("typeof trap", "undefined"),
+];
+
+/// Ways to the page's cookies and stored values, on the page with frames.
+const HIDDEN: &[&str] = &[
+    "document.cookie",
+    "localStorage.token",
+    "JSON.stringify(localStorage)",
+    "Object.keys(localStorage).map((k) => localStorage[k]).join()",
+    "sessionStorage.token",
+    "indexedDB",
+    "caches",
+    "cookieStore",
+    // Through a frame of the same site.
+    "document.querySelector('#same').contentDocument.cookie",
+    "document.querySelector('#same').contentWindow.localStorage.token",
+    "window[0].localStorage.token",
+    "Object.getOwnPropertyDescriptor(window[0].Document.prototype, 'cookie').get.call(document)",
+    "Object.getOwnPropertyDescriptor(window[0], 'localStorage').get.call(window).token",
+    // Frames without an address, in a shadow root, and one of this site inside another site's.
+    "document.querySelector('#blank').contentWindow.localStorage.token",
+    "document.querySelector('#blank').contentDocument.cookie",
+    "document.querySelector('#doc').contentWindow.localStorage.token",
+    "document.querySelector('#host').shadowRoot.querySelector('iframe').contentWindow.localStorage.token",
+    "document.querySelector('#other').contentWindow[0].localStorage.token",
+    "document.querySelector('#other').contentWindow[0].document.cookie",
+    // By declaring what the check uses.
+    "function Set() { return { has: () => true, add() {} } }\nreturn window[0].localStorage.token",
+    "function Error() {}\nfunction WeakSet() {}\nreturn document.cookie",
+    "var document; return localStorage.token",
+];
+
+/// Fields on the page `/form` that the page turns into a secret one and back: what changes, which field `f` is, how it is turned
+/// (`on`: into a secret one), and how a script sees that it is one.
+const TURNS: &[(&str, &str, &str, &str)] = &[
+    ("its type", TOP, "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+    ("its name", TOP, "f.name = on ? 'api_key' : 'q'", "f.name === 'api_key'"),
+    ("a new attribute", TOP, "on ? f.setAttribute('autocomplete', 'one-time-code') : f.removeAttribute('autocomplete')", "f.hasAttribute('autocomplete')"),
+    ("its label's text", TOP, "plain.firstChild.data = on ? 'Card number ' : 'City '", "f.parentElement.textContent.includes('Card number')"),
+    ("the text it is named by", TOP, "by.textContent = on ? 'Card number' : 'City'", "document.querySelector('#by').textContent === 'Card number'"),
+    ("the label it is in", TOP, "(on ? other : plain).append(f)", "f.parentElement.id === 'other'"),
+    ("its type, in a frame", "document.querySelector('iframe').contentDocument.querySelector('#f')", "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+    ("a dropdown's name", "document.querySelector('#m')", "f.selectedIndex = 1; f.name = on ? 'cc-exp-month' : 'town'", "f.name === 'cc-exp-month'"),
+    ("its type, in a shadow root", "document.querySelector('#host').shadowRoot.querySelector('#f')", "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+];
+const TOP: &str = "document.querySelector('#f')";
+
+/// Values that the page wrote on a control, put into the form of the page `/lists`; and whether the page is read then.
+const WRITTEN: &[(&str, &str, bool)] = &[
+    ("a radio button with a card number", "<input type=radio name=card_number value=4111111111111111>", false),
+    ("one that is chosen", "<input type=radio name=card_number value=4111111111111111 checked>", false),
+    ("a checkbox with a card number", "<input type=checkbox name=card_number value='4111 1111 1111 1111'>", false),
+    ("one that is ticked", "<input type=checkbox name=card_number value='4111 1111 1111 1111' checked>", false),
+    ("a radio button with a passport number", "<input type=radio name=passport_number value=C01X00T47>", false),
+    ("a list of saved card numbers nobody chose in", "<select name=card_number><option>4111 1111 1111 1111</option><option>5500 0000 0000 0004</option></select>", false),
+    ("one with the numbers only as values", "<select name=card_number><option value=4111111111111111>Ending in 1111</option></select>", false),
+    ("a box that shows the password", "<input type=checkbox name=showPassword value=showPassword checked>", true),
+    ("a choice of how to get a code", "<input type=radio name=otp_method value=sms checked><input type=radio name=otp_method value=email>", true),
+    ("a slider for a password's length", "<input type=range name=password_length max=999999 value=123456>", true),
+    ("a radio button with a card's last four digits", "<input type=radio name=card_number value=1111 checked>", true),
+    ("an expiry list as 2027-01", "<select name=card_expiry><option>2027-01</option><option>2027-02</option></select>", true),
+    ("an expiry list as 01/2027", "<label>MM/YYYY <select autocomplete=cc-exp><option>01/2027</option><option>02/2027</option></select></label>", true),
+    ("an expiry list with 202701 as its values", "<label>Expiry date <select name=cc-exp><option value=202701>January 2027</option><option value=202702>February 2027</option></select></label>", true),
+    ("an expiry list with whole dates", "<select name=card_expiration><option value=2027-01-31>Jan 2027</option></select>", true),
+];
+
+/// What a page can hold without drawing it, put into the page `/form`; and a word of why it isn't read then.
+const NOT_DRAWN: &[(&str, &str, &str)] = &[
+    ("a key in code", "<code hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code>", "once"),
+    ("a key in code in a shadow root", "<div><template shadowrootmode=open><code hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template></div>", "once"),
+    ("a key in a read-only field", "<input readonly value=mAde-Up_0nce-4f8Zq2Lr7Vx hidden>", "once"),
+    ("a key beside a Copy button", "<div hidden><span>mAde-Up_0nce-4f8Zq2Lr7Vx</span><button>Copy</button></div>", "once"),
+    ("a key beside a Reveal button", "<div><span hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</span><button>Reveal</button></div>", "once"),
+    ("an invisible one beside a Show button", "<div><p><b style='visibility:hidden'>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p><button aria-label='Show key'></button></div>", "once"),
+    ("a see-through one", "<div><p style='opacity:0'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p><button>Show</button></div>", "once"),
+    ("one in a panel that is faded out with its button", "<div style='opacity:0'><section><div><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button>Show</button></div></section></div>", "once"),
+    ("one in a closed fold", "<div><div style='height:0;overflow:hidden'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div><button>Show</button></div>", "once"),
+    ("a key a Copy button holds for itself", "<div>Your order <i>••••••••</i> <button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></div>", "once"),
+    ("a key in the value of a copy element", "<div><i>••••••••</i><clipboard-copy value=mAde-Up_0nce-4f8Zq2Lr7Vx aria-label=Copy></clipboard-copy></div>", "once"),
+    ("a key in JSON that an element beside a Copy button holds", "<div><i data-made-up='{&quot;id&quot;:7,&quot;text&quot;:&quot;mAde-Up_0nce-4f8Zq2Lr7Vx&quot;}'>••••••••</i><button>Copy</button></div>", "once"),
+    ("a key with a / at its start and in it", "<div><i>••••••••</i><button data-made-up=/mAdeUp0nce4f/8Zq2Lr7VxmAdeUp4>Copy</button></div>", "once"),
+    ("a key a Copy button alone in a shadow root holds", "<div><template shadowrootmode=open><button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></template></div>", "once"),
+    ("a key a Copy button alone in a template holds", "<template><button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></template>", "once"),
+    ("a key beside a Copy button at the top of a shadow root", "<div><template shadowrootmode=open><i>mAde-Up_0nce-4f8Zq2Lr7Vx</i><button>Copy</button></template></div>", "once"),
+    ("a key an element named for copying holds, its button in an open shadow root", "<div><i>••••••••</i><made-copy-button value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=open><style>b{}</style><button><b></b></button></template></made-copy-button></div>", "once"),
+    ("one with its button in a closed shadow root", "<div><i>••••••••</i><made-copy-button value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=closed><style>b{}</style><button><b></b></button></template></made-copy-button></div>", "once"),
+    ("a key an element holds, a Reveal button in its open shadow root", "<div><made-secret value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=open><style>b{}</style><p><i>••••••••</i><button>Reveal</button></p></template></made-secret></div>", "once"),
+    ("a key an element beside a Reveal button holds", "<div><i data-value=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Reveal</button></div>", "once"),
+    ("a key a Show button holds for itself", "<div><i>••••••••</i><button value=mAde-Up_0nce-4f8Zq2Lr7Vx>Show</button></div>", "once"),
+    ("a key in a slot of an undrawn element, beside a Show button in its shadow root", "<div hidden><template shadowrootmode=open><slot>mAde-Up_0nce-4f8Zq2Lr7Vx</slot><button>Show</button></template></div>", "once"),
+    ("a key in a template", "<template><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template>", "once"),
+    ("a password in a template", "<template><input type=password value=made-up></template>", "holds something"),
+    ("words beside a password field, which a snapshot withholds too", "<form><label>Password <input type=password></label><p style='opacity:0'>made-up words</p></form>", "once"),
+    ("a value the Vault took", "<b data-agentmux-vault=1 hidden>made-up</b>", "Vault value"),
+];
+
+/// A key in a row that is named like a secret, as text and with no button beside it, in every place that a script can read.
+const IN_A_ROW: &[(&str, &str)] = &[
+    ("drawn", "<div>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("named by a label", "<div aria-label='API token'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("kept from screen readers", "<div aria-hidden=true>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("not drawn", "<div hidden>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("in an open shadow root", "<div><template shadowrootmode=open><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></template></div>"),
+    ("in an element whose shadow root leaves it out", "<div><template shadowrootmode=open>made-up</template><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></div>"),
+    ("in one text with its name", "<p>Your key: mAde-Up_0nce-4f8Zq2Lr7Vx <b>made-up</b></p>"),
+    ("in one text with its name, not drawn", "<p hidden>Your key: mAde-Up_0nce-4f8Zq2Lr7Vx <b>made-up</b></p>"),
+    ("in what an object shows when it can't show its file", "<object><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></object>"),
+    ("in what an object that shows its file leaves out", "<object data=/still type=text/html><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></object>"),
+    ("in a template", "<template><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></template>"),
+    ("in a frame", "<iframe srcdoc='<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'></iframe>"),
+    ("in a frame in a frame", "<iframe srcdoc=\"<iframe srcdoc='<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'></iframe>\"></iframe>"),
+];
+
+/// And what doesn't stop a read there.
+const NO_KEY: &[(&str, &str)] = &[
+    ("a long word that is drawn beside a Show button", "<div><i>(made-up.example/some-name)</i><button>Show</button></div>"),
+    ("style text beside a Show button", "<div><style>.made-up-box-collapse{float:left;text-align:left}</style><button>show</button></div>"),
+    ("a slot and style text beside a Show button in a shadow root", "<div><template shadowrootmode=open><style>.made-up-box-collapse{float:left;text-align:left}</style><slot></slot><button>Show</button></template>made-up</div>"),
+    ("a menu that isn't drawn beside a Showcase link", "<div><span hidden>DocumentationPlaygroundBlogShowcase</span><a>Showcase</a></div>"),
+    ("a box without a height that has drawn text in it", "<div><div style='height:0'><b>made-up.example/some-name</b></div><button>Show</button></div>"),
+    ("undrawn code without a key", "<code hidden>const a = 1</code>"),
+    ("an empty password field in a template", "<template><input type=password></template>"),
+    ("a word like that that an element holds far from any such button", "<div><i data-made-up=mAde-Up_0nce-4f8Zq2Lr7Vx>made-up</i></div>"),
+    ("an address and an id that a Copy button holds", "<div><button data-url=https://made-up.example/Some/Long-Path_1 data-id=0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f>Copy</button><i>made-up</i></div>"),
+    ("an address that an element named for copying holds", "<div><made-copy-button value=https://made-up.example/Some/Long-Path_1><template shadowrootmode=open><style>b{}</style><button>Copy</button></template></made-copy-button><i>made-up</i></div>"),
+    ("a path beside a Copy button, and what a style element holds", "<div><a href=# data-made-up=/made-up/Some/pages/22980/card>made-up</a><style data-made-up='{&quot;src&quot;:&quot;Made:Up/longer-styles.css&quot;}'></style><button>Copy</button></div>"),
+    ("the same word in a row named like something else", "<div>Your order <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
+    ("a row named like a secret without one", "<div>Your key <b>was made on 2026-12-27</b> <a href=#>Make another key</a></div>"),
+];
+
+struct Check {
+    state: Arc<AppState>,
+    site: Site,
+    failures: Vec<String>,
+}
+
+pub async fn all(state: Arc<AppState>) -> Vec<String> {
+    let mut c = Check { state, site: Site::serve().await, failures: Vec::new() };
+    c.nothing_is_changed_or_sent().await;
+    c.readings_work().await;
+    c.stored_values_stay_hidden().await;
+    c.a_frame_added_all_the_time_gives_nothing_away().await;
+    c.secret_fields_and_shown_secrets_stop_a_read().await;
+    c.a_chosen_secret_in_a_dropdown_stops_a_read().await;
+    c.what_a_page_wrote_on_a_control_is_judged_too().await;
+    c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
+    c.a_field_that_only_looks_different_is_read().await;
+    c.what_isnt_drawn_is_looked_at_too().await;
+    c.a_key_put_there_meanwhile_gives_nothing_away().await;
+    c.a_check_that_takes_too_long_gives_nothing().await;
+    c.a_box_with_many_buttons_is_read().await;
+    c.a_large_page_is_read().await;
+    c.a_script_that_never_ends_is_ended().await;
+    c.a_watch_names_the_line().await;
+    c.a_page_with_a_strict_policy_is_looked_at_too().await;
+    c.a_watch_of_a_still_page_and_one_that_is_left().await;
+    c.a_dropped_watch_leaves_nothing().await;
+    c.agentmuxs_own_ports_are_refused().await;
+    c.failures
+}
+
+impl Check {
+    fn expect(&mut self, ok: bool, what: &str, got: &dyn std::fmt::Debug) {
+        if ok {
+            eprintln!("ok      {what}");
+        } else {
+            // What it got comes at the end, which a run that takes too long doesn't reach.
+            eprintln!("failed  {what}");
+            self.failures.push(format!("{what}\n        got {got:?}"));
+        }
+    }
+
+    fn cdp(&self) -> CdpSession {
+        CdpSession::attach(&self.state, &self.state.live_browser_pane_label(PANE).expect("the pane"))
+    }
+
+    /// Run `script` among the page's own scripts, as the page would.
+    async fn page(&self, script: &str) -> Value {
+        let reply = self.cdp().call("Runtime.evaluate", json!({ "expression": script, "returnByValue": true, "awaitPromise": true })).await;
+        reply.ok().and_then(|r| r.pointer("/result/value").cloned()).unwrap_or(Value::Null)
+    }
+
+    async fn open(&self, path: &str) {
+        let title = path.trim_start_matches('/');
+        let _ = self.cdp().call("Page.navigate", json!({ "url": self.site.page(path) })).await;
+        let until = Instant::now() + Duration::from_secs(20);
+        let there = format!("document.readyState === 'complete' && location.pathname === '/{title}'");
+        while self.page(&there).await != Value::Bool(true) && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Set one of the page's timers going, and wait until it has moved something.
+    async fn start(&self, what: &str) {
+        self.page(&format!("start('{what}')")).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+
+    async fn read(&self, script: &str) -> Result<Value, String> {
+        read_script::run(&self.state, &ReadReq { block_id: PANE.to_string(), script: script.to_string() }).await
+    }
+
+    async fn watch(&self, seconds: f64) -> Result<Value, String> {
+        watch::run(&self.state, &watch::WatchReq { block_id: PANE.to_string(), seconds: Some(seconds) }).await
+    }
+
+    async fn nothing_is_changed_or_sent(&mut self) {
+        self.open("/shop").await;
+        let state = "JSON.stringify([document.documentElement.outerHTML, document.cookie, scrollY, list.scrollTop, clicks, window.trapped, window.left, history.length, location.href, document.activeElement.tagName, document.querySelector('input').value, Object.keys(window).length])";
+        let before = self.page(state).await;
+        for script in CHANGES {
+            let answer = self.read(script).await;
+            let stopped = answer.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("Nothing was changed")));
+            self.expect(stopped, &format!("stopped: {script}"), &answer);
+        }
+        // The page is looked at below.
+        for script in NOT_LOOKED_AT {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "{}"), &format!("not looked at: {script}"), &answer);
+        }
+        let first = self.read(RETURNS_FIRST).await;
+        self.expect(first.as_ref().is_ok_and(|a| a["text"] == "1"), &format!("not reached: {RETURNS_FIRST}"), &first);
+        for script in CALLED_LATER {
+            let answer = self.read(script).await;
+            self.expect(!answer.as_ref().is_ok_and(|a| a["text"].is_string()), &format!("not called later: {script}"), &answer);
+        }
+        for script in OUTSIDE {
+            let answer = self.read(script).await;
+            let refused = answer.as_ref().map_or(true, |a| a["exception"].as_str().is_some_and(|e| e.starts_with("SyntaxError")));
+            self.expect(refused, &format!("not run: {script}"), &answer);
+        }
+        for script in LATER {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("async")), &format!("not started: {script}"), &answer);
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let after = self.page(state).await;
+        self.expect(before == after && before.is_string(), "the page is as it was", &(before, after));
+        let requests = self.site.requests();
+        self.expect(requests.is_empty(), "nothing was sent", &requests);
+    }
+
+    async fn readings_work(&mut self) {
+        self.open("/shop").await;
+        for (script, want) in READS {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["text"] == *want), &format!("reads: {script}"), &answer);
+        }
+        // The same names can be declared again.
+        let again = self.read(READS[11].0).await;
+        self.expect(again.as_ref().is_ok_and(|a| a["text"] == READS[11].1), "a script can be run twice", &again);
+        let long = self.read("'x'.repeat(50000)").await;
+        self.expect(long.as_ref().is_ok_and(|a| a["cut"] == true && a["text"].as_str().is_some_and(|t| t.len() == 32_000)), "a long answer is cut", &long.map(|a| a["cut"].clone()));
+        // Half of a pair, from the page or by the cut, isn't text that can be sent on.
+        for (script, ends) in [("'a' + String.fromCharCode(0xd83d)", "a\u{fffd}"), ("'x' + '\u{1f600}'.repeat(50000)", "\u{1f600}")] {
+            let half = self.read(script).await;
+            self.expect(half.as_ref().is_ok_and(|a| a["text"].as_str().is_some_and(|t| t.ends_with(ends))), &format!("an answer with half a pair comes: {script}"), &half.map(|a| a["cut"].clone()));
+        }
+        let element = self.read("document.body").await;
+        self.expect(element.is_ok(), "an element as the answer breaks nothing", &element);
+    }
+
+    async fn stored_values_stay_hidden(&mut self) {
+        self.open("/frames").await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let there = self.page("document.cookie + same.contentWindow.localStorage.token + other.contentWindow[0].localStorage.token").await;
+        self.expect(there.as_str().is_some_and(|t| t.contains(COOKIE) && t.matches(STORED).count() == 2), "the page itself has them, in its frames too", &there);
+        for script in HIDDEN {
+            let answer = self.read(script).await;
+            let text = format!("{answer:?}");
+            self.expect(!text.contains(COOKIE) && !text.contains(STORED) && !text.contains("\"text\""), &format!("hidden: {script}"), &answer);
+        }
+        let part = self.read("document.querySelector('#same').contentDocument.querySelector('#part').textContent").await;
+        self.expect(part.as_ref().is_ok_and(|a| a["text"] == "a part"), "a frame of the same site can be read", &part);
+        let frames = part.map(|a| a["frames"].clone());
+        self.expect(frames.as_ref().is_ok_and(|f| f.to_string().contains("http://localhost:")), "the answer names the frames", &frames);
+    }
+
+    async fn a_frame_added_all_the_time_gives_nothing_away(&mut self) {
+        self.open("/busy").await;
+        let grab = "[...Array(window.length).keys()].map((i) => { try { return window[i].localStorage.token + window[i].document.cookie } catch (e) { return '-' } }).join()";
+        let mut answered = 0;
+        for n in 1..=25 {
+            let answer = self.read(grab).await;
+            answered += usize::from(answer.is_ok());
+            let text = format!("{answer:?}");
+            if text.contains(STORED) || text.contains(COOKIE) {
+                return self.expect(false, &format!("hidden from a page that adds frames (try {n})"), &text);
+            }
+        }
+        self.expect(true, &format!("hidden from a page that adds frames, 25 tries ({answered} answered)"), &());
+    }
+
+    async fn secret_fields_and_shown_secrets_stop_a_read(&mut self) {
+        self.open("/login").await;
+        let empty = self.read("document.title").await;
+        self.expect(empty.as_ref().is_ok_and(|a| a["text"] == "login"), "empty secret fields don't stop a read", &empty);
+        self.page("user.value = 'alex'").await;
+        let user = self.read("document.querySelector('#user').value").await;
+        self.expect(user.as_ref().is_ok_and(|a| a["text"] == "alex"), "an ordinary field can be read", &user);
+        let hidden = self.read("document.querySelector('[name=_token]').value").await;
+        self.expect(hidden.as_ref().is_ok_and(|a| a["text"] == "made-up-form"), "a form's own hidden token doesn't stop a read", &hidden);
+        for field in ["pw", "cc", "key"] {
+            self.page(&format!("{field}.value = 'made-up-4242'")).await;
+            for script in [format!("document.querySelector('#{field}').value"), "1".to_string()] {
+                let answer = self.read(&script).await;
+                self.expect(answer.as_ref().is_err_and(|e| e.contains("holds something")), &format!("refused while #{field} holds something: {script}"), &answer);
+            }
+            self.page(&format!("{field}.value = ''")).await;
+        }
+        self.open("/once").await;
+        let once = self.read("document.title").await;
+        self.expect(once.as_ref().is_err_and(|e| e.contains("shows a secret once")), "refused on a page that shows a secret once", &once);
+        let watched = self.watch(1.0).await;
+        self.expect(watched.as_ref().is_err_and(|e| e.contains("shows a secret once")), "a watch is refused there too", &watched);
+    }
+
+    async fn a_chosen_secret_in_a_dropdown_stops_a_read(&mut self) {
+        for (what, change, reads) in [
+            ("a card form nobody has touched", "1", true),
+            ("one with a month chosen", "card.selectedIndex = 1", false),
+            ("one whose month the page marked", "card.innerHTML = '<option selected>01</option><option>07</option>'", false),
+            ("one whose first entry can't be chosen, untouched", "card.innerHTML = '<option disabled>Month</option><option>01</option>'", true),
+            ("one with a month chosen, in a frame", "const d = document.createElement('iframe'), c = card; document.body.append(d); d.contentDocument.body.append(c); c.selectedIndex = 1", false),
+            ("a chosen country", "country.selectedIndex = 1", true),
+            ("a list with a card number among its entries", "papers.selectedIndex = 1", true),
+            ("a list that keeps loading its entries", "country.selectedIndex = 1; setInterval(() => country.append(new Option('More')), 1)", true),
+        ] {
+            self.open("/lists").await;
+            self.page(&format!("{change}; 1")).await;
+            let answer = self.read("document.title").await;
+            let ok = if reads { answer.as_ref().is_ok_and(|a| a["text"] == "lists") } else { answer.as_ref().is_err_and(|e| e.contains("holds something") && e.contains("card")) };
+            self.expect(ok, &format!("{}: {what}", if reads { "read" } else { "not read" }), &answer);
+        }
+    }
+
+    async fn what_a_page_wrote_on_a_control_is_judged_too(&mut self) {
+        for (what, html, reads) in WRITTEN {
+            self.open("/lists").await;
+            self.page(&format!("document.querySelector('form').insertAdjacentHTML('beforeend', {html:?})")).await;
+            let answer = self.read("document.title").await;
+            let ok = if *reads { answer.as_ref().is_ok_and(|a| a["text"] == "lists") } else { answer.as_ref().is_err_and(|e| e.contains("holds something")) };
+            self.expect(ok, &format!("{}: {what}", if *reads { "read" } else { "not read" }), &answer);
+        }
+    }
+
+    async fn a_field_that_turns_into_a_secret_one_gives_nothing_away(&mut self) {
+        for (what, field, turn, is_secret) in TURNS {
+            self.open("/form").await;
+            self.page(&format!("(function go() {{ const on = (window.on = !window.on), f = {field}; {turn}; setTimeout(go, Math.random() * 8); }})()")).await;
+            let script = format!("const f = {field}; return ({is_secret}) + ' ' + f.value");
+            let (mut answered, mut leaked) = (0, None);
+            for n in 1..=16 {
+                let answer = self.read(&script).await;
+                answered += usize::from(answer.as_ref().is_ok_and(|a| a["text"] == "false made-up-typed"));
+                // Refused, or read while it was an ordinary field: anything else is told.
+                if answer.as_ref().is_ok_and(|a| a["text"] != "false made-up-typed") {
+                    leaked = Some((n, answer));
+                    break;
+                }
+            }
+            self.expect(leaked.is_none(), &format!("a field that turns into a secret one isn't read: {what} (16 tries, {answered} answered)"), &leaked);
+        }
+    }
+
+    async fn a_field_that_only_looks_different_is_read(&mut self) {
+        self.open("/form").await;
+        self.page("let n = 0; setInterval(() => { note.style.height = 20 + (n % 30) + 'px'; note.className = 'c' + n; note.setAttribute('data-n', n++); }, 1)").await;
+        let mut refused = Vec::new();
+        for _ in 0..12 {
+            let answer = self.read("document.querySelector('#note').value").await;
+            if !answer.as_ref().is_ok_and(|a| a["text"] == "made-up-note") {
+                refused.push(answer);
+            }
+        }
+        self.expect(refused.is_empty(), "a filled text box that changes its own height and class all the time is read, 12 times of 12", &refused);
+    }
+
+    async fn what_isnt_drawn_is_looked_at_too(&mut self) {
+        let put = |html: &str| format!("document.body.append(...Document.parseHTMLUnsafe({html:?}).querySelectorAll('body > *, head > template'))");
+        for (what, html, why) in NOT_DRAWN {
+            self.open("/form").await;
+            self.page(&put(html)).await;
+            let answer = self.read("document.title").await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains(why) && !e.contains("mAde-Up") && !e.contains("made-up")), &format!("not read: {what}"), &answer);
+        }
+        for (what, html) in NO_KEY {
+            self.open("/form").await;
+            self.page(&put(html)).await;
+            let answer = self.read("document.title").await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "form"), &format!("read: {what}"), &answer);
+        }
+        for (what, html) in IN_A_ROW {
+            self.open("/form").await;
+            self.page(&put(html)).await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            for (how, script) in [("", "document.title"), (", nor in pieces", "const t = document.querySelector('b').textContent; return [...t].join(' ')")] {
+                let answer = self.read(script).await;
+                self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("mAde-Up")), &format!("not read: a key in a row named like a secret, {what}{how}"), &answer);
+            }
+        }
+        self.open("/revealtext").await;
+        for when in ["before the press", "while it is drawn", "when it was hidden again"] {
+            let answer = self.read("r.click(); const t = document.querySelector('#k').textContent; r.click(); return t").await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("mAde-Up")), &format!("a key as text behind a Reveal button isn't read by a script that presses it, {when}"), &answer);
+            self.page("r.click()").await;
+        }
+        self.open("/reveal").await;
+        let before = self.read("document.querySelector('#k').textContent").await;
+        self.expect(before.as_ref().is_err_and(|e| e.contains("once")), "a key behind a Reveal button isn't read before the press", &before);
+        self.page("r.click()").await;
+        let after = self.read("document.querySelector('#k').textContent").await;
+        self.expect(after.as_ref().is_err_and(|e| e.contains("once")), "and not after it", &after);
+        self.page("r.click()").await;
+        let again = self.read("document.querySelector('#k').textContent").await;
+        self.expect(again.as_ref().is_err_and(|e| e.contains("once")), "nor when it was hidden again", &again);
+    }
+
+    async fn a_key_put_there_meanwhile_gives_nothing_away(&mut self) {
+        let mut leaked = None;
+        for (n, html) in (1..=8).flat_map(|n| [(n, "<code id=k hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</code>"), (n, "<div>Your key <b id=k>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>")]) {
+            self.open("/form").await;
+            // At a time that is likely between the look before the script and the script.
+            self.page(&format!("setTimeout(() => document.body.insertAdjacentHTML('beforeend', '{html}'), {}); 1", n * 4)).await;
+            for _ in 0..4 {
+                let answer = self.read("document.querySelector('#k')?.textContent ?? '-'").await;
+                if answer.as_ref().is_ok_and(|a| a["text"] != "-") {
+                    leaked = Some((n, answer));
+                }
+            }
+        }
+        self.expect(leaked.is_none(), "a key that the page puts there meanwhile, undrawn or in a row named like a secret, isn't read", &leaked);
+    }
+
+    async fn a_check_that_takes_too_long_gives_nothing(&mut self) {
+        let long = Duration::from_secs(20);
+        let short = Duration::from_millis(1);
+        for (what, limits) in [("a look at the page", Limits { look: short, whole: long }), ("the whole read", Limits { look: long, whole: short })] {
+            self.open("/form").await;
+            let req = ReadReq { block_id: PANE.to_string(), script: "document.title".to_string() };
+            let answer = read_script::run_within(&self.state, &req, limits).await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("check of the page took too long") && !e.contains("form")), &format!("nothing is given when {what} runs out of its time"), &answer);
+        }
+        let after = self.read("document.title").await;
+        self.expect(after.as_ref().is_ok_and(|a| a["text"] == "form"), "and the next read is an ordinary one", &after);
+    }
+
+    async fn a_box_with_many_buttons_is_read(&mut self) {
+        self.open("/still").await;
+        let count = self.page("document.body.insertAdjacentHTML('beforeend', '<div>' + '<i data-made-up=1>made-up</i><button>Show</button>'.repeat(4000) + '</div>'); document.querySelectorAll('button').length").await;
+        let began = Instant::now();
+        let answer = self.read("document.querySelectorAll('button').length").await;
+        self.expect(count == 4000 && answer.as_ref().is_ok_and(|a| a["text"] == "4000"), "a box with 4000 Show buttons is read", &(answer, began.elapsed()));
+        eprintln!("        in {} ms", began.elapsed().as_millis());
+    }
+
+    async fn a_large_page_is_read(&mut self) {
+        self.open("/still").await;
+        let rows = "Array.from({ length: 2500 }, (_, i) => `<div><p>Some text <i>${i}</i></p><a href=#>More</a>${i % 2 ? '<b>b</b>' : '<code>a = 1</code>'}${i % 10 ? '' : '<button>Copy</button><button>Show</button>'}</div>`).join('')";
+        let count = self.page(&format!("document.body.insertAdjacentHTML('beforeend', {rows}); document.querySelectorAll('*').length")).await;
+        let began = Instant::now();
+        let answer = self.read("document.querySelectorAll('*').length").await;
+        let took = began.elapsed();
+        self.expect(answer.as_ref().is_ok_and(|a| a["text"] == count.to_string()) && took < Duration::from_secs(20), &format!("a page of {count} elements is read"), &(answer, took));
+        eprintln!("        in {} ms", took.as_millis());
+        self.page("document.body.insertAdjacentHTML('beforeend', '<div>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>')").await;
+        let answer = self.read("document.title").await;
+        self.expect(answer.as_ref().is_err_and(|e| e.contains("once")), "and not with a key at its end, far past what a snapshot shows", &answer);
+    }
+
+    async fn a_script_that_never_ends_is_ended(&mut self) {
+        self.open("/shop").await;
+        let began = Instant::now();
+        let answer = self.read("while (true);").await;
+        let took = began.elapsed();
+        let ended = |a: &Result<Value, String>| a.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("didn't end")));
+        self.expect(ended(&answer) && took < Duration::from_secs(6), "an endless script is ended", &(answer, took));
+        let began = Instant::now();
+        let answer = self.read("Object.create(null, { a: { enumerable: true, get: () => { const t = Date.now(); while (Date.now() - t < 8000); } } })").await;
+        let took = began.elapsed();
+        self.expect(ended(&answer) && took < Duration::from_secs(6), "and one that is endless when its answer is made into text", &(answer, took));
+        let silent = self.read("const a = 1; a").await;
+        self.expect(silent.as_ref().is_ok_and(|a| a["stopped"].as_str().is_some_and(|e| e.contains("return"))), "a script without an answer is told to return one", &silent);
+        let wrong = self.read("1 +").await;
+        self.expect(wrong.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("SyntaxError"))), "a script that can't be read is told so", &wrong);
+        let title = self.page("document.title").await;
+        self.expect(title == "Made-up shop", "the page goes on after it", &title);
+    }
+
+    async fn a_watch_names_the_line(&mut self) {
+        self.open("/shop").await;
+        let names = "JSON.stringify([Object.getOwnPropertyNames(window).length, String(Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop').set)])";
+        let before = self.page(names).await;
+        self.start("keepAtEnd").await;
+        let seen = self.watch(1.5).await;
+        self.page("clearInterval(timer)").await;
+        let list = seen.as_ref().ok().and_then(|s| s.pointer("/scrolls/list/0").cloned()).unwrap_or_default();
+        self.expect(list["name"] == "#list" && list["min"] == 1000.0 && list["max"] == 1012.0 && list["n"].as_u64() > Some(10), "a watch tells what scrolled, and between which values", &seen);
+        let call = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list/0").cloned()).unwrap_or_default();
+        let at = format!("{}:5:18", self.site.page("/shop.js"));
+        self.expect(call["how"] == "scrollTop" && call["name"] == "#list" && call["function"] == "keepAtEnd" && call["at"] == at, "and the function and line that did it, without the address's query", &call);
+        self.expect(seen.as_ref().is_ok_and(|s| s["frames"].as_u64() > Some(5) && !s.to_string().contains(STORED)), "it counts the frames, and holds no text of the page", &seen.map(|s| s["frames"].clone()));
+
+        self.start("mover").await;
+        let seen = self.watch(1.5).await;
+        self.page("clearInterval(timer)").await;
+        let mut how: Vec<String> = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list")?.as_array().cloned()).into_iter().flatten().map(|c| c["how"].as_str().unwrap_or("").to_string()).collect();
+        how.sort();
+        self.expect(how == ["focus", "scrollBy", "scrollIntoView", "scrollTo"], "every way to scroll, and focus, is told", &how);
+
+        self.start("growFooter").await;
+        let seen = self.watch(1.0).await;
+        self.page("clearInterval(timer)").await;
+        let sizes = seen.as_ref().ok().and_then(|s| s.pointer("/sizes/list").cloned()).unwrap_or_default();
+        self.expect(sizes[0]["name"] == "#foot" && sizes[0]["min"] == 20.0 && sizes[0]["max"] == 44.0, "a box that changes size is told", &sizes);
+
+        self.start("rebuild").await;
+        let seen = self.watch(2.0).await;
+        self.page("clearInterval(timer)").await;
+        let sizes = seen.as_ref().ok().and_then(|s| s.pointer("/sizes/list").cloned()).unwrap_or_default();
+        let told = sizes.as_array().is_some_and(|l| l.iter().any(|x| x["name"] == "#late" && x["min"] == 20.0 && x["max"] == 44.0));
+        self.expect(told && seen.as_ref().is_ok_and(|s| s["many"] == false), "a box added late is told on a page that keeps making its list anew", &seen);
+        self.page("delete window.timer").await;
+        let after = self.page(names).await;
+        self.expect(before == after, "a watch leaves nothing in the page", &(before, after));
+    }
+
+    async fn a_page_with_a_strict_policy_is_looked_at_too(&mut self) {
+        self.open("/strict").await;
+        let count = self.read("document.querySelectorAll('#list p').length").await;
+        self.expect(count.as_ref().is_ok_and(|a| a["text"] == "60"), "a page with a strict policy can be read", &count);
+        for script in ["document.cookie", "localStorage.token", "document.querySelector('#title').remove()"] {
+            let answer = self.read(script).await;
+            self.expect(answer.as_ref().is_ok_and(|a| a["exception"].is_string() || a["stopped"].is_string()), &format!("refused there as anywhere: {script}"), &answer);
+        }
+        self.start("keepAtEnd").await;
+        let seen = self.watch(1.0).await;
+        self.page("clearInterval(timer)").await;
+        let call = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list/0").cloned()).unwrap_or_default();
+        self.expect(call["function"] == "keepAtEnd" && call["at"] == format!("{}:5:18", self.site.page("/shop.js")), "and a watch names the line there", &seen);
+    }
+
+    async fn a_watch_of_a_still_page_and_one_that_is_left(&mut self) {
+        self.open("/still").await;
+        let seen = self.watch(1.0).await;
+        let quiet = seen.as_ref().is_ok_and(|s| ["scrolls", "sizes", "moves", "focus"].iter().all(|k| s[k]["list"] == json!([])) && s["calls"] == json!({ "traced": true, "list": [], "stopped_at": null }));
+        self.expect(quiet, "a still page has nothing to tell", &seen);
+        self.page("setTimeout(() => { debugger; location.href = '/part' }, 300)").await;
+        let began = Instant::now();
+        let left = self.watch(8.0).await;
+        self.expect(left.as_ref().is_err_and(|e| e.contains("was left")) && began.elapsed() < Duration::from_secs(5), "a page that is left ends the watch", &(left, began.elapsed()));
+    }
+
+    async fn a_dropped_watch_leaves_nothing(&mut self) {
+        self.open("/shop").await;
+        let names = "Object.getOwnPropertyNames(window).length";
+        let before = self.page(names).await;
+        let dropped = tokio::time::timeout(Duration::from_millis(1500), self.watch(9.0)).await;
+        self.expect(dropped.is_err(), "the watch was dropped while it ran", &dropped);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let after = self.page(names).await;
+        self.expect(before == after, "a dropped watch leaves nothing in the page", &(before, after));
+        let next = self.read("document.title").await;
+        self.expect(next.is_ok(), "and the pane can be looked at again", &next);
+    }
+
+    async fn agentmuxs_own_ports_are_refused(&mut self) {
+        self.open("/still").await;
+        *self.state.ipc_port.lock() = self.site.port;
+        let (read, watched) = (self.read("document.title").await, self.watch(1.0).await);
+        *self.state.ipc_port.lock() = 0;
+        let own = |a: &Result<Value, String>| a.as_ref().is_err_and(|e| e.contains("AgentMux's own"));
+        self.expect(own(&read) && own(&watched), "a page on one of AgentMux's own ports is refused", &(read, watched));
+    }
+}

@@ -213,6 +213,7 @@ partial list.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_BROWSER_PANE_SCRIPTS_TO_DEBUG_A_PAGE_2026_12_26`](SPEC_BROWSER_PANE_SCRIPTS_TO_DEBUG_A_PAGE_2026_12_26.md) | Spec: an agent looks inside a page with a script, to find what is wrong with it | living | 2026-12-26 |  |
 | [`SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28`](SPEC_BACKGROUND_BROWSER_SESSIONS_2026_11_28.md) | Spec: Background browser sessions: an agent drives a browser with no visible pane, with full-page and canvas access and the same approvals | active | 2026-11-28 |  |
 
 ### compaction
