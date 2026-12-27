@@ -81,9 +81,9 @@ class MockPDFDataRangeTransport {
 let mockLoadingTask: any;
 let mockPdfjsModules: any;
 
-function resetMockPdfjs() {
+function resetMockPdfjs(taskPromise: Promise<any> = Promise.resolve({ numPages: 5 })) {
     mockLoadingTask = {
-        promise: Promise.resolve({ numPages: 5 }),
+        promise: taskPromise,
         destroy: vi.fn().mockResolvedValue(undefined),
         onPassword: null,
     };
@@ -202,25 +202,7 @@ describe("teardown", () => {
 describe("open - source reading and limits", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mockLoadingTask = {
-            promise: Promise.resolve({ numPages: 5 }),
-            destroy: vi.fn().mockResolvedValue(undefined),
-            onPassword: null,
-        };
-        mockPdfjsModules = {
-            pdfjs: {
-                AnnotationMode: { ENABLE: 1 },
-                PasswordResponses: { INCORRECT_PASSWORD: 1 },
-                PDFDataRangeTransport: MockPDFDataRangeTransport,
-                getDocument: vi.fn().mockReturnValue(mockLoadingTask),
-            },
-            viewer: {
-                EventBus: MockEventBus,
-                PDFLinkService: MockPDFLinkService,
-                PDFFindController: MockPDFFindController,
-                PDFViewer: MockPDFViewer,
-            },
-        };
+        resetMockPdfjs();
     });
 
     it("reads directly from props.file when a File object is provided", async () => {
@@ -325,17 +307,39 @@ describe("open - source reading and limits", () => {
             expect.any(Function)
         );
 
-        // Test error callback from loadRange
-        const onRangeError = vi.mocked(loadRange).mock.calls[0][4];
+        // Test the two functions given to loadRange
+        const [fetchRangeFn, , , onDataRangeFn, onRangeError] = vi.mocked(loadRange).mock.calls[0];
+
+        // 1. first function asks fetchMediaRange for path, begin and end with signal
+        vi.mocked(fetchMediaRange).mockClear();
+        fetchRangeFn(10, 50);
+        expect(fetchMediaRange).toHaveBeenCalledWith("/docs/test.pdf", 10, 50, { signal: s.readAbort.signal });
+
+        // 2. fourth function hands begin and bytes to range.onDataRange
+        const chunkBytes = new Uint8Array([11, 22, 33]);
+        onDataRangeFn(10, chunkBytes);
+        expect(rangeTransport.onDataRange).toHaveBeenCalledWith(10, chunkBytes);
+
+        // Test error callback from loadRange: teardown stops document and loadingTask
+        const mockTask = { destroy: vi.fn().mockResolvedValue(undefined) };
+        s.loadingTask = mockTask as any;
+        s.doc = { numPages: 5 } as any;
+
         onRangeError("Chunk download failed");
+        expect(mockTask.destroy).toHaveBeenCalledOnce();
+        expect(s.loadingTask).toBeNull();
+        expect(s.doc).toBeNull();
         expect(s.error).toBe("Chunk download failed");
         expect(s.status).toBe("error");
 
-        // When superseded, error callback does nothing
+        // When superseded, error callback does not destroy again or set error/status
         s.generation = 999;
+        const secondTask = { destroy: vi.fn().mockResolvedValue(undefined) };
+        s.loadingTask = secondTask as any;
         s.setError.mockClear();
         s.setStatus.mockClear();
         onRangeError("Another failure");
+        expect(secondTask.destroy).not.toHaveBeenCalled();
         expect(s.setError).not.toHaveBeenCalled();
         expect(s.setStatus).not.toHaveBeenCalled();
     });
@@ -344,25 +348,7 @@ describe("open - source reading and limits", () => {
 describe("open - password step", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mockLoadingTask = {
-            promise: new Promise(() => {}), // stays pending
-            destroy: vi.fn().mockResolvedValue(undefined),
-            onPassword: null,
-        };
-        mockPdfjsModules = {
-            pdfjs: {
-                AnnotationMode: { ENABLE: 1 },
-                PasswordResponses: { INCORRECT_PASSWORD: 1 },
-                PDFDataRangeTransport: MockPDFDataRangeTransport,
-                getDocument: vi.fn().mockReturnValue(mockLoadingTask),
-            },
-            viewer: {
-                EventBus: MockEventBus,
-                PDFLinkService: MockPDFLinkService,
-                PDFFindController: MockPDFFindController,
-                PDFViewer: MockPDFViewer,
-            },
-        };
+        resetMockPdfjs(new Promise(() => {}));
         vi.mocked(fetchMediaBlob).mockResolvedValue(new Blob([new Uint8Array([1])]) as any);
     });
 
@@ -402,25 +388,7 @@ describe("open - error handling and supersession", () => {
     });
 
     it("shows error message when load fails, but drops it if superseded", async () => {
-        mockLoadingTask = {
-            promise: Promise.reject(new Error("Corrupt PDF file")),
-            destroy: vi.fn().mockResolvedValue(undefined),
-            onPassword: null,
-        };
-        mockPdfjsModules = {
-            pdfjs: {
-                AnnotationMode: { ENABLE: 1 },
-                PasswordResponses: { INCORRECT_PASSWORD: 1 },
-                PDFDataRangeTransport: MockPDFDataRangeTransport,
-                getDocument: vi.fn().mockReturnValue(mockLoadingTask),
-            },
-            viewer: {
-                EventBus: MockEventBus,
-                PDFLinkService: MockPDFLinkService,
-                PDFFindController: MockPDFFindController,
-                PDFViewer: MockPDFViewer,
-            },
-        };
+        resetMockPdfjs(Promise.reject(new Error("Corrupt PDF file")));
         vi.mocked(fetchMediaBlob).mockResolvedValue(new Blob([new Uint8Array([1])]) as any);
 
         const s = createTestState();
@@ -448,26 +416,8 @@ describe("open - error handling and supersession", () => {
         const taskPromise = new Promise((resolve) => {
             resolveTaskPromise = resolve;
         });
-        const destroySpy = vi.fn().mockResolvedValue(undefined);
-        mockLoadingTask = {
-            promise: taskPromise,
-            destroy: destroySpy,
-            onPassword: null,
-        };
-        mockPdfjsModules = {
-            pdfjs: {
-                AnnotationMode: { ENABLE: 1 },
-                PasswordResponses: { INCORRECT_PASSWORD: 1 },
-                PDFDataRangeTransport: MockPDFDataRangeTransport,
-                getDocument: vi.fn().mockReturnValue(mockLoadingTask),
-            },
-            viewer: {
-                EventBus: MockEventBus,
-                PDFLinkService: MockPDFLinkService,
-                PDFFindController: MockPDFFindController,
-                PDFViewer: MockPDFViewer,
-            },
-        };
+        resetMockPdfjs(taskPromise);
+        const destroySpy = mockLoadingTask.destroy;
         vi.mocked(fetchMediaBlob).mockResolvedValue(new Blob([new Uint8Array([1])]) as any);
 
         const s = createTestState();
@@ -531,25 +481,7 @@ describe("open - error handling and supersession", () => {
     });
 
     it("keeps previous page when viewer and doc exist before reload", async () => {
-        mockLoadingTask = {
-            promise: Promise.resolve({ numPages: 8 }),
-            destroy: vi.fn().mockResolvedValue(undefined),
-            onPassword: null,
-        };
-        mockPdfjsModules = {
-            pdfjs: {
-                AnnotationMode: { ENABLE: 1 },
-                PasswordResponses: { INCORRECT_PASSWORD: 1 },
-                PDFDataRangeTransport: MockPDFDataRangeTransport,
-                getDocument: vi.fn().mockReturnValue(mockLoadingTask),
-            },
-            viewer: {
-                EventBus: MockEventBus,
-                PDFLinkService: MockPDFLinkService,
-                PDFFindController: MockPDFFindController,
-                PDFViewer: MockPDFViewer,
-            },
-        };
+        resetMockPdfjs(Promise.resolve({ numPages: 8 }));
         vi.mocked(fetchMediaBlob).mockResolvedValue(new Blob([new Uint8Array([1])]) as any);
 
         const s = createTestState();
@@ -575,25 +507,7 @@ describe("open - error handling and supersession", () => {
 describe("createPageViewer and eventBus wiring", () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        mockLoadingTask = {
-            promise: Promise.resolve({ numPages: 10 }),
-            destroy: vi.fn().mockResolvedValue(undefined),
-            onPassword: null,
-        };
-        mockPdfjsModules = {
-            pdfjs: {
-                AnnotationMode: { ENABLE: 1 },
-                PasswordResponses: { INCORRECT_PASSWORD: 1 },
-                PDFDataRangeTransport: MockPDFDataRangeTransport,
-                getDocument: vi.fn().mockReturnValue(mockLoadingTask),
-            },
-            viewer: {
-                EventBus: MockEventBus,
-                PDFLinkService: MockPDFLinkService,
-                PDFFindController: MockPDFFindController,
-                PDFViewer: MockPDFViewer,
-            },
-        };
+        resetMockPdfjs(Promise.resolve({ numPages: 10 }));
         vi.mocked(fetchMediaBlob).mockResolvedValue(new Blob([new Uint8Array([1])]) as any);
     });
 

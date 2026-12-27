@@ -163,9 +163,8 @@ describe("buildTreeContextMenuItems", () => {
             const items = buildTreeContextMenuItems(model, actions, folderPath, true);
 
             const labels = items.filter((i) => i.type === "action").map((i: any) => i.label);
-            expect(labels).not.toContain("Reveal in File Manager");
-            expect(labels).not.toContain("Show in Explorer");
-            expect(labels).not.toContain("Reveal in Finder");
+            expect(labels).not.toContain(revealInFileManagerLabel("folder"));
+            expect(items).toHaveLength(8);
         });
     });
 
@@ -268,9 +267,8 @@ describe("buildTreeContextMenuItems", () => {
             const items = buildTreeContextMenuItems(model, actions, filePath, false);
 
             const labels = items.filter((i) => i.type === "action").map((i: any) => i.label);
-            expect(labels).not.toContain("Reveal in File Manager");
-            expect(labels).not.toContain("Show in Explorer");
-            expect(labels).not.toContain("Reveal in Finder");
+            expect(labels).not.toContain(revealInFileManagerLabel());
+            expect(items).toHaveLength(9);
         });
     });
 });
