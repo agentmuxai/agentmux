@@ -48,7 +48,8 @@ pub struct RecordFlagLine {
     /// `growth`: the size's level over the last day.
     #[ts(type = "number | null")]
     pub level: Option<u64>,
-    /// `growth`: what its trend gained in the last day.
+    /// `growth`: what its trend gained in the last day (or how much more is held than by earlier loads at the
+    /// same age, with `by: "age"`).
     #[ts(type = "number | null")]
     pub rise: Option<u64>,
     /// `growth`: what comparison was made (`age` when compared across reloads at matching ages).

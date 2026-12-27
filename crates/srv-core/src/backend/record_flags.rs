@@ -280,12 +280,16 @@ fn evaluate_continuous_growth(s: &Series, pts1: &[&Point], pts2: &[&Point], star
     Some(Flag { rule: "growth", key: s.key.clone(), fields })
 }
 
-fn evaluate_segmented_growth(s: &Series, window: &[&Point], pts2: &[&Point], start: u64, end: u64) -> Option<Flag> {
+fn evaluate_segmented_growth(s: &Series, window: &[&Point], start: u64, end: u64) -> Option<Flag> {
+    let latest_load_id = window.last()?.load_id;
     let mut diffs = Vec::new();
     let mut ages_in_common = std::collections::BTreeSet::new();
-    for (i, a) in window.iter().enumerate() {
-        for b in &window[i + 1..] {
-            if a.load_id != b.load_id && a.age == b.age {
+    for a in window {
+        if a.load_id == latest_load_id {
+            continue;
+        }
+        for b in window {
+            if b.load_id == latest_load_id && a.age == b.age {
                 diffs.push(b.v - a.v);
                 ages_in_common.insert(a.age);
             }
@@ -295,7 +299,8 @@ fn evaluate_segmented_growth(s: &Series, window: &[&Point], pts2: &[&Point], sta
         return None;
     }
     let diff = median(diffs)?;
-    let level = median(pts2.iter().map(|p| p.v).collect())?;
+    let latest_pts: Vec<f64> = window.iter().filter(|p| p.load_id == latest_load_id).map(|p| p.v).collect();
+    let level = median(latest_pts)?;
     if diff <= s.floor || level <= 0.0 || (diff / level) <= MARGIN {
         return None;
     }
@@ -303,16 +308,19 @@ fn evaluate_segmented_growth(s: &Series, window: &[&Point], pts2: &[&Point], sta
     if let Some(content) = &s.content {
         let c_window: Vec<&Point> = content.iter().filter(|p| p.h >= start && p.h < end).collect();
         let mut c_diffs = Vec::new();
-        for (i, a) in c_window.iter().enumerate() {
-            for b in &c_window[i + 1..] {
-                if a.load_id != b.load_id && a.age == b.age {
+        for a in &c_window {
+            if a.load_id == latest_load_id {
+                continue;
+            }
+            for b in &c_window {
+                if b.load_id == latest_load_id && a.age == b.age {
                     c_diffs.push(b.v - a.v);
                 }
             }
         }
         let c_diff = median(c_diffs).unwrap_or(0.0);
-        let c_pts2: Vec<f64> = content.iter().filter(|p| p.h >= start + DAY_MS && p.h < end).map(|p| p.v).collect();
-        let c_level = median(c_pts2).unwrap_or(0.0);
+        let c_latest: Vec<f64> = c_window.iter().filter(|p| p.load_id == latest_load_id).map(|p| p.v).collect();
+        let c_level = median(c_latest).unwrap_or(0.0);
         let size_share = diff / level;
         let c_share = if c_level > 0.0 { c_diff / c_level } else { 0.0 };
         if c_share >= size_share * CONTENT_EXPLAINS {
@@ -361,7 +369,7 @@ fn evaluate_series(s: &Series, start: u64, end: u64) -> Option<Flag> {
     if one_and_same_load {
         return evaluate_continuous_growth(s, &pts1, &pts2, start, end);
     }
-    if let Some(flag) = evaluate_segmented_growth(s, &all_window, &pts2, start, end) {
+    if let Some(flag) = evaluate_segmented_growth(s, &all_window, start, end) {
         return Some(flag);
     }
     evaluate_dominant_load_growth(s, &pts1, &pts2, start, end)
@@ -784,6 +792,24 @@ mod tests {
         assert_eq!(flags[0].fields["rise"], 12_000);
         assert_eq!(flags[0].fields["by"], "age");
         assert!(flags[0].fields.get("rise_before").is_none());
+    }
+
+    #[test]
+    fn a_high_middle_load_followed_by_a_reload_back_to_baseline_is_not_flagged() {
+        // Load 1 (0..24): 20,000. Load 2 (24..41): 32,000. Load 3 (41..48): 20,000.
+        let rollups: Vec<Rollup> = (0..48)
+            .map(|i| {
+                let (age, dom, restarts) = if i < 24 {
+                    (i as u64, 20_000, 0)
+                } else if i < 41 {
+                    ((i - 24) as u64, 32_000, if i == 24 { 1 } else { 0 })
+                } else {
+                    ((i - 41) as u64, 20_000, if i == 41 { 1 } else { 0 })
+                };
+                roll_page(48 - i, (age + 1) * 3_600, restarts, Some((200, dom, 5_000, Some((age + 1) * 60), false)))
+            })
+            .collect();
+        assert!(growth_flags(&rollups, END).is_empty());
     }
 
     #[test]
