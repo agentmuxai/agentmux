@@ -261,6 +261,15 @@ function useResetTimer(facts: Accessor<UnavailableFacts>, bump: () => void): voi
     });
 }
 
+/** While a busy-retry panel is on screen, refresh its countdown about every 5 s; idle when not shown. */
+function useBusyRetryTimer(active: Accessor<boolean>, bump: () => void): void {
+    createEffect(() => {
+        if (!active()) return;
+        const timer = setInterval(bump, 5_000);
+        onCleanup(() => clearInterval(timer));
+    });
+}
+
 /**
  * Entry debounce: a blocking state must hold PANEL_DEBOUNCE_MS; informational states show at once, and
  * every exit is immediate. The timer lives outside the effect, so a facts change that does not change
@@ -660,6 +669,10 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
 
     useResetTimer(facts, () => setResetTick((n) => n + 1));
     const armed = useEntryDebounce(descriptor);
+    const busyCountdownActive = createMemo(
+        () => armed() && descriptor()?.kind === "api_offline" && !facts().api.offline && !!facts().api.retryBusy
+    );
+    useBusyRetryTimer(busyCountdownActive, () => setResetTick((n) => n + 1));
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
     registerDismissalLifecycle(opts, dismissed, rawKind);
 

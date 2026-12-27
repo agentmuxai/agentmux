@@ -374,8 +374,8 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
                     : null;
                 return {
                     sentence: wait
-                        ? t("unavailable.sentence.apiBusy", { provider, in: wait })
-                        : t("unavailable.sentence.apiBusySoon", { provider }),
+                        ? t("unavailable.sentence.apiBusy", { in: wait })
+                        : t("unavailable.sentence.apiBusySoon"),
                 };
             }
             return {

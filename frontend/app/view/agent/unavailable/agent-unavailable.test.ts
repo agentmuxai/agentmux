@@ -488,17 +488,36 @@ describe("resolveUnavailable: held messages after everything else heals", () => 
 });
 
 describe("resolveUnavailable: busy provider retry vs unreachable API", () => {
-    it("says the provider is busy and when AgentMux sends again when retrying after a busy answer", () => {
-        const d = resolveUnavailable(
+    it("says the provider is busy and when it tries again for both ACP and Claude retries", () => {
+        const agy = resolveUnavailable(
             facts({
                 provider: "Antigravity",
                 api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
             })
         )!;
-        expect(d.kind).toBe("api_offline");
-        expect(d.title).toBe("Antigravity is busy");
-        expect(d.sentence).toBe("Antigravity is busy. AgentMux sends your message again in about 30 s.");
-        expect(d.primary).toBe("stop_retrying");
+        expect(agy.kind).toBe("api_offline");
+        expect(agy.title).toBe("Antigravity is busy");
+        expect(agy.sentence).toBe("Trying again in about 30 s.");
+        expect(agy.primary).toBe("stop_retrying");
+
+        const claude = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 120_000 },
+            })
+        )!;
+        expect(claude.kind).toBe("api_offline");
+        expect(claude.title).toBe("Claude is busy");
+        expect(claude.sentence).toBe("Trying again in about 2 min.");
+        expect(claude.primary).toBe("stop_retrying");
+
+        const soon = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 0 },
+            })
+        )!;
+        expect(soon.sentence).toBe("Trying again shortly.");
     });
 
     it("keeps Can't reach when the API is offline or not a busy refusal", () => {
