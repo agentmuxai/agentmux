@@ -121,7 +121,12 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 let own_channel = crate::backend::reactive::registry::local_channel_id();
                 let now_ms = agentmux_common::time::now_ms_u64();
                 let targets = crate::backend::swarm_remote::channel_status_targets(&entries, &own_channel, &own_url, now_ms);
-                let statuses = crate::backend::swarm_remote::channel_statuses(&http, &targets).await;
+                // Which computers on the network are mine is asked while the other channels answer.
+                let seen: Vec<String> = lan_peers.iter().map(|p| p.install_id.clone()).collect();
+                let (statuses, ()) = tokio::join!(
+                    crate::backend::swarm_remote::channel_statuses(&http, &targets),
+                    crate::server::lan_computers::ask_about(&gate, seen),
+                );
                 let mut snapshot = crate::backend::swarm_remote::snapshot(
                     &entries,
                     &statuses,

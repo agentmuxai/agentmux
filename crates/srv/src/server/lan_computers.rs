@@ -197,6 +197,22 @@ pub(crate) async fn allowed(state: &AppState, install_id: &str) -> ComputerGrant
     allowed_now(state, install_id)
 }
 
+/// How long [`ask_about`] waits for the account's directory. A question still out then counts at the next read.
+const ASK_ABOUT_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Ask about those of `install_ids` that nothing definite is known of, all at once: for Fleet's rows, which say which
+/// computers are mine. Without it a computer of my account that was never paired is known as one only for a while after
+/// something else asked.
+pub(crate) async fn ask_about(state: &AppState, install_ids: Vec<String>) {
+    let ids: std::collections::BTreeSet<String> =
+        install_ids.into_iter().filter(|id| !id.is_empty() && standing(state, id) == Standing::Unknown).collect();
+    let asked = ids.into_iter().map(|id| {
+        let state = state.clone();
+        tokio::spawn(async move { refresh(&state, &id).await })
+    });
+    let _ = tokio::time::timeout(ASK_ABOUT_WAIT, futures_util::future::join_all(asked)).await;
+}
+
 /// Bring what is known of `install_id` up to date. The gate keeps the directory's answer for ten minutes, so this
 /// asks no more often than that.
 pub(crate) async fn refresh(state: &AppState, install_id: &str) {
@@ -229,6 +245,37 @@ mod tests {
 
     use crate::backend::storage::viewer_devices::DeviceKind;
     use crate::server::lan_gate::classify::Dir;
+
+    #[tokio::test]
+    async fn the_fleet_asks_the_account_about_computers_nothing_is_known_of() {
+        let state = crate::server::tests::test_state();
+        let _ = crate::server::lan_gate::test_support::peer_id(&state);
+        classify::directory_says_for_test("fleet-account-computer", Dir::Live);
+        classify::directory_says_for_test("fleet-stranger", Dir::NotLive);
+        assert!(!is_mine_now(&state, "fleet-account-computer"), "nothing asked yet");
+        ask_about(&state, vec!["fleet-account-computer".into(), "fleet-stranger".into(), String::new()]).await;
+        assert_eq!(standing(&state, "fleet-account-computer"), Standing::Mine);
+        assert_eq!(standing(&state, "fleet-stranger"), Standing::NotMine);
+    }
+
+    #[tokio::test]
+    async fn a_tick_comes_off_while_the_computer_cannot_be_shown_to_be_mine_and_none_goes_on() {
+        let state = crate::server::tests::test_state();
+        let _ = crate::server::lan_gate::test_support::peer_id(&state);
+        let id = "untick-account-computer";
+        identity(&state).unwrap().lan_grant_set(id, true, true, 1).unwrap();
+        classify::seed_listing_age_for_test(id, 610);
+        assert!(!is_mine_now(&state, id), "the directory has not said so lately");
+        let set = |watch: bool, drive: bool| {
+            let cmd = crate::backend::rpc_types::CommandLanComputersSetData { install_id: id.to_string(), watch, drive };
+            let state = state.clone();
+            async move { crate::server::app_api::lan_computers::set_impl(&state, &cmd).await }
+        };
+        assert!(!set(true, false).await.expect("Drive comes off").drive);
+        assert!(set(true, true).await.is_err(), "Drive does not go back on");
+        assert!(!set(false, false).await.expect("Watch comes off").watch);
+        assert!(set(true, false).await.is_err(), "Watch does not go back on");
+    }
 
     /// An account computer that is ticked, last listed `age` seconds ago, with a view open.
     fn watching(id: &str, age: i64) -> (AppState, crate::backend::viewer::FeedLease) {

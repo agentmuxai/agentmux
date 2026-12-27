@@ -88,8 +88,11 @@ pub(crate) async fn list_impl(state: &AppState) -> Result<LanComputersResult, St
 
 /// Replace one computer's list, and do at once what follows from it. Telling the computer is left to the caller.
 pub(crate) async fn set_impl(state: &AppState, cmd: &CommandLanComputersSetData) -> Result<LanComputersSetResult, String> {
-    // Ticking needs one of my computers; unticking is always taken.
-    if cmd.watch {
+    // A new tick needs one of my computers. Taking one off is always taken, also while the computer is away or the
+    // account can't be asked.
+    let wan = lan_computers::identity(state).ok_or("this computer has no identity store")?;
+    let was = wan.lan_grant_get(&cmd.install_id).map_err(|e| format!("lan.computers.set: {e}"))?;
+    if (cmd.watch && !was.watch) || (cmd.watch && cmd.drive && !was.drive) {
         lan_computers::refresh(state, &cmd.install_id).await;
         if !lan_computers::is_mine_now(state, &cmd.install_id) {
             return Err("That computer is not one of yours: pair it as your own computer, or sign it in to your account.".to_string());
