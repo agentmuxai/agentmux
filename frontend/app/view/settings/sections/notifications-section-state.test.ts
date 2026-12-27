@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { waitFor } from "@solidjs/testing-library";
-import { createRoot, createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const setConfig = vi.fn();
@@ -48,7 +48,7 @@ describe("notifications-section-state", () => {
         vi.useRealTimers();
     });
 
-    it("s() reflects settingsAtom reactivity", () => {
+    it("s() reads settingsAtom", () => {
         currentSettings = { "app:startatlogin": true };
         bump();
         expect(s()["app:startatlogin"]).toBe(true);
@@ -128,7 +128,7 @@ describe("notifications-section-state", () => {
             });
         });
 
-        it("waits AUTOSTART_SETTLE_MS (2000ms) before second fetch because autostartFetched is true", async () => {
+        it("waits exactly AUTOSTART_SETTLE_MS (2000ms): nothing at 1999ms, and reads at 2000ms", async () => {
             getAutostartStatus.mockResolvedValue({ available: true, enabled: false, state: "off" });
 
             await createRoot(async (dispose) => {
@@ -140,13 +140,33 @@ describe("notifications-section-state", () => {
                 currentSettings = { "app:startatlogin": true };
                 bump();
 
-                // Advance by 1000ms (less than AUTOSTART_SETTLE_MS = 2000ms): second fetch has NOT started
-                await vi.advanceTimersByTimeAsync(1000);
+                // At 1999ms (less than AUTOSTART_SETTLE_MS = 2000ms): second fetch has NOT run
+                await vi.advanceTimersByTimeAsync(1999);
                 expect(getAutostartStatus).toHaveBeenCalledTimes(1);
 
-                // Advance past 2000ms: second fetch is triggered
-                await vi.advanceTimersByTimeAsync(1500);
+                // At exactly 2000ms: second fetch runs
+                await vi.advanceTimersByTimeAsync(1);
                 await waitFor(() => expect(getAutostartStatus).toHaveBeenCalledTimes(2));
+
+                dispose();
+            });
+        });
+
+        it("an unrelated setting that changes does not read the registration again", async () => {
+            getAutostartStatus.mockResolvedValue({ available: true, enabled: false, state: "off" });
+
+            await createRoot(async (dispose) => {
+                const auto = createAutostart();
+                await waitFor(() => expect(auto.autostart.loading).toBe(false));
+                expect(getAutostartStatus).toHaveBeenCalledTimes(1);
+
+                // An unrelated setting changes: settings atom changes, but startAtLogin memo returns false
+                currentSettings = { "term:fontsize": 14 };
+                bump();
+                await vi.advanceTimersByTimeAsync(5000);
+
+                // Must NOT trigger another fetch
+                expect(getAutostartStatus).toHaveBeenCalledTimes(1);
 
                 dispose();
             });
@@ -299,7 +319,7 @@ describe("notifications-section-state", () => {
     });
 
     describe("createAutostart — applyFix and openLoginItems", () => {
-        it("executes repair by setting app:startatlogin=false then app:startatlogin=true after REPAIR_GAP_MS and re-reads registration", async () => {
+        it("executes repair by setting app:startatlogin=false, waits REPAIR_GAP_MS (nothing at 399ms, true at 400ms) and re-reads registration", async () => {
             getAutostartStatus.mockResolvedValue({ available: true, enabled: false, state: "broken" });
 
             await createRoot(async (dispose) => {
@@ -313,12 +333,12 @@ describe("notifications-section-state", () => {
                 expect(setConfig).toHaveBeenCalledTimes(1);
                 expect(setConfig).toHaveBeenNthCalledWith(1, expect.anything(), { "app:startatlogin": false });
 
-                // Before REPAIR_GAP_MS (400ms), second write has not happened
-                await vi.advanceTimersByTimeAsync(200);
+                // At 399ms (before REPAIR_GAP_MS = 400ms), second write has NOT occurred
+                await vi.advanceTimersByTimeAsync(399);
                 expect(setConfig).toHaveBeenCalledTimes(1);
 
-                // At 400ms, writes true and bumps repairs
-                await vi.advanceTimersByTimeAsync(200);
+                // At exactly 400ms, writes true
+                await vi.advanceTimersByTimeAsync(1);
                 expect(setConfig).toHaveBeenCalledTimes(2);
                 expect(setConfig).toHaveBeenNthCalledWith(2, expect.anything(), { "app:startatlogin": true });
 
@@ -356,8 +376,10 @@ describe("notifications-section-state", () => {
             });
         });
 
-        it("swallows error when openLoginItems rejects", async () => {
-            openLoginItemsMock.mockRejectedValue(new Error("cannot open"));
+        it("swallows error when openLoginItems rejects using a plain rejecting promise function", async () => {
+            // A plain function that returns a rejecting promise, not a mocked vi.fn(),
+            // so if .catch() is missing, an unhandled rejection is raised
+            window.api.openLoginItems = () => Promise.reject(new Error("cannot open"));
             getAutostartStatus.mockResolvedValue({ available: true, enabled: false, state: "needs_approval" });
 
             await createRoot(async (dispose) => {
@@ -366,7 +388,6 @@ describe("notifications-section-state", () => {
 
                 expect(() => auto.applyFix()).not.toThrow();
                 await vi.advanceTimersByTimeAsync(100);
-                expect(openLoginItemsMock).toHaveBeenCalledTimes(1);
 
                 dispose();
             });

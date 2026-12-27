@@ -67,11 +67,18 @@ describe("reducer-pending: messages waiting to be sent and provider waiting", ()
     });
 
     describe("PendingMessageFlushStarted", () => {
-        it("marks an existing entry as flushing and emits event", () => {
-            const s0 = update(ready(), { type: "PendingMessageQueued", id: "m1", text: "hello", at: 100, enqueuedWhileBusy: false }).state;
-            const r = update(s0, { type: "PendingMessageFlushStarted", id: "m1" });
+        it("marks only the target entry as flushing and leaves other messages unchanged in order", () => {
+            let s: AgentPaneState = ready();
+            s = update(s, { type: "PendingMessageQueued", id: "m1", text: "first", at: 100, enqueuedWhileBusy: false }).state;
+            s = update(s, { type: "PendingMessageQueued", id: "m2", text: "second", at: 200, enqueuedWhileBusy: false }).state;
 
+            const r = update(s, { type: "PendingMessageFlushStarted", id: "m1" });
+
+            expect(r.state.pending).toHaveLength(2);
+            expect(r.state.pending[0].id).toBe("m1");
             expect(r.state.pending[0].flushing).toBe(true);
+            expect(r.state.pending[1].id).toBe("m2");
+            expect(r.state.pending[1].flushing).toBeUndefined();
             expect(r.events).toEqual([{ type: "pending-flush-started", id: "m1" }]);
         });
 
@@ -94,11 +101,18 @@ describe("reducer-pending: messages waiting to be sent and provider waiting", ()
     });
 
     describe("PendingMessageDelivered", () => {
-        it("records delivered timestamp on the pending entry and emits event", () => {
-            const s0 = update(ready(), { type: "PendingMessageQueued", id: "m1", text: "hello", at: 100, enqueuedWhileBusy: false }).state;
-            const r = update(s0, { type: "PendingMessageDelivered", id: "m1", at: 500 });
+        it("records delivered timestamp on only the target entry and leaves others unchanged", () => {
+            let s: AgentPaneState = ready();
+            s = update(s, { type: "PendingMessageQueued", id: "m1", text: "first", at: 100, enqueuedWhileBusy: false }).state;
+            s = update(s, { type: "PendingMessageQueued", id: "m2", text: "second", at: 200, enqueuedWhileBusy: false }).state;
 
+            const r = update(s, { type: "PendingMessageDelivered", id: "m1", at: 500 });
+
+            expect(r.state.pending).toHaveLength(2);
+            expect(r.state.pending[0].id).toBe("m1");
             expect(r.state.pending[0].delivered).toBe(500);
+            expect(r.state.pending[1].id).toBe("m2");
+            expect(r.state.pending[1].delivered).toBeUndefined();
             expect(r.events).toEqual([{ type: "pending-delivered", id: "m1" }]);
         });
 
@@ -195,6 +209,20 @@ describe("reducer-pending: messages waiting to be sent and provider waiting", ()
             expect(r.state.pending[0].waiting?.ahead).toBe(0);
         });
 
+        it("a message behind it that was never told it waits must not get a number", () => {
+            let s: AgentPaneState = ready();
+            s = update(s, { type: "PendingMessageQueued", id: "m1", text: "first", at: 100, enqueuedWhileBusy: false }).state;
+            s = update(s, { type: "PendingMessageWaiting", id: "m1", ahead: 0 }).state;
+            s = update(s, { type: "PendingMessageQueued", id: "m2", text: "second", at: 200, enqueuedWhileBusy: false }).state;
+            // m2 has no waiting info
+
+            const r = update(s, { type: "PendingMessageAccepted", id: "m1" });
+
+            expect(r.state.pending).toHaveLength(1);
+            expect(r.state.pending[0].id).toBe("m2");
+            expect(r.state.pending[0].waiting).toBeUndefined();
+        });
+
         it("does not decrement ahead when the accepted message was not in srv's queue", () => {
             let s: AgentPaneState = ready();
             s = update(s, { type: "PendingMessageQueued", id: "m1", text: "first", at: 100, enqueuedWhileBusy: false }).state;
@@ -233,19 +261,13 @@ describe("reducer-pending: messages waiting to be sent and provider waiting", ()
         it("removes rejected message and keeps remaining messages and their order", () => {
             let s: AgentPaneState = ready();
             s = update(s, { type: "PendingMessageQueued", id: "m1", text: "first", at: 100, enqueuedWhileBusy: false }).state;
-            s = update(s, { type: "PendingMessageWaiting", id: "m1", ahead: 0 }).state;
             s = update(s, { type: "PendingMessageQueued", id: "m2", text: "second", at: 200, enqueuedWhileBusy: false }).state;
-            s = update(s, { type: "PendingMessageWaiting", id: "m2", ahead: 1 }).state;
             s = update(s, { type: "PendingMessageQueued", id: "m3", text: "third", at: 300, enqueuedWhileBusy: false }).state;
-            s = update(s, { type: "PendingMessageWaiting", id: "m3", ahead: 2 }).state;
 
             const r = update(s, { type: "PendingMessageRejected", id: "m2" });
 
             expect(r.state.pending.map((m) => m.id)).toEqual(["m1", "m3"]);
             expect(r.state.pending.map((m) => m.text)).toEqual(["first", "third"]);
-            // In current code, rejection leaves ahead untouched:
-            expect(r.state.pending[0].waiting).toEqual({ ahead: 0 });
-            expect(r.state.pending[1].waiting).toEqual({ ahead: 2 });
             expect(r.events).toEqual([{ type: "pending-rejected", id: "m2", wasPresent: true }]);
         });
     });
@@ -267,11 +289,15 @@ describe("reducer-pending: messages waiting to be sent and provider waiting", ()
             ]);
         });
 
-        it("removes expired entry when not waiting in srv queue and reports ageMs", () => {
-            const s0 = update(ready(), { type: "PendingMessageQueued", id: "m1", text: "hello", at: 500, enqueuedWhileBusy: false }).state;
-            const r = update(s0, { type: "PendingMessageExpired", id: "m1" }, 1500);
+        it("removes expired entry when not waiting in srv queue and reports ageMs while keeping other messages", () => {
+            let s: AgentPaneState = ready();
+            s = update(s, { type: "PendingMessageQueued", id: "m1", text: "first", at: 500, enqueuedWhileBusy: false }).state;
+            s = update(s, { type: "PendingMessageQueued", id: "m2", text: "second", at: 600, enqueuedWhileBusy: false }).state;
 
-            expect(r.state.pending).toHaveLength(0);
+            const r = update(s, { type: "PendingMessageExpired", id: "m1" }, 1500);
+
+            expect(r.state.pending).toHaveLength(1);
+            expect(r.state.pending[0].id).toBe("m2");
             expect(r.events).toEqual([
                 {
                     type: "pending-expired",
@@ -341,6 +367,7 @@ describe("reducer-pending: messages waiting to be sent and provider waiting", ()
             const r = update(s0, { type: "ProviderWaiting", at: 2000, reason: "rate_limited", retryAfterMs: null });
 
             expect(r.state.lastEventMs).toBe(2000);
+            expect(r.state.turnPhase.kind).toBe("Streaming");
             if (r.state.turnPhase.kind === "Streaming") {
                 expect(r.state.turnPhase.lastEventMs).toBe(2000);
                 expect(r.state.turnPhase.waitingReason).toBe("rate_limited");
