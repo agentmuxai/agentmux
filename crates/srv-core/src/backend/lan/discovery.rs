@@ -683,79 +683,84 @@ impl LanDiscovery {
                 }
             }
 
-            // Snapshot (key, url, lan_key) so the lock is not held across any
-            // await — the map is read by every inject/discovery call.
-            let targets: Vec<(String, String, String)> = {
-                let instances = self.instances.read();
-                instances
-                    .iter()
-                    .map(|(key, inst)| {
-                        (
-                            key.clone(),
-                            peer_base_url(&inst.address, inst.port),
-                            inst.auth_key.clone(),
-                        )
-                    })
-                    .collect()
-            };
+            self.poll_peers_once(&http).await;
+        }
+    }
 
-            // Fan out concurrently, same pattern as `query_peers_concurrently`
-            // — sequential awaits here would let N stale/unreachable peers
-            // each burn their full LAN_PEER_QUERY_TIMEOUT_SECS in turn
-            // (Codex P2 on PR #3102), stretching the nominal 30s refresh
-            // interval by however many peers are currently slow to answer.
-            let outcomes: Vec<(String, Option<PeerAgents>)> = {
-                use futures_util::StreamExt as _;
-                let http_ref = &http;
-                let mut inflight = futures_util::stream::FuturesUnordered::new();
-                for (key, base_url, lan_key) in &targets {
-                    inflight.push(async move {
-                        (
-                            key.clone(),
-                            Self::fetch_peer_agent_names(http_ref, base_url, lan_key).await,
-                        )
-                    });
-                }
-                let mut out = Vec::with_capacity(targets.len());
-                while let Some(item) = inflight.next().await {
-                    out.push(item);
-                }
-                out
-            };
+    /// One round of `agent_names_refresh_loop`: ask every entry, record what each said, drop what has gone.
+    async fn poll_peers_once(&self, http: &reqwest::Client) {
+        // Snapshot (key, url, lan_key) so the lock is not held across any
+        // await — the map is read by every inject/discovery call.
+        let targets: Vec<(String, String, String)> = {
+            let instances = self.instances.read();
+            instances
+                .iter()
+                .map(|(key, inst)| {
+                    (
+                        key.clone(),
+                        peer_base_url(&inst.address, inst.port),
+                        inst.auth_key.clone(),
+                    )
+                })
+                .collect()
+        };
 
-            // Only broadcast `laninstances` when something actually changed
-            // (Codex P2 on PR #3102) — otherwise the display-oriented point
-            // of this loop is defeated: without this, a refresh that DOES
-            // find new names still leaves connected clients showing the
-            // stale `agents: []` from first mDNS resolution until some
-            // unrelated, unsynchronized mDNS event happens to fire.
-            let mut changed = false;
-            {
-                let mut instances = self.instances.write();
-                for (key, peer) in outcomes {
-                    if let Some(entry) = instances.get_mut(&key) {
-                        let now = agentmux_common::time::now_secs_u64();
-                        changed |= agent_names::apply_agent_names_poll(entry, peer, now);
-                    }
+        // Fan out concurrently, same pattern as `query_peers_concurrently`
+        // — sequential awaits here would let N stale/unreachable peers
+        // each burn their full LAN_PEER_QUERY_TIMEOUT_SECS in turn
+        // (Codex P2 on PR #3102), stretching the nominal 30s refresh
+        // interval by however many peers are currently slow to answer.
+        let outcomes: Vec<(String, Option<PeerAgents>)> = {
+            use futures_util::StreamExt as _;
+            let http_ref = http;
+            let mut inflight = futures_util::stream::FuturesUnordered::new();
+            for (key, base_url, lan_key) in &targets {
+                inflight.push(async move {
+                    (
+                        key.clone(),
+                        Self::fetch_peer_agent_names(http_ref, base_url, lan_key).await,
+                    )
+                });
+            }
+            let mut out = Vec::with_capacity(targets.len());
+            while let Some(item) = inflight.next().await {
+                out.push(item);
+            }
+            out
+        };
+
+        // Only broadcast `laninstances` when something actually changed
+        // (Codex P2 on PR #3102) — otherwise the display-oriented point
+        // of this loop is defeated: without this, a refresh that DOES
+        // find new names still leaves connected clients showing the
+        // stale `agents: []` from first mDNS resolution until some
+        // unrelated, unsynchronized mDNS event happens to fire.
+        let mut changed = false;
+        {
+            let mut instances = self.instances.write();
+            for (key, peer) in outcomes {
+                if let Some(entry) = instances.get_mut(&key) {
+                    let now = agentmux_common::time::now_secs_u64();
+                    changed |= agent_names::apply_agent_names_poll(entry, peer, now);
                 }
             }
-            // Garbage-collect entries `get_instances()` would hide as stale,
-            // after the polls above: a successful poll advances `last_seen`,
-            // and mdns-sd emits no event for an unchanged re-announce, so
-            // sweeping first would prune peers that still answer. A failed
-            // poll leaves `last_seen` alone, so a departed peer is swept
-            // this cycle (#3245).
-            {
-                let now = agentmux_common::time::now_secs_u64();
-                let mut instances = self.instances.write();
-                let before = instances.len();
-                recent_peers::sweep(&mut instances, now);
-                one_per_instance::drop_superseded(&mut instances);
-                changed |= instances.len() != before;
-            }
-            if changed {
-                self.broadcast_instances();
-            }
+        }
+        // Garbage-collect entries `get_instances()` would hide as stale,
+        // after the polls above: a successful poll advances `last_seen`,
+        // and mdns-sd emits no event for an unchanged re-announce, so
+        // sweeping first would prune peers that still answer. A failed
+        // poll leaves `last_seen` alone, so a departed peer is swept
+        // this cycle (#3245).
+        {
+            let now = agentmux_common::time::now_secs_u64();
+            let mut instances = self.instances.write();
+            let before = instances.len();
+            recent_peers::sweep(&mut instances, now);
+            one_per_instance::drop_superseded(&mut instances);
+            changed |= instances.len() != before;
+        }
+        if changed {
+            self.broadcast_instances();
         }
     }
 
