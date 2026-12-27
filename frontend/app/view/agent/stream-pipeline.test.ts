@@ -1204,6 +1204,22 @@ describe("stream-pipeline", () => {
             expect(mock2.deps.model.dispatchPane).not.toHaveBeenCalledWith(
                 expect.objectContaining({ type: "ReconcileTurnActive", active: false }),
             );
+
+            const st3 = createStreamState("acp", TEST_AGENT_NAME);
+            const mock3 = makeMockDeps();
+            const p3 = createStreamPipeline(st3, mock3.deps);
+            parseRecords(
+                p3,
+                JSON.stringify({ jsonrpc: "2.0", id: 77, error: { code: -32000, message: "model not allowed" } }) +
+                    "\n" +
+                    JSON.stringify({ jsonrpc: "2.0", result: { stopReason: "notice" } }) +
+                    "\n",
+            );
+            expect(mock3.deps.finalizeTurn).not.toHaveBeenCalled();
+            expect(mock3.deps.queue.flushNow).toHaveBeenCalled();
+            expect(mock3.deps.model.dispatchPane).toHaveBeenCalledWith(
+                expect.objectContaining({ type: "ReconcileTurnActive", active: false }),
+            );
         });
 
         it("does not queue sessionEnd reinjection node twice if already in nodeIdSet", () => {

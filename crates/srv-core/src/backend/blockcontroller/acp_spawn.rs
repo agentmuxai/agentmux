@@ -88,6 +88,9 @@ struct LineState {
     /// The resolved prompt carried `/compact` (auto or manual) and failed: do not publish `AgentFailed` (which would
     /// arm auto-retry and resend the already-completed last user message).
     compaction_failed: bool,
+    /// A non-prompt JSON-RPC error on an idle pane (e.g. a refused `session/set_config_option`): its error text is
+    /// shown, so follow it with `NON_TURN_ERROR_END` to close the text run and settle the pane back to Idle.
+    non_turn_error: bool,
 }
 
 /// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
@@ -974,6 +977,8 @@ impl AcpStdoutReader {
             state.prompt_resolved = was_prompt;
             if was_prompt && turn_is_over && json.get("error").is_some() {
                 state.turn_ended_by_error = true;
+            } else if !was_prompt && turn_is_over && json.get("error").is_some() {
+                state.non_turn_error = true;
             }
             state.turn_over = turn_is_over;
             if turn_is_over {
@@ -1153,8 +1158,8 @@ impl AcpStdoutReader {
                 self.filestore_clone.as_ref(),
                 self.global_output_zone.as_deref(),
             );
-            if state.turn_ended_by_error {
-                let marker = if state.busy_retrying {
+            let marker = if state.turn_ended_by_error {
+                Some(if state.busy_retrying {
                     ATTEMPT_RETRYING
                 } else if state.next_in_flight {
                     ATTEMPT_ENDED_BY_ERROR
@@ -1162,7 +1167,13 @@ impl AcpStdoutReader {
                     TURN_ENDED_BY_CANCEL
                 } else {
                     TURN_ENDED_BY_ERROR
-                };
+                })
+            } else if state.non_turn_error {
+                Some(NON_TURN_ERROR_END)
+            } else {
+                None
+            };
+            if let Some(marker) = marker {
                 let end = format!("{}\n", marker);
                 super::super::shell::handle_append_block_file(
                     broker,

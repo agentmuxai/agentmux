@@ -64,6 +64,9 @@ const ATTEMPT_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":
 /// Same as [`ATTEMPT_ENDED_BY_ERROR`], for a busy-retry wait: also lets the pane settle back to Idle during the wait
 /// after the error text flushes, without marking the turn failed.
 const ATTEMPT_RETRYING: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"retrying"}}"#;
+/// Closes a non-turn JSON-RPC error (e.g. a refused `session/set_config_option` on an idle pane) so the error text
+/// flushes and the pane settles back to Idle without marking a turn failed.
+const NON_TURN_ERROR_END: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"notice"}}"#;
 
 // ---- ACP v1 messages (SPEC_ACP_CLIENT_CONFORMANCE_2026_10_07.md) ----
 // Checked against @agentclientprotocol/sdk 0.26.0 (`PROTOCOL_VERSION = 1`).

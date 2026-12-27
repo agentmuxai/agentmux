@@ -200,6 +200,7 @@ async fn a_refused_option_switch_on_an_idle_pane_does_not_end_a_turn_as_failed()
     p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 77, "error": { "code": -32603, "message": "model not allowed" } }).to_string());
     assert!(p.failure_events().is_empty());
     assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("\"stopReason\":\"notice\""), "closes the error text and settles the idle pane");
     assert!(!p.transcript().contains("\"stopReason\":\"error\""));
     assert!(!p.transcript().contains("\"stopReason\":\"attempt_error\""));
 }
