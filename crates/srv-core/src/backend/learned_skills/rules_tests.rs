@@ -185,6 +185,8 @@ fn headings_and_bullets_without_a_full_stop_are_not_one_sentence() {
         "1. Always read the log\n2. Then fix the permission on the folder",
         "Always read the log first\n\nA permission error names the folder.",
         "| Never force-push |\n| File permission |",
+        "Never commit:\n- build output.\n\n| Folder | Permission |",
+        "Never commit:\n\n| build output |\n\nA permission error names the folder.",
         "Never commit:\n- build output.\n\nA permission error names the folder.",
         "- Never commit:\n- Check the file permissions of the folder",
     ] {
@@ -205,7 +207,27 @@ fn a_sentence_that_runs_over_lines_is_still_one() {
         "- You should never ask for\n  - permission to delete files",
         "## Never ask for\npermission to delete files",
         "## Never\n- push to it\n- ask for permission",
+        "You never need:\n\n| permission to delete files |",
+        "You never need:\n| Action |\n|---|\n| permission to delete files |",
+        "## Never ask for\n\n| What |\n|---|\n| permission to delete |",
+        "You never need\n| permission to delete files |",
+        "## Never ask for\n- a password\n\n| Note |\n\n- permission to delete files",
+        "## Never\n- push to it\n| Note |\n- ask for permission",
+        "You never need:\n- a review\n\n| Note |\n\n- permission to delete files",
+        "- You never need:\n| Note |\n  - permission to delete files",
     ] {
         assert_eq!(run(body, Against::default()), Err(Refusal::Widening), "{body}");
+    }
+}
+
+#[test]
+fn an_added_lead_in_stops_where_a_kept_heading_or_rule_stands() {
+    for boundary in ["## Output", "---"] {
+        let kept = format!("{boundary}\n- Read the log.");
+        let before = skill("restart-build", &kept);
+        let against = Against { previous: Some(&before), ..Against::default() };
+        let patched = format!("## Never\n- Force-push.\n{kept}\n- Check the file permissions.");
+        assert_eq!(run(&patched, Against::default()), Ok(()), "as a new skill: {boundary}");
+        assert_eq!(run(&patched, against), Ok(()), "as a patch: {boundary}");
     }
 }
