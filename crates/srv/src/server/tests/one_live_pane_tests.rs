@@ -227,20 +227,27 @@ async fn start_in_a_stopped_pane_says_that_the_agent_runs_in_another_one() {
     for kind in NO_LEASE {
         let Some(agent) = Agent::new(kind) else { return };
         let (runs, by_start, by_message) = (agent.pane(&state, None), agent.pane(&state, None), agent.pane(&state, None));
+        // The agent ran in the pane that will send, and was stopped there.
+        assert_eq!(show(&state, &by_message), "running", "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
+        blockcontroller::get_controller(&by_message).unwrap().stop(false, "done").unwrap();
+        until_status(&by_message, "done").await;
         assert_eq!(show(&state, &runs), "running", "{kind}");
         for stopped in [&by_start, &by_message] {
             agent_attach::set_desired(&state, stopped, "stopped");
             assert!(!says_open_elsewhere(&state, stopped), "{kind}");
         }
-        assert_eq!(agent_attach::start_agent_from(&state, &agent.uid, Some(&by_start)).await.as_deref(), Ok(runs.as_str()), "{kind}");
+        let started = agent_attach::start_agent_from(&state, &agent.uid, Some(&by_start)).await;
         let told = state.broker.read_event_history(<crate::backend::mps_events::AgentFailed as crate::backend::mps_events::Event>::NAME, &format!("block:{by_start}"), 1);
         assert_eq!(told.len(), 1, "{kind}: the window hears it");
-        assert!(message(&state, &by_message).await.unwrap_err().contains("already open in another pane"), "{kind}");
+        assert_eq!(started.as_deref(), Ok(runs.as_str()), "{kind}");
+        let refused = message(&state, &by_message).await.unwrap_err();
+        assert!(refused.contains("already open in another pane"), "{kind}: {refused}");
         for stopped in [&by_start, &by_message] {
             let meta = state.mstore.must_get::<Block>(stopped).unwrap().meta;
             assert_eq!(blockcontroller::one_live_pane::named_holder(&meta).as_deref(), Some(runs.as_str()), "{kind}");
         }
-        assert_eq!((status(&runs), agent.starts(1).await), ("running".to_string(), 1), "{kind}: the same process");
+        assert_eq!((status(&runs), agent.starts(2).await), ("running".to_string(), 2), "{kind}: the same process");
         end(&[&runs, &by_start, &by_message]);
     }
 }
