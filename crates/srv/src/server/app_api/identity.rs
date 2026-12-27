@@ -800,6 +800,8 @@ mod set_address_tests {
         add("a", json!({}));
         assert_eq!(set("a", " me@example.com ", Some("agent-x")).unwrap().email.as_deref(), Some("me@example.com"));
         assert_eq!(typed("a"), Some(json!({ "address": "me@example.com", "by": "agent-x" })));
+        let stored = state.id_store.identity_get("a").unwrap().unwrap();
+        assert_eq!(crate::server::app_api::agent_spawn::account_label(&stored), "me@example.com", "lists name it by the address");
         let refused = set("a", "secret words", None).unwrap_err();
         assert!(!refused.contains("secret words"), "the error repeats nothing that was typed");
         assert_eq!(set("a", "", None).unwrap().email, None);

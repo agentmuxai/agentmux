@@ -648,8 +648,10 @@ pub(crate) fn account_label_in(a: &IdentityAccount, all: &[IdentityAccount]) -> 
 /// What a person sees for an account: its email, whatever name it was given; the name only for an
 /// account with no email (an API key, say).
 pub(crate) fn account_label(a: &IdentityAccount) -> String {
-    let email = a.context.get("email").and_then(|e| e.as_str()).unwrap_or("").trim();
-    [email, a.display_name.as_str(), a.name.as_str()]
+    let address = crate::backend::storage::identities::shown_address(a).unwrap_or("");
+    // Copilot reports a user name and no address: it stands in while there is none.
+    let reported = a.context.get("email").and_then(|e| e.as_str()).unwrap_or("").trim();
+    [address, reported, a.display_name.as_str(), a.name.as_str()]
         .into_iter()
         .find(|s| !s.trim().is_empty())
         .unwrap_or(&a.id)

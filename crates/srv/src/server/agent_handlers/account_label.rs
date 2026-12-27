@@ -12,11 +12,12 @@
 
 use std::collections::HashMap;
 
+use crate::backend::storage::identities::shown_address;
 use crate::backend::storage::store::{AgentIdentityLink, IdentityAccount};
 
 pub(super) const NO_AUTH: &str = "No auth";
 
-/// Account names by id. This channel's own accounts win; the global mirror fills
+/// What each account is shown by, by id: its address, else its name. This channel's own accounts win; the global mirror fills
 /// the rest, the order `identity::resolver::resolve_account` uses for display, so
 /// an isolated channel whose links point at accounts only the mirror holds does
 /// not read as unbound.
@@ -24,8 +25,11 @@ pub(super) fn names_by_id<'a>(
     own: &'a [IdentityAccount],
     mirror: &'a [IdentityAccount],
 ) -> HashMap<&'a str, &'a str> {
-    let mut names: HashMap<&str, &str> = mirror.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
-    names.extend(own.iter().map(|a| (a.id.as_str(), a.name.as_str())));
+    fn shown(a: &IdentityAccount) -> (&str, &str) {
+        (a.id.as_str(), shown_address(a).unwrap_or(a.name.as_str()))
+    }
+    let mut names: HashMap<&str, &str> = mirror.iter().map(shown).collect();
+    names.extend(own.iter().map(shown));
     names
 }
 
@@ -106,6 +110,19 @@ mod tests {
         let ls = [link("ag", "a1"), link("ag", "a2"), link("ag", "a1")];
         let refs: Vec<&AgentIdentityLink> = ls.iter().collect();
         assert_eq!(account_line(Some(&refs), &names, OK), AccountLine { text: "home, work".into(), unresolved: 0 });
+    }
+
+    #[test]
+    fn an_account_with_an_address_is_shown_by_it() {
+        let mut reported = acct("a1", "work");
+        reported.context = serde_json::json!({ "email": "a@example.com" });
+        let mut typed = acct("a2", "home");
+        typed.context = serde_json::json!({ "typed_email": { "address": "b@example.com", "by": null } });
+        let own = [reported, typed];
+        let names = names_by_id(&own, &[]);
+        let ls = [link("ag", "a1"), link("ag", "a2")];
+        let refs: Vec<&AgentIdentityLink> = ls.iter().collect();
+        assert_eq!(account_line(Some(&refs), &names, OK).text, "a@example.com, b@example.com");
     }
 
     #[test]

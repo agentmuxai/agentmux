@@ -54,6 +54,13 @@ pub fn typed_address(raw: &str) -> Result<Option<String>, &'static str> {
     Ok(Some(text.to_string()))
 }
 
+/// The address an account is shown by: the one its provider reports, else the typed one. For showing and naming
+/// only: what decides whose account it is (merging, matching a sign-in) reads the reported `email` alone.
+pub fn shown_address(a: &IdentityAccount) -> Option<&str> {
+    let reported = a.context.get("email").and_then(|e| e.as_str()).map(str::trim).filter(|e| e.contains('@'));
+    reported.or_else(|| a.context.get(TYPED_ADDRESS)?.get("address")?.as_str().filter(|e| !e.is_empty()))
+}
+
 /// Whether two stored `secret_ref`s are the same sign-in: the same place for the key or the login folder.
 fn same_sign_in(a: &str, b: &str) -> bool {
     let place = |text: &str| {

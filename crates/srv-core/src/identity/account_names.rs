@@ -8,7 +8,7 @@
 //! provider (a personal and a Team one); a bare email then names neither, and the caller lists
 //! the candidates by stable id instead.
 
-use crate::backend::storage::identities::{IdentityAccount, SecretRef};
+use crate::backend::storage::identities::{shown_address, IdentityAccount, SecretRef};
 
 /// The provider and (case-folded) email two accounts must share to be told apart by more than
 /// their email. `None` without an email.
@@ -69,6 +69,12 @@ pub fn names(a: &IdentityAccount, wanted: &str, all: &[IdentityAccount]) -> bool
     if !email.is_empty() && label_in(a, email.trim(), all).eq_ignore_ascii_case(wanted) && label_in(a, email.trim(), all) != email.trim() {
         return true;
     }
+    // A typed address names its account only while no other account is shown by it: whoever types an address must
+    // not take the name of the account whose provider reports it.
+    let shown_as = |o: &IdentityAccount| shown_address(o).is_some_and(|s| s.eq_ignore_ascii_case(wanted));
+    if shown_as(a) && !email.trim().eq_ignore_ascii_case(wanted) {
+        return all.iter().filter(|o| shown_as(o)).count() == 1;
+    }
     let bare_is_ambiguous = (shared && !email.is_empty() && email.trim().eq_ignore_ascii_case(wanted))
         || (same_display(a) && all.iter().filter(|o| same_display(o)).count() >= 2);
     !bare_is_ambiguous
@@ -112,6 +118,23 @@ mod tests {
         assert!(!names(&all[0], "me@example.com", &all));
         assert!(!names(&all[1], "me@example.com", &all));
         assert!(names(&all[1], "b", &all), "an id still names its own account");
+    }
+
+    #[test]
+    fn a_typed_address_names_its_account_only_while_no_other_is_shown_by_it() {
+        let typed = |id: &str, address: &str| {
+            let mut a = acct(id, "");
+            a.context = serde_json::json!({ "typed_email": { "address": address, "by": "agent-x" } });
+            a
+        };
+        let all = [typed("k", "Me@example.com"), acct("b", "other@example.com")];
+        assert!(names(&all[0], "me@example.com", &all));
+        let all = [typed("k", "me@example.com"), acct("b", "me@example.com")];
+        assert!(!names(&all[0], "me@example.com", &all), "typing an address does not take the name");
+        assert!(names(&all[1], "me@example.com", &all), "the account that reports it keeps it");
+        let all = [typed("k", "me@example.com"), typed("m", "me@example.com")];
+        assert!(!names(&all[0], "me@example.com", &all));
+        assert!(!names(&all[1], "me@example.com", &all));
     }
 
     #[test]
