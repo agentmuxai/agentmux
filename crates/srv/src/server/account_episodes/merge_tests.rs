@@ -443,24 +443,3 @@ async fn a_merge_keeps_the_route_a_moved_agent_waits_for() {
     assert_eq!(linked_account(&state, "waiting"), ["new"], "it was moved");
     assert_eq!(pending_of(&state.mstore, "waiting"), Some(pending));
 }
-
-#[tokio::test]
-async fn a_duplicate_whose_secret_a_locked_keyring_keeps_waits_for_the_unlock() {
-    use crate::identity::linux_keyring::fake;
-    let state = test_state();
-    login(&state, "old", "valid", "me@example.com", "u1", "o1", 1);
-    login(&state, "new", "valid", "me@example.com", "u1", "o1", 2);
-    let mut old = state.id_store.identity_get("old").unwrap().unwrap();
-    old.secret_ref = crate::backend::storage::store::SecretRef::Keychain { service: "agentmux".to_string(), account: "old".to_string() };
-    for store in [&state.id_store, &state.identity_store] {
-        store.identity_upsert(&old).unwrap();
-    }
-
-    fake::set_locked(true);
-    merge::run_in(&state, Some(&identities_root()));
-    fake::set_locked(false);
-    assert_eq!(ids(&state).len(), 2, "{:?}", ids(&state));
-
-    merge::run_in(&state, Some(&identities_root()));
-    assert_eq!(ids(&state), ["new"]);
-}

@@ -263,10 +263,6 @@ fn pane_runs_on(state: &AppState, id: &str) -> bool {
 /// Remove the login `dup`, a copy of `keep`: its credentials (while `keep` holds a valid sign-in, and
 /// never `keep`'s own folder), then its rows. Logs the provider, the address and how many agents moved.
 fn remove(state: &AppState, root: Option<&std::path::Path>, keep: &IdentityAccount, dup: &IdentityAccount, provider: &str, agents_moved: usize) {
-    // The copy waits while a locked keyring would keep its secret: a later pass removes it.
-    if crate::identity::cleanup::kept_by_a_locked_keyring(dup) {
-        return;
-    }
     let keep_valid = signed_in(&keep.status);
     let same_dir = match (&keep.secret_ref, &dup.secret_ref) {
         (SecretRef::OAuthConfigDir { dir: a }, SecretRef::OAuthConfigDir { dir: b }) => same_path(a, b),
