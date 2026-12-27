@@ -294,13 +294,12 @@ const MIN_NAME_CHARS = 4;
  */
 export function middleTruncate(label: string, budget: number): string {
     if (label.length <= budget) return label;
-    // A key account's label ends in its mark ("Work key · API"): the name gives way, never the mark.
+    // A key account's label ends in its mark ("Work key · API"): the mark goes first, and the name is cut only when
+    // it does not fit on its own.
     const mark = ` · ${API_MARK}`;
     if (label.endsWith(mark)) {
         const name = label.slice(0, -mark.length);
-        const room = budget - mark.length;
-        if (room >= 2) return `${name.slice(0, room - 1).trimEnd()}…${mark}`;
-        return room === 1 ? `${name[0]}${mark}` : API_MARK;
+        return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
