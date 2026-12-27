@@ -488,7 +488,7 @@ async fn the_agent_is_not_started_here_before_its_process_there_has_ended() {
             }
             assert_eq!((status(&holder).as_str(), agent.starts(1).await), ("running", 1), "{kind}");
             let first: u32 = std::fs::read_to_string(agent.dir.path().join("starts")).unwrap().trim().parse().unwrap();
-            let gone = || agentmux_common::process::process_start_time(first).is_none();
+            let gone = || !crate::backend::reactive::registry::pid_alive(first);
             let here = agent.pane(&state, Some(&holder));
             show(&state, &here);
 
