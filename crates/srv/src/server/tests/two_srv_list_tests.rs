@@ -207,6 +207,7 @@ async fn another_install_and_a_proof_for_another_listener_get_no_token() {
             fingerprint: fingerprint.to_string(),
             device_key: key.public(),
             device_name: "laptop".to_string(),
+            also_held: Vec::new(),
         })
         .unwrap()
     };
@@ -218,7 +219,7 @@ async fn another_install_and_a_proof_for_another_listener_get_no_token() {
     assert!(host.state.mstore.viewer_device_list().unwrap().is_empty());
 }
 
-/// The second request's body is its four fields and nothing else, each of them text no longer than it can be.
+/// The second request's body is its four fields, the devices it also holds when it says so, and nothing else.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_pairing_body_with_a_field_missing_added_mistyped_or_too_long_is_refused() {
     let (host, own, mine) = host_with_my_computer();
@@ -252,6 +253,12 @@ async fn a_pairing_body_with_a_field_missing_added_mistyped_or_too_long_is_refus
         ("fingerprint", serde_json::json!("a".repeat(65))),
         ("device_key", serde_json::json!("A".repeat(89))),
         ("device_name", serde_json::json!("x".repeat(257))),
+        ("also_held", serde_json::json!("x")),
+        ("also_held", serde_json::json!(["x"])),
+        ("also_held", serde_json::json!([{ "device_id": "a" }])),
+        ("also_held", serde_json::json!([{ "device_id": "a", "signature": "b", "more": 1 }])),
+        ("also_held", serde_json::json!([{ "device_id": "a".repeat(65), "signature": "b" }])),
+        ("also_held", serde_json::json!([{ "device_id": "a", "signature": "b".repeat(97) }])),
     ] {
         let mut body = good.clone();
         body[field] = value;
@@ -277,6 +284,72 @@ async fn a_pairing_body_with_a_field_missing_added_mistyped_or_too_long_is_refus
     let paired = post(PAIR_PATH, serde_json::to_vec(&good).unwrap()).await.unwrap();
     assert_eq!(paired.status(), 200);
     assert_eq!(host.state.mstore.viewer_device_list().unwrap().len(), 1);
+}
+
+/// A view opened by link and then taken over answers to the list on the watched computer: what is unticked there stops it
+/// there, with nothing from the watching side.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_taken_over_link_pairing_answers_to_the_list_on_the_watched_computer() {
+    let (host, own, mine) = host_with_my_computer();
+    host.allow_computers(true);
+    let agent = host.seed_agent("taken-over");
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let linked = pair_by_link(peers, &link_to(&host), "laptop").await.unwrap();
+    // The view opened by link: it holds the old pairing's token and key, whatever the watching side keeps later.
+    let old = There::connect(peers, &linked.id).await.unwrap();
+    let mut feed = old.open_feed(&agent.name, None).await.unwrap();
+
+    tick(&host, &mine, true, true).await;
+    connect(peers, &host, &own, &SEED).await.unwrap();
+    assert_eq!(old.hello().await.unwrap().send, "allowed");
+
+    tick(&host, &mine, true, false).await;
+    assert_eq!(old.hello().await.unwrap().send, "off");
+    let refused = old.send(&agent.name, "hello", &uuid::Uuid::new_v4().to_string(), None).await.unwrap_err();
+    assert!(matches!(refused, Refusal::Refused { status: 403, .. }), "{refused:?}");
+    tick(&host, &mine, true, true).await;
+    assert_eq!(old.hello().await.unwrap().send, "allowed");
+
+    tick(&host, &mine, false, false).await;
+    let ended = async { while let Ok(Some(_)) = feed.chunk().await {} };
+    tokio::time::timeout(std::time::Duration::from_secs(10), ended).await.expect("the old view's feed ends");
+    assert!(old.hello().await.is_err(), "and its token is no longer taken");
+}
+
+/// Naming a device is not enough: only one signed for with that pairing's own key is filed under the computer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_the_computer_cannot_sign_for_stays_as_it_was() {
+    let (host, own, mine) = host_with_my_computer();
+    host.allow_computers(true);
+    tick(&host, &mine, true, false).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let another = pair_by_link(peers, &link_to(&host), "another").await.unwrap();
+
+    let client = pinned_client(&host.fingerprint, std::time::Duration::from_secs(10)).unwrap();
+    let post = |path: &'static str, body: Vec<u8>| {
+        let mut req = client.post(format!("https://{}{path}", host.addr));
+        for (name, value) in envelope::sign(&SEED, "POST", path, &body, &own, agentmux_common::time::now_secs()) {
+            req = req.header(name, value);
+        }
+        req.body(body).send()
+    };
+    let challenge: serde_json::Value = post(CHALLENGE_PATH, b"{}".to_vec()).await.unwrap().json().await.unwrap();
+    let challenge = challenge["challenge"].as_str().unwrap().to_string();
+    let key = crate::backend::remote_panes::key::ComputerKey::generate().unwrap();
+    let signature = key.takeover_signature(&challenge, &host.fingerprint, &another.device_id).unwrap();
+    let proof = PairProof {
+        challenge,
+        fingerprint: host.fingerprint.clone(),
+        device_key: key.public(),
+        device_name: "laptop".to_string(),
+        also_held: vec![by_list::HeldDevice { device_id: another.device_id.clone(), signature }],
+    };
+    let resp = post(PAIR_PATH, serde_json::to_vec(&proof).unwrap()).await.unwrap();
+    assert_eq!(resp.status(), 200);
+    let wan = crate::server::lan_computers::identity(&host.state).unwrap();
+    assert_eq!(wan.lan_grant_device_install(&another.device_id).unwrap(), None);
 }
 
 /// A computer that is ticked and connected, with one paired device.
