@@ -273,7 +273,32 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// `line` with `ts_ms` and `sig` added to its `amx`, for `owner`. A line with
 /// no `amx` object (or that isn't a JSON object) is returned as it is.
 pub fn sign_line(owner: &str, line: &[u8], ts_ms: i64) -> Vec<u8> {
-    rewrite(line, |record| sign_in_place(owner, record, ts_ms))
+    rewrite(line, |record| sign_in_place(owner, record, ts_ms).or_else(|| restrict_unsigned(record)))
+}
+
+/// The whole `amx` of a line written with no key whose words must be confined. It says that and nothing else, and is
+/// believed without a signature, because all it can do is tighten.
+fn restriction() -> Value {
+    serde_json::json!({ "v": 1, "restricted": true })
+}
+
+fn is_restricted(amx: &Value) -> bool {
+    amx.get("restricted") == Some(&Value::Bool(true))
+}
+
+/// What a viewer is shown for a restriction: the same as for words attributed to a container (`attribution`).
+fn shown_restriction() -> Value {
+    serde_json::json!({ "v": 1, "writer": { "runtime": WriterRuntime::Container.as_str(), "attributed": true } })
+}
+
+/// For a record that cannot be signed: the words of a message another agent sent stay confined.
+fn restrict_unsigned(record: &mut Value) -> Option<()> {
+    let from_an_agent = record.pointer("/amx/origin/kind").and_then(Value::as_str) == Some("agent");
+    if !from_an_agent || !key_out_of_reach() {
+        return None;
+    }
+    record["amx"] = restriction();
+    Some(())
 }
 
 /// `record`'s `amx` with `ts_ms` and `sig` added, for `owner`; `None` when it has no `amx` object.
@@ -320,7 +345,13 @@ pub fn stamp_writer(owner: &str, line: &str, runtime: WriterRuntime, ts_ms: i64)
     // The record's own text, without an `amx` of its own; unchanged bytes unless it had one.
     let base = if carried { serde_json::to_string(&record).ok()? } else { line.to_string() };
     record["amx"] = serde_json::json!({ "v": 1, "writer": { "runtime": runtime.as_str(), "agent": owner } });
-    sign_in_place(owner, &mut record, ts_ms)?;
+    if sign_in_place(owner, &mut record, ts_ms).is_none() {
+        // No key to sign with: a container's words still say they must be confined.
+        if runtime != WriterRuntime::Container {
+            return None;
+        }
+        record["amx"] = restriction();
+    }
     let amx = serde_json::to_string(record.get("amx")?).ok()?;
     let head = base.trim_end().strip_suffix('}')?;
     let sep = if head.trim_end().ends_with('{') { "" } else { "," };
@@ -452,6 +483,10 @@ pub fn vet_line<'a>(owner: &str, line: &'a [u8]) -> Cow<'a, [u8]> {
     let user = is_user_record(&whole);
     let signed = (user || writer_stamped(&whole)) && is_signed(owner, &whole);
     let amx = map.remove("amx");
+    let restricted = !signed && amx.as_ref().is_some_and(is_restricted);
+    if restricted {
+        map.insert("amx".to_string(), shown_restriction());
+    }
     if signed {
         let mut shown = without_signature(amx.as_ref().and_then(Value::as_object).expect("signed means an object"));
         shown.remove("ts_ms");
@@ -464,7 +499,7 @@ pub fn vet_line<'a>(owner: &str, line: &'a [u8]) -> Cow<'a, [u8]> {
     }
     // An agent's own line keeps its bytes and key order: only its trailing `amx` changes.
     if !user {
-        let shown = if signed { map.get("amx").and_then(Value::as_object).cloned() } else { None };
+        let shown = if signed || restricted { map.get("amx").and_then(Value::as_object).cloned() } else { None };
         if let Some(mut out) = replace_trailing_amx(body, amx.as_ref().unwrap_or(&Value::Null), shown.as_ref()) {
             if line.ends_with(b"\n") {
                 out.push(b'\n');
@@ -499,10 +534,12 @@ pub fn drop_unsigned_amx<'a>(zone: &str, data: &'a [u8]) -> Cow<'a, [u8]> {
     let owner = owner_of_zone(zone);
     let mut out = Vec::with_capacity(data.len());
     for line in data.split_inclusive(|b| *b == b'\n') {
-        if may_carry_amx(line) && !signed_or_without_amx(owner, line) {
-            out.extend_from_slice(&vet_line(owner, line));
-        } else {
+        if !may_carry_amx(line) || signed_or_without_amx(owner, line) {
             out.extend_from_slice(line);
+        } else if let Some(marked) = restriction_only(line) {
+            out.extend_from_slice(&marked);
+        } else {
+            out.extend_from_slice(&vet_line(owner, line));
         }
     }
     Cow::Owned(out)
@@ -515,7 +552,21 @@ fn signed_or_without_amx(owner: &str, line: &[u8]) -> bool {
         return true;
     }
     let Ok(record) = serde_json::from_slice::<Value>(line.strip_suffix(b"\n").unwrap_or(line)) else { return false };
-    record.get("amx").is_none() || ((is_user_record(&record) || writer_stamped(&record)) && is_signed(owner, &record))
+    record.get("amx").is_none_or(|amx| *amx == restriction())
+        || ((is_user_record(&record) || writer_stamped(&record)) && is_signed(owner, &record))
+}
+
+/// A line srv did not sign that carries the restriction beside other things: with the restriction alone, so that it
+/// stays through a later read. `None` for a line that carries none.
+fn restriction_only(line: &[u8]) -> Option<Vec<u8>> {
+    let record: Value = serde_json::from_slice(line.strip_suffix(b"\n").unwrap_or(line)).ok()?;
+    if !record.get("amx").is_some_and(is_restricted) {
+        return None;
+    }
+    Some(rewrite(line, |record| {
+        record["amx"] = restriction();
+        Some(())
+    }))
 }
 
 /// A line signed for `from_owner`, to be signed for `to_owner` instead (a fork's copy of its parent's
