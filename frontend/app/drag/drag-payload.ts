@@ -24,8 +24,10 @@ export type DragItemPayload =
 
 // Module-level, so a drag's start can set it before `dragend` fires.
 let currentDragPayload: DragItemPayload | null = null;
+let tabBarTearsOff = false;
 
 export function setCurrentDragPayload(payload: DragItemPayload | null): void {
+    if (payload) tabBarTearsOff = false;
     currentDragPayload = payload;
 }
 
@@ -47,9 +49,13 @@ export function isTabHeldInWindow(payload: DragItemPayload): boolean {
 
 // A release the window's tab bar took to tear a tab off. The drag monitor hears the drag's dragend next, with
 // nothing left to drag, and must leave the picture up: it says where the new window opens.
-export function tearOffFromTabBar(): void {}
+export function tearOffFromTabBar(): void {
+    tabBarTearsOff = true;
+}
 
 /** Whether the tab bar took the release that just ended; asked once. */
 export function takeTabBarTearOff(): boolean {
-    return false;
+    const taken = tabBarTearsOff;
+    tabBarTearsOff = false;
+    return taken;
 }

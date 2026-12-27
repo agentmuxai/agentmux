@@ -28,7 +28,7 @@ import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
-import { isTabHeldInWindow } from "./drag-payload";
+import { isTabHeldInWindow, takeTabBarTearOff } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { openTearOffWindow } from "./tear-off-pool-helper";
@@ -245,9 +245,10 @@ async function handleFallbackRelease(payload: DragItemPayload, sourceWindow: str
     }
 }
 
-/** A dragend with no payload: nothing is dragged any more, so its picture goes, unless the fallback has it. */
+/** A dragend with no payload: nothing is dragged any more, so its picture goes, unless a release still needs it. */
 function endPictureOfNoDrag() {
-    if (!fallbackHasRelease) endLiveFollow(getApi());
+    const tabBarHasIt = takeTabBarTearOff();
+    if (!tabBarHasIt && !fallbackHasRelease) endLiveFollow(getApi());
 }
 
 async function handleCrossWindowDragEnd(

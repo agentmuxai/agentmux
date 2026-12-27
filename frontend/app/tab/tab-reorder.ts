@@ -37,7 +37,7 @@ import {
     decideTabRelease,
 } from "./tabbar-dnd";
 import { setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
-import { holdTabInWindow } from "@/app/drag/drag-payload";
+import { holdTabInWindow, tearOffFromTabBar } from "@/app/drag/drag-payload";
 import type { TearOffTabAtReleaseFn } from "./tab-tearoff-rpc";
 import { Logger } from "@/util/logger";
 
@@ -74,6 +74,12 @@ function executeReorder(
 }
 
 /** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. */
+/** The tab bar tears this release off: the payload goes, and the drag monitor keeps the picture for the window. */
+function takeReleaseForTearOff(): void {
+    tearOffFromTabBar();
+    setCurrentDragPayload(null);
+}
+
 function holdTab(): void {
     holdTabInWindow();
     setInsertionPoint(null);
@@ -250,7 +256,7 @@ export function useTabDragAndDrop(
                     // tear-off) so CrossWindowDragMonitor's dragend handler —
                     // which may fire for the same gesture — sees no payload
                     // and doesn't double-process this tear.
-                    setCurrentDragPayload(null);
+                    takeReleaseForTearOff();
                     if (maybeCancelled && (await endedByEscape(nativeEffect))) {
                         abort();
                         return;

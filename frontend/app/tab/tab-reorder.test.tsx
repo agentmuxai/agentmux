@@ -192,7 +192,7 @@ describe("Escape during a window-tab drag", () => {
     });
 });
 
-describe("a window tab released out of its window", () => {
+describe("a window tab released below the strip", () => {
     it("takes the release, so the drag monitor keeps the picture for the new window", async () => {
         mount();
         await Promise.resolve();
@@ -200,7 +200,7 @@ describe("a window tab released out of its window", () => {
         startWindowTabDrag("tab-1", "ws-1", true);
         await monitor.onDrop({
             source: { data: { type: tabItemType, tabId: "tab-1" } },
-            location: { current: { input: { clientX: 200, clientY: -200 }, dropTargets: [] } },
+            location: { current: { input: { clientX: 200, clientY: 200 }, dropTargets: [] } },
         });
         expect(takeTabBarTearOff()).toBe(true);
     });
