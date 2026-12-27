@@ -299,12 +299,52 @@ Therefore, non-negotiable for v1:
 
 - **No silent grants.** Every first grant for a `(pane, origin, bits)` triple is
   an explicit user action. No settings toggle that pre-grants all panes.
-- **Visible while live.** An active capture must be indicated on the pane
-  itself, persistently, and must be visible without focusing the pane.
+- **Visible while live.** An active capture must be indicated persistently, and
+  must be visible without focusing the pane. §4.1 says where and until when.
 - **Revocable.** One click to revoke, which must actually stop the stream, not
   merely prevent future grants.
 - **Deny is the default and the failure mode.** Any error, ambiguity, or
   unresolvable state resolves to deny.
+
+### 4.1 The line: where it is, and what ends it
+
+**Where.** A row of the window itself, above the status bar, in every window
+that has panes (floating ones too). Not a part of the pane: the page there is a
+native surface, which would cover it, and a page could imitate it. Not a card
+over the window: a card can cover, or be covered by, what else is there. It
+grows with the chrome zoom and wraps in a narrow window. It names the site and
+what is used: "meet.example.com is using your camera and microphone".
+
+**What ends it.** Only the host's word (`browser_panes/media_capture.rs`), which
+is always CEF's own:
+
+- `OnMediaAccessChange` says off: the page stopped, navigated, or crashed.
+- `OnBeforeClose`: the browser is gone, and what it captured with it. This one is
+  needed because CEF drops the object that would report the end before it is
+  told that the page ended, so **a closed pane never gets an "off"**.
+
+It is kept per browser, not per pane: a pane moved to another window is closed
+there and made again here under the same block id. A window that has just loaded,
+or that sees a pane's block go, asks the host again (`pane_media_captures`). It
+never drops the line on its own.
+
+**Stop.** With the pane there: the question, then the reload (§3.7), and the line
+goes when CEF says the capture ended. If it hasn't within 5 seconds, the line
+stays and says so. A pane that is there but can't be brought forward is not
+reloaded without a yes: the line says so, and that closing the pane also stops
+it. With the pane gone there is nothing to ask about: the host
+asks CEF whether any browser of that pane is left, and the line goes only if
+none is.
+
+**What CEF can't tell.** Three limits, none of which hides a real capture:
+
+- Its "video" is a camera *or* a shared screen, its "audio" a microphone *or*
+  the computer's own sound. The line says which from what the page was allowed;
+  when that isn't known, it says camera and microphone.
+- It reports that a device was opened, not that pictures arrive. A camera that
+  delivers nothing (covered, a virtual one with no source) still counts as used.
+- When a page uses two video sources and stops one, there is no word of it: the
+  line names both until the last one ends.
 
 ## 5. Desktop capture
 
@@ -347,11 +387,14 @@ rather than "may capture".
 different threat model), a Settings surface for reviewing and revoking grants
 across panes, and any desktop-capture work (§5).
 
-**Not verified end-to-end.** The prompt round-trip — prompt appears, user
-allows, capture starts, indicator lights, Stop reloads — is unit-tested and
-reasoned-about but has never been observed in a running build; that needs a
-person driving a `getUserMedia` page in a pane. The `pane-media` log target
-traces every decision step if it misbehaves.
+**Seen running (2026-12-26, macOS):** prompt, allow, capture, line, Stop and
+reload, with Chromium's fake camera (`AGENTMUX_CEF_EXTRA_FLAGS=--use-fake-device-for-media-stream`,
+in a development build). So was every way a capture ends in §4.1, and a computer
+with no camera (`…=device-count=0`): the page is told there is none, and there is
+no prompt and no line. The `pane-media` log target traces every step.
+
+**Known gap:** a floating window shows the line but not the permission prompt, so
+a page there is denied when the host's timeout runs out.
 
 ## 7. Open questions
 

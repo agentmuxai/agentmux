@@ -4,16 +4,32 @@
 import { showDemoNotice } from "../banner";
 import { answerRpc, answerTerminalInput, answerService, createStore, type DemoStore } from "./answer";
 import { createLog, type DemoLog } from "./log";
+import type { DemoMemory } from "./persist";
 
 type Mode = "empty" | "seed";
 
-let active: { store: DemoStore; mode: Mode; log: DemoLog } | null = null;
+let active: { store: DemoStore; mode: Mode; log: DemoLog; memory: DemoMemory | null } | null = null;
+let socket: DemoSocket | null = null;
 
 /** Replace `fetch` and `WebSocket` so the app talks to the log instead of a server. */
-export function installDemoTransport(mode: Mode): DemoLog {
+export function installDemoTransport(mode: Mode, memory: DemoMemory | null = null): DemoLog {
     const log = createLog();
-    const store = createStore(mode);
-    active = { store, mode, log };
+    let store = createStore(mode);
+    try {
+        memory?.load(store);
+    } catch (error) {
+        // A save that cannot be read back is dropped, not shown half.
+        console.warn("demo: the saved state was not usable", error);
+        memory?.forget();
+        store = createStore(mode);
+        memory = null;
+    }
+    active = { store, mode, log, memory };
+    // The turns write to whatever socket the app holds; before it has one, the transcripts keep what was said.
+    store.io.emit = (event) => {
+        socket?.push(event);
+        memory?.changed(store);
+    };
     hookConsole(log);
     globalThis.fetch = demoFetch;
     globalThis.WebSocket = DemoSocket as unknown as typeof WebSocket;
@@ -62,6 +78,7 @@ function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     }
     const call = readCall(init?.body);
     const answered = answerService(call, session.store, session.mode);
+    session.memory?.changed(session.store);
     session.log.note("service", `${call.service}.${call.method}`, answered.answer, answered.target);
     return Promise.resolve(json(answered.body));
 }
@@ -111,6 +128,7 @@ class DemoSocket {
 
     constructor(url: string) {
         this.url = String(url);
+        socket = this;
         queueMicrotask(() => this.onopen?.(new Event("open")));
         // Like srv, say the version as soon as the socket opens; without it the app offers to reload.
         this.deliverAsync(eventFrame({ event: "srvinfo", data: { version: __AGENTMUX_VERSION__ } }));
@@ -131,13 +149,16 @@ class DemoSocket {
         if (msg.wscommand === "rpc") {
             const command = msg.message?.command;
             if (!command) return;
-            const answered = answerRpc(command, active.mode, msg.message?.data, active.store);
+            const { store, memory } = active;
+            const answered = answerRpc(command, active.mode, msg.message?.data, store);
+            memory?.changed(store);
             active.log.note("rpc", command, answered.answer);
             if (answered.notice) showNotice(answered.notice);
             for (const event of answered.events ?? []) setTimeout(() => this.deliver(eventFrame(event)), answered.delay ?? 0);
             for (const step of answered.later ?? []) {
                 setTimeout(() => {
                     for (const event of step.make()) this.deliver(eventFrame(event));
+                    memory?.changed(store);
                 }, step.after);
             }
             if (msg.message?.reqid) {
@@ -152,11 +173,17 @@ class DemoSocket {
             // A terminal pane's keys go to the pretend shell; anything else that takes keys says where it is.
             const { blockid, inputdata64 } = msg as { blockid?: unknown; inputdata64?: unknown };
             const events = answerTerminalInput(active.store, blockid, inputdata64);
+            active.memory?.changed(active.store);
             for (const event of events) queueMicrotask(() => this.deliver(eventFrame(event)));
             if (!events.length) showNotice("This is a demo — nothing you type leaves the page.");
         }
         if (msg.wscommand) active.log.note("ws", msg.wscommand, "empty");
         else if (msg.type) active.log.note("ws", msg.type, "empty");
+    }
+
+    /** An event of the demo's own, not an answer to anything. */
+    push(event: unknown): void {
+        this.deliver(eventFrame(event));
     }
 
     close(): void {

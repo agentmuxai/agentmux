@@ -70,6 +70,7 @@ import { markAgentOpen } from "../open-trace";
 import type { BlockControllerRuntimeStatus } from "@/types/rpc/BlockControllerRuntimeStatus";
 import { isContainerAgentMode } from "@/util/runtime-kind";
 import { getCliCatalogEntry } from "../defaults/cli-catalog";
+import { explainsItself } from "../failure/refused-message";
 interface LaunchFlowOptions {
     blockId: string;
     provider: ProviderDefinition | undefined;
@@ -543,6 +544,7 @@ async function finishLaunch(
     log("controller", "registering subprocess controller...");
     let resumed = false;
     let resyncFailed = false;
+    let explained = false;
     try {
         // Seed the PTY at the pane's current width so the agent CLI wraps
         // correctly from its first byte — the backend opens the PTY at this
@@ -585,6 +587,9 @@ async function finishLaunch(
         // when the resync itself failed to tell us which case this is.
         log("controller", `resync failed: ${err?.message ?? String(err)}`, "error");
         resyncFailed = true;
+        // A refusal every send will meet and explain (a billing guard, say): reopening the pane would not help, so the
+        // general warning below is not given for it.
+        explained = explainsItself(err?.message ?? String(err));
     }
 
     // reagent P1 on PR #2304: this used to fall through to the cheerful
@@ -596,7 +601,7 @@ async function finishLaunch(
     // this only stops the visible notification from lying about it.
     if (resyncFailed) {
         setPhase({ kind: "fresh-ready" });
-        notify("Something went wrong finishing setup — if the agent doesn't respond, try reopening this pane.", "warning");
+        if (!explained) notify("Something went wrong finishing setup — if the agent doesn't respond, try reopening this pane.", "warning");
     } else if (resumed) {
         // No transcript notification here (reagent P1 on #2420 / #6191a1928
         // precedent): "Resumed — continuing where you left off" narrated

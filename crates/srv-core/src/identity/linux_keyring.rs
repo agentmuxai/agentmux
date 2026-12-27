@@ -10,10 +10,14 @@
 //! prompt), and when locked it refuses with a line naming what the person can do, instead of calling
 //! Unlock. Unlocking the keyring, or using the Vault once, makes the next mint succeed.
 //!
+//! The probe reads no secret, so its session is a plain one: no key is negotiated with the keyring
+//! daemon for a call that may be given up half way.
+//!
 //! The probe runs under a short deadline: a Secret Service that does not answer must not stall an
 //! agent spawn or a key rotation. A timeout counts as unknown (`None`), and the store reports its own
 //! error if it is then asked to read the key.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// How long the lock probe may take before it is treated as unknown.
@@ -21,7 +25,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[cfg(target_os = "linux")]
 async fn read_locked() -> Option<bool> {
-    let service = secret_service::SecretService::connect(secret_service::EncryptionType::Dh).await.ok()?;
+    let service = secret_service::SecretService::connect(secret_service::EncryptionType::Plain).await.ok()?;
     let collection = service.get_default_collection().await.ok()?;
     collection.is_locked().await.ok()
 }
@@ -55,7 +59,7 @@ pub fn secret_service_locked() -> Option<bool> {
 fn probe_in_thread() -> Option<bool> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let value = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Dh)
+        let value = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Plain)
             .ok()
             .and_then(|service| {
                 let collection = service.get_default_collection().ok()?;
@@ -81,6 +85,117 @@ pub fn locked_keyring_error(backend: &str, locked: Option<bool>) -> Option<&'sta
     Some(
         "the OS keyring is locked: unlock it, or open the Vault once, then try again; no key was created and nothing was written in plaintext",
     )
+}
+
+/// What a read nobody asked for is refused with while the keyring is locked.
+const LOCKED_READ: &str = "keychain read failed: the keyring is locked — unlock your keyring and try again";
+
+/// What the last look before a background read found.
+static SEEN_LOCKED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the last background read was refused for a locked keyring.
+pub fn seen_locked() -> bool {
+    SEEN_LOCKED.load(Ordering::SeqCst)
+}
+
+/// Set while an unlock dialog the person asked for is waiting for its answer.
+static ASKING: AtomicBool = AtomicBool::new(false);
+
+/// Asks the keyring to unlock, which may show the system's dialog: for a person's click, never for a background read.
+/// Waits on a thread of its own, holding no lock, for as long as the dialog is open, then calls `done` with whether the
+/// keyring is unlocked. False, with `done` not called, while a dialog asked for earlier is still open.
+pub fn ask_unlock(done: impl FnOnce(bool) + Send + 'static) -> bool {
+    #[cfg(test)]
+    if fake::is_locked() {
+        fake::answer_dialog();
+        done(true);
+        return true;
+    }
+    if ASKING.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    std::thread::spawn(move || {
+        let unlocked = unlock_now();
+        if unlocked {
+            SEEN_LOCKED.store(false, Ordering::SeqCst);
+        }
+        ASKING.store(false, Ordering::SeqCst);
+        done(unlocked);
+    });
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn unlock_now() -> bool {
+    // A test program keeps its entries in memory: it never asks this machine's keyring for anything.
+    #[cfg(any(test, feature = "test-support"))]
+    if !super::secret_store::stand_in::real_is_asked_for() {
+        return false;
+    }
+    let unlocked = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Plain).ok().and_then(|service| {
+        let collection = service.get_default_collection().ok()?;
+        collection.unlock().ok()?;
+        collection.is_locked().ok()
+    });
+    unlocked == Some(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn unlock_now() -> bool {
+    false
+}
+
+/// Refuses a background read while the keyring is locked. Reading a locked item opens an unlock dialog and waits on it
+/// for as long as nobody answers, so it isn't made; the first one after an unlock succeeds by itself.
+pub fn refuse_while_locked() -> Result<(), &'static str> {
+    let locked = locked_now();
+    SEEN_LOCKED.store(locked, Ordering::SeqCst);
+    if locked {
+        Err(LOCKED_READ)
+    } else {
+        Ok(())
+    }
+}
+
+fn locked_now() -> bool {
+    #[cfg(test)]
+    if fake::is_locked() {
+        return true;
+    }
+    // A test program keeps its entries in memory: this machine's keyring says nothing about them.
+    #[cfg(any(test, feature = "test-support"))]
+    if !super::secret_store::stand_in::real_is_asked_for() {
+        return false;
+    }
+    super::secret_store::backend_name() == "keychain" && secret_service_locked() == Some(true)
+}
+
+/// A keyring a test locks and unlocks, for the test's own thread.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::Cell;
+
+    thread_local!(static LOCKED: Cell<bool> = const { Cell::new(false) });
+    thread_local!(static DIALOGS: Cell<u32> = const { Cell::new(0) });
+
+    /// How many unlock dialogs were opened.
+    pub(crate) fn dialogs() -> u32 {
+        DIALOGS.with(Cell::get)
+    }
+
+    /// The person answers an unlock dialog: the keyring is unlocked.
+    pub(super) fn answer_dialog() {
+        DIALOGS.with(|d| d.set(d.get() + 1));
+        set_locked(false);
+    }
+
+    pub(crate) fn set_locked(locked: bool) {
+        LOCKED.with(|l| l.set(locked));
+    }
+
+    pub(super) fn is_locked() -> bool {
+        LOCKED.with(Cell::get)
+    }
 }
 
 #[cfg(test)]

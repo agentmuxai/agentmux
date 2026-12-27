@@ -51,8 +51,8 @@ struct Seen {
 
 /// What is known of the machine and of this server.
 #[derive(Debug, Clone, Default)]
-struct Here {
-    /// This server's own pid and cgroup path.
+pub(super) struct Here {
+    /// This server's own pid and cgroup path; 0 and none when the process that asks is no server.
     srv: u32,
     srv_cgroup: String,
     /// Login sessions have control groups here (systemd, and not WSL, whose shells start outside a session).
@@ -60,8 +60,8 @@ struct Here {
 }
 
 /// What in `chain` (a process and its parents, nearest first) shows that the person started its first process.
-pub(super) fn shown(chain: &[u32]) -> Option<Proof> {
-    shows_person(&read(chain), &here())
+pub(super) fn shown(chain: &[u32], here: &Here) -> Option<Proof> {
+    shows_person(&read(chain), here)
 }
 
 /// Whether an ssh server is above the first process of `chain`.
@@ -69,9 +69,14 @@ pub(super) fn through_ssh(chain: &[u32]) -> bool {
     read(chain).iter().skip(1).any(|p| login_program(&p.name) == Some(Proof::Ssh))
 }
 
+/// Whether `chain` runs below an AgentMux server.
+pub(super) fn below_any_server(chain: &[u32], here: &Here) -> bool {
+    below_a_server(&read(chain), here)
+}
+
 /// The tmux server `chain` runs under. None when it runs under none, or below an AgentMux server.
-pub(super) fn tmux_server(chain: &[u32]) -> Option<u32> {
-    tmux_server_of(&read(chain), &here())
+pub(super) fn tmux_server(chain: &[u32], here: &Here) -> Option<u32> {
+    tmux_server_of(&read(chain), here)
 }
 
 /// The clients on a terminal that are attached to the tmux server `chain` runs under, each with its own chain. Attached is
@@ -199,14 +204,22 @@ fn tmux_server_of(chain: &[Seen], here: &Here) -> Option<u32> {
     chain.iter().skip(1).find(|p| is_tmux(&p.name)).map(|p| p.pid)
 }
 
-fn here() -> Here {
-    let text = |path: &str| std::fs::read_to_string(path).unwrap_or_default();
-    let wsl = text("/proc/sys/kernel/osrelease").to_ascii_lowercase().contains("microsoft");
-    Here {
-        srv: std::process::id(),
-        srv_cgroup: cgroup_in(&text("/proc/self/cgroup")).unwrap_or_default(),
-        sessions: !wsl && Path::new("/run/systemd/system").is_dir(),
+impl Here {
+    /// For a server that asks.
+    pub(super) fn of_this_server() -> Self {
+        let own = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+        Here { srv: std::process::id(), srv_cgroup: cgroup_in(&own).unwrap_or_default(), sessions: has_login_sessions() }
     }
+
+    /// For a command that asks about itself while no server runs: neither it nor its control group is a server's.
+    pub(super) fn with_no_server() -> Self {
+        Here { sessions: has_login_sessions(), ..Here::default() }
+    }
+}
+
+pub(super) fn has_login_sessions() -> bool {
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
+    !release.to_ascii_lowercase().contains("microsoft") && Path::new("/run/systemd/system").is_dir()
 }
 
 /// What is read about each process of `chain`; one that exited meanwhile is left out.

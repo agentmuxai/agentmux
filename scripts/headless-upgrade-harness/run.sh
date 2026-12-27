@@ -15,7 +15,9 @@
 #                                 changed file is refused, and a candidate whose server never answers is rolled back. It needs
 #                                 REHEARSAL_TAMPER_FLAG: the file whose existence makes that server change the candidate's package.
 #
-# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. On Linux also
+# Needs Linux x64 or macOS arm64 (the rehearsal only; the other modes Linux x64), curl, tar and (for `built`) node. On macOS also a
+# desktop session (a GitHub-hosted runner has one): the update is started in Apple's Terminal, because the server takes a run for the
+# person's on a Mac only from Terminal or from an ssh login from another computer (crates/srv/src/server/person_run_macos.rs). On Linux also
 # sudo, ip, ssh and sshd, and for `built` systemd: the server starts an upgrade only for a run that is shown to be the person's, so
 # the update is typed over ssh, on a terminal, to an sshd of this run's own (keys made for the run, stopped at the end). The login
 # comes from a network namespace of the run's own, over a veth pair: the server takes no ssh session while this computer has one
@@ -108,12 +110,40 @@ start_sshd() {
 LOGIN=(ssh -F none -i "$T/ssh/id" -p "$SSH_PORT" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes
     -o "UserKnownHostsFile=$T/ssh/known_hosts" -o LogLevel=ERROR "$(id -un)@$NEAR")
 
-# `update --yes --now`, bounded: the command follows an upgrade for up to 30 minutes, and a hung one must not hold the job. On Linux it
-# is typed the way a person at another machine does, in a terminal over ssh. On macOS a run that is in no agent's tree is the person's.
+# Runs a command in a window of Apple's Terminal, as a person at this Mac does: in_terminal <seconds> <command...>. Terminal is not
+# a child of this script, so the command goes into a .command file that writes its output and then its exit code to files. The limit
+# is inside that file (a perl alarm, exit 142), and the wait here allows 90 seconds more for Terminal to open. The file gets a new
+# login shell's environment, not this script's: the command has to carry what it needs.
+in_terminal() {
+    local limit="$1"; shift
+    local d waited=0
+    d="$(mktemp -d "$T/terminal.XXXXXX")" || return 1
+    {
+        echo '#!/bin/bash'
+        printf 'perl -e %q %s %s >%q 2>&1\n' 'alarm shift; exec @ARGV or exit 127' "$limit" "$(printf '%q ' "$@")" "$d/out"
+        printf 'echo $? >%q && mv %q %q\n' "$d/code.new" "$d/code.new" "$d/code"
+    } >"$d/run.command"
+    chmod +x "$d/run.command" && open -a Terminal "$d/run.command" || { echo "Terminal could not be opened"; return 1; }
+    while [ ! -f "$d/code" ]; do
+        if [ "$waited" -ge $((limit + 90)) ]; then
+            echo "no exit code from the command in Terminal after $waited seconds (session: $(launchctl managername 2>&1))"
+            cat "$d/out" 2>/dev/null
+            ps -axo pid,ppid,user,tty,command | grep -i '[t]erminal' | cut -c1-200
+            pkill -f "$d/" 2>/dev/null
+            return 124
+        fi
+        sleep 1; waited=$((waited + 1))
+    done
+    cat "$d/out"
+    return "$(cat "$d/code")"
+}
+
+# `update --yes --now`, bounded: the command follows an upgrade for up to 30 minutes, and a hung one must not hold the job. It is
+# typed the way the server takes for the person's: on Linux at another machine, in a terminal over ssh; on macOS in Terminal.
 upd() {
     local limit="$1"; shift
     local run=(env "HOME=$HOME" "$B/current/bin/agentmux" "${H[@]}" update --yes --now "$@")
-    [ "$PLATFORM" != macos-arm64 ] || { timeout "$limit" "${run[@]}"; return; }
+    [ "$PLATFORM" != macos-arm64 ] || { in_terminal "$limit" "${run[@]}"; return; }
     from_outside "$limit" "${LOGIN[@]}" -tt "$(printf '%q ' "${run[@]}")" </dev/null | tr -d '\r'
 }
 # The same command as a job of the system's service manager, as a timer starts one: nothing shows whose it is.
@@ -272,7 +302,8 @@ built() {
 
 # The pre-publish rehearsal: the previous release's program, unmodified, against the real signed candidate that a server (started by
 # scripts/upgrade-rehearsal/rehearse.sh) answers for as GitHub. Each case starts from a clean install of the previous release.
-# The waits below add up, in the worst case (every case failing at its limit), to about 34 minutes with the server starts and result waits; the
+# The waits below add up, in the worst case (every case failing at its limit), to about 34 minutes with the server starts and result waits
+# (on macOS about 40, with case 4 and the time allowed for Terminal to open); the
 # jobs that run this have a 45-minute limit, so a failing run ends here with its case table and not at the job's limit. A healthy run takes
 # about 6 minutes, 5 of them case 3, whose wait is longer than the helper's grace period (about 5 minutes) before it rolls back.
 rehearsal() { # from to from-package release-folder
@@ -332,9 +363,34 @@ rehearsal() { # from to from-package release-folder
         cat "$T/hang.log"
         wait_version "$from" 420 && current_is "$from" && wait_result rolled_back && pass "a candidate whose server never answers is rolled back to $from" || { fail "no rollback to $from"; cat "$B/upgrade/helper.log" 2>/dev/null; }
     fi
+
+    # 4. macOS only (on Linux `built` has this case): a run nothing shows to be the person's starts nothing, with the candidate there
+    #    to go to: case 1 is the same command from Terminal. Releases before 0.60.98 took any run outside an agent's tree for the
+    #    person's on a Mac, so there is nothing to test on them.
+    [ "$PLATFORM" = macos-arm64 ] || return 0
+    echo "-- case 4: a run that is not shown to be the person's starts nothing"
+    if [ "$(printf '%s\n%s\n' 0.60.98 "$from" | sort -V | head -n 1)" != 0.60.98 ]; then
+        echo "    not run: v$from is older than 0.60.98"
+    elif clean_install; then
+        timeout 120 env "HOME=$HOME" "$B/current/bin/agentmux" "${H[@]}" update --yes --now --version "$to" </dev/null >"$T/unshown.log" 2>&1
+        local refused=$?
+        sleep 5
+        if [ "$refused" -ne 0 ] && grep -q "could not be tied to the person's own terminal" "$T/unshown.log" && untouched "$from" && [ ! -e "$B/upgrade/result.json" ]; then
+            pass "an update that is not shown to be the person's starts nothing"
+        else
+            fail "an update that is not the person's (exit $refused) was not refused as one"; cat "$T/unshown.log"
+        fi
+    fi
 }
 
-ready() { [ "$PLATFORM" = macos-arm64 ] || start_sshd || { echo "the harness could not log in over ssh, so no case ran"; exit 1; }; }
+ready() {
+    if [ "$PLATFORM" = macos-arm64 ]; then
+        local said; said="$(in_terminal 60 echo ran in Terminal)"
+        [ "$said" = "ran in Terminal" ] || { echo "$said"; echo "the harness could not run a command in Terminal, so no case ran"; exit 1; }
+    else
+        start_sshd || { echo "the harness could not log in over ssh, so no case ran"; exit 1; }
+    fi
+}
 case "$MODE" in
     real) [ $# -eq 3 ] || { echo "usage: run.sh real <from> <to>" >&2; exit 2; }; ready; real "$2" "$3" ;;
     built) [ $# -eq 2 ] && [ -s "$2/versions" ] || { echo "usage: run.sh built <folder made by build-test-packages.sh>" >&2; exit 2; }; ready; built "$2" ;;

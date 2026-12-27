@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { JumpPhase } from "../hooks/walk-back";
 import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
 
 afterEach(cleanup);
@@ -67,5 +69,29 @@ describe("JumpToLastMessageButton", () => {
         expect(button.getAttribute("data-hover-tip")).toBe("No earlier message");
         fireEvent.click(button);
         expect(onClick).not.toHaveBeenCalled();
+    });
+
+    it("shows a spinner while it waits for earlier messages and still counts presses; a failed read says so and invites another", () => {
+        const onClick = vi.fn();
+        const [phase, setPhase] = createSignal<JumpPhase>("looking");
+        const { container } = render(() => <JumpToLastMessageButton phase={phase} onClick={onClick} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        expect(button.querySelector(".fa-spinner")).not.toBeNull();
+        expect(button.querySelector(".fa-arrow-up")).toBeNull();
+        expect(button.getAttribute("aria-label")).toBe("Loading earlier messages…");
+        expect(button.disabled).toBe(false);
+        fireEvent.click(button);
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(2);
+
+        setPhase("failed");
+        expect(button.querySelector(".fa-spinner")).toBeNull();
+        expect(button.querySelector(".fa-arrow-up")).not.toBeNull();
+        expect(button.getAttribute("aria-label")).toBe("Couldn't load earlier messages. Press again to retry.");
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(3);
+
+        setPhase("idle");
+        expect(button.getAttribute("aria-label")).toBe("Jump to your last message");
     });
 });

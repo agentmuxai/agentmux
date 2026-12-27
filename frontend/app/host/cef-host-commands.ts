@@ -170,9 +170,8 @@ export const cefBrowserPanes: BrowserPaneHostApi = {
     respondMediaPermission: async (requestId, allow) => {
         await invokeCommand("pane_media_permission_respond", { requestId, allow });
     },
-    revokeMedia: async (blockId) => {
-        await invokeCommand("pane_media_revoke", { blockId });
-    },
+    mediaCaptures: () => invokeCommand<PaneMediaCapture[]>("pane_media_captures", { window_label: ownWindowLabel() }),
+    revokeMedia: (blockId) => invokeCommand<{ live: boolean; capturing: boolean }>("pane_media_revoke", { blockId }),
 };
 
 /** `AppApi.reclaimWindowFocus` on CEF. */

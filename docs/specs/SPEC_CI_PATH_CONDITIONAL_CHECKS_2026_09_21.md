@@ -148,9 +148,19 @@ A dependency bump fails the last two (its own version pair, a lockfile
 checksum or dependency line), so a "release" PR that also changes a
 dependency runs everything, and so does a Dependabot lockfile PR. Malformed or
 missing input still runs everything (R2). A version-only PR sets
-`rust`, `frontend` and `docs_index` false and `version_only` true; the `docs`
-job and the other quick gates still run, as does the release consistency
-check. `srv-image.yml`'s build is skipped the same way (it isn't a required
+`rust`, `frontend_build` and `docs_index` false and `version_only` true; the
+`docs` job and the other quick gates still run, as does the release consistency
+check.
+
+`frontend` stays true, so the vitest job (the type check, the generated-file
+checks and the tests) runs: a test can depend on the version number, for
+instance by using a literal that the release turns into the running version.
+While it was false such a test failed first in the merge queue, which runs
+vitest for a release, and the release PR fell out after it was approved. The
+demo job stays out of a version-only PR; its tests run in the vitest shards.
+The Rust tests have the same gap and keep it: the PR skips the `rust` job, the
+queue builds the tests and runs only those that read the source tree, and the
+rest first run with the new number on the push to main. `srv-image.yml`'s build is skipped the same way (it isn't a required
 check). The decision is proven from the diff, never from a path, branch name
 or title.
 
