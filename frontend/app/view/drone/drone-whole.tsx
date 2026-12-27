@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A native box cannot wrap its own text: in a very narrow pane, or at a high pane zoom, a select's choice and an
+// A native box cannot wrap its own text: in a very narrow pane, or at a high pane zoom, a select's choice, a date and an
 // input's example are cut. These say them again in words under the box; the stylesheet (drone-view.scss) shows the
 // words only where the box is too narrow for them.
 
@@ -12,6 +12,9 @@ import { Select } from "@/app/element/ui";
 /** A choice longer than this is cut a step sooner than a short one. */
 const LONG = 14;
 
+/** An id ("agent.turn_ended") has no space to wrap at: let it break after its dots and underscores. */
+const breakable = (text: string) => text.replace(/[._](?=\S)/g, "$&\u200B");
+
 /** A box's choice or example in words. Hidden from assistive tech, which has it from the box. */
 export const Whole = (p: { text: string | undefined; example?: boolean }): JSX.Element => (
     <Show when={p.text}>
@@ -21,7 +24,7 @@ export const Whole = (p: { text: string | undefined; example?: boolean }): JSX.E
                 classList={{ "drone-whole--long": text().length > LONG, "drone-whole--example": !!p.example }}
                 aria-hidden="true"
             >
-                {text()}
+                {breakable(text())}
             </span>
         )}
     </Show>

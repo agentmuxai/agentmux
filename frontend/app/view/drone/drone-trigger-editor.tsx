@@ -352,6 +352,8 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
             <Show when={props.form.kind === "once"}>
                 <Field label={t("jobs.fields.at")} layout="compact" description={t("jobs.fields.atHelp")}>
                     <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} />
+                    {/* A very narrow date box shows the day and cuts the time off. */}
+                    <Whole text={props.form.onceAt.replace("T", " ")} />
                 </Field>
                 <Show when={props.off && new Date(props.form.onceAt).getTime() > Date.now()}>
                     <p class="drone-trigger-note">{t("drone.when.offUntilResume")}</p>
