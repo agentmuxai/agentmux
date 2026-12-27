@@ -205,16 +205,38 @@ export function rankBetween(before: number | undefined, after: number | undefine
 }
 
 export interface BacklogGroup {
-    /** The agent's name, or "" for Anyone. */
+    /** The agent's slug, or "" for Anyone. A drop on the list stores this. */
     key: string;
+    /** The name the list is headed with: the agent's display name, else the slug. */
     label: string;
     agent: KanbanAgent | undefined;
     tasks: KanbanTask[];
 }
 
+/** The roster agent a waiting task names. Its id wins, then its slug with case aside, then a display
+ *  name that belongs to only one agent. Two agents that share a name stay apart, and a name that
+ *  matches nobody is left for the caller to show on its own. */
+function agentForBacklog(t: KanbanTask, agents: readonly KanbanAgent[]): KanbanAgent | undefined {
+    const written = t.target_agent;
+    if (!written) return undefined;
+    const uid = t.target_agent_uid;
+    if (uid) {
+        const byUid = agents.find((a) => !!a.uid && a.uid === uid);
+        if (byUid) return byUid;
+    }
+    const folded = written.toLowerCase();
+    const byName = agents.filter((a) => a.name.toLowerCase() === folded);
+    if (byName.length === 1) return byName[0];
+    if (byName.length > 1) return undefined;
+    const byDisplay = agents.filter((a) => (a.display || "").toLowerCase() === folded);
+    return byDisplay.length === 1 ? byDisplay[0] : undefined;
+}
+
 /** A waiting column (Backlog, or Spec'd, or a stage showing both) grouped by who each task waits for: one
- *  group per agent, alphabetically, then Anyone. With a sort (SPEC_KANBAN_SECTION_SORT_2026_12_20.md
- *  D7) the tasks inside a group follow it; the Agent key orders the groups themselves, Anyone last. */
+ *  group per agent, alphabetically, then Anyone. The same agent written two ways ("demo-ada" on the task,
+ *  "Demo-Ada" from a drop) is one list, headed with its display name. With a sort
+ *  (SPEC_KANBAN_SECTION_SORT_2026_12_20.md D7) the tasks inside a group follow it; the Agent key orders
+ *  the groups themselves, Anyone last. */
 export function backlogGroups(
     tasks: KanbanTask[],
     agents: KanbanAgent[],
@@ -222,27 +244,30 @@ export function backlogGroups(
     sort: SortChoice | null = null
 ): BacklogGroup[] {
     const columns: readonly ColumnId[] = typeof column === "string" ? [column] : column;
-    const groups = new Map<string, KanbanTask[]>();
+    const groups = new Map<string, { agent: KanbanAgent | undefined; tasks: KanbanTask[] }>();
     for (const t of tasks) {
         if (!columns.includes(columnOf(t))) continue;
-        const key = t.target_agent || "";
-        let list = groups.get(key);
-        if (!list) {
-            list = [];
-            groups.set(key, list);
+        const matched = agentForBacklog(t, agents);
+        const key = matched?.name || t.target_agent || "";
+        let group = groups.get(key);
+        if (!group) {
+            group = { agent: matched, tasks: [] };
+            groups.set(key, group);
+        } else if (!group.agent && matched) {
+            group.agent = matched;
         }
-        list.push(t);
+        group.tasks.push(t);
     }
     const inside = (list: KanbanTask[]) => {
         if (!sort) return [...list].sort(backlogOrder);
         if (sort.key === "agent") return [...list].sort(sortTie);
         return [...list].sort((a, b) => compareTasks(a, b, sort));
     };
-    const out: BacklogGroup[] = [...groups.entries()].map(([key, list]) => ({
+    const out: BacklogGroup[] = [...groups.entries()].map(([key, group]) => ({
         key,
-        label: key || tr("kanban.drawer.anyone"),
-        agent: key ? agents.find((a) => a.name === key || (!!a.uid && a.uid === list[0]?.target_agent_uid)) : undefined,
-        tasks: inside(list),
+        label: key ? group.agent?.display || key : tr("kanban.drawer.anyone"),
+        agent: group.agent,
+        tasks: inside(group.tasks),
     }));
     if (sort?.key === "agent") {
         const dir = sort.dir === "asc" ? 1 : -1;
@@ -254,7 +279,8 @@ export function backlogGroups(
             return dir * shown(a).localeCompare(shown(b));
         });
     }
-    return out.sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : a.label.localeCompare(b.label)));
+    // Order by the slug, as before: the heading may be the display name, and that must not reshuffle the lists.
+    return out.sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : a.key.localeCompare(b.key)));
 }
 
 /** Tasks of one column, in the order the column shows them. */

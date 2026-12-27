@@ -227,6 +227,50 @@ describe("the Backlog", () => {
         expect(groups[1].agent).toBeUndefined();
     });
 
+    it("puts a task for an agent and a drop on that agent's other name in one list, headed by the display name", () => {
+        const ada = { ...agent("demo-ada", "working"), display: "Ada" };
+        const tasks = [
+            task(1, "open", { target_agent: "demo-ada", target_agent_uid: ada.uid ?? "" }),
+            task(2, "open", { target_agent: "Demo-Ada" }),
+        ];
+        const groups = backlogGroups(tasks, [ada]);
+        expect(groups.map((g) => g.label)).toEqual(["Ada"]);
+        expect(groups[0].key).toBe("demo-ada");
+        expect(groups[0].tasks.map((t) => t.card.num)).toEqual([1, 2]);
+    });
+
+    it("keeps two agents with similar names in their own lists", () => {
+        const ada = { ...agent("demo-ada", "idle"), display: "Ada" };
+        const adam = { ...agent("demo-adam", "idle"), display: "Adam" };
+        const tasks = [
+            task(1, "open", { target_agent: "demo-ada" }),
+            task(2, "open", { target_agent: "Demo-Adam" }),
+        ];
+        const groups = backlogGroups(tasks, [ada, adam]);
+        expect(groups.map((g) => [g.key, g.label])).toEqual([
+            ["demo-ada", "Ada"],
+            ["demo-adam", "Adam"],
+        ]);
+        // Names that differ only by case are two agents when the roster says so.
+        const one = { ...agent("ada", "idle", "uid-ada-one"), display: "Ada One" };
+        const two = { ...agent("Ada", "idle", "uid-ada-two"), display: "Ada Two" };
+        const apart = backlogGroups(
+            [
+                task(3, "open", { target_agent: "ada", target_agent_uid: "uid-ada-one" }),
+                task(4, "open", { target_agent: "Ada", target_agent_uid: "uid-ada-two" }),
+            ],
+            [one, two]
+        );
+        expect(apart.map((g) => g.label).sort()).toEqual(["Ada One", "Ada Two"]);
+    });
+
+    it("still shows a task for an agent that is gone", () => {
+        const groups = backlogGroups([task(1, "open", { target_agent: "retired-sam" })], []);
+        expect(groups.map((g) => g.label)).toEqual(["retired-sam"]);
+        expect(groups[0].agent).toBeUndefined();
+        expect(groups[0].tasks.map((t) => t.card.num)).toEqual([1]);
+    });
+
     it("puts higher priority first, as claim does", () => {
         const tasks = [task(1, "open"), task(2, "open", { priority: 5, created_at: 99_000 })];
         expect(columnTasks(tasks, "backlog").map((t) => t.card.num)).toEqual([2, 1]);
