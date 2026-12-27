@@ -221,7 +221,7 @@ mod tests {
 
     /// Detaching an agent unmounts its pane, which asks to unregister it; the agent stays, so it stays reachable on the
     /// same block, also between turns (a per-turn controller, as a container agent's, reads as done then). A person's own
-    /// "stop receiving", a pane that is not parked and a stopped agent are still unregistered.
+    /// "stop receiving", a block that is no agent's pane and a stopped agent are still unregistered.
     #[tokio::test]
     async fn a_detached_agent_that_was_not_stopped_keeps_its_registration() {
         use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
@@ -244,10 +244,63 @@ mod tests {
         assert!(holds(running_uid), "the next message reaches the same process");
         assert_eq!(state.reactive_handler.get_agent(running_uid).unwrap().block_id, running_block);
         assert!(holds(idle_uid), "a per-turn agent between turns is idle, not stopped");
-        assert!(!holds(shown_uid), "a pane that is not detached goes with its view");
+        assert!(!holds(shown_uid), "a block that is no agent's pane goes with its view");
         assert!(!holds(stopped_uid), "a stopped agent is not there to reach");
 
         unregister(&state, &running_block, true).await;
         assert!(!holds(running_uid), "a person's own stop is honoured");
+    }
+
+    /// The pane's × takes the pane out of the window first, so the view's unregister arrives before the close has parked
+    /// the block. The agent runs on: it stays registered through the unregister and through the park.
+    #[tokio::test]
+    async fn closing_the_pane_of_an_agent_that_runs_on_leaves_it_registered() {
+        use crate::sagas::park_agents_tests::{in_tab, seed_agent_block, seed_workspace};
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let uid = format!("pc-{}", uuid::Uuid::new_v4().simple());
+        let block = seed_agent_block(&state, &tabs[0], &uid).await;
+        running_and_registered(&state, &block, &uid);
+
+        unregister(&state, &block, false).await;
+        assert!(state.reactive_handler.has_uid_registration(&uid), "the unregister came before the park");
+
+        crate::sagas::close_pane::run(&state, vec![block.clone()]).await.unwrap();
+        assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "the close parked it");
+        assert_eq!(state.reactive_handler.get_agent(&uid).unwrap().block_id, block, "a message still reaches it");
+    }
+
+    /// What no close keeps goes with its view, as before: a terminal, an agent that was stopped, and any agent once
+    /// `agents:always_available` is off.
+    #[tokio::test]
+    async fn a_view_that_goes_for_good_is_unregistered() {
+        use crate::sagas::park_agents_tests::{seed_agent_block, seed_block, seed_workspace, set_always_available};
+        use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let tag = uuid::Uuid::new_v4().simple().to_string();
+        let [term_uid, stopped_uid, off_uid] = ["term", "stopped", "off"].map(|n| format!("pc-{n}-{tag}"));
+        let term = seed_block(&state, &tabs[0], json!({ "view": "term" })).await;
+        let stopped = seed_agent_block(&state, &tabs[0], &stopped_uid).await;
+        let off = seed_agent_block(&state, &tabs[0], &off_uid).await;
+        for (block, uid) in [(&term, &term_uid), (&stopped, &stopped_uid), (&off, &off_uid)] {
+            running_and_registered(&state, block, uid);
+        }
+        set_desired(&state, &stopped, DESIRED_STOPPED);
+
+        unregister(&state, &term, false).await;
+        unregister(&state, &stopped, false).await;
+        set_always_available(&state, false);
+        unregister(&state, &off, false).await;
+
+        for uid in [&term_uid, &stopped_uid, &off_uid] {
+            assert!(!state.reactive_handler.has_uid_registration(uid), "{uid}");
+        }
+    }
+
+    fn running_and_registered(state: &AppState, block_id: &str, uid: &str) {
+        let running = crate::backend::blockcontroller::STATUS_RUNNING;
+        crate::backend::blockcontroller::register_controller(block_id, std::sync::Arc::new(Reporting(block_id.to_string(), running)));
+        state.reactive_handler.register_agent_full("pc-detached", block_id, None, 0, None, Some(uid), "t").unwrap();
     }
 }

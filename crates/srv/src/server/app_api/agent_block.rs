@@ -9,6 +9,7 @@
 use crate::backend::blockcontroller;
 use crate::backend::obj::{self, Block, Tab, Window, Workspace};
 use crate::backend::storage::store::Store;
+use crate::server::AppState;
 
 use super::{resolve_tab_id, resolve_tab_id_for_block};
 
@@ -39,15 +40,19 @@ fn lost_the_conversation(block: &Block) -> bool {
     block.meta.get(blockcontroller::core::META_LAST_FAILURE).and_then(|f| f.get("code")).and_then(|c| c.as_str()) == Some("open_in_other_pane")
 }
 
-/// Whether the block is in no tab (`Command::ParkBlock`: detached, or kept when its pane closed), has a controller, and
-/// its agent was not stopped. A controller that runs one process per turn (every container agent) reads as done between
-/// turns, so the process says nothing here: a stop is what `agent:desired` records. False for an empty or unknown id.
-pub(crate) fn detached_and_not_stopped(mstore: &Store, block_id: &str) -> bool {
+/// Whether the block's agent stays when its pane's view goes: the block is in no tab (`Command::ParkBlock`: detached, or
+/// kept when its pane closed) or a close would park it (`park_agents::keeps_block`), it has a controller, and its agent
+/// was not stopped. The pane's × takes the view away before srv parks the block, so "parked" alone comes too late. A
+/// controller that runs one process per turn (every container agent) reads as done between turns, so the process says
+/// nothing here: a stop is what `agent:desired` records. False for an empty or unknown id.
+pub(crate) fn stays_without_its_view(state: &AppState, block_id: &str) -> bool {
     use super::agent_attach::{desired_of, DESIRED_STOPPED};
     if block_id.is_empty() || blockcontroller::get_controller(block_id).is_none() {
         return false;
     }
-    mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| is_parked(&b) && desired_of(&b).as_deref() != Some(DESIRED_STOPPED))
+    state.mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| {
+        desired_of(&b).as_deref() != Some(DESIRED_STOPPED) && (is_parked(&b) || crate::sagas::park_agents::keeps_block(state, block_id))
+    })
 }
 
 /// Whether the block runs its agent now: a controller that has not ended. A stopped one stays
