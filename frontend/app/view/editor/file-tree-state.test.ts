@@ -210,6 +210,33 @@ describe("file-tree-state", () => {
                 dispose();
             });
         });
+
+        it("recomputes rows reactively when a folder is expanded after state creation", () => {
+            createRoot((dispose) => {
+                const props = makeProps();
+                // Initially /project/src is collapsed
+                props.fake.setExpanded(new Set(["/project"]));
+                const state = createFileTreeState(props);
+
+                expect(state.rows().map((r) => r.path)).toEqual([
+                    "/project",
+                    "/project/src",
+                    "/project/README.md",
+                ]);
+
+                // Expand /project/src after state has been created
+                props.fake.setExpanded(new Set(["/project", "/project/src"]));
+
+                // state.rows() MUST re-evaluate and include child items
+                expect(state.rows().map((r) => r.path)).toEqual([
+                    "/project",
+                    "/project/src",
+                    "/project/src/index.ts",
+                    "/project/README.md",
+                ]);
+                dispose();
+            });
+        });
     });
 
     describe("roving tabindex (tabStop memo)", () => {
@@ -468,6 +495,32 @@ describe("file-tree-state", () => {
             vi.advanceTimersByTime(200);
             expect(props.onFileClick).not.toHaveBeenCalled();
         });
+
+        it("keep() cancels pending keyboard preview timer for a previously selected file", () => {
+            createRoot((dispose) => {
+                const props = makeProps();
+                props.fake.setExpanded(new Set(["/project", "/project/src"]));
+                const state = createFileTreeState(props);
+
+                // Arrow to /project/src/index.ts: sets preview timer for 100ms
+                props.fake.setSelected("/project/src");
+                state.handleKeyDown(makeKeyboardEvent("ArrowDown")); // moves to index.ts
+
+                vi.advanceTimersByTime(50);
+                expect(props.onFileClick).not.toHaveBeenCalled();
+
+                // Now user double-clicks or keep()s another file (/project/README.md)
+                state.keep("/project/README.md");
+                expect(props.onFileDblClick).toHaveBeenCalledWith("/project/README.md");
+
+                // Advance timers past 100ms
+                vi.advanceTimersByTime(100);
+
+                // The waiting preview for index.ts MUST NOT have been called afterwards
+                expect(props.onFileClick).not.toHaveBeenCalledWith("/project/src/index.ts");
+                dispose();
+            });
+        });
     });
 
     describe("revealPath effect (autoReveal)", () => {
@@ -606,6 +659,104 @@ describe("file-tree-state", () => {
                 dispose();
             });
         });
+
+        it("does not set openedHere when clicked file is already the active file", async () => {
+            const [activeFile, setActiveFile] = createSignal("/project/README.md");
+            await createRoot(async (dispose) => {
+                const props = makeProps();
+                Object.defineProperty(props, "activeFilePath", { get: () => activeFile() });
+                const state = createFileTreeState(props);
+
+                await Promise.resolve();
+                props.fake.calls.revealPath.mockClear();
+
+                // Click the already open file
+                state.preview("/project/README.md");
+
+                // External code re-opens / reveals /project/README.md later (e.g. roots change or external re-selection)
+                props.fake.setRoots([
+                    { name: "project", path: "/project", isHome: true },
+                ]);
+                await Promise.resolve();
+
+                // revealPath MUST be called because openedHere was not set on the already-open file
+                expect(props.fake.calls.revealPath).toHaveBeenCalledWith("/project/README.md");
+                dispose();
+            });
+        });
+
+        it("clears openedHere after skipping reveal so subsequent external open of that file reveals it", async () => {
+            const [activeFile, setActiveFile] = createSignal("");
+            await createRoot(async (dispose) => {
+                const props = makeProps();
+                Object.defineProperty(props, "activeFilePath", { get: () => activeFile() });
+                const state = createFileTreeState(props);
+
+                // 1. Open file A from tree
+                state.preview("/project/src/index.ts");
+                setActiveFile("/project/src/index.ts");
+                await Promise.resolve();
+
+                // Skipped because openedHere matched
+                expect(props.fake.calls.revealPath).not.toHaveBeenCalled();
+
+                // 2. Outside switches to file B
+                setActiveFile("/project/README.md");
+                await Promise.resolve();
+                expect(props.fake.calls.revealPath).toHaveBeenCalledWith("/project/README.md");
+                props.fake.calls.revealPath.mockClear();
+
+                // 3. Outside switches back to file A
+                setActiveFile("/project/src/index.ts");
+                await Promise.resolve();
+
+                // Must be revealed now because openedHere was cleared
+                expect(props.fake.calls.revealPath).toHaveBeenCalledWith("/project/src/index.ts");
+                dispose();
+            });
+        });
+
+        it("only skips reveal when openedHere matches the active file (not an unrelated external file)", async () => {
+            const [activeFile, setActiveFile] = createSignal("");
+            await createRoot(async (dispose) => {
+                const props = makeProps();
+                Object.defineProperty(props, "activeFilePath", { get: () => activeFile() });
+                const state = createFileTreeState(props);
+
+                // Click file A
+                state.preview("/project/src/index.ts");
+
+                // External code opens file B
+                setActiveFile("/project/README.md");
+                await Promise.resolve();
+
+                // File B must be revealed (not skipped)
+                expect(props.fake.calls.revealPath).toHaveBeenCalledWith("/project/README.md");
+                dispose();
+            });
+        });
+
+        it("leaves selection intact when revealPath resolves to null", async () => {
+            const [activeFile, setActiveFile] = createSignal("");
+            await createRoot(async (dispose) => {
+                const props = makeProps();
+                Object.defineProperty(props, "activeFilePath", { get: () => activeFile() });
+                props.fake.setSelected("/project/src");
+                const state = createFileTreeState(props);
+
+                props.fake.calls.revealPath.mockResolvedValueOnce(null);
+
+                setActiveFile("/nonexistent.ts");
+                await Promise.resolve();
+                await Promise.resolve();
+
+                expect(props.fake.calls.revealPath).toHaveBeenCalledWith("/nonexistent.ts");
+                expect(props.fake.calls.setSelectedPath).not.toHaveBeenCalledWith(null);
+                expect(props.fake.calls.setSelectedPath).not.toHaveBeenCalled();
+                expect(props.model.selectedPath()).toBe("/project/src");
+                dispose();
+            });
+        });
     });
 
     describe("background context menu", () => {
@@ -659,6 +810,40 @@ describe("file-tree-state", () => {
                 state.handleKeyDown(prevEvent);
 
                 expect(props.fake.calls.setSelectedPath).not.toHaveBeenCalled();
+                dispose();
+            });
+        });
+
+        it("key handling calls both preventDefault and stopPropagation on handled events", () => {
+            createRoot((dispose) => {
+                const props = makeProps();
+                props.fake.setSelected("/project");
+                const state = createFileTreeState(props);
+
+                const e = makeKeyboardEvent("ArrowDown");
+                const stopSpy = vi.spyOn(e, "stopPropagation");
+                state.handleKeyDown(e);
+
+                expect(e.defaultPrevented).toBe(true);
+                expect(stopSpy).toHaveBeenCalled();
+                dispose();
+            });
+        });
+
+        it("does not prevent or stop non-character keys like F5 or Shift", () => {
+            createRoot((dispose) => {
+                const props = makeProps();
+                props.fake.setSelected("/project");
+                const state = createFileTreeState(props);
+
+                for (const key of ["F5", "Shift", "Tab", "Backspace"]) {
+                    const e = makeKeyboardEvent(key);
+                    const stopSpy = vi.spyOn(e, "stopPropagation");
+                    state.handleKeyDown(e);
+
+                    expect(e.defaultPrevented).toBe(false);
+                    expect(stopSpy).not.toHaveBeenCalled();
+                }
                 dispose();
             });
         });
@@ -1174,6 +1359,24 @@ describe("file-tree-state", () => {
 
                     // Should NOT have called toggleExpand on the selected row
                     expect(fake.calls.toggleExpand).not.toHaveBeenCalled();
+                    dispose();
+                });
+            });
+
+            it("handles (prevents and stops) single character key even when there is no matching item", () => {
+                createRoot((dispose) => {
+                    const props = makeProps();
+                    props.fake.setSelected("/project");
+                    const state = createFileTreeState(props);
+
+                    const e = makeKeyboardEvent("z");
+                    const stopSpy = vi.spyOn(e, "stopPropagation");
+                    state.handleKeyDown(e);
+
+                    expect(e.defaultPrevented).toBe(true);
+                    expect(stopSpy).toHaveBeenCalled();
+                    // Selection did not change
+                    expect(props.fake.calls.setSelectedPath).not.toHaveBeenCalled();
                     dispose();
                 });
             });
