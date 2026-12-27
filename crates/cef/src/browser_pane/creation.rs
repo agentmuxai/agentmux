@@ -17,7 +17,7 @@
 //!   - `crate::client::{AgentMuxHandler, AgentMuxClient}` for the pane's
 //!     CEF client, a one-way dependency (Phase 4 moved the pane callbacks
 //!     themselves into `browser_pane/callbacks.rs`).
-//!   - `crate::commands::window::resolve_window_hwnd` to resolve the parent
+//!   - `crate::commands::window::resolve_own_window_hwnd` to resolve the parent
 //!     HWND from the pane's target `window_label` (CEF Views returns null on
 //!     Alloy, so the Windows native-child path needs the HWND explicitly).
 
@@ -38,7 +38,7 @@ wrap_task! {
         // The pane's TARGET top-level window. Both platforms read it:
         // Linux/macOS looks up the CefWindow to attach the overlay to (in
         // `state.windows`); Windows resolves it to the parent HWND via
-        // `resolve_window_hwnd`, so a redocked pane is parented to its target
+        // `resolve_own_window_hwnd`, so a redocked pane is parented to its target
         // window rather than the process's first-visible top-level (the floater).
         window_label: String,
     }
@@ -52,7 +52,7 @@ wrap_task! {
             // Two completely separate paths by platform:
             //   - Windows: native child window via WindowInfo::set_as_child +
             //     browser_host_create_browser. Requires the parent HWND,
-            //     resolved from `window_label` via `resolve_window_hwnd`.
+            //     resolved from `window_label` via `resolve_own_window_hwnd`.
             //   - Linux / macOS: CEF Views via browser_view_create +
             //     Window::add_overlay_view. The Windows native-child path does
             //     not work on Wayland (cef#2804) and is officially unsupported
@@ -111,15 +111,15 @@ wrap_task! {
                 // to the dying floater and cascade-destroyed when its HWND died
                 // → black render. Proven via the `create-parent` pane-trace:
                 // requested_window=main but parent_hwnd == the floater's HWND.
-                // `resolve_window_hwnd` is cache-first + IsWindow-guarded and
-                // handles `main` and `floating-*` identically.
-                let parent_hwnd_raw = unsafe {
-                    crate::commands::window::resolve_window_hwnd(&self.state, &self.window_label)
-                };
-                if parent_hwnd_raw.is_null() {
-                    tracing::error!(block_id = %self.block_id, window_label = %self.window_label, "cannot resolve target window HWND — aborting browser pane creation");
+                // Every window is in the table before its page starts, so a label
+                // without a window means the window is gone: no pane is made, in
+                // no other window either. The entry stays, and a create for the
+                // same block from another window closes it and is replayed there.
+                let parent = unsafe { crate::commands::window::resolve_own_window_hwnd(&self.state, &self.window_label) };
+                let Some(parent_hwnd_raw) = parent else {
+                    tracing::warn!(block_id = %self.block_id, window_label = %self.window_label, "the target window is gone — no browser pane made");
                     return;
-                }
+                };
 
                 // The parent the pane actually got, for `pane-trace` (see `trace_create_parent`).
                 trace_create_parent(&self.state, &self.block_id, &self.window_label, parent_hwnd_raw as _);

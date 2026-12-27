@@ -589,7 +589,7 @@ fn erase_file(path: &Path, expect: Sum, hook: &mut dyn FnMut(&Path, u64)) -> Res
 }
 
 /// Remove the files the proof read, by session id: each overwritten with zeros and then unlinked, then the session's
-/// folders. It names only `<sid>.jsonl` and `<sid>/` under the project folder and follows no link. A file that was
+/// folders. The session's own file goes last. It names only `<sid>.jsonl` and `<sid>/` under the project folder and follows no link. A file that was
 /// added, is missing, or no longer holds what the proof read stops it **before any file is touched**. Returns how
 /// many files it removed.
 fn remove_proved(files: &SessionFiles, proved: &[(PathBuf, Sum)], held: &dyn Hold, erase: &mut dyn FnMut(&Path, u64)) -> Result<usize, String> {
@@ -604,7 +604,10 @@ fn remove_proved(files: &SessionFiles, proved: &[(PathBuf, Sum)], held: &dyn Hol
             return Err("a file of the session changed after it was proved".to_string());
         }
     }
-    for (path, digest) in proved {
+    // The session's own file goes last: a removal that stops halfway leaves a session the next pass still finds, with
+    // the names it holds.
+    let (own, rest): (Vec<_>, Vec<_>) = proved.iter().partition(|(path, _)| *path == files.jsonl);
+    for (path, digest) in rest.into_iter().chain(own) {
         held.still_held()?;
         erase_file(path, *digest, erase)?;
     }

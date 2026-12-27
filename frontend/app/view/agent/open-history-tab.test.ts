@@ -83,6 +83,34 @@ describe("openOrFocusHistoryTab concurrency (reagent P2 / codex P2 on PR #2539)"
         expect(openBlockInStack).toHaveBeenCalledTimes(1);
     });
 
+    it("the newest position asked for while the tab is being opened goes to that tab, before the app has loaded it", async () => {
+        let opened: (id: string) => void = () => {};
+        openBlockInStack.mockReturnValue(new Promise((resolve) => (opened = resolve)));
+        const at = (n: number) => ({ at_byte: n * 100, n });
+        const calls = [1, 2, 3].map((n) => openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: at(n) }));
+
+        // In the pane's stack already, and its block still unknown (`getObjectValue` answers nothing).
+        getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["live-block", "history-block-1"] } });
+        opened("history-block-1");
+        await Promise.all(calls);
+
+        expect(openBlockInStack).toHaveBeenCalledTimes(1);
+        expect(openBlockInStack.mock.calls[0][3]).toMatchObject({ "agent:historyAt": at(1) });
+        expect(setBlockMeta.mock.calls).toEqual([["history-block-1", { "agent:historyAt": at(3) }]]);
+    });
+
+    it("a position asked for while an open tab is being shown goes to it too", async () => {
+        getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["live-block", "history-block-1"] } });
+        getObjectValue.mockImplementation((ref: string) => (ref === "block:history-block-1" ? { meta: { "agent:historyTabFor": "agent-1" } } : undefined));
+        let written: () => void = () => {};
+        setBlockMeta.mockReturnValueOnce(new Promise<void>((resolve) => (written = resolve)));
+        const calls = [1, 2].map((n) => openOrFocusHistoryTab({ currentBlockId: "live-block", agentId: "agent-1", at: { at_byte: n, n } }));
+        written();
+        await Promise.all(calls);
+        expect(openBlockInStack).not.toHaveBeenCalled();
+        expect(setBlockMeta.mock.calls.map((c) => c[1]["agent:historyAt"].n)).toEqual([1, 2]);
+    });
+
     it("opens the history block as a tab of the live block's own pane, with the history meta", async () => {
         getObjectValue.mockReturnValue({ meta: { agentId: "agent-1", agentOutputFormat: "claude-stream-json", agentName: "Ann" } });
         openBlockInStack.mockResolvedValue("history-block-1");

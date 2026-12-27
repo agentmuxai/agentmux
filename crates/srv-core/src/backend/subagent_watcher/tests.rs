@@ -41,6 +41,7 @@ fn write_agent_file_with_mtime(path: &Path, offset_secs: u64) {
 
 fn fixture_state(parent_agent: &str, agent_id: &str, session_id: &str) -> SubagentState {
     SubagentState {
+        heard: Default::default(),
         info: SubAgent {
             agent_id: agent_id.to_string(),
             slug: String::new(),

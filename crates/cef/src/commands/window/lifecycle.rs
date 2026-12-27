@@ -11,10 +11,9 @@
 // how do we close it." The motion / chrome / transparency / meta /
 // creation handlers stay in `mod.rs` (later carves).
 //
-// `resolve_own_window_hwnd` and `find_all_own_windows` are `pub(super)`: they
-// are consumed by the motion / transparency handlers that still live in
-// `mod.rs`. `close_window` / `close_window_by_label` are `pub` (dispatched
-// by ipc.rs); `find_own_top_level_window` / `capture_hwnd_for_label` are
+// `find_all_own_windows` is `pub(super)`: the transparency handlers that still
+// live in `mod.rs` consume it. `close_window` / `close_window_by_label` are `pub` (dispatched
+// by ipc.rs); `resolve_own_window_hwnd`, `find_own_top_level_window` and `capture_hwnd_for_label` are
 // `pub(crate)` (browser_pane, client, backend resolve them as
 // `commands::window::<name>`). All but the two cross-platform close
 // handlers are Windows-only.
@@ -446,8 +445,8 @@ struct TableWindow {
     is_floater: bool,
 }
 
-/// Which window a command that closes, hides or moves the window of `label` may act on: the label's own, or none. Never
-/// some other window of ours: a floating window's second close, after it was gone, once closed the main window.
+/// Which window stands for `label`, for every command that names one: the label's own, or none. Never some other
+/// window of ours: a floating window's second close, after it was gone, once closed the main window.
 ///
 /// - `floating-*`: only the window in the table, and only while it still has the floating windows' class (Windows gives a
 ///   closed window's handle to a new one). Not through its browser: that one's root window can be the main one.
@@ -487,7 +486,7 @@ unsafe fn find_own_window(
 ) -> Option<*mut std::ffi::c_void> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOT};
 
-    // The table holds the outer top-level window itself: no GA_ROOT walk (see `resolve_window_hwnd`).
+    // The table holds the outer top-level window itself: no GA_ROOT walk, which could end at a floater's owner.
     let in_table = state.window_hwnd(label).filter(|h| *h != 0).and_then(|hwnd| {
         let raw = hwnd as *mut std::ffi::c_void;
         if IsWindow(raw) == 0 {
@@ -508,10 +507,11 @@ unsafe fn find_own_window(
     own_window(label, in_table, browser_root, lookup).map(|h| h as *mut std::ffi::c_void)
 }
 
-/// The window of `label` for a command that closes, hides or moves it, or `None` when it has none (any more): see
-/// [`own_window`]. `main` is also looked up among our windows, as it can be in neither the table nor the registry.
+/// The window of `label`, or `None` when it has none (any more): see [`own_window`]. `main` is also looked up among our
+/// windows, as it can be in neither the table nor the registry. A window is in the table before its page starts, so for
+/// a label that a page sends, `None` means the window is gone.
 #[cfg(target_os = "windows")]
-pub(super) unsafe fn resolve_own_window_hwnd(state: &Arc<AppState>, label: &str) -> Option<*mut std::ffi::c_void> {
+pub(crate) unsafe fn resolve_own_window_hwnd(state: &Arc<AppState>, label: &str) -> Option<*mut std::ffi::c_void> {
     let found = find_own_window(state, label, || {
         let main = find_main_window();
         (!main.is_null()).then_some(main as isize)
@@ -523,7 +523,7 @@ pub(super) unsafe fn resolve_own_window_hwnd(state: &Arc<AppState>, label: &str)
 }
 
 /// Round 4 (SPEC_WINDOW_LIFECYCLE_CLOSE_RELIABILITY §4b follow-up) — the
-/// STRICT subset of `resolve_window_hwnd`: the label's own window as
+/// STRICT subset of [`resolve_own_window_hwnd`]: the label's own window as
 /// [`own_window`] picks it. Returns `None` instead of ever falling
 /// back to EnumWindows, for `main` too. Callers that DESTROY the resolved window (native
 /// `DestroyWindow` in `CloseWindowTask`) must use this — the EnumWindows
@@ -535,106 +535,6 @@ pub(crate) unsafe fn resolve_window_hwnd_strict(
     label: &str,
 ) -> Option<*mut std::ffi::c_void> {
     find_own_window(state, label, || None)
-}
-
-#[cfg(target_os = "windows")]
-pub(crate) unsafe fn resolve_window_hwnd(state: &Arc<AppState>, label: &str) -> *mut std::ffi::c_void {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, IsWindow, GA_ROOT};
-
-    if !label.is_empty() {
-        // 1. Consult the authoritative per-label HWND cache FIRST —
-        //    populated by `capture_hwnd_for_label` for main / pool /
-        //    tear-off windows AND by `floating_pane.rs` for our own
-        //    owned-popup floaters at create time. The cache stores
-        //    the actual outer top-level HWND we want to act on.
-        //    We MUST NOT walk GA_ROOT on cache hits: the cached value
-        //    is already the top-level we want; walking up could land
-        //    on a different owner (e.g. main, for floaters owned by
-        //    main) and cause `close_window_by_label` to post WM_CLOSE
-        //    to the wrong window.
-        //
-        // Liveness guard: `capture_hwnd_for_label` has no eviction
-        // path, and CEF Views can swap the outer HWND on window
-        // recreate. A cache hit pointing at a dead HWND silently
-        // posts WM_CLOSE into the void (broken title-bar close
-        // button observed v0.39.1 → SPEC_WINDOW_HWND_CACHE_STALE_FIX_2026_05_28.md).
-        // Validate via IsWindow before trusting; on stale, evict
-        // and fall through to the registry/EnumWindows paths.
-        let cached = state.window_hwnd(label);
-        if let Some(raw_isize) = cached {
-            let raw = raw_isize as *mut std::ffi::c_void;
-            if !raw.is_null() {
-                if IsWindow(raw) != 0 {
-                    tracing::info!(
-                        target: "win-resolve",
-                        label = %label,
-                        cache_hwnd = ?raw,
-                        "[win-resolve] resolved via window_hwnds cache"
-                    );
-                    return raw;
-                }
-                tracing::warn!(
-                    target: "win-resolve",
-                    label = %label,
-                    stale_hwnd = ?raw,
-                    "[win-resolve] cache hit was stale (IsWindow=false); evicting"
-                );
-                state.evict_window_hwnd(label);
-            }
-        }
-
-        // 2. Fall back to the CEF reducer registry. This returns
-        //    `host.window_handle()` which on Win32 is usually a
-        //    WS_CHILD inner HWND for `set_as_child` browsers — so we
-        //    DO need GA_ROOT here to walk up to the top-level. Used
-        //    when capture_hwnd_for_label hasn't run yet (very early
-        //    startup) for non-floater labels.
-        if let Some(browser) = state.get_browser(label) {
-            if let Some(host) = browser.host() {
-                let raw = host.window_handle().0 as *mut std::ffi::c_void;
-                if !raw.is_null() {
-                    let root = GetAncestor(raw, GA_ROOT);
-                    let resolved = if root.is_null() { raw } else { root };
-                    tracing::info!(
-                        target: "win-resolve",
-                        label = %label,
-                        host_hwnd = ?raw,
-                        root_hwnd = ?resolved,
-                        "[win-resolve] resolved via reducer registry + GA_ROOT"
-                    );
-                    return resolved;
-                }
-            }
-        }
-
-        tracing::warn!(
-            target: "win-resolve",
-            label = %label,
-            "[win-resolve] cache + reducer-registry both empty — using class-aware EnumWindows fallback"
-        );
-    }
-
-    // 3. EnumWindows last resort. CEF Views (main window) hides its
-    //    HWND behind a Views container, so this branch fires for
-    //    "main" before the user has triggered the init-status path
-    //    (e.g. cold-boot drag attempts). Z-order returns the floater
-    //    first (owned windows draw ABOVE their owner), so for "main"
-    //    we use a class-aware enumerator that skips the floating-pane
-    //    window class — deterministic regardless of Z-order. For
-    //    non-"main" labels with neither cache nor registry entry,
-    //    plain `find_own_top_level_window` is the best we can do.
-    let fallback = if label == "main" {
-        find_main_window()
-    } else {
-        find_own_top_level_window()
-    };
-    tracing::info!(
-        target: "win-resolve",
-        label = %label,
-        fallback_hwnd = ?fallback,
-        "[win-resolve] class-aware EnumWindows fallback"
-    );
-    fallback
 }
 
 /// Find ALL visible top-level windows belonging to this process.
@@ -674,9 +574,8 @@ pub(super) fn find_all_own_windows() -> Vec<*mut std::ffi::c_void> {
 /// exists this returns the *floater*, not main. That is the root of the
 /// recurring "wrong window" bug class (#1165, #1166, the 2026-05-30
 /// browser-pane parent bug). Any handler that has a `label` must resolve via
-/// [`resolve_own_window_hwnd`] instead. The only legitimate callers are the
-/// non-"main" fallback inside `resolve_window_hwnd` and genuinely label-less
-/// paths (the floater's own owner at create).
+/// [`resolve_own_window_hwnd`] instead. The only legitimate callers are
+/// genuinely label-less paths (the floater's own owner at create).
 /// See P1 in docs/architecture/ARCHITECTURE_FLOATING_PANE_DOCKING_2026_05_30.md.
 #[cfg(target_os = "windows")]
 pub(crate) unsafe fn find_own_top_level_window() -> *mut std::ffi::c_void {
@@ -745,7 +644,7 @@ pub(crate) fn capture_hwnd_for_label(state: &Arc<AppState>, label: &str) {
                 // `host.window_handle()` can be the CEF inner WS_CHILD (the
                 // main window's Views child, or any `set_as_child` browser),
                 // but the cache MUST hold the OUTER top-level frame. The cache-
-                // first `resolve_window_hwnd` returns cache hits verbatim — it
+                // first `find_own_window` returns cache hits verbatim — it
                 // deliberately does NOT walk GA_ROOT on a hit (that would be
                 // wrong for owned floaters, whose GA_ROOT is their owner). So
                 // if we stash a child here, `set_window_position` drags the

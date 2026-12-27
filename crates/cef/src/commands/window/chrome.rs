@@ -87,7 +87,7 @@ pub fn maximize_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
 /// drag-to-top snap in `ui_tasks::drag`'s move loop
 /// (`SPEC_WINDOW_SNAP_MAXIMIZE_2026_09_04.md` §2.3), which runs inside a
 /// modal message loop where re-resolving a label would be both pointless
-/// and (given `resolve_window_hwnd` takes `&AppState` locks) needless
+/// and (given `resolve_own_window_hwnd` takes `&AppState` locks) needless
 /// contention.
 ///
 /// Caller must be on the thread owning the window (Win32 `ShowWindow`
@@ -335,21 +335,17 @@ pub fn toggle_floating_maximize(
 pub fn is_window_maximized(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("main");
     #[cfg(target_os = "windows")]
-    let maximized = Some(if label.starts_with("floating-") {
-        state
-            .host_state
-            .lock()
-            .pane_window_states
-            .get(label)
-            .is_some_and(|e| e.placement == crate::state::WindowPlacement::Maximized)
+    let maximized = if label.starts_with("floating-") {
+        let host = state.host_state.lock();
+        Some(host.pane_window_states.get(label).is_some_and(|e| e.placement == crate::state::WindowPlacement::Maximized))
     } else {
-        // SAFETY: resolving the HWND only reads the label cache, and IsZoomed
+        // SAFETY: resolving the HWND only reads the window table, and IsZoomed
         // only reads the window's state; a stale HWND returns 0.
         unsafe {
-            let hwnd = super::lifecycle::resolve_window_hwnd(state, label);
-            !hwnd.is_null() && windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd) != 0
+            resolve_own_window_hwnd(state, label)
+                .map(|hwnd| windows_sys::Win32::UI::WindowsAndMessaging::IsZoomed(hwnd) != 0)
         }
-    });
+    };
     #[cfg(not(target_os = "windows"))]
     let maximized = crate::ui_tasks::get_window_maximized_blocking(state, label);
     Ok(serde_json::json!({ "maximized": maximized }))

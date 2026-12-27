@@ -41,7 +41,18 @@ export function parseHistoryAt(value: unknown): HistoryAt | null {
     };
 }
 
+let openings = 0;
+
+/** A click that looks something up before it opens History. Answers whether it is still the newest such click. */
+export function startOpening(): () => boolean {
+    const mine = ++openings;
+    return () => mine === openings;
+}
+
+let lastN = 0;
+
 /** The request to store for a position the Audit holds. The byte, when there is one, locates exactly; the time otherwise. */
 export function makeHistoryAt(at: Omit<HistoryAt, "n">): HistoryAt {
-    return { ...at, n: Date.now() };
+    lastN = Math.max(Date.now(), lastN + 1);
+    return { ...at, n: lastN };
 }

@@ -956,11 +956,11 @@ pub(super) struct UnregisterRequest {
 pub(super) async fn unregister_pane(state: &AppState, req: UnregisterRequest) -> Response {
     use crate::backend::reactive::handler::UnregisterOutcome;
 
-    // A detached agent's pane view unmounts and asks for this, though the agent stays and must stay reachable (and hold
-    // its name against an older pane of the same agent). The park is stored before the window is told: `close_pane`
-    // applies `BlockParked` to the store inside its dispatch, then tells the frontend.
-    if !req.explicit && super::app_api::agent_block::detached_and_not_stopped(&state.mstore, req.block_id.trim()) {
-        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent is detached and not stopped");
+    // An agent's pane view asks for this as it unmounts, though the agent may stay and must stay reachable (and hold its
+    // name against an older pane of the same agent): detached, or its pane closed. The × unmounts the view before
+    // `close_pane` parks the block, so a block the close will keep counts too.
+    if !req.explicit && super::app_api::agent_block::stays_without_its_view(state, req.block_id.trim()) {
+        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent stays without this view and is not stopped");
         return Json(json!({"success": true})).into_response();
     }
 

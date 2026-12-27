@@ -56,9 +56,11 @@
 pub mod completion;
 pub mod events;
 pub mod jsonl;
+pub mod live_end;
 pub mod parse;
 pub mod query;
 pub mod reconcile_steps;
+pub mod replay;
 pub mod scan;
 pub mod types;
 
