@@ -306,12 +306,13 @@ describe("the landing demo builds leave the Rust crate list out", () => {
     });
 });
 
-describe("the landing demo job cannot redden a release", () => {
-    it("lets every step that can fail fail, and says when the release goes out without the demo", () => {
+describe("a demo that does not build cannot redden a release", () => {
+    it("lets every step up to the upload fail, and says when the release goes out without the demo", () => {
         const steps = jobBlock("build-demo").split(/^      - /m).slice(1);
-        const canFail = steps.filter((s) => /(^|\n\s*)uses:|(^|\n\s*)run:/.test(s) && !/run: (sleep \d+|echo )/.test(s));
+        // The upload's one retry is left able to fail: workflow-upload-artifact-retry.test.mjs holds that for every artifact a later job needs.
+        const canFail = steps.filter((s) => /(^|\n\s*)uses:|(^|\n\s*)run:/.test(s) && !/run: (sleep \d+|echo )/.test(s) && !s.startsWith("name: Retry uploading"));
         expect(canFail.length).toBeGreaterThan(5);
         for (const step of canFail) expect(step, step.split("\n")[0]).toContain("continue-on-error: true");
-        expect(jobBlock("build-demo")).toContain("steps.retry_upload_landing_demo.outcome != 'success'");
+        expect(jobBlock("build-demo")).toContain("::warning::the landing demo did not build");
     });
 });

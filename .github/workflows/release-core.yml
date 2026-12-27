@@ -746,18 +746,16 @@ jobs:
         shell: bash
         run: sleep 10
       - name: Retry uploading the demo artifact
-        id: retry_upload_landing_demo
         uses: actions/upload-artifact@v4
         if: steps.upload_landing_demo.outcome == 'failure'
-        continue-on-error: true
         with:
           overwrite: true
           name: landing-demo
           path: dist/agentmux-demo-*.tar.gz
           if-no-files-found: error
       - name: Say that the release ships without the demo
-        if: steps.demo.outcome != 'success' || (steps.upload_landing_demo.outcome == 'failure' && steps.retry_upload_landing_demo.outcome != 'success')
-        run: echo "::warning::the landing demo did not build or upload; this release ships without it"
+        if: steps.demo.outcome != 'success'
+        run: echo "::warning::the landing demo did not build; this release ships without it"
 
   # ── Phase 2b: Sign the release's manifest ───────────────────────────────
   # docs/specs/SPEC_SIGNED_UPDATE_CHECKSUMS_2026_10_25.md. The app downloads
