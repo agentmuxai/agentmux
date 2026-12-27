@@ -436,6 +436,25 @@ pub unsafe fn find_main_window() -> *mut std::ffi::c_void {
     result
 }
 
+/// The window the table (`window_hwnds`) holds for a label: alive, and whether it has the floating windows' class.
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Copy)]
+struct TableWindow {
+    hwnd: isize,
+    is_floater: bool,
+}
+
+/// Which window a command that closes, hides or moves the window of `label` may act on.
+#[cfg(any(target_os = "windows", test))]
+fn own_window(
+    _label: &str,
+    in_table: Option<TableWindow>,
+    browser_root: impl FnOnce() -> Option<isize>,
+    lookup: impl FnOnce() -> Option<isize>,
+) -> Option<isize> {
+    in_table.map(|w| w.hwnd).or_else(browser_root).or_else(lookup)
+}
+
 /// Round 4 (SPEC_WINDOW_LIFECYCLE_CLOSE_RELIABILITY §4b follow-up) — the
 /// STRICT subset of `resolve_window_hwnd`: validated per-label cache hit,
 /// or reducer registry + GA_ROOT. Returns `None` instead of ever falling
@@ -762,6 +781,64 @@ pub(crate) fn reports_close_at_once(label: &str) -> bool {
 /// unit-testable without constructing CEF browser objects.
 pub(crate) fn should_route_close_through_task(label: &str, has_registered_browser: bool) -> bool {
     label.starts_with("window-") && has_registered_browser
+}
+
+#[cfg(test)]
+mod own_window_tests {
+    use super::{own_window, TableWindow};
+
+    const MAIN: isize = 0x200b6;
+    const FLOATER: isize = 0x20266;
+
+    fn in_table(hwnd: isize, is_floater: bool) -> Option<TableWindow> {
+        Some(TableWindow { hwnd, is_floater })
+    }
+
+    /// Redock closes the floating window twice. The second close can come when it is gone, and it closed the main
+    /// window, and with it the app.
+    #[test]
+    fn a_floating_window_that_is_gone_picks_no_window() {
+        assert_eq!(own_window("floating-abc123", None, || None, || Some(MAIN)), None);
+    }
+
+    /// Its browser's root window can be the main one, so the browser is not asked.
+    #[test]
+    fn a_floating_window_is_never_found_through_its_browser() {
+        assert_eq!(own_window("floating-abc123", None, || Some(MAIN), || Some(MAIN)), None);
+    }
+
+    /// Windows gives a closed window's handle to a new one.
+    #[test]
+    fn a_floating_label_whose_handle_is_another_window_now_picks_none() {
+        assert_eq!(own_window("floating-abc123", in_table(MAIN, false), || None, || Some(MAIN)), None);
+    }
+
+    #[test]
+    fn a_floating_window_that_is_open_is_its_own() {
+        assert_eq!(own_window("floating-abc123", in_table(FLOATER, true), || Some(MAIN), || Some(MAIN)), Some(FLOATER));
+        assert_eq!(own_window("floating-pool-abc123", in_table(FLOATER, true), || None, || None), Some(FLOATER));
+    }
+
+    /// A browser pane is no window: its browser's root is the window that shows it.
+    #[test]
+    fn a_browser_pane_picks_no_window() {
+        assert_eq!(own_window("browser-pane-abc123", None, || Some(MAIN), || Some(MAIN)), None);
+    }
+
+    #[test]
+    fn a_second_window_is_its_own_or_none() {
+        assert_eq!(own_window("window-abc123", in_table(0x30, false), || None, || Some(MAIN)), Some(0x30));
+        assert_eq!(own_window("window-abc123", None, || Some(0x30), || Some(MAIN)), Some(0x30));
+        assert_eq!(own_window("window-abc123", None, || None, || Some(MAIN)), None);
+    }
+
+    /// The main window keeps its own lookup: early on it can be in neither the table nor the registry.
+    #[test]
+    fn the_main_window_is_looked_up() {
+        assert_eq!(own_window("main", in_table(MAIN, false), || None, || None), Some(MAIN));
+        assert_eq!(own_window("main", None, || None, || Some(MAIN)), Some(MAIN));
+        assert_eq!(own_window("main", None, || None, || None), None);
+    }
 }
 
 #[cfg(test)]
