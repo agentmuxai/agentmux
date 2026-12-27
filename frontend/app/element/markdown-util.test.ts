@@ -159,7 +159,6 @@ describe("markdown-util", () => {
             expect(blocks.size).toBe(1);
             expect(blocks.get('card["c-1"]')?.content).toBe('line 1\n@@@start card "c-2"\nline 2');
         });
-
         it("handles multiple consecutive blocks", () => {
             const input = [
                 '@@@start block "b-1"',
