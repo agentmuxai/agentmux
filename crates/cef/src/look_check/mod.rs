@@ -22,9 +22,9 @@ use crate::state::{AppState, BrowserKind};
 
 const PANE: &str = "look-check";
 const SIZE: (i32, i32) = (1000, 700);
-/// How long the cases may take, and when the program ends whatever happens.
-const CASES: Duration = Duration::from_secs(100);
-const AT_LATEST: Duration = Duration::from_secs(115);
+/// How long the cases may take, and when the program ends whatever happens. They take about 70 seconds, and 90 on a CI runner.
+const CASES: Duration = Duration::from_secs(200);
+const AT_LATEST: Duration = Duration::from_secs(215);
 
 wrap_app! {
     struct CheckApp;

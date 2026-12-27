@@ -7,7 +7,7 @@
 #   scripts/browser-look-check.sh                build the check and run it (Linux: the pinned runtime; macOS: AGENTMUX_CEF_RUNTIME_DIR_DARWIN)
 #   scripts/browser-look-check.sh --build-only   build it and put it in its place, and don't run it
 #
-# It opens no window. A run takes about a minute after the build.
+# It opens no window. A run takes a minute or two after the build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

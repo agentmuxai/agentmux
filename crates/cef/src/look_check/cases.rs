@@ -275,6 +275,7 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("a key an element holds, a Reveal button in its open shadow root", "<div><made-secret value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=open><style>b{}</style><p><i>••••••••</i><button>Reveal</button></p></template></made-secret></div>", "once"),
     ("a key an element beside a Reveal button holds", "<div><i data-value=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Reveal</button></div>", "once"),
     ("a key a Show button holds for itself", "<div><i>••••••••</i><button value=mAde-Up_0nce-4f8Zq2Lr7Vx>Show</button></div>", "once"),
+    ("a key in a slot of an undrawn element, beside a Show button in its shadow root", "<div hidden><template shadowrootmode=open><slot>mAde-Up_0nce-4f8Zq2Lr7Vx</slot><button>Show</button></template></div>", "once"),
     ("a key in a template", "<template><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template>", "once"),
     ("a password in a template", "<template><input type=password value=made-up></template>", "holds something"),
     ("words beside a password field, which a snapshot withholds too", "<form><label>Password <input type=password></label><p style='opacity:0'>made-up words</p></form>", "once"),
@@ -302,6 +303,7 @@ const IN_A_ROW: &[(&str, &str)] = &[
 const NO_KEY: &[(&str, &str)] = &[
     ("a long word that is drawn beside a Show button", "<div><i>(made-up.example/some-name)</i><button>Show</button></div>"),
     ("style text beside a Show button", "<div><style>.made-up-box-collapse{float:left;text-align:left}</style><button>show</button></div>"),
+    ("a slot and style text beside a Show button in a shadow root", "<div><template shadowrootmode=open><style>.made-up-box-collapse{float:left;text-align:left}</style><slot></slot><button>Show</button></template>made-up</div>"),
     ("a menu that isn't drawn beside a Showcase link", "<div><span hidden>DocumentationPlaygroundBlogShowcase</span><a>Showcase</a></div>"),
     ("a box without a height that has drawn text in it", "<div><div style='height:0'><b>made-up.example/some-name</b></div><button>Show</button></div>"),
     ("undrawn code without a key", "<code hidden>const a = 1</code>"),
@@ -350,6 +352,8 @@ impl Check {
         if ok {
             eprintln!("ok      {what}");
         } else {
+            // What it got comes at the end, which a run that takes too long doesn't reach.
+            eprintln!("failed  {what}");
             self.failures.push(format!("{what}\n        got {got:?}"));
         }
     }

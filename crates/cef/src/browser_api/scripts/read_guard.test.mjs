@@ -322,6 +322,14 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(words()).toEqual([KEY]);
     });
 
+    it("are told from drawn text in a slot beside a Show button at the top of a shadow root, which has no box of its own", () => {
+        const beside = (host) => guard(host, (doc) => (doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = `<slot style="display:contents">${KEY}</slot><button>Show</button>`));
+        beside("<div></div>");
+        expect(words()).toEqual([]);
+        beside("<div hidden></div>");
+        expect(words()).toEqual([KEY]);
+    });
+
     it("are looked for once in a box, however many buttons are in it", () => {
         guard(`<div id=box>${`<i data-k=${KEY}></i> <button>Copy</button> <button>Show</button> `.repeat(50)}</div>`);
         const { querySelectorAll } = window.Element.prototype;
