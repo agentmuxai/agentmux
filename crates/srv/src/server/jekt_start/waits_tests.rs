@@ -382,3 +382,63 @@ async fn an_urgent_message_sent_before_the_stop_is_not_tried_again_after_it() {
     keep(&w.state, &w.worker, &again, 0, "");
     assert_eq!(replayed(&w.state).await.first().map(String::as_str), Some("old-ask"));
 }
+
+/// Its lead's urgent message, held for the worker after the stop: what the replay keeps trying.
+async fn held_ask(w: &StoppedWorker, id: &str) {
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), ..message(&w.worker, id, None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, "");
+}
+
+/// One replay pass, a minute after the last note about the worker, so that only what is held back on purpose is missing.
+async fn try_again(w: &StoppedWorker) {
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    replayed(&w.state).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+fn still_held(w: &StoppedWorker) -> usize {
+    w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().len()
+}
+
+/// A held ask is tried up to twenty times. Its lead hears of the failure once, and once more when it is given up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_keeps_failing_notes_the_lead_once_and_once_more_when_given_up() {
+    let w = stopped_worker().await;
+    held_ask(&w, "never-starts").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the first failed try");
+    for _ in 1..19 {
+        try_again(&w).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1, "the tries after it say nothing");
+    assert_eq!(still_held(&w), 1);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "given up after its tries");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told so");
+}
+
+/// A held ask that gets through after failed tries: its lead, told of the failure, hears that it arrived.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_after_failed_tries_notes_the_lead_once_more() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = stopped_worker().await;
+    held_ask(&w, "starts-later").await;
+    for _ in 0..3 {
+        try_again(&w).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1);
+    // It can start now: on this computer, a program that reads its message and stays a moment.
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("cli");
+    std::fs::write(&cli, "#!/bin/sh\ncat >/dev/null\nsleep 5\n").unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let meta = serde_json::from_value(serde_json::json!({ "agentMode": "host", "cmd": cli.to_string_lossy() })).unwrap();
+    crate::server::service::update_object_meta(&w.state.mstore, &format!("block:{}", w.worker_pane), &meta).unwrap();
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 2);
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "said once");
+}

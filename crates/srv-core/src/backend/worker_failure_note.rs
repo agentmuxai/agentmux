@@ -68,6 +68,27 @@ pub(crate) fn asked_since_stop(block_id: &str) -> bool {
     ASKED_SINCE_STOP.lock().contains(block_id)
 }
 
+thread_local! {
+    static RETRYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `send`, another try of a held message: a start that fails in it is not news to the lead, who heard of the first
+/// one. A start fails at once, on the thread that asked for it, so only this try's own failure is kept back.
+pub fn as_retry<T>(send: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            RETRYING.set(self.0);
+        }
+    }
+    let _restore = Restore(RETRYING.replace(true));
+    send()
+}
+
+pub(crate) fn retrying() -> bool {
+    RETRYING.get()
+}
+
 /// The block's stored failure, or `None` when it has none this build can read.
 pub(crate) fn stored(meta: &MetaMapType) -> Option<StoredFailure> {
     let f = meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE)?;
