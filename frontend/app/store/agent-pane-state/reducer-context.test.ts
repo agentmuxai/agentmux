@@ -121,14 +121,56 @@ describe("reducer-context", () => {
             expect(res.events).toEqual([]);
         });
 
-        it("does not seed when command.tokens is null and returns same state when windows unchanged", () => {
+        it("does not seed when command.tokens is omitted and returns same state when windows unchanged", () => {
             const s0 = mk();
             const res = onReconcileContextFromHistory(s0, {
                 type: "ReconcileContextFromHistory",
-                tokens: null as unknown as number,
             });
 
             expect(res.state).toBe(s0);
+            expect(res.events).toEqual([]);
+        });
+
+        it("preserves known lastContextModel when history specifies a different model", () => {
+            const s0 = { ...mk(), lastContextModel: "known-model" };
+            const res = onReconcileContextFromHistory(s0, {
+                type: "ReconcileContextFromHistory",
+                tokens: 10_000,
+                model: "history-model",
+            });
+
+            expect(res.state.lastContextModel).toBe("known-model");
+        });
+
+        it("prefers learned context window over smaller reported window on history reconcile", () => {
+            const s0: AgentPaneState = {
+                ...mk(),
+                reportedContextWindows: { "custom-model": 200_000 },
+                learnedContextWindows: { "custom-model": 500_000 },
+            };
+
+            const res = onReconcileContextFromHistory(s0, {
+                type: "ReconcileContextFromHistory",
+                tokens: 15_000,
+                model: "custom-model",
+            });
+
+            expect(res.state.context?.window).toBe(500_000);
+            expect(res.state.context?.windowSource).toBe("learned");
+        });
+
+        it("does not re-emit rejected event when history reconcile rewindows an already-implausible reading", () => {
+            const s0: AgentPaneState = {
+                ...mk(),
+                contextSeedable: false,
+                context: liveReading(-50, { model: "custom-model" }),
+            };
+
+            const res = onReconcileContextFromHistory(s0, {
+                type: "ReconcileContextFromHistory",
+                reportedWindows: { "custom-model": 100_000 },
+            });
+
             expect(res.events).toEqual([]);
         });
 
@@ -210,6 +252,36 @@ describe("reducer-context", () => {
             expect(res.state.context?.window).toBe(250_000);
             expect(res.state.context?.windowSource).toBe("reported");
         });
+
+        it("preserves learned window over smaller reported window on ContextWindowsReported", () => {
+            const s0: AgentPaneState = {
+                ...mk(),
+                learnedContextWindows: { "m-learned": 500_000 },
+                context: liveReading(10_000, { model: "m-learned", window: 500_000, windowSource: "learned" }),
+            };
+
+            const res = onContextWindowsReported(s0, {
+                type: "ContextWindowsReported",
+                windows: { "m-learned": 200_000 },
+            });
+
+            expect(res.state.context?.window).toBe(500_000);
+            expect(res.state.context?.windowSource).toBe("learned");
+        });
+
+        it("does not re-emit rejected event when ContextWindowsReported updates an already-implausible reading", () => {
+            const s0: AgentPaneState = {
+                ...mk(),
+                context: liveReading(-100, { model: "m1" }),
+            };
+
+            const res = onContextWindowsReported(s0, {
+                type: "ContextWindowsReported",
+                windows: { m1: 200_000 },
+            });
+
+            expect(res.events).toEqual([]);
+        });
     });
 
     describe("onContextReported", () => {
@@ -254,6 +326,64 @@ describe("reducer-context", () => {
             expect(res.state.reportedContextWindows).toEqual({ "claude-3-7-sonnet": 200_000 });
             expect(res.state.context?.window).toBe(200_000);
             expect(res.state.context?.windowSource).toBe("reported");
+        });
+
+        it("records window under lastContextModel when command.model is omitted", () => {
+            const s0 = { ...mk(), lastContextModel: "prior-model" };
+            const res = onContextReported(
+                s0,
+                { type: "ContextReported", tokens: 10_000, window: 350_000 },
+                5_000
+            );
+
+            expect(res.state.reportedContextWindows).toEqual({ "prior-model": 350_000 });
+            expect(res.state.context?.window).toBe(350_000);
+        });
+
+        it("merges live reported window with existing reported windows without dropping others", () => {
+            const s0: AgentPaneState = {
+                ...mk(),
+                reportedContextWindows: { "model-a": 100_000 },
+            };
+
+            const res = onContextReported(
+                s0,
+                { type: "ContextReported", tokens: 15_000, model: "model-b", window: 200_000 },
+                5_000
+            );
+
+            expect(res.state.reportedContextWindows).toEqual({
+                "model-a": 100_000,
+                "model-b": 200_000,
+            });
+        });
+
+        it("prefers learned window over smaller reported window on ContextReported", () => {
+            const s0: AgentPaneState = {
+                ...mk(),
+                reportedContextWindows: { "custom-model": 200_000 },
+                learnedContextWindows: { "custom-model": 500_000 },
+            };
+
+            const res = onContextReported(
+                s0,
+                { type: "ContextReported", tokens: 20_000, model: "custom-model" },
+                5_000
+            );
+
+            expect(res.state.context?.window).toBe(500_000);
+            expect(res.state.context?.windowSource).toBe("learned");
+        });
+
+        it("does not emit rejected event when first ContextReported on empty state is implausible", () => {
+            const s0 = mk(); // context is null, never had plausible reading
+            const res = onContextReported(
+                s0,
+                { type: "ContextReported", tokens: -50, model: "m1" },
+                5_000
+            );
+
+            expect(res.events).toEqual([]);
         });
 
         it("does not update reportedContextWindows when command.window is omitted", () => {
@@ -424,6 +554,7 @@ describe("reducer-context", () => {
             const s0: AgentPaneState = {
                 ...mk(),
                 reportedContextWindows: { "claude-3-7-sonnet": 200_000 },
+                learnedContextWindows: { "claude-3-7-sonnet": 600_000 },
                 context: liveReading(5_000, {
                     model: "claude-3-7-sonnet",
                     window: null,
@@ -440,8 +571,8 @@ describe("reducer-context", () => {
             expect(res.state.context).toMatchObject({
                 tokens: 5_000,
                 model: "claude-3-7-sonnet",
-                window: 200_000,
-                windowSource: "reported",
+                window: 600_000,
+                windowSource: "learned",
                 switchedTo: null,
             });
         });

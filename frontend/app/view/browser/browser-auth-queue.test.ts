@@ -309,7 +309,38 @@ describe("browser-auth-queue", () => {
         expect(diag).toHaveBeenCalledWith("auth-cancel request_id=r3");
     });
 
-    it("dispose() cancels all in-flight and queued challenges and stops asking", () => {
+    it("does not open a queued box that was settled between two boxes", async () => {
+        const queue = createSignInQueue({
+            model,
+            modalLayer: modalLayer as unknown as ModalLayerApi,
+            diag,
+        });
+
+        const c1 = challenge("r1");
+        const c2 = challenge("r2");
+        const c3 = challenge("r3");
+
+        queue.add(c1);
+        queue.add(c2);
+        queue.add(c3);
+
+        expect(modalLayer.open).toHaveBeenCalledTimes(1);
+        expect(modalLayer.open.mock.calls[0][0].requestId).toBe("r1");
+
+        // Answer r1: drain shifts r2 and schedules queueMicrotask
+        modalLayer.open.mock.calls[0][0].onSubmit("u1", "p1", false);
+
+        // BEFORE the microtask runs, host settles r2
+        queue.settle(["r2"]);
+
+        // Now run the microtask: r2 is no longer pending, so open(next) must NOT be called for r2.
+        // Instead, drain must skip r2 and open r3!
+        await flushMicrotasks();
+        expect(modalLayer.open).toHaveBeenCalledTimes(2);
+        expect(modalLayer.open.mock.calls[1][0].requestId).toBe("r3");
+    });
+
+    it("dispose cancels each waiting challenge exactly once and nothing opens afterwards", async () => {
         const queue = createSignInQueue({
             model,
             modalLayer: modalLayer as unknown as ModalLayerApi,
@@ -320,13 +351,42 @@ describe("browser-auth-queue", () => {
         queue.add(challenge("r2"));
         queue.add(challenge("r3"));
 
-        expect(queue.asking()).toBe(true);
+        // Answer r1, drain is in-flight
+        modalLayer.open.mock.calls[0][0].onSubmit("u1", "p1", false);
+
+        // Dispose between boxes
         queue.dispose();
 
-        expect(apiMocks.authCancel).toHaveBeenCalledWith("r1");
-        expect(apiMocks.authCancel).toHaveBeenCalledWith("r2");
-        expect(apiMocks.authCancel).toHaveBeenCalledWith("r3");
+        // Exactly once for each waiting challenge (r2 and r3, since r1 was already submitted)
+        expect(apiMocks.authCancel).toHaveBeenCalledTimes(2);
+        expect(apiMocks.authCancel).toHaveBeenNthCalledWith(1, "r2");
+        expect(apiMocks.authCancel).toHaveBeenNthCalledWith(2, "r3");
         expect(queue.asking()).toBe(false);
+
+        await flushMicrotasks();
+        // Nothing opens after dispose
+        expect(modalLayer.open).toHaveBeenCalledTimes(1);
+    });
+
+    it("forwards is_proxy flag to both the modal dialog and authSave", async () => {
+        const queue = createSignInQueue({
+            model,
+            modalLayer: modalLayer as unknown as ModalLayerApi,
+            diag,
+        });
+
+        const cProxy = challenge("r-proxy", { is_proxy: true });
+        queue.add(cProxy);
+
+        expect(modalLayer.open).toHaveBeenCalledWith(
+            expect.objectContaining({ isProxy: true })
+        );
+
+        modalLayer.open.mock.calls[0][0].onSubmit("proxy_user", "proxy_pass", true);
+
+        expect(apiMocks.authSave).toHaveBeenCalledWith(
+            expect.objectContaining({ isProxy: true })
+        );
     });
 
     it("isolates authSave payload and calls it only when save is true", async () => {
@@ -363,7 +423,7 @@ describe("browser-auth-queue", () => {
         });
     });
 
-    it("handles and logs authSubmit and authSave rejections", async () => {
+    it("handles and logs authSubmit and authSave rejections without leaking credentials", async () => {
         apiMocks.authSubmit.mockRejectedValueOnce(new Error("network failure"));
         apiMocks.authSave.mockRejectedValueOnce(new Error("disk full"));
 
@@ -373,14 +433,22 @@ describe("browser-auth-queue", () => {
             diag,
         });
 
+        const sensitiveUser = "top_secret_failed_user";
+        const sensitivePass = "top_secret_failed_pass";
+
         queue.add(challenge("r1"));
-        modalLayer.open.mock.calls[0][0].onSubmit("u", "p", true);
+        modalLayer.open.mock.calls[0][0].onSubmit(sensitiveUser, sensitivePass, true);
 
         await flushMicrotasks();
         await flushMicrotasks();
 
         expect(diag).toHaveBeenCalledWith(expect.stringContaining("auth-submit-failed err=Error: network failure"));
         expect(diag).toHaveBeenCalledWith(expect.stringContaining("auth-save-failed err=Error: disk full"));
+
+        for (const [msg] of diag.mock.calls) {
+            expect(msg).not.toContain(sensitiveUser);
+            expect(msg).not.toContain(sensitivePass);
+        }
     });
 
     it("redacts username and password from diag messages", () => {

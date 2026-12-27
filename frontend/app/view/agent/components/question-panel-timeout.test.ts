@@ -76,6 +76,7 @@ describe("question-panel-timeout", () => {
         disconnect: ReturnType<typeof vi.fn>;
         unobserve: ReturnType<typeof vi.fn>;
     };
+    let lastROCallback: ResizeObserverCallback | undefined;
 
     beforeEach(() => {
         vi.useRealTimers();
@@ -84,6 +85,7 @@ describe("question-panel-timeout", () => {
         vi.clearAllMocks();
         readableMock.fitQuestion.mockReturnValue(true);
         setLastInputForTests(10_000); // 10s ago, attended by default
+        lastROCallback = undefined;
 
         mockResizeObserver = {
             observe: vi.fn(),
@@ -91,6 +93,9 @@ describe("question-panel-timeout", () => {
             unobserve: vi.fn(),
         };
         class MockRO {
+            constructor(cb: ResizeObserverCallback) {
+                lastROCallback = cb;
+            }
             observe = mockResizeObserver.observe;
             disconnect = mockResizeObserver.disconnect;
             unobserve = mockResizeObserver.unobserve;
@@ -479,6 +484,164 @@ describe("question-panel-timeout", () => {
         // Listeners and observers should never have been added because gone === true
         expect(addEventListenerSpy).not.toHaveBeenCalled();
         expect(mockResizeObserver.observe).not.toHaveBeenCalled();
+    });
+
+    it("does not restart countdown when same question arrives as a new object", async () => {
+        let timeout!: ReturnType<typeof useQuestionTimeout>;
+        const env = setup({ id: "q1", autoTimeoutMs: 30_000 });
+
+        const dispose = createRoot((d) => {
+            timeout = useQuestionTimeout(env.state, env.answers, env.recommended);
+            return d;
+        });
+
+        await flushMicrotasks();
+        expect(timerSpies.startQuestionTimer).toHaveBeenCalledTimes(1);
+
+        // Advance time by 10s
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(env.answers.submit).not.toHaveBeenCalled();
+
+        // Pass same tool_use_id as new object reference
+        env.setReq({ tool_use_id: "q1", questions: [] } as unknown as AskUserQuestionRequest);
+        await flushMicrotasks();
+
+        // startQuestionTimer must NOT have been called again (createMemo cached tool_use_id)
+        expect(timerSpies.startQuestionTimer).toHaveBeenCalledTimes(1);
+
+        // Advance remaining 20s (reaches original 30s)
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(env.answers.submit).toHaveBeenCalledWith({ selected: ["rec-opt"] }, 30_000);
+
+        dispose();
+    });
+
+    it("keeps waits() false when mayAutoAnswer is false even if unreadable and attended", async () => {
+        readableMock.fitQuestion.mockReturnValue(false);
+        setLastInputForTests(10_000); // attended
+
+        let timeout!: ReturnType<typeof useQuestionTimeout>;
+        const env = setup({
+            id: "q-no-auto",
+            mayAutoAnswer: () => false,
+        });
+
+        const dispose = createRoot((d) => {
+            timeout = useQuestionTimeout(env.state, env.answers, env.recommended);
+            return d;
+        });
+
+        await flushMicrotasks();
+
+        // A question that is never answered for the person has no pick to hold
+        expect(timeout.waits()).toBe(false);
+
+        dispose();
+    });
+
+    it("resumes countdown via 1s interval when unattended person leaves without scrolling or resizing", async () => {
+        readableMock.fitQuestion.mockReturnValue(false);
+        setLastInputForTests(10_000); // attended
+
+        let timeout!: ReturnType<typeof useQuestionTimeout>;
+        const env = setup({ id: "q-leaves", autoTimeoutMs: 10_000 });
+
+        const dispose = createRoot((d) => {
+            timeout = useQuestionTimeout(env.state, env.answers, env.recommended);
+            return d;
+        });
+
+        await flushMicrotasks();
+        expect(timeout.waits()).toBe(true);
+
+        // User walks away (> PERSON_HERE_MS)
+        setLastInputForTests(150_000);
+
+        // Do NOT scroll or resize; advance 1000ms for interval
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(timeout.waits()).toBe(false);
+        expect(timerSpies.startQuestionTimer).toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(env.answers.submit).toHaveBeenCalledWith({ selected: ["rec-opt"] }, 10_000);
+
+        dispose();
+    });
+
+    it("batches resize changes to next frame without calling look synchronously inside observer call", async () => {
+        const env = setup({ id: "q-resize" });
+
+        const dispose = createRoot((d) => {
+            useQuestionTimeout(env.state, env.answers, env.recommended);
+            return d;
+        });
+
+        await flushMicrotasks();
+        readableMock.fitQuestion.mockClear();
+
+        // Trigger ResizeObserver callback twice in the same tick
+        lastROCallback!([], {} as ResizeObserver);
+        lastROCallback!([], {} as ResizeObserver);
+
+        // Synchronously, look() must NOT have run yet
+        expect(readableMock.fitQuestion).not.toHaveBeenCalled();
+
+        // Trigger animation frame
+        await vi.advanceTimersByTimeAsync(16);
+
+        // Single batched look at next frame
+        expect(readableMock.fitQuestion).toHaveBeenCalledTimes(1);
+
+        dispose();
+    });
+
+    it("stops all looks after unmount even if scroll event fires, time passes, or frame was pending", async () => {
+        const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+        const cancelAnimationFrameSpy = vi.spyOn(globalThis, "cancelAnimationFrame");
+
+        const env = setup({ id: "q-nomore" });
+
+        const dispose = createRoot((d) => {
+            useQuestionTimeout(env.state, env.answers, env.recommended);
+            return d;
+        });
+
+        await flushMicrotasks();
+
+        // Request an animation frame via resize callback
+        lastROCallback!([], {} as ResizeObserver);
+
+        readableMock.fitQuestion.mockClear();
+
+        dispose();
+
+        expect(clearIntervalSpy).toHaveBeenCalled();
+        expect(cancelAnimationFrameSpy).toHaveBeenCalled();
+
+        // Dispatch scroll on rootEl
+        env.rootEl!.dispatchEvent(new Event("scroll"));
+
+        // Advance timers and animation frames
+        await vi.advanceTimersByTimeAsync(3_000);
+
+        // fitQuestion must never be called after unmount
+        expect(readableMock.fitQuestion).not.toHaveBeenCalled();
+    });
+
+    it("does not reconcile timer when publish is false (blockId is undefined)", async () => {
+        const env = setup({ id: "q-no-publish", blockId: undefined });
+
+        const dispose = createRoot((d) => {
+            useQuestionTimeout(env.state, env.answers, env.recommended);
+            return d;
+        });
+
+        await flushMicrotasks();
+
+        expect(timerSpies.reconcileQuestionTimer).not.toHaveBeenCalled();
+
+        dispose();
     });
 
     it("reconciles published timer when publish is enabled", async () => {
