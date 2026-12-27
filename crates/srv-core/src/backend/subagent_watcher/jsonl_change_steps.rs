@@ -14,8 +14,8 @@ pub(super) struct Change<'a> {
     live: bool,
     /// The parent's process is known to have ended: what is read now is its last lines, read late.
     parent_ended: bool,
-    agent_id: String,
-    session_id: String,
+    pub(super) agent_id: String,
+    pub(super) session_id: String,
     workflow_id: Option<String>,
     dispatch_id: String,
 }
