@@ -1052,4 +1052,32 @@ describe("boundAccountDir", () => {
         expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
         expect(authConfirmed).toBe(false);
     });
+
+    it("launch with a working key does not reach checkCliAuth, asks no sign-in, and reports confirmed as true", async () => {
+        hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-valid" }]);
+        hub.getIdentityAccount.mockResolvedValue({
+            id: "acct-key-valid",
+            provider: "anthropic",
+            kind: "api_key",
+            status: "valid",
+        });
+        const phases: string[] = [];
+        const notices: Array<{ text: string; style: string }> = [];
+        let authConfirmed: boolean | undefined;
+        const result = await runLaunchFlow({
+            blockId: "block-1",
+            provider: claude,
+            log: vi.fn(),
+            setLaunchPhase: (p) => { if (p) phases.push(p.kind); },
+            onNotify: (text, style) => notices.push({ text, style }),
+            onAuthCheckResult: (confirmed) => { authConfirmed = confirmed; },
+        });
+
+        expect(result).toBe("success");
+        expect(hub.checkCliAuth).not.toHaveBeenCalled();
+        expect(phases).not.toContain("auth-expired");
+        expect(phases).not.toContain("first-login");
+        expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
+        expect(authConfirmed).toBe(true);
+    });
 });

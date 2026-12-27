@@ -357,7 +357,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey, keyInvalid] = [bound.accountId, !!bound.key && bound.keyValid !== false, bound.key === true && bound.keyValid === false];
+        [linkedAccountId, onKey, keyInvalid] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
     }
 
@@ -429,25 +429,20 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     setPhase({ kind: "checking-auth" });
     log("auth", `checking ${provider.cliCommand} authentication...`);
     let needsLogin = false;
-    if (keyInvalid) {
-        log("auth", "linked API key is invalid or expired — keeping sign-in card", "warn");
-        opts.onAuthCheckResult?.(false);
-    } else {
-        try {
-            const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, authCheckEnv(provider, blockId, effectiveAuthEnv), 30000);
-            if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, authCheckEnv(provider, blockId, effectiveAuthEnv), log))) {
-                const emailPart = authResult.email ? ` as ${authResult.email}` : "";
-                const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
-                log("auth", `authenticated${emailPart}${methodPart}`);
-                opts.onAuthCheckResult?.(true);
-            } else {
-                needsLogin = true;
-            }
-        } catch (err: any) {
-            log("auth", `check failed: ${err?.message ?? String(err)}`, "warn");
-            log("auth", "authentication status unknown — will attempt anyway", "warn");
-            opts.onAuthCheckResult?.(false);
+    try {
+        const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, authCheckEnv(provider, blockId, effectiveAuthEnv), 30000);
+        if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, authCheckEnv(provider, blockId, effectiveAuthEnv), log))) {
+            const emailPart = authResult.email ? ` as ${authResult.email}` : "";
+            const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
+            log("auth", `authenticated${emailPart}${methodPart}`);
+            opts.onAuthCheckResult?.(authResult.auth_method === "api key" ? !keyInvalid : true);
+        } else {
+            needsLogin = true;
         }
+    } catch (err: any) {
+        log("auth", `check failed: ${err?.message ?? String(err)}`, "warn");
+        log("auth", "authentication status unknown — will attempt anyway", "warn");
+        opts.onAuthCheckResult?.(false);
     }
 
     if (needsLogin) {
