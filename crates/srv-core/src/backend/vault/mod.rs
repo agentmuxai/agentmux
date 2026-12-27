@@ -1034,6 +1034,11 @@ fn command_target_now(store: &Store, vault: &str, agent: Option<&str>) -> Result
     Ok(FillTarget { id: row.id, kind: kind.name, typed: false, kind_info: kind, label: row.label, part, slot: None, what: slots::what(kind, part), created_at: row.created_at, updated_at: row.updated_at, version: None })
 }
 
+/// What a sign-in is told when a login's one-time code seed can't be read.
+pub fn no_code_seed(_read_error: String) -> String {
+    "this login has no one-time code seed saved, so no code was typed".to_string()
+}
+
 /// A part's value for the host to type; never returned to an agent. The use is
 /// logged by the caller, with the site and the outcome.
 pub fn value_for_fill(store: &Store, id: &str, created_at: i64, part: &str) -> Result<zeroize::Zeroizing<String>, String> {

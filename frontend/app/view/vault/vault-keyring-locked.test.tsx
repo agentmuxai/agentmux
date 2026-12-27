@@ -39,6 +39,7 @@ describe("the Vault's locked keyring strip", () => {
         await settle();
         expect(screen.queryByText(t("vault.keyringLocked"))).not.toBeNull();
         expect(unlock).not.toHaveBeenCalled();
+        expect(button()!.closest("[data-operator-only]")).not.toBeNull();
         fireEvent.click(button()!);
         expect(unlock).toHaveBeenCalledTimes(1);
     });

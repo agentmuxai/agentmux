@@ -418,6 +418,16 @@ mod tests {
         assert_eq!(entries[0].parts_set, ["text"]);
     }
 
+    #[test]
+    fn a_locked_keyring_is_not_told_as_a_login_without_a_code() {
+        use super::super::no_code_seed;
+        use crate::identity::linux_keyring::fake;
+        fake::set_locked(true);
+        assert_eq!(no_code_seed("the keyring is locked".into()), "the keyring is locked");
+        fake::set_locked(false);
+        assert!(no_code_seed("no such part".into()).contains("no one-time code seed"));
+    }
+
     /// A locked keyring is never taken for an empty one: a provider may hide locked items, so no key is made.
     #[test]
     fn no_vault_key_is_made_while_the_keyring_is_locked() {

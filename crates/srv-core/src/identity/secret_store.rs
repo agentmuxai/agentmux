@@ -989,6 +989,22 @@ mod tests {
     use super::*;
     use crate::identity::{secret_dpapi, secret_sealing};
 
+    /// A locked keyring is not called at all: a call can open the system's dialog, and only the person's Unlock may.
+    #[test]
+    fn no_keychain_call_is_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        let id = "locked-keyring-call";
+        put(id, "kept").unwrap();
+        fake::set_locked(true);
+        for refused in [get_optional(id).map(|_| ()), put(id, "new"), delete(id)] {
+            let refused = refused.expect_err("refused while locked");
+            assert!(refused.contains("the keyring is locked") && refused.contains("Unlock in the Vault"), "{refused}");
+        }
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        assert_eq!(get_optional(id).unwrap().as_deref().map(String::as_str), Some("kept"), "nothing was written or deleted");
+    }
+
     #[test]
     fn a_write_over_an_entry_that_does_not_trust_this_build_replaces_it() {
         use std::cell::RefCell;
