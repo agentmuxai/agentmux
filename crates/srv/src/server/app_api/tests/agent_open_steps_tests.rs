@@ -302,6 +302,34 @@ async fn an_agent_with_no_row_here_whose_record_cannot_be_read_still_has_a_name_
     assert!(pick_openable_agent(&state, "nobody").unwrap_err().contains("AGENT_NOT_FOUND"), "a name that is nobody's is still not found");
 }
 
+fn peer(address: &str, hostname: &str, agents: &[&str]) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(json!({
+        "instance_id": hostname, "hostname": hostname, "version": "0.60.99", "address": address, "port": 29700, "auth_key": address,
+        "agents": agents, "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": ""
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_on_another_computer_is_refused_with_that_computers_name() {
+    let mut state = crate::server::tests::test_state();
+    state.hostname = "here".to_string();
+    state.lan_discovery.seed_peers_for_test(vec![
+        peer("192.0.2.1", "attic", &["Wilma", "Twin"]),
+        peer("192.0.2.2", "cellar", &["Twin", "Ada"]),
+        peer("192.0.2.3", "here", &["Nearby"]),
+    ]);
+    let refused = |wanted: &str| pick_openable_agent(&state, wanted).unwrap_err();
+    assert_eq!(refused("wilma"), "AGENT_ELSEWHERE: Wilma runs on attic");
+    assert_eq!(refused("twin"), "AGENT_ELSEWHERE: Twin runs on attic and cellar");
+    assert_eq!(refused("nearby"), "AGENT_ELSEWHERE: Nearby runs in another AgentMux on this computer");
+    assert!(refused("nobody").starts_with("AGENT_NOT_FOUND: "), "{}", refused("nobody"));
+
+    let mut def = test_agent_def("ada-uid", "Ada", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    assert_eq!(pick_openable_agent(&state, "ada").unwrap().id, "ada-uid", "the one here is opened");
+}
+
 #[test]
 fn a_harness_this_version_does_not_have_is_said_in_one_sentence_and_a_known_one_is_not() {
     assert_eq!(providers::harness_unusable_reason("claude"), None);

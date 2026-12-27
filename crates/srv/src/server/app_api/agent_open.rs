@@ -1152,6 +1152,51 @@ mod record_agent_open_launch_tests {
         let err = pick("nobody").unwrap_err();
         assert!(err.starts_with("AGENT_NOT_FOUND"), "{err}");
     }
+
+    fn def_with_slug(id: &str, name: &str, slug: &str) -> AgentDefinition {
+        let mut d = def(id, name, 0);
+        d.slug = slug.to_string();
+        d
+    }
+
+    /// The slug is what messages, tasks and links call an agent by.
+    #[test]
+    fn agent_open_finds_an_agent_by_its_slug_after_its_uid_and_its_name() {
+        let agents = vec![
+            def_with_slug("uid-1", "Name #2", "name-2"),
+            def_with_slug("uid-2", "Ada", "korp"),
+            def_with_slug("uid-3", "Korp", "korp-old"),
+            def("codex", "Codex", 1),
+        ];
+        let pick = |wanted| select_openable_agent(&agents, wanted).map(|a| a.id.as_str());
+
+        for wanted in ["name-2", "Name-2", " name-2 ", "name #2", "uid-1"] {
+            assert_eq!(pick(wanted), Ok("uid-1"), "{wanted}");
+        }
+        assert_eq!(pick("korp"), Ok("uid-3"), "a name wins over another agent's slug");
+        assert!(pick("codex").unwrap_err().starts_with("TEMPLATE_NOT_OPENABLE"));
+        assert!(pick("").unwrap_err().starts_with("AGENT_NOT_FOUND"));
+    }
+
+    #[test]
+    fn agent_open_refuses_a_slug_two_agents_share_and_names_them() {
+        let agents = vec![def_with_slug("uid-1", "Ada", "helper"), def_with_slug("uid-2", "Bo", "helper")];
+        let err = select_openable_agent(&agents, "Helper").unwrap_err();
+        assert!(err.starts_with("AGENT_AMBIGUOUS: "), "{err}");
+        assert!(err.contains("Ada") && err.contains("Bo"), "{err}");
+        assert_eq!(select_openable_agent(&agents, "bo").map(|a| a.id.as_str()), Ok("uid-2"), "the name still tells them apart");
+    }
+
+    /// The person reads what follows the code (a link that opens nothing says why).
+    #[test]
+    fn agent_open_refuses_in_plain_words() {
+        let agents = vec![def("codex", "Codex", 1), def_with_slug("uid-1", "Ada", "helper"), def_with_slug("uid-2", "Bo", "helper")];
+        for wanted in ["codex", "nobody", "helper"] {
+            let err = select_openable_agent(&agents, wanted).unwrap_err();
+            let (_, words) = err.split_once(": ").unwrap();
+            assert!(!words.contains("definition") && !words.contains("agent.open") && !words.contains('_'), "{words}");
+        }
+    }
 }
 
 #[cfg(test)]
