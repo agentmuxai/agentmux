@@ -10,9 +10,9 @@ vi.mock("@/app/view/vault/vault-store", () => ({ loadVaultKeyring: () => loadVau
 
 let meta: Record<string, unknown> = {};
 const reloadMuxObject = vi.fn(async () => {});
+vi.mock("@/app/store/global", () => ({ getBlockMetaKeyAtom: (_blockId: string, key: string) => () => meta[key] }));
 vi.mock("@/app/store/mos", () => ({
     makeORef: (otype: string, oid: string) => `${otype}:${oid}`,
-    getMuxObjectAtom: () => () => ({ meta }),
     reloadMuxObject: () => reloadMuxObject(),
 }));
 
