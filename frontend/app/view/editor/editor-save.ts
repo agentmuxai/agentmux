@@ -85,6 +85,9 @@ async function writeTab(host: SaveHost, tab: EditorTab, turn: Turn, opts?: { ove
     }
 
     const content = host.text(tab.id) ?? "";
+    const contentHash = await sha256Hex(content);
+    if (!turn.live()) return;
+    host.diskConflicts.noteWriting(tab.id, contentHash);
 
     try {
         await RpcApi.WriteEditorFileCommand(
@@ -95,7 +98,7 @@ async function writeTab(host: SaveHost, tab: EditorTab, turn: Turn, opts?: { ove
         if (!turn.live()) return;
         if (host.text(tab.id) === content) dispatch(host.blockId, { type: "ClearDirty", tabId: tab.id, source: "system" });
         host.diskConflicts.forget(tab.id); // the disk holds what this tab just wrote
-        await recordHash(host, tab, content);
+        recordHash(host, tab, contentHash);
     } catch (e: unknown) {
         if (!turn.live()) return;
         const tooLarge = String(e instanceof Error ? e.message : e).includes(MessageTooLargeError);
@@ -169,7 +172,7 @@ async function moveScratch(
             destination_path: destPath,
         });
         dispatch(host.blockId, { type: "PromoteScratch", tabId: tab.id, newPath: result.file_path, source: "user" });
-        if (written !== undefined) await recordHash(host, tab, written);
+        if (written !== undefined) recordHash(host, tab, await sha256Hex(written));
         // Typed while the write or the move ran: not in the new file yet.
         if (host.text(tab.id) !== written) dispatch(host.blockId, { type: "MarkDirty", tabId: tab.id, source: "system" });
         await host.showSaved(tab.id, result.file_path);
@@ -181,9 +184,8 @@ async function moveScratch(
     }
 }
 
-/** The tab's file now holds `content`: what the next check compares the disk with. */
-async function recordHash(host: SaveHost, tab: EditorTab, content: string): Promise<void> {
-    const contentHash = await sha256Hex(content);
+/** The tab's file now holds the text with this hash: what the next check compares the disk with. */
+function recordHash(host: SaveHost, tab: EditorTab, contentHash: string): void {
     const readOnly = snapshot(host.blockId)?.tabs.find((t) => t.id === tab.id)?.readOnly ?? tab.readOnly;
     dispatch(host.blockId, { type: "TabContentLoaded", tabId: tab.id, contentHash, readOnly, source: "system" });
 }

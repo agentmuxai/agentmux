@@ -329,6 +329,32 @@ describe("a save whose answer never comes, because the connection to the server 
         expect(tabAt(model, A).loadError).toBeNull();
     });
 
+    it("is not taken for somebody else's change when it did reach the disk", async () => {
+        const model = modelOf();
+        const { done } = await savingSlowly(model, A, "v1");
+        h.files.set(A, "v1");
+        connectionCloses();
+        await done;
+        model.onContentChange("v2");
+        void model.saveFile();
+        await flush();
+        expect(model.diskConflicts.has(tabAt(model, A).id)).toBe(false);
+        await land("v2");
+        expect(h.files.get(A)).toBe("v2");
+        expect(tabAt(model, A).dirty).toBe(false);
+    });
+
+    it("still asks when somebody else changed the file meanwhile", async () => {
+        const model = modelOf();
+        const { done } = await savingSlowly(model, A, "v1");
+        connectionCloses();
+        await done;
+        h.files.set(A, "somebody else's");
+        await model.saveFile();
+        expect(model.diskConflicts.has(tabAt(model, A).id)).toBe(true);
+        expect(h.files.get(A)).toBe("somebody else's");
+    });
+
     it("waits when it was asked for while the connection was down: it is sent once that is back", async () => {
         const model = modelOf();
         connectionCloses();

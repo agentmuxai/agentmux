@@ -52,6 +52,7 @@ function createMockHost(tab: EditorTab | null = createMockTab(), textContent = "
         diskConflicts: {
             guardSave: vi.fn().mockResolvedValue(true),
             forget: vi.fn(),
+            noteWriting: vi.fn(),
             has: vi.fn().mockReturnValue(false),
         } as any,
         report: vi.fn(),
