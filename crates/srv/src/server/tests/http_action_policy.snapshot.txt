@@ -26,6 +26,7 @@ POST /agentmux/lan/pair/reveal	Handler
 POST /agentmux/lan/pair/seal	Handler
 POST /agentmux/lan/pair/share	Handler
 POST /agentmux/lan/pair/unpair	Handler
+POST /agentmux/lan/viewer-offer	Handler
 POST /agentmux/notify	Always
 POST /agentmux/old-versions	Always
 POST /agentmux/reactive/ensure-signing-key	Always

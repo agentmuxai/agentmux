@@ -1,14 +1,20 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! When a ticked computer is told, against a stand-in that keeps what it is sent.
+//! When a ticked computer is told, against a stand-in that keeps what it is sent, and which offers this one refuses.
 
 use std::sync::{Arc, Mutex};
 
+use axum::body::Body;
+use axum::http::Request;
+use tower::ServiceExt;
+
 use super::*;
 use crate::backend::storage::viewer_devices::DeviceKind;
+use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
 use crate::server::lan_gate::classify::{self, Dir};
 use crate::server::lan_gate::test_support::peer_id;
+use crate::server::routes::build_routers_with;
 use crate::server::tests::two_srv::{start_host, Host};
 
 /// The offers the other computer was sent, and the status it answers them with.
@@ -248,4 +254,85 @@ async fn an_offer_that_led_to_no_connection_is_made_again_until_it_has() {
     let asked = other.offers().len();
     ten_minutes(&host, &mut memory, &mut now).await;
     assert_eq!(other.offers().len(), asked);
+}
+
+/// A computer that posts to the LAN router, with an install key no other test uses: its pairing as `relation`, if any.
+fn poster(host: &Host, tag: u8, relation: Option<Relation>) -> ([u8; 32], String) {
+    let seed = [tag; 32];
+    let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    let id = agentmux_common::jekt_sign::wan_instance_id(&public);
+    if let Some(relation) = relation {
+        let now = agentmux_common::time::now_secs();
+        let pairing = Pairing { install_id: id.clone(), public_key: String::new(), host_hint: "study-pc".into(), person_id: "loc:test".into(), person_name: "Test".into(), nickname: "test".into(), relation, made: Made::Hand, paired_at: now, last_seen_at: now, seal: String::new() };
+        lan_computers::identity(&host.state).unwrap().lan_pairing_put(&pairing).unwrap();
+    }
+    (seed, id)
+}
+
+/// Post `offer` to the LAN router with the LAN key, under `seed`'s install envelope when one is given.
+async fn post(app: &axum::Router, host: &Host, seed: Option<&[u8; 32]>, offer: &ViewerOffer) -> StatusCode {
+    let body = serde_json::to_vec(offer).unwrap();
+    let mut request = Request::builder()
+        .method("POST")
+        .uri(PATH)
+        .header(agentmux_common::AUTH_KEY_HEADER, host.state.lan_key.clone())
+        .header("content-type", "application/json")
+        .extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 40_000))));
+    if let Some(seed) = seed {
+        let me = crate::server::lan_gate::origin::own_install_id(&host.state).unwrap();
+        for (name, value) in crate::backend::lan::envelope::sign(seed, "POST", PATH, &body, &me, agentmux_common::time::now_secs()) {
+            request = request.header(name, value);
+        }
+    }
+    app.clone().oneshot(request.body(Body::from(body)).unwrap()).await.unwrap().status()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_offer_is_refused_unless_a_computer_of_mine_signed_it_for_this_one() {
+    let host = start_host();
+    let _ = peer_id(&host.state);
+    let app = build_routers_with(host.state.clone(), None).lan;
+    // Where every offer below says to connect: a connect shows as a connection here.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let offer = ViewerOffer {
+        purpose: PURPOSE.to_string(),
+        to: crate::server::lan_gate::origin::own_install_id(&host.state).unwrap(),
+        hostname: "study-pc".into(),
+        channel: "c".into(),
+        port: listener.local_addr().unwrap().port(),
+        fingerprint: "00".repeat(32),
+        watch: true,
+        drive: false,
+        counter: 1,
+    };
+
+    let (mine, mine_id) = poster(&host, 0xB1, Some(Relation::Own));
+    let (theirs, _) = poster(&host, 0xB2, Some(Relation::Other));
+    let (removed, removed_id) = poster(&host, 0xB3, Some(Relation::Own));
+    lan_computers::identity(&host.state).unwrap().lan_pairing_end(&removed_id, agentmux_common::time::now_secs(), "me").unwrap();
+    classify::directory_says_for_test(&removed_id, Dir::NotLive);
+
+    assert_eq!(post(&app, &host, None, &offer).await, StatusCode::FORBIDDEN, "no envelope");
+    assert_eq!(post(&app, &host, Some(&theirs), &offer).await, StatusCode::FORBIDDEN, "another person's computer");
+    assert_eq!(post(&app, &host, Some(&removed), &offer).await, StatusCode::FORBIDDEN, "a computer of mine whose pairing was removed");
+    let for_another = ViewerOffer { to: mine_id.clone(), ..offer.clone() };
+    assert_eq!(post(&app, &host, Some(&mine), &for_another).await, StatusCode::BAD_REQUEST, "made for another install");
+    let other_purpose = ViewerOffer { purpose: "viewer-offer:2".into(), ..offer.clone() };
+    assert_eq!(post(&app, &host, Some(&mine), &other_purpose).await, StatusCode::BAD_REQUEST, "another purpose");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(listener.accept().err().map(|e| e.kind()), Some(std::io::ErrorKind::WouldBlock), "none of them starts a connect");
+
+    // The same offer from my own computer is taken, which also shows the listener would have seen a connect; and once only.
+    assert_eq!(post(&app, &host, Some(&mine), &offer).await, StatusCode::ACCEPTED);
+    let mut connected = false;
+    for _ in 0..200 {
+        if listener.accept().is_ok() {
+            connected = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(connected, "the accepted offer is connected to");
+    assert_eq!(post(&app, &host, Some(&mine), &offer).await, StatusCode::CONFLICT, "the same counter again");
 }
