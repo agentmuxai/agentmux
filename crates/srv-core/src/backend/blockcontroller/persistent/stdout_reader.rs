@@ -85,6 +85,8 @@ struct FrameOutcome {
     /// Why we ended this result frame's turn (the loop guard, the spend cap): the frame is shown with that
     /// text, not the CLI's generic error.
     ended_because: Option<String>,
+    /// True when this `is_error` result came from a shutdown interrupt we sent on purpose (pane close).
+    stopped_by_agentmux: bool,
 }
 
 /// What a frame says about its turn, before the turn-end work.
@@ -322,7 +324,11 @@ impl StdoutReader {
             if outcome.skip {
                 return;
             }
-            if let Some(why) = outcome.ended_because.take() { line = loop_stop::plain_end_frame(&line, &why); }
+            if let Some(why) = outcome.ended_because.take() {
+                line = loop_stop::plain_end_frame(&line, &why);
+            } else if outcome.stopped_by_agentmux {
+                line = loop_stop::mark_stopped_frame(&line);
+            }
         }
 
         if outcome.hold_back_for_resume_retry {
@@ -428,7 +434,14 @@ impl StdoutReader {
             &inband_error,
             flushed_failure_this_tick,
         );
-        FrameOutcome { skip: false, hold_back_for_resume_retry, release_parked_notices, ended_because: ended_because.filter(|_| parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true)) }
+        let raw_is_error = parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+        FrameOutcome {
+            skip: false,
+            hold_back_for_resume_retry,
+            release_parked_notices,
+            ended_because: ended_because.filter(|_| raw_is_error),
+            stopped_by_agentmux: closing_this_generation && raw_is_error,
+        }
     }
 
     /// Feeds the frame to the loop guard and ends the turn when it says the agent is stuck. `true` for the

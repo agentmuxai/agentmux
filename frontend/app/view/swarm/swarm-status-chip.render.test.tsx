@@ -60,6 +60,11 @@ describe("chipStatus", () => {
         }
     });
 
+    // `error` above is a turn that failed in this window; `crashed` is srv's word for the agent.
+    it("an agent srv says ended with an error is error", () => {
+        expect(chipStatus("crashed")).toBe("error");
+    });
+
     it("mid-turn and waiting on the user is question", () => {
         for (const s of ["working", "tools", "stopping"] as AgentDisplayStatus[]) {
             expect(chipStatus(s, true)).toBe("question");
@@ -180,6 +185,14 @@ describe("AgentStatusChip", () => {
         expect(chip.classList.contains("swarm-status-chip--working")).toBe(true);
         expect(chip.querySelector(".swarm-status-spinner")).not.toBeNull();
         expect(chip.querySelector(".swarm-status-dot")).toBeNull();
+    });
+
+    it("says an agent whose process ended with an error in the app's own word, with a still dot", () => {
+        const { container } = render(() => <AgentStatusChip status="crashed" />);
+        const chip = container.querySelector(".swarm-status-chip")!;
+        expect(chip.textContent).toBe("error");
+        expect(chip.classList.contains("swarm-status-chip--error")).toBe(true);
+        expect(chip.querySelector(".swarm-status-dot")).not.toBeNull();
     });
 
     it("says an agent somebody stopped is stopped, not idle, and still says what it does while a turn runs", () => {

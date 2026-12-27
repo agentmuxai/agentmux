@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // One connector's card in Connectors' list (docs/specs/SPEC_CONNECTORS_ONE_LIST_2026_11_19.md §4.2): an icon, the
-// name, one line, and one control. A card that is not connected says what the connector is for and has Connect; a
-// connected one says its state in words and opens its details when clicked. Connect stays on a connected card, to add
+// name, one line, and one control. A card that is not connected says what the connector is for and has Connect, which a
+// click anywhere on the card does too; a connected one says its state in words and opens its details when clicked. Connect stays on a connected card, to add
 // another account, except AgentMux Cloud's, which has one sign-in (§4.10). The control is a square at the card's right
 // edge, an icon with its name as the accessible name and the tooltip; a connected card's chevron sits just left of it.
 // The disclosure and the control are separate buttons, never nested (§4.7). The layout follows the card's own width (connector-card.scss), not the window's.
@@ -31,6 +31,21 @@ interface ConnectorCardProps {
     onToggle: () => void;
     onConnect: () => void;
     onReconnect: () => void;
+}
+
+/** What the card's control does, which a click anywhere on a card that is not connected does too. */
+function press(props: ConnectorCardProps): void {
+    if (props.entry.control === "reconnect") props.onReconnect();
+    else if (props.entry.control === "connect") props.onConnect();
+    // The system's own dialog. A call that fails opens the details, which say where the keyring stands.
+    else if (props.entry.control === "unlock") void unlockMuxBusKeyring().catch(() => props.onToggle());
+    else props.onToggle();
+}
+
+/** The click ends a drag that selected some of the card's words: reading them is not asking for anything. */
+function selectedIn(card: Element): boolean {
+    const selection = window.getSelection();
+    return !!selection && !selection.isCollapsed && card.contains(selection.anchorNode);
 }
 
 function Control(props: ConnectorCardProps): JSX.Element {
@@ -79,13 +94,6 @@ function Control(props: ConnectorCardProps): JSX.Element {
     );
     // What the button opens: a card's Connect section, or its details for the one that has no Connect section.
     const expanded = () => (e().control === "connect" && e().connected ? props.adding : props.open);
-    const press = () => {
-        if (e().control === "reconnect") props.onReconnect();
-        else if (e().control === "connect") props.onConnect();
-        // The system's own dialog. A call that fails opens the details, which say where the keyring stands.
-        else if (e().control === "unlock") void unlockMuxBusKeyring().catch(() => props.onToggle());
-        else props.onToggle();
-    };
     return (
         <Show
             when={!props.flash}
@@ -112,7 +120,7 @@ function Control(props: ConnectorCardProps): JSX.Element {
                                 ? "Only the person at this computer unlocks the keyring."
                                 : undefined
                         }
-                        onClick={press}
+                        onClick={() => press(props)}
                         {...tip(label())}
                     />
                 </Show>
@@ -144,9 +152,12 @@ export function ConnectorCard(props: ConnectorCardProps): JSX.Element {
                 "is-connected": e().connected,
             }}
             data-connector={e().key}
-            // The whole connected card is the disclosure for a mouse; the keyboard and screen readers use its button.
+            // The whole card is a target for a mouse: a connected one is its disclosure, any other does what its control
+            // does. The keyboard and screen readers use the card's button, so there is no second tab stop.
             onClick={(ev) => {
-                if (e().connected && !(ev.target as Element).closest("button")) props.onToggle();
+                if ((ev.target as Element).closest("button")) return;
+                if (e().connected) props.onToggle();
+                else if (!selectedIn(ev.currentTarget)) press(props);
             }}
         >
             <span class="connector-card-icon" aria-hidden="true">

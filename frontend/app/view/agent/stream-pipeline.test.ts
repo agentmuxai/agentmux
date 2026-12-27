@@ -1162,6 +1162,66 @@ describe("stream-pipeline", () => {
             expect(finalizeTurnCalls[0]).toBeNull();
         });
 
+        it("forwards failed: true from an ACP error turn-end to finalizeTurn", () => {
+            const st = createStreamState("acp", TEST_AGENT_NAME);
+            const { deps } = makeMockDeps();
+            const pipeline = createStreamPipeline(st, deps);
+
+            parseRecords(pipeline, JSON.stringify({ jsonrpc: "2.0", result: { stopReason: "error" } }) + "\n");
+
+            expect(deps.finalizeTurn).toHaveBeenCalledWith({}, true);
+        });
+
+        it("handles ACP retrying marker by flushing and settling Idle without calling finalizeTurn, while attempt_error keeps working", () => {
+            const st1 = createStreamState("acp", TEST_AGENT_NAME);
+            const mock1 = makeMockDeps();
+            const p1 = createStreamPipeline(st1, mock1.deps);
+            parseRecords(
+                p1,
+                JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32603, message: "429 Too Many Requests" } }) +
+                    "\n" +
+                    JSON.stringify({ jsonrpc: "2.0", result: { stopReason: "retrying" } }) +
+                    "\n",
+            );
+            expect(mock1.deps.finalizeTurn).not.toHaveBeenCalled();
+            expect(mock1.deps.queue.flushNow).toHaveBeenCalled();
+            expect(mock1.deps.model.dispatchPane).toHaveBeenCalledWith(
+                expect.objectContaining({ type: "ReconcileTurnActive", active: false }),
+            );
+
+            const st2 = createStreamState("acp", TEST_AGENT_NAME);
+            const mock2 = makeMockDeps();
+            const p2 = createStreamPipeline(st2, mock2.deps);
+            parseRecords(
+                p2,
+                JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "stand-in refuses this." } }) +
+                    "\n" +
+                    JSON.stringify({ jsonrpc: "2.0", result: { stopReason: "attempt_error" } }) +
+                    "\n",
+            );
+            expect(mock2.deps.finalizeTurn).not.toHaveBeenCalled();
+            expect(mock2.deps.queue.flushNow).toHaveBeenCalled();
+            expect(mock2.deps.model.dispatchPane).not.toHaveBeenCalledWith(
+                expect.objectContaining({ type: "ReconcileTurnActive", active: false }),
+            );
+
+            const st3 = createStreamState("acp", TEST_AGENT_NAME);
+            const mock3 = makeMockDeps();
+            const p3 = createStreamPipeline(st3, mock3.deps);
+            parseRecords(
+                p3,
+                JSON.stringify({ jsonrpc: "2.0", id: 77, error: { code: -32000, message: "model not allowed" } }) +
+                    "\n" +
+                    JSON.stringify({ jsonrpc: "2.0", result: { stopReason: "notice" } }) +
+                    "\n",
+            );
+            expect(mock3.deps.finalizeTurn).not.toHaveBeenCalled();
+            expect(mock3.deps.queue.flushNow).toHaveBeenCalled();
+            expect(mock3.deps.model.dispatchPane).toHaveBeenCalledWith(
+                expect.objectContaining({ type: "ReconcileTurnActive", active: false }),
+            );
+        });
+
         it("does not queue sessionEnd reinjection node twice if already in nodeIdSet", () => {
             const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const reinjectionNode = { id: "reinj-dup", type: "context_delivery" } as any;

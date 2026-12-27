@@ -127,12 +127,13 @@ export function useKanbanNeeds(): Accessor<number> {
 }
 
 /** "#12 Write the spec" under an agent in the Swarm; opens the task on the Kanban. */
-export function HeldTaskChip(props: { blockId: string }): JSX.Element {
+export function HeldTaskChip(props: { blockId: string; id?: string }): JSX.Element {
     const task = useHeldTask(() => props.blockId);
     return (
         <Show when={task()}>
             {(t) => (
                 <Button
+                    id={props.id}
                     density="compact"
                     tone={t().waiting ? "attention" : "quiet"}
                     icon="table-columns"

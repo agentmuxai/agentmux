@@ -168,7 +168,10 @@ describe("Swarm seats", () => {
         // The row lays out the badge's slot, which comes right after the name.
         const slot = badge.parentElement!;
         expect(slot.classList.contains("swarm-seat-slot")).toBe(true);
-        expect(slot.previousElementSibling?.classList.contains("swarm-agent-label")).toBe(true);
+        const marks = slot.parentElement!;
+        expect(marks.classList.contains("swarm-row-marks")).toBe(true);
+        expect(marks.firstElementChild).toBe(slot);
+        expect(marks.previousElementSibling?.classList.contains("swarm-agent-label")).toBe(true);
         expect(container.querySelector('[data-swarm-key="b-free"] .swarm-seat-badge')).toBeNull();
     });
 
@@ -204,6 +207,21 @@ describe("Swarm seats", () => {
         expect(children().slice(0, 5)).toEqual(["@ niche", "# The operator", "b-camper", "b-w1", "b-opaz"]);
         expect(children()).toContain("@ Atrium");
         expect(children()).toContain(far.dataset.swarmKey);
+    });
+
+    it("says on a computer's heading how it was found and its system, however the rows are grouped", () => {
+        const [host] = OTHERS.hosts;
+        const onMac = { ...OTHERS, hosts: [{ ...host, channels: [{ ...host.channels[0], os: "macos" }] }] };
+        for (const groupBy of [null, "lead"] as const) {
+            seedAgents();
+            const { container } = setup(groupBy, onMac);
+            const [here, there] = container.querySelectorAll(".swarm-origin-heading");
+            expect(here.querySelectorAll(".ui-tag")).toHaveLength(0);
+            expect(there.querySelector(".swarm-origin-heading__label")!.textContent).toBe("Atrium");
+            expect([...there.querySelectorAll(".ui-tag")].map((t) => t.textContent)).toEqual(["LAN", "macOS"]);
+            expect(container.querySelector(".swarm-remote-agent-group .swarm-remote-title")).toBeNull();
+            cleanup();
+        }
     });
 
     it("lists the rows in one list when not grouped", () => {
