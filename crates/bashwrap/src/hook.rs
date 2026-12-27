@@ -178,6 +178,7 @@ pub fn record_response(stdin_payload: &str) -> Value {
             .map(str::trim)
             .filter(|d| !d.is_empty())
             .map(str::to_string);
+        record.waited_for_ms = crate::bash_timeout::waited_for(&input.tool_input, crate::bash_timeout::default_from_env());
         record.agent_id = input.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
         if let Err(e) = crate::prefix::register(&input.session_id, &record) {
             tracing::warn!(target: "bashwrap", tool_id = %input.tool_use_id, error = %e, "couldn't record the Bash call; it runs unstreamed");
@@ -847,6 +848,7 @@ line' && cat $HOME/.env"#;
         })
         .to_string();
         let clamped = record_response(&long_build);
+        let waited_for = crate::prefix::claim("sess-git", "cargo build").and_then(|r| r.waited_for_ms);
         std::env::remove_var("BASH_DEFAULT_TIMEOUT_MS");
         let no_default = record_response(&call("git push origin x"));
         std::env::remove_var("AGENTMUX_BASHWRAP_CALLS_DIR");
@@ -856,6 +858,7 @@ line' && cat $HOME/.env"#;
         assert_eq!(hso["updatedInput"]["description"], "Push the branch");
         assert!(hso.get("permissionDecision").is_none());
         assert_eq!(other, json!({}));
+        assert_eq!(waited_for, Some(30_000), "the record says how long the agent waits");
         assert_eq!(clamped["hookSpecificOutput"]["updatedInput"]["timeout"], 30_000, "a long timeout is clamped so the call goes to the background");
         assert_eq!(no_default, json!({}));
     }

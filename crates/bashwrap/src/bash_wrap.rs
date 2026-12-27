@@ -201,7 +201,7 @@ fn detach_declared_background_session(_args: &Args) {}
 /// `&`. portable-pty's own `ChildKiller` only SIGHUPs the one pid, which a
 /// `nohup`'d child ignores. A child that started its own session is out of
 /// reach here; the agent's process tracker ends it with the agent.
-fn kill_process_tree(pid: u32) {
+pub(crate) fn kill_process_tree(pid: u32) {
     match agentmux_common::process::force_kill_tree(pid) {
         Ok(()) => tracing::info!(target: "bashwrap", pid, "kill_process_tree: tree killed"),
         // Non-fatal: the direct-handle kill above may have already won the
@@ -230,10 +230,21 @@ pub(crate) struct LineEvent {
 /// actual outcome.
 pub async fn run(args: Args) -> Result<i32> {
     let command = decode_command(&args.b64_cmd)?;
-    run_command(args, command).await
+    run_call(args, command).await
 }
 
-pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> {
+/// Runs a call's command and prints what the agent reads; on Windows its terminal belongs to a process of its own.
+pub(crate) async fn run_call(args: Args, command: String) -> Result<i32> {
+    #[cfg(windows)]
+    let (text, code) = crate::hold::run(args, command).await?;
+    #[cfg(not(windows))]
+    let (text, code) = run_command(args, command).await?;
+    print!("{text}");
+    Ok(code)
+}
+
+/// Runs the command in a terminal of this process. Returns what the agent reads and the exit code.
+pub(crate) async fn run_command(mut args: Args, command: String) -> Result<(String, i32)> {
     detach_declared_background_session(&args);
     log_relevant_env();
 
@@ -315,7 +326,7 @@ pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> 
             let tool_id = args.tool_id.clone();
             let block_id = args.block_id.clone();
             pid_publish = Some(tokio::spawn(async move {
-                publish_pid(&client, &tool_id, block_id.as_deref(), std::process::id()).await;
+                publish_pid(&client, &tool_id, block_id.as_deref(), crate::hold::call_pid()).await;
             }));
         }
     }
@@ -366,8 +377,7 @@ pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> 
     if let Some(hint) = access_denied_hint(&buf, status) {
         model_blob.push_str(hint);
     }
-    print!("{}", model_blob);
-    Ok(status)
+    Ok((model_blob, status))
 }
 
 fn decode_command(b64: &str) -> Result<String> {
@@ -846,6 +856,7 @@ pub(crate) async fn run_via_pty(
     // below is the supplemental fix: a full tree-kill by PID.
     let mut killer = child.clone_killer();
     let child_pid = child.process_id();
+    crate::hold::started(child_pid);
 
     let reader = pair.master.try_clone_reader().context("PTY try_clone_reader")?;
 
@@ -885,26 +896,14 @@ pub(crate) async fn run_via_pty(
         let status = child.wait().context("PTY child wait")?;
         let code = status.exit_code() as i32;
         tracing::info!(target: "bashwrap", exit_code = code, "PTY child exited");
-        drop(writer);
-        drop(pair);
+        crate::hold::command_ended(writer, pair);
         Ok(code)
     });
 
-    // `idle_rx` resolves for TWO distinct reasons, and they must not be
-    // conflated (reagent P1, PR #2156): either `pty_reader_loop` really
-    // did send the idle-timeout signal (`Ok(())`), OR its `idle_tx` was
-    // simply DROPPED WITHOUT SENDING because the reader hit a normal EOF
-    // and returned — which is exactly what happens on ordinary, fast,
-    // successful command completion. A oneshot receiver's `.await`
-    // resolves (with `Err`) in that drop case too, and `wait_task`
-    // finishing is an independent race on a separate spawn_blocking
-    // thread — under scheduling variance (or blocking-pool contention from
-    // concurrent bashwrap invocations, common per this PR's own retro doc)
-    // the reader's drop can resolve first even for a command that ran to
-    // completion normally. Treating ANY `idle_rx` resolution as "idle
-    // timeout fired" would misclassify and kill perfectly successful fast
-    // commands. Only `Ok(())` is a real signal; `Err` just means "not an
-    // idle timeout, keep waiting on wait_task directly."
+    // `idle_rx` resolves for TWO distinct reasons, and they must not be conflated (#2156): either
+    // `pty_reader_loop` sent the idle-timeout signal (`Ok(())`), or it dropped its `idle_tx` unsent because it hit a
+    // normal EOF and returned, as it does for every ordinary command (`Err`). That drop can resolve before `wait_task`
+    // finishes, on its own thread, so only `Ok(())` is a real signal; `Err` means "keep waiting on wait_task directly".
     let mut idle_killed = false;
     let exit_code = tokio::select! {
         res = &mut wait_task => {
@@ -918,6 +917,7 @@ pub(crate) async fn run_via_pty(
                 wait_task.await.context("PTY wait task join")??
             } else {
                 idle_killed = true;
+                crate::hold::ending_it();
                 tracing::warn!(
                     target: "bashwrap",
                     tool_id = %args.tool_id,
@@ -926,16 +926,10 @@ pub(crate) async fn run_via_pty(
                      blocked waiting for interactive input (e.g. a pager); killing",
                 );
                 // Tree-kill FIRST, `killer.kill()` second — order matters.
-                // `taskkill /T` walks descendants by their recorded parent PID,
-                // which only works while the root (bash) is still enumerable;
-                // killing bash first (via killer.kill()) and THEN tree-killing
-                // races taskkill against an already-dead root and can leave
-                // grandchildren behind (verified empirically: an earlier version
-                // of this fix that called killer.kill() first left 1 of 2
-                // backgrounded test children alive — the test below is what
-                // caught it). killer.kill() still runs afterward as a cheap,
-                // harmless belt-and-suspenders in case kill_process_tree itself
-                // didn't fully land (e.g. taskkill unavailable).
+                // `taskkill /T` finds descendants through the root (bash), which must
+                // still be there: killing bash first left 1 of 2 backgrounded test
+                // children alive. killer.kill() still runs afterward, in case the
+                // tree kill didn't fully land (e.g. taskkill unavailable).
                 if let Some(pid) = child_pid {
                     // spawn_blocking: kill_process_tree shells out synchronously
                     // (std::process::Command::output()) — running it inline here
@@ -1206,8 +1200,9 @@ fn pty_reader_loop(
                     return;
                 }
                 Ok(n) => {
-                    if data_tx.send(Some(buf[..n].to_vec())).is_err() {
-                        return; // consumer gone
+                    // Consumer gone: what a job still prints into a kept terminal is read and left at that.
+                    if data_tx.send(Some(buf[..n].to_vec())).is_err() && !crate::hold::is_owner() {
+                        return;
                     }
                 }
                 Err(e) => {
@@ -1256,7 +1251,7 @@ fn pty_reader_loop(
     // Silent is not stuck: a busy process tree restarts the clock (idle_gate.rs).
     let mut gate = crate::idle_gate::IdleGate::new(root_pid, idle_timeout);
     loop {
-        match data_rx.recv_timeout(FLUSH_QUIET_WINDOW) {
+        match crate::hold::next_read(&data_rx, FLUSH_QUIET_WINDOW) {
             Ok(Some(mut chunk)) => {
                 last_activity = std::time::Instant::now();
                 gate.reset();
@@ -1344,11 +1339,8 @@ fn pty_reader_loop(
             }
             Err(std_mpsc::RecvTimeoutError::Timeout) => {
                 if idle_tx.is_some() && last_activity.elapsed() >= idle_timeout {
-                    // Fires once (idle_tx.take() leaves None behind), even
-                    // though this branch keeps running every quiet-window
-                    // tick after that — the async side kills the child on
-                    // receipt, which will eventually produce real EOF/error
-                    // here and end the loop normally.
+                    // Fires once (idle_tx.take() leaves None behind): the async side
+                    // kills the child on receipt, which ends this loop normally.
                     if gate.stuck(&mut last_activity) {
                         if let Some(sender) = idle_tx.take() {
                             let _ = sender.send(());
@@ -1406,8 +1398,7 @@ fn pty_reader_loop(
                 }
             }
             Err(std_mpsc::RecvTimeoutError::Disconnected) => {
-                // Reader thread died without EOF — flush CR override / A1
-                // deferred line, then drain.
+                // No EOF: the reader thread died, or the terminal was kept (hold.rs).
                 for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
                     let _ = tx.blocking_send(LineEvent { kind, bytes });
                 }

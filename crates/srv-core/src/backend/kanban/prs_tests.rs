@@ -232,6 +232,22 @@ fn another_repositorys_link_gives_way_to_the_tasks_own_pull_request() {
 }
 
 #[test]
+fn a_card_that_names_no_repository_keeps_its_pull_request_and_its_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    assert!(s.work_board_get("t").unwrap().unwrap().card.repo.is_empty());
+    s.work_card_pr_link("t", "upstream/app", 7, PrSource::Holder, 1100).unwrap();
+    s.work_pr_merged("t", 1200, 1200).unwrap();
+
+    s.work_card_pr_link("t", "fork/app", 12, PrSource::Holder, 1300).unwrap();
+    let card = s.work_board_get("t").unwrap().unwrap().card;
+    assert_eq!(card.pr_url, "https://github.com/upstream/app/pull/7");
+    assert_eq!(card.pr.as_ref().and_then(|p| p.merged_at), Some(1200));
+}
+
+#[test]
 fn a_person_linking_the_tasks_own_pull_request_replaces_another_repositorys() {
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
