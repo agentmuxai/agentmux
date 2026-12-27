@@ -121,6 +121,13 @@ pub struct WaitingRow {
     pub digest: String,
 }
 
+impl WaitingRow {
+    /// The agent that was asked to decide it when it arrived. Its agent's seat may name another lead by now.
+    pub fn asked(&self) -> &str {
+        &self.lead
+    }
+}
+
 /// A message that has just been delivered and waits on the person.
 #[derive(Debug, Clone, Copy)]
 pub struct NewWaiting<'a> {

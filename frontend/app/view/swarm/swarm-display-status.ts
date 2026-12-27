@@ -5,7 +5,7 @@
 import { getBlockTurnPhase } from "@/app/store/agentActivity";
 
 export type AgentDisplayStatus =
-    "working" | "tools" | "stopping" | "idle" | "error" | "disconnected" | "unknown" | "interrupted";
+    "working" | "tools" | "stopping" | "idle" | "stopped" | "error" | "disconnected" | "unknown" | "interrupted";
 
 /**
  * `turn_active` is turn-precise (from the health monitor on the NDJSON stream) but only meaningful

@@ -39,6 +39,32 @@ import { LARGE_BOARD, LARGE_BOARD_WINDOW_MIN, WindowedList } from "./kanban-wind
 
 import "./kanban-stage-colours.scss";
 
+/** A reorder writes this list's id only when the card has none and the list has one. Every other reorder
+ *  changes rank only. A card from another list is given this list's id, or its slug when it has none. */
+function moveOnto(group: BacklogGroup, id: string): { action: "move"; id: string; rank: number; agent?: string } {
+    const last = [...group.tasks].sort(backlogOrder).pop();
+    const rank = rankBetween(last ? rankOf(last) : undefined, undefined);
+    const card = group.tasks.find((t) => t.id === id);
+    if (card) {
+        if (!card.target_agent_uid && group.uid) return { action: "move", id, agent: group.uid, rank };
+        return { action: "move", id, rank };
+    }
+    return { action: "move", id, agent: group.uid || group.key, rank };
+}
+
+/** The words srv uses when the id names an agent this computer no longer has. */
+const AGENT_GONE = "that agent is no longer on this computer";
+
+/** Drop `id` on `group`. A reorder whose list id is gone is refused whole, so the rank is sent on its own. */
+async function placeDropped(model: KanbanModel, group: BacklogGroup, id: string): Promise<void> {
+    const move = moveOnto(group, id);
+    const res = await model.act(move);
+    if (res !== null || !move.agent) return;
+    if (!group.tasks.some((t) => t.id === id)) return;
+    if (model.error() !== AGENT_GONE) return;
+    await model.act({ action: "move", id, rank: move.rank });
+}
+
 /** A drop target for Kanban cards; `hover` shows it will take the card. */
 export function useCardDrop(
     el: () => HTMLElement | undefined,
@@ -81,21 +107,17 @@ function BacklogGroupView(props: {
     openId?: string | null;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
-    // Dropped here: the task waits for this group's agent (or anyone), at the end of its backlog.
+    // Dropped here: at the end of this list's manual order, whatever sort the section shows (D10).
     const hover = useCardDrop(
         () => el,
         (id) => {
-            // The end of the group's manual order, whatever sort the section shows (D10).
-            const last = [...props.group.tasks].sort(backlogOrder).pop();
-            void props.model.act({
-                action: "move",
-                id,
-                agent: props.group.key,
-                rank: rankBetween(last ? rankOf(last) : undefined, undefined),
-            });
+            void placeDropped(props.model, props.group, id);
         }
     );
-    const busyOn = () => (props.group.key ? props.holding(props.group.key) : undefined);
+    const busyOn = () => {
+        const who = props.group.uid || props.group.key;
+        return who ? props.holding(who) : undefined;
+    };
     return (
         <div ref={el} class="kanban-group" classList={{ "kanban-drop--hover": hover() }}>
             <div class="kanban-group__head">
@@ -103,7 +125,7 @@ function BacklogGroupView(props: {
                     <AgentChip
                         name={props.group.label}
                         agent={props.group.agent}
-                        uid={props.group.tasks[0]?.target_agent_uid}
+                        uid={props.group.uid || undefined}
                         colors={props.colors}
                     />
                 </Show>
@@ -614,11 +636,11 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
     const grouped = createMemo(() => groups(stage));
     return (
         <div class="kanban-column__list">
-            {/* Keyed by the group's agent name (a string), so a group, and its drop target, stays mounted
-                when the board refreshes. */}
-            <For each={grouped().map((g) => g.key)}>
-                {(key) => (
-                    <Show when={grouped().find((g) => g.key === key)}>
+            {/* Keyed by the list itself, so a group and its drop target stay mounted when the board
+                refreshes. Two agents can share a slug. A drop stores the list's id, or its slug when it has none. */}
+            <For each={grouped().map((g) => g.id)}>
+                {(id) => (
+                    <Show when={grouped().find((g) => g.id === id)}>
                         {(g) => (
                             <BacklogGroupView
                                 group={g()}
@@ -637,7 +659,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
             </For>
             <Show when={stage.takes.includes("backlog") && !grouped().some((g) => g.key === "")}>
                 <BacklogGroupView
-                    group={{ key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
+                    group={{ id: "", key: "", uid: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
                     model={props.model}
                     now={props.now}
                     agents={props.agents}
