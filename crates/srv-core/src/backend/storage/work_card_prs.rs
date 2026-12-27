@@ -31,7 +31,7 @@ use super::StoreError;
 
 /// The columns a row is read with.
 const PR_COLS: &str =
-    "work_id, repo, number, state, head, reviews, checks, opened_at, merged_at, updated_at, source, repo_id, checks_head, checks_at, flow_merge, flow_at, named_heads";
+    "work_id, repo, number, state, head, reviews, checks, opened_at, merged_at, updated_at, source, repo_id, checks_head, checks_at, flow_merge, flow_at, named_heads, linked_by";
 
 /// The most commits kept per link, the newest.
 const MOST_NAMED: usize = 16;
@@ -149,6 +149,10 @@ pub struct WorkCardPr {
     pub updated_at: i64,
     /// One of [`PrSource`]: where the link came from.
     pub source: String,
+    /// The id of the agent who linked it, while holding the task or handing it in.
+    /// Empty when that was not recorded (a row from before, or a link from anyone else).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub linked_by: String,
     /// The latest verdict of each reviewer kind (the review, checks and merge notices srv was told of).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verdicts: Vec<PrVerdict>,
@@ -487,6 +491,7 @@ fn row_to_pr(repo: String, number: i64, r: &rusqlite::Row) -> rusqlite::Result<W
         merged_at: r.get("merged_at")?,
         updated_at: r.get("updated_at")?,
         source: r.get("source")?,
+        linked_by: r.get("linked_by")?,
         verdicts: verdicts_of(&reviews).into_values().collect(),
         repo_id: r.get("repo_id")?,
         checks_head: r.get("checks_head")?,
@@ -520,9 +525,30 @@ fn touch(tx: &Transaction, work_id: &str, now_ms: i64) -> Result<(), StoreError>
     Ok(())
 }
 
+/// The holder or a hand-in records who linked it, including when the row was already there. A later report of
+/// the pull request's state does not call this, so an id already written stays. An empty id writes nothing.
+fn note_holder(tx: &Transaction, work_id: &str, repo: &str, number: u64, source: PrSource) -> Result<bool, StoreError> {
+    if !matches!(source, PrSource::Holder | PrSource::HandIn) {
+        return Ok(false);
+    }
+    let id: String = tx
+        .query_row("SELECT claimed_by_uid FROM db_work_queue WHERE id = ?1", params![work_id], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default();
+    if id.is_empty() {
+        return Ok(false);
+    }
+    let n = tx.execute(
+        "UPDATE db_work_card_prs SET linked_by = ?4 WHERE work_id = ?1 AND repo = ?2 AND number = ?3 AND linked_by <> ?4",
+        params![work_id, repo, number as i64, id],
+    )?;
+    Ok(n > 0)
+}
+
 /// Link `work_id` to a pull request, from `source`. A new row starts `open`, with nothing known. A link
 /// already there stays, a stronger source takes its place, and a pull request that was taken off the card
-/// comes back only for a holder or a person (`explicit`). Returns whether the list changed.
+/// comes back only for a holder or a person (`explicit`). The holder or a hand-in also records who did it.
+/// Returns whether the list changed.
 pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, source: PrSource, now_ms: i64) -> Result<bool, StoreError> {
     let existing: Option<(String, bool)> = tx
         .query_row(
@@ -531,6 +557,11 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
             |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
         )
         .optional()?;
+    let on_card = match existing {
+        None => true,
+        Some((_, true)) => matches!(source, PrSource::Holder | PrSource::Person),
+        Some((_, false)) => true,
+    };
     let changed = match existing {
         None => {
             // A repository's id, once any row learned it, belongs to every row of that repository: a new link
@@ -562,12 +593,15 @@ pub(crate) fn link_in(tx: &Transaction, work_id: &str, repo: &str, number: u64, 
         }
         Some(_) => false,
     };
-    if changed {
+    let noted = if on_card { note_holder(tx, work_id, repo, number, source)? } else { false };
+    if changed || noted {
         touch(tx, work_id, now_ms)?;
+    }
+    if changed {
         // Notices that came before the card linked it.
         replay_in(tx, work_id, number, &pr_flow::recent(), now_ms)?;
     }
-    Ok(changed)
+    Ok(changed || noted)
 }
 
 /// Keeps `head` on the link's row with the earliest time anything named it, and whether that changed the row. The other

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::backend::storage::work_board::CardUpdate;
-use crate::backend::storage::work_queue::WorkItem;
+use crate::backend::storage::work_queue::{ClaimFilter, WorkItem};
 
 fn store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
@@ -48,6 +48,36 @@ fn report(repo: &str, number: u64, state: CardPrState, updated_at: i64) -> PrRep
         merged_at: (state == CardPrState::Merged).then_some(updated_at),
         updated_at,
     }
+}
+
+fn hold(s: &Store, id: &str) {
+    add(s, id);
+    let f = ClaimFilter { kind: None, agent_id: "ada".into(), agent_uid: "uid-a".into(), groups: vec![] };
+    s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
+}
+
+#[test]
+fn a_holder_or_a_hand_in_records_its_id_and_a_later_report_leaves_it() {
+    let (s, _d) = store();
+    hold(&s, "a");
+    s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Open, 10), PrSource::Event, 100).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "");
+    s.work_card_pr_link("a", "o/r", 1, PrSource::Holder, 101).unwrap();
+    assert_eq!(s.work_card_prs("a").unwrap()[0].linked_by, "uid-a");
+    s.work_card_pr_apply("a", &report("o/r", 1, CardPrState::Merged, 40), PrSource::Read, 102).unwrap();
+    let row = s.work_card_prs("a").unwrap().into_iter().next().unwrap();
+    assert_eq!((row.linked_by.as_str(), row.state.as_str(), row.source.as_str()), ("uid-a", "merged", "holder"));
+
+    hold(&s, "b");
+    s.work_card_pr_link("b", "o/r", 2, PrSource::Person, 110).unwrap();
+    assert_eq!(s.work_card_prs("b").unwrap()[0].linked_by, "");
+    s.work_card_pr_link("b", "o/r", 2, PrSource::Holder, 111).unwrap();
+    let row = &s.work_card_prs("b").unwrap()[0];
+    assert_eq!((row.source.as_str(), row.linked_by.as_str()), ("person", "uid-a"));
+
+    hold(&s, "c");
+    s.work_card_pr_link("c", "o/r", 3, PrSource::HandIn, 120).unwrap();
+    assert_eq!(s.work_card_prs("c").unwrap()[0].linked_by, "uid-a");
 }
 
 fn states(s: &Store, id: &str) -> Vec<(String, u64, String)> {

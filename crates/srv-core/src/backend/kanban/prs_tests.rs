@@ -299,6 +299,198 @@ fn a_merge_after_a_send_back_closes_the_task_and_an_older_one_does_not() {
     assert!(close_merged(&s, "t", &pr, 7000, 7000));
 }
 
+fn open_store() -> (Store, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    (s, dir)
+}
+
+fn filed(s: &Store, id: &str, repo: &str) {
+    s.work_queue_enqueue(&item(id)).unwrap();
+    s.work_card_ensure(id, 1000).unwrap();
+    if !repo.is_empty() {
+        s.work_card_edit(id, None, None, Some(repo), None, 1000).unwrap();
+    }
+}
+
+fn claim_as(s: &Store, agent: &str, uid: &str, now: i64) -> i64 {
+    let f = ClaimFilter { kind: None, agent_id: agent.into(), agent_uid: uid.into(), groups: vec![] };
+    s.work_queue_claim(&f, now, 60_000).unwrap().unwrap().attempts
+}
+
+fn hand_in(s: &Store, id: &str, agent: &str, uid: &str, attempt: i64, now: i64) {
+    s.work_submit(id, agent, uid, attempt, "handed in", now).unwrap().unwrap();
+}
+
+fn send_back(s: &Store, id: &str, now: i64) {
+    s.work_send_back_waiting(id, now).unwrap().unwrap();
+    history(s, id, "sent_back", "review", "open", "", now);
+}
+
+fn mark_merged(s: &Store, id: &str, repo: &str, number: u64, source: PrSource, now: i64) {
+    let report = PrReport {
+        repo: repo.into(),
+        number,
+        state: CardPrState::Merged,
+        head: None,
+        opened_at: Some(now - 1),
+        merged_at: Some(now),
+        updated_at: now,
+    };
+    s.work_card_pr_apply(id, &report, source, now).unwrap();
+}
+
+fn with_follower(s: &Store, id: &str) {
+    let mut next = item("next");
+    next.created_at = 1;
+    s.work_queue_enqueue(&next).unwrap();
+    s.work_card_ensure("next", 1).unwrap();
+    s.work_deps_set("next", &[id.to_string()]).unwrap();
+}
+
+fn follower(s: &Store) -> Option<String> {
+    let f = ClaimFilter { kind: None, agent_id: "Naki".into(), agent_uid: "uid-n".into(), groups: vec![] };
+    s.work_queue_claim(&f, 9000, 60_000).unwrap().map(|i| i.id)
+}
+
+/// `closed` is whether the merge accepts the task and frees the task that waits on it.
+fn expect_close(s: &Store, id: &str, pr: &PrRef, closed: bool) {
+    assert_eq!(close_merged(s, id, pr, 8000, 8000), closed);
+    let done = s.work_queue_get(id).unwrap().unwrap().state == work_state::DONE;
+    assert_eq!(done, closed);
+    assert_eq!(follower(s).as_deref() == Some("next"), closed);
+}
+
+#[test]
+fn another_repositorys_merge_linked_by_someone_else_stays_in_review() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Person, 2500);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    let pr = PrRef { repo: "o/engine".into(), number: 7 };
+    expect_close(&s, "t", &pr, false);
+}
+
+#[test]
+fn another_repositorys_merge_linked_by_the_holder_accepts_the_task() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    s.work_card_pr_link("t", "o/engine", 7, PrSource::Holder, 2500).unwrap();
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a");
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a", "a later report leaves the id");
+    let pr = PrRef { repo: "o/engine".into(), number: 7 };
+    expect_close(&s, "t", &pr, true);
+}
+
+#[test]
+fn a_link_from_an_earlier_holder_does_not_accept_the_task() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let first = claim_as(&s, "ada", "uid-a", 2000);
+    s.work_card_pr_link("t", "o/engine", 7, PrSource::Holder, 2500).unwrap();
+    hand_in(&s, "t", "ada", "uid-a", first, 3000);
+    send_back(&s, "t", 4000);
+    assert!(s.work_assign("t", "bee", "uid-b", 4500).unwrap());
+    let second = claim_as(&s, "bee", "uid-b", 5000);
+    assert_ne!(second, first);
+    hand_in(&s, "t", "bee", "uid-b", second, 5500);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a");
+    let pr = PrRef { repo: "o/engine".into(), number: 7 };
+    expect_close(&s, "t", &pr, false);
+}
+
+#[test]
+fn the_tasks_own_repository_accepts_whoever_linked_it() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    mark_merged(&s, "t", "o/app", 12, PrSource::Person, 2500);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    let pr = PrRef { repo: "o/app".into(), number: 12 };
+    expect_close(&s, "t", &pr, true);
+}
+
+#[test]
+fn a_second_pull_request_that_is_still_open_keeps_the_task_in_review() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    mark_merged(&s, "t", "o/app", 12, PrSource::Holder, 2500);
+    s.work_card_pr_link("t", "o/app", 13, PrSource::Holder, 2600).unwrap();
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    let pr = PrRef { repo: "o/app".into(), number: 12 };
+    expect_close(&s, "t", &pr, false);
+    assert_eq!(s.work_card_prs("t").unwrap().iter().find(|p| p.number == 13).unwrap().state, "open");
+}
+
+#[test]
+fn a_card_without_a_repository_is_accepted_as_today() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "");
+    with_follower(&s, "t");
+    assert!(s.work_board_get("t").unwrap().unwrap().card.repo.is_empty());
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Person, 2500);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    let pr = PrRef { repo: "o/engine".into(), number: 7 };
+    expect_close(&s, "t", &pr, true);
+}
+
+#[test]
+fn the_same_agent_handed_in_again_after_a_send_back_still_accepts() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let first = claim_as(&s, "ada", "uid-a", 2000);
+    s.work_card_pr_link("t", "o/engine", 7, PrSource::HandIn, 2500).unwrap();
+    hand_in(&s, "t", "ada", "uid-a", first, 3000);
+    send_back(&s, "t", 4000);
+    let second = claim_as(&s, "ada", "uid-a", 5000);
+    assert_ne!(second, first, "a new attempt");
+    hand_in(&s, "t", "ada", "uid-a", second, 5500);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 6000);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, "uid-a");
+    let pr = PrRef { repo: "o/engine".into(), number: 7 };
+    expect_close(&s, "t", &pr, true);
+}
+
+#[test]
+fn an_old_row_without_an_id_counts_only_for_a_holder_or_a_hand_in() {
+    let (s, _d) = open_store();
+    let cases = [("holder", true), ("hand_in", true), ("person", false), ("event", false), ("read", false)];
+    for (i, (source, accepts)) in cases.into_iter().enumerate() {
+        let id = format!("t{i}");
+        filed(&s, &id, "o/app");
+        let attempt = claim_as(&s, "ada", "uid-a", 2000 + i as i64);
+        hand_in(&s, &id, "ada", "uid-a", attempt, 3000 + i as i64);
+        {
+            let conn = s.conn().lock().unwrap();
+            conn.execute(
+                "INSERT INTO db_work_card_prs (work_id, repo, number, state, source, linked_at)
+                 VALUES (?1, 'o/engine', 7, 'merged', ?2, 1)",
+                rusqlite::params![id, source],
+            )
+            .unwrap();
+        }
+        let row = &s.work_card_prs(&id).unwrap()[0];
+        assert_eq!(row.linked_by, "", "{source}");
+        let pr = PrRef { repo: "o/engine".into(), number: 7 };
+        assert_eq!(close_merged(&s, &id, &pr, 8000, 8000), accepts, "{source}");
+        let done = s.work_queue_get(&id).unwrap().unwrap().state == work_state::DONE;
+        assert_eq!(done, accepts, "{source}");
+    }
+}
+
 #[test]
 fn a_merge_written_with_an_older_time_does_not_hide_the_task_from_a_delta() {
     let dir = tempfile::tempdir().unwrap();

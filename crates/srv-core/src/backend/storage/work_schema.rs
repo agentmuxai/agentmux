@@ -42,7 +42,7 @@ use super::StoreError;
 
 /// The shape this build writes, and the newest `db_kanban_schema.version` it opens. Add a
 /// [`Step`] for every change from now on; a released shape already written is never edited.
-pub const KANBAN_SCHEMA_VERSION: i64 = 18;
+pub const KANBAN_SCHEMA_VERSION: i64 = 19;
 
 /// What this build stamps a file with: the oldest shape a build must know to open it. An older
 /// AgentMux refuses a file stamped above its own newest shape, and with it the whole identity
@@ -58,6 +58,7 @@ pub const KANBAN_SCHEMA_VERSION: i64 = 18;
 /// Accepted when a person goes back to 0.60.96: it closes a card on merge without the card's
 /// "done" points (the open card still lists each one's state), a factory gate's commits named
 /// there aren't added to `named_heads` (an old mark can count until the commit is named again),
+/// it does not record who linked a pull request (another repository's merge still closes the task),
 /// and with Vault sync on it purges a set-aside entry at 30 days without this build's newer check.
 pub const KANBAN_LOCK_VERSION: i64 = 17;
 
@@ -498,6 +499,12 @@ const STEPS: &[Step] = &[
         version: 18,
         release: "0.60.97",
         actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN named_heads TEXT NOT NULL DEFAULT '[]'"])],
+    },
+    // Who linked the pull request: the holder's id, written when they link it or hand it in. Empty before that.
+    Step {
+        version: 19,
+        release: "0.60.100",
+        actions: &[Action::Columns(&["ALTER TABLE db_work_card_prs ADD COLUMN linked_by TEXT NOT NULL DEFAULT ''"])],
     },
 ];
 

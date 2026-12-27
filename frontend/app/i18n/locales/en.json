@@ -7414,6 +7414,7 @@
     "kanban.reason.signIn": "needs sign-in",
     "kanban.reason.errored": "agent errored",
     "kanban.reason.stopped": "agent stopped",
+    "kanban.reason.otherRepo": "This pull request is in another repository and was not linked by the agent who handed the task in.",
     "kanban.who.youVia": "you, via {{who}}",
     "kanban.who.you": "you",
     "kanban.who.unknown": "unknown",

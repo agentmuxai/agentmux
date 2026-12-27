@@ -9,8 +9,10 @@
 //!   the same at hand-in, when that PR is from the branch the agent is on: a
 //!   result that only mentions someone else's PR links nothing, so that PR's
 //!   merge can't close the task.
-//! - **Closing on merge.** A task in Review whose PR has merged is accepted:
-//!   the merge was the review. Off with the setting `kanban:closeonmerge`.
+//! - **Closing on merge.** A task in Review is accepted when a pull request of its own
+//!   repository merged, or one of another repository did and the agent who handed the task in
+//!   linked it, and no other linked pull request is still open or was closed unmerged.
+//!   Off with the setting `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
 //!   the board can show the task in Merged even while its agent still holds
@@ -40,7 +42,7 @@ use serde_json::Value;
 use super::{publish_changed, CONTEXT};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::{BoardTask, CardUpdate, WorkEvent};
-use crate::backend::storage::work_card_prs::{self, CardPrState, PrReport, PrSource};
+use crate::backend::storage::work_card_prs::{self, CardPrState, PrReport, PrSource, WorkCardPr};
 use crate::backend::storage::work_queue::work_state;
 
 /// The setting that stops a merged PR closing its task (default on).
@@ -311,8 +313,54 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
     true
 }
 
-/// A task's PR merged at `merged_ms`: accept it, if it is still in Review and nobody has brought it back since that
-/// merge. Returns whether it moved (another srv on this computer may have got there first).
+/// Whether this merge accepts the task. Its own repository does, and so does a card that names none.
+/// Another repository does when the agent who handed the task in linked it, or the row has no id and its
+/// source is the holder or a hand-in. Neither does while another linked pull request is still open or was
+/// closed without merging.
+fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
+    let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
+    if another_unfinished(&prs, pr) {
+        return false;
+    }
+    if of_the_tasks_repo(&task.card.repo, &pr.repo) {
+        return true;
+    }
+    prs.iter()
+        .find(|row| row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number)
+        .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
+}
+
+fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef) -> bool {
+    prs.iter().any(|row| {
+        let same = row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number;
+        !same && matches!(row.state.as_str(), "open" | "closed")
+    })
+}
+
+/// A card that names no repository takes any pull request as its own. A named repository that is not
+/// this pull request's does not.
+fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
+    if card_repo.trim().is_empty() {
+        return true;
+    }
+    match (github_repo(card_repo), github_repo(pr_repo)) {
+        (Some(card), Some(pr)) => card == pr,
+        _ => false,
+    }
+}
+
+/// An id matches the agent who handed the task in. A row from before the id was stored still counts when
+/// its source word is the holder or a hand-in, and does not when it is anything else.
+fn linked_by_the_hand_in(row: &WorkCardPr, handed_in_by: &str) -> bool {
+    if !row.linked_by.is_empty() {
+        return row.linked_by == handed_in_by;
+    }
+    matches!(row.source.as_str(), "holder" | "hand_in")
+}
+
+/// A task's PR merged at `merged_ms`: accept it, if it is still in Review, nobody has brought it back since
+/// that merge, and [`merge_counts`] says this merge closes it. Returns whether it moved (another srv on this
+/// computer may have got there first).
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
     // A reopened task waits for someone's accept, whatever its pull request does.
     if identity.work_reopened(work_id).unwrap_or(true) {
@@ -325,9 +373,12 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
     if brought_back {
         return false;
     }
+    let Some(task) = identity.work_board_get(work_id).ok().flatten() else { return false };
     // A task that says what done means closes on a merge only when that is met (`work_done.rs`).
-    let asks = identity.work_board_get(work_id).ok().flatten().is_some_and(|t| t.card.review_required);
-    if !identity.work_done_merge_closes(work_id, asks).unwrap_or(false) {
+    if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
+        return false;
+    }
+    if !merge_counts(identity, &task, pr) {
         return false;
     }
     match identity.work_accept(work_id, now_ms) {
