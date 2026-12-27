@@ -1153,8 +1153,13 @@ impl AcpStdoutReader {
                 self.filestore_clone.as_ref(),
                 self.global_output_zone.as_deref(),
             );
-            if state.turn_ended_by_error && !state.busy_retrying && !state.next_in_flight {
-                let end = format!("{}\n", TURN_ENDED_BY_ERROR);
+            if state.turn_ended_by_error {
+                let marker = if state.busy_retrying || state.next_in_flight {
+                    ATTEMPT_ENDED_BY_ERROR
+                } else {
+                    TURN_ENDED_BY_ERROR
+                };
+                let end = format!("{}\n", marker);
                 super::super::shell::handle_append_block_file(
                     broker,
                     &self.block_id_stdout,

@@ -69,6 +69,9 @@ export class AcpTranslator implements OutputTranslator {
             this.ended.clear();
             this.calls.clear();
             this.terminal.clear();
+            if (stopReason === "attempt_error") {
+                return [...ended, { type: "attempt_end" }];
+            }
             const stats = this.opts.readsPromptUsage ? promptUsageStats(rawEvent.result.usage) : {};
             return [...ended, { type: "session_end", stats, ...(stopReason === "error" ? { failed: true } : {}) }];
         }

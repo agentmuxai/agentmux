@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { ClaudeCodeStreamParser } from "../stream-parser";
 import { AcpTranslator } from "./acp-translator";
 import { PROVIDERS } from "./catalog";
 import { createTranslator } from "./translator-factory";
@@ -361,6 +362,52 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         expect(t.translate({ jsonrpc: "2.0", result: { stopReason: "error" } })).toEqual([
             { type: "session_end", stats: {}, failed: true },
         ]);
+    });
+
+    it("closes open tool calls and separates the error text from the next reply on attempt_error without ending the turn", async () => {
+        const t = new AcpTranslator();
+        const parser = new ClaudeCodeStreamParser();
+        const feed = async (raw: unknown) => {
+            const events = t.translate(raw);
+            const nodes = [];
+            for (const ev of events) {
+                nodes.push(...(await parser.parseEvent(ev)));
+            }
+            return { events, nodes };
+        };
+
+        // Open tool call from the failed attempt.
+        await feed({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "s", update: { sessionUpdate: "tool_call", toolCallId: "c1", title: "Read", kind: "read", rawInput: {} } },
+        });
+        // Error text from the failed attempt.
+        const err = await feed({
+            jsonrpc: "2.0",
+            id: 1,
+            error: { code: -32603, message: "429 Too Many Requests" },
+        });
+        expect(err.nodes).toHaveLength(1);
+        expect(err.nodes[0]).toMatchObject({ type: "markdown", content: "**Error:** 429 Too Many Requests" });
+
+        // srv's attempt_error marker: ends open tool calls as failed and closes the text run, with no session_end.
+        const marker = await feed({ jsonrpc: "2.0", result: { stopReason: "attempt_error" } });
+        expect(marker.events.some((e) => e.type === "session_end")).toBe(false);
+        expect(marker.events).toEqual([
+            expect.objectContaining({ type: "tool_result", id: "c1", status: "failed" }),
+            { type: "attempt_end" },
+        ]);
+
+        // Next reply (from retry or queued prompt) must start a fresh markdown node, not append to the error text.
+        const reply = await feed({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId: "s", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "done" } } },
+        });
+        expect(reply.nodes).toHaveLength(1);
+        expect(reply.nodes[0]).toMatchObject({ type: "markdown", content: "done" });
+        expect(reply.nodes[0].id).not.toBe(err.nodes[0].id);
     });
 });
 

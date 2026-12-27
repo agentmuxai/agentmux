@@ -83,9 +83,15 @@ export type StreamEvent =
     | AgentMessageEvent
     | UserMessageEvent
     | SessionEndEvent
+    | AttemptEndEvent
     | ErrorResultEvent
     | PermissionRequestEvent
     | ProviderWaitingEvent;
+
+/** Closes open text/thinking runs after a failed attempt that srv retries or supersedes, without ending the pane's turn. */
+interface AttemptEndEvent {
+    type: "attempt_end";
+}
 
 /** Provider is rate-limited and retrying. Updates lastEventMs; shows "Rate limited…" in working row. */
 interface ProviderWaitingEvent {

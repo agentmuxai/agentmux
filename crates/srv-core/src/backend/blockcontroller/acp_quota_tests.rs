@@ -222,6 +222,7 @@ async fn a_superseded_busy_error_publishes_no_failure_event() {
     assert!(p.failure_events().is_empty());
     assert_eq!(p.failure(), None);
     assert!(p.transcript().contains("429 Too Many Requests"), "error text stays in the conversation");
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes the failed attempt's text/tools");
     assert!(!p.transcript().contains("\"stopReason\":\"error\""), "no late failed end line over the running second turn");
 
     p.answer_line(&second_line, "done");
@@ -250,6 +251,7 @@ async fn a_plain_error_with_a_queued_next_prompt_does_not_fail_the_new_turn() {
     assert!(p.failure_events().is_empty());
     assert_eq!(p.failure(), None);
     assert!(p.transcript().contains("stand-in refuses this."), "error text stays in the conversation");
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes the failed attempt's text/tools");
     assert!(!p.transcript().contains("\"stopReason\":\"error\""), "no late failed end line over the running second turn");
 
     p.answer_line(&second_line, "done");
@@ -297,6 +299,7 @@ async fn a_retrying_busy_error_does_not_end_the_turn_as_failed_and_works_on_rese
     let busy_err = json!({ "jsonrpc": "2.0", "id": first["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
     p.reader.handle_line(busy_err.to_string());
     assert!(p.failure_events().is_empty(), "no failure event while waiting to resend");
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes the failed attempt's text/tools during the wait");
     assert!(!p.transcript().contains("\"stopReason\":\"error\""), "must not write TURN_ENDED_BY_ERROR during the wait");
 
     p.past_the_wait().await;
