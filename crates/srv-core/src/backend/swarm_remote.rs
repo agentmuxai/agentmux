@@ -935,7 +935,6 @@ mod tests {
         assert!(!json.contains("192.0.2.4") && !json.contains("192.0.2.5"), "{json}");
     }
 
-    /// A pairing from before its channel was kept is the host's one instance, when it has only one.
     #[test]
     fn a_pairing_made_by_the_list_goes_before_an_older_one_by_link_for_the_same_instance() {
         let entry = |id: &str, listed: bool| PairedComputer { id: id.into(), host: "192.0.2.60".into(), hostname: "solo".into(), channel: "stable".into(), listed };
@@ -947,6 +946,7 @@ mod tests {
         assert_eq!(found(&[entry("first", false), entry("second", false)]).as_deref(), Some("first"));
     }
 
+    /// A pairing from before its channel was kept is the host's one instance, when it has only one.
     #[test]
     fn a_pairing_without_a_channel_is_the_only_instance_of_its_host_and_no_other() {
         let paired = [PairedComputer { id: "old".into(), host: "192.0.2.60".into(), hostname: "solo".into(), channel: String::new(), listed: false }];

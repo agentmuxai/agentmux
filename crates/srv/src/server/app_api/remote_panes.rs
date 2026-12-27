@@ -105,6 +105,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let (outcome, computer, port) = match ask(&state, panes.peers(), &req.install_id).await? {
                 Outcome::Connected(id) => ("connected", id, 0),
                 Outcome::NotTicked => ("not_ticked", String::new(), 0),
+                Outcome::TooOld => ("too_old", String::new(), 0),
                 Outcome::Blocked => ("blocked", String::new(), 0),
                 Outcome::Unreached(port) => ("unreached", String::new(), port),
             };

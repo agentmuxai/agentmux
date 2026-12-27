@@ -50,7 +50,7 @@ pub struct RemotePaneAskReq {
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct RemotePaneAskResult {
-    /// `connected`, `not_ticked`, `blocked` or `unreached`.
+    /// `connected`, `not_ticked`, `too_old`, `blocked` or `unreached`.
     pub outcome: String,
     /// The pairing to open with, when `connected`; else empty.
     pub computer: String,

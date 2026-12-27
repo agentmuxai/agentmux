@@ -5,7 +5,7 @@
  */
 export type RemotePaneAskResult = { 
 /**
- * `connected`, `not_ticked`, `blocked` or `unreached`.
+ * `connected`, `not_ticked`, `too_old`, `blocked` or `unreached`.
  */
 outcome: string, 
 /**

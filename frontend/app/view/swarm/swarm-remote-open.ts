@@ -6,8 +6,8 @@
  * (docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md §6): if this computer is
  * paired with the agent's host, a remote pane opens in the current tab, watching; if the host is my own computer that
  * this one holds no pairing to watch, it is asked to offer it again, and the row says what stands in the way when that
- * brings none (not ticked there, blocked there, or no connection); otherwise it asks for the pairing link the host
- * shows, and opens the pane once this computer has paired.
+ * brings none (not ticked there, blocked there, or no connection); otherwise, and for one of mine whose AgentMux is
+ * from before lists, it asks for the pairing link the host shows, and opens the pane once this computer has paired.
  *
  * Which paired computer a host is comes from srv (`paired_computer` on the host: its address and name), never from
  * the host's name alone, which two machines may share.
@@ -57,6 +57,8 @@ export async function openRemoteRow(row: RemoteRow, deps: RemoteOpenDeps = realO
     if (!computer) {
         if (!row.section.myComputer) return { kind: "unpaired" };
         const asked = await deps.ask(row.section.myComputer);
+        // From before lists: it is watched by a link, as it was.
+        if (asked.outcome === "too_old") return { kind: "unpaired" };
         if (asked.outcome === "blocked") return { kind: "blocked" };
         if (asked.outcome === "unreached") return { kind: "unreached", port: asked.port };
         if (asked.outcome !== "connected") return { kind: "not_ticked" };

@@ -27,8 +27,10 @@ async function clicked(outcome: string, port = 0) {
         return <RemotePairPanel row={row} open={open} />;
     });
     await open.activate();
-    expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Pair and watch" })).toBeNull();
+    if (outcome !== "too_old") {
+        expect(screen.queryByRole("textbox")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Pair and watch" })).toBeNull();
+    }
     return view.container.textContent ?? "";
 }
 
@@ -49,6 +51,13 @@ describe("my own computer that this one holds no pairing to watch", () => {
         const text = await clicked("unreached");
         expect(text).toContain("Can't reach study-pc.");
         expect(text).not.toContain("firewall");
+    });
+
+    it("can still be paired by link when its AgentMux is from before lists", async () => {
+        const text = await clicked("too_old");
+        expect(screen.getByRole("textbox")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Pair and watch" })).toBeTruthy();
+        expect(text).not.toContain("Watch my agents");
     });
 
     it("is told of a block there", async () => {

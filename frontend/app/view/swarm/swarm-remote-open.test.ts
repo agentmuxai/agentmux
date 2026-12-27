@@ -99,6 +99,14 @@ describe("a remote row in the Swarm", () => {
         expect(opened).toEqual([]);
     });
 
+    it("asks for the pairing link for my own computer whose AgentMux is too old to be asked", async () => {
+        const mine = row();
+        mine.section.myComputer = "i-atrium";
+        const { d } = deps();
+        d.ask = vi.fn(async () => ({ outcome: "too_old", computer: "", port: 0 }));
+        expect(await openRemoteRow(mine, d)).toEqual({ kind: "unpaired" });
+    });
+
     it("pairs with the link that was pasted, then opens the pane on the computer it paired with", async () => {
         const { d, opened } = deps();
         const computer = await pairRemoteRow("  agentmux://pair?x  ", d);

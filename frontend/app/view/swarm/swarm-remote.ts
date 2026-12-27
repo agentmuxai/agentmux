@@ -61,7 +61,7 @@ export interface RemoteChannel {
     /** The computer this one paired with to watch its agents that this instance is (its id), when it is one: set by srv
      *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
     paired_computer?: string;
-    /** One of my own computers that has not ticked Watch for this one. */
+    /** The install id of one of my own computers that this one holds no pairing to watch. */
     my_computer?: string;
 }
 
@@ -105,7 +105,7 @@ export interface RemoteSection {
     host: string;
     /** The paired computer this host is (its id), when this computer is paired with it. */
     pairedComputer?: string;
-    /** It is my own computer, and has not ticked Watch for this one. */
+    /** My own computer that this one holds no pairing to watch: its install id. */
     myComputer?: string;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */

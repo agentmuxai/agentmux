@@ -593,6 +593,26 @@ async fn asking_says_whether_it_is_the_tick_the_block_or_the_connection_that_sta
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn asking_a_computer_from_before_asking_says_it_is_too_old() {
+    let (host, own, _mine) = host_with_my_computer();
+    let (watcher, _offer) = watcher_of(&host, &own, true).await;
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    // A LAN side with no such route.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await.unwrap() });
+    let found = serde_json::from_value(serde_json::json!({
+        "instance_id": "v0", "hostname": "studio", "version": "0.60.0", "address": "127.0.0.1", "port": port,
+        "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": own
+    }))
+    .unwrap();
+    watcher.lan_discovery.seed_peers_for_test(vec![found]);
+
+    assert_eq!(ask(&watcher, peers, &own).await, Ok(Outcome::TooOld));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_connect_that_fails_is_tried_again_until_the_listener_is_there() {
     let (host, own, _mine) = host_with_my_computer();
     let (watcher, offer) = watcher_of(&host, &own, true).await;

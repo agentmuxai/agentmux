@@ -87,8 +87,10 @@ pub(crate) struct Asked {
 pub(crate) enum Outcome {
     /// This computer keeps a pairing to watch it: that pairing's id.
     Connected(String),
-    /// It does not tick this computer, or its AgentMux is too old to be asked.
+    /// It does not tick this computer.
     NotTicked,
+    /// Its AgentMux is from before asking, so from before lists too: a link is still how it is watched.
+    TooOld,
     /// It ticks this computer and blocks every computer now.
     Blocked,
     /// No connection came of it: the port its offer named, 0 when none is known.
@@ -329,7 +331,7 @@ pub(crate) async fn ask(state: &AppState, peers: &'static Peers, host: &str) -> 
     };
     // An AgentMux from before asking has no such route.
     if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(Outcome::NotTicked);
+        return Ok(Outcome::TooOld);
     }
     if !response.status().is_success() {
         return Err(format!("that computer answered {}", response.status()));
