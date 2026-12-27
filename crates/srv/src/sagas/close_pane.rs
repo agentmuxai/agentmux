@@ -1096,7 +1096,8 @@ mod tests {
         let (_ws, tab_id) = seed_tab(&state).await;
         let a = seed_block(&state, &tab_id).await;
         let mut command = std::process::Command::new("cmd")
-            .raw_arg("/C ping -n 2 127.0.0.1 & start /b ping -n 60 127.0.0.53")
+            // The last one gives the program the time to join the console, which would end with the command.
+            .raw_arg("/C ping -n 2 127.0.0.1 & start /b ping -n 60 127.0.0.53 & ping -n 2 127.0.0.1")
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .spawn()

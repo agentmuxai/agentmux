@@ -460,7 +460,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     };
 
     // Before the stop: what is told apart from what a new CLI of the agent's runs.
-    let cli = if policy.stop_background { state.process_tracker.roots_running(block_id) } else { Vec::new() };
+    let cli = policy.stop_background.then(|| super::end_leftovers::StoppedCli::of(&state.process_tracker, block_id));
 
     // Stop: the CLI first. If it fails the agent is still running, so its
     // claims and background tasks must stay too (ReAgent P1 on #4174).
@@ -495,7 +495,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
 
     if policy.stop_background {
         report.stopped_background = stop_background_tasks(&before).await;
-        if matches!(policy.cli, CliStop::StopOnly { .. }) {
+        if let (CliStop::StopOnly { .. }, Some(cli)) = (policy.cli, cli) {
             report.stopped_background += super::end_leftovers::end_all(&state.process_tracker, block_id, cli).await;
         }
     }

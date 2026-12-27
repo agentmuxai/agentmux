@@ -546,6 +546,11 @@ impl AgentProcessRegistry {
         entry.started.iter().filter(|k| entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k)).copied().collect()
     }
 
+    /// The pid of every process that was ever the block's own ([`Self::roots_running`]), whether it still runs or not.
+    pub fn roots(&self, block_id: &str) -> HashSet<u32> {
+        self.inner.lock().get(block_id).map(|e| e.roots.clone()).unwrap_or_default()
+    }
+
     /// Whether `block_id` is an agent's pane, not a terminal a person types in. `false` without a tracker.
     pub fn is_agent_block(&self, block_id: &str) -> bool {
         self.inner.lock().get(block_id).is_some_and(|e| e.agent)
