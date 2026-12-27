@@ -79,6 +79,8 @@ interface FormFields {
     /** The address typed for the account, shown only while its provider reports none. */
     email: Accessor<string>;
     setEmail: (value: string) => void;
+    /** The typed address the form opened with. */
+    openedEmail: string;
     setDisplayName: Setter<string>;
     secretBackend: Accessor<SecretRef["backend"]>;
     setSecretBackend: Setter<SecretRef["backend"]>;
@@ -132,7 +134,8 @@ function createFormFields(editing: Accessor<Account | null>, preset: AddPreset):
     const [provider, setProvider] = createSignal<AccountProvider>(editing()?.provider ?? preset?.provider ?? "github");
     const [kind, setKind] = createSignal<AccountKind>(editing()?.kind ?? preset?.kind ?? "pat");
     const [displayName, setDisplayName] = createSignal(editing()?.display_name ?? "");
-    const [email, setEmail] = createSignal(editing()?.context.typed_email?.address ?? "");
+    const openedEmail = editing()?.context.typed_email?.address ?? "";
+    const [email, setEmail] = createSignal(openedEmail);
     // A key kept in the Vault is shown and replaced like one in the keychain.
     const initialBackend = keepsPastedKey(editing() ?? {}) ? "keychain" : editing()?.secret_ref?.backend;
     const [secretBackend, setSecretBackend] = createSignal<SecretRef["backend"]>(initialBackend ?? "keychain");
@@ -149,7 +152,7 @@ function createFormFields(editing: Accessor<Account | null>, preset: AddPreset):
     const [anthropicModel, setAnthropicModel] = createSignal(editing()?.context.anthropic_model ?? "");
     const [description, setDescription] = createSignal(editing()?.context.description ?? "");
     return {
-        name, setName, provider, setProvider, kind, setKind, displayName, setDisplayName, email, setEmail,
+        name, setName, provider, setProvider, kind, setKind, displayName, setDisplayName, email, setEmail, openedEmail,
         secretBackend, setSecretBackend, secretEnvVar, setSecretEnvVar, secretSmPath, setSecretSmPath,
         secretSmJsonPath, setSecretSmJsonPath, secretValue, setSecretValue,
         ghUsername, setGhUsername, ghScopes, setGhScopes, awsProfile, setAwsProfile,
@@ -266,8 +269,11 @@ async function saveSignIn({ model, editing, f }: FormCtx): Promise<void> {
         return;
     }
     try {
-        await saveTypedAddress(account.id, typed);
-        await refreshAccountCache();
+        // Only a changed address: a save records who added it, and an agent may have added one meanwhile.
+        if (typed !== f.openedEmail) {
+            await saveTypedAddress(account.id, typed);
+            await refreshAccountCache();
+        }
     } catch (err) {
         model["setFormError"]((err as Error)?.message ?? String(err));
         return;

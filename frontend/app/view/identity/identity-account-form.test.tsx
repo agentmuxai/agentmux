@@ -994,6 +994,30 @@ describe("AccountForm: the address of an account that reports none", () => {
         expect(updateAccount.mock.calls[0]).toEqual(["acc-7", { name: login().name, display_name: "Work sign-in" }]);
     });
 
+    // A save records who added the address, so an untouched field must send nothing.
+    it("leaves an agent's address alone when the field was not changed", async () => {
+        const { updateAccount } = renderForm({ editing: login({ typed_email: { address: "made@up.example", by: "korp" } }) });
+        typeInto(inputOf("Display name"), "Work sign-in");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(updateAccount).toHaveBeenCalled());
+        expect(h.saveAddress).not.toHaveBeenCalled();
+    });
+
+    it("only closes on a Save that changes nothing", async () => {
+        const { updateAccount, cancelForm } = renderForm({ editing: login() });
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(cancelForm).toHaveBeenCalledTimes(1));
+        expect(h.saveAddress).not.toHaveBeenCalled();
+        expect(updateAccount).not.toHaveBeenCalled();
+    });
+
+    it("takes a typed address off when its field is emptied", async () => {
+        renderForm({ editing: login({ typed_email: { address: "made@up.example" } }) });
+        typeInto(emailField()!, "");
+        fireEvent.click(button("Save"));
+        await waitFor(() => expect(h.saveAddress).toHaveBeenCalledWith("acc-7", ""));
+    });
+
     it("saves nothing that is not an address", async () => {
         renderForm({ editing: login() });
         typeInto(emailField()!, "nope");

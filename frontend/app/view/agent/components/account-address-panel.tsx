@@ -25,7 +25,8 @@ export interface AddressPanelProps {
 }
 
 export function AccountAddressPanel(props: AddressPanelProps): JSX.Element {
-    const [email, setEmail] = createSignal(props.value);
+    const opened = props.value;
+    const [email, setEmail] = createSignal(opened);
     const [error, setError] = createSignal<string>();
     const [saving, setSaving] = createSignal(false);
     let input: HTMLInputElement | undefined;
@@ -33,6 +34,11 @@ export function AccountAddressPanel(props: AddressPanelProps): JSX.Element {
 
     const save = async () => {
         const text = email().trim();
+        // A save records who added the address, so an untouched one is not sent.
+        if (text === opened) {
+            props.onClose();
+            return;
+        }
         if (text && !isTypedAddress(text)) {
             setError(t("composerStrip.addressInvalid"));
             return;

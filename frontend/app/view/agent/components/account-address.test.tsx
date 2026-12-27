@@ -118,6 +118,14 @@ describe("the panel where an address is typed", () => {
         await waitFor(() => expect(p.save).toHaveBeenCalledWith(""));
     });
 
+    // A save records who added the address: Save on an untouched field must not take it over from an agent.
+    it("sends nothing when saved as it was opened", async () => {
+        const p = opened({ missing: false, value: "made@up.example", by: "korp" });
+        fireEvent.submit(panel(p.container)!);
+        await waitFor(() => expect(panel(p.container)).toBeNull());
+        expect(p.save).not.toHaveBeenCalled();
+    });
+
     it("closes on Escape without saving", () => {
         const p = opened();
         fireEvent.input(field(p.container), { target: { value: "made@up.example" } });
