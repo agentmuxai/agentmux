@@ -224,6 +224,8 @@ async fn a_computer_that_is_using_its_pairing_is_not_said_to_be_out_of_reach() {
     let dir = tempfile::tempdir().unwrap();
     let (peers, _tokens) = peers_in(dir.path());
     let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    // Without a viewer port the list says this computer is not listening, whatever else is true.
+    host.state.viewer.advertised_port_handle().store(host.addr.port(), std::sync::atomic::Ordering::Relaxed);
     // As after a restart: telling it failed, and it has not been told again yet.
     host.state.viewer.offer_trouble.lock().insert(mine.clone(), "unreached");
     let why = || async { list_impl(&host.state).await.unwrap().computers.into_iter().find(|c| c.install_id == mine).unwrap().why_not };
