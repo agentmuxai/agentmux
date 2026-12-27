@@ -10,6 +10,8 @@ use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, 
 use crate::server::tests::test_state;
 use agentmux_common::ipc::Command;
 
+// Each lead has an id of its own: who is registered is kept once for the whole process, which other tests may share.
+
 /// Asked as `leader_waiting` asks it: on a plain thread that entered the runtime.
 async fn started(state: &AppState, uid: &str) -> Result<(), String> {
     let (desk, uid, runtime) = (Desk(state.clone()), uid.to_string(), tokio::runtime::Handle::current());
@@ -24,14 +26,14 @@ async fn started(state: &AppState, uid: &str) -> Result<(), String> {
 async fn a_lead_with_an_open_pane_and_no_process_is_started_where_it_is_and_can_be_told() {
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
-    let block = seed_agent_block(&state, &tabs[0], "ag-lead").await;
-    assert!(!state.reactive_handler.has_uid_registration("ag-lead"));
+    let block = seed_agent_block(&state, &tabs[0], "ag-lead-open").await;
+    assert!(!state.reactive_handler.has_uid_registration("ag-lead-open"));
 
-    started(&state, "ag-lead").await.unwrap();
+    started(&state, "ag-lead-open").await.unwrap();
 
-    assert_eq!(state.reactive_handler.block_for_uid("ag-lead"), Some(block.clone()), "a note reaches it in its own pane");
+    assert_eq!(state.reactive_handler.block_for_uid("ag-lead-open"), Some(block.clone()), "a note reaches it in its own pane");
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(tabs[0].as_str()), "the pane stays where it was");
-    started(&state, "ag-lead").await.expect("one that runs needs no start");
+    started(&state, "ag-lead-open").await.expect("one that runs needs no start");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -63,14 +65,14 @@ async fn a_lead_out_of_quota_cannot_work_and_the_reason_says_so() {
 async fn a_parked_lead_is_found_and_is_started_without_a_pane() {
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
-    let block = seed_agent_block(&state, &tabs[0], "ag-lead").await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-lead-parked").await;
     dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: block.clone() }).await;
-    assert_eq!(Desk(state.clone()).block_of("ag-lead"), Some(block.clone()));
+    assert_eq!(Desk(state.clone()).block_of("ag-lead-parked"), Some(block.clone()));
     assert_eq!(Desk(state.clone()).block_of("ag-not-there"), None);
 
-    started(&state, "ag-lead").await.unwrap();
+    started(&state, "ag-lead-parked").await.unwrap();
 
-    assert_eq!(state.reactive_handler.block_for_uid("ag-lead"), Some(block.clone()), "a note reaches it");
+    assert_eq!(state.reactive_handler.block_for_uid("ag-lead-parked"), Some(block.clone()), "a note reaches it");
     assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "it stays off the screen");
 }
 
