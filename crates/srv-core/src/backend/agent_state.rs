@@ -908,6 +908,29 @@ mod tests {
         assert_eq!(current_state_at(&store, &other, 9_000), None);
     }
 
+    /// `agent.open` can make the controller before the pane's launch stops at sign-in: no process has run, so the
+    /// pane's word still holds. Without this the agent read as idle until the app restarted.
+    #[test]
+    fn a_pane_stopped_at_sign_in_is_signed_out_while_its_controller_has_run_nothing() {
+        let store = store();
+        let at = 5_000_u64;
+        let blocked = insert_block(
+            &store,
+            &[
+                (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(at)),
+            ],
+        );
+        test_support::register_stub(&blocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
+        assert_eq!(current_state_at(&store, &blocked, 9_000), Some(AgentState::SignedOut));
+        let unavailable = unavailable_of_block(&store, None, &blocked, 9_000).expect("unavailable");
+        assert_eq!((unavailable.code, unavailable.since_ms), (FailureClass::Auth, at));
+
+        let unblocked = insert_block(&store, &[]);
+        test_support::register_stub(&unblocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
+        assert_eq!(current_state_at(&store, &unblocked, 9_000), Some(AgentState::Idle));
+    }
+
     #[test]
     fn the_blocked_launch_flag_does_not_outlive_a_controller() {
         let store = store();

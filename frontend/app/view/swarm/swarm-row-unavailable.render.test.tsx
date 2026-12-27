@@ -113,12 +113,18 @@ describe("AgentRow — an agent with no process", () => {
         expect(word("idle")).toBe("stopped");
     });
 
-    // srv reads a per-turn agent (Codex, a container agent) as idle between turns, and as `error` after a turn
-    // that failed or was interrupted: its next message still starts it, so it is not stopped.
-    it("does not say stopped after a turn that ended with an error", () => {
+    // What srv calls `error`: a process that was killed or crashed, or a per-turn agent's turn that failed or was
+    // interrupted. Its next message still starts it, so it is not stopped, and it is not idle either.
+    it("says error, not idle or stopped, when srv says error and no turn runs", () => {
         seedBlockMeta({});
         runtime.state = "error";
-        expect(word("idle")).toBe("idle");
+        expect(word("idle")).toBe("error");
+    });
+
+    it("believes a running turn over an error report", () => {
+        seedBlockMeta({});
+        runtime.state = "error";
+        expect(word("running")).toBe("working");
     });
 
     it("says idle for an agent between turns", () => {
