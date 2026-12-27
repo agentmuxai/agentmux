@@ -922,7 +922,8 @@ declared_routes! {
     POST "/api/v1/ui/browser/back", Always => ui_handlers::handle_ui_browser_back;
     POST "/api/v1/ui/browser/forward", Always => ui_handlers::handle_ui_browser_forward;
     POST "/api/v1/ui/browser/reload", Always => ui_handlers::handle_ui_browser_reload;
-    POST "/api/v1/ui/browser/eval", Always => ui_handlers::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/eval", Always => crate::server::browser_look::handle_ui_browser_eval;
+    POST "/api/v1/ui/browser/watch", Always => crate::server::browser_look::handle_ui_browser_watch;
     POST "/api/v1/ui/browser/dispatch_key", Always => ui_handlers::handle_ui_browser_dispatch_key;
     POST "/api/v1/ui/browser/focus_element", Always => ui_handlers::handle_ui_browser_focus_element;
     POST "/api/v1/ui/browser/focus_info", Never => ui_handlers::handle_ui_browser_focus_info;
