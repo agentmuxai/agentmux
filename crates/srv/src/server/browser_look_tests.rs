@@ -35,6 +35,9 @@ async fn host_route(AxState(h): AxState<Arc<Host>>, Path(route): Path<String>, J
     Json(h.answer.lock().unwrap().clone())
 }
 
+/// The text the stand-in's page answers with: no random pane or agent id can contain it.
+const ANSWER: &str = "the page's answer";
+
 struct Setup {
     state: AppState,
     host: Arc<Host>,
@@ -48,7 +51,7 @@ async fn setup(identity: Option<&str>) -> Setup {
     let state = crate::server::tests::test_state();
     let host = Arc::new(Host {
         seen: Default::default(),
-        answer: StdMutex::new(json!({ "ok": true, "data": { "text": "42", "type": "number", "cut": false } })),
+        answer: StdMutex::new(json!({ "ok": true, "data": { "text": ANSWER, "type": "string", "cut": false } })),
         takes: Default::default(),
         finished: Default::default(),
     });
@@ -109,7 +112,7 @@ async fn read(resp: Response) -> (StatusCode, Value) {
 async fn an_agent_looks_at_once_in_an_incognito_pane() {
     let t = setup(Some(JAR)).await;
     let (status, body) = t.eval("document.title").await;
-    assert_eq!((status, &body["data"]["text"]), (StatusCode::OK, &json!("42")), "{body}");
+    assert_eq!((status, &body["data"]["text"]), (StatusCode::OK, &json!(ANSWER)), "{body}");
     assert_eq!(t.watch(None).await.0, StatusCode::OK);
     let asked = t.asked();
     assert_eq!(asked[0], ("eval".to_string(), json!({ "block_id": t.pane, "script": "document.title" })));
@@ -175,7 +178,8 @@ async fn an_answer_that_comes_with_a_take_over_is_not_given() {
     browser_owner::record(&t.pane, "someone-else");
     let (status, body) = looking.await.unwrap();
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-    assert!(!body.to_string().contains("42"), "{body}");
+    assert!(!body.to_string().contains(ANSWER), "{body}");
+    assert!(body.get("data").is_none(), "{body}");
 }
 
 #[tokio::test]

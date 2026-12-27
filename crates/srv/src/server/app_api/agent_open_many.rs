@@ -53,13 +53,9 @@ pub(crate) async fn handle_agent_open_many(
     }
 }
 
-/// The agent `named` is: a definition id, slug or name (any case) of an agent made on this machine.
+/// The agent `named` is, found as `agent.open` finds it.
 fn resolve(state: &AppState, named: &str) -> Result<crate::backend::storage::agents::AgentDefinition, String> {
-    let named = named.trim();
-    let defs = state.mstore.agent_def_list().map_err(|e| format!("agent.open: {e}"))?;
-    defs.into_iter()
-        .find(|d| d.is_seeded == 0 && (d.id == named || d.slug.eq_ignore_ascii_case(named) || d.name.eq_ignore_ascii_case(named)))
-        .ok_or_else(|| format!("AGENT_NOT_FOUND: no agent {named:?} (use an agent's id or name from Agents list; a template can't be opened)"))
+    super::agent_open_steps::find_openable_agent(state, named)
 }
 
 async fn open_many(state: &AppState, asked: Vec<CommandAgentOpenData>) -> Result<Vec<AgentOpenResult>, Refusal> {
@@ -142,5 +138,21 @@ mod tests {
         state.mstore.agent_def_insert(&mut def).unwrap();
         let e = open_many(&state, vec![ask(&def.id), ask("OPEN MANY TWICE")]).await.err().expect("twice");
         assert!(e.message.contains("appears twice"), "{}", e.message);
+    }
+
+    /// The same agent is meant as by `agent.open`, whichever way it is named.
+    #[tokio::test]
+    async fn an_agent_is_found_as_agent_open_finds_it() {
+        let state = test_state();
+        for (id, name, slug) in [("om-a", "Ada", "dora"), ("om-b", "Dora", "dora-2"), ("om-c", "Cy", "twin"), ("om-d", "Di", "twin")] {
+            let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
+            def.slug = slug.to_string();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+        }
+        state.mstore.test_force_slug("om-d", "twin").unwrap();
+        assert_eq!(resolve(&state, "dora").unwrap().id, "om-b", "a name wins over another agent's slug");
+        assert_eq!(resolve(&state, "DORA-2").unwrap().id, "om-b");
+        let shared = resolve(&state, "twin").unwrap_err();
+        assert!(shared.starts_with("AGENT_AMBIGUOUS"), "{shared}");
     }
 }

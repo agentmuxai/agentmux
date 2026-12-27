@@ -729,11 +729,55 @@ describe("KanbanBoard: Backlog and Spec'd, grouped by the agent each task waits 
         mount({ tasks: [waiting(1, "Amy")], agents: [amy] });
         expect(column("Backlog").querySelector(".warden-manager-dim")).toHaveTextContent("1 waiting, state:working");
         cleanup();
-        const busy = task(7, "claimed", { holder: amy });
+        const busy = task(7, "claimed", { holder: amy, claimed_by: "Amy", claimed_by_uid: "uid-Amy" });
         mount({ tasks: [waiting(1, "Amy")], agents: [amy], holding: (a) => (a === "uid-Amy" ? busy : undefined) });
         const dim = column("Backlog").querySelector(".warden-manager-dim") as HTMLElement;
         expect(dim).toHaveTextContent("1 waiting, busy on #7");
         expect(dim).not.toHaveTextContent("state:");
+    });
+
+    // The same one-string lookup the board used to call: an id, or a slug, against either field.
+    const asked = (rows: KanbanTask[]) => (who: string) =>
+        rows.find(
+            (t) =>
+                (t.state === "claimed" || t.state === "blocked") &&
+                (t.claimed_by_uid === who || t.claimed_by === who)
+        );
+    const dimLine = () =>
+        (column("Backlog").querySelector(".warden-manager-dim")?.textContent ?? "").replace(/\s+/g, " ").trim();
+
+    it("keeps a waiting list's busy line when the holder recorded no id", () => {
+        const amy = agent("Amy", { state: "working" });
+        for (const state of ["claimed", "blocked"] as const) {
+            cleanup();
+            const held = task(7, state, { claimed_by: "Amy", claimed_by_uid: "" });
+            mount({ tasks: [waiting(1, "Amy")], agents: [amy], holding: asked([held]) });
+            expect(dimLine()).toBe("1 waiting, busy on #7");
+        }
+    });
+
+    it("does not give a list the busy line of a holder whose id is someone else's", () => {
+        const amy = agent("Amy", { state: "working" });
+        const other = task(8, "claimed", { claimed_by: "Amy", claimed_by_uid: "uid-other" });
+        mount({ tasks: [waiting(1, "Amy")], agents: [amy], holding: asked([other]) });
+        expect(dimLine()).toBe("1 waiting, state:working");
+    });
+
+    it("shows the holder that has this list's id ahead of one that recorded none", () => {
+        const amy = agent("Amy", { state: "working" });
+        const none = task(4, "claimed", { claimed_by: "Amy", claimed_by_uid: "" });
+        const real = task(9, "claimed", { claimed_by: "Amy", claimed_by_uid: "uid-Amy" });
+        mount({ tasks: [waiting(1, "Amy")], agents: [amy], holding: asked([none, real]) });
+        expect(dimLine()).toContain("busy on #9");
+        expect(dimLine()).not.toContain("busy on #4");
+    });
+
+    it("does not use a slug for a holder that recorded an id when the list has none", () => {
+        const bob = task(3, "open", { target_agent: "bob", target_agent_name: "Bob" });
+        const held = task(8, "claimed", { claimed_by: "bob", claimed_by_uid: "uid-bob" });
+        mount({ tasks: [bob], agents: [], holding: asked([held]) });
+        const group = within(column("Backlog")).getByTestId("chip").closest(".kanban-group") as HTMLElement;
+        expect(group.querySelector(".warden-manager-dim")).not.toHaveTextContent("busy");
     });
 
     it("says nothing of state for a group whose agent isn't known, or for Anyone", () => {

@@ -108,6 +108,9 @@ pub struct AgentFailure {
     pub holder_block_id: Option<String>,
 }
 
+/// The title of an `Auth` failure when an agent has no account linked (the spawn was refused before it could run).
+pub const NO_ACCOUNT_LINKED_TITLE: &str = "No account linked";
+
 /// The title of a `UsageLimit` failure whose cause is a model route with no credits left (HTTP 402).
 pub const ROUTE_CREDITS_TITLE: &str = "The model route is out of credits";
 
