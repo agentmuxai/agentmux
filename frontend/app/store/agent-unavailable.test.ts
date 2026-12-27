@@ -41,11 +41,6 @@ describe("unavailableOfMeta", () => {
             reason: "signed_out",
             notSignedIn: true,
         });
-        // Pane whose launch stopped at sign-in (#53117)
-        expect(unavailableOfMeta({ "agent:launch_blocked": "sign_in" }, false, NOW)).toEqual({
-            reason: "signed_out",
-            notSignedIn: true,
-        });
     });
 
     it("is neither while a turn is in flight", () => {

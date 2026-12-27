@@ -73,9 +73,6 @@ export function unavailableOfMeta(
     now: number
 ): AgentUnavailable | null {
     if (live) return null;
-    if (meta?.["agent:launch_blocked"] === "sign_in") {
-        return { reason: "signed_out", notSignedIn: true };
-    }
     const failure = meta?.[META_LAST_FAILURE];
     if (!failure || typeof failure !== "object") return null;
     const { code, resetsAtMs, limitWindow } = failure as {

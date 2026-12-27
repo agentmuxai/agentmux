@@ -4,14 +4,19 @@
 /**
  * #53117: in Fleet, after an app restart, an agent whose launch stopped at sign-in has no controller,
  * so AgentTrackedBlocksCommand does not return its block. Because its pane is open beside Fleet,
- * it must be listed as a normal row in Fleet with its signed-out state, once, and never under
- * "Running with no pane". An agent that really runs with no pane is still listed there.
+ * it must be listed as a normal row in Fleet once, and never under "Running with no pane".
+ * An agent that really runs with no pane (parked or headless) is still listed under "Running with no pane".
+ * An agent that is stopped whose pane is open stays in "Stopped" (agentsWithoutRow) with its Start button.
  */
 
 import * as mos from "@/store/mos";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentsWithoutRow } from "./swarm-runtime";
+import { hasProcess } from "@/app/store/agent-runtime";
+import { _resetOpenAgentBlockIdsMemoForTest } from "./swarm-open-panes";
+
+const runsWithoutPane = (agent: Pick<AgentRuntime, "state">): boolean => hasProcess(agent.state);
 
 const rpc = vi.hoisted(() => ({
     tracked: vi.fn(async () => ({ block_ids: ["live-agent"] })),
@@ -48,6 +53,11 @@ const metas: Record<string, Record<string, unknown>> = {
         agentName: "SignedOutAgent",
         "agent:launch_blocked": "sign_in",
     },
+    "open-stopped": {
+        view: "agent",
+        agentId: "stopped-1",
+        agentName: "StoppedAgent",
+    },
     "parked-signed-out": {
         view: "agent",
         agentId: "parked-1",
@@ -65,7 +75,6 @@ vi.spyOn(mos, "getMuxObjectLoadingAtom").mockImplementation(
 );
 
 import { SwarmViewModel } from "./swarm-model";
-import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 
 const makeRuntimeRow = (agent_id: string, state: AgentRuntime["state"], extra: Partial<AgentRuntime> = {}): AgentRuntime => ({
     agent_id,
@@ -79,42 +88,21 @@ const makeRuntimeRow = (agent_id: string, state: AgentRuntime["state"], extra: P
 });
 
 describe("Fleet rows after restart for signed-out agent (#53117)", () => {
-    it("lists an agent whose launch stopped at sign-in as a normal row once, and never under 'Running with no pane'", async () => {
+    beforeEach(() => {
+        _resetOpenAgentBlockIdsMemoForTest();
+    });
+
+    it("verifies row placement: signed-out with open pane is a normal row; parked/headless run with no pane; stopped with open pane stays under Stopped", async () => {
         runtimeRows.rows = [
             makeRuntimeRow("live", "idle", { name: "LiveAgent", block_id: "live-agent" }),
             makeRuntimeRow("signed-out-1", "signed_out", {
                 name: "SignedOutAgent",
                 block_id: "open-signed-out",
             }),
-        ];
-
-        const model = new SwarmViewModel("swarm-1");
-        await vi.waitFor(() => expect(model.trackedBlockIdsAtom()).toHaveLength(1));
-
-        const tree = model.buildTree();
-        const treeBlockIds = tree.map((n) => n.blockId);
-
-        // It must appear as a normal row in the tree
-        expect(treeBlockIds).toContain("open-signed-out");
-        // Exactly once
-        expect(treeBlockIds.filter((id) => id === "open-signed-out")).toHaveLength(1);
-
-        // Its state is signed out
-        const meta = metas["open-signed-out"];
-        expect(unavailableOfMeta(meta, false, Date.now())).toEqual(
-            expect.objectContaining({ reason: "signed_out" })
-        );
-
-        // It must NOT be in stopped (so it never appears under "Running with no pane")
-        const unlisted = agentsWithoutRow(runtimeRows.rows, new Set(treeBlockIds));
-        expect(unlisted.map((r) => r.agent_id)).not.toContain("signed-out-1");
-
-        model.dispose();
-    });
-
-    it("still lists an agent that really runs with no pane under 'Running with no pane'", async () => {
-        runtimeRows.rows = [
-            makeRuntimeRow("live", "idle", { name: "LiveAgent", block_id: "live-agent" }),
+            makeRuntimeRow("stopped-1", "stopped", {
+                name: "StoppedAgent",
+                block_id: "open-stopped",
+            }),
             makeRuntimeRow("parked-1", "signed_out", {
                 name: "ParkedSignedOutAgent",
                 block_id: "parked-signed-out",
@@ -130,12 +118,29 @@ describe("Fleet rows after restart for signed-out agent (#53117)", () => {
         const tree = model.buildTree();
         const treeBlockIds = tree.map((n) => n.blockId);
 
-        // A parked block or headless agent must NOT be included as an open pane row
+        // 1. Signed out + open pane: appears as a normal row in the tree exactly once
+        expect(treeBlockIds).toContain("open-signed-out");
+        expect(treeBlockIds.filter((id) => id === "open-signed-out")).toHaveLength(1);
+
+        // Stopped agent whose pane is open has no controller after restart: must NOT be moved into tree
+        expect(treeBlockIds).not.toContain("open-stopped");
+
+        // Parked or headless must NOT be in the tree
         expect(treeBlockIds).not.toContain("parked-signed-out");
 
-        // agentsWithoutRow MUST include both agents that really run with no pane
+        // 2. agentsWithoutRow separation into "Running with no pane" and "Stopped"
         const unlisted = agentsWithoutRow(runtimeRows.rows, new Set(treeBlockIds));
-        expect(unlisted.map((r) => r.agent_id)).toEqual(["headless-1", "parked-1"]);
+        const runningWithoutPane = unlisted.filter(runsWithoutPane);
+        const stoppedAgents = unlisted.filter((a) => !runsWithoutPane(a));
+
+        // Signed out with open pane is NOT under "Running with no pane"
+        expect(runningWithoutPane.map((r) => r.agent_id)).not.toContain("signed-out-1");
+
+        // Parked or no pane: still under "Running with no pane"
+        expect(runningWithoutPane.map((r) => r.agent_id)).toEqual(["headless-1", "parked-1"]);
+
+        // Stopped + open pane: still under "Stopped"
+        expect(stoppedAgents.map((r) => r.agent_id)).toEqual(["stopped-1"]);
 
         model.dispose();
     });
