@@ -513,6 +513,8 @@ impl AppServerController {
         };
         let weak = self.self_ref.lock().unwrap().clone();
         if let Some(process) = process {
+            // Now, not at the exit: the caller tells the status next, and that is the last one a window hears.
+            self.health_monitor.cut_off_turn();
             tokio::spawn(async move {
                 let exit = process.shutdown(Duration::from_secs(2)).await;
                 let exit_code = match exit {
