@@ -1169,7 +1169,11 @@ impl AcpStdoutReader {
                     TURN_ENDED_BY_ERROR
                 })
             } else if state.non_turn_error {
-                Some(NON_TURN_ERROR_END)
+                Some(if state.next_in_flight {
+                    ATTEMPT_ENDED_BY_ERROR
+                } else {
+                    NON_TURN_ERROR_END
+                })
             } else {
                 None
             };

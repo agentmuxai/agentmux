@@ -205,6 +205,32 @@ async fn a_refused_option_switch_on_an_idle_pane_does_not_end_a_turn_as_failed()
     assert!(!p.transcript().contains("\"stopReason\":\"attempt_error\""));
 }
 
+/// A refused model/effort switch when a queued prompt is flushed in the same `on_prompt_resolved` call (`next_in_flight`):
+/// writes `ATTEMPT_ENDED_BY_ERROR` (not `NON_TURN_ERROR_END`) so the pane stays working while the queued prompt runs.
+#[tokio::test]
+async fn a_refused_option_switch_with_a_queued_prompt_closes_the_attempt_without_settling_idle() {
+    let mut p = pane("agy");
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    {
+        let mut inner = p.controller.inner.lock().unwrap();
+        inner.option_switches.insert(77, (tx, None));
+        inner.pending_prompt = Some("queued".to_string());
+    }
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 77, "error": { "code": -32000, "message": "model not allowed" } }).to_string());
+
+    let queued_line = p.sent.try_recv().expect("queued prompt flushed");
+    assert!(queued_line.contains("queued"));
+    assert!(p.controller.health_monitor.is_active_turn(), "queued prompt is running");
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes error text without settling idle");
+    assert!(!p.transcript().contains("\"stopReason\":\"notice\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+
+    p.answer_line(&queued_line, "done");
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+}
+
 /// A refused handshake (`session/new`) has no outstanding prompt: no failure event is published.
 #[tokio::test]
 async fn a_refused_handshake_publishes_no_failure_event() {
