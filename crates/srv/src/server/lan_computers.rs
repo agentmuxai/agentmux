@@ -75,8 +75,8 @@ mod tests {
     use super::*;
     use crate::backend::storage::wan_identity::pairings::{Made, Pairing};
 
-    #[test]
-    fn an_account_computer_counts_for_ten_minutes_after_the_directory_listed_it_and_another_persons_never() {
+    #[tokio::test]
+    async fn an_account_computer_counts_for_ten_minutes_after_the_directory_listed_it_and_another_persons_never() {
         let state = crate::server::tests::test_state();
         // The identity store the lists are kept in.
         let _ = crate::server::lan_gate::test_support::peer_id(&state);

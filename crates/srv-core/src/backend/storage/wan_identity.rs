@@ -1115,7 +1115,7 @@ mod tests {
         }
         assert_eq!(store.agent_keys_unpublished("https://relay#acct").unwrap().len(), 1);
         assert!(!store.agent_key_is_published_to("camper", &camper, "https://relay#acct").unwrap());
-        assert_eq!(store.schema_version().unwrap(), 7);
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
