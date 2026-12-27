@@ -95,6 +95,7 @@ import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AccountState } from "../failure/failure-verdict";
 import {
     COMPLETION_GRACE_MS,
+    ELSEWHERE_BACK_MS,
     jitteredBackoffSeconds,
     SEED_WAIT_MS,
     TAKEOVER_CONFIRM_MS,
@@ -123,6 +124,7 @@ type Cmd = {
     at?: number;
     since?: number;
     turnAttempted?: boolean;
+    endsTurn?: boolean;
 };
 
 const fire = (data: unknown) => {
@@ -1151,6 +1153,99 @@ describe("Take over and Move here", () => {
                 await flush();
                 expect(ui.row()!.title).toBe("Could not move it here");
                 expect(ui.row()!.detail).toBe("stuck");
+            });
+        });
+
+        describe("the notice is there for as long as srv has it stored", () => {
+            const atMs = T0 - 60_000;
+            const mkStored = (first: unknown, over: Partial<UseAgentFailureOptions> = {}) => {
+                const [now, set] = createSignal<unknown>(first);
+                hub.storedNow = now;
+                const [working, setWorking] = createSignal(false);
+                return { set, setWorking, ...mk({ onGoThere: vi.fn(), onMoveHere: vi.fn(async () => {}), working, ...over }) };
+            };
+            const turnStarted = () => fireEvent(BLOCK_ID, { type: "turn-started", at: Date.now() } as AgentPaneEvent);
+            const isUp = (ui: UseAgentFailureResult) => action(ui, "Move here") !== undefined && action(ui, "Go there") !== undefined;
+            afterEach(() => {
+                hub.storedNow = null;
+            });
+
+            it("comes up when the stored state arrives after the pane was mounted", async () => {
+                await inRoot(async () => {
+                    const { ui, set } = mkStored(undefined);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                    set({ ...held(), atMs });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                });
+            });
+
+            it("comes back when a hidden turn took it off and was refused without a word", async () => {
+                await inRoot(async () => {
+                    const { ui, setFailure, setWorking } = mkStored({ ...held(), atMs });
+                    await flush();
+                    expect(isUp(ui)).toBe(true);
+                    setWorking(true);
+                    setFailure(null);
+                    turnStarted();
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()).toBeNull(); // what was sent may still be taken
+                    setWorking(false);
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                });
+            });
+
+            it("comes up during a turn the agent runs in the other pane, and does not end it", async () => {
+                await inRoot(async () => {
+                    const { ui, set, setWorking, calls } = mkStored(undefined);
+                    await flush();
+                    setWorking(true);
+                    set({ ...held(), atMs });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                    expect(calls().find((c) => c.type === "FailureObserved")).toMatchObject({ endsTurn: false });
+                });
+            });
+
+            it("stays off once dismissed, and a new refusal shows it again", async () => {
+                await inRoot(async () => {
+                    const { ui, set } = mkStored({ ...held(), atMs });
+                    await flush();
+                    click(ui, "Dismiss");
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()).toBeNull();
+                    set({ ...held(), atMs: Date.now() });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                });
+            });
+
+            it("does not come back after Move here, though the stored state goes a little later", async () => {
+                await inRoot(async () => {
+                    const { ui, set } = mkStored({ ...held(), atMs });
+                    await flush();
+                    click(ui, "Move here");
+                    click(ui, "Confirm move here");
+                    await flush();
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()).toBeNull();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                });
+            });
+
+            it("leaves another failure that is showing alone", async () => {
+                await inRoot(async () => {
+                    const { ui, set, external } = mkStored(undefined);
+                    await flush();
+                    external(fail("killed"));
+                    set({ ...held(), atMs });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()!.title).toBe("T-killed");
+                });
             });
         });
 

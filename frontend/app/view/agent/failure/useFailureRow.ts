@@ -8,6 +8,7 @@
  */
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import { accountLabel } from "@/app/view/identity/identity-model";
 import { openConnectors } from "@/app/store/section-panes";
@@ -38,6 +39,7 @@ export function useFailureRow(opts: {
         blockId: model.blockId,
         model: paneModel,
         failure: () => paneModel.state.failure,
+        working: () => workingFromPhase(paneModel.state.turnPhase),
         // What srv says about this agent's account: a sign-in or limit row ends when it can work again.
         liveAccount: () => accountStateOf(sharedAgentRuntime().rowOfBlock(model.blockId)?.state),
         onRetry: opts.retryLastTurn,
