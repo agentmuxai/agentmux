@@ -40,7 +40,7 @@ impl Env for Fake {
     fn sender_tie(&self, _row: &WaitingRow) -> Option<&'static str> {
         self.tied_sender.then_some("a record srv holds ties this message to it")
     }
-    fn tell(&self, block_id: &str, agent: &str, text: &str) {
+    fn tell(&self, block_id: &str, agent: &str, _about: &str, text: &str) {
         self.told.borrow_mut().push((Some(block_id.to_string()), agent.to_string(), text.to_string()));
     }
     fn tell_lead(&self, lead: &Lead, text: &str) -> Told {
@@ -327,7 +327,7 @@ fn a_message_the_lead_leaves_unanswered_for_the_wait_is_raised_to_the_person_by_
     assert_eq!(raise_overdue(&s, &env, NOW - 60 + WAIT_SECS), 1);
     let row = s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap();
     assert_eq!((row.state, row.decided_by.as_str()), (WaitState::Raised, "timer"));
-    assert!(env.texts().last().unwrap().contains("was not answered by your leader in 30 minutes"));
+    assert!(env.texts().last().unwrap().contains("your leader did not answer in 30 minutes"));
     assert_eq!(raise_overdue(&s, &env, NOW + 10 * WAIT_SECS), 0, "raised once");
     assert!(confirm_as(&s, &env, "uid-agenty", "m-1").unwrap_err().contains("already raised"), "a lead cannot confirm after the timer");
 }

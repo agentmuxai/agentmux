@@ -59,7 +59,7 @@ A message never waits for a lead that was not told of it. When it arrives:
 
 A lead that somebody stops after it was told is noticed by the timer, which runs every minute, and its messages are raised then. Having no process at that moment is not a stop: a restart of AgentMux raises nothing.
 
-A message is raised once, and its agent is told once whom it waits for. The lead finds one note about such messages with its next turn; it starts none and asks for nothing. That note is kept in memory, so a restart of AgentMux loses it. The person's card does not depend on it.
+A message is raised once, and its agent is told once whom it waits for. Messages that one pass of the timer raises are one note for their agent, which gives their number and names the first five. An agent that somebody stopped finds the last note about each of its messages with its next turn (a pane keeps eight such notes, the newest). The lead finds one note about such messages with its next turn; it starts none and asks for nothing. That note is kept in memory, so a restart of AgentMux loses it. The person's card does not depend on it.
 
 ## 7. How this squares with Jekt rule 3
 

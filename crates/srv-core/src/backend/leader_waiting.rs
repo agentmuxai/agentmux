@@ -85,9 +85,9 @@ pub trait Env {
     /// sent this id to this agent, or the install a LAN name is pinned to sending it. A name that matches an agent defined here is not
     /// such a record: an agent here is always proven, so an unproven message that names one is a forgery signal, never evidence.
     fn sender_tie(&self, row: &WaitingRow) -> Option<&'static str>;
-    /// Say `text` (an `[AgentMux] ` note) to the agent `agent` in the pane `block_id`. One that somebody stopped is not started: it finds
-    /// the note with its next turn.
-    fn tell(&self, block_id: &str, agent: &str, text: &str);
+    /// Say `text` (an `[AgentMux] ` note) about the message `about` to the agent `agent` in the pane `block_id`. One that somebody
+    /// stopped is not started: it finds the last note about each message with its next turn.
+    fn tell(&self, block_id: &str, agent: &str, about: &str, text: &str);
     /// Say `text` to the lead `lead`, starting it when it has no process and nobody stopped it.
     fn tell_lead(&self, lead: &Lead, text: &str) -> Told;
     /// Whether somebody stopped the agent `lead` (its uid), by the record of the stop. An agent that only has no process now is not
@@ -130,7 +130,7 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
         who(&row.sender),
         who(new.sender)
     );
-    env.tell(new.block_id, new.target, &text);
+    env.tell(new.block_id, new.target, new.msg_id, &text);
 }
 
 /// Who passed a message to the person when its agent has no lead to ask.
@@ -192,7 +192,9 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
         Told::No(why) => (LEAD_NOT_REACHED, format!("could not be told ({})", quote_in_system_note(&why))),
     };
     let passed = Passed { target: new.target, msg_id: new.msg_id, sender: new.sender, block_id: new.block_id, asked: &lead.id };
-    pass_to_person(store, env, &passed, by, &why, now);
+    if decide_for_person(store, &passed, by, now) {
+        tell_of_lead_not_told(store, env, &[passed], &why);
+    }
     None
 }
 
@@ -201,6 +203,7 @@ const LEAD_STOPPED: &str = "lead-stopped";
 const LEAD_NOT_REACHED: &str = "lead-not-reached";
 
 /// A recorded message whose lead won't answer.
+#[derive(Clone, Copy)]
 struct Passed<'a> {
     target: &'a str,
     msg_id: &'a str,
@@ -210,9 +213,14 @@ struct Passed<'a> {
     asked: &'a str,
 }
 
-/// Nobody will answer the message `m` for its lead, which `why` ("is stopped"): it is the person's now. Its agent is told whom it
-/// waits for, and the lead finds a note with its next turn. Once: `false` when the message was decided already.
-fn pass_to_person(store: &Store, env: &dyn Env, m: &Passed<'_>, by: &str, why: &str, now: i64) -> bool {
+impl<'a> Passed<'a> {
+    fn of(row: &'a WaitingRow) -> Passed<'a> {
+        Passed { target: &row.target, msg_id: &row.msg_id, sender: &row.sender, block_id: &row.block_id, asked: row.asked() }
+    }
+}
+
+/// Nobody will answer the message `m` for its lead: it is the person's now. `false` when it was decided already.
+fn decide_for_person(store: &Store, m: &Passed<'_>, by: &str, now: i64) -> bool {
     match store.jekt_waiting_decide(m.target, m.msg_id, WaitState::Raised, by, now) {
         Ok(true) => {}
         Ok(false) => return false,
@@ -222,29 +230,70 @@ fn pass_to_person(store: &Store, env: &dyn Env, m: &Passed<'_>, by: &str, why: &
             return false;
         }
     }
-    tracing::info!(lead = m.asked, by, why, "leader confirm: a message goes to the person, its lead can't answer");
     super::jekt_wait_panel::announce(store, m.block_id);
-    let lead = store.agent_def_get(m.asked).ok().flatten().map(|d| d.name).unwrap_or_else(|| m.asked.to_string());
-    let (id, sender) = (quote_in_system_note(m.msg_id), who(m.sender));
-    let text = format!("[AgentMux] Message {id} from {sender} is passed to the person, because your leader {} {why}: keep waiting for them.", who(&lead));
-    env.tell(m.block_id, m.target, &text);
-    let agent = store.agent_def_get(m.target).ok().flatten().map(|d| d.name).unwrap_or_else(|| m.target.to_string());
-    let text = format!("[AgentMux] Messages that waited for you while you could not be reached were passed to the person. The last: {id}, from {sender} to {}. Nothing is asked of you.", who(&agent));
-    env.leave_note(m.asked, &text);
     true
+}
+
+/// The messages `passed`, by the agent they wait on and the lead that was asked: each group is one note.
+fn by_agent_and_lead<'a>(passed: Vec<Passed<'a>>) -> Vec<Vec<Passed<'a>>> {
+    let mut groups: Vec<Vec<Passed<'a>>> = Vec::new();
+    for m in passed {
+        match groups.iter_mut().find(|g| (g[0].target, g[0].block_id, g[0].asked) == (m.target, m.block_id, m.asked)) {
+            Some(group) => group.push(m),
+            None => groups.push(vec![m]),
+        }
+    }
+    groups
+}
+
+/// How many messages a note names by their ids.
+const NAMED_IN_A_NOTE: usize = 5;
+
+/// Tell the agent that its messages `ms` (of one group) are the person's now, `because` of its lead. One note, since each is a turn.
+fn tell_passed_on(env: &dyn Env, ms: &[Passed<'_>], because: &str) {
+    let named = |m: &Passed<'_>| format!("{} from {}", quote_in_system_note(m.msg_id), who(m.sender));
+    let (about, text) = match ms {
+        [] => return,
+        [m] => (m.msg_id.to_string(), format!("[AgentMux] Message {} is passed to the person, because {because}: keep waiting for them.", named(m))),
+        [first, ..] => {
+            let mut names = ms.iter().take(NAMED_IN_A_NOTE).map(named).collect::<Vec<_>>().join(", ");
+            if ms.len() > NAMED_IN_A_NOTE {
+                names.push_str(&format!(" and {} more", ms.len() - NAMED_IN_A_NOTE));
+            }
+            // Not the id alone: a later note about that message would replace this one, which names the others too.
+            let about = format!("{} and others", first.msg_id);
+            (about, format!("[AgentMux] {} messages are passed to the person, because {because}: keep waiting for them. They are {names}.", ms.len()))
+        }
+    };
+    env.tell(ms[0].block_id, ms[0].target, &about, &text);
+}
+
+/// The messages `ms` (of one group) were passed to the person, because their lead `why` ("is stopped"). Their agent is told whom it
+/// waits for, and the lead finds a note with its next turn.
+fn tell_of_lead_not_told(store: &Store, env: &dyn Env, ms: &[Passed<'_>], why: &str) {
+    let Some(last) = ms.last() else { return };
+    tracing::info!(lead = last.asked, messages = ms.len(), why, "leader confirm: passed to the person, the lead can't answer");
+    let name = |uid: &str| who(&store.agent_def_get(uid).ok().flatten().map(|d| d.name).unwrap_or_else(|| uid.to_string()));
+    tell_passed_on(env, ms, &format!("your leader {} {why}", name(last.asked)));
+    let text = format!(
+        "[AgentMux] Messages that waited for you while you could not be reached were passed to the person. The last: {}, from {} to {}. Nothing is asked of you.",
+        quote_in_system_note(last.msg_id),
+        who(last.sender),
+        name(last.target)
+    );
+    env.leave_note(last.asked, &text);
 }
 
 /// Pass the messages on whose lead somebody stopped since it was told. How many.
 pub fn pass_on_for_stopped_leads(store: &Store, env: &dyn Env, now: i64) -> usize {
     let Ok(waiting) = store.jekt_waiting_overdue(now, 0) else { return 0 };
-    waiting
-        .iter()
-        .filter(|row| env.is_stopped(row.asked()))
-        .filter(|row| {
-            let passed = Passed { target: &row.target, msg_id: &row.msg_id, sender: &row.sender, block_id: &row.block_id, asked: row.asked() };
-            pass_to_person(store, env, &passed, LEAD_STOPPED, "is stopped", now)
-        })
-        .count()
+    let of_stopped = waiting.iter().filter(|row| env.is_stopped(row.asked())).map(Passed::of);
+    let passed: Vec<_> = of_stopped.filter(|m| decide_for_person(store, m, LEAD_STOPPED, now)).collect();
+    let count = passed.len();
+    for group in by_agent_and_lead(passed) {
+        tell_of_lead_not_told(store, env, &group, "is stopped");
+    }
+    count
 }
 
 /// What an `act` answers, for the lead.
@@ -329,7 +378,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
         quote_in_system_note(&row.msg_id),
         who(&row.sender)
     );
-    env.tell(&row.block_id, &row.target, &text);
+    env.tell(&row.block_id, &row.target, &row.msg_id, &text);
     Ok(format!("Confirmed message {}. {}", row.msg_id, if lifted { "Its agent's mark is lifted." } else { "No mark was lifted: its agent had none from this message, or another message still holds it." }))
 }
 
@@ -351,28 +400,24 @@ fn decide_with_note(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead,
         quote_in_system_note(&row.msg_id),
         who(&row.sender)
     );
-    env.tell(&row.block_id, &row.target, &text);
+    env.tell(&row.block_id, &row.target, &row.msg_id, &text);
     Ok(format!("{ended}: message {}.", row.msg_id))
 }
 
 /// Raise the messages their lead has not answered in [`WAIT_SECS`] to the person, and tell their agents. How many.
 pub fn raise_overdue(store: &Store, env: &dyn Env, now: i64) -> usize {
     let Ok(overdue) = store.jekt_waiting_overdue(now, WAIT_SECS) else { return 0 };
-    let mut raised = 0;
-    for row in overdue {
-        if !matches!(store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Raised, "timer", now), Ok(true)) {
-            continue;
-        }
-        raised += 1;
-        super::jekt_wait_panel::announce(store, &row.block_id);
-        let text = format!(
-            "[AgentMux] Message {} from {} was not answered by your leader in 30 minutes and is passed to the person: keep waiting for them.",
-            quote_in_system_note(&row.msg_id),
-            who(&row.sender)
-        );
-        env.tell(&row.block_id, &row.target, &text);
+    let raised: Vec<_> = overdue
+        .iter()
+        .map(Passed::of)
+        .filter(|m| matches!(store.jekt_waiting_decide(m.target, m.msg_id, WaitState::Raised, "timer", now), Ok(true)))
+        .inspect(|m| super::jekt_wait_panel::announce(store, m.block_id))
+        .collect();
+    let count = raised.len();
+    for group in by_agent_and_lead(raised) {
+        tell_passed_on(env, &group, "your leader did not answer in 30 minutes");
     }
-    raised
+    count
 }
 
 // ---- The live environment ----
@@ -414,8 +459,8 @@ pub struct Live<'a>(pub &'a Store);
 
 /// The key of the one note a lead finds about messages passed on without it: a later one replaces it.
 const PASSED_ON_NOTE: &str = "leader-waiting:passed-on";
-/// The key of the one note a stopped agent finds about its own waiting messages.
-const WAITING_NOTE: &str = "leader-waiting:own";
+/// The start of the key of a note a stopped agent finds about a waiting message of its own; the message ends it.
+const WAITING_NOTE: &str = "leader-waiting:own:";
 
 impl Live<'_> {
     /// The pane of the agent `uid`: where it is registered, else its first open one.
@@ -458,9 +503,9 @@ impl Env for Live<'_> {
         None
     }
 
-    fn tell(&self, block_id: &str, agent: &str, text: &str) {
+    fn tell(&self, block_id: &str, agent: &str, about: &str, text: &str) {
         if self.is_stopped(agent) {
-            crate::backend::blockcontroller::system_note_into_turn_or_hold(block_id, WAITING_NOTE, text);
+            crate::backend::blockcontroller::system_note_into_turn_or_hold(block_id, &format!("{WAITING_NOTE}{about}"), text);
             return;
         }
         let Some(target) = crate::backend::worker_notes::note_target(block_id) else {
