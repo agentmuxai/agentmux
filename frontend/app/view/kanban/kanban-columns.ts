@@ -205,16 +205,156 @@ export function rankBetween(before: number | undefined, after: number | undefine
 }
 
 export interface BacklogGroup {
-    /** The agent's name, or "" for Anyone. */
+    /** Which list this is. Stable when the board refreshes. Two agents can share a slug. */
+    id: string;
+    /** The agent's slug, or "" for Anyone. A drop stores this when the list has no `uid`. */
     key: string;
+    /** The agent's id. A drop stores this when the list has one. Empty when it has none. */
+    uid: string;
+    /** `target_agent_name` when a task has it, else the slug. Anyone uses the Anyone word. */
     label: string;
     agent: KanbanAgent | undefined;
     tasks: KanbanTask[];
 }
 
+/** One agent, and not when the task carries an id and that agent has another. Two agents with the same
+ *  name stay unmatched. */
+function acceptSlug(uid: string | undefined, found: readonly KanbanAgent[]): KanbanAgent | undefined {
+    if (found.length !== 1) return undefined;
+    const match = found[0];
+    if (uid && match.uid && match.uid !== uid) return undefined;
+    return match;
+}
+
+/** A running agent this task names. The roster lists only agents that are running. Its id wins, then an
+ *  exact slug, then a slug that matches with case aside when that slug is one agent. A display name never
+ *  matches: a drop stores a slug, and that is what a claim compares. */
+function agentForBacklog(t: KanbanTask, agents: readonly KanbanAgent[]): KanbanAgent | undefined {
+    const written = t.target_agent;
+    if (!written) return undefined;
+    const uid = t.target_agent_uid;
+    if (uid) {
+        const byUid = agents.find((a) => !!a.uid && a.uid === uid);
+        if (byUid) return byUid;
+    }
+    const exact = agents.filter((a) => a.name === written);
+    if (exact.length > 0) return acceptSlug(uid, exact);
+    return acceptSlug(
+        uid,
+        agents.filter((a) => a.name.toLowerCase() === written.toLowerCase())
+    );
+}
+
+interface WaitingBucket {
+    agent: KanbanAgent | undefined;
+    tasks: KanbanTask[];
+}
+
+/** Tasks for one stopped agent. Same id, or the same slug with case aside when that does not join two ids. */
+function stoppedBuckets(tasks: readonly KanbanTask[]): WaitingBucket[] {
+    const byUid = new Map<string, WaitingBucket>();
+    const loose: KanbanTask[] = [];
+    for (const t of tasks) {
+        const uid = t.target_agent_uid;
+        if (!uid) {
+            loose.push(t);
+            continue;
+        }
+        let bucket = byUid.get(uid);
+        if (!bucket) {
+            bucket = { agent: undefined, tasks: [] };
+            byUid.set(uid, bucket);
+        }
+        bucket.tasks.push(t);
+    }
+    const byFold = new Map<string, WaitingBucket>();
+    for (const t of loose) {
+        const fold = t.target_agent.toLowerCase();
+        const hits = [...byUid.values()].filter((b) => b.tasks.some((x) => x.target_agent.toLowerCase() === fold));
+        if (hits.length === 1) {
+            hits[0].tasks.push(t);
+            continue;
+        }
+        let bucket = byFold.get(fold);
+        if (!bucket) {
+            bucket = { agent: undefined, tasks: [] };
+            byFold.set(fold, bucket);
+        }
+        bucket.tasks.push(t);
+    }
+    return [...byUid.values(), ...byFold.values()];
+}
+
+/** One spelling a task wrote. Prefer one that is not all lower-case, then locale order. A claim compares
+ *  the slug as stored, so this never invents a lower-case spelling. */
+function writtenSpelling(spellings: Iterable<string>): string {
+    const list = [...new Set(spellings)].filter((s) => s);
+    const mixed = list.filter((s) => s !== s.toLowerCase());
+    const pool = (mixed.length > 0 ? mixed : list).sort((a, b) => a.localeCompare(b));
+    return pool[0] ?? "";
+}
+
+/** The slug a drop stores. A task that carries an id wrote the spelling a claim compares. */
+function dropKey(tasks: readonly KanbanTask[]): string {
+    const withUid: string[] = [];
+    const any: string[] = [];
+    for (const t of tasks) {
+        if (!t.target_agent) continue;
+        any.push(t.target_agent);
+        if (t.target_agent_uid) withUid.push(t.target_agent);
+    }
+    return writtenSpelling(withUid.length > 0 ? withUid : any);
+}
+
+/** The id a drop stores: the running agent's, else the smallest id on its tasks. */
+function bucketUid(agent: KanbanAgent | undefined, tasks: readonly KanbanTask[]): string {
+    if (agent?.uid) return agent.uid;
+    let best = "";
+    for (const t of tasks) {
+        const uid = t.target_agent_uid;
+        if (uid && (!best || uid.localeCompare(best) < 0)) best = uid;
+    }
+    return best;
+}
+
+/** Which list the board mounts. Built from `uid`, never read back out of this string. */
+function listId(uid: string, key: string): string {
+    if (key === "") return "";
+    return uid ? `uid:${uid}` : `slug:${key}`;
+}
+
+/** `target_agent_name` when a task has it, else the slug. One name either way the tasks are ordered. */
+function groupLabel(tasks: readonly KanbanTask[], key: string): string {
+    const names = new Set<string>();
+    for (const t of tasks) {
+        if (t.target_agent_name) names.add(t.target_agent_name);
+    }
+    if (names.size === 0) return key;
+    return [...names].sort((a, b) => a.localeCompare(b))[0];
+}
+
+function orderedTasks(list: readonly KanbanTask[], sort: SortChoice | null): KanbanTask[] {
+    if (!sort) return [...list].sort(backlogOrder);
+    if (sort.key === "agent") return [...list].sort(sortTie);
+    return [...list].sort((a, b) => compareTasks(a, b, sort));
+}
+
+/** The list's own id, so two lists with one slug stay in the same order either way the tasks arrive. */
+function groupUid(g: BacklogGroup): string {
+    return g.uid;
+}
+
+function bySlug(a: BacklogGroup, b: BacklogGroup): number {
+    if (a.key === "") return b.key === "" ? 0 : 1;
+    if (b.key === "") return -1;
+    return a.key.localeCompare(b.key) || groupUid(a).localeCompare(groupUid(b));
+}
+
 /** A waiting column (Backlog, or Spec'd, or a stage showing both) grouped by who each task waits for: one
- *  group per agent, alphabetically, then Anyone. With a sort (SPEC_KANBAN_SECTION_SORT_2026_12_20.md
- *  D7) the tasks inside a group follow it; the Agent key orders the groups themselves, Anyone last. */
+ *  group per agent, alphabetically, then Anyone. The same agent written two ways ("demo-ada" on the task,
+ *  "Demo-Ada" from a drop) is one list, including when that agent is stopped. With a sort
+ *  (SPEC_KANBAN_SECTION_SORT_2026_12_20.md D7) the tasks inside a group follow it; the Agent key orders
+ *  the groups themselves, Anyone last. */
 export function backlogGroups(
     tasks: KanbanTask[],
     agents: KanbanAgent[],
@@ -222,39 +362,62 @@ export function backlogGroups(
     sort: SortChoice | null = null
 ): BacklogGroup[] {
     const columns: readonly ColumnId[] = typeof column === "string" ? [column] : column;
-    const groups = new Map<string, KanbanTask[]>();
+    const anyone: KanbanTask[] = [];
+    const byAgent = new Map<string, WaitingBucket>();
+    const stopped: KanbanTask[] = [];
     for (const t of tasks) {
         if (!columns.includes(columnOf(t))) continue;
-        const key = t.target_agent || "";
-        let list = groups.get(key);
-        if (!list) {
-            list = [];
-            groups.set(key, list);
+        if (!t.target_agent) {
+            anyone.push(t);
+            continue;
         }
-        list.push(t);
+        const matched = agentForBacklog(t, agents);
+        if (!matched) {
+            stopped.push(t);
+            continue;
+        }
+        let bucket = byAgent.get(matched.uid || matched.name);
+        if (!bucket) {
+            bucket = { agent: matched, tasks: [] };
+            byAgent.set(matched.uid || matched.name, bucket);
+        }
+        bucket.tasks.push(t);
     }
-    const inside = (list: KanbanTask[]) => {
-        if (!sort) return [...list].sort(backlogOrder);
-        if (sort.key === "agent") return [...list].sort(sortTie);
-        return [...list].sort((a, b) => compareTasks(a, b, sort));
-    };
-    const out: BacklogGroup[] = [...groups.entries()].map(([key, list]) => ({
-        key,
-        label: key || tr("kanban.drawer.anyone"),
-        agent: key ? agents.find((a) => a.name === key || (!!a.uid && a.uid === list[0]?.target_agent_uid)) : undefined,
-        tasks: inside(list),
-    }));
+    const buckets = [...byAgent.values(), ...stoppedBuckets(stopped)];
+    const out: BacklogGroup[] = buckets.map((bucket) => {
+        const key = bucket.agent ? bucket.agent.name : dropKey(bucket.tasks);
+        const uid = bucketUid(bucket.agent, bucket.tasks);
+        return {
+            id: listId(uid, key),
+            key,
+            uid,
+            label: groupLabel(bucket.tasks, key),
+            agent: bucket.agent,
+            tasks: orderedTasks(bucket.tasks, sort),
+        };
+    });
+    if (anyone.length) {
+        out.push({
+            id: "",
+            key: "",
+            uid: "",
+            label: tr("kanban.drawer.anyone"),
+            agent: undefined,
+            tasks: orderedTasks(anyone, sort),
+        });
+    }
     if (sort?.key === "agent") {
         const dir = sort.dir === "asc" ? 1 : -1;
-        // The name the group's chip shows: the agent's display name when it has one.
+        // Agent sort follows the chip: a running agent's display, else this list's heading.
         const shown = (g: BacklogGroup) => (g.agent?.display || g.label).toLowerCase();
         return out.sort((a, b) => {
             if (a.key === "") return b.key === "" ? 0 : 1;
             if (b.key === "") return -1;
-            return dir * shown(a).localeCompare(shown(b));
+            return dir * shown(a).localeCompare(shown(b)) || bySlug(a, b);
         });
     }
-    return out.sort((a, b) => (a.key === "" ? 1 : b.key === "" ? -1 : a.label.localeCompare(b.label)));
+    // Order by the slug. The heading must not reshuffle the lists.
+    return out.sort(bySlug);
 }
 
 /** Tasks of one column, in the order the column shows them. */

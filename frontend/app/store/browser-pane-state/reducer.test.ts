@@ -1192,3 +1192,62 @@ describe("a command type the reducer does not know", () => {
         }
     });
 });
+
+// The browser engine reports a page's icon on a first load and on the first return to it. After that a page
+// restored from history brings no report at all, so the tab has to remember what each page's icon was.
+describe("a page's icon on going back and forward", () => {
+    const A = "http://127.0.0.1:47420/";
+    const B = "http://127.0.0.1:47421/";
+    const iconA = "http://127.0.0.1:47420/icon.png";
+    const iconB = "http://127.0.0.1:47421/favicon.ico";
+    const go = (s: BrowserPaneState, url: string) => update(s, { type: "UrlConfirmed", url }).state;
+    const report = (s: BrowserPaneState, urls: string[]) => update(s, { type: "FaviconUrlsReceived", urls }).state;
+    const icon = (s: BrowserPaneState) => activeTab(s).faviconUrl;
+
+    it("shows each page its own icon twice over with no new report", () => {
+        let s = report(go(bootOneTab(), A), [iconA]);
+        s = report(go(s, B), [iconB]);
+        s = report(go(s, A), [iconA]); // the first Back: reported
+        for (let round = 1; round <= 2; round++) {
+            s = go(s, B);
+            expect([round, icon(s)]).toEqual([round, iconB]);
+            s = go(s, A);
+            expect([round, icon(s)]).toEqual([round, iconA]);
+        }
+    });
+
+    it("keeps a page's icon on a return to it through another page of its site", () => {
+        const other = "http://127.0.0.1:47420/other";
+        let s = report(go(bootOneTab(), A), [iconA]);
+        s = report(go(s, other), ["http://127.0.0.1:47420/other.png"]);
+        s = go(s, A);
+        expect(icon(s)).toBe(iconA);
+    });
+
+    it("gives a page asked for again by its address the icon it had", () => {
+        let s = report(go(bootOneTab(), A), [iconA]);
+        s = report(go(s, B), [iconB]);
+        s = update(s, { type: "Navigate", url: A }).state;
+        expect(icon(s)).toBe(iconA);
+        expect(activeTab(s).faviconOverridden).toBe(true);
+    });
+
+    it("takes a later report over what was remembered, and forgets on an empty one", () => {
+        const badge = "http://127.0.0.1:47420/badge.png";
+        let s = report(go(bootOneTab(), A), [iconA]);
+        s = report(s, [badge]);
+        s = go(go(s, B), A);
+        expect(icon(s)).toBe(badge);
+        s = report(s, []);
+        s = go(go(s, B), A);
+        expect(icon(s)).toBe("http://127.0.0.1:47420/favicon.ico");
+    });
+
+    it("remembers only so many pages", () => {
+        let s = report(go(bootOneTab(), A), [iconA]);
+        for (let i = 0; i < 60; i++) s = report(go(s, `https://site${i}.example/`), [`https://site${i}.example/i.png`]);
+        expect(Object.keys(activeTab(s).pageIcons ?? {})).toHaveLength(50);
+        expect(icon(go(s, A))).toBe("http://127.0.0.1:47420/favicon.ico");
+        expect(icon(go(s, "https://site30.example/"))).toBe("https://site30.example/i.png");
+    });
+});
