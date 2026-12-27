@@ -247,6 +247,27 @@ mod tests {
         }
     }
 
+    // A user name is not an address: a sign-in that reports only one must not keep the address typed before it.
+    #[test]
+    fn a_new_sign_in_naming_only_a_user_drops_the_typed_address() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let identity_store = Arc::new(Store::open_in_memory().unwrap());
+        let broker = Arc::new(crate::backend::mps::Broker::new());
+        let sign_in = |user: &str| {
+            persist_oauth_direct_account(&mstore, &identity_store, &broker, "acc-1", "copilot", Some("/dir"), "sess", Some(user))
+        };
+        sign_in("octo-old");
+        mstore.identity_set_typed_address_with_mirror(&identity_store, "acc-1", Some(("old@example.com", None))).unwrap();
+
+        sign_in("octo-new");
+
+        for store in [&mstore, &identity_store] {
+            let context = store.identity_get("acc-1").unwrap().expect("account row").context;
+            assert_eq!(context["email"], "octo-new");
+            assert!(context.get("typed_email").is_none(), "{context}");
+        }
+    }
+
     #[test]
     fn persist_oauth_success_always_routes_direct_account_mode() {
         // Bundle mode was retired in Phase 4c of

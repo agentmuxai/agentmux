@@ -278,6 +278,24 @@ async fn a_sign_in_to_the_same_account_ends_its_signed_out_episode() {
     cleanup(&[&block]);
 }
 
+/// The sign-in may be someone else's, and its folder may name nobody: no old address stays.
+#[tokio::test]
+async fn a_new_sign_in_drops_the_address_the_account_had() {
+    let state = test_state();
+    let mut old = account("acct-old", "claude", "valid");
+    old.context = json!({ "email": "old@example.com" });
+    state.id_store.identity_upsert_with_mirror(&state.identity_store, &old).unwrap();
+    let typed = ("typed@example.com", None);
+    state.id_store.identity_set_typed_address_with_mirror(&state.identity_store, "acct-old", Some(typed)).unwrap();
+
+    call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "acct-old" })).await.unwrap();
+
+    for store in [&state.id_store, &state.identity_store] {
+        let context = store.identity_get("acct-old").unwrap().unwrap().context;
+        assert!(context.get("email").is_none() && context.get("typed_email").is_none(), "{context}");
+    }
+}
+
 /// A usage limit isn't a sign-in problem: it ends at the reset or a move.
 #[tokio::test]
 async fn a_sign_in_leaves_a_usage_limit_alone() {
