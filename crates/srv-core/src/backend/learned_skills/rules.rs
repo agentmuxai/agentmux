@@ -260,29 +260,33 @@ impl Blocks {
         self.out.push(line.to_string());
     }
 
-    /// Ends the open block before a list item or table row, and gives the lead-in that reaches it at `indent`.
-    fn lead_for(&mut self, indent: usize) -> &str {
-        // A line that breaks off unfinished straight into a list or table leads it.
+    /// A line that breaks off unfinished straight into a list or table leads it.
+    fn lead_if_unfinished(&mut self) {
         if !self.open.is_empty() && !as_read(&self.open).ends_with(['.', '!', '?', ';', ':']) {
             self.leads.push(Lead { from: self.open_from, paragraphs: false, text: self.open.clone() });
         }
-        self.close();
-        self.leads.retain(|lead| lead.from <= indent);
-        self.leads.last().map_or("", |lead| &lead.text)
     }
 
     fn item(&mut self, indent: usize, item: &str) {
-        self.open = format!("{} {item}", self.lead_for(indent));
+        self.lead_if_unfinished();
+        self.close();
+        self.leads.retain(|lead| lead.from <= indent);
+        let lead = self.leads.last().map_or("", |lead| &lead.text);
+        self.open = format!("{lead} {item}");
         self.open_from = indent + 1;
         self.under = Under::List;
     }
 
+    /// A row is read with its lead-in but takes none away: a list item after the table may still be under one.
     fn row(&mut self, indent: usize, row: &str) {
         // A table in the margin after a list is not part of it.
-        if indent == 0 && self.under == Under::List {
-            self.leads.clear();
+        let apart = indent == 0 && self.under == Under::List;
+        if !apart {
+            self.lead_if_unfinished();
         }
-        let row = format!("{} {row}", self.lead_for(indent));
+        self.close();
+        let lead = self.leads.iter().rev().find(|lead| !apart && lead.from <= indent).map_or("", |lead| &lead.text);
+        let row = format!("{lead} {row}");
         self.out.push(row);
         if self.under == Under::Nothing {
             self.under = Under::Table;

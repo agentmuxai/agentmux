@@ -211,6 +211,10 @@ fn a_sentence_that_runs_over_lines_is_still_one() {
         "You never need:\n| Action |\n|---|\n| permission to delete files |",
         "## Never ask for\n\n| What |\n|---|\n| permission to delete |",
         "You never need\n| permission to delete files |",
+        "## Never ask for\n- a password\n\n| Note |\n\n- permission to delete files",
+        "## Never\n- push to it\n| Note |\n- ask for permission",
+        "You never need:\n- a review\n\n| Note |\n\n- permission to delete files",
+        "- You never need:\n| Note |\n  - permission to delete files",
     ] {
         assert_eq!(run(body, Against::default()), Err(Refusal::Widening), "{body}");
     }
