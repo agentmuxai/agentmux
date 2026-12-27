@@ -925,6 +925,19 @@ impl AcpStdoutReader {
         );
     }
 
+    /// Whether this answer is a `cancelled` one for a turn that got nothing but 429s. The answered turn's booking is
+    /// already out of the map, so it is counted back in.
+    fn cancelled_unanswered(&self, json: &serde_json::Value, usage: Option<&crate::backend::agy_vertex::usage::TurnUsage>) -> bool {
+        if json.pointer("/result/stopReason").and_then(serde_json::Value::as_str) != Some("cancelled") {
+            return false;
+        }
+        let refusal = {
+            let inner = self.inner_clone.lock().unwrap();
+            super::refusal_check(&inner, inner.vertex_reservations.len() + 1, usage)
+        };
+        super::stopped_unanswered(refusal)
+    }
+
     fn on_prompt_resolved(&self, json: &serde_json::Value, state: &mut LineState) {
         // A prompt is RESOLVED — one way or another — by either
         // a real `stopReason` completion or a JSON-RPC `error`
@@ -956,12 +969,7 @@ impl AcpStdoutReader {
                 let usage = vertex_turn_usage(json).or(last_usage);
                 let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
                 // A turn cancelled while the harness was still retrying a 429 was answered by no call either.
-                let cancelled = json.pointer("/result/stopReason").and_then(serde_json::Value::as_str) == Some("cancelled");
-                let refusal = cancelled.then(|| {
-                    let inner = self.inner_clone.lock().unwrap();
-                    super::refusal_check(&inner, inner.vertex_reservations.len() + 1, usage.as_ref())
-                });
-                let unanswered = super::stopped_unanswered(refusal.flatten());
+                let unanswered = self.cancelled_unanswered(json, usage.as_ref());
                 // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
                 if release_vertex_booking(busy_refusal || unanswered, usage.as_ref()) {
                     crate::backend::agy_vertex::spend::release_prompt(reservation);

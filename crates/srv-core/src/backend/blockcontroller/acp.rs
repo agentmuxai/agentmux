@@ -395,6 +395,13 @@ pub(super) struct AnnouncedCommand {
 }
 
 impl AcpInner {
+    /// A launch's Vertex route: its token endpoint, the project it bills, and where its harness writes its logs.
+    fn set_vertex(&mut self, vertex: Option<crate::backend::agy_vertex::Running>, project: Option<String>, args: &[String]) {
+        self.agy_log_dir = project.as_ref().and_then(|_| crate::backend::agy_vertex::refused::log_dir(args));
+        self.agy_vertex = vertex;
+        self.vertex_project = project;
+    }
+
     /// `message` waits in the queue (`pending_prompt`) behind what is already there. A command is refused, not queued:
     /// what waits is joined into one prompt, and the person's `/compact` carries no mark. Decided here, under the lock
     /// the message is queued with, so the process or a model choice cannot change between the two.
@@ -1231,9 +1238,7 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
-            inner.agy_log_dir = vertex_project.as_ref().and_then(|_| crate::backend::agy_vertex::refused::log_dir(&args));
-            inner.agy_vertex = vertex;
-            inner.vertex_project = vertex_project;
+            inner.set_vertex(vertex, vertex_project, &args);
         }
 
         let started = self.spawn_process(cmd, args, cwd, env_vars);
