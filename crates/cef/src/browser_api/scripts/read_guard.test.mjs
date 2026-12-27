@@ -284,6 +284,17 @@ describe("read_guard: the words it answers that could be a key", () => {
         }
     });
 
+    it("are those a button holds for itself, or an element beside it, in data attributes and values", () => {
+        for (const html of [`<div><i></i><button data-clipboard-text=${KEY}>Copy</button></div>`, `<div><i></i><clipboard-copy value=${KEY} aria-label=Copy></clipboard-copy></div>`, `<div><b data-k=${KEY}></b><button>Reveal</button></div>`, `<div><input type=hidden value=${KEY}><button>Show</button></div>`, `<div><b data-k='{"id":7,"text":"${KEY}"}'></b><button>Copy</button></div>`]) {
+            guard(html);
+            expect(words(), html).toEqual([KEY]);
+        }
+        for (const html of [`<p data-k=${KEY}>text</p>`, `<div><b class=${KEY} id=${KEY}></b><button>Copy</button></div>`, `<div><a data-k=/made-up/Some/pages/22980/card>a</a><style data-k=${KEY}></style><button>Copy</button></div>`]) {
+            guard(html);
+            expect(words(), html).toEqual([]);
+        }
+    });
+
     it("are no ids, hashes, addresses or short and plain words", () => {
         const plain = ["0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f", "c58ebaa8e2f1b0d9c7a6e5f4d3c2b1a098765432", "https://made-up.example/a/very/long/path", "internationalization", "short-Secret-1"];
         guard(`<code>${plain.join(" ")}</code>`);
@@ -322,6 +333,11 @@ describe("read_guard: the text it answers as a tree", () => {
             doc.querySelector("iframe").contentDocument.body.innerHTML = "in a frame";
         });
         expect(texts().map((t) => t[0]).sort()).toEqual(["in a frame", "in a template", "in shadow", "left out", "undrawn"]);
+    });
+
+    it("has what a frame element or an object holds itself as well", () => {
+        guard("<object><b>instead</b></object><iframe>no frames here</iframe>", (doc) => (doc.querySelector("iframe").contentDocument.body.innerHTML = "in a frame"));
+        expect(texts().map((t) => t[0]).sort()).toEqual(["in a frame", "instead", "no frames here"]);
     });
 
     it("says what each text is in, and takes pieces next to each other as one", () => {

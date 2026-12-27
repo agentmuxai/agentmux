@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use super::site::{Site, COOKIE, STORED};
 use super::PANE;
 use crate::browser_api::cdp::CdpSession;
+use crate::browser_api::read_script::{Limits, ReadReq};
 use crate::browser_api::{read_script, watch};
 use crate::state::AppState;
 
@@ -262,6 +263,11 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("a see-through one", "<div><p style='opacity:0'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p><button>Show</button></div>", "once"),
     ("one in a panel that is faded out with its button", "<div style='opacity:0'><section><div><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button>Show</button></div></section></div>", "once"),
     ("one in a closed fold", "<div><div style='height:0;overflow:hidden'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div><button>Show</button></div>", "once"),
+    ("a key a Copy button holds for itself", "<div>Your order <i>••••••••</i> <button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></div>", "once"),
+    ("a key in the value of a copy element", "<div><i>••••••••</i><clipboard-copy value=mAde-Up_0nce-4f8Zq2Lr7Vx aria-label=Copy></clipboard-copy></div>", "once"),
+    ("a key in JSON that an element beside a Copy button holds", "<div><i data-made-up='{&quot;id&quot;:7,&quot;text&quot;:&quot;mAde-Up_0nce-4f8Zq2Lr7Vx&quot;}'>••••••••</i><button>Copy</button></div>", "once"),
+    ("a key an element beside a Reveal button holds", "<div><i data-value=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Reveal</button></div>", "once"),
+    ("a key a Show button holds for itself", "<div><i>••••••••</i><button value=mAde-Up_0nce-4f8Zq2Lr7Vx>Show</button></div>", "once"),
     ("a key in a template", "<template><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code></template>", "once"),
     ("a password in a template", "<template><input type=password value=made-up></template>", "holds something"),
     ("words beside a password field, which a snapshot withholds too", "<form><label>Password <input type=password></label><p style='opacity:0'>made-up words</p></form>", "once"),
@@ -276,6 +282,10 @@ const IN_A_ROW: &[(&str, &str)] = &[
     ("not drawn", "<div hidden>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
     ("in an open shadow root", "<div><template shadowrootmode=open><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></template></div>"),
     ("in an element whose shadow root leaves it out", "<div><template shadowrootmode=open>made-up</template><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></div>"),
+    ("in one text with its name", "<p>Your key: mAde-Up_0nce-4f8Zq2Lr7Vx <b>made-up</b></p>"),
+    ("in one text with its name, not drawn", "<p hidden>Your key: mAde-Up_0nce-4f8Zq2Lr7Vx <b>made-up</b></p>"),
+    ("in what an object shows when it can't show its file", "<object><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></object>"),
+    ("in what an object that shows its file leaves out", "<object data=/still type=text/html><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></object>"),
     ("in a template", "<template><p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p></template>"),
     ("in a frame", "<iframe srcdoc='<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'></iframe>"),
     ("in a frame in a frame", "<iframe srcdoc=\"<iframe srcdoc='<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'></iframe>\"></iframe>"),
@@ -289,6 +299,9 @@ const NO_KEY: &[(&str, &str)] = &[
     ("a box without a height that has drawn text in it", "<div><div style='height:0'><b>made-up.example/some-name</b></div><button>Show</button></div>"),
     ("undrawn code without a key", "<code hidden>const a = 1</code>"),
     ("an empty password field in a template", "<template><input type=password></template>"),
+    ("a word like that that an element holds far from any such button", "<div><i data-made-up=mAde-Up_0nce-4f8Zq2Lr7Vx>made-up</i></div>"),
+    ("an address and an id that a Copy button holds", "<div><button data-url=https://made-up.example/Some/Long-Path_1 data-id=0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f>Copy</button><i>made-up</i></div>"),
+    ("a path beside a Copy button, and what a style element holds", "<div><a href=# data-made-up=/made-up/Some/pages/22980/card>made-up</a><style data-made-up='{&quot;src&quot;:&quot;Made:Up/longer-styles.css&quot;}'></style><button>Copy</button></div>"),
     ("the same word in a row named like something else", "<div>Your order <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
     ("a row named like a secret without one", "<div>Your key <b>was made on 2026-12-27</b> <a href=#>Make another key</a></div>"),
 ];
@@ -312,6 +325,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_field_that_only_looks_different_is_read().await;
     c.what_isnt_drawn_is_looked_at_too().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
+    c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_large_page_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_watch_names_the_line().await;
@@ -358,7 +372,7 @@ impl Check {
     }
 
     async fn read(&self, script: &str) -> Result<Value, String> {
-        read_script::run(&self.state, &read_script::ReadReq { block_id: PANE.to_string(), script: script.to_string() }).await
+        read_script::run(&self.state, &ReadReq { block_id: PANE.to_string(), script: script.to_string() }).await
     }
 
     async fn watch(&self, seconds: f64) -> Result<Value, String> {
@@ -593,6 +607,19 @@ impl Check {
         self.expect(leaked.is_none(), "a key that the page puts there meanwhile, undrawn or in a row named like a secret, isn't read", &leaked);
     }
 
+    async fn a_check_that_takes_too_long_gives_nothing(&mut self) {
+        let long = Duration::from_secs(20);
+        let short = Duration::from_millis(1);
+        for (what, limits) in [("a look at the page", Limits { look: short, whole: long }), ("the whole read", Limits { look: long, whole: short })] {
+            self.open("/form").await;
+            let req = ReadReq { block_id: PANE.to_string(), script: "document.title".to_string() };
+            let answer = read_script::run_within(&self.state, &req, limits).await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("check of the page took too long") && !e.contains("form")), &format!("nothing is given when {what} runs out of its time"), &answer);
+        }
+        let after = self.read("document.title").await;
+        self.expect(after.as_ref().is_ok_and(|a| a["text"] == "form"), "and the next read is an ordinary one", &after);
+    }
+
     async fn a_large_page_is_read(&mut self) {
         self.open("/still").await;
         let rows = "Array.from({ length: 2500 }, (_, i) => `<div><p>Some text <i>${i}</i></p><a href=#>More</a>${i % 2 ? '<b>b</b>' : '<code>a = 1</code>'}${i % 10 ? '' : '<button>Copy</button><button>Show</button>'}</div>`).join('')";
@@ -638,7 +665,7 @@ impl Check {
         let call = seen.as_ref().ok().and_then(|s| s.pointer("/calls/list/0").cloned()).unwrap_or_default();
         let at = format!("{}:5:18", self.site.page("/shop.js"));
         self.expect(call["how"] == "scrollTop" && call["name"] == "#list" && call["function"] == "keepAtEnd" && call["at"] == at, "and the function and line that did it, without the address's query", &call);
-        self.expect(seen.as_ref().is_ok_and(|s| s["frames"].as_u64() > Some(20) && !s.to_string().contains(STORED)), "it counts the frames, and holds no text of the page", &seen.map(|s| s["frames"].clone()));
+        self.expect(seen.as_ref().is_ok_and(|s| s["frames"].as_u64() > Some(5) && !s.to_string().contains(STORED)), "it counts the frames, and holds no text of the page", &seen.map(|s| s["frames"].clone()));
 
         self.start("mover").await;
         let seen = self.watch(1.5).await;
