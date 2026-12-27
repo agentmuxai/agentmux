@@ -19,9 +19,10 @@ import { isAwaitingUser } from "@/app/store/swarm-line";
 import AnsiLine from "@/element/ansiline";
 import type { LayoutModel } from "@/layout/lib/layoutModel";
 import { formatElapsedClock, formatTimeLeft } from "@/util/format-time";
-import { createMemo, createSignal, For, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, Show, untrack, type Accessor, type JSX } from "solid-js";
 import { requestSubagentName } from "./subagent-naming";
 import { AgentCardHead, AgentCardLines } from "./swarm-agent-card";
+import { RowHead } from "./swarm-row-head";
 import { InitiativesPanel } from "./swarm-initiatives";
 import { modelFactsForRow } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
@@ -108,13 +109,19 @@ export function RemoteAgentRowHost(props: {
     rowKey: string;
     rows: Accessor<Map<string, RemoteRow>>;
     model: SwarmViewModel;
+    underHeading?: boolean;
 }): JSX.Element {
     let last = untrack(() => props.rows().get(props.rowKey))!;
     const row = createMemo(() => (last = props.rows().get(props.rowKey) ?? last));
-    return <RemoteAgentRow model={props.model} row={row()} />;
+    return <RemoteAgentRow model={props.model} row={row()} underHeading={props.underHeading} />;
 }
 
-export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow }): JSX.Element {
+export function RemoteAgentRow(props: {
+    model: SwarmViewModel;
+    row: RemoteRow;
+    /** Under its computer's heading, which already says where it runs. */
+    underHeading?: boolean;
+}): JSX.Element {
     const key = () => remoteAgentKey(props.row.section, props.row.agent);
     const section = () => props.row.section;
     const open = createRemoteOpen(() => props.row);
@@ -127,49 +134,57 @@ export function RemoteAgentRow(props: { model: SwarmViewModel; row: RemoteRow })
             }}
             data-swarm-key={key()}
         >
-            <div class="swarm-remote-agent">
-                <input
-                    type="checkbox"
-                    class="swarm-agent-select-checkbox"
-                    checked={props.model.isSelected(key())}
-                    disabled={section().stale}
-                    onChange={() => props.model.toggleSelected(key())}
-                    title={
-                        section().stale
-                            ? t("swarm.select.stale")
-                            : t("swarm.select.fleet")
-                    }
-                />
-                <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
-                <span class="swarm-remote-agent-name">
+            <RowHead
+                class="swarm-remote-agent"
+                select={
+                    <input
+                        type="checkbox"
+                        class="swarm-agent-select-checkbox"
+                        checked={props.model.isSelected(key())}
+                        disabled={section().stale}
+                        onChange={() => props.model.toggleSelected(key())}
+                        title={
+                            section().stale
+                                ? t("swarm.select.stale")
+                                : t("swarm.select.fleet")
+                        }
+                    />
+                }
+                status={
+                    <Show when={remoteChip(props.row.agent.status, section().stale)}>
+                        {(chip) => (
+                            <span class="swarm-remote-agent-status" {...tip(chip().label)}>
+                                <Show
+                                    when={chip().unavailable}
+                                    fallback={<AgentStatusChip status={chip().status} awaitingUser={chip().awaitingUser} />}
+                                >
+                                    {(reason) => <UnavailableChip unavailable={{ reason: reason() }} />}
+                                </Show>
+                            </span>
+                        )}
+                    </Show>
+                }
+            >
+                <span class="swarm-agent-icon">
+                    <SwarmProviderIcon provider={props.row.agent.provider} unknownTitle={remoteProviderUnknown()} />
+                </span>
+                <span class="swarm-agent-label swarm-remote-agent-name">
                     <RemoteOpenName row={props.row} open={open}>
                         <Highlight text={props.row.agent.name} words={highlightWords(props.model, "name")} />
                     </RemoteOpenName>
                 </span>
                 <SwarmSeatPill seat={remoteSeatInfo(props.row).seat} />
-                <span class="swarm-remote-where">
+                <Show when={!props.underHeading}>
                     <span class="swarm-remote-title">{section().title}</span>
                     <Tag size="xs">{section().badge}</Tag>
                     <Show when={section().platform}>
                         <Tag size="xs">{section().platform}</Tag>
                     </Show>
-                    <Show when={section().stale}>
-                        <span class="swarm-remote-seen">{seenAgo(section().seenAtMs, Date.now())}</span>
-                    </Show>
-                </span>
-                <Show when={remoteChip(props.row.agent.status, section().stale)}>
-                    {(chip) => (
-                        <span class="swarm-remote-agent-status" {...tip(chip().label)}>
-                            <Show
-                                when={chip().unavailable}
-                                fallback={<AgentStatusChip status={chip().status} awaitingUser={chip().awaitingUser} />}
-                            >
-                                {(reason) => <UnavailableChip unavailable={{ reason: reason() }} />}
-                            </Show>
-                        </span>
-                    )}
                 </Show>
-            </div>
+                <Show when={section().stale}>
+                    <span class="swarm-remote-seen">{seenAgo(section().seenAtMs, Date.now())}</span>
+                </Show>
+            </RowHead>
             <RemotePairPanel row={props.row} open={open} />
             <Show when={remoteLine(props.row.agent.line, section().stale)}>
                 {(line) => (
@@ -405,6 +420,7 @@ export function AgentRow({
     const { activation, rowColors } = s;
     const modelFacts = createMemo(() => modelFactsForRow(s.blockMeta()));
     const [initiativesOpen, setInitiativesOpen] = createSignal(false);
+    const id = createUniqueId();
 
     return (
         <div class="swarm-agent-group" data-swarm-key={rowKey}>
@@ -426,9 +442,13 @@ export function AgentRow({
                 tabIndex={0}
                 onMouseDown={activation.onMouseDown}
                 onContextMenu={(e) => onAgentRowContextMenu(s, e)}
+                // Read as its name and then its state; the status is first in the markup only so the line can wrap round it.
+                aria-labelledby={`${id}-name ${id}-status`}
+                aria-describedby={`${id}-line ${id}-summary ${id}-tool`}
                 {...tip(activation.isParked() ? `${node().agentName}: ${PARKED_ROW_TITLE}` : node().agentName)}
             >
                 <AgentCardHead
+                    id={id}
                     node={node}
                     model={model}
                     blockMeta={s.blockMeta}
@@ -448,6 +468,7 @@ export function AgentRow({
                     onInitiatives={() => setInitiativesOpen(true)}
                 />
                 <AgentCardLines
+                    id={id}
                     node={node}
                     model={model}
                     unavailable={s.unavailable}

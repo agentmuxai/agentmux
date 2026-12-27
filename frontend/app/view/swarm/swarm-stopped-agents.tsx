@@ -8,6 +8,7 @@
 // pane, or whose block the Swarm does not list), and the stopped ones. Start runs a stopped one with no
 // pane and Open starts it in one; a running one only needs Open.
 
+import { RowHead } from "./swarm-row-head";
 import { Button } from "@/app/element/ui/Button";
 import { MOS } from "@/app/store/global";
 import { hasProcess } from "@/app/store/agent-runtime";
@@ -15,7 +16,7 @@ import { AgentRuntimeChip } from "@/app/view/agent/components/AgentRuntimeChip";
 import { RemovedHarnessActions } from "@/app/view/agent/components/RemovedHarnessActions";
 import { retiredProviderReason, supersededProvider, withoutErrorCode } from "@/app/view/agent/providers/retired-providers";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
-import { createMemo, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, createSignal, createUniqueId, For, onCleanup, onMount, Show, type Accessor, type JSX } from "solid-js";
 import { seatsByAgent } from "@/app/agent-model/seat-format";
 import { watchAgentList } from "@/app/view/agent/use-agent-list";
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
@@ -84,6 +85,7 @@ function NoPaneRow(props: {
 }): JSX.Element {
     const runner = props.runner;
     const agent = () => props.agent;
+    const id = createUniqueId();
     return (
         <>
             <div
@@ -91,6 +93,8 @@ function NoPaneRow(props: {
                 data-agent-id={agent().agent_id}
                 role="button"
                 tabIndex={0}
+                aria-labelledby={`${id}-name ${id}-status`}
+                aria-describedby={`${id}-line`}
                 onClick={(e) => {
                     if ((e.target as Element).closest("button")) return;
                     void runner.run(agent(), props.onOpen);
@@ -101,35 +105,44 @@ function NoPaneRow(props: {
                     void runner.run(agent(), props.onOpen);
                 }}
             >
-                <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={localProviderUnknown()} />
-                <span class="swarm-stopped__who">
-                    <span class="swarm-stopped__name" {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
+                <RowHead
+                    id={id}
+                    class="swarm-stopped__head"
+                    status={<AgentRuntimeChip state={agent().state} detail={agent().detail} blocked={agent().blocked} />}
+                    actions={
+                        <>
+                            <Show when={!runsWithoutPane(agent())}>
+                                <Button
+                                    density="compact"
+                                    aria-label={t("swarm.stopped.startNamed", { name: agent().name })}
+                                    title={t("swarm.stopped.startTitle")}
+                                    disabled={runner.busy().has(agent().agent_id)}
+                                    onClick={() => runner.run(agent(), props.onStart)}
+                                >
+                                    {runner.busy().has(agent().agent_id) ? t("swarm.stopped.starting") : t("swarm.stopped.start")}
+                                </Button>
+                            </Show>
+                            <Button
+                                density="compact"
+                                aria-label={t("swarm.stopped.openNamed", { name: agent().name })}
+                                title={runsWithoutPane(agent()) ? t("swarm.stopped.showInPane") : t("swarm.stopped.openInPane")}
+                                disabled={runner.busy().has(agent().agent_id)}
+                                onClick={() => runner.run(agent(), props.onOpen)}
+                            >
+                                {t("swarm.stopped.open")}
+                            </Button>
+                        </>
+                    }
+                >
+                    <span class="swarm-agent-icon">
+                        <SwarmProviderIcon provider={agent().provider} meta={blockMeta(agent().block_id)} unknownTitle={localProviderUnknown()} />
+                    </span>
+                    <span class="swarm-agent-label swarm-stopped__name" id={`${id}-name`} {...tip(t("swarm.stopped.clickToOpen", { name: agent().name }))}>
                         {agent().name}
                     </span>
                     <SwarmSeatPill seat={props.seat} />
-                </span>
-                <HeldNote meta={blockMeta(agent().block_id)} />
-                <AgentRuntimeChip state={agent().state} detail={agent().detail} blocked={agent().blocked} />
-                <Show when={!runsWithoutPane(agent())}>
-                    <Button
-                        density="compact"
-                        aria-label={t("swarm.stopped.startNamed", { name: agent().name })}
-                        title={t("swarm.stopped.startTitle")}
-                        disabled={runner.busy().has(agent().agent_id)}
-                        onClick={() => runner.run(agent(), props.onStart)}
-                    >
-                        {runner.busy().has(agent().agent_id) ? t("swarm.stopped.starting") : t("swarm.stopped.start")}
-                    </Button>
-                </Show>
-                <Button
-                    density="compact"
-                    aria-label={t("swarm.stopped.openNamed", { name: agent().name })}
-                    title={runsWithoutPane(agent()) ? t("swarm.stopped.showInPane") : t("swarm.stopped.openInPane")}
-                    disabled={runner.busy().has(agent().agent_id)}
-                    onClick={() => runner.run(agent(), props.onOpen)}
-                >
-                    {t("swarm.stopped.open")}
-                </Button>
+                    <HeldNote meta={blockMeta(agent().block_id)} />
+                </RowHead>
             </div>
             <Show when={runner.refused()[agent().agent_id]}>
                 {(why) => (

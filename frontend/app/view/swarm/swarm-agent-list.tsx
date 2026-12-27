@@ -195,7 +195,7 @@ function OriginPart(props: {
                     rowsByKey().has(key) ? (
                         <AgentRowHost rowKey={key} rows={rowsByKey} focusedBlockId={props.focusedBlockId} model={props.model} />
                     ) : remoteByKey().has(key) ? (
-                        <RemoteAgentRowHost rowKey={key} rows={remoteByKey} model={props.model} />
+                        <RemoteAgentRowHost rowKey={key} rows={remoteByKey} model={props.model} underHeading={props.labelled} />
                     ) : null
                 }
             </SwarmSeatList>

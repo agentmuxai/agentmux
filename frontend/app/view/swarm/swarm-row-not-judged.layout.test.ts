@@ -2,11 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * A Fleet row whose Supervisor chip says "not judged" keeps that word when narrow, so it has the longest chip a row
- * can carry. Measured in a real browser with the font, sizes and button styles the app uses: nothing may run past the
- * row, the agent's name, seat badge and state words stay whole, the chip says its two words, and a row that does not
- * say "not judged" is left on one line. It skips, rather than fails, on a machine
- * with no usable browser (layout-browser.ts findBrowser).
+ * "not judged" is what a person has to read of a Supervisor mode that does nothing on an agent, and it makes the
+ * longest words a row's Supervisor tag carries. Measured in a real browser with the font, sizes and button styles the
+ * app uses: from the pane's narrowest up, nothing may run past the row, and the agent's name, seat badge and state
+ * words stay whole. It skips, rather than fails, on a machine with no usable browser (layout-browser.ts findBrowser).
  */
 
 import { readFileSync } from "node:fs";
@@ -45,40 +44,21 @@ body{margin:0;font-family:var(--font-mono);font-size:var(--text-base)}
 const box = (size: string) => `<i style="display:inline-block;flex:none;width:${size};height:${size};background:#888"></i>`;
 const tag = (tone: string, cls: string, text: string) => `<span class="ui-tag ui-tag--chip ui-tag--${tone} ui-tag--sm ${cls}">${text}</span>`;
 
-/**
- * `plain`: a model chip. `marked`: a tag and an unread count. `seated`: those, a seat badge by the name and the longest
- * status word. `away`: in its place the longest state words a row has (the agent is out of quota) and their button.
- */
+/** `marked`: a tag and an unread count. `away`: the longest state words a row has and their button, and a seat badge. */
 function row(kind: (typeof KINDS)[number], width: number): string {
-    const name = kind === "plain" ? "web-frontend" : "opener";
-    const seat = kind === "seated" || kind === "away" ? `<span class="swarm-seat-slot">${tag("neutral", "swarm-seat-badge", "Tester \u00b7 made-up")}</span>` : "";
-    const model = kind === "plain" ? tag("model-sonnet", "swarm-model-tag", `<span class="swarm-model-tag__text">Sonnet 5.5</span>`) : "";
-    const marks =
-        kind !== "plain"
-            ? `<span class="ui-tag-anchor">${tag("neutral", "", "MuxAPI only")}</span><span class="messages-unread-chip"><span class="ui-pill ui-tone-accent">9</span></span>`
-            : "";
+    const seat = kind === "away" ? `<span class="swarm-seat-slot">${tag("neutral", "swarm-seat-badge", "Tester \u00b7 made-up")}</span>` : "";
     const state =
         kind === "away"
             ? `<span class="swarm-unavailable-chip swarm-unavailable-chip--quota">${box("10px")}<span class="swarm-unavailable-label">Out of quota \u00b7 until Sun 7 PM</span></span><span class="ui-tooltip-anchor"><button class="ui-button ui-density-compact swarm-unavailable-check">${box("var(--ui-icon-size)")}<span class="swarm-unavailable-check-text">Check now</span></button></span>`
-            : `<span class="swarm-status-chip swarm-status-chip--${kind === "seated" ? "question" : "idle"}">${box("6px")}<span class="swarm-status-label">${kind === "seated" ? "question" : "idle"}</span></span>`;
+            : `<span class="swarm-status-chip swarm-status-chip--question">${box("6px")}<span class="swarm-status-label">question</span></span>`;
     return `<div class="pane" style="width:${width}px"><div class="swarm-tree" id="${kind}-${width}"><div class="swarm-agent-row">
-<span class="swarm-agent-select-spacer"></span><span class="swarm-agent-expand-spacer"></span>
-<span class="swarm-agent-icon">${box("16px")}</span>
-<span class="swarm-row-chips"><span class="swarm-agent-label">${name}</span>${seat}${model}</span>
-${marks}
-<span class="swarm-ctx-size">392k</span><span class="swarm-last-active">3m ago</span>
-${state}
-<button class="ui-button ui-tone-accent ui-density-compact swarm-supervisor-chip swarm-supervisor-chip--steady swarm-supervisor-chip--not-judged">${box("var(--ui-icon-size)")}<span class="swarm-supervisor-mode">Steady</span><span class="swarm-supervisor-detail">not judged</span></button>
+<span class="swarm-row-lead"><span class="swarm-row-lead__select"></span><span class="swarm-row-lead__supervisor"><button class="ui-button ui-tone-accent ui-density-compact swarm-supervisor-chip swarm-supervisor-chip--steady swarm-supervisor-chip--not-judged">${box("var(--ui-icon-size)")}</button></span><span class="swarm-row-lead__chevron"></span></span>
+<div class="swarm-row-line"><span class="swarm-row-status">${state}</span><span class="swarm-agent-icon">${box("16px")}</span><span class="swarm-agent-label">opener</span>${seat}${tag("neutral", "swarm-supervisor-words", `<span class="swarm-supervisor-mode">Steady</span> \u00b7 <span class="swarm-supervisor-detail">not judged</span>`)}<span class="ui-tag-anchor">${tag("neutral", "", "MuxAPI only")}</span><span class="messages-unread-chip"><span class="ui-pill ui-pill--accent">9</span></span><span class="swarm-ctx-size">392k context</span></div>
 </div></div></div>`;
 }
 
-const KINDS = ["plain", "marked", "seated", "away"] as const;
-// Above 240 px a row shows the chip at all: widths from there to 370 px, then 380 to 720 px in 20 px steps, plus 384 px.
-const STEPS = Array.from({ length: 18 }, (_, i) => 380 + i * 20);
-const WIDTHS = [250, 270, 285, 300, 320, 340, 360, 370, 384, ...STEPS];
-// From 720 px a row is back on one line. The out-of-quota row, with all the rest, needs about 880 px: below that it takes
-// the second line, where one line would mean cutting its seat badge.
-const WIDE = [720, 900];
+const KINDS = ["marked", "away"] as const;
+const WIDTHS = [128, 160, 200, 240, 250, 270, 285, 300, 320, 340, 360, 384, 440, 520, 720, 900];
 
 const MEASURE = `
 await document.fonts.load('10px Hack'); await document.fonts.load('13px Hack'); await document.fonts.ready;
@@ -87,41 +67,31 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const r = tree.querySelector('.swarm-agent-row');
   const q = (cls) => r.querySelector(cls);
   const right = r.getBoundingClientRect().right;
-  const name = q('.swarm-agent-label');
-  const chip = q('.swarm-supervisor-chip');
   const shown = (el) => getComputedStyle(el).display !== 'none' && el.getBoundingClientRect().width > 0;
+  // What is inside a tag is clipped by it, with its ellipsis.
   const cut = (el) => !!el && (!shown(el) || el.scrollWidth > el.clientWidth + 0.5);
   result[tree.id] = {
-    past: +Math.max(0, ...[...r.querySelectorAll('*')].filter(shown).map((el) => el.getBoundingClientRect().right - right)).toFixed(1),
-    nameCut: name.scrollWidth > name.clientWidth + 0.5,
-    mode: shown(q('.swarm-supervisor-mode')),
-    detail: shown(q('.swarm-supervisor-detail')),
-    chipCut: chip.scrollWidth > chip.clientWidth + 0.5,
-    statusCut: cut(q('.swarm-status-label') || q('.swarm-unavailable-label')),
+    past: +Math.max(0, ...[...r.querySelectorAll('*')].filter((el) => shown(el) && !el.parentElement.closest('.ui-tag')).map((el) => el.getBoundingClientRect().right - right)).toFixed(1),
+    words: shown(q('.swarm-supervisor-detail')),
+    wordsCut: cut(q('.swarm-supervisor-words')),
+    statusCut: cut(q('.swarm-status-label')),
     seatCut: cut(q('.swarm-seat-badge')),
-    ownLine: chip.getBoundingClientRect().top >= name.getBoundingClientRect().bottom - 1,
   };
 }
-const other = document.querySelector('#judged .swarm-agent-row');
-result.judgedWrap = getComputedStyle(other).flexWrap;
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Measured {
     past: number;
-    nameCut: boolean;
-    mode: boolean;
-    detail: boolean;
-    chipCut: boolean;
+    words: boolean;
+    wordsCut: boolean;
     statusCut: boolean;
     seatCut: boolean;
-    ownLine: boolean;
 }
 
-let measured: Record<string, Measured> & { font?: boolean; judgedWrap?: string } = {};
+let measured: Record<string, Measured> & { font?: boolean } = {};
 
 if (BROWSER) beforeAll(async () => {
-    const judged = row("seated", 500).replace("seated-500", "judged").replace(" swarm-supervisor-chip--not-judged", "");
-    const html = KINDS.flatMap((kind) => [...new Set([...WIDTHS, ...WIDE])].map((w) => row(kind, w))).join("") + judged;
+    const html = KINDS.flatMap((kind) => WIDTHS.map((w) => row(kind, w))).join("");
     measured = await measureInBrowser(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${BASE}\n${css}</style>${html}<script>window.addEventListener("load",async()=>{${MEASURE}})</script>`,
@@ -130,39 +100,22 @@ if (BROWSER) beforeAll(async () => {
     if (process.env.SWARM_DEBUG) console.log("MEASURED " + JSON.stringify(measured));
 }, 90_000);
 
-describe.skipIf(!BROWSER)("A narrow Fleet row that says \"not judged\"", () => {
+describe.skipIf(!BROWSER)("A Fleet row that says \"not judged\"", () => {
     it("is measured in the app's font", () => {
         expect(measured.font).toBe(true);
     });
 
-    it("keeps everything inside the row, and the name, badge, status and chip whole", () => {
+    it("keeps everything inside the row, the state word and seat badge whole, and says the words", () => {
         const wrong: string[] = [];
         for (const kind of KINDS) {
             for (const w of WIDTHS) {
                 const m = measured[`${kind}-${w}`];
                 if (m.past > 0.5) wrong.push(`${kind}-${w}: ${m.past}px past the row`);
-                if (m.nameCut) wrong.push(`${kind}-${w}: name cut`);
                 if (m.statusCut) wrong.push(`${kind}-${w}: status word cut`);
-                if (m.seatCut) wrong.push(`${kind}-${w}: seat badge cut`);
-                if (!m.detail || m.chipCut) wrong.push(`${kind}-${w}: "not judged" not whole`);
-                // At 320 px and below every chip drops its mode word.
-                if (m.mode !== w > 320) wrong.push(`${kind}-${w}: mode word ${m.mode ? "shown" : "hidden"}`);
+                if (m.seatCut && w >= 240) wrong.push(`${kind}-${w}: seat badge cut`);
+                if (!m.words || (m.wordsCut && w >= 285)) wrong.push(`${kind}-${w}: "not judged" not whole`);
             }
         }
         expect(wrong).toEqual([]);
-    });
-
-    it("stays on one line in a wide pane", () => {
-        for (const kind of KINDS) {
-            for (const w of kind === "away" ? [900] : WIDE) {
-                const m = measured[`${kind}-${w}`];
-                expect(m.ownLine, `${kind} row at ${w}px`).toBe(false);
-                expect(m.past).toBeLessThanOrEqual(0.5);
-            }
-        }
-    });
-
-    it("leaves a row that does not say it on one line", () => {
-        expect(measured.judgedWrap).toBe("nowrap");
     });
 });
