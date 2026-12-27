@@ -157,6 +157,18 @@ describe("every job that checks out the repository retries the checkout", () => 
                     if (!(/uses:\s*actions\/checkout@/.test(final) && final.includes(`steps.${retryId}.outcome == 'failure'`))) {
                         failures.push(`${file}:${job.id} after checkout ${id}: no final checkout attempt`);
                     }
+                    const coreFiles = ["ci-pr.yml", "input-handler-guardrails.yml", "ci-nightly-build.yml"];
+                    if (coreFiles.includes(file)) {
+                        if (!/^\s+timeout-minutes:\s*\d+/m.test(step)) {
+                            failures.push(`${file}:${job.id} checkout ${id}: no timeout-minutes`);
+                        }
+                        if (!/^\s+timeout-minutes:\s*\d+/m.test(retry)) {
+                            failures.push(`${file}:${job.id} retry checkout ${retryId}: no timeout-minutes`);
+                        }
+                        if (!/^\s+timeout-minutes:\s*\d+/m.test(final)) {
+                            failures.push(`${file}:${job.id} final checkout: no timeout-minutes`);
+                        }
+                    }
                     i += 4;
                 }
             }
