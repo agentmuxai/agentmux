@@ -104,7 +104,11 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
             continue;
         }
         crate::backend::blockcontroller::core::persist_last_failure(&block.oid, None, &Some(state.mstore.clone()), &Some(state.event_bus.clone()));
-        cleared.push(Failed { block_id: block.oid.clone(), failed_at_ms: failure.at_ms });
+        cleared.push(Failed {
+            block_id: block.oid.clone(),
+            failed_at_ms: failure.at_ms,
+            reason: super::resume::FailedReason::from_title(&failure.title),
+        });
     }
     drop(tried);
     if !cleared.is_empty() {

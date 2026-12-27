@@ -114,9 +114,19 @@ function BacklogGroupView(props: {
             void placeDropped(props.model, props.group, id);
         }
     );
+    // The list's id wins. A slug counts only for a holder that recorded no id, so two
+    // known ids that share a slug stay two holders.
     const busyOn = () => {
-        const who = props.group.uid || props.group.key;
-        return who ? props.holding(who) : undefined;
+        const uid = props.group.uid;
+        const slug = props.group.key;
+        if (uid) {
+            const byUid = props.holding(uid);
+            if (byUid?.claimed_by_uid === uid) return byUid;
+        }
+        if (!slug) return undefined;
+        const bySlug = props.holding(slug);
+        if (bySlug && !bySlug.claimed_by_uid && bySlug.claimed_by === slug) return bySlug;
+        return undefined;
     };
     return (
         <div ref={el} class="kanban-group" classList={{ "kanban-drop--hover": hover() }}>

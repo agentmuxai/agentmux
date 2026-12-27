@@ -328,7 +328,7 @@ async fn a_sign_in_names_only_the_panes_whose_turn_failed_on_the_login() {
     let elsewhere = pane(&state, &tab, "r4", "Elsewhere", "acct-b", Some(failure("auth", None, None)), false).await;
 
     let told = clear_signed_out_panes(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
-    assert_eq!(told, vec![Failed { block_id: signed_out.clone(), failed_at_ms: Some(1_700_000_000_000) }]);
+    assert_eq!(told, vec![Failed { block_id: signed_out.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(clear_signed_out_panes(&state.mstore, &state.identity_store, &state.event_bus, "acct-a").is_empty(), "the failure is cleared: a second report of the sign-in names no one");
     assert!(stored_failure(&state, &limited).is_some() && stored_failure(&state, &elsewhere).is_some());
     cleanup(&[&signed_out, &fine, &limited, &elsewhere]);
@@ -378,7 +378,7 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
 
     let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
     assert_eq!(cleared, 1);
-    assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000) }]);
+    assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(stored_failure(&state, &moved).is_none(), "the failure is cleared at the relink");
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let (next, _guard) = crate::backend::reactive::held_notes::attach(&moved, "x");
@@ -389,6 +389,26 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
     assert_eq!(switch::panes_to_tell("operator", signed_out.clone(), &ids), signed_out);
     assert!(switch::panes_to_tell("operator", signed_out.clone(), &[]).is_empty(), "a pane that didn't restart is not told");
     assert!(switch::panes_to_tell(failover::ACTOR_EXPIRED, signed_out, &ids).is_empty(), "login_expiry::resume tells its own");
+    cleanup(&[&moved]);
+}
+
+#[tokio::test]
+async fn a_rebind_for_an_agent_with_no_account_linked_records_no_account_linked_reason() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let mut failed = failure("auth", None, None);
+    failed["title"] = json!(crate::agents::failure::NO_ACCOUNT_LINKED_TITLE);
+    failed["atMs"] = json!(1_700_000_000_000u64);
+    let moved = pane(&state, &tab, "nolink1", "NoLink", "old", Some(failed), false).await;
+    let before = failed_panes(&state.mstore, &state.identity_store, "nolink1", "claude");
+
+    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
+    assert_eq!(cleared, 1);
+    assert_eq!(signed_out, vec![Failed {
+        block_id: moved.clone(),
+        failed_at_ms: Some(1_700_000_000_000),
+        reason: FailedReason::NoAccountLinked,
+    }]);
     cleanup(&[&moved]);
 }
 
