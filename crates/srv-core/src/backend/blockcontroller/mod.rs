@@ -44,6 +44,8 @@ pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
 mod queued_from;
+pub mod waiting_others;
+mod waiting_prompt;
 pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
 pub mod one_live_pane;
@@ -369,6 +371,12 @@ pub trait Controller: Send + Sync {
     /// Take out of this controller's queue the messages the person typed that no turn has run, as they typed them
     /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
     fn take_waiting_typed(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Take out the messages of others that no turn has run, in the order they came ([`waiting_others`]). Move here carries
+    /// them to the pane the agent goes to.
+    fn take_waiting_others(&self) -> Vec<waiting_others::WaitingOther> {
         Vec::new()
     }
 

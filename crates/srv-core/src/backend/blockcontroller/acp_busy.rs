@@ -378,7 +378,7 @@ impl BusyWait {
             return;
         }
         let Some(sid) = inner.session_id.clone() else { return };
-        inner.pending_prompt = Some(self.prompt.clone());
+        inner.pending_prompt = Some(self.prompt.clone().into());
         inner.pending_failed_write = false;
         flush_held_prompt(
             &self.block_id,

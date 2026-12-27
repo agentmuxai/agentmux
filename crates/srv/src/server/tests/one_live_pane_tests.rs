@@ -589,6 +589,82 @@ async fn a_message_that_waits_behind_a_turn_comes_along_to_the_pane_the_agent_go
     }
 }
 
+/// A message from another agent for pane `id`, the whole way one goes to an agent that is not in a turn it can join.
+async fn from_agent(state: &AppState, id: &str, text: &str) {
+    use crate::server::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+    let from = crate::backend::message_origin::MessageOrigin::from_sender("agent1");
+    run_agent_turn(&AgentTurnDeps::from_state(state), id.to_string(), text.to_string(), None, TurnRegistration::Skip, from, Vec::new()).await.unwrap();
+}
+
+/// Two messages from another agent and one the person typed wait in the pane the agent leaves. The typed one goes to the
+/// message box. The other two go to the agent in its new pane, in order, each once and with the marker they came with; one it
+/// can't take there waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_from_other_agents_that_wait_go_to_the_agent_in_its_new_pane() {
+    use blockcontroller::waiting_others;
+    let state = test_state();
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+            let e: crate::backend::mps_events::WordsReturnedEvent = serde_json::from_value(e.data.clone().unwrap()).unwrap();
+            sink.lock().unwrap().extend(e.messages.into_iter().map(|m| m.text));
+        }
+    }));
+    let sent = ["[JEKT:FROM=agent1 TO=me MSGID=m1]\nfirst", "[JEKT:FROM=agent1 TO=me MSGID=m2]\nsecond"];
+    for kind in ["acp", "msp", "app-server", "subprocess"] {
+        for signed_out in [false, true] {
+            let case = format!("{kind}, signed out: {signed_out}");
+            let Some(agent) = Agent::new(kind) else { return };
+            let holder = agent.pane(&state, None);
+            show(&state, &holder);
+            if kind == "subprocess" {
+                message(&state, &holder).await.unwrap();
+            }
+            assert_eq!(agent.starts(1).await, 1, "{case}");
+            from_agent(&state, &holder, sent[0]).await;
+            message(&state, &holder).await.unwrap();
+            from_agent(&state, &holder, sent[1]).await;
+            // With a row, a turn asks for an account, which the stand-in has none of.
+            if signed_out {
+                named(&state, &agent);
+            }
+            let here = agent.pane(&state, Some(&holder));
+
+            in_a_turn(&holder, false);
+            crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+            assert_eq!(std::mem::take(&mut *told.lock().unwrap()), ["hello"], "{case}: what the person typed, and nothing else");
+            let left = blockcontroller::get_controller(&holder).unwrap().take_waiting_others();
+            assert!(left.is_empty(), "{case}: {left:?}");
+
+            // The first starts a process of its own where each turn is one, and the others wait there for theirs.
+            let waits_there = if signed_out { 0 } else if kind == "subprocess" { 1 } else { 2 };
+            let mut there = Vec::new();
+            for _ in 0..200 {
+                there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default());
+                if there.len() >= waits_there && (signed_out || waiting_others::next_for(&agent.uid, 0).is_none()) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default());
+            let texts: Vec<&str> = there.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, sent[2 - waits_there..], "{case}");
+            if signed_out {
+                for text in sent {
+                    let next = waiting_others::next_for(&agent.uid, 0).unwrap_or_else(|| panic!("{case}: {text} is gone"));
+                    assert_eq!(next.text, text, "{case}: it waits for the agent");
+                    waiting_others::given(&agent.uid, &next);
+                }
+            }
+            assert_eq!(waiting_others::next_for(&agent.uid, 0), None, "{case}: each once");
+            assert_eq!(told.lock().unwrap().len(), 0, "{case}");
+            end(&[&here, &holder]);
+        }
+    }
+}
+
 /// Codex app-server's stand-in: it answers everything it is asked, and refuses every turn.
 const REFUSES_TURNS: &str = r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n");
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {

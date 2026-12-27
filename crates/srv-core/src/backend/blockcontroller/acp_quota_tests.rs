@@ -214,7 +214,7 @@ async fn a_refused_option_switch_with_a_queued_prompt_closes_the_attempt_without
     {
         let mut inner = p.controller.inner.lock().unwrap();
         inner.option_switches.insert(77, (tx, None));
-        inner.pending_prompt = Some("queued".to_string());
+        inner.pending_prompt = Some("queued".to_string().into());
     }
     p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 77, "error": { "code": -32000, "message": "model not allowed" } }).to_string());
 

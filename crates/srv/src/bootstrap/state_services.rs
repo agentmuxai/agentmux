@@ -66,6 +66,7 @@ pub fn install_state_hooks(state: &AppState) {
     crate::server::jekt_cold::install(state);
     // A parked agent no pane shows is sent the input held for it while its model API was out.
     crate::server::held_input::install(state);
+    crate::server::carried_messages::install(state);
 
     // Agent panes no window reconnected to after the restart get their controller a minute in.
     crate::server::controller_backstop::install(state);
