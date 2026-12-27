@@ -4,7 +4,7 @@
 // The windowed card list: a short one is drawn whole, a long one draws the cards near the view between two
 // spacers that keep its length, and a scroll moves the window.
 
-import { cleanup, render } from "@solidjs/testing-library";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WINDOW_MIN, WindowedList, windowRange } from "./kanban-window";
@@ -62,6 +62,27 @@ describe("WindowedList", () => {
     }
     const rows = (c: HTMLElement) => [...c.querySelectorAll(".row")].map((r) => r.textContent);
     const spacers = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".kanban-window__spacer")].map((s) => s.style.height);
+
+    it("draws the kept card out of view, in its place, and keeps its element as the view reaches it", () => {
+        const kept = `t${WINDOW_MIN * 3 - 1}`;
+        const { container } = render(() => (
+            <div class="scroller" style={{ "overflow-y": "auto" }}>
+                <WindowedList items={items(WINDOW_MIN * 3)} keep={kept} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
+            </div>
+        ));
+        const drawn = rows(container);
+        expect(drawn[drawn.length - 1]).toBe(kept);
+        expect(drawn.length).toBeLessThan(WINDOW_MIN);
+        // Room for the cards skipped between the band and it, and no spacer past the list's last card.
+        const last = [...container.querySelectorAll<HTMLElement>(".kanban-window__item")].pop() as HTMLElement;
+        expect(parseFloat(last.style.marginTop)).toBeGreaterThan(1000);
+        expect(spacers(container)).toHaveLength(0);
+        const element = last.querySelector(".row");
+        scrollTop = WINDOW_MIN * 3 * 96;
+        fireEvent.scroll(container.querySelector(".scroller") as HTMLElement);
+        expect([...container.querySelectorAll(".row")].pop()).toBe(element);
+        expect(last.style.marginTop).toBe("");
+    });
 
     it("draws a short list whole, with no window around it", () => {
         const { container } = list(WINDOW_MIN);
