@@ -1,0 +1,284 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A message that waits for a lead which can't be told: the lead was stopped, has no pane, can't work or can't be started. The live
+//! environment, the global handler and real persistent controllers, as in `leader_waiting_note_tests`.
+//!
+//! Each test runs in a program of its own: the store, the desk and the handler are the process's.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use super::note_tests::{a_message_for_beeb, runtime, within_five_seconds, IdleLead, LEAD_BLOCK};
+use super::*;
+use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED, META_STOPPED_BY_AGENTMUX};
+use crate::backend::blockcontroller::persistent::PersistentSubprocessController;
+use crate::backend::blockcontroller::{delete_controller, register_controller};
+use crate::backend::obj::Block;
+use crate::backend::reactive::{get_global_handler, held_notes};
+use crate::test_support::ran_in_own_process;
+
+const WORKER_BLOCK: &str = "block-beeb";
+
+/// Beeb, whose message waits, in a pane with a running process.
+struct Worker(tokio::sync::mpsc::Receiver<String>);
+
+impl Worker {
+    fn open() -> Worker {
+        let controller = Arc::new(PersistentSubprocessController::new("tab-1".into(), WORKER_BLOCK.into(), None, None, None, None));
+        controller.set_self_ref();
+        let stdin = controller.take_stdin_for_test();
+        register_controller(WORKER_BLOCK, controller);
+        get_global_handler().register_agent("beeb", WORKER_BLOCK, None).unwrap();
+        Worker(stdin)
+    }
+
+    /// What it was told, until nothing more comes for a while.
+    fn told(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut quiet = 0;
+        while quiet < 40 {
+            match self.0.try_recv() {
+                Ok(line) => (quiet, _) = (0, lines.push(line)),
+                Err(_) => quiet += 1,
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        lines
+    }
+}
+
+/// A server layer that says what the test needs, and counts the starts.
+#[derive(Default)]
+struct Desk {
+    cannot_work: Option<String>,
+    refuses: Option<String>,
+    on_start: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+static STARTS: AtomicUsize = AtomicUsize::new(0);
+
+impl LeadDesk for Desk {
+    fn cannot_work(&self, _block_id: &str) -> Option<String> {
+        self.cannot_work.clone()
+    }
+    fn start(&self, uid: &str) -> Result<(), String> {
+        assert_eq!(uid, "uid-agenty");
+        STARTS.fetch_add(1, Ordering::SeqCst);
+        if let Some(why) = &self.refuses {
+            return Err(why.clone());
+        }
+        if let Some(start) = &self.on_start {
+            start();
+        }
+        Ok(())
+    }
+}
+
+fn mark_lead(key: &str, value: &str) {
+    mark(LEAD_BLOCK, key, value);
+}
+
+fn mark(block: &str, key: &str, value: &str) {
+    let store = store().unwrap();
+    let mut pane = store.get::<Block>(block).unwrap().unwrap();
+    pane.meta.insert(key.to_string(), serde_json::json!(value));
+    store.update(&mut pane).unwrap();
+}
+
+fn row() -> WaitingRow {
+    store().unwrap().jekt_waiting_get("uid-beeb", "m-1").unwrap().expect("the message is recorded")
+}
+
+fn with_the_person() -> bool {
+    super::super::jekt_wait_panel::view(&store().unwrap(), WORKER_BLOCK).raised == ["m-1"]
+}
+
+/// Beeb's message is with the person, and Beeb was told so once, with `why`.
+fn assert_passed_on_once(worker: &mut Worker, why: &str) {
+    assert!(within_five_seconds(with_the_person), "the person's card is drawn for the message at once");
+    let view = super::super::jekt_wait_panel::view(&store().unwrap(), WORKER_BLOCK);
+    assert_eq!((view.waiting, view.lead.as_str()), (0, ""), "the pane does not say that it waits for the lead");
+    let told = worker.told();
+    assert_eq!(told.len(), 1, "once: {told:?}");
+    assert!(told[0].contains("passed to the person") && told[0].contains(why), "{}", told[0]);
+}
+
+#[test]
+fn a_lead_somebody_stopped_is_not_started_and_the_message_goes_to_the_person_at_once() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+
+    arrived(a_message_for_beeb(), None);
+
+    assert_passed_on_once(&mut worker, "is stopped");
+    assert_eq!(row().decided_by, "lead-stopped");
+    assert_eq!(lead.reads(Duration::from_millis(300)), None, "the note does not start it");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 0);
+    let (first, _held) = held_notes::attach(LEAD_BLOCK, "good morning");
+    assert!(first.contains("passed to the person") && first.contains("m-1"), "its next turn carries a note about it: {first}");
+}
+
+#[test]
+fn a_lead_agentmux_stopped_by_itself_is_told_as_any_other() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let mut lead = IdleLead::open();
+    attach_desk(Box::new(Desk::default()));
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+    mark_lead(META_STOPPED_BY_AGENTMUX, "idle");
+
+    arrived(a_message_for_beeb(), None);
+
+    assert!(lead.reads(Duration::from_secs(5)).is_some(), "the lead reads the note");
+    assert_eq!(row().state, WaitState::Waiting);
+}
+
+#[test]
+fn a_lead_without_a_process_that_nobody_stopped_is_started_and_told_once() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let mut lead = IdleLead::open();
+    get_global_handler().unregister_agent("agenty");
+    attach_desk(Box::new(Desk { on_start: Some(Box::new(|| get_global_handler().register_agent("agenty", LEAD_BLOCK, None).unwrap())), ..Desk::default() }));
+
+    arrived(a_message_for_beeb(), None);
+
+    assert!(lead.reads(Duration::from_secs(5)).is_some(), "the lead is started and reads the note");
+    assert_eq!(lead.reads(Duration::from_millis(300)), None, "once");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 1);
+    assert_eq!(row().state, WaitState::Waiting, "it waits for the lead");
+}
+
+#[test]
+fn a_lead_that_cannot_be_started_passes_the_message_on_once_with_the_reason() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = (IdleLead::open(), Worker::open());
+    get_global_handler().unregister_agent("agenty");
+    attach_desk(Box::new(Desk { refuses: Some("capacity: 8 agents run".into()), ..Desk::default() }));
+
+    arrived(a_message_for_beeb(), None);
+    assert_passed_on_once(&mut worker, "capacity: 8 agents run");
+    assert_eq!(row().decided_by, "lead-not-reached");
+
+    arrived(a_message_for_beeb(), None);
+    tick(&store().unwrap());
+    assert!(worker.told().is_empty(), "a repeat and the timer say nothing more");
+}
+
+#[test]
+fn a_lead_that_cannot_work_passes_the_message_on_once_with_the_reason() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk { cannot_work: Some("Out of quota".into()), ..Desk::default() }));
+
+    arrived(a_message_for_beeb(), None);
+
+    assert_passed_on_once(&mut worker, "Out of quota");
+    assert_eq!(lead.reads(Duration::from_millis(300)), None, "a note it can't answer is not sent to it");
+}
+
+#[test]
+fn a_lead_with_no_pane_passes_the_message_on_at_once() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    get_global_handler().unregister_agent("agenty");
+    delete_controller(LEAD_BLOCK);
+    store().unwrap().delete::<Block>(LEAD_BLOCK).unwrap();
+
+    arrived(a_message_for_beeb(), None);
+
+    assert_passed_on_once(&mut worker, "has no open pane");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_lead_stopped_after_it_was_told_passes_the_message_on_at_the_next_look() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    arrived(a_message_for_beeb(), None);
+    assert!(lead.reads(Duration::from_secs(5)).is_some());
+    tick(&store().unwrap());
+    assert_eq!(row().state, WaitState::Waiting, "a lead that runs keeps its 30 minutes");
+
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+    tick(&store().unwrap());
+
+    assert_passed_on_once(&mut worker, "is stopped");
+    tick(&store().unwrap());
+    assert!(worker.told().is_empty(), "once");
+}
+
+#[test]
+fn a_worker_somebody_stopped_too_is_not_started_to_be_told() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    mark_lead(META_DESIRED, DESIRED_STOPPED);
+    mark(WORKER_BLOCK, META_DESIRED, DESIRED_STOPPED);
+
+    arrived(a_message_for_beeb(), None);
+
+    assert!(within_five_seconds(with_the_person));
+    assert!(worker.told().is_empty(), "a note does not start it");
+    let (first, _held) = held_notes::attach(WORKER_BLOCK, "good morning");
+    assert!(first.contains("m-1"), "its next turn says whom the message waits for: {first}");
+}
+
+/// AgentMux restarts with a message waiting. Its lead has no process, no controller and no registration yet, and nobody stopped it.
+#[test]
+fn a_restart_of_agentmux_does_not_pass_a_waiting_message_to_the_person() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    get_global_handler().unregister_agent("agenty");
+    delete_controller(LEAD_BLOCK);
+    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "" };
+    store().unwrap().jekt_waiting_add(&waiting, agentmux_common::time::now_secs() as i64).unwrap();
+
+    for _ in 0..3 {
+        assert_eq!(tick(&store().unwrap()), 0);
+    }
+
+    assert_eq!(row().state, WaitState::Waiting);
+    assert!(!with_the_person());
+    assert!(worker.told().is_empty(), "nobody is told anything");
+}
