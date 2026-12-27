@@ -140,6 +140,17 @@ async fn a_left_agents_process_has_ended_before_the_pane_names_the_arriving_one(
 }
 
 #[tokio::test]
+async fn an_agent_given_a_pane_does_not_keep_the_backdrop_left_in_it() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let meta = serde_json::json!({ "view": "agent", "backdrop": { "kind": "builtin", "id": "amber" } });
+    let block = steps::create_agent_block(&state, &tab, meta, false).await.unwrap();
+    steps::fill_existing_pane(&state, &block, serde_json::json!({ "agentId": "made-up" })).await.unwrap();
+    let meta = state.mstore.must_get::<crate::backend::obj::Block>(&block).unwrap().meta;
+    assert!(!meta.contains_key("backdrop"), "{meta:?}");
+}
+
+#[tokio::test]
 async fn a_pane_given_an_agent_while_the_left_one_ends_keeps_that_agent() {
     let state = test_state();
     let tab = new_tab(&state).await;
