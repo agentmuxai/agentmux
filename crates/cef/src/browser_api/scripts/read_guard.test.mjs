@@ -304,6 +304,24 @@ describe("read_guard: the words it answers that could be a key", () => {
         }
     });
 
+    it("are those that an element named for copying holds, and one whose shadow root a Copy, Reveal or Show button is in", () => {
+        const holding = (tag, value, mode, inside) => {
+            guard(`<div><i></i><${tag} value=${value}></${tag}></div>`, (doc) => (doc.querySelector(tag).attachShadow({ mode }).innerHTML = inside));
+            return words();
+        };
+        const button = (name) => `<style>b{}</style><p><b></b><button aria-label="${name}"></button></p>`;
+        for (const [tag, mode, name] of [["made-copy-button", "open", ""], ["made-copy-button", "closed", ""], ["made-secret", "open", "Copy"], ["made-secret", "open", "Reveal"], ["made-secret", "open", "Show"]]) {
+            expect(holding(tag, KEY, mode, button(name)), `${tag}, ${mode}, ${name}`).toEqual([KEY]);
+        }
+        expect(holding("made-copy-button", "https://made-up.example/Some/Long-Path_1", "open", button("Copy"))).toEqual([]);
+        expect(holding("made-secret", KEY, "open", button("More"))).toEqual([]);
+    });
+
+    it("are found in an element with a shadow root, also when its own button comes after the one in the root", () => {
+        guard(`<made-secret><i data-k=${KEY}></i><b></b><button>Copy</button></made-secret>`, (doc) => (doc.querySelector("made-secret").attachShadow({ mode: "open" }).innerHTML = "<b></b><button>Copy</button>"));
+        expect(words()).toEqual([KEY]);
+    });
+
     it("are looked for once in a box, however many buttons are in it", () => {
         guard(`<div id=box>${`<i data-k=${KEY}></i> <button>Copy</button> <button>Show</button> `.repeat(50)}</div>`);
         const { querySelectorAll } = window.Element.prototype;
