@@ -329,9 +329,19 @@ pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, va
 fn announce_account(state: &AppState, agent_id: &str, account_id: &str, valid: bool) {
     state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
     state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(agent_id, &(), vec![], 0);
+    let is_bad = state
+        .identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
     // A new key the provider accepted proves the account works (#2237).
     if valid {
         crate::server::account_episodes::after_sign_in(account_id);
+    } else if !is_bad {
+        // Saving a new key value on an account lifts the refused sign-in of the panes on that account,
+        // without telling them they are signed in until a check or turn proves it.
+        crate::server::account_episodes::clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, account_id);
     }
 
     // The subagent watcher can have resolved this agent's config dir before this binding landed and keep

@@ -497,3 +497,124 @@ async fn linking_an_invalid_or_expired_api_key_keeps_failure_and_held_message_wh
     assert!(after_api_unknown.meta.get("agent:last_failure").is_none(), "link_account with an unchecked key clears stored auth failure");
     assert!(held_wake_notified().await, "link_account with an unchecked key wakes held messages");
 }
+
+#[tokio::test]
+async fn an_agent_pane_blocked_at_launch_on_sign_in_updates_state_on_link_and_key_replacement() {
+    let mut h = harness();
+
+    let accounts = vec![
+        ("acct-key-valid-lb", "anthropic", "api_key", "valid"),
+        ("acct-key-unknown-lb", "anthropic", "api_key", "unknown"),
+        ("acct-key-invalid-lb", "anthropic", "api_key", "invalid"),
+        ("acct-plan-oauth-lb", "claude", "oauth", "valid"),
+    ];
+    for (id, provider, kind, status) in accounts {
+        let account = IdentityAccount {
+            id: id.into(),
+            name: id.into(),
+            provider: provider.into(),
+            kind: kind.into(),
+            display_name: id.into(),
+            secret_ref: SecretRef::PlaintextDev { plaintext_dev: "secret".into() },
+            context: json!({}),
+            status: status.into(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        h.state.mstore.identity_upsert(&account).unwrap();
+        h.state.identity_store.identity_upsert(&account).unwrap();
+    }
+
+    let make_blocked_pane = |h: &Harness, agent_id: &str, provider: &str| -> String {
+        h.agent(agent_id, agent_id);
+        let blk_id = uuid::Uuid::new_v4().to_string();
+        let mut block = Block { oid: blk_id.clone(), ..Default::default() };
+        block.meta.insert("view".to_string(), json!("agent"));
+        block.meta.insert("agentId".to_string(), json!(agent_id));
+        block.meta.insert("agentProvider".to_string(), json!(provider));
+        block.meta.insert(crate::backend::agent_state::LAUNCH_BLOCKED_META_KEY.to_string(), json!(crate::backend::agent_state::LAUNCH_BLOCKED_SIGN_IN));
+        block.meta.insert(crate::backend::agent_state::LAUNCH_BLOCKED_AT_META_KEY.to_string(), json!(1_000_u64));
+        h.state.mstore.insert(&mut block).unwrap();
+
+        let tab = Tab { oid: format!("tab-{agent_id}"), blockids: vec![blk_id.clone()], ..Default::default() };
+        h.state.mstore.insert(&mut tab.clone()).unwrap();
+        crate::backend::agent_state::test_support::register_stub(&blk_id, crate::backend::blockcontroller::BLOCK_CONTROLLER_PERSISTENT, crate::backend::blockcontroller::STATUS_INIT, false);
+        blk_id
+    };
+
+    let now = 2_000_u64;
+
+    // 1. Linking a key (unchecked/unknown or valid) clears the mark; state is not SignedOut
+    let blk_key = make_blocked_pane(&h, "agent-key-lb", "claude");
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_key, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-key-lb", "account_id": "acct-key-unknown-lb", "provider": "anthropic" })).await.unwrap();
+    assert_ne!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_key, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    let after_key: Block = h.state.mstore.must_get(&blk_key).unwrap();
+    assert!(after_key.meta.get(crate::backend::agent_state::LAUNCH_BLOCKED_META_KEY).is_none(), "mark removed on key link");
+
+    // 2. Plan sign-in (linking oauth plan account) clears the mark; state is not SignedOut
+    let blk_plan = make_blocked_pane(&h, "agent-plan-lb", "claude");
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_plan, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-plan-lb", "account_id": "acct-plan-oauth-lb", "provider": "claude" })).await.unwrap();
+    assert_ne!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_plan, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    let after_plan: Block = h.state.mstore.must_get(&blk_plan).unwrap();
+    assert!(after_plan.meta.get(crate::backend::agent_state::LAUNCH_BLOCKED_META_KEY).is_none(), "mark removed on plan sign-in");
+
+    // 3. Linking a bad key keeps the mark; state still is SignedOut
+    let blk_bad = make_blocked_pane(&h, "agent-bad-lb", "claude");
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_bad, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-bad-lb", "account_id": "acct-key-invalid-lb", "provider": "anthropic" })).await.unwrap();
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_bad, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    let after_bad: Block = h.state.mstore.must_get(&blk_bad).unwrap();
+    assert!(after_bad.meta.get(crate::backend::agent_state::LAUNCH_BLOCKED_META_KEY).is_some(), "bad key keeps mark");
+
+    // 4. Unlink keeps the mark; state still is SignedOut
+    let blk_unlink = make_blocked_pane(&h, "agent-unlink-lb", "claude");
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_unlink, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    h.call(COMMAND_UNLINK_AGENT_IDENTITY, json!({ "agent_id": "agent-unlink-lb", "provider": "claude" })).await.unwrap();
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_unlink, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    let after_unlink: Block = h.state.mstore.must_get(&blk_unlink).unwrap();
+    assert!(after_unlink.meta.get(crate::backend::agent_state::LAUNCH_BLOCKED_META_KEY).is_some(), "unlink keeps mark");
+
+    // 5. Replacing a refused key on the SAME account lifts the refused sign-in; state is not SignedOut
+    let blk_same = make_blocked_pane(&h, "agent-same-lb", "claude");
+    let acct_refused = IdentityAccount {
+        id: "acct-key-refused-lb".into(),
+        name: "acct-key-refused-lb".into(),
+        provider: "anthropic".into(),
+        kind: "api_key".into(),
+        display_name: "acct-key-refused-lb".into(),
+        secret_ref: SecretRef::PlaintextDev { plaintext_dev: "bad-secret".into() },
+        context: json!({}),
+        status: "invalid".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&acct_refused).unwrap();
+    h.state.identity_store.identity_upsert(&acct_refused).unwrap();
+    h.state.identity_store.agent_identity_link("agent-same-lb", "acct-key-refused-lb", "anthropic").unwrap();
+    let mut b: Block = h.state.mstore.must_get(&blk_same).unwrap();
+    b.meta.insert("agent:run_account".to_string(), json!("acct-key-refused-lb"));
+    b.meta.insert("agent:last_failure".to_string(), json!({ "code": "auth", "title": "Refused key" }));
+    h.state.mstore.update(&mut b).unwrap();
+    assert_eq!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_same, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+
+    let caller_ctx = crate::backend::rpc::context::RpcContext {
+        agent_id: "agent-same-lb".into(),
+        ..Default::default()
+    };
+    let upsert_req = crate::backend::rpc_types::IdentityAccountUpsertReq {
+        agent_id: "agent-same-lb".into(),
+        account_id: "acct-key-refused-lb".into(),
+        provider: "anthropic".into(),
+        name: "acct-key-refused-lb".into(),
+        kind: "api_key".into(),
+        secret: "new-working-key".into(),
+        validate: false,
+    };
+    crate::server::app_api::identity_account_upsert(&h.state, &caller_ctx, upsert_req).await.unwrap();
+    assert_ne!(crate::backend::agent_state::current_state_at(&h.state.mstore, &blk_same, now), Some(crate::backend::agent_state::AgentState::SignedOut));
+    let after_same: Block = h.state.mstore.must_get(&blk_same).unwrap();
+    assert!(after_same.meta.get("agent:last_failure").is_none(), "stored failure lifted on same-account key replacement");
+    assert!(after_same.meta.get(crate::backend::agent_state::LAUNCH_BLOCKED_META_KEY).is_none(), "launch_blocked lifted on same-account key replacement");
+}

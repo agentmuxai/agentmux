@@ -24,7 +24,7 @@ pub fn is_key(a: &IdentityAccount) -> bool {
 
 /// An API key marked invalid or expired cannot work, so linking it does not clear an auth failure.
 pub fn is_bad_key(a: &IdentityAccount) -> bool {
-    is_key(a) && (a.status == "invalid" || a.status == "expired")
+    (a.kind == "api_key" || is_key(a)) && (a.status == "invalid" || a.status == "expired")
 }
 
 /// Whether `a` can be the account of an agent whose (canonical) provider is `provider`: an account of that provider, or,
