@@ -8,9 +8,10 @@ use std::sync::Arc;
 use serde_json::json;
 
 use super::identity::register;
+use crate::backend::obj::{Block, Tab};
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::*;
-use crate::backend::storage::store::AgentInstance;
+use crate::backend::storage::store::{AgentInstance, IdentityAccount, SecretRef};
 use crate::server::tests::test_state;
 use crate::server::AppState;
 
@@ -249,4 +250,121 @@ async fn linking_or_unlinking_github_keeps_the_route_a_moved_agent_waits_for() {
     assert_eq!(pending_route::pending_of(&h.state.mstore, "moved-2"), Some(waiting.clone()), "linked");
     h.call(COMMAND_UNLINK_AGENT_IDENTITY, json!({ "agent_id": "moved-2", "provider": "github" })).await.unwrap();
     assert_eq!(pending_route::pending_of(&h.state.mstore, "moved-2"), Some(waiting), "unlinked");
+}
+
+#[tokio::test]
+async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_and_respects_sealed_env() {
+    let mut h = harness();
+    let account = IdentityAccount {
+        id: "acct-claude".into(),
+        name: "acct-claude".into(),
+        provider: "claude".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::OAuthConfigDir { dir: "/home/u/.claude-custom".into() },
+        context: json!({}),
+        status: "ok".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&account).unwrap();
+    h.state.identity_store.identity_upsert(&account).unwrap();
+
+    h.agent("agent-open", "Open Agent");
+
+    // An open pane for this agent (using real UUIDs so update_object_meta's ORef::parse succeeds):
+    let blk_open_id = uuid::Uuid::new_v4().to_string();
+    let mut block = Block { oid: blk_open_id.clone(), ..Default::default() };
+    block.meta.insert("view".to_string(), json!("agent"));
+    block.meta.insert("agentId".to_string(), json!("agent-open"));
+    block.meta.insert("cmd:env".to_string(), json!({ "EXISTING": "1" }));
+    h.state.mstore.insert(&mut block).unwrap();
+
+    // A pane with a sealed env value that cannot be opened:
+    let blk_sealed_id = uuid::Uuid::new_v4().to_string();
+    let mut block_sealed = Block { oid: blk_sealed_id.clone(), ..Default::default() };
+    block_sealed.meta.insert("view".to_string(), json!("agent"));
+    block_sealed.meta.insert("agentId".to_string(), json!("agent-open"));
+    block_sealed.meta.insert("cmd:env".to_string(), json!({
+        "UNOPENED": "agentmux-sealed-block-env:1:unopened_ciphertext",
+    }));
+    h.state.mstore.insert(&mut block_sealed).unwrap();
+
+    let tab = Tab { oid: "tab-open".to_string(), blockids: vec![blk_open_id.clone(), blk_sealed_id.clone()], ..Default::default() };
+    h.state.mstore.insert(&mut tab.clone()).unwrap();
+
+    // Path 1: link_agent_identity RPC
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-open", "account_id": "acct-claude", "provider": "claude" }))
+        .await
+        .unwrap();
+
+    let after_p1: Block = h.state.mstore.must_get(&blk_open_id).unwrap();
+    assert_eq!(after_p1.meta["cmd:env"]["CLAUDE_CONFIG_DIR"], "/home/u/.claude-custom");
+    assert_eq!(after_p1.meta["cmd:env"]["EXISTING"], "1");
+
+    let sealed_p1: Block = h.state.mstore.must_get(&blk_sealed_id).unwrap();
+    assert!(sealed_p1.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is left as it is");
+    assert_eq!(sealed_p1.meta["cmd:env"]["UNOPENED"], "agentmux-sealed-block-env:1:unopened_ciphertext");
+
+    // Path 2: app_api::identity::link_account
+    let account2 = IdentityAccount {
+        id: "acct-claude-2".into(),
+        name: "acct-claude-2".into(),
+        provider: "claude".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::OAuthConfigDir { dir: "/home/u/.claude-updated".into() },
+        context: json!({}),
+        status: "ok".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&account2).unwrap();
+    h.state.identity_store.identity_upsert(&account2).unwrap();
+
+    crate::server::app_api::link_account(&h.state, "agent-open", ("acct-claude-2", true), "claude", false)
+        .await
+        .unwrap();
+
+    let after_p2: Block = h.state.mstore.must_get(&blk_open_id).unwrap();
+    assert_eq!(after_p2.meta["cmd:env"]["CLAUDE_CONFIG_DIR"], "/home/u/.claude-updated");
+
+    let sealed_p2: Block = h.state.mstore.must_get(&blk_sealed_id).unwrap();
+    assert!(sealed_p2.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is still left as it is");
+    assert_eq!(sealed_p2.meta["cmd:env"]["UNOPENED"], "agentmux-sealed-block-env:1:unopened_ciphertext");
+
+    // Agy account: both AGENTMUX_AGY_HOME and AGY_CLI_FORCE_FILE_TOKEN_STORAGE are set
+    let account_agy = IdentityAccount {
+        id: "acct-agy".into(),
+        name: "acct-agy".into(),
+        provider: "agy".into(),
+        kind: "oauth".into(),
+        display_name: String::new(),
+        secret_ref: SecretRef::OAuthConfigDir { dir: "/home/u/.agy-custom".into() },
+        context: json!({}),
+        status: "ok".into(),
+        created_at: 0,
+        updated_at: 0,
+    };
+    h.state.mstore.identity_upsert(&account_agy).unwrap();
+    h.state.identity_store.identity_upsert(&account_agy).unwrap();
+
+    h.agent("agent-agy", "Agy Agent");
+    let blk_agy_id = uuid::Uuid::new_v4().to_string();
+    let mut block_agy = Block { oid: blk_agy_id.clone(), ..Default::default() };
+    block_agy.meta.insert("view".to_string(), json!("agent"));
+    block_agy.meta.insert("agentId".to_string(), json!("agent-agy"));
+    block_agy.meta.insert("cmd:env".to_string(), json!({}));
+    h.state.mstore.insert(&mut block_agy).unwrap();
+
+    let tab_agy = Tab { oid: "tab-agy".to_string(), blockids: vec![blk_agy_id.clone()], ..Default::default() };
+    h.state.mstore.insert(&mut tab_agy.clone()).unwrap();
+
+    h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-agy", "account_id": "acct-agy", "provider": "agy" }))
+        .await
+        .unwrap();
+
+    let after_agy: Block = h.state.mstore.must_get(&blk_agy_id).unwrap();
+    assert_eq!(after_agy.meta["cmd:env"]["AGENTMUX_AGY_HOME"], "/home/u/.agy-custom");
+    assert_eq!(after_agy.meta["cmd:env"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
 }
