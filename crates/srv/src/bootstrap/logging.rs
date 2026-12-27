@@ -3,7 +3,26 @@
 
 //! Split out of the single-file bootstrap module unchanged (SPEC_LARGE_FILE_MODULE_ANALYSIS_2026_09_30.md §4.3).
 
-/// Route `log` crate records into `tracing`, at info and above.
+/// The `log` -> `tracing` bridge, with one rule of its own: the network library's (`mdns-sd`) records are taken from
+/// WARN up only. Held here, ahead of the subscriber, so no `RUST_LOG` changes it.
+struct LogBridge(tracing_log::LogTracer);
+
+impl log::Log for LogBridge {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        let of_network_library = metadata.target().split("::").next() == Some("mdns_sd");
+        !(of_network_library && metadata.level() > log::Level::Warn) && self.0.enabled(metadata)
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            self.0.log(record);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Route `log` crate records into `tracing`, at info and above (`mdns-sd`: warnings and errors, see [`LogBridge`]).
 ///
 /// The subscriber is built by hand (`registry()...set_global_default`), which does
 /// not install the `log` -> `tracing` bridge that `.init()` would. So every record
@@ -17,7 +36,11 @@
 /// nothing, and the `EnvFilter` below still decides what is written. Returns whether
 /// the bridge was installed (it is not if another `log` logger already is).
 pub(crate) fn install_log_bridge() -> bool {
-    tracing_log::LogTracer::builder().with_max_level(log::LevelFilter::Info).init().is_ok()
+    let installed = log::set_boxed_logger(Box::new(LogBridge(tracing_log::LogTracer::new()))).is_ok();
+    if installed {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+    installed
 }
 
 /// What is written when `RUST_LOG` doesn't say.
