@@ -131,6 +131,28 @@ fn is_passphrase(token: &str) -> bool {
     token.split('-').count() >= 4 && token.split('-').all(|w| w.len() >= 2 && w.bytes().all(|b| b.is_ascii_lowercase()))
 }
 
+/// The symbols that passwords have most. In words and code two different ones seldom stand between letters, or three close together.
+const PASSWORD_MARKS: &str = "!@#$%^&*";
+
+/// Whether some [`WINDOW`] of `chars` has two different ones of [`PASSWORD_MARKS`] that each stand between letters or digits, or
+/// three different ones anywhere.
+fn has_password_marks(chars: &[char]) -> bool {
+    let plain = |at: Option<usize>| at.and_then(|at| chars.get(at)).is_some_and(|c| c.is_alphanumeric());
+    let marks: Vec<(usize, usize, bool)> = chars
+        .iter()
+        .enumerate()
+        .filter_map(|(at, c)| PASSWORD_MARKS.find(*c).map(|which| (at, which, plain(at.checked_sub(1)) && plain(Some(at + 1)))))
+        .collect();
+    marks.iter().enumerate().any(|(first, (from, ..))| {
+        let (mut any, mut between) = (0u32, 0u32);
+        for (_, which, inside) in marks[first..].iter().take_while(|(at, ..)| *at < from + WINDOW) {
+            any |= 1 << which;
+            between |= u32::from(*inside) << which;
+        }
+        between.count_ones() >= 2 || any.count_ones() >= 3
+    })
+}
+
 /// `2026-12-27T08:00:00Z`, also with parts of a second or an offset.
 fn is_timestamp(token: &str) -> bool {
     let b = token.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';')).as_bytes();
@@ -153,6 +175,7 @@ pub fn looks_shown_once(token: &str) -> bool {
     has_known_start(token)
         || has_mixed_run(token)
         || is_passphrase(token)
+        || has_password_marks(&chars)
         || token.split(|c: char| !c.is_ascii_uppercase()).any(|run| run.len() >= WINDOW)
         || (plain.len() >= WINDOW && changes_too_often(&plain, PIECES, 70))
         || changes_too_often(&chars, PIECES_WITH_SYMBOLS, 32)
