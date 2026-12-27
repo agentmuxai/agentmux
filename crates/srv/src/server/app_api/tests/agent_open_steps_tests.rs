@@ -316,12 +316,16 @@ async fn an_agent_that_runs_on_another_computer_is_refused_with_that_computers_n
     state.hostname = "here".to_string();
     state.lan_discovery.seed_peers_for_test(vec![
         peer("192.0.2.1", "attic", &["Wilma", "Twin"]),
-        peer("192.0.2.2", "cellar", &["Twin", "Ada"]),
+        peer("192.0.2.2", "cellar", &["Twin", "Ada", "Zed-Bot", "Zed-3"]),
         peer("192.0.2.3", "here", &["Nearby"]),
     ]);
     let refused = |wanted: &str| pick_openable_agent(&state, wanted).unwrap_err();
     assert_eq!(refused("wilma"), "AGENT_ELSEWHERE: Wilma runs on attic");
     assert_eq!(refused("twin"), "AGENT_ELSEWHERE: Twin runs on attic and cellar");
+    // A computer lists an agent by the name messages use, not by its display name.
+    for (wanted, listed) in [("Zed Bot", "Zed-Bot"), ("zed bot", "Zed-Bot"), ("Zed#3", "Zed-3"), ("zed-3", "Zed-3")] {
+        assert_eq!(refused(wanted), format!("AGENT_ELSEWHERE: {listed} runs on cellar"), "{wanted}");
+    }
     assert_eq!(refused("nearby"), "AGENT_ELSEWHERE: Nearby runs in another AgentMux on this computer");
     assert!(refused("nobody").starts_with("AGENT_NOT_FOUND: "), "{}", refused("nobody"));
 
