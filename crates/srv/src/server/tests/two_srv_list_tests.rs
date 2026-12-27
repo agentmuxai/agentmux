@@ -710,18 +710,19 @@ async fn after_watch_is_unticked_the_watching_computer_says_who_stopped_it_not_t
     // Unticked on the watched computer, before the watching one has heard: the token is refused.
     tick(&host, &watcher_id, false, false).await;
     let refusal = there.send(&agent.name, "still there?", &uuid::Uuid::new_v4().to_string(), None).await.unwrap_err();
-    assert_eq!(there.send_refused(&refusal), "studio no longer lets this computer watch it.");
+    // The name is the one that computer answers with as it connects.
+    assert_eq!(there.send_refused(&refusal), "test-host no longer lets this computer watch it.");
 
     // And once it has: the entry is gone, and what is asked of it still says whose doing that was.
     let withdrawal = ViewerOffer { watch: false, port: 0, fingerprint: String::new(), ..offer(0, 2) };
     take(&watcher, peers, &own, host.addr.ip(), withdrawal).await;
     assert!(peers.computers().is_empty());
     let answer = There::connect(peers, &id).await.err().expect("nothing is kept to connect with");
-    assert_eq!(answer, "studio no longer lets this computer watch it.");
+    assert_eq!(answer, "test-host no longer lets this computer watch it.");
     let panes = Panes::new(peers);
     let (reason, message) = ended(&panes.open(&id, &agent.name).unwrap()).await;
     assert_eq!(reason, "withdrawn");
-    assert_eq!(message, "Access ended by studio: it no longer lets this computer watch it.");
+    assert_eq!(message, "Access ended by test-host: it no longer lets this computer watch it.");
 }
 
 #[tokio::test(flavor = "multi_thread")]
