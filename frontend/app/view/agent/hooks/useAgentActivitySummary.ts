@@ -55,7 +55,7 @@ import { AMBIENT_TITLE_PULL_TIMEOUT_MS } from "./ambient-rpc";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import { isUsableTitle } from "@/app/store/ambient-title";
 import { lastPromptToStore, META_LAST_PROMPT, META_LAST_PROMPT_AT } from "@/app/store/swarm-line";
-import { isTitleAged, META_HUMAN_TURNS, nextHumanTurn, titleRequest } from "@/app/store/title-schedule";
+import { isTitleAged, META_HUMAN_TURNS, nextHumanTurn, rewindHumanTurns, titleRequest } from "@/app/store/title-schedule";
 import { recentActivityEntries } from "../ambient-activity";
 import type { DocumentNode } from "../../../agent-model/types";
 import { MOS } from "@/app/store/global";
@@ -74,11 +74,38 @@ interface UseAgentActivitySummaryOptions {
 export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): void {
     const { blockId, turnPhase, getRootWidth } = opts;
 
+    let pendingRollback: {
+        lastPrompt: unknown;
+        lastPromptAt: unknown;
+        humanTurns: unknown;
+    } | null = null;
+
     // `defer: true` — skip the run at mount. A freshly-opened pane whose
     // live turnPhase happens to already be Submitting (e.g. reattaching
     // mid-turn) shouldn't immediately fire; the next genuine submission will.
     createEffect(on(turnPhase, (phase) => {
-        if (phase.kind !== "Submitting") return;
+        if (phase.kind === "Idle") {
+            if (pendingRollback) {
+                const rollback = pendingRollback;
+                pendingRollback = null;
+                rewindHumanTurns(blockId, rollback.humanTurns);
+                fireAndForget(() =>
+                    ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
+                        [META_HUMAN_TURNS]: rollback.humanTurns,
+                        [META_LAST_PROMPT]: rollback.lastPrompt,
+                        [META_LAST_PROMPT_AT]: rollback.lastPromptAt,
+                    } as any)
+                );
+            }
+            return;
+        }
+
+        if (phase.kind !== "Submitting") {
+            // Once the turn moves to Streaming, Done, Interrupting, etc., it genuinely started.
+            pendingRollback = null;
+            return;
+        }
+
         // A hidden turn (memory-reinjection-controller.ts) must never
         // reach an ambient LLM call whose result becomes the human-visible
         // pane title — reagentx P0 on PR #3502: this effect was forwarding
@@ -94,6 +121,16 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         // prompt either: kept, it became the Swarm row's line and the title
         // model's input (SPEC_CONTEXT_DELIVERY_2026_09_30.md §9 C3).
         if (STARTUP_HEADING_RE.test(phase.pendingContent)) return;
+
+        // Capture previous values before updating: if the turn fails to start
+        // (e.g. refused by srv, TurnStartFailed), reverting to Idle restores them.
+        const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
+        pendingRollback = {
+            lastPrompt: meta?.[META_LAST_PROMPT] ?? null,
+            lastPromptAt: meta?.[META_LAST_PROMPT_AT] ?? null,
+            humanTurns: meta?.[META_HUMAN_TURNS] ?? null,
+        };
+
         // Remember what the user asked, for the swarm row's fallback line when no
         // generated title exists (store/swarm-line.ts). Only a message with a goal
         // in it is kept, so "u there" never overwrites the real one. Written now,
@@ -104,7 +141,6 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         // only turns 2, 5, 8, then every third once there is one
         // (store/title-schedule.ts). Read from block meta, not a local counter, so
         // a remount (tab switch) does not restart the schedule.
-        const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
         const turn = nextHumanTurn(blockId, meta?.[META_HUMAN_TURNS]);
         const currentTitle = meta?.[META_TITLE];
         const hasTitle = typeof currentTitle === "string" && isUsableTitle(currentTitle);

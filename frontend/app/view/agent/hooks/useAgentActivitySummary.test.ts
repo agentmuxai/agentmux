@@ -179,6 +179,7 @@ describe("useAgentActivitySummary — trigger", () => {
         expect(hub.meta["term:last_prompt"]).toBe("please fix the login redirect loop");
         const at = hub.meta["term:last_prompt_at"] as number;
         expect(at).toBeGreaterThanOrEqual(before);
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
         setPhase({ kind: "Idle" } as TurnPhase);
         setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "yes" });
         await Promise.resolve();
@@ -197,6 +198,48 @@ describe("useAgentActivitySummary — trigger", () => {
         await Promise.resolve();
 
         expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+        dispose();
+    });
+
+    it("rolls back last_prompt and human_turns when Submitting reverts to Idle on turn start failure", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        // First message was sent successfully and streamed
+        submit(setPhase, 1, "investigate login race");
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("investigate login race");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        // Second message entered Submitting, but failed to start (e.g. agent not running)
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "words for the agent with no project" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("words for the agent with no project");
+
+        // TurnStartFailed reverts Submitting directly to Idle
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        // Must restore the previous prompt from before the refused send
+        expect(hub.meta["term:last_prompt"]).toBe("investigate login race");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+        dispose();
+    });
+
+    it("clears last_prompt when the very first message fails to send", async () => {
+        hub.activitySummary.mockResolvedValue({ summary: "t", tokens: null });
+        const { setPhase, dispose } = setup();
+
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "words for the agent with no project" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("words for the agent with no project");
+
+        // TurnStartFailed reverts to Idle
+        setPhase({ kind: "Idle" });
+        await flush();
+
+        expect(hub.meta["term:last_prompt"]).toBeUndefined();
+        expect(hub.meta["term:human_turns"]).toBeUndefined();
         dispose();
     });
 });
