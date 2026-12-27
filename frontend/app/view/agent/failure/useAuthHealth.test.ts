@@ -6,6 +6,7 @@ import { createRoot, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { describe, expect, it, vi } from "vitest";
 import { useAuthHealth, useSyntheticAuthRow } from "./useAuthHealth";
+import { useKeptSendReturn } from "./useKeptSendReturn";
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "./refused-send";
 import { registerComposerRestore } from "../composer-restore";
 
@@ -13,7 +14,10 @@ type Cmd = { type: string; failure?: PaneFailure["data"]; turnAttempted?: boolea
 
 /** A pane model reduced to `state.failure` and a dispatch that applies the two failure commands. */
 function fakePane(initial: PaneFailure | null = null) {
-    const [state, setState] = createStore<{ failure: PaneFailure | null }>({ failure: initial });
+    const [state, setState] = createStore<{ failure: PaneFailure | null; turnPhase: { kind: string } }>({
+        failure: initial,
+        turnPhase: { kind: "Idle" },
+    });
     const dispatched: Cmd[] = [];
     const dispatchPane = (cmd: Cmd) => {
         dispatched.push(cmd);
@@ -154,29 +158,65 @@ describe("useAuthHealth", () => {
         m.dispose();
     });
 
-    it("an identity change for a blocked pane drops the auth failure and restores the refused send to the composer", async () => {
-        const box: string[] = [];
-        const unregister = registerComposerRestore("b1", (text) => box.push(text));
-        rememberRefusedSend("b1", { text: "hello after refusal", attachments: [] });
-        const recheck = vi.fn(async () => true);
-        const blocked = mount({ failure: failure("auth"), recheck });
+    it("an identity change drops the auth failure and useKeptSendReturn restores the kept send once after the wait, but not while loginWaiting", async () => {
+        vi.useFakeTimers();
+        try {
+            const box: string[] = [];
+            const unregister = registerComposerRestore("b1", (text) => box.push(text));
+            rememberRefusedSend("b1", { text: "hello after refusal", attachments: [] });
 
-        blocked.handlers["agentidentities:changed:agent-1"]();
-        await new Promise((r) => setTimeout(r, 0));
+            // 1. With loginWaiting true: link event clears the card, but message is not restored and stays kept.
+            const recheck = vi.fn(async () => true);
+            const blockedWaiting = mount({ failure: failure("auth"), recheck, signingIn: true });
+            createRoot((d) => {
+                useKeptSendReturn({
+                    blockId: "b1",
+                    loginWaiting: () => true,
+                    paneModel: blockedWaiting.pane as never,
+                });
+                return d;
+            });
 
-        expect(recheck).toHaveBeenCalled();
-        expect(blocked.pane.state.failure).toBeNull();
-        expect(box).toEqual(["hello after refusal"]);
-        expect(refusedSendOf("b1")).toBeUndefined();
+            blockedWaiting.handlers["agentidentities:changed:agent-1"]();
+            await vi.advanceTimersByTimeAsync(0);
 
-        // A subsequent event does not restore again:
-        blocked.handlers["agentidentities:changed:agent-1"]();
-        await new Promise((r) => setTimeout(r, 0));
-        expect(box).toEqual(["hello after refusal"]);
+            expect(recheck).toHaveBeenCalled();
+            expect(blockedWaiting.pane.state.failure).toBeNull();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(box).toEqual([]);
+            expect(refusedSendOf("b1")).toBeDefined();
+            blockedWaiting.dispose();
 
-        unregister();
-        forgetRefusedSend("b1");
-        blocked.dispose();
+            // 2. With loginWaiting false: linking drops the card and useKeptSendReturn restores text once after the wait.
+            const blocked = mount({ failure: failure("auth"), recheck, signingIn: false });
+            createRoot((d) => {
+                useKeptSendReturn({
+                    blockId: "b1",
+                    loginWaiting: () => false,
+                    paneModel: blocked.pane as never,
+                });
+                return d;
+            });
+
+            blocked.handlers["agentidentities:changed:agent-1"]();
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(blocked.pane.state.failure).toBeNull();
+            expect(box).toEqual([]); // not yet before the 1-second wait
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(box).toEqual(["hello after refusal"]);
+            expect(refusedSendOf("b1")).toBeUndefined();
+
+            // Further wait or events do not restore again:
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(box).toEqual(["hello after refusal"]);
+
+            unregister();
+            forgetRefusedSend("b1");
+            blocked.dispose();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     // A sign-in redone in Connectors changes the linked account and no link, so no identity event comes.

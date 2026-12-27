@@ -18,7 +18,6 @@ import { isContainerAgentMode } from "@/util/runtime-kind";
 import { retryRecheckAfterBind } from "./recheck-after-bind";
 import { decideSyntheticRow } from "./synthetic-row";
 import { clearFailure, raiseFailure } from "./failure-writer";
-import { restoreRefusedSend } from "./refused-send-restore";
 import { t } from "@/app/i18n/i18n";
 
 type PaneStateAndDispatch = Pick<AgentPaneModel, "state" | "dispatchPane">;
@@ -162,20 +161,13 @@ export function useAuthHealth(opts: {
     // PLAN_LOGIN_CTA_SURFACE_CONSOLIDATION_2026_09_02.md's retrospective
     // extracted decideSyntheticRow out of here after several P1s: inline
     // logic in this component is unassertable by any existing harness.
-    const recheckAuthAfterBindWithRetry = () => {
-        const wasBlockedByAuth = blocked();
-        return retryRecheckAfterBind({
+    const recheckAuthAfterBindWithRetry = () =>
+        retryRecheckAfterBind({
             recheck: opts.status.recheckAuthAfterBind,
             stillBlocked: () => opts.status.canRetry() || deps.failureCode() === "auth",
             sleep: deps.sleep,
-            onHealthy: () => {
-                declareAuthHealthy();
-                if (wasBlockedByAuth && !opts.status.loginWaiting()) {
-                    void restoreRefusedSend(opts.blockId);
-                }
-            },
+            onHealthy: () => declareAuthHealthy(),
         });
-    };
 
     const blocked = () => opts.status.canRetry() || deps.failureCode() === "auth";
 
