@@ -368,6 +368,27 @@ mod tests {
         Note { agent: agent.to_string(), text: text.to_string(), kind }
     }
 
+    /// A read refused for the lock shows with the next thing the subscriber says, not up to a tick later.
+    #[test]
+    fn a_refused_read_shows_as_soon_as_the_sign_in_is_seen() {
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        saw_session(None);
+        assert!(status().keyring_locked);
+    }
+
+    #[test]
+    fn a_refused_read_shows_as_soon_as_the_link_changes() {
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        saw_session(None);
+        assert!(!status().keyring_locked);
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        set_link(Link::Unreachable("no token".to_string()));
+        assert!(status().keyring_locked);
+    }
+
     /// The Vault key is not read while the keyring is locked, and some of its readers only look at the copy already
     /// read: noticing the unlock reads it again.
     #[test]
