@@ -6,7 +6,7 @@
 // (docs/specs/SPEC_PANE_TEAROFF_ACROSS_MONITORS_2026_12_26.md §6).
 
 import { render } from "solid-js/web";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { api, tearOffTabToWindow } = vi.hoisted(() => ({
     tearOffTabToWindow: vi.fn(() => Promise.resolve()),
@@ -62,6 +62,22 @@ const linux: CrossWindowDragPlatform = {
     tearOffPaneOptions: () => ({}),
     openTabTearOffWindow: () => Promise.resolve(),
 };
+
+// The monitors add their listeners after an await, where no cleanup is owned, so the test takes them off itself:
+// one left on would take the next test's payload.
+let added: Parameters<typeof document.addEventListener>[] = [];
+beforeEach(() => {
+    const add = document.addEventListener.bind(document);
+    vi.spyOn(document, "addEventListener").mockImplementation((...args: Parameters<typeof document.addEventListener>) => {
+        added.push(args);
+        add(...args);
+    });
+});
+afterEach(() => {
+    for (const [type, listener, options] of added) document.removeEventListener(type, listener, options);
+    added = [];
+    vi.mocked(document.addEventListener).mockRestore();
+});
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 

@@ -37,6 +37,7 @@ import {
     decideTabRelease,
 } from "./tabbar-dnd";
 import { setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
+import { holdTabInWindow } from "@/app/drag/drag-payload";
 import type { TearOffTabAtReleaseFn } from "./tab-tearoff-rpc";
 import { Logger } from "@/util/logger";
 
@@ -70,6 +71,12 @@ function executeReorder(
             Logger.error("dnd", "tab-reorder failed", { tabId: draggedTabId, finalIdx, error: String(e) });
         }
     });
+}
+
+/** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. */
+function holdTab(): void {
+    holdTabInWindow();
+    setInsertionPoint(null);
 }
 
 /** The release changes nothing. The insertion preview goes, and the cross-window payload goes at once, so the
@@ -231,7 +238,7 @@ export function useTabDragAndDrop(
                     return;
                 }
 
-                if (release === "stay") return leaveTab(source.data.tabId, "tab released just off the strip: nothing happens");
+                if (release === "stay") return holdTab();
 
                 // Commit-on-release tear-off: the tab was released BELOW the
                 // strip (dragged down into the window body) and let go.

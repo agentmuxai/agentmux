@@ -1,6 +1,8 @@
 # SPEC: A pane being torn off can be carried to another monitor
 
-**Status:** approved 2026-12-26, with the suggested answers in §10. Not built.
+**Status:** approved 2026-12-26, with the suggested answers in §10. Built for Windows: pane, pane tab and window
+tab (§3 to §6). The window tab release rule in §6 applies on every system; the picture and the choice of monitor on
+macOS and Linux are unchanged (§7).
 **Scope:** tearing off a pane, a pane tab or a window tab. Windows first.
 
 ## 1. What is wanted
@@ -89,8 +91,8 @@ agent or kept off screen.
 
 Read in the code, not tried. There is no following picture there: the system's own drag image crosses monitors, and
 the pane opens at the release point, without being pulled inside a monitor. A second monitor is therefore expected to
-work on macOS and on X11. On Wayland the compositor decides where a new window goes. This build changes neither
-system; each needs its own check with two displays.
+work on macOS and on X11. On Wayland the compositor decides where a new window goes. Of this build, only the window
+tab release rule of §6 reaches them; each needs its own check with two displays.
 
 ## 8. Tests
 

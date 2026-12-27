@@ -456,6 +456,9 @@ mod win {
         };
         f.size = size;
         f.shows = shows;
+        // This paint is at the current scale and places the picture: a rescale still queued may find another size
+        // than it composed and leave it to this one, so the hand must move again.
+        f.rescaling = false;
         f.offset = super::offset_within(f.grab, f.source_size, size);
         let at = if f.shown { f.cursor.map(|cursor| place(cursor, f.offset, size, f.desktop)) } else { None };
         if let Some(at) = at {
@@ -587,7 +590,7 @@ mod win {
         let bgra = compose(&source, source_size, size);
         let at = {
             let Ok(mut guard) = FOLLOWER.lock() else { return };
-            // Another crossing since: its own message composes.
+            // Another crossing since (its own message composes), or a `resize` (its paint places the picture).
             let Some(f) = guard.as_mut().filter(|f| f.hwnd == hwnd as usize && f.size == size) else { return };
             f.rescaling = false;
             let at = f.cursor.filter(|_| f.shown).map(|cursor| place(cursor, f.offset, size, f.desktop));

@@ -16,7 +16,8 @@ export type DragItemPayload =
     // cross-tab redock call. Optional: cross-window consumers don't use it.
     // selfRelease: released over its own pane, so it tears off wherever the pointer is (pane-self-release.ts).
     | { kind: "tile"; node: LayoutNode; sourceTabId?: string; selfRelease?: boolean }
-    | { kind: "tab"; tabId: string; workspaceId: string }
+    // noTearOff: released off the tab strip but not out of the window (`holdTabInWindow`).
+    | { kind: "tab"; tabId: string; workspaceId: string; noTearOff?: boolean }
     // One Pane Tab pill (PaneTabStrip) — torn off on its own, never via
     // the "tab" (whole window tab) path. pane-tab-tearoff.ts.
     | PaneTabDragPayload;
@@ -32,5 +33,14 @@ export function getCurrentDragPayload(): DragItemPayload | null {
     return currentDragPayload;
 }
 
-/** Stub. */
-export function holdTabInWindow(): void {}
+/**
+ * The window tab was released off its strip but not out of its window: the window's drag monitor still gets the drag
+ * (it may join a window lying under the pointer, and it releases the mouse), and tears nothing off.
+ */
+export function holdTabInWindow(): void {
+    if (currentDragPayload?.kind === "tab") currentDragPayload = { ...currentDragPayload, noTearOff: true };
+}
+
+export function isTabHeldInWindow(payload: DragItemPayload): boolean {
+    return payload.kind === "tab" && !!payload.noTearOff;
+}

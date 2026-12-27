@@ -17,7 +17,7 @@ import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
-import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { getCurrentDragPayload, isTabHeldInWindow, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd, type Platform } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { endedByEscape } from "./native-cancel";
@@ -200,7 +200,7 @@ async function handleCrossWindowDragEnd(
         if (targetWindow && targetWindow !== src) {
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
-        } else if (!targetWindow) {
+        } else if (!targetWindow && !isTabHeldInWindow(payload)) {
             await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, sourceWindow, platform);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
         } else {

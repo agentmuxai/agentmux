@@ -28,6 +28,7 @@ import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { isTabHeldInWindow } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { openTearOffWindow } from "./tear-off-pool-helper";
@@ -306,12 +307,13 @@ async function handleCrossWindowDragEnd(
             await sleep(50);
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
-        } else if (!targetWindow) {
+        } else if (!targetWindow && !isTabHeldInWindow(payload)) {
             await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
             try { await api.releaseDragCapture(); } catch {}
         } else {
-            // Released over its own window: the layout's drop handler has placed the pane (or nothing happens).
+            // Released over its own window (the layout's drop handler has placed the pane, or nothing happens),
+            // or a window tab held in it.
             endLiveFollow(api);
             await api.cancelCrossDrag(dragId);
         }
