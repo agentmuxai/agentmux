@@ -126,9 +126,10 @@ fn route_change(state: &AppState, agent: &AgentDefinition, req: &UpdateRequest) 
         switch::agent_switch_allowed(&agent.id).map_err(bad)?;
         // Before the agent moves: a fresh session that can't be started must not leave it moved.
         let fresh = fresh_message(state, agent, req, &harness, "", "")?;
-        switch::move_to(&state.mstore, &agent.id, &harness, Target::OwnLogin, |_| true).map_err(bad)?;
+        let moved = switch::move_to(&state.mstore, &agent.id, &harness, Target::OwnLogin, |_| true).map_err(bad)?;
         switch::count_agent_switch(&agent.id);
-        restart_on_new_model(state, agent, fresh);
+        let relaunched = restart_on_new_model(state, agent, fresh);
+        crate::server::account_episodes::after_route_change(state, &agent.id, &moved, relaunched);
         return Ok(vec!["route"]);
     }
     let Some(current) = current else {
@@ -165,15 +166,16 @@ fn fresh_message(state: &AppState, agent: &AgentDefinition, req: &UpdateRequest,
 
 /// The choice is read at every launch, so the agent's panes are restarted, with their conversation, at the end of
 /// the turn they are in. A pane that cannot be restarted starts on it the next time it opens. With `fresh_message` they
-/// start a new session instead, its first message that one.
-fn restart_on_new_model(state: &AppState, agent: &AgentDefinition, fresh_message: Option<String>) {
+/// start a new session instead, its first message that one. Whether every running pane was sent there.
+fn restart_on_new_model(state: &AppState, agent: &AgentDefinition, fresh_message: Option<String>) -> bool {
     let (_, failed) = match fresh_message {
         Some(message) => super::agent_model::start_fresh_panes(state, &agent.id, &message),
         None => super::agent_model::restart_panes(state, &agent.id),
     };
-    for why in failed {
+    for why in &failed {
         tracing::warn!(agent = %agent.slug, why, "Agents update: a pane was not restarted on the new model");
     }
+    failed.is_empty()
 }
 
 /// What `spend_cap_usd` and `reset_spend_today` of `Agents update` ask for, once allowed.

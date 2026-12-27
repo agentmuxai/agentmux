@@ -1204,6 +1204,9 @@ mod stopped_tests;
 #[path = "template_links_tests.rs"]
 mod template_links_tests;
 
+#[path = "put_right_tests.rs"]
+mod put_right_tests;
+
 #[path = "move_notice_tests.rs"]
 mod move_notice_tests;
 

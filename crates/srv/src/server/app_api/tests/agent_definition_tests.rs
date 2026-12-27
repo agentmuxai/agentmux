@@ -171,9 +171,17 @@ async fn the_model_changes_on_the_route_the_agent_is_on_and_the_agent_can_leave_
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert!(body["error"].as_str().unwrap().contains("does not serve"), "{body}");
 
+    // Its pane is parked, with the refusal of the route's key on it.
+    let mut pane = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    let failed = crate::backend::blockcontroller::core::META_LAST_FAILURE;
+    for (key, value) in [("agentId", json!(target.id)), (crate::persist_subscriber::parked::PARKED_META_KEY, json!(true)), (failed, json!({ "code": "route_refused", "title": "Refused" }))] {
+        pane.meta.insert(key.to_string(), value);
+    }
+    state.mstore.insert(&mut pane).unwrap();
     let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "route": "" })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["changed"], json!(["route"]));
+    assert!(!state.mstore.get::<crate::backend::obj::Block>(&pane.oid).unwrap().unwrap().meta.contains_key(failed), "the route's refusal stays with the route");
     assert!(crate::backend::model_gateway::launch::choice_of(&state.mstore, &target.id).is_none());
     assert!(crate::backend::model_gateway::token::grant_for(&token).is_none(), "its token stops working at once");
 }

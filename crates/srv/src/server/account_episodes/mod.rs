@@ -44,6 +44,7 @@ mod link_unlinked;
 mod machine;
 mod merge;
 mod moves;
+mod put_right;
 mod resume;
 mod switch;
 mod switch_error;
@@ -65,7 +66,11 @@ use crate::backend::storage::store::Store;
 use crate::server::AppState;
 
 use machine::{BlockedPane, Effect, Episode, Episodes};
+use put_right::FailedPane;
 use resume::{Failed, FailedReason};
+
+pub use put_right::failed_panes;
+pub(crate) use put_right::after_route_change;
 
 pub use crate::backend::account_availability::{
     AccountAvailabilityEvent, AccountEpisodeAgent, AccountEpisodeTask,
@@ -585,29 +590,11 @@ fn availability(state: &AppState) -> IdentityAccountAvailabilityResult {
     IdentityAccountAvailabilityResult { episodes }
 }
 
-/// `agent_id`'s panes for `provider` whose stored failure is a usage limit
-/// or a refused sign-in, with the accounts their runs count against. Read
-/// before a link changes: a pane from before `agent:run_account` counts
-/// against the agent's links, which the change replaces.
-pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: &str) -> Vec<(String, Vec<String>)> {
-    let provider = canonical(provider);
-    tab_blocks(mstore)
-        .into_iter()
-        .filter(|b| obj::meta_get_string(&b.meta, "agentId", "") == agent_id)
-        .filter(|b| canonical(&obj::meta_get_string(&b.meta, "agentProvider", "")) == provider)
-        .filter(|b| blocking_failure(b).is_some())
-        .map(|b| {
-            let accounts = run_accounts_of_block(identity, &b);
-            (b.oid, accounts)
-        })
-        .collect()
-}
-
 /// An agent was linked to `account_id` (spec §6.3, "on rebind"): clear the
 /// stored failure of each of `before` ([`failed_panes`]) whose run wasn't on
 /// that account, then wake held messages and the episodes. Returns how many
 /// were cleared.
-pub fn after_rebind(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str) -> usize {
+pub fn after_rebind(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str) -> usize {
     after_rebind_telling(mstore, event_bus, before, account_id, false)
 }
 
@@ -615,7 +602,7 @@ pub fn after_rebind(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<
 /// signed in ([`resume::start`]). Set it only when the new login is known to work: a move to an account the
 /// choice found valid, or a key that just passed its check. Not for an unlink (no account at all) or a key
 /// nobody has checked, whose next turn could fail again.
-pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> usize {
+pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str, tell: bool) -> usize {
     let (cleared, signed_out) = rebind_clearing(mstore, event_bus, before, account_id, tell);
     resume::start(signed_out, agentmux_common::time::now_ms());
     cleared
@@ -625,15 +612,18 @@ pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, befo
 /// `tell` set) whose last turn failed on the login, for the caller to pass to [`resume::start`] once the pane is
 /// running on the new account. A move restarts its panes after the relink, so telling at the relink would reach
 /// the old process, still on the expired login.
-pub(super) fn rebind_clearing(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
+pub(super) fn rebind_clearing(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<FailedPane>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
     let mut cleared = 0;
     let mut signed_out = Vec::new();
-    for (block_id, accounts) in before {
+    for FailedPane { block_id, accounts, own_link } in before {
         if accounts.iter().any(|a| a == account_id) {
             continue;
         }
-        // The agent now runs on a login that works: one whose last turn failed on the old login is told.
-        if let Some(failure) = mstore.get::<Block>(&block_id).ok().flatten().and_then(|b| failure_of_block(&b)).filter(|f| tell && !account_id.is_empty() && f.code == FailureClass::Auth) {
+        // The agent now runs on a login that works: one whose last turn failed on the old login is told. Not a container's agent,
+        // whose own sign-in no account of the host's proves, nor one that only uses its template's account.
+        let tell = tell && own_link && !account_id.is_empty();
+        let on_the_login = |b: Block| failure_of_block(&b).filter(|f| f.code == FailureClass::Auth && agent_state::counts_against_account(&b, f));
+        if let Some(failure) = mstore.get::<Block>(&block_id).ok().flatten().filter(|_| tell).and_then(on_the_login) {
             signed_out.push(Failed {
                 block_id: block_id.clone(),
                 failed_at_ms: failure.at_ms,
