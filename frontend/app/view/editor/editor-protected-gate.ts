@@ -32,7 +32,8 @@ export class ProtectedFolderGate {
     private homeFolder(): Promise<string | null> {
         this.home ??= (async () => {
             try {
-                return (await askThroughCuts(() => RpcApi.FsPlacesCommand(TabRpcClient, {}))).home || null;
+                // Until it is answered: without the home folder, a file in a protected one would be read with no notice.
+                return (await askThroughCuts(() => RpcApi.FsPlacesCommand(TabRpcClient, {}), () => true, Infinity)).home || null;
             } catch {
                 return null;
             }

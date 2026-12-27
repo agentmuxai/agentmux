@@ -39,12 +39,12 @@ const MAX_ASKS = 3;
  * The answer to a read, asked for again when the connection closes under it: it is sent once the connection is back. Only
  * for what may safely run twice. `wanted`: whether anybody still waits for it.
  */
-export async function askThroughCuts<T>(ask: () => Promise<T>, wanted: () => boolean = () => true): Promise<T> {
+export async function askThroughCuts<T>(ask: () => Promise<T>, wanted: () => boolean = () => true, maxAsks = MAX_ASKS): Promise<T> {
     for (let asks = 1; ; asks++) {
         let stop = () => {};
         const cut = new Promise<"cut">((resolve) => (stop = whenLost(() => resolve("cut"))));
         const answer = await Promise.race([ask().then((value) => ({ value })), cut]).finally(stop);
         if (answer !== "cut") return answer.value;
-        if (asks >= MAX_ASKS || !wanted()) throw new Error(t("editorModel.openNoAnswer"));
+        if (asks >= maxAsks || !wanted()) throw new Error(t("editorModel.openNoAnswer"));
     }
 }

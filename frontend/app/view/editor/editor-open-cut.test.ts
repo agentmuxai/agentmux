@@ -224,6 +224,15 @@ describe("the question for the home folder when the connection closes", () => {
         await answer("places");
         expect(await held).toBe(true);
     });
+
+    it("is asked until it is answered: a protected folder is never read without the notice because of cuts", async () => {
+        const gate = new ProtectedFolderGate(() => {});
+        const held = gate.holdIfProtected("t1", "/home/u/Documents/x.txt");
+        await flush();
+        for (let i = 0; i < 5; i++) await cutAndBack();
+        await answer("places");
+        expect(await held).toBe(true);
+    });
 });
 
 describe("opening a file again while it loads", () => {
@@ -271,6 +280,16 @@ describe("opening a file again while it loads", () => {
         first.fail("timeout");
         await flush();
         expect(tabAt(model, PICTURE)).toMatchObject({ contentLoaded: true, loadError: null });
+    });
+
+    it("leaves a file too wide for the Text viewer alone when the first read fails after the second went through", async () => {
+        const model = await openedTwice();
+        h.asks.splice(1, 1)[0].answer("x".repeat(150_000));
+        await flush();
+        expect(tabAt(model, A)).toMatchObject({ contentLoaded: true, viewer: "large" });
+        h.asks.splice(0)[0].fail("timeout");
+        await flush();
+        expect(tabAt(model, A)).toMatchObject({ contentLoaded: true, loadError: null });
     });
 
     it("shows whichever comes first, then the newer one", async () => {

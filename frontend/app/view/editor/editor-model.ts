@@ -847,7 +847,10 @@ export class EditorViewModel {
             if (kept !== undefined) return kept;
 
             const refused = refuseContent(this._refusalHost(), tabId, canonical, content, allowBinaryText, opts);
-            if (refused !== undefined) return refused;
+            if (refused !== undefined) {
+                this._loads.show(tabId, load, this._contentByTab.get(tabId) ?? "");
+                return refused;
+            }
             const hash = await sha256Hex(content);
             // Also for the same text: its line endings or encoding may be what changed.
             this._rememberEncoding(tabId, result);
