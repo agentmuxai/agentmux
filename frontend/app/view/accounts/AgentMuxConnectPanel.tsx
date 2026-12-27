@@ -35,7 +35,7 @@ import { Rich } from "@/app/i18n/rich";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
 import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
-import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
+import { acceptMuxbusDelivery, muxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
 import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
@@ -322,11 +322,17 @@ export function useMuxBusStatus(): MuxBusController {
 
     const isConfigured = () => cloudConfig.signIn() !== null;
 
+    // A refusal for a locked keyring is over once the keyring is open.
+    const currentError = () => {
+        const delivery = muxbusDelivery();
+        return delivery && !delivery.keyring_locked && error()?.includes("keyring is locked") ? null : error();
+    };
+
     return {
         status,
         loading,
         signingIn,
-        error,
+        error: currentError,
         refresh,
         connect,
         cancel: cancelMuxBusLogin,
