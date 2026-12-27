@@ -466,4 +466,34 @@ async fn linking_an_invalid_or_expired_api_key_keeps_failure_and_held_message_wh
     let after_plan: Block = h.state.mstore.must_get(&blk_plan).unwrap();
     assert!(after_plan.meta.get("agent:last_failure").is_none(), "a plan sign-in clears stored auth failure");
     assert!(held_wake_notified().await, "a plan sign-in wakes held messages");
+
+    // 6. Call site 2 (app_api::identity::link_account) with an invalid key keeps failure and held message
+    let blk_api_invalid = make_pane(&h, "agent-api-invalid");
+    let _ = held_wake_notified().await;
+    crate::server::app_api::link_account(&h.state, "agent-api-invalid", ("acct-key-invalid", false), "anthropic", false)
+        .await
+        .unwrap();
+    let after_api_invalid: Block = h.state.mstore.must_get(&blk_api_invalid).unwrap();
+    assert!(after_api_invalid.meta.get("agent:last_failure").is_some(), "link_account with an invalid key keeps stored auth failure");
+    assert!(!held_wake_notified().await, "link_account with an invalid key does not wake held messages");
+
+    // 7. Call site 2 (app_api::identity::link_account) with a working key clears failure and wakes held message
+    let blk_api_valid = make_pane(&h, "agent-api-valid");
+    let _ = held_wake_notified().await;
+    crate::server::app_api::link_account(&h.state, "agent-api-valid", ("acct-key-valid", true), "anthropic", false)
+        .await
+        .unwrap();
+    let after_api_valid: Block = h.state.mstore.must_get(&blk_api_valid).unwrap();
+    assert!(after_api_valid.meta.get("agent:last_failure").is_none(), "link_account with a working key clears stored auth failure");
+    assert!(held_wake_notified().await, "link_account with a working key wakes held messages");
+
+    // 8. Call site 2 (app_api::identity::link_account) with an unchecked key clears failure and wakes held message
+    let blk_api_unknown = make_pane(&h, "agent-api-unknown");
+    let _ = held_wake_notified().await;
+    crate::server::app_api::link_account(&h.state, "agent-api-unknown", ("acct-key-unknown", false), "anthropic", false)
+        .await
+        .unwrap();
+    let after_api_unknown: Block = h.state.mstore.must_get(&blk_api_unknown).unwrap();
+    assert!(after_api_unknown.meta.get("agent:last_failure").is_none(), "link_account with an unchecked key clears stored auth failure");
+    assert!(held_wake_notified().await, "link_account with an unchecked key wakes held messages");
 }

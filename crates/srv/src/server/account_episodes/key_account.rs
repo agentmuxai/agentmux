@@ -22,6 +22,11 @@ pub fn is_key(a: &IdentityAccount) -> bool {
     a.kind == "api_key" && a.provider.eq_ignore_ascii_case(KEY_ROUTE_ID)
 }
 
+/// An API key marked invalid or expired cannot work, so linking it does not clear an auth failure.
+pub fn is_bad_key(a: &IdentityAccount) -> bool {
+    is_key(a) && (a.status == "invalid" || a.status == "expired")
+}
+
 /// Whether `a` can be the account of an agent whose (canonical) provider is `provider`: an account of that provider, or,
 /// for a Claude agent, an Anthropic API key.
 pub(super) fn serves(provider: &str, a: &IdentityAccount) -> bool {

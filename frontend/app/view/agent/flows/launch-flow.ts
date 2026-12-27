@@ -140,7 +140,8 @@ export async function boundAccountDir(agentDefinitionId: string, providerId: str
     try {
         const account = await RpcApi.GetIdentityAccountCommand(TabRpcClient, { id: accountId });
         // An API key signs in nowhere: the gateway carries it, so the CLI's own sign-in is not what is checked.
-        // A key account marked invalid or expired is not a working key.
+        // `key: true` means the bound account is an API key (no CLI login check applies).
+        // `keyValid: true` means the key is working or unchecked ("valid" / "unknown"); false means known invalid or expired ("invalid" / "expired").
         if (isKeyAccount(account)) {
             const valid = account?.status !== "invalid" && account?.status !== "expired";
             return { accountId, key: true, keyValid: valid };
@@ -288,23 +289,6 @@ function cliResolveFailed(err: unknown, log: LogFn, setPhase: (phase: LaunchPhas
     notify(`${t.title}: ${t.message}`, "warning");
 }
 
-async function rejectBadKey(
-    bound: Awaited<ReturnType<typeof boundAccountDir>>,
-    blockId: string,
-    cliResolve: { unsubscribe: () => void } | undefined,
-    log: LogFn,
-    notify: (text: string, style: "info" | "warning", kind?: "sign-in") => void,
-    onAuthCheckResult?: (confirmed: boolean) => void,
-): Promise<boolean> {
-    if (!bound.key || bound.keyValid !== false) return false;
-    cliResolve?.unsubscribe();
-    log("auth", "linked API key is invalid or expired — keeping sign-in card");
-    notify("The linked API key is invalid or expired. Replace the key or switch the account.", "warning");
-    await markLaunchBlockedOnSignIn(blockId);
-    onAuthCheckResult?.(false);
-    return true;
-}
-
 export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlowResult> {
     const { blockId, provider, log } = opts;
     const setPhase = opts.setLaunchPhase ?? (() => {});
@@ -369,13 +353,12 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const boundAccount = agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
-    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, effectiveAuthEnv = authEnv;
+    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, effectiveAuthEnv = authEnv;
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey] = [bound.accountId, !!bound.key && bound.keyValid !== false];
+        [linkedAccountId, onKey, keyInvalid] = [bound.accountId, !!bound.key && bound.keyValid !== false, bound.key === true && bound.keyValid === false];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
-        if (await rejectBadKey(bound, blockId, cliResolve, log, notify, opts.onAuthCheckResult)) return "auth_failed";
     }
 
     if (isContainerAgentMode(agentMode)) {
@@ -420,13 +403,8 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     }
     unsubInstall();
 
-    if (cliResult.source === "installed") {
-        log("cli", `installed ${provider.npmPackage || provider.id} (${cliResult.version})`);
-    } else if (cliResult.source === "local_install") {
-        log("cli", `found: ${cliResult.cli_path} (${cliResult.version}) [local install]`);
-    } else {
-        log("cli", `found: ${cliResult.cli_path} (${cliResult.version})`);
-    }
+    const cliSourceTag = cliResult.source === "installed" ? `installed ${provider.npmPackage || provider.id}` : `found: ${cliResult.cli_path}`;
+    log("cli", `${cliSourceTag} (${cliResult.version})${cliResult.source === "local_install" ? " [local install]" : ""}`);
 
     // Update block meta with resolved CLI path and auth env vars.
     // cmd:env is read by AgentInputCommand when spawning the subprocess —
@@ -451,20 +429,25 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     setPhase({ kind: "checking-auth" });
     log("auth", `checking ${provider.cliCommand} authentication...`);
     let needsLogin = false;
-    try {
-        const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, authCheckEnv(provider, blockId, effectiveAuthEnv), 30000);
-        if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, authCheckEnv(provider, blockId, effectiveAuthEnv), log))) {
-            const emailPart = authResult.email ? ` as ${authResult.email}` : "";
-            const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
-            log("auth", `authenticated${emailPart}${methodPart}`);
-            opts.onAuthCheckResult?.(true);
-        } else {
-            needsLogin = true;
-        }
-    } catch (err: any) {
-        log("auth", `check failed: ${err?.message ?? String(err)}`, "warn");
-        log("auth", "authentication status unknown — will attempt anyway", "warn");
+    if (keyInvalid) {
+        log("auth", "linked API key is invalid or expired — keeping sign-in card", "warn");
         opts.onAuthCheckResult?.(false);
+    } else {
+        try {
+            const authResult = noSignInResult(provider, blockId, onKey, await routeLookup) ?? await checkCliAuth(cliResult.cli_path, provider.authCheckCommand, authCheckEnv(provider, blockId, effectiveAuthEnv), 30000);
+            if (authResult.authenticated || (await signedInOnRecheck(cliResult.cli_path, provider, authCheckEnv(provider, blockId, effectiveAuthEnv), log))) {
+                const emailPart = authResult.email ? ` as ${authResult.email}` : "";
+                const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
+                log("auth", `authenticated${emailPart}${methodPart}`);
+                opts.onAuthCheckResult?.(true);
+            } else {
+                needsLogin = true;
+            }
+        } catch (err: any) {
+            log("auth", `check failed: ${err?.message ?? String(err)}`, "warn");
+            log("auth", "authentication status unknown — will attempt anyway", "warn");
+            opts.onAuthCheckResult?.(false);
+        }
     }
 
     if (needsLogin) {
