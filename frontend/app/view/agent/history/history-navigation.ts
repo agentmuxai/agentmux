@@ -115,11 +115,12 @@ function useStartAt(s: HistoryReader): void {
             s.props.onStartAtApplied?.();
         }
     };
-    // Up from the conversation: what came before a position, landing on the person's newest message there.
-    const openBefore = async (at: HistoryAt, archive: string | null): Promise<void> => {
+    // Up from the conversation: what came before a position, landing on the person's newest message there
+    // (a retry of it: unless they have `left` meanwhile).
+    const openBefore = async (at: HistoryAt, archive: string | null, left?: () => boolean): Promise<void> => {
         s.setLanding(true);
         const mine = ++s.placeSeq;
-        const again = (): Promise<boolean> => openBefore(at, archive).then(() => true);
+        const again = (left: () => boolean): Promise<boolean> => openBefore(at, archive, left).then(() => true);
         try {
             // The reader's own first load has started by now, so this one supersedes it.
             await Promise.resolve();
@@ -136,7 +137,7 @@ function useStartAt(s: HistoryReader): void {
             if (mine !== s.placeSeq) return;
             s.act.again = again;
             if (s.loadError() || !s.landOnNewest) s.setLanding(false);
-            else s.landOnNewest(line);
+            else s.landOnNewest(line, left);
         } catch (err) {
             if (s.disposed || mine !== s.placeSeq) return;
             s.act.again = again;

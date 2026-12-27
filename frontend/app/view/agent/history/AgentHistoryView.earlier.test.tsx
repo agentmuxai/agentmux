@@ -336,6 +336,48 @@ describe("Up in History while a page is being read", () => {
         expect(marked()).toBe("two");
     });
 
+    describe("opened by Up on a page that could not be read, and moved away from while the next press reads it", () => {
+        const retryThen = async (move: () => void) => {
+            disk.lines = [user("one"), user("two"), user("three")];
+            disk.fail = true;
+            const [startAt] = createSignal<unknown>(makeHistoryAt({ prompt: "before", at_line: 2 }));
+            mount(startAt);
+            await settle();
+            disk.fail = false;
+            disk.hold = true;
+            controls().previous();
+            await settle();
+            expect(status()).toBe("Loading earlier messages…");
+            move();
+        };
+        const pageUp = () => fireEvent.keyDown(document.querySelector(".agent-history-body")!, { key: "PageUp" });
+
+        it.each([
+            ["Down", () => controls().next()],
+            ["a scroll", pageUp],
+        ])("stays where %s left it", async (_what, move) => {
+            await retryThen(move);
+            await release();
+            expect(words()).toEqual(["one", "two", "three"]);
+            expect(marked()).toBe("three");
+            // Nothing is left waiting: the next press goes one message back.
+            expect(status()).toBe("");
+            controls().previous();
+            expect(marked()).toBe("two");
+        });
+
+        it("stays there when the move comes after the read, before the landing is drawn", async () => {
+            await retryThen(() => {});
+            disk.hold = false;
+            disk.waiting.splice(0).forEach((go) => go());
+            await vi.advanceTimersByTimeAsync(0);
+            expect(words()).toEqual(["one", "two", "three"]);
+            pageUp();
+            await settle();
+            expect(marked()).toBe("three");
+        });
+    });
+
     it("says there is no earlier message on a press at the start", async () => {
         disk.lines = [user("one")];
         mount();

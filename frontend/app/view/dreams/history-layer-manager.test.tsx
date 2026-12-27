@@ -32,6 +32,8 @@ vi.mock("@/app/view/agent/open-history-tab", () => ({
     openOrFocusHistoryTab: (...args: unknown[]) => openHistory(...args),
 }));
 
+vi.mock("@/layout/index", () => ({ getLayoutModelForStaticTab: () => ({ getNodeByBlockId: (id: string) => ({ id: `pane of ${id}` }) }) }));
+
 import type { MemorySection } from "@/app/store/section-panes";
 import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
 import { DreamsManager } from "./dreams-manager";
@@ -275,6 +277,24 @@ describe("Memory → History", () => {
         found[0](100);
         await waitFor(() => expect(buttons[0]).toBeEnabled());
         expect(openHistory.mock.calls.map((c) => c[0].at.at_byte)).toEqual([200]);
+    });
+
+    it("opens both entries when they are clicked in two panes", async () => {
+        const found: ((at_byte: number) => void)[] = [];
+        rpc.HistoryEntryLocationCommand.mockImplementation(() => new Promise((resolve) => found.push((at_byte) => resolve({ zone: "", at_byte }))));
+        render(() => ["memory-pane-1", "memory-pane-2"].map((pane) => <HistoryLayerManager paneBlockId={pane} />));
+        await waitFor(() => expect(screen.getAllByRole("button", { name: "Open conversation" })).toHaveLength(4));
+        const buttons = screen.getAllByRole("button", { name: "Open conversation" });
+        fireEvent.click(buttons[0]);
+        fireEvent.click(buttons[2]);
+        found[1](200);
+        await waitFor(() => expect(openHistory).toHaveBeenCalledTimes(1));
+        found[0](100);
+        await waitFor(() => expect(buttons[0]).toBeEnabled());
+        expect(openHistory.mock.calls.map((c) => [c[0].currentBlockId, c[0].at.at_byte])).toEqual([
+            ["memory-pane-2", 200],
+            ["memory-pane-1", 100],
+        ]);
     });
 
     it("opens an entry from an archived conversation in its archive, and says when it cannot", async () => {

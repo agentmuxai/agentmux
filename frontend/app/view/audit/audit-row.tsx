@@ -12,7 +12,8 @@ import { UiIcon } from "@/app/element/ui/shared";
 import { onLinkClick } from "@/app/element/link-open";
 import { revealBlock } from "@/app/util/reveal-block";
 import { openOrFocusHistoryTab } from "@/app/view/agent/open-history-tab";
-import { makeHistoryAt, startOpening } from "@/app/view/agent/history/history-start-at";
+import { startOpening } from "@/app/view/agent/history/history-opening";
+import { makeHistoryAt } from "@/app/view/agent/history/history-start-at";
 import { ageMs, formatAge } from "@/app/view/warden-shared/warden-shared";
 import { resolveHistoryTarget } from "./audit-history-target";
 import type { AuditEntry } from "@/types/rpc/AuditEntry";
@@ -30,7 +31,7 @@ export const AuditRow = (props: { entry: AuditEntry; now: number; paneBlockId: s
         const { link } = item;
         // The reader parses the transcript by the agent's provider, and a time-only link is in whichever
         // conversation that time falls in: neither is on the link.
-        const newest = startOpening();
+        const newest = startOpening(props.paneBlockId);
         const target = await resolveHistoryTarget(link);
         if (!newest()) return;
         await openOrFocusHistoryTab({
