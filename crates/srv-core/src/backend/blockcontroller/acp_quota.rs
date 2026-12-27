@@ -119,16 +119,27 @@ impl AcpStdoutReader {
     }
 
     /// Keep the pane's stored failure in step with a turn's end.
-    pub(super) fn note_provider_limit(&self, json: &Value, state: &LineState) {
+    pub(super) fn note_provider_limit(&self, json: &Value, state: &mut LineState) {
         let block_id = &self.block_id_stdout;
         if !state.replaying {
             self.keep_reply(json);
         }
         let reply = if state.turn_over || state.turn_ended_by_error { std::mem::take(&mut self.watch.lock().unwrap().reply) } else { String::new() };
         if state.turn_ended_by_error {
-            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
-            if state.turn_over && self.answer_busy_error(json) {
+            // A prompt srv cancelled (user Stop or loop guard) is not a failure to report or retry.
+            if state.srv_cancelled {
                 return;
+            }
+            // Only an error that answers a prompt: a refused handshake (`initialize`, `session/new`) is no turn to send again.
+            if state.prompt_resolved && state.turn_over {
+                match self.answer_busy_error(json) {
+                    Some(busy::Busy::Retrying) => {
+                        state.busy_retrying = true;
+                        return;
+                    }
+                    Some(busy::Busy::Spent | busy::Busy::Superseded) => return,
+                    None => {}
+                }
             }
             if let Some(failure) = json.get("error").and_then(quota_failure).map(|f| self.named_for_account(f)) {
                 crate::backend::blockcontroller::persistent::surface_failure(
@@ -142,7 +153,7 @@ impl AcpStdoutReader {
             }
             // Any other error answering a prompt still surfaces to the live pane (same failure row with Retry as
             // Claude), without overwriting `agent:last_failure` in block meta (which tracks account/quota limits).
-            if state.turn_over {
+            if state.prompt_resolved && state.turn_over {
                 if let (Some(broker), Some(error)) = (self.broker_clone.as_deref(), json.get("error")) {
                     let failure = prompt_error_failure(error);
                     broker.publish_event::<crate::backend::mps_events::AgentFailed>(

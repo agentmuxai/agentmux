@@ -972,6 +972,24 @@ describe("agent-pane-state reducer", () => {
             const ok = update(s1, { type: "TurnEnd", stats: {} }, 200);
             expect(ok.state.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 200 });
         });
+
+        it("busy retry sequence: error without TurnEnd, wait, resend, answer ends in Done.completed (not Failed)", () => {
+            const s0 = ready(100);
+            const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
+            // Busy error arrives with no TURN_ENDED_BY_ERROR: text flushes, then srv reports turn inactive during the wait.
+            const s2 = update(s1, { type: "StreamFlushObserved", addedCount: 1, at: 120 }).state;
+            const waiting = update(s2, { type: "ReconcileTurnActive", active: false, at: 130 }).state;
+            expect(waiting.turnPhase).toEqual({ kind: "Idle" });
+            expect(waiting.sessionStats).toBeNull();
+            // srv resends after the wait: turn becomes active again (working).
+            const resending = update(waiting, { type: "ReconcileTurnActive", active: true, at: 200 }).state;
+            expect(resending.turnPhase.kind).toBe("Streaming");
+            // Resent prompt answers and ends normally.
+            const answered = update(resending, { type: "StreamFlushObserved", addedCount: 1, at: 250 }).state;
+            const done = update(answered, { type: "TurnEnd", stats: {} }, 300).state;
+            expect(done.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 300 });
+            expect(done.sessionStats).toEqual({});
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────

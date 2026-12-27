@@ -507,9 +507,9 @@ function onLiveFailure(s: FailureHookState, f: FailureEvent, settleSeed: () => v
 // which depended on the underlying OS process actually exiting between
 // turns. Persistent-mode agents never do (the exact case this PR's
 // FailureObserved fix targets), so that inference could never fire for
-// them — reagent P1 on #1987. A failed turn goes through
-// `FailureObserved` instead (never emits `turn-ended`), so this can
-// never misfire on a failure.
+// them — reagent P1 on #1987. A failed turn ends with outcome "errored"
+// (via FailureObserved or a failed TurnEnd), never "completed", so this
+// can never misfire on a failure.
 function onPaneEvent(s: FailureHookState, settleSeed: () => void, blockId: string, event: AgentPaneEvent) {
     if (blockId !== s.opts.blockId) return;
     if (event.type === "turn-started") {

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SessionStats, StreamEvent } from "../../../agent-model/types";
+import { LIMIT_WORDS } from "../failure/sign-in-error";
 import { replayedUserMessage, type OutputTranslator } from "./translator";
 import { ToolCorrelator, wrapOutput } from "./tool-correlation";
 
@@ -349,7 +350,6 @@ function toolOutput(u: any, streamed = ""): string {
     return typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);
 }
 
-const ACP_LIMIT_WORDS = /quota|usage limit|rate limit|rate-limit|billing|subscription|upgrade your|credits|exhausted|resource_exhausted|limit reached/i;
 const ACP_SIGN_IN_WORDS = /authentication required|authentication_error|authentication_failed|authentication failed|invalid authentication|failed to authenticate|unauthenticated|not authenticated|not logged in|not signed in|login required|sign in required|please run \/login|invalid api key|invalid x-api-key|oauth session expired|unauthorized|\b(?:http|status)\s*401\b/i;
 
 /**
@@ -360,7 +360,7 @@ const ACP_SIGN_IN_WORDS = /authentication required|authentication_error|authenti
  */
 function isAcpSignInError(code: unknown, said: string, data: unknown): boolean {
     if (code !== -32000) return false;
-    if (ACP_LIMIT_WORDS.test(said)) return false;
+    if (LIMIT_WORDS.test(said)) return false;
     if (/proxy authentication required/i.test(said)) return false;
     if (/not authorized to use this copilot feature/i.test(said)) return false;
     const status = typeof data === "object" && data != null

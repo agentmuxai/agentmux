@@ -75,6 +75,13 @@ struct LineState {
     /// The reply to a prompt a newer message replaced (`AcpController::replace_unanswered`): not shown, or the pane reads
     /// its `cancelled` as the end of the turn the replacement is still running.
     replaced_reply: bool,
+    /// The resolved prompt was cancelled by srv (user Stop or loop guard): its error answer is not a failure to report.
+    srv_cancelled: bool,
+    /// The line answered an outstanding `session/prompt` (not a handshake step or config switch).
+    prompt_resolved: bool,
+    /// srv is waiting to resend this busy prompt itself (`Busy::Retrying`): do not write `TURN_ENDED_BY_ERROR` so the
+    /// pane does not show "Failed" during the wait.
+    busy_retrying: bool,
 }
 
 /// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
@@ -479,7 +486,7 @@ impl AcpStdoutReader {
                 replaced_prompt_reply(&json, &cancelled, &outstanding)
             };
             self.on_prompt_resolved(&json, &mut state);
-            self.note_provider_limit(&json, &state);
+            self.note_provider_limit(&json, &mut state);
             self.note_missing_dsh_key(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
             self.watch_commands(&json);
@@ -963,10 +970,13 @@ impl AcpStdoutReader {
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
             // harness abort, so it is never recorded as a cancelled turn or resumed.
             let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
-            let turn_is_over = {
+            state.srv_cancelled = srv_cancelled;
+            let (was_prompt, turn_is_over) = {
                 let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
-                resolve_prompt_and_check_idle(&mut outstanding, resolved_id)
+                let was_prompt = outstanding.contains(&resolved_id);
+                (was_prompt, resolve_prompt_and_check_idle(&mut outstanding, resolved_id))
             };
+            state.prompt_resolved = was_prompt;
             if turn_is_over && json.get("error").is_some() {
                 state.turn_ended_by_error = true;
             }
@@ -1130,7 +1140,7 @@ impl AcpStdoutReader {
                 self.filestore_clone.as_ref(),
                 self.global_output_zone.as_deref(),
             );
-            if state.turn_ended_by_error {
+            if state.turn_ended_by_error && !state.busy_retrying {
                 let end = format!("{}\n", TURN_ENDED_BY_ERROR);
                 super::super::shell::handle_append_block_file(
                     broker,

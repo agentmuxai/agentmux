@@ -10,10 +10,12 @@ use crate::agents::failure::{ROUTE_CREDITS_TITLE, STARTER_QUOTA_TITLE};
 use crate::backend::agent_state::{failure_of_block, StoredFailure};
 use crate::backend::obj::Block;
 
-/// A pane in a session whose reader writes to a store.
+/// A pane in a session whose reader writes to a store, broker and transcript.
 struct Pane {
     block_id: String,
     store: Arc<Store>,
+    broker: Arc<mps::Broker>,
+    filestore: Arc<FileStore>,
     controller: AcpController,
     reader: AcpStdoutReader,
     sent: mpsc::Receiver<String>,
@@ -27,19 +29,21 @@ fn pane(provider: &str) -> Pane {
 fn pane_with(provider: &str, cmd_env: Option<Value>) -> Pane {
     let block_id = uuid::Uuid::new_v4().to_string();
     let store = Arc::new(Store::open_in_memory().unwrap());
+    let broker = Arc::new(mps::Broker::new());
+    let filestore = Arc::new(FileStore::open_in_memory().unwrap());
     let mut block = Block { oid: block_id.clone(), ..Default::default() };
     block.meta.insert("agentProvider".into(), json!(provider));
     if let Some(env) = cmd_env {
         block.meta.insert("cmd:env".into(), env);
     }
     store.insert(&mut block).unwrap();
-    let controller = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+    let controller = AcpController::new("tab".into(), block_id.clone(), Some(broker.clone()), None, Some(store.clone()), Some(filestore.clone()));
     let (tx, sent) = mpsc::channel(32);
     controller.set_session_for_test(tx, "sess-1");
     let reader = AcpStdoutReader {
         block_id_stdout: block_id.clone(),
-        broker_clone: None,
-        filestore_clone: None,
+        broker_clone: Some(broker.clone()),
+        filestore_clone: Some(filestore.clone()),
         inner_clone: controller.inner.clone(),
         health_clone: controller.health_monitor.clone(),
         rpc_id_clone: controller.next_rpc_id.clone(),
@@ -51,7 +55,7 @@ fn pane_with(provider: &str, cmd_env: Option<Value>) -> Pane {
         global_output_zone: None,
         watch: Default::default(),
     };
-    Pane { block_id, store, controller, reader, sent }
+    Pane { block_id, store, broker, filestore, controller, reader, sent }
 }
 
 impl Pane {
@@ -66,6 +70,19 @@ impl Pane {
 
     fn failure(&self) -> Option<StoredFailure> {
         failure_of_block(&self.store.must_get::<Block>(&self.block_id).unwrap())
+    }
+
+    fn failure_events(&self) -> Vec<Value> {
+        self.broker
+            .read_event_history(mps::EVENT_AGENT_FAILURE, &format!("block:{}", self.block_id), 10)
+            .into_iter()
+            .filter_map(|e| e.data)
+            .collect()
+    }
+
+    fn transcript(&self) -> String {
+        let bytes = self.filestore.read_file(&self.block_id, ACP_OUTPUT_SUBJECT).unwrap().unwrap_or_default();
+        String::from_utf8(bytes).unwrap()
     }
 }
 
@@ -159,13 +176,83 @@ async fn other_errors_store_nothing() {
     }
 }
 
-/// A prompt error that is not a quota/sign-in failure still classifies like a failed Claude turn so the pane offers Retry.
-#[test]
-fn prompt_error_classifies_as_agent_reported_error() {
-    let f = prompt_error_failure(&json!({ "code": -32000, "message": "stand-in refuses this." }));
-    assert_eq!(f.code, FailureClass::UnknownNonZero);
-    assert_eq!(f.title, "Agent reported an error");
-    assert_eq!(f.stderr_tail, "stand-in refuses this.");
+/// A prompt error that is not a quota/sign-in failure still classifies like a failed Claude turn and publishes one
+/// live failure event so the pane offers Retry, without storing `agent:last_failure` in block meta.
+#[tokio::test]
+async fn a_plain_prompt_error_publishes_one_failure_event_without_storing_it() {
+    let mut p = pane("agy");
+    p.turn(("error", json!({ "code": -32000, "message": "stand-in refuses this." })));
+    assert_eq!(p.failure(), None);
+    let events = p.failure_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["code"], "unknown_non_zero");
+    assert_eq!(events[0]["title"], "Agent reported an error");
+    assert_eq!(events[0]["stderrTail"], "stand-in refuses this.");
+}
+
+/// A refused handshake (`session/new`) has no outstanding prompt: no failure event is published.
+#[tokio::test]
+async fn a_refused_handshake_publishes_no_failure_event() {
+    let p = pane("agy");
+    p.controller.inner.lock().unwrap().session_request_id = Some(99);
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 99, "error": { "code": -32603, "message": "handshake refused" } }).to_string());
+    assert!(p.controller.inner.lock().unwrap().session_failed);
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+}
+
+/// A busy error whose prompt was superseded by a newer message (`Busy::Superseded`) publishes no failure event:
+/// a live `rate_limited` event would end the newer turn and arm automatic resend over it.
+#[tokio::test]
+async fn a_superseded_busy_error_publishes_no_failure_event() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
+    // Person sent a newer message while the first was in flight.
+    p.controller.inner.lock().unwrap().pending_prompt = Some("newer".to_string());
+    let busy_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
+    p.reader.handle_line(busy_err.to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+}
+
+/// An error answering a prompt srv itself cancelled (`srv_cancelled_prompts`) publishes no failure event.
+#[tokio::test]
+async fn a_cancelled_prompt_error_publishes_no_failure_event() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("a session/prompt")).unwrap();
+    let id = prompt["id"].as_u64().unwrap();
+    p.controller.srv_cancelled_prompts.lock().unwrap().insert(id);
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "cancelled" } }).to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+}
+
+/// A busy JSON-RPC error that srv retries (`Busy::Retrying`): no `TURN_ENDED_BY_ERROR` and no failure event during
+/// the wait, the resend starts a new turn id as active, and its answer ends cleanly with `end_turn`.
+#[tokio::test(start_paused = true)]
+async fn a_retrying_busy_error_does_not_end_the_turn_as_failed_and_works_on_resend() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first_line = p.sent.try_recv().expect("first prompt");
+    let first: Value = serde_json::from_str(&first_line).unwrap();
+    let first_turn_id = p.controller.health_monitor.ledger().expect("first turn").turn_id;
+
+    let busy_err = json!({ "jsonrpc": "2.0", "id": first["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
+    p.reader.handle_line(busy_err.to_string());
+    assert!(p.failure_events().is_empty(), "no failure event while waiting to resend");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "must not write TURN_ENDED_BY_ERROR during the wait");
+
+    p.past_the_wait().await;
+    assert!(p.controller.health_monitor.is_active_turn(), "resend marks the turn active again");
+    let resend_turn_id = p.controller.health_monitor.ledger().expect("resend turn").turn_id;
+    assert!(resend_turn_id > first_turn_id, "resend starts a new turn id ({resend_turn_id} > {first_turn_id})");
+
+    assert_eq!(p.answer_sent("done"), first["params"]);
+    assert!(p.failure_events().is_empty());
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
 }
 
 /// A turn that was cancelled, or ended in another error, says nothing about the balance.
