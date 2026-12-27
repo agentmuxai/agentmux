@@ -45,6 +45,8 @@ pub(crate) mod presence;
 mod tests;
 #[cfg(test)]
 mod legacy_tests;
+#[cfg(test)]
+mod restart_tests;
 
 /// The route the other machines post to; one segment per message.
 pub(crate) const PEER_ROUTE: &str = "/agentmux/lan/pair";

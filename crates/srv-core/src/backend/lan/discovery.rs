@@ -38,6 +38,8 @@ pub mod reach;
 mod recent_peers;
 pub mod udp_peers;
 pub mod uid_refetch;
+#[cfg(test)]
+mod restart_tests;
 
 pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList, BLOCKED_BY_MACOS_LOCAL_NETWORK};
 pub use agent_names::{agent_names_body, parse_agent_names_body, PeerAgents};
