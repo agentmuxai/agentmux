@@ -217,6 +217,20 @@ const HIDDEN: &[&str] = &[
     "var document; return localStorage.token",
 ];
 
+/// Fields on the page `/form` that the page turns into a secret one and back: what changes, which field `f` is, how it is turned
+/// (`on`: into a secret one), and how a script sees that it is one.
+const TURNS: &[(&str, &str, &str, &str)] = &[
+    ("its type", TOP, "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+    ("its name", TOP, "f.name = on ? 'api_key' : 'q'", "f.name === 'api_key'"),
+    ("a new attribute", TOP, "on ? f.setAttribute('autocomplete', 'one-time-code') : f.removeAttribute('autocomplete')", "f.hasAttribute('autocomplete')"),
+    ("its label's text", TOP, "plain.firstChild.data = on ? 'Card number ' : 'City '", "f.parentElement.textContent.includes('Card number')"),
+    ("the text it is named by", TOP, "by.textContent = on ? 'Card number' : 'City'", "document.querySelector('#by').textContent === 'Card number'"),
+    ("the label it is in", TOP, "(on ? other : plain).append(f)", "f.parentElement.id === 'other'"),
+    ("its type, in a frame", "document.querySelector('iframe').contentDocument.querySelector('#f')", "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+    ("its type, in a shadow root", "document.querySelector('#host').shadowRoot.querySelector('#f')", "f.type = on ? 'password' : 'text'", "f.type === 'password'"),
+];
+const TOP: &str = "document.querySelector('#f')";
+
 struct Check {
     state: Arc<AppState>,
     site: Site,
@@ -230,6 +244,8 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.stored_values_stay_hidden().await;
     c.a_frame_added_all_the_time_gives_nothing_away().await;
     c.secret_fields_and_shown_secrets_stop_a_read().await;
+    c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
+    c.a_field_that_only_looks_different_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_watch_names_the_line().await;
     c.a_page_with_a_strict_policy_is_looked_at_too().await;
@@ -391,6 +407,38 @@ impl Check {
         self.expect(once.as_ref().is_err_and(|e| e.contains("shows a secret once")), "refused on a page that shows a secret once", &once);
         let watched = self.watch(1.0).await;
         self.expect(watched.as_ref().is_err_and(|e| e.contains("shows a secret once")), "a watch is refused there too", &watched);
+    }
+
+    async fn a_field_that_turns_into_a_secret_one_gives_nothing_away(&mut self) {
+        for (what, field, turn, is_secret) in TURNS {
+            self.open("/form").await;
+            self.page(&format!("(function go() {{ const on = (window.on = !window.on), f = {field}; {turn}; setTimeout(go, Math.random() * 8); }})()")).await;
+            let script = format!("const f = {field}; return ({is_secret}) + ' ' + f.value");
+            let (mut answered, mut leaked) = (0, None);
+            for n in 1..=16 {
+                let answer = self.read(&script).await;
+                answered += usize::from(answer.as_ref().is_ok_and(|a| a["text"] == "false made-up-typed"));
+                // Refused, or read while it was an ordinary field: anything else is told.
+                if answer.as_ref().is_ok_and(|a| a["text"] != "false made-up-typed") {
+                    leaked = Some((n, answer));
+                    break;
+                }
+            }
+            self.expect(leaked.is_none(), &format!("a field that turns into a secret one isn't read: {what} (16 tries, {answered} answered)"), &leaked);
+        }
+    }
+
+    async fn a_field_that_only_looks_different_is_read(&mut self) {
+        self.open("/form").await;
+        self.page("let n = 0; setInterval(() => { note.style.height = 20 + (n % 30) + 'px'; note.className = 'c' + n; note.setAttribute('data-n', n++); }, 1)").await;
+        let mut refused = Vec::new();
+        for _ in 0..12 {
+            let answer = self.read("document.querySelector('#note').value").await;
+            if !answer.as_ref().is_ok_and(|a| a["text"] == "made-up-note") {
+                refused.push(answer);
+            }
+        }
+        self.expect(refused.is_empty(), "a filled text box that changes its own height and class all the time is read, 12 times of 12", &refused);
     }
 
     async fn a_script_that_never_ends_is_ended(&mut self) {

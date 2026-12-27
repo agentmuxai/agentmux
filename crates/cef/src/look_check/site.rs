@@ -61,6 +61,11 @@ const BUSY: &str = r#"<title>busy</title><iframe src=/part></iframe><script>(fun
 const LOGIN: &str = r#"<title>login</title><form><label>User <input id=user name=user></label><label>Password <input id=pw type=password name=pw></label>
 <label>Card <input id=cc name=cc autocomplete=cc-number></label>
 <input type=hidden name=_token value=made-up-form><input type=hidden id=key name=api_key></form>"#;
+/// Ordinary fields that hold something, for [`super::cases`] to turn into secret ones and back all the time.
+const FORM: &str = r#"<title>form</title><b id=by>City</b><label id=plain>City <input id=f name=q value=made-up-typed aria-labelledby=by></label>
+<label id=other>Card number </label><textarea id=note>made-up-note</textarea><iframe src=/field></iframe><div id=host></div>
+<script>host.attachShadow({ mode: "open" }).innerHTML = "<input id=f name=q value=made-up-typed>";</script>"#;
+const FIELD: &str = "<title>field</title><input id=f name=q value=made-up-typed>";
 const ONCE: &str = "<title>once</title><h1>Your new key</h1><code>mAde-Up_0nce-4f8Zq2Lr7Vx</code>";
 const STILL: &str = "<title>still</title><p>nothing moves here</p>";
 
@@ -100,6 +105,8 @@ async fn answer(State(site): State<Site>, method: Method, uri: Uri) -> impl Into
         "/frames" => FRAMES,
         "/busy" => BUSY,
         "/login" => LOGIN,
+        "/form" => FORM,
+        "/field" => FIELD,
         "/once" => ONCE,
         "/still" => STILL,
         "/shop.js" => return ([(header::CONTENT_TYPE, "text/javascript"), (header::CONTENT_SECURITY_POLICY, "")], SHOP_JS.to_string()),

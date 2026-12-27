@@ -57,6 +57,52 @@ describe("read_guard: the check in the same step as the script", () => {
         expect(run("1")).toBe(1);
     });
 
+    describe("a field that was looked at and has become another kind of field", () => {
+        const HTML = `<b id=by>City</b><label id=plain>City <input name=q value=made-up aria-labelledby=by></label><label id=other>Card number </label>
+                      <iframe></iframe><div></div>`;
+        const inner = (doc) => {
+            doc.querySelector("iframe").contentDocument.body.innerHTML = "<input name=q value=made-up>";
+            doc.querySelector("div").attachShadow({ mode: "open" }).innerHTML = "<input name=q value=made-up>";
+        };
+        const $ = (selector) => window.document.querySelector(selector);
+        const TURNS = [
+            ["its type", () => ($("input").type = "password")],
+            ["its name", () => $("input").setAttribute("name", "api_key")],
+            ["a new attribute", () => $("input").setAttribute("autocomplete", "one-time-code")],
+            ["its label's text", () => ($("#plain").firstChild.data = "Card number")],
+            ["the text it is named by", () => ($("#by").textContent = "Card number")],
+            ["the label it is in", () => $("#other").append($("input"))],
+            ["its type, in a frame", () => ($("iframe").contentDocument.querySelector("input").type = "password")],
+            ["its type, in a shadow root", () => ($("div").shadowRoot.querySelector("input").type = "password")],
+        ];
+
+        it.each(TURNS)("stops the script: %s", (_, turn) => {
+            guard(HTML, inner);
+            window.check.allow();
+            expect(run("1")).toBe(1);
+            turn();
+            expect(() => run("1")).toThrow("the page changed");
+        });
+
+        it.each(TURNS)("also when it did before the host had said yes: %s", (_, turn) => {
+            guard(HTML, inner);
+            turn();
+            window.check.allow();
+            expect(() => run("1")).toThrow("the page changed");
+        });
+    });
+
+    it("goes on when a field only looks different or holds something else", () => {
+        guard("<textarea name=note style='height: 20px'>made-up</textarea>");
+        window.check.allow();
+        const el = window.document.querySelector("textarea");
+        el.style.height = "44px";
+        el.className = "grown";
+        el.setAttribute("data-rows", "3");
+        el.value = "typed on";
+        expect(run("1")).toBe(1);
+    });
+
     it("can't be taken away by a function the script declares", () => {
         window.document.body.append(window.document.createElement("iframe"));
         expect(() => run("function Set(){ return { has: () => true, add() {} } }\nfunction Error(){}\n1")).toThrow("the page changed");
