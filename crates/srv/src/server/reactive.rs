@@ -1390,6 +1390,11 @@ mod forward_inject_tests;
 #[path = "tests/reactive/lan_direct_tests.rs"]
 mod lan_direct_tests;
 
+/// A send just after the other computer's AgentMux restarted.
+#[cfg(test)]
+#[path = "tests/reactive/lan_retry_tests.rs"]
+mod lan_retry_tests;
+
 /// `deliver`'s forwarding tiers, end to end, against stub peers.
 #[cfg(test)]
 #[path = "tests/reactive/deliver_tiers_tests.rs"]
