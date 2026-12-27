@@ -1,8 +1,9 @@
 # Spec: what follows a release by itself
 
 **Date:** 2026-12-24
-**Status:** proposed. The website demo part was approved on 2026-12-26, and question 1 is answered yes for the demo. AgentMux Web and AgentMux Away
-are still for approval. Nothing here is built except where it says so.
+**Status:** active. The website demo part was approved on 2026-12-26, and question 1 is answered yes for the demo. This repository's side of
+it (the advisory report of the demo's version, and a demo job that cannot redden a release) is built on the demo job from #10902; the
+website's own side is built in its repository. AgentMux Web and AgentMux Away are still for approval.
 
 ## Requirement
 
