@@ -66,7 +66,8 @@ describe("MuxBusSignOutButton", () => {
         fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
         expect(screen.getByRole("alert").textContent).toContain("Unlock the keyring first, then sign out");
         expect(screen.queryByRole("button", { name: "Sign out anyway" })).toBeNull();
-        expect(screen.getByRole("button", { name: "Unlock" }).closest("[data-operator-only]")).not.toBeNull();
+        // What holds this button offers Unlock already: the panel adds no second one.
+        expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Keep my sign-in" }));
         expect(muxbus.disconnect).not.toHaveBeenCalled();
     });
