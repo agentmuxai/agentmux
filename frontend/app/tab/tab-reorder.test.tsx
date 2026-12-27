@@ -13,6 +13,8 @@ import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({
+    endLiveFollow: vi.fn(),
+    endedByEscape: vi.fn(async () => false),
     monitors: [] as any[],
     models: new Map<string, { activeDrag: any }>(),
 }));
@@ -33,6 +35,11 @@ vi.mock("@/layout/lib/layoutIntents", () => ({ layoutDragEnded: () => {} }));
 vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({ setCurrentDragPayload: () => {} }));
 vi.mock("../store/services", () => ({ WorkspaceService: { ReorderTab: () => Promise.resolve() } }));
 vi.mock("@/util/host-caps", () => ({ hostHas: () => true }));
+vi.mock("@/app/drag/live-follow", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    endLiveFollow: hub.endLiveFollow,
+}));
+vi.mock("@/app/drag/native-cancel", () => ({ endedByEscape: hub.endedByEscape }));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
     isWindows: () => true,
@@ -192,7 +199,29 @@ describe("Escape during a window-tab drag", () => {
     });
 });
 
+/** The drag's own `dragend`, as the tab bar notes it: its drop effect says a cancel may have happened. */
+function dragEndWithEffect(dropEffect: string) {
+    const e = new Event("dragend");
+    Object.defineProperty(e, "dataTransfer", { value: { dropEffect } });
+    window.dispatchEvent(e);
+}
+
 describe("a window tab released below the strip", () => {
+    it("drops the picture when the drag turns out to have been cancelled", async () => {
+        hub.endLiveFollow.mockClear();
+        hub.endedByEscape.mockResolvedValueOnce(true);
+        mount();
+        await Promise.resolve();
+        const monitor = hub.monitors.find((m) => m.canMonitor?.({ source: { data: { type: tabItemType } } }));
+        startWindowTabDrag("tab-1", "ws-1", true);
+        dragEndWithEffect("none");
+        await monitor.onDrop({
+            source: { data: { type: tabItemType, tabId: "tab-1" } },
+            location: { current: { input: { clientX: 200, clientY: 200 }, dropTargets: [] } },
+        });
+        expect(hub.endLiveFollow).toHaveBeenCalledTimes(1);
+    });
+
     it("takes the release, so the drag monitor keeps the picture for the new window", async () => {
         mount();
         await Promise.resolve();
