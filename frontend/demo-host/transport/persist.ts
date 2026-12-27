@@ -7,8 +7,18 @@
  * not follow each other live: each reads the save when it loads.
  */
 
-import { type DemoStore, finishStory } from "./answer";
-import { AGENTS, seedAgentLines, seedKanban, seedNeutralAgentLines, seedObjects } from "./seed";
+import { createStore, type DemoStore, finishStory } from "./answer";
+import {
+    AGENTS,
+    DEMO,
+    seedAgentLines,
+    seedEditorFile,
+    seedKanban,
+    seedNeutralAgentLines,
+    seedObjects,
+    STORY_DONE,
+} from "./seed";
+import { shellText } from "./shell";
 import { settle, type TurnState } from "./turns";
 
 export const SAVE_KEY = "agentmux-demo-state";
@@ -31,16 +41,26 @@ type State = {
     statusVersion: number;
 };
 
-/** `state` is null once the visitor has reset the demo: a page left open from before must not put theirs back. */
+/**
+ * `at` is when the visitor last clicked or typed in the page that wrote it, not when it was written: a page that is only
+ * still playing a reply must not count as newer than what the visitor has just done elsewhere. `state` is null once the
+ * visitor has reset the demo: a page left open from before must not put theirs back.
+ */
 type Save = { version: string; by: string; at: number; state: State | null };
 
 /** A new demo with different content starts visitors fresh instead of showing them a mix of the two. */
 export function demoVersion(): string {
+    const answered = { paymentProvider: "Stripe", movedCard: false, phase: STORY_DONE };
     const content = JSON.stringify([
         [...seedObjects()],
         seedAgentLines(0),
         AGENTS.map((agent) => seedNeutralAgentLines(0, agent.blockId)),
+        // What the asking agent says after the answer.
+        seedNeutralAgentLines(0, DEMO.askerBlock, answered),
         seedKanban(0),
+        [seedEditorFile(DEMO.editorFile), seedEditorFile(DEMO.productFile)],
+        shellText(),
+        createStore("seed").settings,
     ]);
     let hash = 0x811c9dc5;
     for (let i = 0; i < content.length; i++) hash = Math.imul(hash ^ content.charCodeAt(i), 0x01000193);
@@ -94,9 +114,9 @@ export function createMemory(storage: Storage, version = demoVersion()) {
             return null;
         }
     };
-    const put = (state: State | null): boolean => {
+    const put = (state: State | null, at: number): boolean => {
         try {
-            storage.setItem(SAVE_KEY, JSON.stringify({ version, by: me, at: Date.now(), state } satisfies Save));
+            storage.setItem(SAVE_KEY, JSON.stringify({ version, by: me, at, state } satisfies Save));
             return true;
         } catch {
             // Storage is full or blocked: the demo carries on without remembering.
@@ -115,7 +135,7 @@ export function createMemory(storage: Storage, version = demoVersion()) {
         if (held && held.by !== me && held.at > touched) return;
         const state = snapshot(store);
         const body = JSON.stringify(state);
-        if (body === written || !put(state)) return;
+        if (body === written || !put(state, touched)) return;
         written = body;
         kept = true;
         tell();
@@ -154,7 +174,8 @@ export function createMemory(storage: Storage, version = demoVersion()) {
         forget(): void {
             off = true;
             clearTimeout(timer);
-            put(null);
+            // A reset is the newest thing the visitor did, wherever else the demo is open.
+            put(null, Date.now());
         },
     };
 }

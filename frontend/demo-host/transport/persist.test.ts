@@ -115,11 +115,13 @@ describe("the demo's memory", () => {
         const storage = memoryStorage();
         const first = page(storage);
         first.send(WEB, "quick one", "m1");
-        await run(SAVE_DELAY_MS);
-        const early = page(memoryStorage());
-        early.send(WEB, "quicker", "m2");
-        early.memory.flush();
-        expect(said(page(storage).store, WEB, "quick one")).toBe(1);
+        // Saved before the agent's own moment to pick it up has come.
+        first.memory.flush();
+        expect(said(first.store, WEB, "quick one")).toBe(0);
+
+        const next = page(storage);
+        expect(said(next.store, WEB, "quick one")).toBe(1);
+        expect(read(next.store, WEB).at(-1)?.type).toBe("result");
     });
 
     it("keeps a message waiting behind the question, and answers it once after the answer", async () => {
@@ -170,6 +172,23 @@ describe("the demo's memory", () => {
         stale.act("setconfig", { "term:fontsize": 13 });
         await run(1_000);
         expect(page(storage).store.settings["term:fontsize"]).toBe(13);
+    });
+
+    it("takes what the visitor just did over a page that is only still playing a reply", async () => {
+        const storage = memoryStorage();
+        const playing = page(storage);
+        playing.send(WEB, "fix the header", "m1");
+        await run(1_000);
+        const used = page(storage);
+        await run(10);
+        used.send(WEB, "add dark mode", "m2");
+        await run(50);
+        // The other page writes again before this one has, with nothing new from the visitor there.
+        playing.store.settings["term:fontsize"] = 12;
+        playing.memory.changed(playing.store);
+        playing.memory.flush();
+        used.memory.flush();
+        expect(said(page(storage).store, WEB, "add dark mode")).toBe(1);
     });
 
     it("starts fresh after a reset, which a page from before does not undo", async () => {

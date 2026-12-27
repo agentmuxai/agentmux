@@ -162,7 +162,7 @@ reads the save when it loads.
 - A reply still playing at a reload is shown whole. A message waiting behind the question is kept and still waits.
 - Unsent text is not kept.
 - "Reset demo", beside the demo-data label, appears once something is kept and starts the demo over.
-- A release whose demo content differs starts every visitor fresh.
+- A release whose seeded content differs (agents, transcripts, board, files, shell, settings) starts every visitor fresh.
 - The automated tour saves nothing.
 
 ## 9. Getting it online
