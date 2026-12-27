@@ -36,6 +36,9 @@
  *       manifest, and every changed manifest line is that one version moving
  *       from A to B. Proven from the diff itself, never from a path or a
  *       title, so a "release" PR that also bumps a dependency runs everything.
+ *       The frontend legs still run (frontend=true, without the production
+ *       build): a test can depend on the version number, and the merge queue
+ *       runs them with the new one, so without this it failed there first.
  *
  *   R12 A documentation file a Rust test reads (RUST_READS_DOCS: the app API manifest and the redaction vectors)
  *       is not documentation-only: a change to it runs the Rust legs, in a PR and in the merge queue.
@@ -504,7 +507,8 @@ export function classifyPullFiles(entries) {
     if (version.ok) {
         return {
             rust: false,
-            frontend: false,
+            // The tests can depend on the version number: run them before the merge queue does (R7).
+            frontend: true,
             frontend_build: false,
             docs_only: false,
             docs_index: false,
