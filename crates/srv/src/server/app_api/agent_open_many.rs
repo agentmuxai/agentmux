@@ -53,13 +53,9 @@ pub(crate) async fn handle_agent_open_many(
     }
 }
 
-/// The agent `named` is: a definition id, slug or name (any case) of an agent made on this machine.
+/// The agent `named` is, found as `agent.open` finds it.
 fn resolve(state: &AppState, named: &str) -> Result<crate::backend::storage::agents::AgentDefinition, String> {
-    let named = named.trim();
-    let defs = state.mstore.agent_def_list().map_err(|e| format!("agent.open: {e}"))?;
-    defs.into_iter()
-        .find(|d| d.is_seeded == 0 && (d.id == named || d.slug.eq_ignore_ascii_case(named) || d.name.eq_ignore_ascii_case(named)))
-        .ok_or_else(|| format!("AGENT_NOT_FOUND: no agent {named:?} (use an agent's id or name from Agents list; a template can't be opened)"))
+    super::agent_open_steps::find_openable_agent(state, named)
 }
 
 async fn open_many(state: &AppState, asked: Vec<CommandAgentOpenData>) -> Result<Vec<AgentOpenResult>, Refusal> {

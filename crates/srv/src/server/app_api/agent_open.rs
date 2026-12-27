@@ -188,31 +188,52 @@ mod resolve_cli_args_tests {
 }
 
 /// The agent `agent.open` opens: a user agent (`is_seeded == 0`), named by
-/// definition id or by display name (ASCII case-insensitive) — its id first,
-/// then its name. Only when no user agent answers is a template consulted,
-/// and then only to refuse it with `TEMPLATE_NOT_OPENABLE`: opening one would
-/// launch a session that is no agent's (spec §6.5.8, template sessions); an
-/// agent is created from a template in the picker. A template's id is its
-/// lowercase name (`claude`), which a user agent created from it shares
-/// case-insensitively, so templates must never be matched first.
+/// definition id, by display name or by slug (both in any letter case), in that
+/// order. A slug is what messages, tasks and links call an agent; no index keeps
+/// it unique, so one that two agents share is refused, never guessed. Only when
+/// no user agent answers is a template consulted, and then only to refuse it
+/// with `TEMPLATE_NOT_OPENABLE`: opening one would launch a session that is no
+/// agent's (spec §6.5.8, template sessions); an agent is created from a template
+/// in the picker. A template's id is its lowercase name (`claude`), which a user
+/// agent created from it shares case-insensitively, so templates must never be
+/// matched first.
+///
+/// What follows the code in a refusal is shown to the person: plain words.
 pub(super) fn select_openable_agent<'a>(
     agents: &'a [AgentDefinition],
     wanted: &str,
 ) -> Result<&'a AgentDefinition, String> {
-    let names = |a: &&AgentDefinition| a.id == wanted || a.name.eq_ignore_ascii_case(wanted);
+    let wanted = wanted.trim();
+    let named = |a: &&AgentDefinition| a.name.eq_ignore_ascii_case(wanted);
     let users = || agents.iter().filter(|a| a.is_seeded == 0);
-    let found = users()
-        .find(|a| a.id == wanted)
-        .or_else(|| users().find(|a| a.name.eq_ignore_ascii_case(wanted)))
-        .or_else(|| agents.iter().find(names))
-        .ok_or_else(|| format!("AGENT_NOT_FOUND: no agent definition with id '{wanted}'"))?;
-    if found.is_seeded != 0 {
-        return Err(format!(
-            "TEMPLATE_NOT_OPENABLE: '{}' is a template; agent.open opens an agent from My Agents — create an agent from this template in the agent picker first",
-            found.name
-        ));
+    if let Some(found) = users().find(|a| a.id == wanted).or_else(|| users().find(named)) {
+        return Ok(found);
     }
-    Ok(found)
+    let with_slug: Vec<_> = users().filter(|a| !wanted.is_empty() && a.slug.eq_ignore_ascii_case(wanted)).collect();
+    match with_slug.as_slice() {
+        [] => {}
+        [one] => return Ok(one),
+        several => {
+            let names: Vec<&str> = several.iter().map(|a| a.name.as_str()).collect();
+            return Err(format!("AGENT_AMBIGUOUS: {} share the id “{wanted}”. Open the one you mean by its name", and_list(&names)));
+        }
+    }
+    match agents.iter().find(|a| a.is_seeded != 0 && (a.id == wanted || named(a))) {
+        Some(template) => Err(format!(
+            "TEMPLATE_NOT_OPENABLE: {} is a template, not an agent. Create an agent from it in the agent picker first",
+            template.name
+        )),
+        None => Err(format!("AGENT_NOT_FOUND: There is no agent called “{wanted}” on this computer")),
+    }
+}
+
+/// `a`, `a and b`, `a, b and c`.
+pub(super) fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
 }
 
 /// Identity M4b-4 (spec §6.5.8): a user agent's local row, backfilled from
@@ -373,7 +394,7 @@ pub(super) async fn open_agent_inner(
 
     tracing::info!(agent_id = %cmd.agent_id, "agent.open");
 
-    // 1. Load the agent definition (by id or name)
+    // 1. Load the agent definition (by id, name or slug)
     let agent = steps::pick_openable_agent(state, &cmd.agent_id)?;
 
     // Serialize the rest of this handler per agent definition —
