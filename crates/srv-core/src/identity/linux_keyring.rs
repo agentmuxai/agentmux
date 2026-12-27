@@ -227,6 +227,25 @@ mod tests {
         assert!(super::vault_key_fix().contains("restore the Vault key"));
     }
 
+    /// A pane restarted after a restart, and a memory write, meet the lock as a sealed environment.
+    #[test]
+    fn a_sealed_environment_is_told_of_the_lock_too() {
+        use crate::backend::blockcontroller::{refuse_sealed_env, META_KEY_CMD_ENV};
+        use crate::backend::obj::MetaMapType;
+        use crate::backend::memory::native_files::unreadable_env_write_refusal;
+        let sealed = format!("{}00ff", crate::backend::storage::block_env_seal::PREFIX);
+        let mut meta = MetaMapType::new();
+        meta.insert(META_KEY_CMD_ENV.to_string(), serde_json::json!({ "TOKEN": sealed }));
+        for locked in [true, false] {
+            super::fake::set_locked(locked);
+            for said in [refuse_sealed_env("blk-9", &meta).unwrap_err(), unreadable_env_write_refusal("agent-1")] {
+                assert_eq!(said.contains("Unlock in the Vault"), locked, "{said}");
+                assert_eq!(said.to_lowercase().contains("restore the vault key"), !locked, "{said}");
+            }
+        }
+        super::fake::set_locked(false);
+    }
+
     #[test]
     fn a_locked_keyring_refuses_a_mint_without_unlocking() {
         assert!(super::locked_keyring_error("keychain", Some(true)).is_some(), "the OS keyring is locked");

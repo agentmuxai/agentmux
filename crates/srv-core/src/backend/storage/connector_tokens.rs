@@ -302,6 +302,19 @@ mod tests {
     }
 
     #[test]
+    fn a_token_behind_a_locked_keyring_is_told_to_be_unlocked_not_restored() {
+        use crate::identity::linux_keyring::fake;
+        seal::use_test_key();
+        let store = store();
+        store.connector_token_save("acct-1", r#"{"refresh_token":"r"}"#).unwrap();
+        seal::forget_cached();
+        fake::set_locked(true);
+        let said = store.connector_token_load("acct-1").unwrap_err().to_string();
+        assert!(said.contains("Unlock in the Vault") && !said.contains("restore the Vault key"), "{said}");
+        fake::set_locked(false);
+    }
+
+    #[test]
     fn a_saved_client_is_a_row_of_its_own() {
         seal::use_test_key();
         let store = store();
