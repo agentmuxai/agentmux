@@ -97,7 +97,7 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: LoadStaticOpt
     return async function loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void> {
         const into = opts?.into;
         const src = into ? (into.zone ? { archive_zone: into.zone } : {}) : s.src();
-        const seq = ++s.loadSeq;
+        let seq = ++s.loadSeq;
         s.act.again = () => loadStatic(end, opts).then(() => false);
         s.cursor?.dispose();
         s.cursor = null;
@@ -135,6 +135,8 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: LoadStaticOpt
                     : { lines: [] as string[] };
             if (!current()) return;
             if (into && !into.wanted()) return void s.setLoading(false);
+            // A page of the conversation shown until now, asked for meanwhile, is not one of this.
+            if (into) seq = ++s.loadSeq;
             s.accLines = resp.lines ?? [];
             s.accStamps = s.stampsOf(resp);
             s.parser = s.newParser(offset);

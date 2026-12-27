@@ -323,6 +323,29 @@ describe("opened by Up from the conversation", () => {
             expect([live.at, live.further, back.mock.calls.length]).toEqual(["one", 1, 1]);
         });
 
+        it("drops an older page of the conversation it leaves, asked for while the next one was being read", async () => {
+            disk.archived = Array.from({ length: HISTORY_PAGE + 5 }, (_, i) => user(`old ${i}`));
+            live.holds = [];
+            open(vi.fn());
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            expect(marked()).toBe(`old ${HISTORY_PAGE + 4}`);
+            disk.hold = true;
+            controls().next();
+            await settle();
+            header.onShowOlder!();
+            await settle();
+            expect(disk.waiting).toHaveLength(2);
+            // The next conversation first, then the late page.
+            disk.waiting.shift()!();
+            await settle();
+            await release();
+            expect(words()).toEqual(["one", "two", "three"]);
+            expect(marked()).toBe("one");
+        });
+
         it("goes to no other conversation when the archive shown is not in the list", async () => {
             const back = vi.fn();
             open(back);
