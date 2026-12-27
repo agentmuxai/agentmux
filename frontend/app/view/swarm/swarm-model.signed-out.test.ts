@@ -15,6 +15,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { agentsWithoutRow } from "./swarm-runtime";
 import { hasProcess } from "@/app/store/agent-runtime";
 import { _resetOpenAgentBlockIdsMemoForTest } from "./swarm-open-panes";
+import { signedOutBySrv } from "./swarm-model-facts";
+import { projectUnavailable } from "@/app/view/agent/unavailable/unavailable-projection";
 
 const runsWithoutPane = (agent: Pick<AgentRuntime, "state">): boolean => hasProcess(agent.state);
 
@@ -143,5 +145,20 @@ describe("Fleet rows after restart for signed-out agent (#53117)", () => {
         expect(stoppedAgents.map((r) => r.agent_id)).toEqual(["stopped-1"]);
 
         model.dispose();
+    });
+
+    it("a launch-blocked agent's normal row says Signed out with 11663's words", () => {
+        runtimeRows.rows = [
+            makeRuntimeRow("signed-out-1", "signed_out", {
+                name: "SignedOutAgent",
+                block_id: "open-signed-out",
+            }),
+        ];
+        const unavail = signedOutBySrv("open-signed-out");
+        expect(unavail).toEqual({ reason: "signed_out", notSignedIn: true });
+        const p = projectUnavailable(unavail!, Date.now());
+        expect(p.chip).toBe("Signed out");
+        expect(p.line).toBe("Needs sign-in");
+        expect(p.tooltip).toBe("This agent isn't signed in, so it can't take a turn until you sign in.");
     });
 });
