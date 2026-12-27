@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::blockcontroller::{self, one_live_pane, persistent};
+use crate::backend::blockcontroller::{self, one_live_pane, persistent, waiting_others};
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block};
@@ -61,12 +61,19 @@ pub(crate) async fn move_here(state: &AppState, block_id: &str) -> Result<AgentM
         super::app_api::agent_attach::resync_for_start(state, &block, "")?;
         super::app_api::agent_attach::set_desired(state, block_id, super::app_api::agent_attach::DESIRED_RUNNING);
     }
+    if let Some(uid) = moved.others_wait_for {
+        // Not waited for: starting the agent for them can take long.
+        let (state, block_id) = (state.clone(), block_id.to_string());
+        tokio::spawn(async move { super::carried_messages::deliver(&state, &uid, &block_id).await });
+    }
     Ok(AgentMoveHereResult { from_block: moved.from })
 }
 
 struct Moved {
     from: Option<String>,
     start_here: bool,
+    /// The agent, when messages of others go with it.
+    others_wait_for: Option<String>,
 }
 
 /// `only_from`: the one pane it may be taken from. Without it, whichever pane has the agent is stopped, as Move here asks.
@@ -88,6 +95,14 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     // What the person typed there and nothing has run: taken first, as a stop empties Claude's queue and the others would start
     // the next message when the turn ends.
     let mut waiting = running.as_deref().map(return_typed::take_queued).unwrap_or_default();
+    // What others sent goes with the agent. If it does not leave, it gets them where it is (`server::carried_messages`).
+    let carry_from = |pane: &str| {
+        let others = blockcontroller::get_controller(pane).map(|c| c.take_waiting_others()).unwrap_or_default();
+        waiting_others::carry(&uid, others, agentmux_common::time::now_ms());
+    };
+    if let Some(holder) = &running {
+        carry_from(holder);
+    }
     if let Some(holder) = &running {
         start_here = stop_holder(mstore, holder).await;
         let deadline = Instant::now() + MOVE_WAIT;
@@ -110,9 +125,11 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
         one_live_pane::tell(holder, &persistent::held_elsewhere_error(block_id, false), &Some(mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
         // And what was typed there while its turn finished.
         waiting.extend(return_typed::take_queued(holder));
+        carry_from(holder);
         return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, holder, block_id, waiting);
     }
-    Ok(Moved { from, start_here })
+    let others_wait_for = waiting_others::agents().contains(&uid).then_some(uid);
+    Ok(Moved { from, start_here, others_wait_for })
 }
 
 /// What is sent to agent `uid` goes to pane `block_id` from now on, and not to `from`, the pane it came from. A typed turn does
