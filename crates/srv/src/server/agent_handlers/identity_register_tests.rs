@@ -284,7 +284,7 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     block_sealed.meta.insert("view".to_string(), json!("agent"));
     block_sealed.meta.insert("agentId".to_string(), json!("agent-open"));
     block_sealed.meta.insert("cmd:env".to_string(), json!({
-        "UNOPENED": format!("{}unopened_ciphertext", crate::backend::storage::block_env_seal::PREFIX),
+        "UNOPENED": "agentmux-sealed-block-env:1:unopened_ciphertext",
     }));
     h.state.mstore.insert(&mut block_sealed).unwrap();
 
@@ -319,7 +319,7 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     h.state.mstore.identity_upsert(&account2).unwrap();
     h.state.identity_store.identity_upsert(&account2).unwrap();
 
-    crate::server::app_api::identity::link_account(&h.state, "agent-open", ("acct-claude-2", true), "claude", false)
+    crate::server::app_api::link_account(&h.state, "agent-open", ("acct-claude-2", true), "claude", false)
         .await
         .unwrap();
 
