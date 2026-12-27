@@ -324,6 +324,12 @@
         .swarm-status-chip {
             flex-shrink: 0;
         }
+
+        // Another computer's state, wrapped for its tooltip: it shrinks with the box, so its words are cut, not spilled.
+        > .swarm-remote-agent-status {
+            display: flex;
+            min-width: 0;
+        }
     }
 
     // A status that is itself a tag (a stopped agent) is placed by the line's own text, not centred in the box, so it

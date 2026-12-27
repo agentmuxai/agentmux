@@ -79,16 +79,19 @@ interface Row {
     name?: string;
     marks?: string;
     state?: State;
+    /** Another computer's "Out of quota" or "Signed out", which swarm-view.tsx wraps for its tooltip. */
+    remote?: string;
     /** A stopped agent: no checkbox or Supervisor, and Start and Open. */
     stopped?: boolean;
 }
 
 /** A row as `RowHead` lays it out. */
-function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", stopped = false }: Row = {}, zoom = 1): string {
+function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false }: Row = {}, zoom = 1): string {
+    const remoteStatus = remote ? `<span class="swarm-remote-agent-status"><span class="swarm-unavailable-chip">${box(10)}<span class="swarm-unavailable-label">${remote}</span></span></span>` : "";
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
     return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="${stopped ? "swarm-stopped" : "swarm-agent-group"}"><div class="${stopped ? "swarm-stopped__row" : ""}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
+<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div></div>`;
 }
@@ -106,6 +109,8 @@ const SETS: Array<[string, Row]> = [
     ["every", { marks: EVERY_MARK }],
     ["long", { name: LONG_NAME, marks: EVERY_MARK }],
     ["stopped", { name: "web-frontend", stopped: true }],
+    ["remote-quota", { name: "Deephar", remote: "Out of quota" }],
+    ["remote-signed-out", { name: "Deephar", remote: "Signed out" }],
     ...STATES.map((state): [string, Row] => [state, { name: "Deephar", state }]),
 ];
 
@@ -160,6 +165,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     statusRight: +(rr.right - R(statusBox).right).toFixed(1),
     statusTop: +(R(statusBox).top - rr.top).toFixed(1),
     statusWhole: !status || (whole(status) && R(status).right <= rr.right + 0.5),
+    statusSpill: +Math.max(0, ...inSight.filter((el) => statusBox.contains(el) && el !== statusBox).map((el) => R(statusBox).left - R(el).left)).toFixed(1),
     supervisor: q('.swarm-supervisor-chip') ? R(q('.swarm-supervisor-chip')).width >= 14 && R(q('.swarm-supervisor-chip')).right <= rr.right + 0.5 : null,
     cutTags: [...line.querySelectorAll('.ui-tag')].filter((el) => !whole(el)).map((el) => el.textContent),
     uneven: unevenTags(line),
@@ -185,6 +191,7 @@ interface Measured {
     statusRight: number;
     statusTop: number;
     statusWhole: boolean;
+    statusSpill: number;
     supervisor: boolean | null;
     cutTags: string[];
     uneven: string[];
@@ -246,6 +253,14 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
             // At the narrowest a pane goes, a long state may start under the leading controls.
             if (w >= 160) expect(m.statusTop, `${set} at ${w}px`).toBeLessThanOrEqual(9);
         });
+    });
+
+    it("cuts a long state inside its own box, a local one's or another computer's, so it never lies over the name", () => {
+        // A working or waiting word is never cut, so only the states that are.
+        for (const set of ["quota", "signed_out", "remote-quota", "remote-signed-out"]) {
+            for (const w of WIDTHS) expect(measured[`${set}-${w}`].statusSpill, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
+            for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].statusSpill, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
+        }
     });
 
     it("keeps the Supervisor button at every width, since it is the way to its menu and the initiatives", () => {

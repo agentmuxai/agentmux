@@ -144,7 +144,7 @@ const LOCAL_MARKS = [
 ];
 
 /** What a row's card holds beside its head: the lines under it. A new child here is a new line of its own. */
-const UNDER_LINES = ["swarm-agent-row", "swarm-activity-summary", "kanban-held-chip", "swarm-current-tool", "swarm-remote-pair", "swarm-remote-agent-line"];
+const UNDER_LINES = ["swarm-agent-row", "swarm-activity-summary", "kanban-held-chip", "swarm-current-tool", "swarm-remote-pair", "swarm-remote-agent-line", "swarm-row-hint"];
 
 function expectOnTheLine(root: Element, marks: string[]): void {
     const line = root.querySelector(".swarm-row-line")!;

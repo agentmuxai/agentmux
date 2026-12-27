@@ -455,7 +455,7 @@ export function AgentRow({
                 onContextMenu={(e) => onAgentRowContextMenu(s, e)}
                 // Read as its name and then its state; the status is first in the markup only so the line can wrap round it.
                 aria-labelledby={`${id}-name ${id}-status`}
-                aria-describedby={`${id}-icon ${id}-marks ${id}-summary ${id}-tool`}
+                aria-describedby={`${id}-icon ${id}-marks ${id}-summary ${id}-tool${activation.isParked() ? ` ${id}-hint` : ""}`}
                 {...tip(activation.isParked() ? `${node().agentName}: ${PARKED_ROW_TITLE}` : node().agentName)}
             >
                 <AgentCardHead
@@ -487,6 +487,12 @@ export function AgentRow({
                     blockMeta={s.blockMeta}
                     rowNow={s.rowNow}
                 />
+                {/* `aria-describedby` replaces the description `tip` gives, so what a click does is said from here too. */}
+                <Show when={activation.isParked()}>
+                    <span id={`${id}-hint`} class="swarm-row-hint" hidden>
+                        {PARKED_ROW_TITLE}
+                    </span>
+                </Show>
             </div>
             <Show when={activation.openRefused()}>
                 {(why) => (
