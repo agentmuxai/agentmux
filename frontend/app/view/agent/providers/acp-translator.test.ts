@@ -322,6 +322,31 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "Authentication required: Call authenticate before starting a session" } })).toEqual([
             { type: "text", content: "**Error:** Authentication required: Call authenticate before starting a session. Type `/login` to sign in." },
         ]);
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "Not logged in" } })).toEqual([
+            { type: "text", content: "**Error:** Not logged in. Type `/login` to sign in." },
+        ]);
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "OAuth session expired" } })).toEqual([
+            { type: "text", content: "**Error:** OAuth session expired. Type `/login` to sign in." },
+        ]);
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "Request failed", data: { http_status: 401 } } })).toEqual([
+            { type: "text", content: "**Error:** Request failed. Type `/login` to sign in." },
+        ]);
+    });
+
+    it("omits the /login hint on -32000 errors that are not about sign-in", () => {
+        const t = new AcpTranslator();
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "stand-in refuses this." } })).toEqual([
+            { type: "text", content: "**Error:** stand-in refuses this." },
+        ]);
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "request failed", data: { status: 402 } } })).toEqual([
+            { type: "text", content: "**Error:** request failed" },
+        ]);
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "Individual quota reached. Unauthorized." } })).toEqual([
+            { type: "text", content: "**Error:** Individual quota reached. Unauthorized." },
+        ]);
+        expect(t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32000, message: "Proxy authentication required" } })).toEqual([
+            { type: "text", content: "**Error:** Proxy authentication required" },
+        ]);
     });
 
     it("still says something for an error with no message", () => {
@@ -331,10 +356,10 @@ describe("AcpTranslator — JSON-RPC errors", () => {
         ]);
     });
 
-    it("ends the turn on srv's turn-end line after an error", () => {
+    it("ends the turn as failed on srv's turn-end line after an error", () => {
         const t = new AcpTranslator();
         expect(t.translate({ jsonrpc: "2.0", result: { stopReason: "error" } })).toEqual([
-            { type: "session_end", stats: {} },
+            { type: "session_end", stats: {}, failed: true },
         ]);
     });
 });

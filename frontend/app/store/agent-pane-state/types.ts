@@ -582,6 +582,8 @@ export type AgentPaneCommand =
     | {
           type: "TurnEnd";
           stats: SessionStats | null;
+          /** True when the turn ended in an error (e.g. ACP stopReason "error" or Claude is_error result). */
+          failed?: boolean;
       }
     /**
      * Truncate path: the doc was reset (or whatever caused the local

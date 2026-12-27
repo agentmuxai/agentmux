@@ -270,6 +270,7 @@ export class ClaudeTranslator implements OutputTranslator {
             // failure reason in context. Covers both HTTP API errors (401/429/…
             // with api_error_status) and CLI-level/network errors (is_error:true
             // but no numeric api_error_status). Spec: SPEC_AGENT_ERROR_FRAMEWORK §P1.3
+            let failed = false;
             if (rawEvent.is_error === true) {
                 const code = typeof rawEvent.api_error_status === "number"
                     ? rawEvent.api_error_status
@@ -303,7 +304,10 @@ export class ClaudeTranslator implements OutputTranslator {
                 // config dir) is not a failure of the turn: srv clears the id and starts the agent
                 // fresh with its record, and the pane's resume notice says so. No error row.
                 const unresumable = typeof rawEvent.result !== "string" && /^No conversation found with session ID/.test(message);
-                if (!unresumable) events.push({ type: "error_result", code, message });
+                if (!unresumable) {
+                    failed = true;
+                    events.push({ type: "error_result", code, message });
+                }
             }
             const stats: SessionStats = {};
             if (typeof rawEvent.cost_usd === "number") stats.cost_usd = rawEvent.cost_usd;
@@ -333,7 +337,7 @@ export class ClaudeTranslator implements OutputTranslator {
                 }
                 if (output > 0) stats.output_tokens = output;
             }
-            events.push({ type: "session_end", stats });
+            events.push({ type: "session_end", stats, ...(failed ? { failed: true } : {}) });
             return events;
         }
 

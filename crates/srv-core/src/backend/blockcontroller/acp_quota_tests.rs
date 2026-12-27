@@ -159,6 +159,15 @@ async fn other_errors_store_nothing() {
     }
 }
 
+/// A prompt error that is not a quota/sign-in failure still classifies like a failed Claude turn so the pane offers Retry.
+#[test]
+fn prompt_error_classifies_as_agent_reported_error() {
+    let f = prompt_error_failure(&json!({ "code": -32000, "message": "stand-in refuses this." }));
+    assert_eq!(f.code, FailureClass::UnknownNonZero);
+    assert_eq!(f.title, "Agent reported an error");
+    assert_eq!(f.stderr_tail, "stand-in refuses this.");
+}
+
 /// A turn that was cancelled, or ended in another error, says nothing about the balance.
 #[tokio::test]
 async fn only_an_answered_turn_clears_the_limit() {

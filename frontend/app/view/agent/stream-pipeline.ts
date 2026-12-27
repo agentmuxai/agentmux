@@ -386,7 +386,7 @@ function handleSessionEnd(p: StreamPipeline, event: Extract<StreamEvent, { type:
     pushReleasedJekts(st, deps.queue);
     deps.queue.flushNow();
     flushStreamedChars(p);
-    deps.finalizeTurn(event.stats ?? null);
+    deps.finalizeTurn(event.stats ?? null, event.failed);
     // AFTER finalizeTurn: turnPhase is now genuinely Done for the turn that just ended (real or
     // hidden), the safe point to fire a reinjection deferred because THIS turn was still in flight
     // when compact_boundary landed. A no-op if nothing is deferred.

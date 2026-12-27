@@ -260,4 +260,6 @@ export interface UserMessageEvent {
 interface SessionEndEvent {
     type: "session_end";
     stats: SessionStats;
+    /** True when the turn ended in an error rather than completing normally. */
+    failed?: boolean;
 }

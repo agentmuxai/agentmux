@@ -164,7 +164,9 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
         ? phase.outcome
         : stoppingWasSet
             ? "stopped"
-            : "completed";
+            : command.failed
+                ? "errored"
+                : "completed";
     const finishedAt = phase.kind === "Done"
         ? phase.finishedAt
         : nowMs;

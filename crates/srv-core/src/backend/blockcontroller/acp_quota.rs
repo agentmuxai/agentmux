@@ -27,6 +27,30 @@ fn quota_failure(error: &Value) -> Option<AgentFailure> {
     matches!(failure.code, FailureClass::UsageLimit | FailureClass::Auth | FailureClass::AccountRefused).then_some(failure)
 }
 
+/// Classify a JSON-RPC `error` that answered a `session/prompt`, so the pane shows the same failure row (with
+/// Retry) that a failed Claude turn gets. Passed as an error result frame so unrecognized errors fall back to
+/// "Agent reported an error" rather than "Agent failed" (the process did not exit).
+fn prompt_error_failure(error: &Value) -> AgentFailure {
+    let message = error.get("message").and_then(Value::as_str).unwrap_or("").trim();
+    let data = error
+        .get("data")
+        .and_then(|d| {
+            d.as_str()
+                .or_else(|| d.get("details").and_then(Value::as_str))
+                .or_else(|| d.get("message").and_then(Value::as_str))
+        })
+        .map(str::trim)
+        .unwrap_or("");
+    let said = match (message.is_empty(), data.is_empty() || message.contains(data)) {
+        (false, true) => message.to_string(),
+        (false, false) => format!("{message}: {data}"),
+        (true, false) => data.to_string(),
+        (true, true) => error.to_string(),
+    };
+    let frame = serde_json::json!({ "is_error": true, "result": said });
+    classify(None, None, "", Some(&frame))
+}
+
 /// The most of a turn's reply kept, and the longest one that can be the gateway's refusal and nothing else.
 const REPLY_KEPT: usize = 600;
 
@@ -114,6 +138,19 @@ impl AcpStdoutReader {
                     &self.mstore_clone,
                     &self.event_bus_clone,
                 );
+                return;
+            }
+            // Any other error answering a prompt still surfaces to the live pane (same failure row with Retry as
+            // Claude), without overwriting `agent:last_failure` in block meta (which tracks account/quota limits).
+            if state.turn_over {
+                if let (Some(broker), Some(error)) = (self.broker_clone.as_deref(), json.get("error")) {
+                    let failure = prompt_error_failure(error);
+                    broker.publish_event::<crate::backend::mps_events::AgentFailed>(
+                        &failure,
+                        vec![format!("block:{}", block_id)],
+                        1,
+                    );
+                }
             }
             return;
         }

@@ -641,7 +641,7 @@ describe("ClaudeTranslator", () => {
             expect(events[0].type).toBe("error_result");
             expect((events[0] as any).code).toBe(0);
             expect((events[0] as any).message).toBe("Network connection lost");
-            expect(events[1].type).toBe("session_end");
+            expect(events[1]).toEqual({ type: "session_end", stats: {}, failed: true });
         });
 
         it("does NOT emit error_result when is_error is false", () => {
@@ -653,7 +653,7 @@ describe("ClaudeTranslator", () => {
                 cost_usd: 0.01,
             });
             expect(events).toHaveLength(1);
-            expect(events[0].type).toBe("session_end");
+            expect(events[0]).toEqual({ type: "session_end", stats: { cost_usd: 0.01 } });
         });
     });
 

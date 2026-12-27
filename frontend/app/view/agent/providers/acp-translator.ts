@@ -69,7 +69,7 @@ export class AcpTranslator implements OutputTranslator {
             this.calls.clear();
             this.terminal.clear();
             const stats = this.opts.readsPromptUsage ? promptUsageStats(rawEvent.result.usage) : {};
-            return [...ended, { type: "session_end", stats }];
+            return [...ended, { type: "session_end", stats, ...(stopReason === "error" ? { failed: true } : {}) }];
         }
 
         // A JSON-RPC error: a failed prompt, or a session the agent refused to
@@ -96,7 +96,7 @@ export class AcpTranslator implements OutputTranslator {
             if (noKey) return [{ type: "text", content: noKey }];
             // Hermes before its first sign-in: srv shows the "Not signed in" row for it (failure_rules.rs `no_model_provider`).
             if (/no llm provider configured/i.test(said)) return [{ type: "text", content: NO_PROVIDER_TEXT }];
-            const hint = error.code === -32000 ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
+            const hint = isAcpSignInError(error.code, said, error.data) ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
             return [{ type: "text", content: `**Error:** ${said}${hint}` }];
         }
 
@@ -347,4 +347,25 @@ function toolOutput(u: any, streamed = ""): string {
     if (parts.length > 0) return parts.join("\n");
     if (u.rawOutput == null) return "";
     return typeof u.rawOutput === "string" ? u.rawOutput : JSON.stringify(u.rawOutput, null, 2);
+}
+
+const ACP_LIMIT_WORDS = /quota|usage limit|rate limit|rate-limit|billing|subscription|upgrade your|credits|exhausted|resource_exhausted|limit reached/i;
+const ACP_SIGN_IN_WORDS = /authentication required|authentication_error|authentication_failed|authentication failed|invalid authentication|failed to authenticate|unauthenticated|not authenticated|not logged in|not signed in|login required|sign in required|please run \/login|invalid api key|invalid x-api-key|oauth session expired|unauthorized|\b(?:http|status)\s*401\b/i;
+
+/**
+ * Whether a JSON-RPC error is a sign-in failure that `/login` answers. JSON-RPC `-32000` is the generic
+ * implementation-defined server-error code as well as ACP's `auth_required`, so the code alone is not
+ * enough: the text (or an HTTP 401 status in `data`) must name an auth/sign-in problem and not a quota,
+ * proxy, or plan-feature refusal.
+ */
+function isAcpSignInError(code: unknown, said: string, data: unknown): boolean {
+    if (code !== -32000) return false;
+    if (ACP_LIMIT_WORDS.test(said)) return false;
+    if (/proxy authentication required/i.test(said)) return false;
+    if (/not authorized to use this copilot feature/i.test(said)) return false;
+    const status = typeof data === "object" && data != null
+        ? ((data as { http_status?: unknown; status?: unknown }).http_status ?? (data as { status?: unknown }).status)
+        : undefined;
+    if (status === 401) return true;
+    return ACP_SIGN_IN_WORDS.test(said);
 }

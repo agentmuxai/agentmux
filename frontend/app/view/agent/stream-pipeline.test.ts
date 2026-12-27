@@ -1162,6 +1162,16 @@ describe("stream-pipeline", () => {
             expect(finalizeTurnCalls[0]).toBeNull();
         });
 
+        it("forwards failed: true from an ACP error turn-end to finalizeTurn", () => {
+            const st = createStreamState("acp", TEST_AGENT_NAME);
+            const { deps } = makeMockDeps();
+            const pipeline = createStreamPipeline(st, deps);
+
+            parseRecords(pipeline, JSON.stringify({ jsonrpc: "2.0", result: { stopReason: "error" } }) + "\n");
+
+            expect(deps.finalizeTurn).toHaveBeenCalledWith({}, true);
+        });
+
         it("does not queue sessionEnd reinjection node twice if already in nodeIdSet", () => {
             const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const reinjectionNode = { id: "reinj-dup", type: "context_delivery" } as any;

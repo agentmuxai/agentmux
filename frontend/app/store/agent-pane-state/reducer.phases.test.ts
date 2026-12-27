@@ -961,6 +961,17 @@ describe("agent-pane-state reducer", () => {
             // Pinned so a sneaky bump can't slip in unreviewed.
             expect(SUBMIT_TIMEOUT_MS).toBe(30_000);
         });
+
+        it("TurnEnd with failed: true ends in Done.errored while a normal TurnEnd ends in Done.completed", () => {
+            const s0 = ready(100);
+            const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
+            const failed = update(s1, { type: "TurnEnd", stats: {}, failed: true }, 200);
+            expect(failed.state.turnPhase).toEqual({ kind: "Done", outcome: "errored", finishedAt: 200 });
+            expect(failed.events).toContainEqual(expect.objectContaining({ type: "turn-ended", outcome: "errored" }));
+
+            const ok = update(s1, { type: "TurnEnd", stats: {} }, 200);
+            expect(ok.state.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 200 });
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────
