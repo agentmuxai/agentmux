@@ -59,6 +59,26 @@ describe("readAgentRef", () => {
         });
     });
 
+    it("returns empty strings when agent_ref is explicitly null without throwing", () => {
+        const n = node({ agent_ref: null });
+        expect(readAgentRef(n)).toEqual({
+            identityId: "",
+            memoryId: "",
+            instanceName: "",
+            workingDirectory: "",
+        });
+    });
+
+    it("falls back to empty string when agent_ref is missing identityId", () => {
+        const n = node({ agent_ref: { memoryId: "m" } });
+        expect(readAgentRef(n)).toEqual({
+            identityId: "",
+            memoryId: "m",
+            instanceName: "",
+            workingDirectory: "",
+        });
+    });
+
     it("warns when legacy forge_agent_id is present and agent_ref is absent, but ignores empty forge_agent_id", () => {
         const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
         const nEmpty = node({ forge_agent_id: "" });

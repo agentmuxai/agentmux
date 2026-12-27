@@ -79,8 +79,10 @@ describe("scheduleOnSettle", () => {
             const onSettled = vi.fn();
             const cancel = scheduleOnSettle(onSettled, { maxMs: 400 });
 
+            expect(vi.getTimerCount()).toBe(1);
             vi.advanceTimersByTime(200);
             cancel();
+            expect(vi.getTimerCount()).toBe(0);
 
             vi.advanceTimersByTime(300);
             expect(onSettled).not.toHaveBeenCalled();
