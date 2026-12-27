@@ -35,6 +35,9 @@ pub(super) struct Drawn {
     words: HashSet<String>,
     drawn: String,
     not_drawn: String,
+    /// All of it in the order of the page, and where each part of it that is drawn, or isn't, ends.
+    all: String,
+    parts: Vec<(usize, bool)>,
     /// Both without their spaces: see [`Drawn::is_drawn_run`].
     runs: OnceLock<(String, String)>,
 }
@@ -54,6 +57,28 @@ impl Drawn {
     /// Whether `word` counts as a secret shown once.
     pub(super) fn is_secret(&self, word: &str) -> bool {
         looks_shown_once(word) || (may_be_shown_once(word) && !self.is_drawn(word))
+    }
+
+    /// The same beside a Reveal or Show button, where drawn text is just text: only the parts of `word` that aren't drawn count. All
+    /// of it does when the page's text doesn't have it.
+    pub(super) fn is_secret_beside(&self, word: &str) -> bool {
+        let mut found = false;
+        for (from, _) in self.all.match_indices(word) {
+            found = true;
+            let to = from + word.len();
+            let mut at = from;
+            for (end, drawn) in &self.parts[self.parts.partition_point(|(end, _)| *end <= from)..] {
+                let end = to.min(*end);
+                if !drawn && may_be_shown_once(&self.all[at..end]) {
+                    return true;
+                }
+                at = end;
+                if at == to {
+                    break;
+                }
+            }
+        }
+        !found && may_be_shown_once(word)
     }
 
     /// From a `DOMSnapshot.captureSnapshot` result. Nothing is drawn in one that can't be read.
@@ -77,6 +102,11 @@ impl Drawn {
     }
 
     fn add(&mut self, text: &str, drawn: bool) {
+        self.all.push_str(text);
+        match self.parts.last_mut() {
+            Some((end, last)) if *last == drawn => *end = self.all.len(),
+            _ => self.parts.push((self.all.len(), drawn)),
+        }
         let (to, other) = if drawn { (&mut self.drawn, &mut self.not_drawn) } else { (&mut self.not_drawn, &mut self.drawn) };
         to.push_str(text);
         if !other.ends_with('\n') {

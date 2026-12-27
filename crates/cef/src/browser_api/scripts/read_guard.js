@@ -108,6 +108,8 @@
     // What is in `el`: in its open shadow root, in itself when it is a template, and between its tags.
     const within = (el) => [...(el.shadowRoot?.childNodes ?? []), ...(el.localName === "template" ? (el.content?.childNodes ?? []) : []), ...el.childNodes];
     const NOT_TEXT = new Set(["script", "style", "noscript", "option"]);
+    // What the Copy, Show or Reveal button says is no part of the word before it.
+    const isButton = (n, says) => ["button", "a"].includes(n.localName) && /^\s*(copy|copied|show|reveal|hide)\b/i.test(says);
     // The elements of a box and all its text, also of those in open shadow roots in it; apart from that, the text of templates in it.
     // `boxes`: each box once.
     const lookedAt = (box, boxes) => {
@@ -123,18 +125,32 @@
         seen(box, null, false);
         eachElement(box, seen);
         if (box.shadowRoot) eachElement(box.shadowRoot, seen);
-        // What a button says is no part of the word before it.
         const text = (n, skip = NOT_TEXT) => {
             if (n.nodeType === 3) return n.data;
             if (n.nodeType === 8) return "";
             if (skip.has(n.localName)) return " ";
             const inside = [...n.childNodes].map((c) => text(c, skip)).join("");
-            return ["button", "a"].includes(n.localName) ? ` ${inside} ` : inside;
+            return isButton(n, inside) ? ` ${inside} ` : inside;
         };
         const all = (list) => list.map((n) => text(n)).join(" ");
-        const look = { elements, whole: `${text(box, new Set())} ${all(roots)}`, text: all([box, ...roots]), templates: all(templates) };
+        const look = { elements, whole: `${text(box, new Set())} ${all(roots)}`, text: all([box, ...roots]), inTemplates: templates, templates: all(templates) };
         boxes.set(box, look);
         return look;
+    };
+    // The text of `el` with a space where a block starts and ends, so a list of short words isn't one long one. `done`: each element once.
+    const spaced = (el, done) => {
+        if (NOT_TEXT.has(el.localName) || done.has(el)) return " ";
+        done.add(el);
+        const text = [...(el.shadowRoot?.childNodes ?? []), ...el.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeType === 1 ? spaced(n, done) : "")).join("");
+        const inline = el.nodeType === 1 && window.getComputedStyle(el).display.startsWith("inline");
+        return inline && !isButton(el, text) ? text : ` ${text} `;
+    };
+    // The same of a box beside a Reveal or Show button, and apart from it that of the templates in it. Asking for styles is slow: not
+    // for a box in which no word is long enough.
+    const spacedIn = (box, done) => {
+        const { text, templates, inTemplates } = lookedAt(box, done.boxes);
+        if (!/\S{20}/.test(`${text} ${templates}`)) return { beside: "", held: "" };
+        return { beside: spaced(box, done.spaced), held: inTemplates.map((root) => spaced(root, done.spaced)).join(" ") };
     };
     // An element that is named for copying.
     const copies = (el) => el.localName.includes("-") && el.localName.includes("copy");
@@ -182,14 +198,21 @@
         // none, nor has a template.
         const host = root.nodeType === 11 && !done.hosts.has(root.host) ? root.host : null;
         done.hosts.add(host);
-        const told = { held: heldIn(beside, host, done), beside: host ? lookedAt(host, done.boxes).text : "" };
+        const told = { held: heldIn(beside, host, done), beside: "" };
+        const add = ({ beside, held }) => {
+            told.beside += ` ${beside}`;
+            told.held += ` ${held}`;
+        };
+        if (host) add(spacedIn(host, done));
         const once = copy ? done.copied : done.shown;
         if (once.has(beside)) return told;
         once.add(beside);
-        const { whole, text, templates } = lookedAt(beside, done.boxes);
-        told.held += ` ${templates}`;
-        if (copy) told.words = whole;
-        else told.beside += ` ${text}`;
+        if (!copy) add(spacedIn(beside, done));
+        else {
+            const { whole, templates } = lookedAt(beside, done.boxes);
+            told.words = whole;
+            told.held += ` ${templates}`;
+        }
         return told;
     };
     // Every word that `may_be_shown_once` can take for a key, and few others: the host has the last word.
@@ -199,7 +222,7 @@
     const keys = () => {
         const found = { words: new Set(), beside: new Set(), held: new Set() };
         const seen = new Set();
-        const done = { boxes: new Map(), held: new Set(), hosts: new Set(), copied: new Set(), shown: new Set() };
+        const done = { boxes: new Map(), held: new Set(), hosts: new Set(), copied: new Set(), shown: new Set(), spaced: new Set() };
         let vault = false;
         const visit = (win) => {
             if (!win || seen.has(win)) return;

@@ -325,7 +325,7 @@ async fn no_secret(cdp: &mut CdpSession, world: i64, name: &str, look: Duration)
 struct Keys<'a> {
     /// In code, in a box with a Copy button.
     words: Vec<&'a str>,
-    /// Beside a Reveal or Show button: just text where it is drawn.
+    /// Beside a Reveal or Show button: just text where, and as far as, it is drawn.
     beside: Vec<&'a str>,
     /// In an attribute, a read-only field or a template: never drawn text.
     held: Vec<&'a str>,
@@ -347,7 +347,7 @@ impl<'a> Keys<'a> {
             "held"
         } else if self.words.iter().any(|w| looks_shown_once(w)) {
             "shown"
-        } else if drawn.is_some_and(|d| self.words.iter().chain(&self.beside).any(|w| may_be_shown_once(w) && !d.is_drawn(w))) {
+        } else if drawn.is_some_and(|d| self.words.iter().any(|w| d.is_secret(w)) || self.beside.iter().any(|w| d.is_secret_beside(w))) {
             "not drawn"
         } else {
             return Ok(());

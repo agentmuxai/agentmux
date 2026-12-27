@@ -164,6 +164,21 @@ fn nothing_is_drawn_in_a_layout_that_cant_be_read() {
 }
 
 #[test]
+fn beside_a_show_button_only_the_part_of_a_word_that_isnt_drawn_counts() {
+    let word = "Baselinemade_up_plain_silver_riverdivided";
+    let secret = |shown: [bool; 4], word: &str| {
+        let layout = |on: bool| on.then_some((BOX, &[] as &[_]));
+        let nodes: Vec<Node> = vec![(-1, "DIV", layout(true)), (0, "#text Baseline", layout(shown[0])), (0, "#text made_up_plain", layout(shown[1])), (0, "#text _silver_river", layout(shown[2])), (0, "#text divided", layout(shown[3]))];
+        Drawn::from_snapshot(&page(&nodes)).is_secret_beside(word)
+    };
+    assert!(!secret([true; 4], word));
+    assert!(!secret([false, true, true, false], word), "only short parts aren't drawn");
+    assert!(secret([true, false, false, true], word), "two parts that aren't drawn are one");
+    assert!(secret([true, true, true, true], "made_up_other_silver_river"), "one that the page's text doesn't have");
+    assert!(Drawn::default().is_secret_beside(word));
+}
+
+#[test]
 fn a_word_put_together_from_pieces_is_found_without_the_spaces() {
     let d = Drawn::from_snapshot(&page(&[(-1, "CODE", Some((BOX, &[]))), (0, "#text made_up_plain ", Some((BOX, &[]))), (0, "#text _silver_river", Some((BOX, &[])))]));
     assert!(!d.is_drawn(WORD) && d.is_drawn_run(WORD) && !d.is_drawn_run("made_up_other_silver_river"));
