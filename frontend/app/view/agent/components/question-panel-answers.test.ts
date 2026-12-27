@@ -81,13 +81,26 @@ describe("useQuestionAnswers", () => {
             h.toggleOption(0, "Option A", false);
             expect(h.state()[0]).toEqual({ selected: ["Option A"], other: "" });
 
+            // A second click on the same choice keeps it
+            h.toggleOption(0, "Option A", false);
+            expect(h.state()[0]).toEqual({ selected: ["Option A"], other: "" });
+
             // Picking another replaces it
             h.toggleOption(0, "Option B", false);
             expect(h.state()[0]).toEqual({ selected: ["Option B"], other: "" });
 
+            // A single space typed in "Other" already clears the choice
+            h.setOther(0, " ", false);
+            expect(h.state()[0]).toEqual({ selected: [], other: " " });
+
             // Typing "Other" clears the radio choice
+            h.toggleOption(0, "Option A", false);
             h.setOther(0, "Custom text", false);
             expect(h.state()[0]).toEqual({ selected: [], other: "Custom text" });
+
+            // "Other" is kept in state exactly as typed, spaces around it included
+            h.setOther(0, "  padded single  ", false);
+            expect(h.state()[0]).toEqual({ selected: [], other: "  padded single  " });
 
             // Picking an option clears any "Other" text
             h.toggleOption(0, "Option A", false);
@@ -131,13 +144,13 @@ describe("useQuestionAnswers", () => {
             h.toggleOption(0, "Option C", true);
             expect(h.state()[0]).toEqual({ selected: ["Option A", "Option B"], other: "" });
 
-            // "Other" and choices stand together in multi-select
-            h.setOther(0, "Custom addition", true);
-            expect(h.state()[0]).toEqual({ selected: ["Option A", "Option B"], other: "Custom addition" });
+            // "Other" and choices stand together in multi-select, and Other is kept exactly as typed with spaces
+            h.setOther(0, "  Custom addition  ", true);
+            expect(h.state()[0]).toEqual({ selected: ["Option A", "Option B"], other: "  Custom addition  " });
 
-            // Clicking another option preserves Other
+            // Clicking another option preserves Other exactly
             h.toggleOption(0, "Option C", true);
-            expect(h.state()[0]).toEqual({ selected: ["Option A", "Option B", "Option C"], other: "Custom addition" });
+            expect(h.state()[0]).toEqual({ selected: ["Option A", "Option B", "Option C"], other: "  Custom addition  " });
 
             h.dispose();
         });
@@ -237,6 +250,37 @@ describe("useQuestionAnswers", () => {
             h.dispose();
         });
 
+        it("not all answered when only the first or only the last question is answered", () => {
+            const h = setupAnswers(
+                makeRequest([
+                    { question: "Q0", header: "H0" },
+                    { question: "Q1", header: "H1" },
+                    { question: "Q2", header: "H2" },
+                ]),
+            );
+
+            // Only last question answered: not all answered
+            h.toggleOption(2, "Option A", false);
+            expect(h.questionAnswered(0)).toBe(false);
+            expect(h.questionAnswered(1)).toBe(false);
+            expect(h.questionAnswered(2)).toBe(true);
+            expect(h.allAnswered()).toBe(false);
+            h.submit();
+            expect(h.onAnswer).not.toHaveBeenCalled();
+
+            // Clear Q2, answer only Q0 (first question): not all answered
+            h.setQ(2, { selected: [], other: "" });
+            h.toggleOption(0, "Option A", false);
+            expect(h.questionAnswered(0)).toBe(true);
+            expect(h.questionAnswered(1)).toBe(false);
+            expect(h.questionAnswered(2)).toBe(false);
+            expect(h.allAnswered()).toBe(false);
+            h.submit();
+            expect(h.onAnswer).not.toHaveBeenCalled();
+
+            h.dispose();
+        });
+
         it("submit does nothing with no question open", () => {
             const h = setupAnswers(null);
 
@@ -258,6 +302,7 @@ describe("useQuestionAnswers", () => {
                     { question: "Select features:", header: "Features", multiSelect: true },
                     { question: "Justification?", header: "Why", multiSelect: false },
                     { question: "Multi without other:", header: "MultiClean", multiSelect: true },
+                    { question: "Multi one picked:", header: "MultiOne", multiSelect: true },
                 ],
                 "tool-call-7788",
             );
@@ -278,6 +323,10 @@ describe("useQuestionAnswers", () => {
             h.toggleOption(3, "Option A", true);
             h.toggleOption(3, "Option B", true);
 
+            // Q4: several choices allowed (multiSelect: true), only ONE picked, no other:
+            // answers_map must hold a list with one label, not a bare label string
+            h.toggleOption(4, "SinglePick", true);
+
             expect(h.allAnswered()).toBe(true);
             h.submit();
 
@@ -292,6 +341,7 @@ describe("useQuestionAnswers", () => {
                 { header: "Features", selected: ["Metrics", "Tracing"], other: "Custom log sink" },
                 { header: "Why", selected: [], other: "Emergency rollback" },
                 { header: "MultiClean", selected: ["Option A", "Option B"] },
+                { header: "MultiOne", selected: ["SinglePick"] },
             ]);
 
             // answer_text: exact words and line breaks
@@ -300,6 +350,7 @@ describe("useQuestionAnswers", () => {
                 "Features: Metrics, Tracing, Other: Custom log sink",
                 "Why: Other: Emergency rollback",
                 "MultiClean: Option A, Option B",
+                "MultiOne: SinglePick",
             ].join("\n");
             expect(outcome.answer_text).toBe(expectedText);
 
@@ -309,6 +360,7 @@ describe("useQuestionAnswers", () => {
                 "Select features:": "Custom log sink", // trimmed Other wins over multiSelect array
                 "Justification?": "Emergency rollback", // trimmed Other wins
                 "Multi without other:": ["Option A", "Option B"], // multiSelect array
+                "Multi one picked:": ["SinglePick"], // list with one label, NOT a bare label string
             });
 
             h.dispose();
@@ -316,11 +368,12 @@ describe("useQuestionAnswers", () => {
     });
 
     describe("autoFilledCount and autoTimeoutMs", () => {
-        it("manual submit: autoFilledCount is 0 and autoTimeoutMs is omitted", () => {
+        it("manual submit: submit() with no arguments gives autoFilledCount 0 and autoTimeoutMs is omitted", () => {
             const h = setupAnswers(makeRequest([{ question: "Q?", header: "H" }]));
             h.toggleOption(0, "Option A", false);
 
-            h.submit(0, 30_000);
+            // Call submit() with no arguments
+            h.submit();
             expect(h.onAnswer).toHaveBeenCalledTimes(1);
             const outcome = h.onAnswer.mock.calls[0][0];
 
@@ -328,19 +381,35 @@ describe("useQuestionAnswers", () => {
             expect(outcome).not.toHaveProperty("autoTimeoutMs");
             expect(outcome.autoTimeoutMs).toBeUndefined();
 
+            // Also explicitly with (0, 30_000)
+            h.submit(0, 30_000);
+            expect(h.onAnswer).toHaveBeenCalledTimes(2);
+            const outcome2 = h.onAnswer.mock.calls[1][0];
+            expect(outcome2.autoFilledCount).toBe(0);
+            expect(outcome2).not.toHaveProperty("autoTimeoutMs");
+
             h.dispose();
         });
 
-        it("timeout submit: passes both autoFilledCount and autoTimeoutMs when timed out", () => {
+        it("timeout submit: passes both autoFilledCount and autoTimeoutMs when timed out; count of 2 or more passed as is", () => {
             const h = setupAnswers(makeRequest([{ question: "Q?", header: "H" }]));
             h.toggleOption(0, "Option A", false);
 
             h.submit(1, 45_000);
             expect(h.onAnswer).toHaveBeenCalledTimes(1);
-            const outcome = h.onAnswer.mock.calls[0][0];
+            expect(h.onAnswer.mock.calls[0][0].autoFilledCount).toBe(1);
+            expect(h.onAnswer.mock.calls[0][0].autoTimeoutMs).toBe(45_000);
 
-            expect(outcome.autoFilledCount).toBe(1);
-            expect(outcome.autoTimeoutMs).toBe(45_000);
+            // Count of 2 or more is passed on as it is
+            h.submit(2, 30_000);
+            expect(h.onAnswer).toHaveBeenCalledTimes(2);
+            expect(h.onAnswer.mock.calls[1][0].autoFilledCount).toBe(2);
+            expect(h.onAnswer.mock.calls[1][0].autoTimeoutMs).toBe(30_000);
+
+            h.submit(5, 60_000);
+            expect(h.onAnswer).toHaveBeenCalledTimes(3);
+            expect(h.onAnswer.mock.calls[2][0].autoFilledCount).toBe(5);
+            expect(h.onAnswer.mock.calls[2][0].autoTimeoutMs).toBe(60_000);
 
             h.dispose();
         });

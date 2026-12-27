@@ -108,6 +108,25 @@ function setupDecisionKeys(initialRequest: PermissionRequestEvent | null = makeP
     };
 }
 
+function expectCounts(
+    h: TestHarness,
+    expected: {
+        allow?: number;
+        deny?: number;
+        denyMode?: number;
+        minimized?: number;
+        scope?: number;
+        defer?: number;
+    },
+) {
+    expect(h.actions.dispatchAllow).toHaveBeenCalledTimes(expected.allow ?? 0);
+    expect(h.actions.dispatchDeny).toHaveBeenCalledTimes(expected.deny ?? 0);
+    expect(h.state.setDenyMode).toHaveBeenCalledTimes(expected.denyMode ?? 0);
+    expect(h.state.setMinimized).toHaveBeenCalledTimes(expected.minimized ?? 0);
+    expect(h.state.setScope).toHaveBeenCalledTimes(expected.scope ?? 0);
+    expect(h.onDefer).toHaveBeenCalledTimes(expected.defer ?? 0);
+}
+
 function fireKey(
     target: EventTarget,
     key: string,
@@ -151,57 +170,80 @@ describe("useDecisionKeys", () => {
 
             // Plain Enter in panel allows
             const e1 = fireKey(h.panelEl, "Enter");
-            expect(h.actions.dispatchAllow).toHaveBeenCalledTimes(1);
-            expect(h.actions.dispatchAllow).toHaveBeenCalledWith(e1.event);
-            expect(h.actions.dispatchDeny).not.toHaveBeenCalled();
-            expect(h.state.setDenyMode).not.toHaveBeenCalled();
             expect(e1.prevDefault).toHaveBeenCalledTimes(1);
             expect(e1.stopProp).not.toHaveBeenCalled();
+            expect(h.actions.dispatchAllow).toHaveBeenCalledWith(e1.event);
+            expectCounts(h, { allow: 1, deny: 0, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
 
             // Shift+Enter in panel opens deny mode
             const e2 = fireKey(h.panelEl, "Enter", { shiftKey: true });
-            expect(h.state.setDenyMode).toHaveBeenCalledTimes(1);
-            expect(h.state.setDenyMode).toHaveBeenCalledWith(true);
-            expect(h.actions.dispatchAllow).toHaveBeenCalledTimes(1);
-            expect(h.actions.dispatchDeny).not.toHaveBeenCalled();
             expect(e2.prevDefault).toHaveBeenCalledTimes(1);
+            expect(e2.stopProp).not.toHaveBeenCalled();
+            expect(h.state.setDenyMode).toHaveBeenCalledWith(true);
+            expectCounts(h, { allow: 1, deny: 0, denyMode: 1, minimized: 0, scope: 0, defer: 0 });
 
             // Now in deny mode, Enter denies
             h.setDenyModeVal(true);
             const e3 = fireKey(h.panelEl, "Enter");
-            expect(h.actions.dispatchDeny).toHaveBeenCalledTimes(1);
-            expect(h.actions.dispatchAllow).toHaveBeenCalledTimes(1);
             expect(e3.prevDefault).toHaveBeenCalledTimes(1);
+            expect(e3.stopProp).not.toHaveBeenCalled();
+            expectCounts(h, { allow: 1, deny: 1, denyMode: 1, minimized: 0, scope: 0, defer: 0 });
 
             // Outside panel on a non-editable element (!editable && !inPanel) Enter still allows
             h.setDenyModeVal(false);
             const e4 = fireKey(h.outsideBtn, "Enter");
-            expect(h.actions.dispatchAllow).toHaveBeenCalledTimes(2);
             expect(e4.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { allow: 2, deny: 1, denyMode: 1, minimized: 0, scope: 0, defer: 0 });
 
             // Outside panel on a non-editable element Shift+Enter opens deny mode
             const e5 = fireKey(h.outsideBtn, "Enter", { shiftKey: true });
-            expect(h.state.setDenyMode).toHaveBeenCalledTimes(2);
             expect(e5.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { allow: 2, deny: 1, denyMode: 2, minimized: 0, scope: 0, defer: 0 });
         });
 
-        it("in the reason box Enter does nothing here and Shift+Enter denies", () => {
+        it("Shift+Enter in deny mode outside the reason box denies", () => {
+            h = setupDecisionKeys();
+            h.setDenyModeVal(true);
+
+            // Shift+Enter on panelEl in deny mode denies
+            const e1 = fireKey(h.panelEl, "Enter", { shiftKey: true });
+            expect(e1.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { allow: 0, deny: 1, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
+
+            // Shift+Enter on outsideBtn in deny mode denies
+            const e2 = fireKey(h.outsideBtn, "Enter", { shiftKey: true });
+            expect(e2.prevDefault).toHaveBeenCalledTimes(1);
+            expectCounts(h, { allow: 0, deny: 2, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
+        });
+
+        it("in the reason box Enter does nothing here and Shift+Enter denies (with and without deny mode)", () => {
             h = setupDecisionKeys();
 
             // Enter inside feedback textarea does nothing (inserts newline)
             const e1 = fireKey(h.feedbackTextarea, "Enter");
-            expect(h.actions.dispatchAllow).not.toHaveBeenCalled();
-            expect(h.actions.dispatchDeny).not.toHaveBeenCalled();
-            expect(h.state.setDenyMode).not.toHaveBeenCalled();
             expect(e1.prevDefault).not.toHaveBeenCalled();
             expect(e1.stopProp).not.toHaveBeenCalled();
+            expectCounts(h, { allow: 0, deny: 0, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
 
             // Shift+Enter inside feedback textarea denies
             const e2 = fireKey(h.feedbackTextarea, "Enter", { shiftKey: true });
-            expect(h.actions.dispatchDeny).toHaveBeenCalledTimes(1);
-            expect(h.actions.dispatchAllow).not.toHaveBeenCalled();
             expect(e2.prevDefault).toHaveBeenCalledTimes(1);
             expect(e2.stopProp).not.toHaveBeenCalled();
+            expectCounts(h, { allow: 0, deny: 1, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
+
+            // Now with deny mode on (the only time reason box is on screen):
+            // Plain Enter still does nothing
+            h.setDenyModeVal(true);
+            const e3 = fireKey(h.feedbackTextarea, "Enter");
+            expect(e3.prevDefault).not.toHaveBeenCalled();
+            expect(e3.stopProp).not.toHaveBeenCalled();
+            expectCounts(h, { allow: 0, deny: 1, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
+
+            // Shift+Enter still denies
+            const e4 = fireKey(h.feedbackTextarea, "Enter", { shiftKey: true });
+            expect(e4.prevDefault).toHaveBeenCalledTimes(1);
+            expect(e4.stopProp).not.toHaveBeenCalled();
+            expectCounts(h, { allow: 0, deny: 2, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
         });
     });
 
@@ -228,38 +270,42 @@ describe("useDecisionKeys", () => {
                 const res = fireKey(h.composerEl, key, opts);
                 expect(res.prevDefault).not.toHaveBeenCalled();
                 expect(res.stopProp).not.toHaveBeenCalled();
+                expectCounts(h, { allow: 0, deny: 0, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
             }
-
-            expect(h.actions.dispatchAllow).not.toHaveBeenCalled();
-            expect(h.actions.dispatchDeny).not.toHaveBeenCalled();
-            expect(h.state.setMinimized).not.toHaveBeenCalled();
-            expect(h.onDefer).not.toHaveBeenCalled();
-            expect(h.state.setScope).not.toHaveBeenCalled();
-            expect(h.state.setDenyMode).not.toHaveBeenCalled();
         });
     });
 
     describe("Escape minimizes and defers", () => {
-        it("Escape minimizes and calls onDefer, once; stopped with preventDefault and stopPropagation", () => {
+        it("Escape minimizes and calls onDefer, once; stopped with preventDefault and stopPropagation; does not allow or deny or leave deny mode", () => {
             h = setupDecisionKeys();
+            h.setDenyModeVal(true);
 
             const res = fireKey(h.panelEl, "Escape");
-            expect(h.state.setMinimized).toHaveBeenCalledTimes(1);
-            expect(h.state.setMinimized).toHaveBeenCalledWith(true);
-            expect(h.onDefer).toHaveBeenCalledTimes(1);
             expect(res.prevDefault).toHaveBeenCalledTimes(1);
             expect(res.stopProp).toHaveBeenCalledTimes(1);
+            expect(h.state.setMinimized).toHaveBeenCalledWith(true);
+            // Must minimize and defer, and NOT allow, NOT deny, NOT leave deny mode (setDenyMode not called)
+            expectCounts(h, { minimized: 1, defer: 1, allow: 0, deny: 0, denyMode: 0, scope: 0 });
+        });
+
+        it("Escape from outside the panel on a non-field element (outsideBtn) minimizes and defers", () => {
+            h = setupDecisionKeys();
+
+            const res = fireKey(h.outsideBtn, "Escape");
+            expect(res.prevDefault).toHaveBeenCalledTimes(1);
+            expect(res.stopProp).toHaveBeenCalledTimes(1);
+            expect(h.state.setMinimized).toHaveBeenCalledWith(true);
+            expectCounts(h, { minimized: 1, defer: 1, allow: 0, deny: 0, denyMode: 0, scope: 0 });
         });
 
         it("Escape from inside feedback textarea also minimizes and calls onDefer", () => {
             h = setupDecisionKeys();
 
             const res = fireKey(h.feedbackTextarea, "Escape");
-            expect(h.state.setMinimized).toHaveBeenCalledTimes(1);
-            expect(h.state.setMinimized).toHaveBeenCalledWith(true);
-            expect(h.onDefer).toHaveBeenCalledTimes(1);
             expect(res.prevDefault).toHaveBeenCalledTimes(1);
             expect(res.stopProp).toHaveBeenCalledTimes(1);
+            expect(h.state.setMinimized).toHaveBeenCalledWith(true);
+            expectCounts(h, { minimized: 1, defer: 1, allow: 0, deny: 0, denyMode: 0, scope: 0 });
         });
 
         it("a missing onDefer breaks nothing on Escape", () => {
@@ -267,15 +313,15 @@ describe("useDecisionKeys", () => {
 
             expect(() => {
                 const res = fireKey(h.panelEl, "Escape");
-                expect(h.state.setMinimized).toHaveBeenCalledTimes(1);
                 expect(res.prevDefault).toHaveBeenCalledTimes(1);
                 expect(res.stopProp).toHaveBeenCalledTimes(1);
+                expectCounts(h, { minimized: 1, defer: 0, allow: 0, deny: 0, denyMode: 0, scope: 0 });
             }).not.toThrow();
         });
     });
 
     describe("scope keys O, S, P, G", () => {
-        it("O, S, P, G in both cases set their own scope and nothing else; other letters and longer names do nothing", () => {
+        it("O, S, P, G in both cases set their own scope and nothing else (outside and inside panelEl)", () => {
             h = setupDecisionKeys();
 
             const cases: Array<[string, DecisionOutcome["scope"]]> = [
@@ -289,38 +335,57 @@ describe("useDecisionKeys", () => {
                 ["G", "global"],
             ];
 
+            let scopeCount = 0;
+            // Test from outsideBtn
             for (const [key, expectedScope] of cases) {
                 const res = fireKey(h.outsideBtn, key);
+                scopeCount++;
                 expect(h.state.setScope).toHaveBeenCalledWith(expectedScope);
                 expect(res.prevDefault).toHaveBeenCalledTimes(1);
                 expect(res.stopProp).not.toHaveBeenCalled();
+                // Check every count: setting scope does not allow, deny, open deny mode, or minimize
+                expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
             }
 
-            expect(h.state.setScope).toHaveBeenCalledTimes(cases.length);
+            // O, S, P, G with focus inside the panel, not in reason box (panelEl), set the scope
+            for (const [key, expectedScope] of cases) {
+                const res = fireKey(h.panelEl, key);
+                scopeCount++;
+                expect(h.state.setScope).toHaveBeenCalledWith(expectedScope);
+                expect(res.prevDefault).toHaveBeenCalledTimes(1);
+                expect(res.stopProp).not.toHaveBeenCalled();
+                expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
+            }
 
-            // Other single letters do nothing
+            // Other single letters do nothing and NEVER allow
             for (const invalid of ["a", "A", "z", "Z", "x", "1", " "]) {
                 const res = fireKey(h.outsideBtn, invalid);
                 expect(res.prevDefault).not.toHaveBeenCalled();
                 expect(res.stopProp).not.toHaveBeenCalled();
+                expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
+
+                const resPanel = fireKey(h.panelEl, invalid);
+                expect(resPanel.prevDefault).not.toHaveBeenCalled();
+                expect(resPanel.stopProp).not.toHaveBeenCalled();
+                expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
             }
 
-            // Names longer than one character do nothing (including prototype properties like toString)
+            // Names longer than one character do nothing
             for (const longKey of ["ArrowUp", "Tab", "F1", "Shift", "Backspace", "toString", "constructor"]) {
                 const res = fireKey(h.outsideBtn, longKey);
                 expect(res.prevDefault).not.toHaveBeenCalled();
                 expect(res.stopProp).not.toHaveBeenCalled();
+                expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
             }
 
             // Typing scope keys inside an editable element (composer or feedback) does not change scope
             const resFeedback = fireKey(h.feedbackTextarea, "o");
             expect(resFeedback.prevDefault).not.toHaveBeenCalled();
+            expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
 
             const resComposer = fireKey(h.composerEl, "s");
             expect(resComposer.prevDefault).not.toHaveBeenCalled();
-
-            // Total calls to setScope should not have increased
-            expect(h.state.setScope).toHaveBeenCalledTimes(cases.length);
+            expectCounts(h, { scope: scopeCount, allow: 0, deny: 0, denyMode: 0, minimized: 0, defer: 0 });
         });
     });
 
@@ -341,15 +406,9 @@ describe("useDecisionKeys", () => {
                     const res = fireKey(h.panelEl, key, variant);
                     expect(res.prevDefault).not.toHaveBeenCalled();
                     expect(res.stopProp).not.toHaveBeenCalled();
+                    expectCounts(h, { allow: 0, deny: 0, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
                 }
             }
-
-            expect(h.actions.dispatchAllow).not.toHaveBeenCalled();
-            expect(h.actions.dispatchDeny).not.toHaveBeenCalled();
-            expect(h.state.setMinimized).not.toHaveBeenCalled();
-            expect(h.onDefer).not.toHaveBeenCalled();
-            expect(h.state.setScope).not.toHaveBeenCalled();
-            expect(h.state.setDenyMode).not.toHaveBeenCalled();
         });
     });
 
@@ -392,14 +451,8 @@ describe("useDecisionKeys", () => {
                 const res = fireKey(h.panelEl, key);
                 expect(res.prevDefault).not.toHaveBeenCalled();
                 expect(res.stopProp).not.toHaveBeenCalled();
+                expectCounts(h, { allow: 0, deny: 0, denyMode: 0, minimized: 0, scope: 0, defer: 0 });
             }
-
-            expect(h.actions.dispatchAllow).not.toHaveBeenCalled();
-            expect(h.actions.dispatchDeny).not.toHaveBeenCalled();
-            expect(h.state.setMinimized).not.toHaveBeenCalled();
-            expect(h.onDefer).not.toHaveBeenCalled();
-            expect(h.state.setScope).not.toHaveBeenCalled();
-            expect(h.state.setDenyMode).not.toHaveBeenCalled();
         });
     });
 });
