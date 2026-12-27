@@ -5585,6 +5585,7 @@
     "connectors.line.slack": "Read and send Slack messages",
     "connectors.line.custom": "Any service that takes a bearer token",
     "connectors.state.connected": "Connected",
+    "connectors.state.keyringLocked": "Keyring locked",
     "connectors.state.serviceOff": "Signed in, {{service}} off",
     "connectors.state.needsSignIn": "Needs sign-in again",
     "connectors.state.failed": "Couldn't connect",

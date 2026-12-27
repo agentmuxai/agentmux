@@ -13,6 +13,7 @@ import { useMuxBusStatus, type MuxBusController } from "@/app/view/accounts/Agen
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { IdentityViewModel } from "@/app/view/identity/identity-model";
+import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { connectorEntries, connectorMatches, type ConnectorEntry } from "./connector-entries";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
@@ -121,7 +122,12 @@ export function useConnectorsState(): ConnectorsState {
     const [openKey, setOpenKey] = createSignal<string | null>(null);
     const [adding, setAdding] = createSignal(false);
 
-    const entries = createMemo(() => connectorEntries(model.accountsAtom(), muxbus.status()));
+    // With a locked keyring the status can't read the sign-in and says "not connected"; delivery status knows better.
+    const cloud = () =>
+        muxbusOnlyLocked(muxbusDelivery())
+            ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
+            : muxbus.status();
+    const entries = createMemo(() => connectorEntries(model.accountsAtom(), cloud()));
     const shown = createMemo(() => entries().filter((e) => connectorMatches(e, filter(), muxbus.status()?.email)));
     const connected = () => shown().filter((e) => e.connected);
     const available = () => shown().filter((e) => !e.connected);

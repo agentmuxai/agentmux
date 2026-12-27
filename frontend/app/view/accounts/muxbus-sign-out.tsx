@@ -16,7 +16,6 @@ import type { MuxBusController } from "./AgentMuxConnectPanel";
 
 import "./muxbus-sign-out.scss";
 import { t } from "@/app/i18n/i18n";
-import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
 
 interface MuxBusSignOutButtonProps {
     muxbus: MuxBusController;
@@ -29,7 +28,7 @@ interface MuxBusSignOutButtonProps {
 export function MuxBusSignOutButton(props: MuxBusSignOutButtonProps): JSX.Element {
     const [confirming, setConfirming] = createSignal(false);
     const warning = () => muxbusSignOutWarning(muxbusDelivery());
-    // A locked keyring can't delete the sign-in: Unlock is offered, and no sign-out until then.
+    // A locked keyring can't delete the sign-in: no sign-out until it is unlocked (what holds this button offers Unlock).
     const locked = () => muxbusOnlyLocked(muxbusDelivery());
     // Back online while asking: nothing left to warn about.
     createEffect(() => {
@@ -57,9 +56,6 @@ export function MuxBusSignOutButton(props: MuxBusSignOutButtonProps): JSX.Elemen
             {(text) => (
                 <div class="muxbus-signout-confirm" role="alert">
                     <span class="muxbus-signout-warning">{text()}</span>
-                    <Show when={locked()}>
-                        <MuxBusKeyringUnlock />
-                    </Show>
                     <div class="muxbus-signout-actions">
                         <Button tone="accent" onClick={() => setConfirming(false)}>
                             {t("muxbusSignOut.keep")}

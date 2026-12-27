@@ -21,6 +21,8 @@ export interface CloudSession {
     valid: boolean;
     needsReauth?: boolean;
     email?: string;
+    /** A locked keyring keeps the sign-in from being read: it is there, and `connected` can't say so. */
+    keyringLocked?: boolean;
 }
 
 /**
@@ -185,6 +187,12 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
             const mine = face.accounts;
             const textOnly = tile.id !== "agentmux" && tile.authModes.length === 0;
             const base = { ...face, tile, textOnly, canAdd: tile.id !== "agentmux" && !textOnly };
+            if (tile.id === "agentmux" && cloud?.keyringLocked) {
+                // The card stays where it was, and opening it shows the unlock.
+                const word = t("connectors.state.keyringLocked");
+                const state = cloud.email ? t("connectors.state.withWho", { state: word, who: cloud.email }) : word;
+                return { ...base, connected: true, tone: "warn", state, control: "open" };
+            }
             if (tile.id === "agentmux" && cloud?.connected) {
                 const c = cloudState(cloud);
                 return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };
