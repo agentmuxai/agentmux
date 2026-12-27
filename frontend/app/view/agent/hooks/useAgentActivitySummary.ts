@@ -68,6 +68,8 @@ interface UseAgentActivitySummaryOptions {
     document?: Accessor<DocumentNode[]>;
 }
 
+export const TITLE_REQUEST_DELAY_MS = 2000;
+
 interface PendingTitleRequest {
     wordTarget: number;
     userMessage: string;
@@ -85,7 +87,7 @@ interface BaselineMeta {
 
 interface BlockActivityState {
     pendingTitleRequest: PendingTitleRequest | null;
-    activeTitleRequest: PendingTitleRequest | null;
+    titleTimer: ReturnType<typeof setTimeout> | null;
     pendingRollback: BaselineMeta | null;
     capturedBaseline: BaselineMeta | null;
     writeInFlight: Promise<unknown>;
@@ -99,7 +101,7 @@ function getBlockState(blockId: string): BlockActivityState {
     if (!s) {
         s = {
             pendingTitleRequest: null,
-            activeTitleRequest: null,
+            titleTimer: null,
             pendingRollback: null,
             capturedBaseline: null,
             writeInFlight: Promise.resolve(),
@@ -110,9 +112,39 @@ function getBlockState(blockId: string): BlockActivityState {
     return s;
 }
 
+let moduleListenerAttached = false;
+
+function ensureModuleListener(): void {
+    if (moduleListenerAttached) return;
+    moduleListenerAttached = true;
+    addEventListener((evBlockId, event) => {
+        if (event.type === "turn-start-failed") {
+            performRollback(evBlockId);
+        }
+    });
+}
+
+ensureModuleListener();
+
+function cancelPendingTitle(s: BlockActivityState): void {
+    if (s.titleTimer != null) {
+        clearTimeout(s.titleTimer);
+        s.titleTimer = null;
+    }
+    if (s.pendingTitleRequest) {
+        s.pendingTitleRequest.cancelled = true;
+        s.pendingTitleRequest = null;
+    }
+}
+
 /** Test helper — clear cached block states. */
 export function __resetBlockActivityState(): void {
+    for (const s of blockStates.values()) {
+        cancelPendingTitle(s);
+    }
     blockStates.clear();
+    moduleListenerAttached = false;
+    ensureModuleListener();
 }
 
 function isStartedTurn(phase: TurnPhase): boolean {
@@ -141,11 +173,7 @@ function sendPendingTitleRequest(blockId: string, req: PendingTitleRequest): voi
 
 function performRollback(blockId: string): void {
     const s = getBlockState(blockId);
-    if (s.activeTitleRequest) {
-        s.activeTitleRequest.cancelled = true;
-        s.activeTitleRequest = null;
-    }
-    s.pendingTitleRequest = null;
+    cancelPendingTitle(s);
     if (!s.pendingRollback) return;
     const rollback = s.pendingRollback;
     s.pendingRollback = null;
@@ -179,11 +207,13 @@ function handleSubmit(
     // Hidden turns (memory reinjection, PR #3502) and startup messages must never
     // reach the ambient model or roll back human-visible pane metadata.
     if (phase.hidden || STARTUP_HEADING_RE.test(phase.pendingContent)) {
-        state.pendingTitleRequest = null;
+        cancelPendingTitle(state);
         state.pendingRollback = null;
         state.capturedBaseline = null;
         return;
     }
+
+    cancelPendingTitle(state);
 
     const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
 
@@ -253,28 +283,28 @@ function handleSubmit(
     };
 }
 
+function schedulePendingTitleRequest(blockId: string, s: BlockActivityState): void {
+    if (!s.pendingTitleRequest || s.titleTimer != null) return;
+    const req = s.pendingTitleRequest;
+    s.titleTimer = setTimeout(() => {
+        s.titleTimer = null;
+        if (s.pendingTitleRequest === req && !req.cancelled) {
+            s.pendingTitleRequest = null;
+            sendPendingTitleRequest(blockId, req);
+        }
+    }, TITLE_REQUEST_DELAY_MS);
+}
+
 export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): void {
     const { blockId, turnPhase, getRootWidth } = opts;
     const state = getBlockState(blockId);
-
-    // Roll back only on a failed start ("turn-start-failed" event emitted by reducer).
-    // Idle is also reached by TurnReset, useBlockActivity session end, etc., which must not
-    // bring an old conversation's line back.
-    const removeListener = addEventListener((evBlockId, event) => {
-        if (evBlockId !== blockId) return;
-        if (event.type === "turn-start-failed") {
-            performRollback(blockId);
-        }
-    });
-    onCleanup(removeListener);
+    ensureModuleListener();
 
     // If the pane was remounted (e.g. tab switch) after the turn already started,
-    // flush the pending title request that was queued before the unmount.
+    // ensure the pending title request is scheduled if not already running.
     const initialPhase = turnPhase();
-    if (isStartedTurn(initialPhase) && state.pendingTitleRequest) {
-        const req = state.pendingTitleRequest;
-        state.pendingTitleRequest = null;
-        sendPendingTitleRequest(blockId, req);
+    if (isStartedTurn(initialPhase) && state.pendingTitleRequest && state.titleTimer == null) {
+        schedulePendingTitleRequest(blockId, state);
     }
 
     // `defer: true` — skip the run at mount. A freshly-opened pane whose
@@ -286,7 +316,7 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
             // drops the kept values so the line stays cleared.
             // Queue in microtask so performRollback can consume pendingRollback during
             // the synchronous event dispatch, and keep capturedBaseline if a rollback is in flight.
-            state.pendingTitleRequest = null;
+            cancelPendingTitle(state);
             queueMicrotask(() => {
                 state.pendingRollback = null;
                 if (!state.rollbackInFlight) {
@@ -308,19 +338,10 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
 
         // Phase is a started turn (Streaming, Interrupting, Disconnected, or Done with outcome !== "errored").
         // Keep pendingRollback so TurnStartFailed always rolls back even if a refusal frame already promoted
-        // the phase to Streaming/Done. Send title request in microtask so a synchronous TurnStartFailed cancels it.
-        if (isStartedTurn(phase) && state.pendingTitleRequest) {
-            const req = state.pendingTitleRequest;
-            state.pendingTitleRequest = null;
-            state.activeTitleRequest = req;
-            queueMicrotask(() => {
-                if (!req.cancelled) {
-                    sendPendingTitleRequest(blockId, req);
-                }
-                if (state.activeTitleRequest === req) {
-                    state.activeTitleRequest = null;
-                }
-            });
+        // the phase to Streaming/Done. Hold title request for a short cancellable delay (TITLE_REQUEST_DELAY_MS)
+        // so TurnStartFailed arriving from an async send failure can cancel it.
+        if (isStartedTurn(phase)) {
+            schedulePendingTitleRequest(blockId, state);
         }
     }, { defer: true }));
 }

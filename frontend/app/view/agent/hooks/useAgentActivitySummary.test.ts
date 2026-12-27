@@ -38,11 +38,12 @@ vi.mock("@/app/store/global", () => ({
 
 import { resetHumanTurns } from "@/app/store/title-schedule";
 import { dispatch, fireEvent, paneView, registerPane, unregisterPane } from "@/app/store/agent-pane-state-store";
-import { __resetBlockActivityState, useAgentActivitySummary } from "./useAgentActivitySummary";
+import { __resetBlockActivityState, TITLE_REQUEST_DELAY_MS, useAgentActivitySummary } from "./useAgentActivitySummary";
 
 const BLOCK_ID = "b";
 
 beforeEach(() => {
+    vi.useFakeTimers();
     __resetBlockActivityState();
     hub.activitySummary.mockReset().mockResolvedValue({ summary: "t", tokens: null });
     hub.meta = {};
@@ -58,6 +59,7 @@ beforeEach(() => {
 afterEach(() => {
     vi.clearAllMocks();
     __resetBlockActivityState();
+    vi.useRealTimers();
 });
 
 function setup(initialPhase: TurnPhase = { kind: "Idle" }, document?: () => DocumentNode[]) {
@@ -618,12 +620,18 @@ describe("useAgentActivitySummary — trigger", () => {
         expect(hub.meta["term:last_prompt"]).toBe("good task");
         expect(hub.meta["term:human_turns"]).toBe(1);
 
-        // Turn 2 refused via surface_refusal: TurnStart -> StreamFlushObserved -> TurnEnd -> TurnStartFailed
+        // Turn 2 refused via surface_refusal: TurnStart -> StreamFlushObserved -> TurnEnd -> real await -> TurnStartFailed
         hub.activitySummary.mockClear();
         dispatch(BLOCK_ID, { type: "TurnStart", at: 6, content: "refused surface words" });
         await flush();
         dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 7 });
         dispatch(BLOCK_ID, { type: "TurnEnd", stats: null });
+
+        // Real await between TurnEnd and TurnStartFailed (simulating async send RPC rejection)
+        vi.advanceTimersByTime(100);
+        await Promise.resolve();
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
         dispatch(BLOCK_ID, { type: "TurnStartFailed" });
         await flush();
 
@@ -634,11 +642,90 @@ describe("useAgentActivitySummary — trigger", () => {
         disposeHook();
         unregisterPane(BLOCK_ID);
     });
+
+    it("rolls back metadata when TurnStartFailed arrives after pane was unmounted", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        hub.meta["term:last_prompt"] = "earlier prompt";
+        hub.meta["term:human_turns"] = 1;
+
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "refused while unmounted" });
+        await flush();
+        expect(hub.meta["term:last_prompt"]).toBe("refused while unmounted");
+
+        // Pane unmounts (tab switch)
+        disposeHook();
+
+        // Turn fails after unmount
+        dispatch(BLOCK_ID, { type: "TurnStartFailed" });
+        await flush();
+
+        // Module-level listener performs rollback even though pane hook was unmounted
+        expect(hub.meta["term:last_prompt"]).toBe("earlier prompt");
+        expect(hub.meta["term:human_turns"]).toBe(1);
+
+        unregisterPane(BLOCK_ID);
+    });
+
+    it("an unmounted pane does not lose its title request or send it twice", async () => {
+        registerPane(BLOCK_ID, "agent-1");
+        const view = paneView(BLOCK_ID)!;
+        let disposeHook: () => void = () => {};
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        dispatch(BLOCK_ID, { type: "InitReady", at: 1 });
+        dispatch(BLOCK_ID, { type: "StreamSubscribe", at: 2 });
+
+        dispatch(BLOCK_ID, { type: "TurnStart", at: 3, content: "task across remount" });
+        dispatch(BLOCK_ID, { type: "StreamFlushObserved", addedCount: 1, at: 4 });
+
+        // Unmount pane before title delay expires
+        disposeHook();
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+
+        // Remount pane while timer is still in flight
+        createRoot((d) => {
+            disposeHook = d;
+            useAgentActivitySummary({
+                blockId: BLOCK_ID,
+                turnPhase: () => view.turnPhase,
+                getRootWidth: () => 400,
+            });
+        });
+
+        // Delay expires: request must be sent exactly once, not twice
+        await flush();
+        expect(hub.activitySummary).toHaveBeenCalledTimes(1);
+
+        disposeHook();
+        unregisterPane(BLOCK_ID);
+    });
 });
 
 const submit = (setPhase: (p: TurnPhase) => void, n: number, text = `message ${n} about the login race`) => {
     setPhase({ kind: "Submitting", submittedAt: n, pendingContent: text });
     setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+    vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
 };
 /** The title was judged just now, at human turn `turn`: not aged, so only the schedule applies. */
 const judgedNow = (turn: number) => {
@@ -646,6 +733,8 @@ const judgedNow = (turn: number) => {
     hub.meta["term:ambient_summary_turn"] = turn;
 };
 const flush = async () => {
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+    vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
     for (let i = 0; i < 4; i++) await Promise.resolve();
 };
 
