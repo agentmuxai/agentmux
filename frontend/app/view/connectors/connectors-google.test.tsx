@@ -442,6 +442,67 @@ describe("one press of Turn on starts one sign-in", () => {
         await onlyOnce();
     });
 
+    /** Drive is connected from its own row; Calendar's row then shows that account, and its Turn on asks for it. */
+    const turnsOnTheNewAccount = async () => {
+        signInAnswers({ status: "success", accountId: "g9", email: "new@example.com" });
+        rpc.AccountOAuthStartCommand.mockClear();
+        turnOn("drive");
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        await accountsAre(google("g9", "new@example.com", ["drive"]), AGY);
+        await waitFor(() => expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy());
+        rpc.AccountOAuthStartCommand.mockClear();
+        turnOn();
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1].accountId).toBe("g9");
+    };
+
+    it.each<[string, object, () => Promise<unknown>]>([
+        ["was cancelled", running, () => cancelAttempt("Connect Google")],
+        ["failed", { status: "failed", error: "refused" }, settle],
+    ])("with no account yet, a sign-in that %s gives way to an account that appears", async (_, status, then) => {
+        await pressed(status, [AGY]);
+        await then();
+        await turnsOnTheNewAccount();
+    });
+
+    it("a sign-in srv would not start gives way to an account that appears", async () => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([AGY]);
+        await openTile();
+        turnOn();
+        await inRow().findByText("stopped by the test");
+        await turnsOnTheNewAccount();
+    });
+
+    it("Turn on during a sign-in, once an account has appeared, asks for that account", async () => {
+        await pressed(running, [AGY]);
+        await accountsAre(google("g9", "new@example.com", ["drive"]), AGY);
+        // The sign-in under way keeps its panel until the person presses again.
+        expect(inRow().queryByText(/Waiting for browser/)).toBeTruthy();
+        rpc.AccountOAuthStartCommand.mockClear();
+        turnOn();
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        await settle();
+        expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1);
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1].accountId).toBe("g9");
+    });
+
+    it("Try again after a failure keeps the panel while it runs, also when the account is announced first", async () => {
+        const missingScopes = SERVICES.find((x) => x.service === "calendar")!.readScopes;
+        await pressed({ status: "failed", error: "refused" }, [AGY]);
+        fireEvent.click(await inRow().findByRole("button", { name: "Try again" }));
+        signInAnswers(running);
+        const connect = await inRow().findByRole("button", { name: "Connect Google" });
+        await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
+        fireEvent.click(connect);
+        await inRow().findByText(/Waiting for browser/);
+        await accountsAre(google("g9", "new@example.com", ["drive"]), AGY);
+        expect(inRow().queryByText(/Waiting for browser/)).toBeTruthy();
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ ...succeeded, accountId: "g9", missingScopes });
+        await waitFor(() => expect(document.querySelector(".google-account-note")).toBeTruthy(), { timeout: 5000 });
+        await waitFor(() => expect(inRow().queryByText(/Waiting for browser/)).toBeNull());
+        expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy();
+    }, 10000);
+
     it("another row's Turn on leaves a sign-in that is under way alone", async () => {
         await pressed(running, [AGY]);
         await inRow().findByText(/Waiting for browser/);

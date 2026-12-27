@@ -168,14 +168,15 @@ function ServiceBody(props: {
     onClose: () => void;
 }): JSX.Element {
     const ids = () => props.signIns().map((a) => a.id);
-    // A sign-in under way keeps its panel: srv announces the new account before the panel hears that it succeeded, and
-    // the account's row in its place would lose what Google left out.
-    const [signingIn, setSigningIn] = createSignal(false);
     // A press of another row's Turn on must not replace this row's panel, and end the sign-in in it.
     const latest = createMemo<TakePress>((last) => props.press ?? last, noPress);
+    // The panel keeps its place only while its sign-in runs: srv announces the new account before the panel hears that it
+    // succeeded, and the account's row in its place would end it there. Held by the press the panel was opened for, so
+    // that a later press gives way to the account's row, which asks for that account and not for a new one.
+    const [running, setRunning] = createSignal<TakePress | null>(null);
     return (
         <Show
-            when={ids().length > 0 && !signingIn()}
+            when={ids().length > 0 && running() !== latest()}
             fallback={
                 // Keyed: another press opens a fresh panel, which starts again.
                 <Show when={latest()} keyed>
@@ -187,8 +188,9 @@ function ServiceBody(props: {
                                 info={serviceInfo(props.service)}
                                 autoStart={autoStart}
                                 onClose={props.onClose}
-                                onStart={() => setSigningIn(true)}
-                                onConnected={() => setSigningIn(false)}
+                                onRunning={(now) => setRunning(() => (now ? take : null))}
+                                // A success leaves the row open: without this it would close it, as Cancel does.
+                                onConnected={() => {}}
                             />
                         );
                     }}
