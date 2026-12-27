@@ -3,10 +3,12 @@
 //
 // What each of my other computers may do here
 // (docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md sections 6 and 8). A computer's row opens a panel
-// inside the row, never a modal. The person's ticks are the only thing sent: srv decides what each one allows.
+// inside the row, never a modal. The person's ticks are the only thing sent: srv decides what each one allows. Drive
+// asks first, inside the same panel, with the words Settings asks with: it is the same right.
 
 import "./lan-pairing.scss";
 import { Button } from "@/app/element/ui";
+import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
 import { Switch } from "@/app/element/ui/inputs";
 import { Notice } from "@/app/element/ui/Notice";
 import { t } from "@/app/i18n/i18n";
@@ -77,6 +79,17 @@ export function GrantPanel(props: { c: LanComputerInfo; computers: Computers }):
             setBusy(false);
         }
     };
+    // Drive is ticked only once the question under it is answered; the switch stays off until then.
+    const [asking, setAsking] = createSignal(false);
+    const drive = (on: boolean) => {
+        if (asking()) setAsking(false);
+        else if (on) setAsking(true);
+        else void set(props.c.watch, false);
+    };
+    const watch = (on: boolean) => {
+        setAsking(false);
+        void set(on, on && props.c.drive);
+    };
     const ask = () => t("lanComputers.ask", { name: props.c.name });
     const whyNot = () => WHY_NOT[props.c.why_not ?? ""];
     return (
@@ -84,14 +97,28 @@ export function GrantPanel(props: { c: LanComputerInfo; computers: Computers }):
             <div class="lan-pair-ask">{ask()}</div>
             <div class="lan-grant">
                 <span class="lan-grant-name">{t("lanComputers.watch")}</span>
-                <Switch checked={props.c.watch} disabled={busy()} ariaLabel={t("lanComputers.watch")} onChange={(on) => void set(on, on && props.c.drive)} />
+                <Switch checked={props.c.watch} disabled={busy()} ariaLabel={t("lanComputers.watch")} onChange={watch} />
             </div>
             <div class="lan-pair-note">{t("lanComputers.watchNote")}</div>
             <div class="lan-grant">
                 <span class="lan-grant-name">{t("lanComputers.drive")}</span>
-                <Switch checked={props.c.drive} disabled={busy() || !props.c.watch} ariaLabel={t("lanComputers.drive")} onChange={(on) => void set(props.c.watch, on)} />
+                <Switch checked={props.c.drive} disabled={busy() || !props.c.watch} ariaLabel={t("lanComputers.drive")} onChange={drive} />
             </div>
             <div class="lan-pair-note">{t("lanComputers.driveNote")}</div>
+            <Show when={asking() && props.c.watch && !props.c.drive}>
+                <ConfirmPanel
+                    title={t("settings.devices.driveConfirm.title", { name: props.c.name })}
+                    confirmLabel={t("settings.devices.driveConfirm.confirm")}
+                    cancelLabel={t("settings.devices.driveConfirm.cancel")}
+                    onConfirm={async () => {
+                        await set(props.c.watch, true);
+                        setAsking(false);
+                    }}
+                    onCancel={() => setAsking(false)}
+                >
+                    {t("settings.devices.driveConfirm.body", { name: props.c.name })}
+                </ConfirmPanel>
+            </Show>
             <Show when={whyNot()}>
                 {(key) => (
                     <div class="lan-pair-note" role="status" data-testid="lan-computer-why-not">

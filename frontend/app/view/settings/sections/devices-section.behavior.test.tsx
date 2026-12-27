@@ -31,7 +31,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock("@/app/store/domain-store", () => ({
     createDomainStore: (opts: any) => {
-        h.opts = opts;
+        // The devices' own store; the paired computers' rows below it have one of their own.
+        if (opts.events.includes("ViewerPaired")) h.opts = opts;
         return {
             data: () => devices(),
             error: () => storeError(),
@@ -359,6 +360,8 @@ describe("DevicesSection, pinned", () => {
         const panel = () => host.querySelector("[data-stand='ConfirmPanel']");
         expect(panel()?.getAttribute("data-title")).toBe("Let Studio Mac drive agents here?");
         expect(panel()?.textContent).toContain("A native agent runs commands on this computer");
+        // The switch is still off: the question has not been answered.
+        expect(host.querySelector('[data-aria-label="Studio Mac can drive agents here"]')?.getAttribute("data-checked")).toBe("false");
         expect(T.some((l) => l.startsWith("ViewerCanSendCommand"))).toBe(false);
         click("Cancel");
         expect(panel()).toBeNull();

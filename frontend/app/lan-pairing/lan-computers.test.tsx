@@ -61,10 +61,30 @@ describe("a computer's ticks", () => {
         expect(view.queryByText("What may Ana do here?")).toBeNull();
     });
 
-    it("adds Drive to Watch, and unticking Watch takes Drive with it", () => {
-        const on = panel(computer({ watch: true }));
+    it("asks before adding Drive, with the switch off until it is allowed", () => {
+        const { view, set, drive } = panel(computer({ watch: true }));
+        fireEvent.click(drive);
+        expect(view.getByText("Let study-pc drive agents here?")).toBeTruthy();
+        expect(view.getByTestId("lan-computer-grants").textContent).toContain("A native agent runs commands on this computer");
+        expect(drive.getAttribute("aria-checked")).toBe("false");
+        expect(set).not.toHaveBeenCalled();
+
+        fireEvent.click(view.getByRole("button", { name: "Cancel" }));
+        expect(view.queryByText("Let study-pc drive agents here?")).toBeNull();
+        fireEvent.click(drive);
+        fireEvent.click(drive);
+        expect(view.queryByText("Let study-pc drive agents here?")).toBeNull();
+        expect(set).not.toHaveBeenCalled();
+
+        fireEvent.click(drive);
+        fireEvent.click(view.getByRole("button", { name: "Allow driving" }));
+        expect(set).toHaveBeenCalledWith(expect.anything(), true, true);
+    });
+
+    it("unticks Drive at once, and unticking Watch takes Drive with it", () => {
+        const on = panel(computer({ watch: true, drive: true }));
         fireEvent.click(on.drive);
-        expect(on.set).toHaveBeenCalledWith(expect.anything(), true, true);
+        expect(on.set).toHaveBeenCalledWith(expect.anything(), true, false);
         cleanup();
         const both = panel(computer({ watch: true, drive: true }));
         fireEvent.click(both.watch);
