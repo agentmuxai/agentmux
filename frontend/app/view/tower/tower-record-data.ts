@@ -18,6 +18,10 @@ export interface PageRoll {
     heap?: Stat;
     dom: Stat;
     rows: Stat;
+    /** Minutes since the page loaded. */
+    up_min?: Stat;
+    /** Whether the page reloaded inside the hour. */
+    reloaded?: boolean;
 }
 
 /** One finished hour, as `crates/srv-core/src/backend/record.rs` writes it. */
