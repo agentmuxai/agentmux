@@ -257,8 +257,8 @@ pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     })
     .await
     .unwrap_or_default();
-    for (request_id, target_uid) in expired {
-        tell_end(state, &request_id, &target_uid, false, HeldEnd::Expired).await;
+    for (request_id, target_uid, digest) in expired {
+        tell_end(state, &request_id, &target_uid, digest, HeldEnd::Expired).await;
     }
     targets
 }

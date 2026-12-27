@@ -575,3 +575,21 @@ async fn a_held_ask_that_expires_before_its_lead_heard_of_a_failure_says_nothing
     assert_eq!(still_held(&w), 0, "expired");
     assert_eq!(notes_to(&w.lead_pane), 1);
 }
+
+/// A digest is many messages in one turn: the sweep that drops one says nothing, even after a failed try was told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_digest_that_expires_after_a_failed_try_says_nothing_more() {
+    let w = stopped_worker().await;
+    let expires_at_ms = Some(agentmux_common::time::now_ms() + HOUR_MS);
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), expires_at_ms, ..message(&w.worker, "digest", None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, crate::backend::message_digest::REASON_DIGEST);
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    let row = w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().remove(0);
+    crate::server::jekt_held::replay_in_order(&w.state, row).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 1, "and nothing more for a digest");
+}
