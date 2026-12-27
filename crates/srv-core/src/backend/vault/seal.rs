@@ -392,6 +392,32 @@ mod tests {
         assert!(*key(false).unwrap() == *test_key());
     }
 
+    /// The pane's list says nothing of its own about a locked keyring: the pane has its strip for that, with Unlock.
+    #[test]
+    fn the_panes_list_reports_no_problem_for_a_locked_keyring() {
+        use super::super::{create_in, list_for_pane, NewEntry, Store};
+        use crate::backend::storage::vault::PERSONAL_VAULT;
+        use crate::identity::linux_keyring::fake;
+        forget_cached();
+        secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
+        let store = Store::open_in_memory().unwrap();
+        store.apply_identity_schema_for_tests().unwrap();
+        let note = NewEntry { kind: "note".into(), label: "made-up".into(), fields: Default::default(), tags: Vec::new(), parts: parts(&[("text", "made-up text")]) };
+        create_in(&store, note, PERSONAL_VAULT).unwrap();
+
+        forget_cached();
+        fake::set_locked(true);
+        let (entries, problem) = list_for_pane(&store).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(problem, None);
+        assert_eq!(fake::dialogs(), 0);
+
+        fake::set_locked(false);
+        let (entries, problem) = list_for_pane(&store).unwrap();
+        assert_eq!(problem, None);
+        assert_eq!(entries[0].parts_set, ["text"]);
+    }
+
     /// A locked keyring is never taken for an empty one: a provider may hide locked items, so no key is made.
     #[test]
     fn no_vault_key_is_made_while_the_keyring_is_locked() {

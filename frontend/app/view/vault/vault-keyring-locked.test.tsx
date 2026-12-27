@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const load = vi.hoisted(() => vi.fn(async () => ({ keyring_locked: true })));
 const unlock = vi.hoisted(() => vi.fn(async () => ({ asked: true })));
+const refresh = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("./vault-store", async (original) => ({
     ...(await original<Record<string, unknown>>()),
     loadVaultKeyring: load,
+    refreshVault: refresh,
 }));
 vi.mock("@/app/view/accounts/muxbus-keyring-unlock", () => ({ unlockMuxBusKeyring: unlock }));
 
@@ -27,6 +29,7 @@ describe("the Vault's locked keyring strip", () => {
         cleanup();
         load.mockClear();
         unlock.mockClear();
+        refresh.mockClear();
         load.mockImplementation(async () => ({ keyring_locked: true }));
         vi.useRealTimers();
     });
@@ -49,6 +52,24 @@ describe("the Vault's locked keyring strip", () => {
         load.mockClear();
         await vi.advanceTimersByTimeAsync(30_000);
         expect(load).not.toHaveBeenCalled();
+    });
+
+    it("reads the list again once unlocked, so the entries come back", async () => {
+        render(() => <VaultKeyringLocked shown={true} />);
+        await settle();
+        expect(refresh).not.toHaveBeenCalled();
+        load.mockImplementation(async () => ({ keyring_locked: false }));
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(refresh).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(refresh).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves the list alone when the keyring was never locked", async () => {
+        load.mockImplementation(async () => ({ keyring_locked: false }));
+        render(() => <VaultKeyringLocked shown={true} />);
+        await settle();
+        expect(refresh).not.toHaveBeenCalled();
     });
 
     it("isn't looked at again for a tab switched away and back", async () => {
