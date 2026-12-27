@@ -589,6 +589,57 @@ async fn messages_go_to_the_pane_the_agent_came_to() {
     }
 }
 
+/// A pane's window asks that the pane be its agent's address, as it does whenever it shows one. Whether it is now.
+async fn asks_for_the_address(state: &AppState, name: &str, id: &str) -> bool {
+    let req = serde_json::from_value(serde_json::json!({ "agent_id": name, "block_id": id })).unwrap();
+    crate::server::reactive::handle_reactive_register(axum::extract::State(state.clone()), None, axum::Json(req)).await.status().is_success()
+}
+
+/// AgentMux was started again with a duplicate: nothing is registered, and the windows of both panes ask, in either order. The
+/// address is the pane that has the agent, also before its own window has asked, and what another agent sends goes there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_restart_the_agents_address_is_the_pane_that_has_it() {
+    let state = test_state();
+    for kind in ["persistent", "acp", "msp", "app-server", "subprocess"] {
+        for duplicate_first in [true, false] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let name = format!("Starter-{}", &agent.uid[4..12]);
+            let mut def = crate::backend::storage::agents::test_agent_def(&agent.uid, &name, "claude", "agent", 1, "");
+            def.slug = name.to_lowercase();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+            let holder = agent.pane(&state, None);
+            let duplicate = agent.pane(&state, Some(&holder));
+            for id in [&holder, &duplicate] {
+                change(&state, id, serde_json::json!({ "agentName": name }));
+            }
+            let address = || state.reactive_handler.block_for_uid(&agent.uid);
+            let case = format!("{kind}, the duplicate asks first: {duplicate_first}");
+
+            if duplicate_first {
+                assert!(!asks_for_the_address(&state, &name, &duplicate).await, "{case}");
+                assert_eq!(address().as_deref(), Some(holder.as_str()), "{case}: before the window of its pane has asked");
+            }
+            assert!(asks_for_the_address(&state, &name, &holder).await, "{case}");
+            if NO_LEASE.contains(&kind) {
+                assert_eq!(show(&state, &holder), "running", "{case}");
+            }
+            assert!(!asks_for_the_address(&state, &name, &duplicate).await, "{case}");
+            assert_eq!(address().as_deref(), Some(holder.as_str()), "{case}");
+            assert_eq!(state.reactive_handler.get_agent(&name).map(|a| a.block_id).as_deref(), Some(holder.as_str()), "{case}: by name");
+            assert!(state.reactive_handler.names_for_block(&duplicate).is_empty(), "{case}");
+
+            // The pane that had it is gone: the duplicate is an ordinary pane, and the address is its to have.
+            state.reactive_handler.unregister_block(&holder);
+            end(&[&holder]);
+            state.mstore.delete::<Block>(&holder).unwrap();
+            assert!(asks_for_the_address(&state, &name, &duplicate).await, "{case}: with the other pane gone");
+            assert_eq!(address().as_deref(), Some(duplicate.as_str()), "{case}");
+            state.reactive_handler.unregister_block(&duplicate);
+            end(&[&duplicate]);
+        }
+    }
+}
+
 /// Move here in a pane whose agent runs nowhere: there is nothing to stop, and the agent is this pane's from now on.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn move_here_of_an_agent_that_runs_nowhere_makes_it_this_panes() {
