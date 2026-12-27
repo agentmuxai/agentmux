@@ -234,45 +234,31 @@ describe("saveTab", () => {
         expect(host.diskConflicts.forget).not.toHaveBeenCalled();
     });
 
-    it("two saves close together: first writes v1, second v2; no ClearDirty after first answers, one after second", async () => {
+    it("two saves close together: the second is written only once the first has answered", async () => {
         const tab = createMockTab();
+        vi.mocked(snapshot).mockReturnValue({ tabs: [tab] } as any);
         const { host, setText } = createMockHost(tab, "v1");
-
-        let resolveFirstWrite: any;
-        const firstWritePromise = new Promise((res) => { resolveFirstWrite = res; });
-        let resolveSecondWrite: any;
-        const secondWritePromise = new Promise((res) => { resolveSecondWrite = res; });
-
-        vi.mocked(RpcApi.WriteEditorFileCommand)
-            .mockImplementationOnce(() => firstWritePromise as any)
-            .mockImplementationOnce(() => secondWritePromise as any);
+        const answers: (() => void)[] = [];
+        vi.mocked(RpcApi.WriteEditorFileCommand).mockImplementation(() => new Promise<any>((res) => answers.push(() => res({}))));
+        const written = () => vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls.map((call) => call[1].content);
 
         const save1 = saveTab(host);
-        // Wait until first write has been initiated with "v1"
-        while (vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls.length === 0) {
-            await Promise.resolve();
-        }
-
+        await vi.waitFor(() => expect(written()).toEqual(["v1"]));
         // While save1 is in flight, user types v2 and triggers save2
         setText("v2");
         const save2 = saveTab(host);
-        while (vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls.length === 1) {
-            await Promise.resolve();
-        }
+        await new Promise((r) => setTimeout(r, 0));
+        expect(written()).toEqual(["v1"]);
 
         // First write completes; host.text is now "v2", so save1 does NOT clear dirty
-        resolveFirstWrite({});
+        answers[0]();
         await save1;
-
         expect(dispatch).not.toHaveBeenCalledWith("block-edit-1", expect.objectContaining({ type: "ClearDirty" }));
 
         // Second write completes; host.text is still "v2", so save2 clears dirty
-        resolveSecondWrite({});
+        await vi.waitFor(() => expect(written()).toEqual(["v1", "v2"]));
+        answers[1]();
         await save2;
-
-        expect(RpcApi.WriteEditorFileCommand).toHaveBeenCalledTimes(2);
-        expect(vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls[0][1].content).toBe("v1");
-        expect(vi.mocked(RpcApi.WriteEditorFileCommand).mock.calls[1][1].content).toBe("v2");
         expect(dispatch).toHaveBeenCalledWith("block-edit-1", expect.objectContaining({ type: "ClearDirty" }));
     });
 });
