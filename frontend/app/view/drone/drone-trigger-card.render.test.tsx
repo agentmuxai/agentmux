@@ -127,6 +127,13 @@ describe("the When-to-run card", () => {
         expect(container.textContent).not.toContain(line);
     });
 
+    it("lets a zone name under the cron box wrap after each slash, and inside no word", () => {
+        const { container } = mount([trigger({ id: "z", name: "Zoned", cron: "0 9 * * 1-5", tz: "America/Argentina/Buenos_Aires" })]);
+        fireEvent.click(tileNamed(container, "Zoned").querySelector(".drone-trigger-tile-main")!);
+        const hint = container.querySelector(".drone-when-editor .ui-field-hint")!;
+        expect(hint.textContent).toBe("weekdays 09:00 America/\u200BArgentina/\u200BBuenos_\u200BAires");
+    });
+
     it("gives each tile its kind's icon, and the by-hand tile a hand", () => {
         const { container } = mount([
             trigger({ id: "a", name: "Nightly" }),

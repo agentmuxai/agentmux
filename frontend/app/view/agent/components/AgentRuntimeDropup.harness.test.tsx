@@ -36,6 +36,12 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+// What srv says of the running process; nothing unless a test sets it.
+const processSaid = vi.hoisted(() => ({ value: undefined as { running: boolean; observedModel?: string } | undefined }));
+vi.mock("../process-runtime", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../process-runtime")>()),
+    useProcessRuntime: () => () => processSaid.value,
+}));
 const rememberRuntime = vi.fn();
 vi.mock("../remembered-runtime", () => ({ rememberRuntime: (...a: unknown[]) => rememberRuntime(...a) }));
 const patchRuntime = vi.fn();
@@ -79,6 +85,7 @@ async function open() {
 }
 
 beforeEach(() => {
+    processSaid.value = undefined;
     _resetHarnessRefreshForTests();
     patchRuntime.mockReset().mockResolvedValue({});
     rememberRuntime.mockReset();
@@ -94,6 +101,14 @@ describe("AgentRuntimeDropup for an ACP harness", () => {
     it("shows the model and effort the harness runs on its trigger, with the harness's own names", () => {
         renderDropup(paneMeta("grok-4.7", "high"));
         expect(screen.getByRole("button", { name: /Runtime settings: Grok 4\.7 · High/ })).toBeInTheDocument();
+    });
+
+    it("never says the harness answered with another model than the one asked for: nothing asked it for Claude's default", () => {
+        processSaid.value = { running: true, observedModel: "grok-4.7" };
+        render(() => <AgentRuntimeDropup blockId="block-1" blockAtom={() => ({ meta: paneMeta("grok-4.7", "high") }) as Block} providerId="grok" lastReplyModel="grok-4.7" />);
+        const trigger = screen.getByRole("button", { name: /Runtime settings/i });
+        expect(trigger).toHaveAccessibleName("Runtime settings: Grok 4.7 · High");
+        expect(trigger.textContent).not.toContain("⚠");
     });
 
     it("lists the models the harness reported and the levels of the running model, with no Mode, and no routes when none serve it", async () => {
