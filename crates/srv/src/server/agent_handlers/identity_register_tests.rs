@@ -272,15 +272,17 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
 
     h.agent("agent-open", "Open Agent");
 
-    // An open pane for this agent:
-    let mut block = Block { oid: "blk-open".to_string(), ..Default::default() };
+    // An open pane for this agent (using real UUIDs so update_object_meta's ORef::parse succeeds):
+    let blk_open_id = uuid::Uuid::new_v4().to_string();
+    let mut block = Block { oid: blk_open_id.clone(), ..Default::default() };
     block.meta.insert("view".to_string(), json!("agent"));
     block.meta.insert("agentId".to_string(), json!("agent-open"));
     block.meta.insert("cmd:env".to_string(), json!({ "EXISTING": "1" }));
     h.state.mstore.insert(&mut block).unwrap();
 
     // A pane with a sealed env value that cannot be opened:
-    let mut block_sealed = Block { oid: "blk-sealed".to_string(), ..Default::default() };
+    let blk_sealed_id = uuid::Uuid::new_v4().to_string();
+    let mut block_sealed = Block { oid: blk_sealed_id.clone(), ..Default::default() };
     block_sealed.meta.insert("view".to_string(), json!("agent"));
     block_sealed.meta.insert("agentId".to_string(), json!("agent-open"));
     block_sealed.meta.insert("cmd:env".to_string(), json!({
@@ -288,7 +290,8 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     }));
     h.state.mstore.insert(&mut block_sealed).unwrap();
 
-    let mut tab = Tab { oid: "tab-open".to_string(), blockids: vec!["blk-open".to_string(), "blk-sealed".to_string()], ..Default::default() };
+    let tab_open_id = uuid::Uuid::new_v4().to_string();
+    let mut tab = Tab { oid: tab_open_id, blockids: vec![blk_open_id.clone(), blk_sealed_id.clone()], ..Default::default() };
     h.state.mstore.insert(&mut tab).unwrap();
 
     // Path 1: link_agent_identity RPC
@@ -296,11 +299,11 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
         .await
         .unwrap();
 
-    let after_p1: Block = h.state.mstore.must_get("blk-open").unwrap();
+    let after_p1: Block = h.state.mstore.must_get(&blk_open_id).unwrap();
     assert_eq!(after_p1.meta["cmd:env"]["CLAUDE_CONFIG_DIR"], "/home/u/.claude-custom");
     assert_eq!(after_p1.meta["cmd:env"]["EXISTING"], "1");
 
-    let sealed_p1: Block = h.state.mstore.must_get("blk-sealed").unwrap();
+    let sealed_p1: Block = h.state.mstore.must_get(&blk_sealed_id).unwrap();
     assert!(sealed_p1.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is left as it is");
 
     // Path 2: app_api::identity::link_account
@@ -323,10 +326,10 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
         .await
         .unwrap();
 
-    let after_p2: Block = h.state.mstore.must_get("blk-open").unwrap();
+    let after_p2: Block = h.state.mstore.must_get(&blk_open_id).unwrap();
     assert_eq!(after_p2.meta["cmd:env"]["CLAUDE_CONFIG_DIR"], "/home/u/.claude-updated");
 
-    let sealed_p2: Block = h.state.mstore.must_get("blk-sealed").unwrap();
+    let sealed_p2: Block = h.state.mstore.must_get(&blk_sealed_id).unwrap();
     assert!(sealed_p2.meta["cmd:env"].get("CLAUDE_CONFIG_DIR").is_none(), "sealed env is still left as it is");
 
     // Agy account: both AGENTMUX_AGY_HOME and AGY_CLI_FORCE_FILE_TOKEN_STORAGE are set
@@ -346,20 +349,22 @@ async fn linking_an_account_to_an_agent_with_an_open_pane_updates_config_folder_
     h.state.identity_store.identity_upsert(&account_agy).unwrap();
 
     h.agent("agent-agy", "Agy Agent");
-    let mut block_agy = Block { oid: "blk-agy".to_string(), ..Default::default() };
+    let blk_agy_id = uuid::Uuid::new_v4().to_string();
+    let mut block_agy = Block { oid: blk_agy_id.clone(), ..Default::default() };
     block_agy.meta.insert("view".to_string(), json!("agent"));
     block_agy.meta.insert("agentId".to_string(), json!("agent-agy"));
     block_agy.meta.insert("cmd:env".to_string(), json!({}));
     h.state.mstore.insert(&mut block_agy).unwrap();
 
-    let mut tab_agy = Tab { oid: "tab-agy".to_string(), blockids: vec!["blk-agy".to_string()], ..Default::default() };
+    let tab_agy_id = uuid::Uuid::new_v4().to_string();
+    let mut tab_agy = Tab { oid: tab_agy_id, blockids: vec![blk_agy_id.clone()], ..Default::default() };
     h.state.mstore.insert(&mut tab_agy).unwrap();
 
     h.call(COMMAND_LINK_AGENT_IDENTITY, json!({ "agent_id": "agent-agy", "account_id": "acct-agy", "provider": "agy" }))
         .await
         .unwrap();
 
-    let after_agy: Block = h.state.mstore.must_get("blk-agy").unwrap();
+    let after_agy: Block = h.state.mstore.must_get(&blk_agy_id).unwrap();
     assert_eq!(after_agy.meta["cmd:env"]["AGENTMUX_AGY_HOME"], "/home/u/.agy-custom");
     assert_eq!(after_agy.meta["cmd:env"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"], "1");
 }
