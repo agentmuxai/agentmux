@@ -38,11 +38,12 @@ const KINDS = ["On a schedule", "Every", "Once", "By hand", "On an event"];
 const LABELS = ["Cron expression", "Timeout (minutes)", "Run at most this many times", "Stop after this long (seconds)"];
 
 /** A compact Field whose heading stays beside its control. */
-const labelled = (label: string, control: string) =>
-    `<div class="ui-field ui-field--compact"><div class="ui-field-compact-anchor"><div class="ui-field-compact-row"><div class="ui-field-heading"><label class="ui-field-label">${label}</label></div><div class="ui-field-control">${control}</div></div></div></div>`;
+const labelled = (label: string, control: string, mark = false) =>
+    `<div class="ui-field ui-field--compact"><div class="ui-field-compact-anchor"><div class="ui-field-compact-row"><div class="ui-field-heading"><label class="ui-field-label">${label}</label></div><div class="ui-field-control">${control}</div>${mark ? '<button type="button" class="ui-field-info"></button>' : ""}</div></div></div>`;
 
 /** A filled text box: its heading is beside it, and it takes no ghost text. */
-const filled = (label: string) => labelled(label, `<input class="ui-input" placeholder="" value="3600">`);
+const filled = (label: string, mark = false) => labelled(label, `<input class="ui-input" placeholder="" value="3600">`, mark);
+const date = labelled("Run at", `<input class="ui-input" type="datetime-local" placeholder="" value="2026-12-30T21:45">`, true);
 
 const select = (text: string) =>
     `<select class="ui-input"><option selected>${text}</option></select><span class="drone-whole${text.length > 14 ? " drone-whole--long" : ""}">${text}</span>`;
@@ -60,10 +61,12 @@ const actions = ["Back to drones", "New", "From a template…", "Save", "Run"]
 const editor = `<div class="drone-when-editor">
 ${filled("Name")}
 ${labelled("Runs", `<div class="ui-segmented">${KINDS.map((k) => `<button type="button" class="ui-segmented-option">${k}</button>`).join("")}</div>`)}
-<div class="drone-when-grid">${LABELS.map(filled).join("")}
+${date}
+<div class="drone-when-grid">${LABELS.map((label) => filled(label)).join("")}
+${filled("Group", true)}
 ${labelled("If the last run is still going", select("Skip the new run"))}
 ${labelled("If a run was missed", select("Skip it"))}
-${labelled("Run on host", example("This computer"))}
+${labelled("Run on host", example("This computer"), true)}
 ${labelled("Run on", example("os:linux"))}
 </div>
 <p class="drone-trigger-note">Saving or running the drone saves this trigger with it.</p>
@@ -105,7 +108,20 @@ for (const box of document.querySelectorAll(".case")) {
     }
   }
   // Each heading and its text box: on one line or the box under it, and the box wide enough to use.
-  const under = [], tight = [];
+  const under = [], tight = [], alone = [], cut = [];
+  for (const mark of box.querySelectorAll(".drone-when-editor .ui-field-info")) {
+    const row = mark.closest(".ui-field-compact-row");
+    const m = mark.getBoundingClientRect(), c = row.querySelector("input, select").getBoundingClientRect();
+    if (row.closest(".drone-when-editor").offsetWidth > 7 * 16 && (m.bottom <= c.top || c.bottom <= m.top || m.left < c.right - 1)) alone.push(row.querySelector("label").textContent);
+  }
+  // A date box is whole at its own width: narrower, only the words under it can say the time.
+  for (const input of box.querySelectorAll('.drone-when-editor input[type="datetime-local"]')) {
+    const own = input.cloneNode(true);
+    own.style.cssText = "width:auto;position:absolute;visibility:hidden";
+    input.after(own);
+    if (input.offsetWidth < own.offsetWidth - 1 && input.closest(".ui-field-control").offsetWidth > 16 * 13) cut.push(input.offsetWidth + " of " + own.offsetWidth);
+    own.remove();
+  }
   for (const input of box.querySelectorAll(".drone-when-editor input")) {
     const label = input.closest(".ui-field").querySelector("label");
     const l = label.getBoundingClientRect(), i = input.getBoundingClientRect();
@@ -138,7 +154,7 @@ for (const box of document.querySelectorAll(".case")) {
     const r = document.createRange(); r.selectNodeContents(n);
     if ([...r.getClientRects()].some((x) => x.right > inner + 1)) past.push(n.data.trim());
   }
-  result[box.id] = { broken, unread, past, extra, under, tight };
+  result[box.id] = { broken, unread, past, extra, under, tight, alone, cut };
 }
 const out = document.createElement("pre"); out.id = "result"; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
@@ -149,6 +165,8 @@ interface Measured {
     extra: string[];
     under: string[];
     tight: string[];
+    alone: string[];
+    cut: string[];
 }
 
 let measured: Record<string, Measured> = {};
@@ -170,11 +188,14 @@ describe.skipIf(!BROWSER)("Drone editor words in a narrow pane", () => {
             expect(m.unread).toEqual([]);
             expect(m.past).toEqual([]);
             expect(m.tight).toEqual([]);
+            expect(m.alone).toEqual([]);
+            expect(m.cut).toEqual([]);
         });
     }
 
+    // The date box is the one that may drop under its heading: it needs a date's and a time's width.
     it.each([280, 300, 760])("keeps every heading on one line with its box at %ipx", (width) => {
-        expect(measured[`w${width}-z1`].under).toEqual([]);
+        expect(measured[`w${width}-z1`].under.filter((label) => label !== "Run at")).toEqual([]);
     });
 
     it("adds nothing beside the boxes at an ordinary width", () => {
