@@ -10,7 +10,7 @@ use reqwest::StatusCode;
 
 use super::key::ComputerKey;
 use crate::backend::tower::peers::{Peer, Peers};
-use crate::backend::viewer::client::{pinned_client, pinned_stream_client};
+use crate::backend::viewer::client::{pinned_client_connecting, pinned_stream_client, ADDRESS_TIMEOUT};
 
 use std::time::Duration;
 
@@ -258,7 +258,7 @@ impl Host {
             .map_err(|e| format!("Couldn't read the pairing with {}: {e}", peer.hostname))?;
         Ok(Self {
             key: ComputerKey::from_pkcs8(&key)?,
-            client: pinned_client(&peer.fingerprint, TIMEOUT)?,
+            client: pinned_client_connecting(&peer.fingerprint, ADDRESS_TIMEOUT, TIMEOUT)?,
             stream: pinned_stream_client(&peer.fingerprint, CONNECT_TIMEOUT, FEED_SILENCE)?,
             peer,
             token,

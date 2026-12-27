@@ -525,9 +525,20 @@ async fn a_first_connect_uses_the_address_the_network_has_now() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_open_view_follows_the_watched_computer_to_a_new_address() {
+    follows_to_the_new_address("two-srv-list-new-address", &["::1"]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_open_view_follows_when_the_network_still_lists_the_old_address_too() {
+    follows_to_the_new_address("two-srv-list-both-addresses", &["127.0.0.1", "::1"]).await;
+}
+
+/// A view is open; the watched computer is then at `::1` only, with the same port and certificate, while the network
+/// shows `shown`.
+async fn follows_to_the_new_address(agent_name: &str, shown: &[&str]) {
     use crate::backend::remote_panes::pane::{Connection, Panes};
     let (host, own, mine) = host_with_my_computer();
-    let agent = host.seed_agent("two-srv-list-new-address");
+    let agent = host.seed_agent(agent_name);
     let dir = tempfile::tempdir().unwrap();
     let (peers, _tokens) = peers_in(dir.path());
     let (peer, device) = connected(peers, &host, &own, &mine).await;
@@ -542,7 +553,7 @@ async fn an_open_view_follows_the_watched_computer_to_a_new_address() {
     // The same port and certificate, at another address.
     let _moved = listen_at(&host, "::1", host.addr.port());
     host.stop.cancel();
-    *network.lock().unwrap() = vec!["::1".to_string()];
+    *network.lock().unwrap() = shown.iter().map(|address| address.to_string()).collect();
     host.state.viewer.close_device_feeds(&device);
     for _ in 0..900 {
         if peers.computers()[0].host == "::1" && pane.facts().connection == Some(Connection::Live) && host.state.viewer.has_feed(&device) {

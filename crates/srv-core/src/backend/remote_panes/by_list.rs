@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::key::ComputerKey;
 use crate::backend::lan::envelope;
 use crate::backend::tower::peers::{self, Peer, Peers};
-use crate::backend::viewer::client::pinned_client;
+use crate::backend::viewer::client::{pinned_client_connecting, ADDRESS_TIMEOUT};
 
 pub const CHALLENGE_PATH: &str = "/agentmux/viewer/computer/challenge";
 pub const PAIR_PATH: &str = "/agentmux/viewer/computer/pair";
@@ -100,7 +100,7 @@ fn signed(client: &reqwest::Client, peer: &Peer, seed: &[u8; 32], path: &str, bo
 /// Whether the host `peer` was made with, by its list, now says this computer is not ticked. It asks the first half of
 /// [`connect`], which changes nothing there. `false` when it lets this computer in, and when it can't be asked.
 pub async fn says_not_ticked(peer: &Peer, seed: &[u8; 32]) -> bool {
-    let Ok(client) = pinned_client(&peer.fingerprint, TIMEOUT) else { return false };
+    let Ok(client) = pinned_client_connecting(&peer.fingerprint, ADDRESS_TIMEOUT, TIMEOUT) else { return false };
     match signed(&client, peer, seed, CHALLENGE_PATH, b"{}".to_vec()).send().await {
         Ok(resp) if !resp.status().is_success() => refused(&peer.hostname, resp).await.not_ticked,
         _ => false,
@@ -110,7 +110,7 @@ pub async fn says_not_ticked(peer: &Peer, seed: &[u8; 32]) -> bool {
 /// Connect to `offered` as `my_name`, signing with this install's key `seed`, and keep the pairing. A computer already
 /// paired by its list keeps its entry, so what is open on it goes on with the new address and token.
 pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], my_name: &str) -> Result<Peer, ConnectError> {
-    let client = pinned_client(&offered.fingerprint, TIMEOUT)?;
+    let client = pinned_client_connecting(&offered.fingerprint, ADDRESS_TIMEOUT, TIMEOUT)?;
     let earlier = peers.computers().into_iter().find(|p| !p.install_id.is_empty() && p.install_id == offered.install_id);
     let mut peer = Peer {
         id: earlier.map_or_else(|| uuid::Uuid::new_v4().to_string(), |p| p.id),

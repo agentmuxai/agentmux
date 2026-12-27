@@ -337,31 +337,33 @@ async fn open(pane: &RemotePane, peers: &'static Peers, resume: bool) -> Result<
     host.open_feed(&pane.agent, last.as_deref()).await
 }
 
-/// The host of `kept` and what it says. A computer of mine that has moved is looked for where the network has it now,
-/// and the new address is kept once it answers there with the certificate it was paired with.
+/// The host of `kept` and what it says. A computer of mine may have moved, and may be listed at more than one address:
+/// all the network has for it are tried beside the kept one, which goes first while the network still lists it and last
+/// when it does not. The address that answers with the certificate it was paired with is kept.
 async fn reach(pane: &RemotePane, peers: &'static Peers, kept: &Peer) -> Result<(Host, Hello), Refusal> {
-    let mut moved = match &pane.address_of {
+    let listed = match &pane.address_of {
         Some(address_of) if !kept.install_id.is_empty() => address_of(&kept.install_id),
         _ => Vec::new(),
     };
-    if moved.contains(&kept.host) {
-        moved.clear();
-    }
-    // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
-    for address in moved {
+    let kept_listed = listed.contains(&kept.host);
+    let mut addresses: Vec<String> = listed.into_iter().filter(|address| *address != kept.host).collect();
+    addresses.insert(if kept_listed { 0 } else { addresses.len() }, kept.host.clone());
+    let mut unreached = String::new();
+    for address in addresses {
+        // Kept, but its secrets couldn't be read now (a locked keychain): worth trying again.
         let host = Host::connect(peers, &kept.id).await.map_err(Refusal::Unreachable)?.at(&address);
         let answer = host.hello().await;
         match answer {
-            Err(Refusal::Unreachable(_)) => continue,
+            Err(Refusal::Unreachable(why)) => unreached = why,
             answer => {
-                peers.moved_to(&kept.id, &address, kept.port);
+                if address != kept.host {
+                    peers.moved_to(&kept.id, &address, kept.port);
+                }
                 return answer.map(|hello| (host, hello));
             }
         }
     }
-    let host = Host::connect(peers, &kept.id).await.map_err(Refusal::Unreachable)?;
-    let hello = host.hello().await?;
-    Ok((host, hello))
+    Err(Refusal::Unreachable(unreached))
 }
 
 /// Reads an open feed into the pane until it is lost, stopped or ended.
