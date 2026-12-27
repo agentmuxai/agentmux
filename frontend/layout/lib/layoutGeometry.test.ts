@@ -270,7 +270,8 @@ describe("layoutGeometry", () => {
 
             // In 0px container, Math.max(nodePixels, 1) prevents division by zero
             expect(Number.isNaN(alloc.pixelToSizeRatio)).toBe(false);
-            expect(alloc.px[0] + alloc.px[1]).toBeCloseTo(1);
+            expect(alloc.pixelToSizeRatio).toBeGreaterThan(0);
+            expect(alloc.px[0] + alloc.px[1]).toBe(0);
         });
 
         it("handles container exactly full with fixed allocations (fixedTotal === nodePixels)", () => {
@@ -282,17 +283,16 @@ describe("layoutGeometry", () => {
             expect(alloc.pixelToSizeRatio).toBeCloseTo(20 / 66);
         });
 
-        it("records today's behavior where remainingPx === 0 with flexTotal > 0 causes overflow (22px allocated to flex child)", () => {
+        it("allocates 0px to flex children and prevents overflow when fixed allocations consume all pixels", () => {
             // 2 minimized chips (66px) and 1 flex child in 66px container.
             // fixedTotal = 66, nodePixels = 66 => scale = 1, remainingPx = 0.
-            // When remainingPx === 0, pixelToSizeRatio falls back to totalSize / nodePixels = 30 / 66.
-            // flex child receives 10 / (30/66) = 22px (overflowing nodePixels).
+            // When remainingPx === 0, flex children must get 0px so the sum does not exceed nodePixels (66px).
             const children = [makeLeaf("c1", 10, true), makeLeaf("c2", 10, true), makeLeaf("flex", 10, false)];
             const alloc = computeMainAxisAllocation(children, true, 66, (n) => n.size, 0);
 
-            expect(alloc.px[0]).toBe(33);
-            expect(alloc.px[1]).toBe(33);
-            expect(alloc.px[2]).toBe(22);
+            expect(alloc.px).toEqual([33, 33, 0]);
+            expect(alloc.px.reduce((a, b) => a + b, 0)).toBe(66);
+            expect(alloc.pixelToSizeRatio).toBeGreaterThan(0);
         });
 
         it("allocates correctly for a slip child placed beside minimized chips", () => {
@@ -936,7 +936,7 @@ describe("layoutGeometry", () => {
             expect(h2.perpMaxPx).toBe(1000);
         });
 
-        it("clamps chip segments that start left of or end right of the pane above (L776-777)", () => {
+        it("clamps chip segments that start left of or end right of the pane above", () => {
             const chip = makeLeaf("chip", 10, true);
             const root = makeCol("col", 10, makeLeaf("topPane", 10), chip, makeLeaf("botPane", 10));
 
@@ -965,9 +965,9 @@ describe("layoutGeometry", () => {
             expect(handles?.length).toBe(2);
 
             const extended = handles![1];
-            // L776: Math.max(seg.min (200), chip.left (100)) = 200
+            // Segment start clamped to seg.min (200) rather than chip.left (100)
             expect(extended.perpMinPx).toBe(200);
-            // L777: Math.min(seg.max (800), chip.left + chip.width (900)) = 800
+            // Segment end clamped to seg.max (800) rather than chip.left + chip.width (900)
             expect(extended.perpMaxPx).toBe(800);
             expect(extended.transform.width).toBe("600px");
             expect(extended.transform.transform).toBe("translate3d(200px,133px, 0)");

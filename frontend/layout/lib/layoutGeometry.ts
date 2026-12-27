@@ -182,7 +182,7 @@ export function computeMainAxisAllocation(
             ? flexTotal / remainingPx
             : children.reduce((s, c) => s + getSize(c), 0) / Math.max(nodePixels, 1);
     const px = children.map((c, i) =>
-        isSlip(c) ? 0 : fixed[i] ? fixed[i] * scale : flexTotal > 0 ? getSize(c) / pixelToSizeRatio : 0
+        isSlip(c) ? 0 : fixed[i] ? fixed[i] * scale : flexTotal > 0 && remainingPx > 0 ? getSize(c) / pixelToSizeRatio : 0
     );
     return { px, pixelToSizeRatio };
 }
