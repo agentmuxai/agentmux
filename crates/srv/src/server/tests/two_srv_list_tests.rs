@@ -563,3 +563,101 @@ async fn follows_to_the_new_address(agent_name: &str, shown: &[&str]) {
     }
     panic!("the view did not follow: {:?} at {}", pane.facts().connection, peers.computers()[0].host);
 }
+
+/// What the watching computer's client gets for a send.
+async fn sends(there: &There, agent: &Seeded, text: &str) -> Result<u16, (u16, String)> {
+    match there.send(&agent.name, text, &uuid::Uuid::new_v4().to_string(), None).await {
+        Ok((status, _)) => Ok(status.as_u16()),
+        Err(Refusal::Refused { status, reason, .. }) => Err((status, reason)),
+        Err(other) => panic!("{other:?}"),
+    }
+}
+
+/// The status each thing a watching computer can ask for is answered with: who is there, the feed, older lines, a send.
+async fn answers(there: &There, agent: &Seeded) -> [u16; 4] {
+    fn status<T>(answer: Result<T, Refusal>) -> u16 {
+        match answer.err() {
+            None => 200,
+            Some(Refusal::Refused { status, .. }) => status,
+            Some(other) => panic!("{other:?}"),
+        }
+    }
+    [
+        status(there.hello().await),
+        status(there.open_feed(&agent.name, None).await),
+        status(there.history(&agent.name, "1:1", 10).await),
+        status(there.send(&agent.name, "after the untick", &uuid::Uuid::new_v4().to_string(), None).await),
+    ]
+}
+
+/// Every line the agent's process has been given since the last look.
+fn given(stdin: &mut tokio::sync::mpsc::Receiver<String>) -> String {
+    std::iter::from_fn(|| stdin.try_recv().ok()).collect::<Vec<_>>().join("\n")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn drive_unticked_refuses_the_next_send_of_a_computer_already_connected() {
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-untick-drive");
+    let mut stdin = host.run(&agent);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, device) = connected(peers, &host, &own, &mine).await;
+    tick(&host, &mine, true, true).await;
+    // One client from here on, as an open view has: the same token, told once that it may send.
+    let there = There::connect(peers, &peer.id).await.unwrap();
+    assert_eq!(there.hello().await.unwrap().send, "allowed");
+    assert_eq!(sends(&there, &agent, "while ticked").await, Ok(202));
+    assert!(given(&mut stdin).contains("while ticked"));
+
+    tick(&host, &mine, true, false).await;
+    assert_eq!(sends(&there, &agent, "after the untick").await, Err((403, "send_off".to_string())));
+    // The list is asked at each send, so a device record that still says yes changes nothing.
+    host.state.mstore.viewer_device_set_can_send(&device, true).unwrap();
+    assert_eq!(sends(&there, &agent, "after the untick, again").await, Err((403, "send_off".to_string())));
+    assert!(!given(&mut stdin).contains("after the untick"));
+    // Watching goes on.
+    assert!(watches(peers, &peer, &agent).await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn watch_unticked_ends_the_open_view_and_refuses_every_later_request() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-untick-watch");
+    let mut stdin = host.run(&agent);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, device) = connected(peers, &host, &own, &mine).await;
+    tick(&host, &mine, true, true).await;
+    let there = There::connect(peers, &peer.id).await.unwrap();
+    assert_eq!(sends(&there, &agent, "while ticked").await, Ok(202));
+    let panes = Panes::new(peers).with_install_key(std::sync::Arc::new(|| Some(SEED)));
+    let pane = panes.open(&peer.id, &agent.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    tick(&host, &mine, false, false).await;
+    assert_eq!(ended(&pane).await.0, "withdrawn");
+    assert!(!host.state.viewer.has_feed(&device), "the open view's feed is closed");
+    assert_eq!(answers(&there, &agent).await, [401; 4]);
+    assert!(!given(&mut stdin).contains("after the untick"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_without_watch_refuses_every_request_while_the_device_record_still_stands() {
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-gate");
+    let mut stdin = host.run(&agent);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    tick(&host, &mine, true, true).await;
+    let there = There::connect(peers, &peer.id).await.unwrap();
+    assert_eq!(sends(&there, &agent, "while ticked").await, Ok(202));
+
+    // Only the list changes: nothing revokes the device, so what refuses is the list, asked at each request.
+    crate::server::lan_computers::identity(&host.state).unwrap().lan_grant_set(&mine, false, false, 1).unwrap();
+    assert_eq!(host.state.mstore.viewer_device_list().unwrap().len(), 1);
+    assert_eq!(answers(&there, &agent).await, [403; 4]);
+    assert!(!given(&mut stdin).contains("after the untick"));
+}
