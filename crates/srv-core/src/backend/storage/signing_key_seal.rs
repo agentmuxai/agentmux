@@ -269,7 +269,8 @@ pub(super) fn key_for_mint() -> Result<seal::Key, StoreError> {
             crate::identity::linux_keyring::secret_service_locked(),
         ) {
             tracing::warn!("{why}");
-            return Err(StoreError::Other(format!("{why}; {RESTORE}")));
+            // A locked keyring needs unlocking, not the key restored.
+            return Err(StoreError::Other(why.to_string()));
         }
         match seal::stored_key() {
             Ok(Some(key)) => return Ok(key),

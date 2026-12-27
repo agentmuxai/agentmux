@@ -148,6 +148,9 @@ fn unlock_now() -> bool {
 
 /// What a person is told to do when something sealed with the Vault key can't be read.
 pub fn vault_key_fix() -> &'static str {
+    if is_locked() {
+        return "unlock your keyring with Unlock in the Vault and open it again";
+    }
     "restore the Vault key and open it again"
 }
 
