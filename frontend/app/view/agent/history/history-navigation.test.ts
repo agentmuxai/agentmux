@@ -492,7 +492,7 @@ describe("useHistoryNavigation", () => {
             expect(reader.archiveZone()).toBeNull();
             // LINES_PAST_LANDING is 600 -> 400 + 600 = 1000
             expect(reader.act.loadStatic).toHaveBeenCalledWith(1000, { stay: true });
-            expect(reader.landOnNewest).toHaveBeenCalledWith(400);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(400, undefined);
             expect(reader.props.onStartAtApplied).toHaveBeenCalled();
             expect(typeof reader.act.again).toBe("function");
 
@@ -516,7 +516,7 @@ describe("useHistoryNavigation", () => {
                 }
             );
             expect(reader.act.loadStatic).toHaveBeenCalledWith(850, { stay: true }); // 250 + 600
-            expect(reader.landOnNewest).toHaveBeenCalledWith(250);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(250, undefined);
             dispose();
         });
 
@@ -530,7 +530,7 @@ describe("useHistoryNavigation", () => {
 
             expect(RpcApi.HistoryLocateCommand).not.toHaveBeenCalled();
             expect(reader.act.loadStatic).toHaveBeenCalledWith(undefined, { stay: true });
-            expect(reader.landOnNewest).toHaveBeenCalledWith(undefined);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(undefined, undefined);
             dispose();
         });
 
@@ -579,8 +579,8 @@ describe("useHistoryNavigation", () => {
             await Promise.resolve();
 
             // landOnNewest should not be called with the superseded line 100, but lands line 200
-            expect(reader.landOnNewest).not.toHaveBeenCalledWith(100);
-            expect(reader.landOnNewest).toHaveBeenCalledWith(200);
+            expect(reader.landOnNewest).not.toHaveBeenCalledWith(100, undefined);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(200, undefined);
             dispose();
         });
 
@@ -672,9 +672,11 @@ describe("useHistoryNavigation", () => {
             expect(reader.props.onStartAtApplied).toHaveBeenCalled();
 
             // Calling again retries openBefore
-            vi.mocked(reader.act.loadStatic).mockResolvedValueOnce(undefined);
-            const againRes = await reader.act.again();
+            vi.mocked(reader.act.loadStatic).mockImplementationOnce(async () => void reader.setLoadError(null));
+            const left = () => false;
+            const againRes = await reader.act.again(left);
             expect(againRes).toBe(true);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(300, left);
             expect(reader.act.loadStatic).toHaveBeenCalledTimes(2);
             expect(reader.act.loadStatic).toHaveBeenLastCalledWith(900, { stay: true });
 
@@ -742,7 +744,7 @@ describe("useHistoryNavigation", () => {
             await settle();
 
             expect(vi.mocked(reader.act.loadStatic).mock.calls).toEqual([[1000, { stay: true }]]);
-            expect(reader.landOnNewest).toHaveBeenCalledWith(400);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(400, undefined);
             expect(reader.archiveZone()).toBeNull();
             dispose();
         });
@@ -851,7 +853,7 @@ describe("useHistoryNavigation", () => {
             loaded();
             await settle();
 
-            expect(reader.landOnNewest).toHaveBeenCalledWith(400);
+            expect(reader.landOnNewest).toHaveBeenCalledWith(400, undefined);
             expect(reader.scrollToBottom).not.toHaveBeenCalled();
             dispose();
         });

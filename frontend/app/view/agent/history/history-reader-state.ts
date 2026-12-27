@@ -96,8 +96,8 @@ interface HistoryActions {
     appendRecords(text: string): void;
     newCursor(): TranscriptCursor;
     jumpToLatest(): Promise<void>;
-    /** Read again what could not be read. True when the reader then lands on a message by itself. */
-    again(): Promise<boolean>;
+    /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
+    again(left: () => boolean): Promise<boolean>;
     load(): Promise<void>;
     loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void>;
     loadOlder(): Promise<void>;
@@ -271,7 +271,7 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         // Set by the list: read the next older page with the reader's place kept; false when it is busy and read nothing.
         pageOlder: undefined as (() => boolean) | undefined,
         // Set by the view: put the reader on the newest message before a line, or the newest shown (Up from the conversation).
-        landOnNewest: undefined as ((beforeLine?: number) => void) | undefined,
+        landOnNewest: undefined as ((beforeLine?: number, left?: () => boolean) => void) | undefined,
         // Set by the view: the reader was put somewhere by something other than Up.
         forgetLanding: undefined as (() => void) | undefined,
         rootEl: undefined as HTMLDivElement | undefined,
