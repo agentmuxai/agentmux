@@ -331,9 +331,12 @@ describe("stream-pipeline", () => {
             const st = createStreamState("claude-stream-json", TEST_AGENT_NAME);
             const { deps, queuedNew } = makeMockDeps();
             const pipeline = createStreamPipeline(st, deps);
+            const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 
             parseRecords(pipeline, "Claude Code CLI v1.0.0\n[info] connected\n");
             expect(queuedNew).toHaveLength(0);
+            expect(warnSpy).not.toHaveBeenCalled();
+            warnSpy.mockRestore();
         });
 
         it("catches malformed JSON lines and continues processing subsequent lines", () => {

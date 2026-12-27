@@ -367,7 +367,7 @@ describe("reducer-lifecycle", () => {
             s = update(s, { type: "ProviderWaiting", reason: "rate_limited", retryAfterMs: 5000, at: 100 }).state;
             expect(onReconcileActiveWhileStreaming(s, { type: "ReconcileTurnActive", active: true, at: 200 })).toBeNull();
 
-            const sUnsub = mk();
+            const sUnsub: AgentPaneState = { ...streaming(100), lastEventMs: null };
             expect(onReconcileActiveWhileStreaming(sUnsub, { type: "ReconcileTurnActive", active: true, at: 200 })).toBeNull();
         });
 
