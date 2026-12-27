@@ -1314,6 +1314,27 @@ mod tests {
         controller.stop(true, STATUS_DONE).unwrap();
     }
 
+    /// A stop in the middle of a turn ends the turn: the last status told is replayed to a window that loads the pane later, which
+    /// else shows it working, and holds back what the pane has to say.
+    #[tokio::test]
+    async fn a_stop_in_a_turn_is_told_as_done_and_not_in_a_turn() {
+        for by_signal in [false, true] {
+            let (controller, broker) = controller_with_broker();
+            controller.start(app_server_meta("ready-for-turn"), None, false).unwrap();
+            assert!(wait_until(|| controller.inner.lock().unwrap().session.is_some(), Duration::from_secs(5)).await);
+            controller.health_monitor.set_active_turn(true);
+            if by_signal {
+                controller.send_input(BlockInputUnion { input_data: None, sig_name: Some("SIGINT".to_string()), term_size: None }, None).unwrap();
+            } else {
+                controller.stop(true, STATUS_DONE).unwrap();
+            }
+            let name = <crate::backend::mps_events::ControllerStatus as crate::backend::mps_events::Event>::NAME;
+            let last = broker.read_event_history(name, &format!("block:{}", controller.block_id), 1);
+            let told = last.last().and_then(|e| e.data.clone()).unwrap();
+            assert_eq!((&told["shellprocstatus"], told["turn_active"].as_bool().unwrap_or(false)), (&serde_json::json!(STATUS_DONE), false), "{told}");
+        }
+    }
+
     /// ReAgent P2, PR #3215 (re-review): the send_input SIGINT/SIGTERM
     /// status-update fix (flagged in three prior review rounds) had no
     /// dedicated regression test, unlike every other fix in this file.
