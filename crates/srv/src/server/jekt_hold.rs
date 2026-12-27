@@ -159,17 +159,18 @@ fn holds_messages(unavailable: &crate::backend::agent_state::Unavailable) -> boo
     matches!(rule, Verdict::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin, .. })
 }
 
-/// Why messages to the agent on `block_id` would wait for it if it were started now. [`holding_unavailable`] asks its controller,
-/// and an agent nothing has started since AgentMux did has none; what its last turn failed on is still stored, and is read here by
-/// the same rules. `None` for one that has a controller. BLOCKING.
-pub(super) fn unavailable_if_started(mstore: &crate::backend::storage::store::Store, block_id: &str) -> Option<crate::backend::agent_state::Unavailable> {
+/// The limit messages to the agent on `block_id` would wait for if it were started now. [`holding_unavailable`] asks its controller,
+/// and an agent nothing has started since AgentMux did has none; what its last turn failed on is still stored. Only a failure with a
+/// known end counts, by the same rules: a refused sign-in or account can have been put right since without the stored failure being
+/// cleared, and the start is what finds that out. `None` for one that has a controller. BLOCKING.
+pub(super) fn limit_if_started(mstore: &crate::backend::storage::store::Store, block_id: &str) -> Option<crate::backend::agent_state::Unavailable> {
     use crate::backend::agent_state::{decide, failure_of_block, StateInputs, Unavailable};
     use crate::backend::blockcontroller::{get_controller, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
     if get_controller(block_id).is_some() {
         return None;
     }
     let now_ms = agentmux_common::time::now_ms_u64();
-    let failure = failure_of_block(&mstore.get::<crate::backend::obj::Block>(block_id).ok()??)?;
+    let failure = failure_of_block(&mstore.get::<crate::backend::obj::Block>(block_id).ok()??).filter(|f| f.resets_at_ms.is_some())?;
     let state = decide(&StateInputs {
         controller_type: BLOCK_CONTROLLER_PERSISTENT,
         process_status: STATUS_RUNNING,

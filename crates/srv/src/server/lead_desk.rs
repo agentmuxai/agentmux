@@ -46,7 +46,7 @@ impl LeadDesk for Desk {
 
     fn cannot_work(&self, block_id: &str) -> Option<String> {
         let mstore = &self.0.mstore;
-        jekt_hold::holding_unavailable(mstore, block_id).or_else(|| jekt_hold::unavailable_if_started(mstore, block_id)).map(|unavailable| unavailable.reason())
+        jekt_hold::holding_unavailable(mstore, block_id).or_else(|| jekt_hold::limit_if_started(mstore, block_id)).map(|unavailable| unavailable.reason())
     }
 
     fn start(&self, uid: &str) -> Result<(), String> {

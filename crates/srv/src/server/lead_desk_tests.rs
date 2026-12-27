@@ -76,17 +76,22 @@ fn says_after(state: &AppState, failure: serde_json::Value, in_a_turn: Option<bo
 
 /// After AgentMux restarts, a parked lead has no controller until something starts it. What its last turn failed on is still stored.
 #[tokio::test]
-async fn a_lead_with_no_controller_that_is_out_of_quota_or_signed_out_cannot_work() {
+async fn a_lead_with_no_controller_that_is_out_of_quota_cannot_work() {
     let (state, now) = (test_state(), agentmux_common::time::now_ms_u64());
     let limit = serde_json::json!({"code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false, "resetsAtMs": now + 3_600_000});
     let why = says_after(&state, limit, None).expect("it can't work now");
     assert!(why.starts_with("Out of quota until "), "{why}");
+}
 
-    let refused = serde_json::json!({"code": "auth", "title": "Sign-in refused", "detail": "", "retryable": false});
-    assert_eq!(says_after(&state, refused, None).as_deref(), Some("Needs sign-in"));
-
-    let no_license = serde_json::json!({"code": "account_refused", "title": "Account refused", "detail": "", "retryable": false});
-    assert_eq!(says_after(&state, no_license, None).as_deref(), Some("Account refused"));
+/// Its account may have been changed, or signed in again, since: nothing clears these on every such path while no process runs.
+#[tokio::test]
+async fn a_lead_with_no_controller_is_started_to_find_out_whether_a_refusal_still_holds() {
+    let state = test_state();
+    for code in ["auth", "account_refused"] {
+        let refused = serde_json::json!({"code": code, "title": "Refused", "detail": "", "retryable": false});
+        assert_eq!(says_after(&state, refused.clone(), None), None, "{code}");
+        assert!(says_after(&state, refused, Some(false)).is_some(), "{code}: one that runs is asked");
+    }
 }
 
 #[tokio::test]
