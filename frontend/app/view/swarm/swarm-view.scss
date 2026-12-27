@@ -320,9 +320,13 @@
         min-height: 22px;
         margin-left: 6px;
 
-        // The state's word stays: a long "out of quota" is what gets cut.
+        // The state's word stays whole. What follows it (a question's countdown, or "paused") takes a line of its own
+        // where the box is too narrow for both; a long "out of quota" is what gets cut.
         .swarm-status-chip {
-            flex-shrink: 0;
+            flex-shrink: 1;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            min-width: 0;
         }
 
         // Another computer's state, wrapped for its tooltip: it shrinks with the box, so its words are cut, not spilled.

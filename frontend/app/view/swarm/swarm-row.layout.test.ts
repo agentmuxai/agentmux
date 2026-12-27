@@ -60,7 +60,7 @@ const EVERY_MARK = [
 // A stopped agent's status is itself a tag (AgentRuntimeChip), so it has to sit like the tags beside it.
 const stoppedPill = `<span class="ui-pill ui-pill--neutral agent-runtime-chip">${box(10)}Stopped</span>`;
 
-type State = "idle" | "question" | "quota" | "signed_out";
+type State = "idle" | "question" | "quota" | "signed_out" | "paused";
 
 function status(state: State): string {
     if (state === "quota" || state === "signed_out") {
@@ -70,6 +70,10 @@ function status(state: State): string {
                 ? `<span class="ui-tooltip-anchor"><button class="swarm-unavailable-check" style="display:inline-flex;gap:4px;padding:0 6px;white-space:nowrap">${box(10)}<span class="swarm-unavailable-check-text">Check now</span></button></span>`
                 : "";
         return `<span class="swarm-unavailable-chip">${box(10)}<span class="swarm-unavailable-label">${words}</span></span>${check}`;
+    }
+    // A question's chip carries its countdown, or "paused", after the word.
+    if (state === "paused") {
+        return `<span class="swarm-status-chip">${box(6)}<span class="swarm-status-label">question</span><span class="swarm-status-countdown">· paused</span></span>`;
     }
     const age = state === "idle" ? `<span class="swarm-row-age">11h</span>` : "";
     return `<span class="swarm-status-chip">${box(6)}<span class="swarm-status-label">${state}</span></span>${age}`;
@@ -103,7 +107,7 @@ const ZOOMED = [128, 280, 300, 520];
 const LONG_NAME = "Quillmaster-the-third-of-its-name";
 // From the narrowest a pane goes (128 px) up.
 const WIDTHS = [128, 160, 200, 240, 260, 280, 281, 300, 320, 360, 400, 440, 480, 520, 560, 700, 900];
-const STATES: readonly State[] = ["idle", "question", "quota", "signed_out"];
+const STATES: readonly State[] = ["idle", "question", "quota", "signed_out", "paused"];
 const SETS: Array<[string, Row]> = [
     ["plain", {}],
     ["every", { marks: EVERY_MARK }],
@@ -257,7 +261,7 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
 
     it("cuts a long state inside its own box, a local one's or another computer's, so it never lies over the name", () => {
         // A working or waiting word is never cut, so only the states that are.
-        for (const set of ["quota", "signed_out", "remote-quota", "remote-signed-out"]) {
+        for (const set of ["quota", "signed_out", "paused", "remote-quota", "remote-signed-out"]) {
             for (const w of WIDTHS) expect(measured[`${set}-${w}`].statusSpill, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
             for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].statusSpill, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
         }
