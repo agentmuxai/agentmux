@@ -29,7 +29,8 @@ fn away_pairing_of(device_id: &str) -> Option<&str> {
 }
 
 /// Who watches which agent now, each device named as it paired (for the "being viewed" strip and the status bar's
-/// chip). A device no longer paired is left out: its feeds are closing.
+/// chip). A device no longer paired is left out: its feeds are closing. A send counts, as "driving", only while the
+/// device may still send: once it may not, the person here is no longer told that it can.
 pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, String> {
     let devices: std::collections::HashMap<String, _> = state
         .mstore
@@ -52,6 +53,7 @@ pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, St
                 }
                 None => return None,
             };
+            let may_send = devices.get(&w.device_id).map_or(true, |d| d.can_send && crate::server::http_viewer_computers::list_lets_it_drive(state, &d.device_id));
             Some(ViewerWatchInfo {
                 device_name,
                 device_kind,
@@ -59,7 +61,7 @@ pub(crate) fn watching_impl(state: &AppState) -> Result<ViewerWatchingResult, St
                 block_id: state.reactive_handler.get_agent(&w.agent).map(|a| a.block_id),
                 agent: w.agent,
                 since_ms: w.since_ms,
-                last_sent_ms: w.last_sent_ms,
+                last_sent_ms: w.last_sent_ms.filter(|_| may_send),
             })
         })
         .collect();

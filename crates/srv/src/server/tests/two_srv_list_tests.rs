@@ -723,3 +723,23 @@ async fn after_watch_is_unticked_the_watching_computer_says_who_stopped_it_not_t
     assert_eq!(reason, "withdrawn");
     assert_eq!(message, "Access ended by studio: it no longer lets this computer watch it.");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn once_drive_is_unticked_the_computer_is_no_longer_shown_as_driving() {
+    use crate::server::app_api::viewer::watching_impl;
+    let (host, own, mine) = host_with_my_computer();
+    let agent = host.seed_agent("two-srv-list-shown");
+    let _stdin = host.run(&agent);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let (peer, _device) = connected(peers, &host, &own, &mine).await;
+    tick(&host, &mine, true, true).await;
+    let there = There::connect(peers, &peer.id).await.unwrap();
+    let _feed = there.open_feed(&agent.name, None).await.unwrap();
+    assert_eq!(sends(&there, &agent, "while ticked").await, Ok(202));
+    let driving = || watching_impl(&host.state).unwrap().watching.iter().map(|w| w.last_sent_ms.is_some()).collect::<Vec<_>>();
+    assert_eq!(driving(), [true]);
+
+    tick(&host, &mine, true, false).await;
+    assert_eq!(driving(), [false], "still watching, and not driving");
+}
