@@ -325,6 +325,41 @@ mod tests {
         assert!(!state.reactive_handler.has_uid_registration(&a));
     }
 
+    /// A close that deletes a block it would have kept drops the names only that block holds, registry file included.
+    /// A quit keeps them: the agent comes back with the app.
+    #[tokio::test]
+    async fn a_block_deleted_by_its_close_takes_the_names_no_other_block_holds() {
+        use crate::backend::reactive::registry;
+        use crate::sagas::agent_teardown::{run, Policy};
+        use crate::sagas::park_agents_tests::{seed_agent_block, seed_block, seed_workspace};
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let uid = format!("pc-{}", uuid::Uuid::new_v4().simple());
+        let [shared, own] = ["shared", "own"].map(|n| format!("{uid}-{n}"));
+        let survivor = seed_agent_block(&state, &tabs[0], &uid).await;
+        let extra = seed_block(&state, &tabs[0], json!({ "view": "agent", "agentId": uid })).await;
+        state.reactive_handler.register_agent_full(&shared, &survivor, None, 0, None, Some(&uid), "t").unwrap();
+        state.reactive_handler.register_agent_full(&shared, &extra, None, 0, Some(&own), None, "t").unwrap();
+        let dir = crate::backend::base::get_mux_data_dir();
+        for (name, block) in [(&shared, &survivor), (&own, &extra)] {
+            registry::write(&dir, name, "http://127.0.0.1:1", block);
+        }
+
+        run(&state, &extra, Policy::close()).await;
+        assert!(registry::lookup(&dir, &shared).is_some(), "the other block still answers to it");
+        assert_eq!(state.reactive_handler.get_agent(&shared).unwrap().block_id, survivor);
+        assert!(registry::lookup(&dir, &own).is_none(), "nothing answers to it any more");
+
+        registry::write(&dir, &own, "http://127.0.0.1:1", &survivor);
+        state.reactive_handler.register_agent_full(&shared, &survivor, None, 0, Some(&own), Some(&uid), "t").unwrap();
+        run(&state, &survivor, Policy::app_exit()).await;
+        assert!(registry::lookup(&dir, &shared).is_some() && registry::lookup(&dir, &own).is_some(), "a quit drops no name");
+
+        state.reactive_handler.register_agent_full(&shared, &survivor, None, 0, Some(&own), Some(&uid), "t").unwrap();
+        run(&state, &survivor, Policy::close()).await;
+        assert!(registry::lookup(&dir, &shared).is_none() && registry::lookup(&dir, &own).is_none(), "the last block's names are gone");
+    }
+
     fn running_and_registered(state: &AppState, block_id: &str, uid: &str) {
         let running = crate::backend::blockcontroller::STATUS_RUNNING;
         crate::backend::blockcontroller::register_controller(block_id, std::sync::Arc::new(Reporting(block_id.to_string(), running)));

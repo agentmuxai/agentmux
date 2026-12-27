@@ -312,6 +312,12 @@ pub(crate) fn agent_now(state: &AppState, block_id: &str) -> Option<String> {
     named.or_else(|| agent_of_block(state, block_id, &block)).map(|agent| agent.id)
 }
 
+/// [`forget_agent_names`] for the names no live block holds: another block of the agent keeps its registry files.
+pub(crate) fn forget_unheld_names(state: &AppState, names: &[String]) {
+    let gone: Vec<String> = names.iter().filter(|name| !state.reactive_handler.has_live_name(name)).cloned().collect();
+    forget_agent_names(state, &gone);
+}
+
 /// Drop `names` from the local reactive registry, the shared host registry and the cloud relay subscription. A name
 /// another live block still holds is kept (`drop_if_orphaned`). Call after the agent's blocks are gone.
 pub(crate) fn forget_agent_names(state: &AppState, names: &[String]) {
