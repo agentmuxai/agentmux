@@ -183,8 +183,8 @@ async fn a_failover_never_moves_an_agent_onto_a_key_nor_off_one() {
 async fn a_key_made_good_lifts_a_container_agents_mark() {
     let state = test_state();
     let tab = new_tab(&state).await;
-    state.identity_store.identity_upsert(&key("key-c", "valid")).unwrap();
     linked_agent(&state, "m5", &[("key-c", "anthropic")]);
+    state.identity_store.identity_upsert(&key("key-c", "valid")).unwrap();
     let block = pane(&state, &tab, "m5", "Boxed", "key-c", None, false).await;
     mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
 
