@@ -6,6 +6,10 @@
 //! computer's person allows computers (`viewer:allowcomputers`, off by default, a setting only the person changes).
 //! While it is off a computer can't pair, a paired one is refused at every route, and a feed it has open ends at its
 //! next event or heartbeat. Phones are not affected.
+//!
+//! A computer of mine that this computer's person ticked Watch for is let in by its list instead
+//! (`server::lan_computers`, docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md): `viewer:allowcomputers`
+//! is about computers paired by link, and `viewer:blockcomputers` refuses both.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -35,9 +39,44 @@ pub(crate) fn computers_allowed(state: &AppState) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether a device of `kind` is let in now.
+/// Whether a device of `kind` that no list stands for (a phone, or a computer paired by link) is let in now.
 pub(crate) fn kind_admitted(state: &AppState, kind: DeviceKind) -> bool {
-    kind == DeviceKind::Phone || computers_allowed(state)
+    kind == DeviceKind::Phone || (computers_allowed(state) && !crate::server::lan_computers::blocked(state))
+}
+
+/// The computer of mine a paired device stands for, when a list let it in. `Err` when that can't be read.
+pub(crate) fn listed_computer(state: &AppState, device_id: &str) -> Result<Option<String>, ()> {
+    let Some(wan) = crate::server::lan_computers::identity(state) else { return Ok(None) };
+    wan.lan_grant_device_install(device_id).map_err(|_| ())
+}
+
+/// Whether the device `device_id`, of `kind`, is let in now: by its computer's list when it has one.
+fn device_let_in(state: &AppState, device_id: &str, kind: DeviceKind) -> bool {
+    if kind == DeviceKind::Phone {
+        return true;
+    }
+    match listed_computer(state, device_id) {
+        Ok(Some(install_id)) => crate::server::lan_computers::allowed_now(state, &install_id).watch,
+        Ok(None) => kind_admitted(state, kind),
+        Err(()) => false,
+    }
+}
+
+/// Whether the device `device_id` may send and stop, as far as a list decides it: true for a device no list stands for,
+/// whose own grant then decides.
+pub(crate) fn list_lets_it_drive(state: &AppState, device_id: &str) -> bool {
+    match listed_computer(state, device_id) {
+        Ok(Some(install_id)) => crate::server::lan_computers::allowed_now(state, &install_id).drive,
+        Ok(None) => true,
+        Err(()) => false,
+    }
+}
+
+/// Ask the gate about the computer behind `device_id`, when a list let it in, before [`admit`] decides.
+pub(crate) async fn refresh(state: &AppState, device_id: &str) {
+    if let Ok(Some(install_id)) = listed_computer(state, device_id) {
+        crate::server::lan_computers::refresh(state, &install_id).await;
+    }
 }
 
 /// Whether an open feed of the paired device `device_id` goes on: false only for a computer once its host's person
@@ -46,7 +85,7 @@ pub(crate) fn kind_admitted(state: &AppState, kind: DeviceKind) -> bool {
 /// [`admit`] if the store still can't be read).
 pub(crate) fn device_admitted(state: &AppState, device_id: &str) -> bool {
     match state.mstore.viewer_device_get(device_id) {
-        Ok(Some(device)) => kind_admitted(state, device.kind),
+        Ok(Some(device)) => device_let_in(state, device_id, device.kind),
         Ok(None) | Err(_) => true,
     }
 }
@@ -81,7 +120,7 @@ pub(crate) fn admit(state: &AppState, device_id: &str, path: &str) -> Option<Res
             return Some((StatusCode::SERVICE_UNAVAILABLE, Json(body)).into_response());
         }
     };
-    if !kind_admitted(state, kind) {
+    if !device_let_in(state, device_id, kind) {
         return Some(refused());
     }
     if kind == DeviceKind::Computer && !open_to_computers(path) {

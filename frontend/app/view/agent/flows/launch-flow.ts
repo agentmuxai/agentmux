@@ -134,13 +134,18 @@ function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackag
 }
 
 /** The agent's bound account and that account's own auth dir, when it has one. Best-effort: a failed lookup means the generic dir. */
-async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean }> {
+export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean }> {
     const accountId = await linkedAccountFor(agentDefinitionId, providerId, true);
     if (!accountId) return {};
     try {
         const account = await RpcApi.GetIdentityAccountCommand(TabRpcClient, { id: accountId });
         // An API key signs in nowhere: the gateway carries it, so the CLI's own sign-in is not what is checked.
-        if (isKeyAccount(account)) return { accountId, key: true };
+        // `key: true` means the bound account is an API key (no CLI login check applies).
+        // `keyValid: true` means the key is working or unchecked ("valid" / "unknown"); false means known invalid or expired ("invalid" / "expired").
+        if (isKeyAccount(account)) {
+            const valid = account?.status !== "invalid" && account?.status !== "expired";
+            return { accountId, key: true, keyValid: valid };
+        }
         if (account?.secret_ref?.backend === "oauth_config_dir" && account.secret_ref.dir) {
             return { accountId, dir: account.secret_ref.dir };
         }
@@ -345,17 +350,14 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     // The lookups that don't depend on each other start together: the caller's auth dir, this agent's bound
     // account, and, for a host agent, the CLI itself. Run one after the other, a restart's burst of panes made
     // each of them wait three round trips before its CLI request even left the pane.
-    const boundAccount =
-        agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
+    const boundAccount = agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
-    let linkedAccountId: string | undefined;
-    let linkLookupDone = false, onKey = false;
-    let effectiveAuthEnv = authEnv;
+    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, effectiveAuthEnv = authEnv;
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey] = [bound.accountId, !!bound.key];
+        [linkedAccountId, onKey, keyInvalid] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
     }
 
@@ -401,13 +403,8 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     }
     unsubInstall();
 
-    if (cliResult.source === "installed") {
-        log("cli", `installed ${provider.npmPackage || provider.id} (${cliResult.version})`);
-    } else if (cliResult.source === "local_install") {
-        log("cli", `found: ${cliResult.cli_path} (${cliResult.version}) [local install]`);
-    } else {
-        log("cli", `found: ${cliResult.cli_path} (${cliResult.version})`);
-    }
+    const cliSourceTag = cliResult.source === "installed" ? `installed ${provider.npmPackage || provider.id}` : `found: ${cliResult.cli_path}`;
+    log("cli", `${cliSourceTag} (${cliResult.version})${cliResult.source === "local_install" ? " [local install]" : ""}`);
 
     // Update block meta with resolved CLI path and auth env vars.
     // cmd:env is read by AgentInputCommand when spawning the subprocess —
@@ -438,7 +435,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
             const emailPart = authResult.email ? ` as ${authResult.email}` : "";
             const methodPart = authResult.auth_method ? ` (${authResult.auth_method})` : "";
             log("auth", `authenticated${emailPart}${methodPart}`);
-            opts.onAuthCheckResult?.(true);
+            opts.onAuthCheckResult?.(authResult.auth_method === "api key" ? !keyInvalid : true);
         } else {
             needsLogin = true;
         }

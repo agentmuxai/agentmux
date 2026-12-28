@@ -55,6 +55,10 @@ pub use crate::backend::agent_runtime_state::{AgentDesiredState, AgentRuntime, A
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct CommandAgentStartData {
     pub agent_id: String,
+    /// The pane whose Start was pressed. When the agent runs in another pane, this one says where.
+    #[serde(default)]
+    #[ts(optional)]
+    pub block_id: Option<String>,
 }
 
 /// What a start gave: the block the agent runs in (the parked block, for an agent never opened).
@@ -459,7 +463,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     engine.register_typed(COMMAND_AGENT_START, move |cmd: CommandAgentStartData, _ctx| {
         let state = start_state.clone();
         async move {
-            let block_id = agent_attach::start_agent(&state, &cmd.agent_id)
+            let block_id = agent_attach::start_agent_from(&state, &cmd.agent_id, cmd.block_id.as_deref())
                 .await
                 .map_err(|e| format!("agent.start: {e}"))?;
             Ok::<AgentStartResult, String>(AgentStartResult { agent_id: cmd.agent_id, block_id })

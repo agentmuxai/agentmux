@@ -42,3 +42,18 @@ async fn moving_an_agent_that_uses_its_templates_accounts_keeps_its_other_accoun
     assert_eq!(effective(&state, "kid"), [("claude".to_string(), "b".to_string()), ("github".to_string(), "gh".to_string())]);
     assert_eq!(effective(&state, "tpl"), [("claude".to_string(), "a".to_string()), ("github".to_string(), "gh".to_string())], "the template is not touched");
 }
+
+#[tokio::test]
+async fn the_templates_account_lifts_the_mark_of_an_agent_that_uses_it() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    kid_of_a_template(&state);
+    let block = pane(&state, &tab, "kid", "Kid", "", None, false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "gh");
+    assert!(marked(&state, &block), "the template's GitHub account is not the pane's");
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "a");
+    assert!(!marked(&state, &block));
+    cleanup(&[&block]);
+}

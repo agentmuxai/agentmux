@@ -13,6 +13,7 @@ import { AgentHeldPane, HELD_META_KEY } from "./components/AgentHeldPane";
 import { AgentPicker } from "./components/AgentPicker";
 import { AgentHistoryTabView } from "./history/AgentHistoryTabView";
 import { HISTORY_TAB_FOR_META_KEY } from "./open-history-tab";
+import { paneLoad } from "./unavailable/keyring-wait";
 import { claimForBlock } from "@/util/pane-claim";
 
 /**
@@ -73,12 +74,17 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                                 <Show
                                     when={moved()?.handover}
                                     fallback={
-                                        <AgentPresentationView
-                                            model={model}
-                                            agentId={agentId()}
-                                            agentDefinitions={agentDefinitions}
-                                            progressBarMount={model.progressBarMount}
-                                        />
+                                        // Loaded anew after a wait for the keyring (keyring-wait.ts).
+                                        <Show when={paneLoad(model.blockId)} keyed>
+                                            {(_load) => (
+                                                <AgentPresentationView
+                                                    model={model}
+                                                    agentId={agentId()}
+                                                    agentDefinitions={agentDefinitions}
+                                                    progressBarMount={model.progressBarMount}
+                                                />
+                                            )}
+                                        </Show>
                                     }
                                 >
                                     {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}

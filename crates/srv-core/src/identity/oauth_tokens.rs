@@ -839,6 +839,8 @@ pub fn save_client(provider: &str, client: &SavedClient) -> Result<(), String> {
 /// each keeps its own copy of what a refresh needs. Returns whether one was
 /// saved. Blocking.
 pub fn clear_saved_client(provider: &str) -> Result<bool, String> {
+    // Before anything goes: a locked keyring would keep an older copy, which the next read would take up again.
+    crate::identity::linux_keyring::refuse_call_while_locked("delete")?;
     let mut existed = false;
     if let Some(store) = connector_store() {
         existed = store.connector_client_load(provider).ok().flatten().is_some();

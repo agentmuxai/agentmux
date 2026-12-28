@@ -13,9 +13,11 @@
 //! owner ends the command's processes and itself; and when the owner is ended, a job object of its own ends them. It is in
 //! the agent's job object like everything else the agent runs, so what ends that ends the owner and what it kept.
 //!
-//! A call in the background is not tied to the agent like that. When the agent is stopped or restarted, its processes are
-//! ended from the CLI down, the owner too; what that doesn't reach, such as a script a shell runs, went on before there was
-//! an owner, and still does: once the agent no longer waits for a call, the owner's end takes nothing else with it.
+//! A call in the background is not tied to the agent like that: when the agent is stopped or restarted, it goes on. Its
+//! first process says that it is one ([`agentmux_common::background_call`]), and the stop leaves that process and what is
+//! below it alone. Something else may still end the agent's processes from the CLI down, the owner too; what that doesn't
+//! reach, such as a script a shell runs, went on before there was an owner, and still does: once the agent no longer waits
+//! for a call, the owner's end takes nothing else with it.
 //!
 //! On other systems nothing here applies: the process the CLI started owns the terminal, and closes it with the call.
 

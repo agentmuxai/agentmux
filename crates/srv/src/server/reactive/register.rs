@@ -34,6 +34,11 @@ pub(in crate::server) async fn handle_reactive_register(
     if let Some(refusal) = crate::server::pane_binding::register_refusal(&state, caller.as_deref(), &req.block_id, uid.as_deref(), &sent_name, &req.agent_id).await {
         return refusal;
     }
+    // Not an agent of this computer: registered, it would be announced to the others as one of its own, and a
+    // message for that name would be sent to the view.
+    if shows_another_computers_agent(&state, &req.block_id) {
+        return Json(json!({ "success": true, "registered": false })).into_response();
+    }
     if let Some(refusal) = live_in_another_instance(&state, &req, uid.as_deref()).await {
         return refusal;
     }
@@ -56,6 +61,12 @@ pub(in crate::server) async fn handle_reactive_register(
         )
             .into_response(),
     }
+}
+
+/// Whether the pane `block_id` is a view of an agent that runs on another computer (a remote pane).
+fn shows_another_computers_agent(state: &AppState, block_id: &str) -> bool {
+    let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten();
+    block.is_some_and(|block| !crate::backend::obj::meta_get_string(&block.meta, "remote:computer", "").is_empty())
 }
 
 /// Identity M2 (spec §4.4.1 row 3): a presence signal keyed by block. The sent name, as its

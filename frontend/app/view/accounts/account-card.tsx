@@ -68,6 +68,16 @@ export function cardStatus(a: Pick<Account, "id" | "kind" | "status">): { tone: 
     return accountStatus(a.status);
 }
 
+/** The one line under an account's name: what stopped it, or what the consent screen left out. */
+export function accountNote(a: Pick<Account, "id" | "status">): string | null | undefined {
+    const n = oauthNote(a.id);
+    if (n?.blocked) return BLOCKED.label;
+    // Refused: the state says so, and what an earlier consent left out must not stand in its place.
+    if (a.status === "invalid") return null;
+    if (a.status === "needs_reauth") return STATUS.needs_reauth.label;
+    return partlyGrantedLine(n?.missingScopes ?? []);
+}
+
 /** In the gallery's provider order, then by label. */
 export function sortAccounts(accounts: readonly Account[]): Account[] {
     const rank = new Map(SERVICE_CATALOG.map((t, i) => [t.id as string, i]));
@@ -141,14 +151,7 @@ export function AccountCard(props: {
         if (props.usedBy > 0) out.push(<span>{t("accountCard.usedBy", { count: props.usedBy })}</span>);
         return out;
     };
-    // The one line under the card's text: what stopped it, or what the
-    // consent screen left out.
-    const note = () => {
-        const n = oauthNote(a().id);
-        if (n?.blocked) return BLOCKED.label;
-        if (a().status === "needs_reauth") return STATUS.needs_reauth.label;
-        return partlyGrantedLine(n?.missingScopes ?? []);
-    };
+    const note = () => accountNote(a());
     return (
         <Card
             id={`identity-account-row-${a().id}`}

@@ -21,6 +21,7 @@ import { connectivity, loadConnectivity } from "@/app/store/connectivity";
 import { turnFailure } from "../failure/refused-message";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -38,6 +39,8 @@ import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { accountsCanAddAnother } from "../providers/add-another-account";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { waitsForKeyring } from "./keyring-wait";
 import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
@@ -101,6 +104,8 @@ interface UseAgentUnavailableOptions {
         signInAnother: () => void;
         /** The address the agent is signed in with, when it is known. */
         authEmail: () => string | undefined;
+        /** Set when that address was typed by hand, so it says nothing about the kind of account. */
+        address?: () => { value: string } | undefined;
     };
     offline: ReturnType<typeof useOfflineInput>;
     /** The pane's daily-cap card, when it is at the cap. */
@@ -189,6 +194,7 @@ function readFacts(args: {
     const phase = opts.paneModel.state.turnPhase;
     return {
         now: args.now,
+        keyringLocked: waitsForKeyring(opts.blockId),
         provider: opts.provider()?.displayName ?? "the model",
         failure: data
             ? {
@@ -219,7 +225,18 @@ function readFacts(args: {
         bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
-        api: { offline: api === "offline", degraded: api === "degraded", retrying: retry !== null },
+        api: {
+            offline: api === "offline",
+            degraded: api === "degraded",
+            retrying: retry !== null,
+            retryBusy:
+                retry !== null &&
+                (retry.errorStatus === 429 ||
+                    retry.errorStatus === 529 ||
+                    retry.error === "rate_limit" ||
+                    retry.error === "overloaded_error"),
+            retryInMs: retry ? Math.max(0, retry.nextRetryAt - Math.max(args.now, Date.now())) : undefined,
+        },
         accountRemoved: revoked,
         moved: moveFact(meta),
         waiting: opts.offline.held().length + (runtime?.held_for_you ?? 0),
@@ -234,7 +251,9 @@ function readFacts(args: {
         workspaceAccount:
             opts.providerId() === "agy" &&
             !routeChosenByHand(meta?.["cmd:env"]) &&
-            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
+            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.address?.()?.value ? undefined : opts.account.authEmail()) === "workspace"),
+        turnRunning: workingFromPhase(phase) || (opts.offline.releasing?.() ?? false),
+        heldAutoReleases: opts.offline.willAutoRelease(),
     };
 }
 
@@ -247,6 +266,15 @@ function useResetTimer(facts: Accessor<UnavailableFacts>, bump: () => void): voi
         if (delay <= 0 || delay > 24 * 60 * 60_000) return;
         const timer = setTimeout(bump, delay + 1_000);
         onCleanup(() => clearTimeout(timer));
+    });
+}
+
+/** While a busy-retry panel is on screen, refresh its countdown about every 5 s; idle when not shown. */
+function useBusyRetryTimer(active: Accessor<boolean>, bump: () => void): void {
+    createEffect(() => {
+        if (!active()) return;
+        const timer = setInterval(bump, 5_000);
+        onCleanup(() => clearInterval(timer));
     });
 }
 
@@ -358,7 +386,7 @@ async function startAgent(
     setBusy(true);
     setRefused(undefined);
     try {
-        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId, block_id: opts.blockId });
     } catch (e) {
         setRefused(e instanceof Error ? e.message : String(e));
     } finally {
@@ -466,6 +494,10 @@ function actOn(
     e?: MouseEvent
 ): void {
     switch (id) {
+        case "unlock_keyring":
+            // The system's own dialog. The pane starts on its own once the keyring is open.
+            void unlockMuxBusKeyring().catch((err) => acts.setRefused(reasonOf(err)));
+            return;
         case "start":
         case "try_again":
             acts.startAgent();
@@ -573,10 +605,11 @@ function buildView(
         copyState: Accessor<AgentUnavailableView["copyState"]>;
         refused: Accessor<string | undefined>;
         cloud: { open: Accessor<boolean>; busy: Accessor<boolean>; submit: (project: string) => void; cancel: () => void };
+        turnRunning: boolean;
     },
     acts: UnavailableActs
 ): AgentUnavailableView {
-    const ids: UnavailableActionId[] = [d.primary, ...d.secondaries];
+    const ids: UnavailableActionId[] = [...(d.primary ? [d.primary] : []), ...d.secondaries];
     const actions: UnavailableAction[] = ids.map((id) => {
         const { label, title } = labelFor(d, id);
         return {
@@ -584,6 +617,7 @@ function buildView(
             label,
             title,
             ...(id === "dismiss" ? { close: true } : {}),
+            ...(id === "unlock_keyring" ? { operatorOnly: "Only the person at this computer unlocks the keyring." } : {}),
             ...(id === d.primary && (id === "start" || id === "try_again") ? { disabled: state.startBusy() } : {}),
             onClick: (e?: MouseEvent) => actOn(acts, opts, d, id, e),
         };
@@ -591,7 +625,7 @@ function buildView(
     return {
         descriptor: d,
         actions,
-        primary: actions[0],
+        ...(d.primary ? { primary: actions[0] } : {}),
         held: opts.offline.held(),
         waiting: d.waiting,
         expanded: state.expanded(),
@@ -601,7 +635,7 @@ function buildView(
         ...(ids.includes("use_cloud_project")
             ? { cloudProject: { open: state.cloud.open(), busy: state.cloud.busy(), onSubmit: state.cloud.submit, onCancel: state.cloud.cancel } }
             : {}),
-        onSendNow: () => void opts.offline.sendNow(),
+        ...(state.turnRunning && d.kind === "held_waiting" ? {} : { onSendNow: () => void opts.offline.sendNow() }),
         onCancelHeld: (id: string) => opts.offline.cancel(id),
         onDismiss: () => acts.dismissedWrite(d),
     };
@@ -649,6 +683,10 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
 
     useResetTimer(facts, () => setResetTick((n) => n + 1));
     const armed = useEntryDebounce(descriptor);
+    const busyCountdownActive = createMemo(
+        () => armed() && descriptor()?.kind === "api_offline" && !facts().api.offline && !!facts().api.retryBusy
+    );
+    useBusyRetryTimer(busyCountdownActive, () => setResetTick((n) => n + 1));
     const rawKind = createMemo<UnavailableKind>(() => resolveUnavailable(facts())?.kind ?? "none");
     registerDismissalLifecycle(opts, dismissed, rawKind);
 
@@ -693,7 +731,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         const d = descriptor();
         if (!d) return null;
         if (!armed() && !heldWaiting()) return null;
-        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud }, acts);
+        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud, turnRunning: !!facts().turnRunning }, acts);
     });
 
     return { view, rawKind, absorbedRow };

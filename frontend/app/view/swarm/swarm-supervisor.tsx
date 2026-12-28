@@ -7,6 +7,7 @@
  * docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md §3.8.
  */
 
+import { Tag } from "@/app/element/ui/Tag";
 import clsx from "clsx";
 import { createMemo, createSignal, For, onCleanup, Show, type JSX } from "solid-js";
 import { Button, openMenuAt, type UiTone } from "@/app/element/ui";
@@ -94,9 +95,8 @@ export function supervisorChipTitle(mode: SupervisorMode, state: SupervisorState
 }
 
 /**
- * The chip on an agent's row, whatever its harness. Off shows only the icon, muted; a mode
- * shows its name and what the Supervisor is doing ("judging", "3/15", "paused", "stuck",
- * "auto" for a worker's own Steady). Clicking opens the mode menu; a refusal shows as the tooltip.
+ * The Supervisor button on an agent's row, whatever its harness: an icon whose colour says the state (the words are
+ * `SupervisorWords`, on the row's line). Clicking opens the mode menu; a refusal shows as the tooltip.
  */
 export function SupervisorChip(props: {
     meta: Meta;
@@ -109,21 +109,11 @@ export function SupervisorChip(props: {
     const state = createMemo(() => readSupervisorState(props.meta));
     const detail = createMemo(() => supervisorChipDetail(state(), mode(), props.live));
     const aims = createMemo(() => readInitiativeSummary(props.meta));
-    // How many initiatives the agent keeps to; that one has slipped and the reminder is unanswered; or that reminders of one stopped.
-    const aimsWords = () => {
-        const a = aims();
-        if (!a) return "";
-        if (a.slipped) return t("swarm.initiatives.chipSlipped");
-        if (a.stopped) return t("swarm.initiatives.chipStopped");
-        if (a.active === 0) return t("swarm.initiatives.chipPaused");
-        if (a.paused) return t("swarm.initiatives.chipNoLooks");
-        return t(a.active === 1 ? "swarm.initiatives.chipOne" : "swarm.initiatives.chipMany", { n: a.active });
-    };
     const aimsTitle = () => {
         const a = aims();
         if (!a || !on()) return "";
         const paused = a.paused ? `\n${looksPausedLine(a.paused)}` : "";
-        const what = a.slipped || a.stopped ? `${t("swarm.initiatives.title")}: ${aimsWords()}` : aimsWords();
+        const what = a.slipped || a.stopped ? `${t("swarm.initiatives.title")}: ${initiativeWords(a)}` : initiativeWords(a);
         return `\n${what}${paused}`;
     };
     const [error, setError] = createSignal<string | null>(null);
@@ -178,21 +168,54 @@ export function SupervisorChip(props: {
                 aria-label={on() ? t("swarm.supervisor.modeLine", { mode: MODE_LABELS[mode()] }) : t("swarm.supervisor.chipOffLabel", { mode: MODE_LABELS[mode()] })}
                 onClick={open}
                 onContextMenu={open}
-            >
-                <Show when={mode() !== "off" && on()}>
-                    <span class="swarm-supervisor-mode">{MODE_LABELS[mode()]}</span>
-                </Show>
-                <Show when={detail() && on()}>
-                    <span class="swarm-supervisor-detail">{detail()}</span>
-                </Show>
-                <Show when={aims() && on()}>
-                    <span class="swarm-supervisor-aims">{aimsWords()}</span>
-                    {/* In a narrow pane the number stands beside the icon instead; the tooltip has the words. */}
-                    <Show when={aims()?.active}>
-                        <span class="swarm-supervisor-aims-count">{aims()?.active}</span>
-                    </Show>
-                </Show>
-            </Button>
+            />
+        </Show>
+    );
+}
+
+/** How many initiatives the agent keeps to; that one has slipped and the reminder is unanswered; or that reminders of one stopped. */
+function initiativeWords(a: NonNullable<ReturnType<typeof readInitiativeSummary>>): string {
+    if (a.slipped) return t("swarm.initiatives.chipSlipped");
+    if (a.stopped) return t("swarm.initiatives.chipStopped");
+    if (a.active === 0) return t("swarm.initiatives.chipPaused");
+    if (a.paused) return t("swarm.initiatives.chipNoLooks");
+    return t(a.active === 1 ? "swarm.initiatives.chipOne" : "swarm.initiatives.chipMany", { n: a.active });
+}
+
+/**
+ * The Supervisor's words as a tag on the row's line: the mode, what it is doing and the initiatives. The button beside
+ * the checkbox is the icon alone, so every row's icon and name start at the same place. Nothing for Off with no
+ * initiatives, or while the Supervisor is switched off.
+ */
+export function SupervisorWords(props: { meta: Meta; live: boolean }): JSX.Element {
+    const shown = createMemo(() => {
+        if (!supervisorSupported(props.meta) || !supervisorEnabled(settingsAtom())) return null;
+        const mode = supervisorModeInForce(props.meta);
+        const detail = supervisorChipDetail(readSupervisorState(props.meta), mode, props.live);
+        const aims = readInitiativeSummary(props.meta);
+        const parts: { class: string; text: string }[] = [];
+        if (mode !== "off") parts.push({ class: "swarm-supervisor-mode", text: MODE_LABELS[mode] });
+        if (detail) parts.push({ class: "swarm-supervisor-detail", text: detail });
+        if (aims) parts.push({ class: "swarm-supervisor-aims", text: initiativeWords(aims) });
+        if (parts.length === 0) return null;
+        // A pause, a stuck turn or a slipped initiative asks for the person.
+        const asks = detail === "paused" || detail === "stuck" || !!aims?.slipped || !!aims?.stopped;
+        return { parts, tone: asks ? ("warn" as const) : ("neutral" as const) };
+    });
+    return (
+        <Show when={shown()}>
+            {(s) => (
+                <Tag tone={s().tone} class="swarm-supervisor-words">
+                    <For each={s().parts}>
+                        {(part, i) => (
+                            <>
+                                {i() > 0 ? " · " : ""}
+                                <span class={part.class}>{part.text}</span>
+                            </>
+                        )}
+                    </For>
+                </Tag>
+            )}
         </Show>
     );
 }

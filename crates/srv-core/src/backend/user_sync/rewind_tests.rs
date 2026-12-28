@@ -151,3 +151,12 @@ fn a_clean_collection_with_other_machines_is_written_only_after_one_round_with_a
     assert_eq!(after_a_round(clean.clone(), &others, &set(&["shared"])), set(&["shared", "alone"]), "a round with one peer has finished");
     assert_eq!(after_a_round(set(&[]), &others, &set(&["shared"])), set(&[]), "a collection that is not clean is not made clean by a round");
 }
+
+/// Marks a locked keyring kept from being read are read again, so the run isn't left without them after the unlock.
+#[test]
+fn marks_not_read_for_a_locked_keyring_are_read_again() {
+    let unreadable = Mem(Mutex::new(None));
+    assert!(Marks::load(&unreadable).kept(true).is_none(), "read again after the unlock");
+    assert!(Marks::load(&unreadable).kept(false).is_some(), "no store for them: not asked again");
+    assert!(Marks::load(&Mem::working()).kept(true).is_some(), "read before the lock: kept");
+}

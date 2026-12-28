@@ -110,6 +110,8 @@ fn pane_identity_meta_names_the_agent_and_keeps_one_colour_across_opens() {
 
     let second = pane_identity_meta(&store, &def, claude());
     assert_eq!(second["frame:activebordercolor"], color.as_str());
+    assert_eq!(first["backdrop"]["kind"], "builtin", "born with a backdrop in its border's hue");
+    assert_eq!(second["backdrop"], first["backdrop"]);
 }
 
 #[test]

@@ -97,8 +97,10 @@ fn open_row(row_id: &str, aad: &str, sealed: &[u8]) -> Result<String, StoreError
     }
     let key = match seal::cached() {
         Some(key) => key,
-        None => seal::key(false)
-            .map_err(|e| StoreError::Other(format!("{e}; connector secrets: {RESTORE}")))?,
+        // A locked keyring is said as it is: restoring a key would not help.
+        None => seal::key(false).map_err(|e| {
+            StoreError::Other(if crate::identity::linux_keyring::is_locked() { e } else { format!("{e}; connector secrets: {RESTORE}") })
+        })?,
     };
     let parts = seal::open(&key, aad, sealed).map_err(|e| {
         StoreError::Other(format!("the sealed connector secret for {row_id} can't be opened: {e}; {RESTORE}"))
@@ -299,6 +301,19 @@ mod tests {
         );
         assert_eq!(store.connector_token_load("acct-1").unwrap().as_deref(), Some(blob));
         assert_eq!(store.sealed_connector_secret_count(), 1);
+    }
+
+    #[test]
+    fn a_token_behind_a_locked_keyring_is_told_to_be_unlocked_not_restored() {
+        use crate::identity::linux_keyring::fake;
+        seal::use_test_key();
+        let store = store();
+        store.connector_token_save("acct-1", r#"{"refresh_token":"r"}"#).unwrap();
+        seal::forget_cached();
+        fake::set_locked(true);
+        let said = store.connector_token_load("acct-1").unwrap_err().to_string();
+        assert!(said.contains("Unlock in the Vault") && !said.contains("restore the Vault key"), "{said}");
+        fake::set_locked(false);
     }
 
     #[test]

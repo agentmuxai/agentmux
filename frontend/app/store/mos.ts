@@ -250,7 +250,9 @@ function getMuxObjectValue<T extends MuxObj>(oref: string, createIfMissing = tru
     return wov;
 }
 
-function reloadMuxObject<T extends MuxObj>(oref: string): Promise<T> {
+/** `sameVersion` also takes what is read at the cached version: for an object srv reads differently without having
+ *  changed it (a value it can open only now). A newer cached version, or a delete meanwhile, still wins. */
+function reloadMuxObject<T extends MuxObj>(oref: string, opts?: { sameVersion?: boolean }): Promise<T> {
     let wov = muxObjectValueCache.get(oref);
     if (wov === undefined) {
         wov = getMuxObjectValue<T>(oref, true);
@@ -262,8 +264,11 @@ function reloadMuxObject<T extends MuxObj>(oref: string): Promise<T> {
         // delete. Then what is cached stays, and the caller gets that too.
         const cur = wov!.getData();
         const deleted = cur !== before && cur.value == null;
-        const older = val != null && cur.value != null && cur.value.version >= val.version;
-        if (deleted || older) return cur.value as T;
+        const keep =
+            val != null &&
+            cur.value != null &&
+            (opts?.sameVersion ? cur.value.version > val.version : cur.value.version >= val.version);
+        if (deleted || keep) return cur.value as T;
         wov!.setData({ value: val, loading: false });
         return val;
     });

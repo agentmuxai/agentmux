@@ -97,6 +97,12 @@ impl SecretCleanup {
     }
 }
 
+/// A locked keyring would keep this account's secret while its row went, with nothing left to remove it by: nothing of
+/// such an account is removed until the keyring is unlocked.
+pub fn kept_by_a_locked_keyring(acct: &IdentityAccount) -> bool {
+    matches!(acct.secret_ref, SecretRef::Keychain { .. }) && crate::identity::linux_keyring::is_locked()
+}
+
 /// Best-effort removal of the on-host credential material behind
 /// `acct.secret_ref`. Never returns `Err` — account deletion must not be
 /// blocked by cleanup trouble; every outcome is logged.

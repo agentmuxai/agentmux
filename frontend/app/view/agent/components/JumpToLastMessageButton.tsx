@@ -16,13 +16,25 @@ import { t } from "@/app/i18n/i18n";
 import { shortcutFor } from "@/app/keybindings";
 import type { JumpPhase } from "../hooks/walk-back";
 
-export function JumpToLastMessageButton(props: { onClick: () => void; atOldest?: Accessor<boolean>; phase?: Accessor<JumpPhase> }) {
+/** Mouse only: touch and pen clicks may move focus as a tap normally does. */
+export function keepFocusOnMouseDown(e: MouseEvent): void {
+    const pointerType = (e as unknown as { pointerType?: string }).pointerType;
+    if (!pointerType || pointerType === "mouse") e.preventDefault();
+}
+
+export function JumpToLastMessageButton(props: {
+    onClick: () => void;
+    atOldest?: Accessor<boolean>;
+    phase?: Accessor<JumpPhase>;
+    ref?: (el: HTMLElement) => void;
+}) {
     const ended = () => props.atOldest?.() ?? false;
     const looking = () => props.phase?.() === "looking";
     const failed = () => props.phase?.() === "failed";
     const said = () => (ended() ? t("agentJump.noEarlier") : looking() ? t("agentJump.looking") : failed() ? t("agentJump.failed") : null);
     return (
         <Button
+            ref={(el: HTMLButtonElement) => props.ref?.(el)}
             density="compact"
             icon={looking() ? undefined : "arrow-up"}
             tone={failed() ? "danger" : undefined}
@@ -35,11 +47,7 @@ export function JumpToLastMessageButton(props: { onClick: () => void; atOldest?:
                 said() ?? t("agentJump.previousTip", { key: shortcutFor("agent:message:previous") }),
                 { instant: true }
             )}
-            onMouseDown={(e) => {
-                // Mouse only: touch and pen clicks may move focus as a tap normally does.
-                const pointerType = (e as unknown as { pointerType?: string }).pointerType;
-                if (!pointerType || pointerType === "mouse") e.preventDefault();
-            }}
+            onMouseDown={keepFocusOnMouseDown}
             onClick={() => {
                 if (!ended()) props.onClick();
             }}

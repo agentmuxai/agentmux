@@ -75,6 +75,22 @@ struct LineState {
     /// The reply to a prompt a newer message replaced (`AcpController::replace_unanswered`): not shown, or the pane reads
     /// its `cancelled` as the end of the turn the replacement is still running.
     replaced_reply: bool,
+    /// The resolved prompt was cancelled by srv (user Stop or loop guard): its error answer is not a failure to report.
+    srv_cancelled: bool,
+    /// The line answered an outstanding `session/prompt` (not a handshake step or config switch).
+    prompt_resolved: bool,
+    /// srv is waiting to resend this busy prompt itself (`Busy::Retrying`): do not write `TURN_ENDED_BY_ERROR` so the
+    /// pane does not show "Failed" during the wait.
+    busy_retrying: bool,
+    /// A queued prompt was flushed as this turn ended and is already in flight: do not publish a live failure or write
+    /// `TURN_ENDED_BY_ERROR` for the old turn over the running new one.
+    next_in_flight: bool,
+    /// The resolved prompt carried `/compact` (auto or manual) and failed: do not publish `AgentFailed` (which would
+    /// arm auto-retry and resend the already-completed last user message).
+    compaction_failed: bool,
+    /// A non-prompt JSON-RPC error on an idle pane (e.g. a refused `session/set_config_option`): its error text is
+    /// shown, so follow it with `NON_TURN_ERROR_END` to close the text run and settle the pane back to Idle.
+    non_turn_error: bool,
 }
 
 /// Whether a line answers a prompt srv cancelled while a different prompt is still outstanding: the replaced prompt's reply.
@@ -241,6 +257,7 @@ impl AcpController {
         }
         self.health_monitor.note_spawned();
         self.publish_status();
+        super::super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
         msg_rx
     }
 
@@ -338,12 +355,14 @@ impl AcpController {
         let root_pid = process.root_pid();
         // The Vertex token endpoint made for the launch this process is: its exit ends that one, never a later launch's.
         let vertex_run = self.inner.lock().unwrap().agy_vertex.as_ref().map(|r| r.id());
+        let runs = super::super::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
             tokio::select! {
                 _ = kill_rx => {
                     process.kill().await;
                     tracing::info!(block_id = %block_id_wait, "ACP process killed");
                     reap_children_of(&block_id_wait, root_pid);
+                    drop(runs);
 
                     let mut inner = inner_wait.lock().unwrap();
                     if inner.generation != generation {
@@ -372,6 +391,7 @@ impl AcpController {
                         "ACP process exited"
                     );
                     reap_children_of(&block_id_wait, root_pid);
+                    drop(runs);
                     // The end of the process can be seen before its last lines are read, and the answer to the prompt be among them.
                     if health_wait.is_active_turn() {
                         let _ = tokio::time::timeout(LAST_LINES_WAIT, stdout_reader).await;
@@ -479,7 +499,7 @@ impl AcpStdoutReader {
                 replaced_prompt_reply(&json, &cancelled, &outstanding)
             };
             self.on_prompt_resolved(&json, &mut state);
-            self.note_provider_limit(&json, &state);
+            self.note_provider_limit(&json, &mut state);
             self.note_missing_dsh_key(&json, &state);
             // What the harness can do is not history: its commands count while it replays a session it loads.
             self.watch_commands(&json);
@@ -948,27 +968,21 @@ impl AcpStdoutReader {
             None
         };
         if let Some(resolved_id) = resolved_id {
-            let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
-            if let Some(reservation) = reservation {
-                // What the answer says the turn used, else what its last `usage_update` said.
-                let usage = vertex_turn_usage(json).or(last_usage);
-                let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
-                // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
-                if release_vertex_booking(busy_refusal, usage.as_ref()) {
-                    crate::backend::agy_vertex::spend::release_prompt(reservation);
-                } else {
-                    crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
-                }
-            }
+            self.settle_resolved_vertex_booking(resolved_id, json);
             // srv's own cancel (the loop guard, a restart) answers `cancelled` too: that is not a
             // harness abort, so it is never recorded as a cancelled turn or resumed.
             let srv_cancelled = self.srv_cancelled_prompts_clone.lock().unwrap().remove(&resolved_id);
-            let turn_is_over = {
+            state.srv_cancelled = srv_cancelled;
+            let (was_prompt, turn_is_over) = {
                 let mut outstanding = self.outstanding_prompt_ids_clone.lock().unwrap();
-                resolve_prompt_and_check_idle(&mut outstanding, resolved_id)
+                let was_prompt = outstanding.contains(&resolved_id);
+                (was_prompt, resolve_prompt_and_check_idle(&mut outstanding, resolved_id))
             };
-            if turn_is_over && json.get("error").is_some() {
+            state.prompt_resolved = was_prompt;
+            if was_prompt && turn_is_over && json.get("error").is_some() {
                 state.turn_ended_by_error = true;
+            } else if !was_prompt && turn_is_over && json.get("error").is_some() {
+                state.non_turn_error = true;
             }
             state.turn_over = turn_is_over;
             if turn_is_over {
@@ -1009,6 +1023,7 @@ impl AcpStdoutReader {
                 }
                 let clean = json.get("error").is_none() && !cancelled;
                 if let Some(note) = crate::backend::context_reading::acp_compaction_turn_ended(&self.block_id_stdout, resolved_id, clean) {
+                    state.compaction_failed = true;
                     crate::backend::reactive::held_notes::hold(&self.block_id_stdout, crate::backend::context_reading::COMPACTION_NOTE_KEY, &note);
                 }
                 if clean {
@@ -1016,6 +1031,23 @@ impl AcpStdoutReader {
                     self.auto_compact_if_due();
                 }
                 self.flush_queued_prompt();
+                state.next_in_flight = !self.outstanding_prompt_ids_clone.lock().unwrap().is_empty();
+            }
+        }
+    }
+
+    /// Settle or release the local Vertex spend reservation for a resolved prompt.
+    fn settle_resolved_vertex_booking(&self, resolved_id: u64, json: &serde_json::Value) {
+        let (reservation, last_usage) = super::take_resolved_booking(&mut self.inner_clone.lock().unwrap(), resolved_id);
+        if let Some(reservation) = reservation {
+            // What the answer says the turn used, else what its last `usage_update` said.
+            let usage = vertex_turn_usage(json).or(last_usage);
+            let busy_refusal = busy::busy_refusal(json, &self.watch.lock().unwrap().reply);
+            // A turn that made calls and then met a busy answer spent those calls: only one that used nothing is released.
+            if release_vertex_booking(busy_refusal, usage.as_ref()) {
+                crate::backend::agy_vertex::spend::release_prompt(reservation);
+            } else {
+                crate::backend::agy_vertex::spend::settle_prompt(reservation, usage);
             }
         }
     }
@@ -1121,7 +1153,8 @@ impl AcpStdoutReader {
         } else if state.replaced_reply {
             // The cancelled prompt's reply: its turn is the one the replacement now runs.
         } else if let Some(ref broker) = self.broker_clone {
-            let line_with_newline = format!("{}\n", line);
+            // An ordinary-reply busy warning writes `ATTEMPT_RETRYING` instead of `end_turn` so it doesn't show "Worked".
+            let line_with_newline = format!("{}\n", if state.busy_retrying && !state.turn_ended_by_error { ATTEMPT_RETRYING } else { line });
             super::super::shell::handle_append_block_file(
                 broker,
                 &self.block_id_stdout,
@@ -1130,8 +1163,27 @@ impl AcpStdoutReader {
                 self.filestore_clone.as_ref(),
                 self.global_output_zone.as_deref(),
             );
-            if state.turn_ended_by_error {
-                let end = format!("{}\n", TURN_ENDED_BY_ERROR);
+            let marker = if state.turn_ended_by_error {
+                Some(if state.busy_retrying {
+                    ATTEMPT_RETRYING
+                } else if state.next_in_flight {
+                    ATTEMPT_ENDED_BY_ERROR
+                } else if state.srv_cancelled {
+                    TURN_ENDED_BY_CANCEL
+                } else {
+                    TURN_ENDED_BY_ERROR
+                })
+            } else if state.non_turn_error {
+                Some(if state.next_in_flight {
+                    ATTEMPT_ENDED_BY_ERROR
+                } else {
+                    NON_TURN_ERROR_END
+                })
+            } else {
+                None
+            };
+            if let Some(marker) = marker {
+                let end = format!("{}\n", marker);
                 super::super::shell::handle_append_block_file(
                     broker,
                     &self.block_id_stdout,
@@ -1220,7 +1272,7 @@ fn flush_held_prompt(
             return;
         }
     };
-    inner.last_prompt = Some(prompt.clone());
+    inner.last_prompt = Some(prompt.to_string());
     let id = next_id.fetch_add(1, Ordering::Relaxed);
     if let Some(reservation) = reservation {
         super::register_vertex_reservation(inner, id, reservation);
@@ -1248,7 +1300,7 @@ fn flush_held_prompt(
             // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
             // or the next start sends it.
             inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                Some(later) => format!("{prompt}\n\n{later}"),
+                Some(later) => later.behind(Some(prompt)),
                 None => prompt,
             });
             // Mirror send_input's enqueue-failure rollback: this prompt was never really sent, so it must not be left
@@ -1374,45 +1426,6 @@ impl AcpController {
     }
 }
 
-/// The model select of an ACP answer's `configOptions` (category `model`, else id `model`), when it lists one.
-fn model_select_of(json: &serde_json::Value) -> Option<&serde_json::Value> {
-    json.pointer("/result/configOptions")?
-        .as_array()?
-        .iter()
-        .find(|o| o.get("category").and_then(|c| c.as_str()) == Some("model") || o.get("id").and_then(|c| c.as_str()) == Some("model"))
-}
-
-/// The model a harness says it runs in its `session/new` or `session/resume` answer, for the harnesses whose answer is read for it.
-/// Only the DeepSeek Harness's: its model is the model id in its opaque choice value `["provider","model"]`, else the
-/// name of the choice its `currentValue` selects when that is plain text, and its pane has no model of its own to show.
-/// Another harness's model is read from its options as they are (`harness_options`) and told as the CLI's own report.
-pub(super) fn model_the_harness_reports(provider: &str, json: &serde_json::Value) -> Option<String> {
-    if provider != "dsh" {
-        return None;
-    }
-    model_select_of(json)
-        .and_then(|option| option.get("currentValue"))
-        .and_then(|v| v.as_str())
-        .and_then(crate::backend::model_label::dsh_pair_model)
-        .or_else(|| model_of_config_options(json))
-}
-
-/// The model an ACP harness runs, from the `configOptions` of its `session/new` or `session/resume` answer: the option whose
-/// category is `model`, shown as the name of the choice its `currentValue` selects (the harness's own name for it), else the
-/// `currentValue` itself when it is plain text. `None` when the answer lists no model option.
-pub(super) fn model_of_config_options(json: &serde_json::Value) -> Option<String> {
-    let option = model_select_of(json)?;
-    let current = option.get("currentValue").and_then(|v| v.as_str())?;
-    // A choice is `{value, name}`, listed flat or under groups (`{group, name, options: [...]}`).
-    let choices = option.get("options")?.as_array()?;
-    let named = choices
-        .iter()
-        .flat_map(|c| c.get("options").and_then(|o| o.as_array()).map_or(vec![c], |inner| inner.iter().collect()))
-        .find(|c| c.get("value").and_then(|v| v.as_str()) == Some(current));
-    let name = named.and_then(|c| c.get("name")).and_then(|n| n.as_str()).map(str::trim).filter(|n| !n.is_empty());
-    name.map(str::to_string).or_else(|| (!current.trim().is_empty() && !current.trim_start().starts_with('[')).then(|| current.trim().to_string()))
-}
-
 /// The pane note key for "the model this agent was asked to run is not one its harness offers".
 pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
 
@@ -1446,6 +1459,12 @@ mod busy;
 
 #[path = "acp_dsh_key.rs"]
 mod dsh_key_note;
+
+#[path = "acp_model_report.rs"]
+mod model_report;
+use model_report::model_the_harness_reports;
+#[cfg(test)]
+use model_report::model_of_config_options;
 
 #[cfg(test)]
 #[path = "acp_spawn_tests.rs"]

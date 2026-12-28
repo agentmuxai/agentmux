@@ -1,0 +1,211 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+// @vitest-environment jsdom
+
+/**
+ * An agent left a pane while messages the person had typed there still waited (Move here): each of them is in the message
+ * box of the pane that has the agent, once, with its files, and what the person is typing there stays. The box is the
+ * composer's own code on a real textarea; the RPC calls and the tray are stand-ins.
+ */
+
+import { createRoot } from "solid-js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { WordsReturnedEvent } from "@/types/rpc/WordsReturnedEvent";
+
+const hub = vi.hoisted(() => ({
+    handlers: new Map<string, (data: unknown) => void>(),
+    draft: null as string | null,
+    draftFiles: [] as { id: string; name: string }[],
+    tray: [] as { id: string; name: string }[],
+    answer: undefined as Promise<void> | undefined,
+    tray_answer: undefined as Promise<void> | undefined,
+}));
+
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (type: string, handler: (data: unknown) => void, scope: string) => {
+        hub.handlers.set(`${type} ${scope}`, handler);
+        return () => hub.handlers.delete(`${type} ${scope}`);
+    },
+    muxEventSubscribe: () => () => {},
+}));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: {
+        AgentInputDraftCommand: async (_c: unknown, d: { text?: string; take_files?: boolean }) => {
+            if (d.text !== undefined) hub.draft = d.text;
+            const now = { text: hub.draft, files: d.take_files ? hub.draftFiles.splice(0) : undefined };
+            await hub.answer;
+            return now;
+        },
+    },
+}));
+vi.mock("./attachments/attachment-draft", () => ({
+    getAttachmentDraft: () => ({
+        refs: () => hub.tray,
+        restoreRefs: async (files: { id: string; name: string }[]) => {
+            if (files.length > 0) await hub.tray_answer;
+            hub.tray.push(...files);
+        },
+    }),
+}));
+
+import { useComposerRestore } from "./composer-restore";
+import { restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
+import type { ComposerCtx } from "./components/composer-context";
+import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "./reload-persistence";
+import { registerReturnedWords } from "./returned-words";
+import { getAttachmentDraft } from "./attachments/attachment-draft";
+
+const HERE = "pane-here";
+const THERE = "pane-there";
+const cleanups: (() => void)[] = [];
+
+/** The composer of pane `HERE`, mounted. */
+function openBox(): HTMLTextAreaElement {
+    const ta = document.body.appendChild(document.createElement("textarea"));
+    const c = {
+        textarea: () => (ta.isConnected ? ta : undefined),
+        draftBlockId: HERE,
+        historyAgent: "uid-a",
+        attachmentDraft: getAttachmentDraft(HERE),
+        props: {},
+        sentHistory: [],
+        hist: { pos: 0 },
+        setIsBangCmd: () => {},
+        autocompletePrefix: () => null,
+        setAutocompletePrefix: () => {},
+        setAutocompleteMatches: () => {},
+        commands: () => [],
+    } as unknown as ComposerCtx;
+    createRoot((dispose) => {
+        useComposerRestore(HERE, () => (ta.isConnected ? ta : undefined), (text) => setComposerValue(c, text));
+        restoreDraftOnMount(c);
+        cleanups.push(() => (dispose(), ta.remove()));
+    });
+    return ta;
+}
+
+const model = { state: { pending: [] as unknown[] }, dispatchPane: vi.fn() };
+const settled = () => new Promise((r) => setTimeout(r, 5));
+
+/** srv says the words came back, having put them in the draft first. */
+async function returned(texts: string[], more: Partial<WordsReturnedEvent> = {}, pane = HERE): Promise<void> {
+    const messages = texts.map((text) => ({ text, files: [] }));
+    const data: WordsReturnedEvent = { from_block: THERE, to_block: HERE, agent_id: "uid-a", messages, in_draft: true, ...more };
+    hub.handlers.get(`agent-words-returned block:${pane}`)?.(data);
+    await settled();
+}
+
+beforeEach(() => {
+    cleanups.push(registerReturnedWords(HERE, model as never), registerReturnedWords(THERE, model as never));
+});
+afterEach(() => {
+    for (const c of cleanups.splice(0).reverse()) c();
+    Object.assign(hub, { draft: null, draftFiles: [], tray: [], answer: undefined, tray_answer: undefined });
+    hub.handlers.clear();
+    model.state.pending = [];
+    model.dispatchPane.mockReset();
+    resetReloadPersistenceForTests();
+    sessionStorage.clear();
+});
+
+describe("the message box of the pane that has the agent now", () => {
+    it("gets the words behind what the person is typing, whose cursor stays where it is", async () => {
+        const ta = openBox();
+        await settled();
+        ta.value = "half a thought";
+        ta.setSelectionRange(4, 4);
+        await returned(["first", "second"]);
+        expect(ta.value).toBe("half a thought\n\nfirst\n\nsecond");
+        expect([ta.selectionStart, ta.selectionEnd]).toEqual([4, 4]);
+        expect(getComposerDraft(HERE)).toBe(ta.value);
+    });
+
+    it("gets them when it is empty, and does not take the keyboard", async () => {
+        const ta = openBox();
+        await settled();
+        await returned(["first"]);
+        expect(ta.value).toBe("first");
+        expect(document.activeElement).not.toBe(ta);
+    });
+
+    it.each(["before", "after"])("shows them once when it opens at that moment and srv wrote the draft %s it was read", async (wrote) => {
+        let answer = () => {};
+        hub.answer = new Promise((r) => (answer = r));
+        if (wrote === "before") hub.draft = "typed earlier\n\nfirst";
+        else hub.draft = "typed earlier";
+        const ta = openBox();
+        await returned(["first"]);
+        answer();
+        await settled();
+        expect(ta.value).toBe("typed earlier\n\nfirst");
+    });
+
+    it("has their files in the tray once, whoever brought them", async () => {
+        const [a, b] = ["a", "b"].map((id) => ({ id, name: `${id}.txt` }));
+        openBox();
+        await settled();
+        hub.tray.push(a);
+        hub.draftFiles.push(a, b);
+        await returned([], { messages: [{ text: "look", files: [a, b] }] });
+        expect(hub.tray).toEqual([a, b]);
+        expect(hub.draftFiles).toEqual([]);
+    });
+
+    it("gets what is returned later behind what came first, also when the first has files", async () => {
+        const ta = openBox();
+        await settled();
+        ta.value = "half a line";
+        hub.tray_answer = new Promise((r) => setTimeout(r, 20));
+        await returned([], { messages: [{ text: "one", files: [{ id: "a", name: "a.txt" }] }] });
+        await returned(["two"]);
+        await new Promise((r) => setTimeout(r, 40));
+        expect(ta.value).toBe("half a line\n\none\n\ntwo");
+    });
+
+    it("is left to the agent's draft while it is closed", async () => {
+        hub.draft = "typed earlier\n\nfirst";
+        await returned(["first"]);
+        expect(getComposerDraft(HERE)).toBeUndefined();
+        const ta = openBox();
+        await settled();
+        expect(ta.value).toBe("typed earlier\n\nfirst");
+    });
+
+    it("keeps them while it is closed over half-typed text, which hides the agent's draft", async () => {
+        setComposerDraft(HERE, "half a thought");
+        hub.draft = "half a thought\n\nfirst";
+        await returned(["first"]);
+        const ta = openBox();
+        await settled();
+        expect(ta.value).toBe("half a thought\n\nfirst");
+    });
+
+    it("keeps them while it is closed when srv could not", async () => {
+        await returned(["first"], { in_draft: false });
+        expect(getComposerDraft(HERE)).toBe("first");
+    });
+});
+
+it("the pane they waited in lists them no more, and keeps its own", async () => {
+    const at = 1;
+    model.state.pending = [
+        { id: "m1", text: "first", delivered: at, waiting: { ahead: 0 } },
+        { id: "m2", text: "first", delivered: at, waiting: { ahead: 1 } },
+        { id: "m3", text: "still in the window" },
+        { id: "m4", text: "first" },
+    ];
+    await returned(["first"], {}, THERE);
+    expect(model.dispatchPane.mock.calls.map(([c]) => c)).toEqual([{ type: "PendingMessageRejected", id: "m1" }]);
+    expect(getComposerDraft(THERE)).toBeUndefined();
+});
+
+it("an agent that left this AgentMux leaves them in the box of its own pane", async () => {
+    model.state.pending = [{ id: "m1", text: "first", delivered: 1 }];
+    const ta = openBox();
+    await settled();
+    await returned(["first"], { from_block: HERE });
+    expect(ta.value).toBe("first");
+    expect(model.dispatchPane).toHaveBeenCalledWith({ type: "PendingMessageRejected", id: "m1" });
+});

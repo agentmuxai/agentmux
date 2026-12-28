@@ -48,9 +48,10 @@ import { sendStackCommand } from "./layoutPersistence";
 import { askBeforeClose, beginClosingBlock, endClosingBlock, isBlockClosing } from "./layoutClosing";
 import { afterFrame, closeTraceRing, type CloseTrace } from "./closeTrace";
 import { getDocPaneMerger } from "./docPaneMerger";
-import { FlexDirection } from "./types";
+import { FlexDirection, type LayoutNode } from "./types";
 import {
     activateMemberInStack,
+    addMemberToStack,
     effectiveStack,
     moveMemberAcrossStacks,
     moveMemberInStack,
@@ -129,26 +130,42 @@ type PaneTabTarget = { nodeId: string } | { blockId: string };
  * The pane is looked up again after the RPC, not trusted from before it: it
  * can close while the request is in flight, and then the new block is
  * deleted rather than left orphaned and unreachable.
+ *
+ * With `show`, the tab joins the pane behind the one in front, and `show` says
+ * then, with the new block's id, whether it comes to the front: for a tab that
+ * must not take the place of one the person chose meanwhile. srv is told not to
+ * show it by itself (`focus: false`).
  */
 export async function openBlockInStack(
     model: LayoutModel,
     target: PaneTabTarget,
     view: string,
-    meta: MetaType | undefined
+    meta: MetaType | undefined,
+    show?: (blockId: string) => boolean
 ): Promise<string | null> {
     const findPane = () =>
         "nodeId" in target ? findNode(model.treeState.rootNode, target.nodeId) : model.getNodeByBlockId(target.blockId);
     const anchor = "nodeId" in target ? findPane()?.data?.blockId : target.blockId;
     if (!anchor) return null;
-    const paneOpenResult = await RpcApi.PaneOpenCommand(TabRpcClient, { view, stack_onto_block_id: anchor, meta }, {});
+    const paneOpenResult = await RpcApi.PaneOpenCommand(TabRpcClient, { view, stack_onto_block_id: anchor, meta, ...(show && { focus: false }) }, {});
     await raiseVersionFloor(model);
     const node = findPane();
     if (!node) {
         await ObjectService.DeleteBlock(paneOpenResult.block_id).catch(() => {});
         return null;
     }
-    pushBlockOntoStack(model, node.id, paneOpenResult.block_id);
+    if (show) addTabBehind(model, node, paneOpenResult.block_id);
+    if (!show) pushBlockOntoStack(model, node.id, paneOpenResult.block_id);
+    else if (show(paneOpenResult.block_id)) setActiveBlockInStack(model, node.id, paneOpenResult.block_id);
     return paneOpenResult.block_id;
+}
+
+/** The block, placed by srv already, becomes a tab of the pane; the tab in front stays. */
+function addTabBehind(model: LayoutModel, node: LayoutNode, blockId: string): void {
+    if (!node.data) return;
+    addMemberToStack(node.data, blockId, false);
+    model.updateTree(false);
+    model.setter(model.localTreeStateAtom, { ...model.treeState });
 }
 
 /** srv already placed the block: the window compares its tree with srv's only

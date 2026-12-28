@@ -28,7 +28,7 @@ vi.mock("@/app/view/identity/identity-model", async (original) => ({
     subscribeAccountChanges: () => () => {},
 }));
 
-import { SupervisorBucket, SupervisorChip, supervisorChipTitle, supervisorMenuHeader, supervisorMenuItems, supervisorRows } from "./swarm-supervisor";
+import { SupervisorBucket, SupervisorChip, SupervisorWords, supervisorChipTitle, supervisorMenuHeader, supervisorMenuItems, supervisorRows } from "./swarm-supervisor";
 
 afterEach(() => {
     cleanup();
@@ -62,20 +62,32 @@ describe("SupervisorChip", () => {
     });
 
     it("shows a stuck turn as asking for attention, and a worker's own Steady as auto", () => {
+        const stuckMeta = claude({ "supervisor:mode": "drive", "supervisor:state": state({ status: "stuck", reason: "No output for 25 min." }) });
         const stuck = render(() => (
-            <SupervisorChip meta={claude({ "supervisor:mode": "drive", "supervisor:state": state({ status: "stuck", reason: "No output for 25 min." }) })} live={true} onSet={vi.fn()} />
+            <>
+                <SupervisorChip meta={stuckMeta} live={true} onSet={vi.fn()} />
+                <SupervisorWords meta={stuckMeta} live={true} />
+            </>
         ));
         const stuckChip = stuck.container.querySelector(".swarm-supervisor-chip")!;
         expect(stuckChip.classList.contains("swarm-supervisor-chip--stuck")).toBe(true);
-        expect(stuckChip.textContent).toContain("stuck");
+        const stuckWords = stuck.container.querySelector(".swarm-supervisor-words")!;
+        expect(stuckWords.textContent).toContain("stuck");
+        expect(stuckWords.classList.contains("ui-tag--warn")).toBe(true);
         cleanup();
-        const auto = render(() => <SupervisorChip meta={claude({ "supervisor:state": state({ mode: "steady", status: "watching", auto: true }) })} live={false} onSet={vi.fn()} />);
+        const autoMeta = claude({ "supervisor:state": state({ mode: "steady", status: "watching", auto: true }) });
+        const auto = render(() => (
+            <>
+                <SupervisorChip meta={autoMeta} live={false} onSet={vi.fn()} />
+                <SupervisorWords meta={autoMeta} live={false} />
+            </>
+        ));
         const autoChip = auto.container.querySelector(".swarm-supervisor-chip")!;
         expect(autoChip.classList.contains("swarm-supervisor-chip--steady")).toBe(true);
-        expect(autoChip.textContent).toContain("auto");
+        expect(auto.container.querySelector(".swarm-supervisor-words")!.textContent).toContain("auto");
     });
 
-    it("off: the shield alone; on: the mode and what it is doing", () => {
+    it("is the shield alone on the button; the mode and what it is doing are words on the line", () => {
         const off = render(() => <SupervisorChip meta={claude()} live={false} onSet={vi.fn()} />);
         const offChip = off.container.querySelector(".swarm-supervisor-chip")!;
         expect(offChip.classList.contains("swarm-supervisor-chip--off")).toBe(true);
@@ -86,8 +98,16 @@ describe("SupervisorChip", () => {
             "supervisor:mode": "drive",
             "supervisor:state": state({ status: "continued", continuations: 3 }),
         });
-        const on = render(() => <SupervisorChip meta={meta} live={true} onSet={vi.fn()} />);
-        expect(on.container.querySelector(".swarm-supervisor-chip")!.textContent).toBe("Drive3/15");
+        const on = render(() => (
+            <>
+                <SupervisorChip meta={meta} live={true} onSet={vi.fn()} />
+                <SupervisorWords meta={meta} live={true} />
+            </>
+        ));
+        expect(on.container.querySelector(".swarm-supervisor-chip")!.textContent).toBe("");
+        expect(on.container.querySelector(".swarm-supervisor-words")!.textContent).toBe("Drive · 3/15");
+        cleanup();
+        expect(render(() => <SupervisorWords meta={claude()} live={false} />).container.textContent).toBe("");
     });
 
     it("marks a pause, which is what asks something of the user", () => {
@@ -165,7 +185,13 @@ describe("the chip while the Supervisor is switched off", () => {
         master.on = false;
         for (const mode of ["off", "steady", "drive"] as const) {
             const meta = claude({ "supervisor:mode": mode, "supervisor:state": state({ mode: mode === "off" ? "steady" : mode, status: "continued", continuations: 3 }) });
-            const { container, unmount } = render(() => <SupervisorChip meta={meta} live={true} onSet={vi.fn()} />);
+            const { container, unmount } = render(() => (
+                <>
+                    <SupervisorChip meta={meta} live={true} onSet={vi.fn()} />
+                    <SupervisorWords meta={meta} live={true} />
+                </>
+            ));
+            expect(container.querySelector(".swarm-supervisor-words")).toBeNull();
             const chip = container.querySelector(".swarm-supervisor-chip")!;
             expect(chip.classList.contains("swarm-supervisor-chip--switched-off")).toBe(true);
             expect(chip.querySelector(".fa-user-slash")).not.toBeNull();
@@ -222,15 +248,17 @@ describe("who judged, and a pane that is not judged", () => {
         expect(chipFor({ judge: "qwen" }).getAttribute("title")).not.toContain("Account:");
     });
 
-    it("says on the chip itself that the agent is not judged", () => {
+    const wordsFor = (over: Partial<SupervisorState>) =>
+        render(() => <SupervisorWords meta={claude({ "supervisor:mode": "drive", "supervisor:state": state(over) })} live={false} />).container.textContent;
+
+    it("says on the row itself that the agent is not judged", () => {
         const reason = "Not judged: this agent is not on Claude.";
         const chip = chipFor({ reason });
-        expect(chip.textContent).toContain("not judged");
-        // What a narrow Fleet pane's styles read to keep the words.
+        expect(wordsFor({ reason })).toContain("not judged");
         expect(chip.classList.contains("swarm-supervisor-chip--not-judged")).toBe(true);
         cleanup();
         const waiting = chipFor({ reason: "Not judged yet: you wrote to it a moment ago." });
-        expect(waiting.textContent).not.toContain("not judged");
+        expect(wordsFor({ reason: "Not judged yet: you wrote to it a moment ago." })).not.toContain("not judged");
         expect(waiting.classList.contains("swarm-supervisor-chip--not-judged")).toBe(false);
     });
 });
