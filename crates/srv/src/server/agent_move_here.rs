@@ -25,7 +25,7 @@ use super::leaving_pane::Leaving;
 use super::AppState;
 
 /// How long the holder's turn in flight may finish before its CLI process is killed.
-const MOVE_GRACE: Duration = Duration::from_secs(10);
+const MOVE_GRACE: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 10 });
 /// How long another pane that is starting the agent may take to have its process.
 const START_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 /// How long the claimant waits for the holder's lease to drop after the process is told to stop.

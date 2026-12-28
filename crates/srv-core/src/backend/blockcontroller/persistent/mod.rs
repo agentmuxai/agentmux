@@ -431,6 +431,8 @@ struct PersistentInner {
     /// `spawning_in_progress` — round-14's starvation analysis stands:
     /// that flag is never pre-asserted while no spawn is in progress.
     drain_claim: bool,
+    /// The user turns written to the current process, or to the last one.
+    sent: crate::backend::cli_native::sent::SentPrompts,
     /// Monotonic counter behind `QueuedMessage::seq` (issue #2365) —
     /// pre-incremented at every fresh enqueue, so real seqs start at 1
     /// and are never reused for this controller's lifetime. Redelivery
@@ -1080,6 +1082,7 @@ impl PersistentSubprocessController {
                 deferred_deliveries: VecDeque::new(),
                 deferred_watchdog_armed: false,
                 drain_claim: false,
+                sent: Default::default(),
                 next_message_seq: 0,
                 drain_send_in_flight: false,
                 current_pid: None,

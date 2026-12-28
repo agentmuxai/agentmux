@@ -9,33 +9,111 @@
 //! CLI also marks frames of its own `isReplay` without the flag (a local
 //! command's output such as `/compact`'s card), and those must stay. A uuid srv
 //! put on a turn it wrote is the only thing that tells the two apart.
+//!
+//! The echo comes with the CLI's first answer, so it does not say when the CLI took a turn in. Its `command_lifecycle` frames
+//! do: "queued" once it has read the line, and "started" when the turn goes into the conversation, where a resumed session has
+//! it too. A turn that never started is lost when the process ends, so its line is kept here until then ([`SentPrompts::take_unread`]).
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::Value;
+
+use crate::backend::blockcontroller::waiting_typed::take_from;
+use crate::backend::message_origin::RecordOrigin;
 
 /// Turns remembered; far more than the CLI can be behind by.
 const REMEMBERED: usize = 1024;
 
+/// A turn the CLI has not said it began.
+#[derive(Clone)]
+pub struct Unread {
+    uuid: String,
+    /// As it was sent, without the uuid.
+    pub line: String,
+    pub record: RecordOrigin,
+    pub expires_at_ms: Option<i64>,
+}
+
+#[derive(Default)]
+struct Sent {
+    /// Written, and not echoed yet.
+    uuids: VecDeque<String>,
+    unread: VecDeque<Unread>,
+    /// This CLI says when it begins a turn. One that doesn't has read nobody knows what.
+    tells: bool,
+}
+
 #[derive(Clone, Default)]
-pub struct SentPrompts(Arc<Mutex<VecDeque<String>>>);
+pub struct SentPrompts(Arc<Mutex<Sent>>);
+
+/// `line` with a uuid, its own if it has one. `None` for anything but a user turn.
+fn with_uuid(line: &str) -> Option<(String, String)> {
+    let Ok(Value::Object(mut turn)) = serde_json::from_str::<Value>(line) else { return None };
+    if turn.get("type").and_then(Value::as_str) != Some("user") {
+        return None;
+    }
+    let own = turn.get("uuid").and_then(Value::as_str).filter(|u| !u.is_empty()).map(str::to_string);
+    let uuid = own.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    turn.insert("uuid".to_string(), Value::String(uuid.clone()));
+    Some((serde_json::to_string(&Value::Object(turn)).ok()?, uuid))
+}
 
 impl SentPrompts {
+    fn sent(&self) -> MutexGuard<'_, Sent> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn remember(&self, uuid: String) {
-        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if g.len() >= REMEMBERED {
-            g.pop_front();
+        let mut g = self.sent();
+        if g.uuids.len() >= REMEMBERED {
+            g.uuids.pop_front();
         }
-        g.push_back(uuid);
+        g.uuids.push_back(uuid);
+    }
+
+    /// `line`, about to be sent to the CLI: as it is to go, and kept until the CLI begins with it. Before it goes, as the CLI
+    /// can be faster than its sender.
+    pub fn keep(&self, line: &str, record: &RecordOrigin, expires_at_ms: Option<i64>) -> String {
+        let Some((tagged, uuid)) = with_uuid(line) else { return line.to_string() };
+        let mut g = self.sent();
+        if g.unread.len() >= REMEMBERED {
+            g.unread.pop_front();
+        }
+        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms });
+        tagged
+    }
+
+    /// `tagged`, which [`Self::keep`] answered, was not sent after all.
+    pub fn not_sent(&self, tagged: &str) {
+        if let Some((_, uuid)) = with_uuid(tagged) {
+            self.sent().unread.retain(|u| u.uuid != uuid);
+        }
+    }
+
+    /// The CLI says that it began with the turn `uuid`.
+    pub fn began(&self, uuid: &str) {
+        let mut g = self.sent();
+        g.tells = true;
+        g.unread.retain(|u| u.uuid != uuid);
+    }
+
+    /// What `wanted` answers for among the turns the CLI never began with, taken out into `taken`. Ask only when the process is
+    /// gone: until then it can still begin with them.
+    pub fn take_unread<W>(&self, taken: &mut Vec<W>, wanted: impl Fn(&Unread) -> Option<W>) {
+        let mut g = self.sent();
+        if g.tells {
+            take_from(&mut g.unread, taken, wanted);
+        }
     }
 
     /// True, and forgotten, if `uuid` is a turn srv wrote.
     pub fn take(&self, uuid: &str) -> bool {
-        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        match g.iter().position(|u| u == uuid) {
+        let mut g = self.sent();
+        match g.uuids.iter().position(|u| u == uuid) {
             Some(i) => {
-                g.remove(i);
+                g.uuids.remove(i);
+                g.unread.retain(|u| u.uuid != uuid);
                 true
             }
             None => false,
@@ -46,26 +124,17 @@ impl SentPrompts {
     /// one), remembered here. Anything else (a control response, text that is not
     /// JSON) is written as it is.
     pub fn tag(&self, line: &str) -> String {
-        let Ok(Value::Object(mut turn)) = serde_json::from_str::<Value>(line) else { return line.to_string() };
-        if turn.get("type").and_then(Value::as_str) != Some("user") {
-            return line.to_string();
-        }
-        let uuid = match turn.get("uuid").and_then(Value::as_str).filter(|u| !u.is_empty()) {
-            Some(own) => own.to_string(),
-            None => {
-                let fresh = uuid::Uuid::new_v4().to_string();
-                turn.insert("uuid".to_string(), Value::String(fresh.clone()));
-                fresh
-            }
-        };
+        let Some((tagged, uuid)) = with_uuid(line) else { return line.to_string() };
         self.remember(uuid);
-        serde_json::to_string(&Value::Object(turn)).unwrap_or_else(|_| line.to_string())
+        tagged
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::message_origin::MessageOrigin;
+    use serde_json::json;
 
     fn uuid_of(line: &str) -> String {
         serde_json::from_str::<Value>(line).unwrap()["uuid"].as_str().unwrap().to_string()
@@ -113,5 +182,43 @@ mod tests {
         }
         assert!(!sent.take("u0"));
         assert!(sent.take(&format!("u{}", REMEMBERED + 4)));
+    }
+
+    fn kept(sent: &SentPrompts, text: &str) -> String {
+        let line = json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
+        sent.keep(&line, &RecordOrigin::new(MessageOrigin::user()), None)
+    }
+
+    fn unread(sent: &SentPrompts) -> Vec<String> {
+        let mut lines = Vec::new();
+        sent.take_unread(&mut lines, |u| Some(serde_json::from_str::<Value>(&u.line).unwrap()["message"]["content"].as_str().unwrap().to_string()));
+        lines
+    }
+
+    #[test]
+    fn what_the_cli_never_began_with_is_there_once_in_its_order() {
+        let sent = SentPrompts::default();
+        let [first, _second, _third] = ["first", "second", "third"].map(|text| kept(&sent, text));
+        sent.began(&uuid_of(&first));
+        assert_eq!(unread(&sent), ["second", "third"]);
+        assert!(unread(&sent).is_empty());
+    }
+
+    #[test]
+    fn what_was_echoed_or_not_sent_is_not_unread() {
+        let sent = SentPrompts::default();
+        let [first, echoed, refused] = ["first", "echoed", "refused"].map(|text| kept(&sent, text));
+        sent.began(&uuid_of(&first));
+        assert_eq!(uuid_of(&sent.tag(&echoed)), uuid_of(&echoed));
+        assert!(sent.take(&uuid_of(&echoed)));
+        sent.not_sent(&refused);
+        assert!(unread(&sent).is_empty());
+    }
+
+    #[test]
+    fn a_cli_that_does_not_tell_when_it_begins_leaves_nothing_unread() {
+        let sent = SentPrompts::default();
+        kept(&sent, "first");
+        assert!(unread(&sent).is_empty());
     }
 }

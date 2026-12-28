@@ -122,8 +122,9 @@ impl CliNativeReader {
             self.held(hold, env);
             return Disposition::Keep;
         }
-        if let Some((uuid, Lifecycle::Completed)) = frame::lifecycle(v) {
-            if let Some(read) = self.inbound.remove(uuid) {
+        if let Some((uuid, state)) = frame::lifecycle(v) {
+            self.sent.began(uuid);
+            if let Some(read) = self.inbound.remove(uuid).filter(|_| state == Lifecycle::Completed) {
                 env.record(Event { state: "done", ..read });
             }
             return Disposition::Keep;

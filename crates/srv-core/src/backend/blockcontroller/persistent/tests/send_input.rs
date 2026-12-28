@@ -318,7 +318,7 @@ async fn a_stop_or_restart_committed_after_a_direct_decision_refuses_the_write()
 
         commit(&mut c.inner.lock().unwrap());
 
-        assert!(c.deliver_direct(&human, was_active).is_err(), "{why}");
+        assert!(c.deliver_direct(&human, &RecordOrigin::new(MessageOrigin::user()), was_active).is_err(), "{why}");
         assert!(rx.try_recv().is_err(), "nothing written into the dying process: {why}");
         assert!(!c.health_monitor.is_active_turn(), "the reserved turn is handed back: {why}");
     }
