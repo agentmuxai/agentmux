@@ -855,4 +855,35 @@ describe("useAgentUnavailable", () => {
         unregister();
         forgetRefusedSend("b1");
     });
+
+    it("refreshes the busy-retry countdown about every 5 s while shown, and stops once it clears", async () => {
+        const [retry, setRetry] = createSignal<{
+            attempt: number;
+            maxRetries: number;
+            nextRetryAt: number;
+            errorStatus?: number;
+            error?: string;
+        } | null>({
+            attempt: 1,
+            maxRetries: 16,
+            nextRetryAt: NOW + 30_000,
+            errorStatus: 529,
+            error: "overloaded_error",
+        });
+        const c = mount({
+            offline: { held: () => [], apiRetry: retry, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
+        });
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.title).toBe("Claude is busy");
+        expect(c.result().view()?.descriptor.sentence).toBe("Trying again in about 30 s.");
+
+        // 25 s into the 30 s wait: 5 s left -> "a few seconds" (without waiting for the 60 s clock tick).
+        await vi.advanceTimersByTimeAsync(23_400);
+        expect(c.result().view()?.descriptor.sentence).toBe("Trying again in a few seconds.");
+
+        // Clearing the retry stops the 5 s refresh timer.
+        setRetry(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
 });

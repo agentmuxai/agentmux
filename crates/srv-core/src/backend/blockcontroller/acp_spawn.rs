@@ -1149,7 +1149,8 @@ impl AcpStdoutReader {
         } else if state.replaced_reply {
             // The cancelled prompt's reply: its turn is the one the replacement now runs.
         } else if let Some(ref broker) = self.broker_clone {
-            let line_with_newline = format!("{}\n", line);
+            // An ordinary-reply busy warning writes `ATTEMPT_RETRYING` instead of `end_turn` so it doesn't show "Worked".
+            let line_with_newline = format!("{}\n", if state.busy_retrying && !state.turn_ended_by_error { ATTEMPT_RETRYING } else { line });
             super::super::shell::handle_append_block_file(
                 broker,
                 &self.block_id_stdout,
