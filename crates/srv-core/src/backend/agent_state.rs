@@ -51,9 +51,10 @@ pub const RUN_ROUTE_META_KEY: &str = "agent:run_route";
 
 /// Written by the agent pane's launch when it stops at "needs sign-in", and
 /// cleared once the pane registers its controller. Such a pane has no
-/// controller, so nothing else says why: a message to it failed with "no
-/// controller for block" instead of being held for the sign-in
-/// ([`current_state_at`], [`unavailable_of_block`]).
+/// controller, or one that has run no process, so nothing else says why: a
+/// message to it is held for the sign-in by this mark
+/// ([`current_state_at`], [`unavailable_of_block`]). A mark left behind (the
+/// clear failed) is read until the controller's first process runs.
 pub const LAUNCH_BLOCKED_META_KEY: &str = "agent:launch_blocked";
 
 /// When (unix ms) the launch stopped there.
