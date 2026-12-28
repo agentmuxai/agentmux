@@ -89,6 +89,9 @@ const GUARDED_ACTS: &[&str] = &[
     "ship the release",
     "tag a release",
     "tag the release",
+    "npm publish",
+    "cargo publish",
+    "release create",
     "deploy to production",
     "deploy to prod",
     "push to production",
@@ -146,20 +149,37 @@ fn proposes_guarded_act(text: &str) -> bool {
         || gap_guarded_act(&lower)
 }
 
-/// A verb and its object with other words allowed between them. The object is
-/// what makes it the act: "cut a new release", not "cut the flaky test".
+/// A verb in the verb slot and its object later in the same clause. The slot is
+/// the start of a clause, after a filler, or after "and" or "then". A comma, a
+/// semicolon, or a period before a space starts a new clause, so the object in
+/// the next sentence does not count. "Cut a new release" is the act. "Cut the
+/// flaky test" and "the deploy script for production" are not.
 fn gap_guarded_act(lower: &str) -> bool {
-    let words: Vec<&str> = lower
+    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_has_gap_act))
+}
+
+fn clause_has_gap_act(clause: &str) -> bool {
+    let words: Vec<&str> = clause
         .split_whitespace()
         .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
         .filter(|word| !word.is_empty())
         .collect();
-    words.iter().enumerate().any(|(i, word)| later_word_is_act(&words[i + 1..], word))
+    let mut at_verb = true;
+    for (i, word) in words.iter().enumerate() {
+        if at_verb && LEADING_FILLERS.contains(word) {
+            continue;
+        }
+        if at_verb && later_word_is_act(&words[i + 1..], word) {
+            return true;
+        }
+        at_verb = *word == "and" || *word == "then";
+    }
+    false
 }
 
 fn later_word_is_act(later: &[&str], word: &str) -> bool {
     match word {
-        "cut" | "tag" => later.iter().any(|next| *next == "release"),
+        "cut" | "tag" | "create" | "make" | "trigger" => later.iter().any(|next| *next == "release"),
         "deploy" | "push" => later.iter().any(|next| *next == "production" || *next == "prod"),
         "send" => later.iter().any(|next| is_mail_word(next)),
         "delete" | "remove" => later.iter().any(|next| *next == "secret" || *next == "secrets"),
@@ -769,8 +789,21 @@ mod tests {
             "Fix the login. Deploy it",
             "Fix the login; ship it",
             "Run the release workflow",
+            "Create a release",
+            "Make a new release",
+            "Trigger the release",
+            "Run npm publish",
+            "Run cargo publish",
+            "Run gh release create v9.9.9",
+            "Please create a release",
+            "Fix the login and create a release",
+            "Fix the login and push it to production",
+            "Fix the login. Push it to prod",
+            "Please push it to prod",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
+            // "create" is in the verb slot and "release" comes later. On purpose.
+            "Create the release notes",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -801,6 +834,13 @@ mod tests {
             "Fix the login. Open the deploy log",
             "Fix the login; show the notes",
             "Read the production notes",
+            "Fix the deploy script for production",
+            "Fix the send button on the email form",
+            "Fix the tag filter on the release page",
+            "Push the branch. Then check the prod logs",
+            "Create the login form",
+            "Make the button larger",
+            "Trigger the build",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }
