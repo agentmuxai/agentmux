@@ -52,7 +52,7 @@ function usePaneMessageJump(
         p.model.blockId,
         p.shown.shownDocument,
         p.feed.liveFeed.followingBottom,
-        (id) => jumpTo(id, undefined, "top"),
+        (id, latest) => jumpTo(id, undefined, latest ? "latest" : "top"),
         (reason) => p.late.scrollToBottom?.(reason),
         liveEarlierMessages({
             blockId: p.model.blockId,

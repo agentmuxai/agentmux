@@ -119,6 +119,7 @@ describe("Jump between person messages (palette)", () => {
             landOn: vi.fn(),
             takeOver: () => false,
             takeOverStart: () => false,
+            nextIsEnd: () => false,
         });
         expect(isCommandAvailable(entry("agent:message:previous"))).toBe(true);
         expect(isCommandAvailable(entry("agent:message:next"))).toBe(true);

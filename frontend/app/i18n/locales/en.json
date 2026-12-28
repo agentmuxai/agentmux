@@ -1323,6 +1323,8 @@
     "agentJump.previousTip": "Jump to your last message ({{key}})",
     "agentJump.next": "Go to your next message",
     "agentJump.nextTip": "Go to your next message ({{key}})",
+    "agentJump.toEnd": "To the end",
+    "agentJump.toEndTip": "To the end ({{key}})",
     "agentJump.noEarlier": "No earlier message",
     "agentJump.looking": "Loading earlier messages…",
     "agentJump.failed": "Couldn't load earlier messages. Press again to retry.",
