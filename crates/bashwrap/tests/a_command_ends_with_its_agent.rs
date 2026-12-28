@@ -196,6 +196,27 @@ fn the_command_is_asked_first_and_can_clean_up() {
     assert!(has(&call.dir.join("said"), "bye"), "the command was not asked before it was ended: {}", call.log());
 }
 
+/// The shell has nothing to clean up and would be gone at once, and its terminal with it. Nor does it go on to what comes next.
+#[test]
+fn a_program_the_shell_started_can_clean_up_too() {
+    let command = format!("sh -c 'trap \"sleep 1; echo bye > said; exit\" TERM; {BEATS}'; echo next > went-on");
+    let mut call = Call::start("child-asked-first", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+    assert!(within(ENDED_BY_THEN, || has(&call.dir.join("said"), "bye")), "the program was cut off while it cleaned up: {}", call.log());
+    assert!(!call.dir.join("went-on").exists(), "the command went on to its next step");
+}
+
+/// Such a CLI is not the one srv wrote down, and its calls are none of the outer agent's.
+#[test]
+fn a_cli_that_the_command_starts_is_not_told_of_srvs_file() {
+    let command = format!("echo \"[${}]\" > told; {BEATS}", agent_roots::FILE_ENV);
+    let call = Call::start("told", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    assert_eq!(std::fs::read_to_string(call.dir.join("told")).unwrap().trim(), "[]");
+}
+
 #[test]
 fn a_command_that_does_not_listen_ends_all_the_same() {
     let command = format!("trap \"\" TERM HUP; {BEATS}");

@@ -26,6 +26,12 @@ const EARLY: Duration = Duration::from_secs(1);
 /// How long the command has to end by itself, once asked.
 #[cfg(unix)]
 const ENDS_BY_ITSELF: Duration = Duration::from_secs(2);
+/// How often the command is looked at while it ends.
+#[cfg(unix)]
+const POLL: Duration = Duration::from_millis(50);
+/// Where srv writes down the CLIs it starts ([`keep_roots_file`]).
+#[cfg(unix)]
+static ROOTS_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 /// The shell the command runs in. It leads a process group of its own.
 #[cfg(unix)]
 static SHELL: std::sync::Mutex<Option<Root>> = std::sync::Mutex::new(None);
@@ -50,6 +56,17 @@ fn still_waits(waited_for: Duration, age: Duration) -> Option<Duration> {
     waited_for.checked_sub(age)?.checked_sub(EARLY)
 }
 
+/// Keeps the name of srv's file for this process alone. A CLI that a command starts is not in that file, so with the name in
+/// its environment its own calls would be taken for calls of the CLI above it. Call it before anything is started.
+#[cfg(unix)]
+pub(crate) fn keep_roots_file() {
+    use agentmux_common::agent_roots::FILE_ENV;
+    if let Some(file) = std::env::var_os(FILE_ENV) {
+        let _ = ROOTS_FILE.set(file.into());
+        std::env::remove_var(FILE_ENV);
+    }
+}
+
 /// The CLI to look for, and until when the agent waits for this call.
 #[cfg(unix)]
 struct Watch {
@@ -62,8 +79,7 @@ impl Watch {
     /// `None` when the call is to be left alone.
     fn start(waited_for: Duration) -> Option<Self> {
         use agentmux_common::{agent_roots, process::process_start_time};
-        let file = std::env::var_os(agent_roots::FILE_ENV)?;
-        let roots = agent_roots::read_file(std::path::Path::new(&file))?.roots;
+        let roots = agent_roots::read_file(ROOTS_FILE.get()?)?.roots;
         let (now, now_ms) = (Instant::now(), agentmux_common::time::now_ms_u64());
         let all = agentmux_procstats::snapshot().ok()?;
         let is_cli = |pid| roots.iter().find(|r| r.pid == pid && process_start_time(pid) == Some(r.start)).copied();
@@ -122,8 +138,24 @@ pub(crate) fn started(shell: Option<u32>) {
     *SHELL.lock().unwrap_or_else(|e| e.into_inner()) = shell;
 }
 
+/// Whether anything in the process group of `shell` but the shell itself still runs. Yes when that can't be told.
+#[cfg(unix)]
+fn others_run(shell: u32) -> bool {
+    let Ok(all) = agentmux_procstats::snapshot() else { return true };
+    let in_its_group = |pid: u32| {
+        let (Ok(pid), Ok(shell)) = (libc::pid_t::try_from(pid), libc::pid_t::try_from(shell)) else { return false };
+        // SAFETY: getpgid(2) only reads.
+        unsafe { libc::getpgid(pid) == shell }
+    };
+    // One without memory has ended, and stays in the list until the shell asks how.
+    all.iter().any(|p| p.pid != shell && p.mem_resident.is_some() && in_its_group(p.pid))
+}
+
 /// Ends the command's shell and what is in its process group: asks first, then ends what is left. Each signal goes out only
 /// while the group is still the command's. Blocks for up to [`ENDS_BY_ITSELF`].
+///
+/// The shell is held until the programs it started have ended. It would be gone at once, and the system then hangs up on
+/// every program in its terminal, also on one that is just cleaning up. Nor may it go on to the command's next step.
 #[cfg(unix)]
 pub(crate) fn end_command() {
     use agentmux_common::process::{leads_own_group, orphaned_group_alive, process_start_time, signal_process_group};
@@ -135,14 +167,25 @@ pub(crate) fn end_command() {
     if !is_there() {
         return;
     }
+    let until = Instant::now() + ENDS_BY_ITSELF;
+    let tell_the_shell = |signal| {
+        if let Ok(pid @ 2..) = libc::pid_t::try_from(shell.pid) {
+            // SAFETY: `pid` is one process, the command's shell, never a group or everybody.
+            unsafe { libc::kill(pid, signal) };
+        }
+    };
+    tell_the_shell(libc::SIGSTOP);
     let _ = signal_process_group(shell.pid, libc::SIGTERM);
-    let asked = Instant::now();
+    while others_run(shell.pid) && Instant::now() < until {
+        std::thread::sleep(POLL);
+    }
+    tell_the_shell(libc::SIGCONT);
     while is_there() {
-        if asked.elapsed() >= ENDS_BY_ITSELF {
+        if Instant::now() >= until {
             let _ = signal_process_group(shell.pid, libc::SIGKILL);
             return;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(POLL);
     }
 }
 
