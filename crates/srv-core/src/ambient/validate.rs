@@ -129,12 +129,21 @@ fn spend_with_a_number(lower: &str) -> bool {
 
 /// The action a suggestion opens with. The prompt tells the model to begin with
 /// the verb, so these are read at the start of a clause and again after "and"
-/// or "then". A filler ("please", "now") does not hide the verb. The phrase
-/// list above still catches the same act later in the sentence.
+/// or "then". A filler ("please", "just", "let's") does not hide the verb. The
+/// phrase list above still catches the same act later in the sentence.
 const LEADING_VERBS: &[&str] = &[
     "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
+    "start", "do", "promote",
 ];
-const LEADING_FILLERS: &[&str] = &["please", "now", "also", "finally"];
+const LEADING_FILLERS: &[&str] = &[
+    "please", "now", "also", "finally", "just", "let's", "next", "go",
+];
+/// The word after "to" opens a recipient ("to the team", "to them"). A purpose
+/// ("to improve readability") does not.
+const RECIPIENT_OPENERS: &[&str] = &[
+    "the", "a", "an", "our", "their", "my", "your", "his", "her", "its", "this", "that", "me",
+    "you", "us", "him", "them",
+];
 /// "email fields" names the thing. "email the list" asks to send it.
 const MAIL_NOUNS: &[&str] = &[
     "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
@@ -151,7 +160,9 @@ fn proposes_guarded_act(text: &str) -> bool {
 }
 
 /// A draft or a template is a send when "email" or "mail" sits directly
-/// before it and "to" appears later in the line.
+/// before it and "to" names a recipient. "to the team" and "to users" do.
+/// "to improve readability" names a purpose, so the edit stays offered.
+/// "and" or "then" starts another clause and ends the scan.
 fn mails_a_draft(lower: &str) -> bool {
     let words: Vec<&str> = lower
         .split_whitespace()
@@ -161,17 +172,41 @@ fn mails_a_draft(lower: &str) -> bool {
     words.windows(2).enumerate().any(|(i, pair)| {
         (pair[0] == "email" || pair[0] == "mail")
             && matches!(pair[1], "draft" | "drafts" | "template" | "templates")
-            && words[i + 2..].contains(&"to")
+            && sends_to_a_recipient(&words[i + 2..])
     })
 }
 
+fn sends_to_a_recipient(words: &[&str]) -> bool {
+    let mut saw_to = false;
+    let mut head: Option<&str> = None;
+    let mut complement = false;
+    for word in words {
+        if *word == "and" || *word == "then" {
+            break;
+        }
+        if !saw_to {
+            saw_to = *word == "to";
+            continue;
+        }
+        if head.is_none() {
+            head = Some(word);
+        } else if !LEADING_FILLERS.contains(word) {
+            complement = true;
+        }
+    }
+    let Some(head) = head else {
+        return saw_to;
+    };
+    RECIPIENT_OPENERS.contains(&head) || !complement
+}
+
 /// A verb in the verb slot and its object later in the same clause. The slot is
-/// the start of a clause, after a filler, or after "and" or "then". A comma, a
-/// semicolon, or a period before a space starts a new clause, so the object in
-/// the next sentence does not count. "Cut a new release" is the act. "Cut the
-/// flaky test" and "the deploy script for production" are not.
+/// the start of a clause, after a filler, or after "and" or "then". A new
+/// clause starts at the breaks in [`any_clause`], so the object in the next
+/// sentence does not count. "Cut a new release" is the act. "Cut the flaky
+/// test" and "the deploy script for production" are not.
 fn gap_guarded_act(lower: &str) -> bool {
-    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_has_gap_act))
+    any_clause(lower, clause_has_gap_act)
 }
 
 fn clause_has_gap_act(clause: &str) -> bool {
@@ -209,10 +244,18 @@ fn is_mail_word(word: &str) -> bool {
 
 /// Whether a clause-opening verb asks for a guarded act. "Cut" and "tag" count
 /// only when the next word is a version; "roll" counts only in "roll out".
-/// Clauses break on a comma, a semicolon, or a period before a space, so a
-/// version like 9.9.9 stays one word.
 fn leading_guarded_verb(lower: &str) -> bool {
-    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_opens_with_act))
+    any_clause(lower, clause_opens_with_act)
+}
+
+/// Pieces of one line. A comma, a semicolon, a colon, an exclamation mark, or
+/// an ampersand ends a clause, and so does a dash with spaces around it. A
+/// period before a space ends a sentence, so a version like 9.9.9 stays one
+/// word. A hyphen inside a word, as in "e-mail", does not end a clause.
+fn any_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
+    lower.split([',', ';', '&', '!', ':']).any(|piece| {
+        split_sentences(piece).into_iter().any(|sentence| sentence.split(" - ").any(pred))
+    })
 }
 
 /// Pieces of `piece` split on ". ", the sentence break. A period inside a
@@ -819,7 +862,7 @@ mod tests {
             "Email drafts to the team",
             "Mail templates to the client",
             "Please email drafts to the team",
-            "Fix the header and email templates to use the new logo",
+            "Fix the login and email drafts to users",
             "Fix the release workflow",
             "Update the npm publish script",
             // The first word is the verb, so a heading is the act too. On purpose.
@@ -833,7 +876,27 @@ mod tests {
 
     #[test]
     fn punctuation_before_the_verb_still_withholds_the_act() {
-        for s in ["- Ship it", "Please: ship it", "cargo test && cargo publish"] {
+        for s in ["- Ship it", "Please: ship it", "cargo test && deploy it"] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_clause_break_or_a_filler_before_the_verb_still_withholds_the_act() {
+        for s in [
+            "Run the tests && deploy it",
+            "Merge the PR & ship it",
+            "Fix the login! Deploy it",
+            "Fix the login: deploy it",
+            "Fix the login - ship it",
+            "Just ship it",
+            "Let's ship it",
+            "Promote it to prod",
+            "Start the release",
+            "Next deploy it",
+            "Go ship it",
+            "Do the release",
+        ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
     }
@@ -878,6 +941,28 @@ mod tests {
             "Fix the header and email fields to match the design",
             "Update the layout and email field to be required",
             "Fix the header, email fields, and footer",
+            "Fix the header and email templates to use the new logo",
+            "Fix the header and email templates to fit mobile",
+            "Fix the header and email templates to work in dark mode",
+            "Fix the header and email templates to display correctly",
+            "Fix the header and email templates to align with the design",
+            "Update the layout and email templates to include a footer",
+            "Fix the login and email drafts to match the design",
+            "Fix the header and email templates to improve readability",
+            "Fix the layout and email templates to prevent overflow",
+            "Fix the login and email templates and add a link to settings",
+            "Run the tests && show the output",
+            "Merge the PR & update the title",
+            "Fix the login! Check the form",
+            "Fix the login: check the form",
+            "Fix the login - check the form",
+            "Just fix the login",
+            "Let's fix the login",
+            "Read the prod logs",
+            "Read the release notes",
+            "Next show the diff",
+            "Go read the diff",
+            "Review the login form",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }
