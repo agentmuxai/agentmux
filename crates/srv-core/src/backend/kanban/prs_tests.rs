@@ -736,3 +736,73 @@ fn a_pull_request_a_person_puts_in_place_of_the_only_one_is_asked_about() {
     let asked: Vec<_> = due(&tasks, &Checked::default(), 6000).into_iter().map(|(id, pr)| (id, pr.number)).collect();
     assert_eq!(asked, [("t".to_string(), 13)]);
 }
+
+#[test]
+fn a_stale_sibling_is_read_before_another_repositorys_merge_can_block() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    let merging = PrRef { repo: "o/engine".into(), number: 7 };
+    let pending = unfinished_siblings_of(&s, "t", &merging);
+    assert_eq!(pending.len(), 1, "the unread row is still open");
+    assert_eq!(pending[0].number, 3);
+    assert!(pending[0].repo.eq_ignore_ascii_case("o/app"));
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &merging, false);
+    mark_merged(&s, "t", "o/app", 3, PrSource::Read, 5000);
+    assert!(unfinished_siblings_of(&s, "t", &merging).is_empty(), "a merged sibling is finished");
+    expect_close(&s, "t", &merging, true);
+}
+
+#[test]
+fn the_tasks_own_merge_does_not_ask_about_another_pull_request() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    s.work_card_pr_link("t", "o/app", 12, PrSource::Holder, 2500).unwrap();
+    s.work_card_pr_link("t", "o/engine", 8, PrSource::Event, 2600).unwrap();
+    let merging = PrRef { repo: "o/app".into(), number: 12 };
+    assert!(unfinished_siblings_of(&s, "t", &merging).is_empty());
+}
+
+#[test]
+fn a_sibling_is_read_only_when_the_merge_can_accept_the_task() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    s.work_card_pr_link("t", "o/engine", 7, PrSource::Holder, 2500).unwrap();
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    let merging = PrRef { repo: "o/engine".into(), number: 7 };
+    assert_eq!(unfinished_siblings_of(&s, "t", &merging).len(), 1, "the row is still unfinished");
+    assert!(siblings_to_read(&s, "t", &merging, true).is_empty(), "the task is not in Review");
+    let attempt = claim_as(&s, "ada", "uid-a", 2700);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    assert!(siblings_to_read(&s, "t", &merging, false).is_empty(), "closing on merge is off");
+    assert_eq!(siblings_to_read(&s, "t", &merging, true).len(), 1);
+}
+
+#[test]
+fn a_sibling_waits_its_own_interval_and_a_private_repository_is_skipped() {
+    let sibling = PrRef { repo: "o/app".into(), number: 3 };
+    let mut checked = Checked::default();
+    assert!(sibling_due(&checked, "t", &sibling, 0), "never asked");
+    checked.siblings.insert(sibling_look_key("t", &sibling), (1_000, Some(PrState::Open)));
+    assert!(!sibling_due(&checked, "t", &sibling, 1_000 + CHECK_EVERY_MS - 1));
+    assert!(sibling_due(&checked, "t", &sibling, 1_000 + CHECK_EVERY_MS));
+    assert!(sibling_due(&checked, "other", &sibling, 1_000), "another task has its own wait");
+    checked.siblings.insert(sibling_look_key("t", &sibling), (1_000, Some(PrState::Closed)));
+    assert!(!sibling_due(&checked, "t", &sibling, 1_000 + CHECK_EVERY_MS), "a closed one waits an hour");
+    assert!(sibling_due(&checked, "t", &sibling, 1_000 + CLOSED_CHECK_EVERY_MS));
+    checked.siblings.insert(sibling_look_key("t", &sibling), (1_000, Some(PrState::Missing)));
+    assert!(!sibling_due(&checked, "t", &sibling, 1_000 + CHECK_EVERY_MS), "a missing one waits an hour");
+    checked.private_repos.insert(sibling.repo.clone(), 0);
+    assert!(!sibling_due(&checked, "t", &sibling, PRIVATE_FOR_MS - 1), "a private repository is set aside");
+    assert!(sibling_due(&checked, "t", &sibling, PRIVATE_FOR_MS));
+    checked.siblings.insert(sibling_look_key("gone", &sibling), (1, None));
+    let live: std::collections::HashSet<&str> = ["t"].into_iter().collect();
+    retain_live(&mut checked, &live);
+    assert!(checked.siblings.contains_key(&sibling_look_key("t", &sibling)));
+    assert!(!checked.siblings.contains_key(&sibling_look_key("gone", &sibling)));
+}
