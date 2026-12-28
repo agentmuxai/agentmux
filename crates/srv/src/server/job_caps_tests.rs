@@ -325,6 +325,11 @@ async fn an_agent_cannot_resume_a_drone_trigger_that_messages_a_provider_with_no
         let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "action": "resume" }))).await;
 
         assert_eq!(status, expected, "{target}: {v}");
+        if expected == StatusCode::BAD_REQUEST {
+            let error = v["error"].as_str().unwrap_or("");
+            assert!(error.contains("press Resume on this trigger"), "{error}");
+            assert!(!error.contains("create it from the drone's When to run editor"), "{error}");
+        }
         state.cron_scheduler.cancel_job(&id);
     }
 }
@@ -358,6 +363,11 @@ async fn a_saved_off_drone_trigger_is_turned_on_by_the_person_and_not_by_an_agen
         let id = saved_off(target, &format!("Edit {target}"), "agent:caps-owner");
         let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "enabled": true }))).await;
         assert_eq!(status, expected, "{target}: {v}");
+        if expected == StatusCode::FORBIDDEN {
+            let error = v["error"].as_str().unwrap_or("");
+            assert!(error.contains("press Resume on this trigger"), "{error}");
+            assert!(!error.contains("create it from the drone's When to run editor"), "{error}");
+        }
         state.cron_scheduler.cancel_job(&id);
     }
 
@@ -367,6 +377,9 @@ async fn a_saved_off_drone_trigger_is_turned_on_by_the_person_and_not_by_an_agen
         let id = saved_off("uid-caps-codex", name, by);
         let (status, v) = send(&state, Some(&owner), Method::PATCH, &format!("/agentmux/jobs/{id}"), Some(json!({ "action": "resume" }))).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{by}: {v}");
+        let error = v["error"].as_str().unwrap_or("");
+        assert!(error.contains("press Resume on this trigger"), "{by}: {error}");
+        assert!(!error.contains("create it from the drone's When to run editor"), "{by}: {error}");
         let (status, v) = crate::server::cron::patch_job(&state, None, &id, json!({ "action": "resume" }), person);
         assert_eq!(status, StatusCode::OK, "{by}: {}", v.0);
         state.cron_scheduler.cancel_job(&id);
