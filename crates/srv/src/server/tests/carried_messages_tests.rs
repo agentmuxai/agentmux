@@ -9,7 +9,19 @@ use crate::backend::message_origin::MessageOrigin;
 use crate::server::carried_messages::deliver;
 
 fn other(text: &str) -> WaitingOther {
-    WaitingOther { text: text.to_string(), origin: MessageOrigin::from_sender("agent1"), notes: Vec::new(), recorded: false, expires_at_ms: None }
+    WaitingOther { text: text.to_string(), origin: MessageOrigin::from_sender("agent1"), files: Vec::new(), notes: Vec::new(), recorded: false, expires_at_ms: None }
+}
+
+/// A file as one sent with a message is stored.
+async fn stored_file(state: &AppState, bytes: &str) -> crate::backend::rpc_types::AttachmentRef {
+    use sha2::Digest;
+    let id = hex::encode(sha2::Sha256::digest(bytes.as_bytes()));
+    let dir = tempfile::tempdir().unwrap();
+    let tmp = dir.path().join("note.txt");
+    std::fs::write(&tmp, bytes).unwrap();
+    let file = crate::backend::rpc_types::AttachmentRef { id, name: "note.txt".into() };
+    crate::server::attachments::start(state).store_undecoded(tmp, file.id.clone(), file.name.clone()).await.unwrap();
+    file
 }
 
 fn next(agent: &Agent) -> Option<String> {
@@ -119,11 +131,17 @@ async fn nothing_is_given_to_the_pane_an_agent_is_leaving() {
 /// message takes. The agent gets it in its new pane, behind what waited before; what the person sent goes to the message box.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn what_others_send_during_a_move_goes_with_the_agent() {
+    use crate::backend::attachments::prompt;
     use crate::backend::reactive::SenderDelivery;
+    use crate::backend::supervisor::{send_gate, watcher};
+    use crate::server::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+    use crate::server::app_api::fleet::deliver_turn_with_files;
     use crate::bootstrap::{route_agent_message_from, AgentRoute};
+    send_gate::set_leaving(crate::server::leaving_pane::is_leaving);
     for kind in ["acp", "msp", "app-server", "subprocess"] {
         let state = test_state();
         let Some(agent) = Agent::new(kind) else { return };
+        let file = stored_file(&state, &format!("for {}", agent.uid)).await;
         let holder = agent.pane(&state, None);
         show(&state, &holder);
         if kind == "subprocess" {
@@ -142,6 +160,13 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
         from_agent(&state, &holder, "during one").await;
         let route = route_agent_message_from(&holder, "during two", None, MessageOrigin::from_sender("agent1"), &[], None);
         assert!(matches!(route, Ok(AgentRoute::Sent(SenderDelivery::Deferred))), "{kind}: it waits");
+        let deps = AgentTurnDeps::from_state(&state);
+        deliver_turn_with_files(&deps, holder.clone(), "during three".into(), MessageOrigin::broadcast(), vec![file.clone()]).await.unwrap();
+        // What the Supervisor wants continued ends with the move: dropped on both of its ways, and not carried either.
+        let dropped = Err(send_gate::NO_LONGER_WANTED.to_string());
+        assert_eq!(watcher::deliver(&holder, "go on").await, dropped, "{kind}");
+        let turn = run_agent_turn(&deps, holder.clone(), "go on".into(), None, TurnRegistration::Skip, MessageOrigin::supervisor(), Vec::new());
+        assert_eq!(turn.await, dropped, "{kind}");
         message(&state, &holder).await.unwrap();
         let left = blockcontroller::get_controller(&holder).unwrap();
         assert!(left.take_waiting_others().is_empty() && left.take_waiting_typed().is_empty(), "{kind}: nothing waits there");
@@ -150,7 +175,7 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
         in_a_turn(&holder, false);
         moving.await.unwrap().unwrap();
         // The first starts a process of its own where each turn is one, and the others wait there for theirs.
-        let wanted = if kind == "subprocess" { vec!["during one", "during two"] } else { vec!["before", "during one", "during two"] };
+        let wanted = if kind == "subprocess" { vec!["during one", "during two", "during three"] } else { vec!["before", "during one", "during two", "during three"] };
         let mut there = Vec::new();
         for _ in 0..200 {
             there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default().into_iter().map(|m| m.text));
@@ -159,6 +184,9 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
+        let with_file = there.last().and_then(|text| prompt::split(text)).unwrap_or_else(|| panic!("{kind}: no file came: {there:?}"));
+        assert_eq!((with_file.text, with_file.files), ("during three", vec![file]), "{kind}");
+        *there.last_mut().unwrap() = "during three".to_string();
         assert_eq!(there, wanted, "{kind}");
         assert_eq!(next(&agent), None, "{kind}: each once");
         assert_eq!(agent.starts(2).await, 2, "{kind}: once in each pane");
@@ -202,5 +230,39 @@ async fn a_per_turn_agent_whose_turn_is_being_prepared_is_not_started_in_a_secon
     drop(prepared);
     let refused = message(&state, &second).await.unwrap_err();
     assert!(refused.contains("already open in another pane"), "now the process says it: {refused}");
+    end(&[&first, &second]);
+}
+
+/// Move here, asked for while the other pane prepares a turn: there is no process to stop yet, and one would start there after the
+/// move. The move waits for it, and leaves the agent where it is when that takes too long.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_waits_for_a_turn_that_is_being_prepared_in_the_other_pane() {
+    use crate::server::agent_move_here::move_here;
+    let state = test_state();
+    let Some(agent) = Agent::new("subprocess") else { return };
+    let (first, second) = (agent.pane(&state, None), agent.pane(&state, None));
+    show(&state, &first);
+    show(&state, &second);
+    let meta = state.mstore.must_get::<Block>(&first).unwrap().meta;
+    let prepared = blockcontroller::one_live_pane::claim_turn(&state.mstore, &first, &meta).unwrap();
+    message(&state, &second).await.unwrap_err();
+    let refused = move_here(&state, &second).await.unwrap_err();
+    assert!(refused.contains("did not let go in time"), "{refused}");
+    assert!(says_open_elsewhere(&state, &second) && !says_open_elsewhere(&state, &first), "it stays in the first");
+
+    let moving = tokio::spawn({
+        let (state, second) = (state.clone(), second.clone());
+        async move { move_here(&state, &second).await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(!moving.is_finished());
+    message(&state, &first).await.unwrap();
+    assert_eq!(agent.starts(1).await, 1);
+    drop(prepared);
+    in_a_turn(&first, false);
+    assert_eq!(moving.await.unwrap().unwrap().from_block.as_deref(), Some(first.as_str()));
+    assert_ne!(status(&first), "running");
+    message(&state, &second).await.unwrap();
+    assert_eq!((agent.starts(2).await, status(&second).as_str()), (2, "running"));
     end(&[&first, &second]);
 }

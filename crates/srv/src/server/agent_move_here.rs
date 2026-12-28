@@ -26,6 +26,8 @@ use super::AppState;
 
 /// How long the holder's turn in flight may finish before its CLI process is killed.
 const MOVE_GRACE: Duration = Duration::from_secs(10);
+/// How long another pane that is starting the agent may take to have its process.
+const START_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 /// How long the claimant waits for the holder's lease to drop after the process is told to stop.
 const MOVE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 25 });
 
@@ -89,6 +91,7 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     };
     // Until it is in its new pane, or stays: a message given to it now would run, or start it again, in the pane it leaves.
     let held_back = hold_back(&uid).await;
+    let_go_of_a_start(&uid, block_id, only_from.is_none()).await?;
     let running = one_live_pane::runs_in(mstore, &uid, block_id);
     if let Some(other) = running.as_deref().filter(|pane| only_from.is_some_and(|only| only != *pane)) {
         return Err(format!("pane {other} runs the agent"));
@@ -123,7 +126,7 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
                 if let Some(leaving) = leaving {
                     leaving.hand_over(waiting, |words| give(holder, holder, words));
                 }
-                return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
+                return Err(NOT_IN_TIME.to_string());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -148,6 +151,22 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     }
     let others_wait_for = waiting_others::agents().contains(&uid).then_some(uid);
     Ok(Moved { from, start_here, others_wait_for, held_back })
+}
+
+const NOT_IN_TIME: &str = "The other pane did not let go in time. Try again in a few seconds.";
+
+/// Another pane is starting agent `uid`, or preparing a turn of it (a container can take minutes): it has no process to stop yet,
+/// and would have one after the move. With `wait` it is given [`START_WAIT`]; the pane keeps the agent if it takes longer.
+async fn let_go_of_a_start(uid: &str, block_id: &str, wait: bool) -> Result<(), String> {
+    let deadline = Instant::now() + if wait { START_WAIT } else { Duration::ZERO };
+    while let Some(starting) = one_live_pane::starting_in(uid, block_id) {
+        if Instant::now() >= deadline {
+            tracing::info!(starting, block_id, "agent_admission.move_here: the other pane is still starting the agent");
+            return Err(NOT_IN_TIME.to_string());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Ok(())
 }
 
 /// What is sent to agent `uid` goes to pane `block_id` from now on, and not to `from`, the pane it came from. A typed turn does

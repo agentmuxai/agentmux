@@ -170,6 +170,13 @@ pub fn refusal(store: &Store, block_id: &str, meta: &MetaMapType) -> Option<Stri
 /// process being up, a second start of the agent finds it here.
 static STARTING: LazyLock<Mutex<HashMap<String, (String, usize)>>> = LazyLock::new(Default::default);
 
+/// The pane, other than `except`, that is starting `agent` now or preparing a turn of it. It has no process yet, so [`runs_in`]
+/// does not know it.
+pub fn starting_in(agent: &str, except: &str) -> Option<String> {
+    let starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    starting.get(agent).map(|(pane, _)| pane.clone()).filter(|pane| pane != except)
+}
+
 /// Held by a controller's `start` until its process runs (its status says so from then on) or did not start.
 pub struct Claim(String);
 

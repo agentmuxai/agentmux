@@ -203,7 +203,7 @@ pub async fn run_agent_turn_joining(
     joins_turn: Option<u64>,
     resend: bool,
 ) -> Result<(), String> {
-    if crate::server::leaving_pane::keep(&block_id, &message, &from, &attachments, None, resend) {
+    if steps::goes_with_its_agent(&block_id, &message, &from, &attachments, resend)? {
         return Ok(());
     }
     let ctrl = blockcontroller::get_controller(&block_id)

@@ -137,12 +137,20 @@ async fn end_expired(state: &AppState, uid: &str) {
     }
 }
 
+/// [`end_expired`], unless the agent is being given its messages now: the one under way is not over while it goes, and that pass
+/// looks for itself.
+async fn end_expired_unless_giving(state: &AppState, uid: &str) {
+    if let Some(_giving) = Giving::to(uid) {
+        end_expired(state, uid).await;
+    }
+}
+
 /// Give agent `uid` one message. Whether that one is done with, and the next can be given.
 async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str, message: &WaitingOther) -> bool {
     held_notes::put_back(block_id, message.notes.clone());
     let id = id_of(uid, message);
     let said = Arc::new(Mutex::new(waiting_others::refusal(uid, block_id)));
-    let turn = run_agent_turn_joining(deps, block_id.to_string(), message.text.clone(), None, TurnRegistration::Register, message.origin.clone(), Vec::new(), None, message.recorded);
+    let turn = run_agent_turn_joining(deps, block_id.to_string(), message.text.clone(), None, TurnRegistration::Register, message.origin.clone(), message.files.clone(), None, message.recorded);
     let mut turn = std::pin::pin!(TRYING.scope(Trying { uid: uid.to_string(), said: said.clone() }, turn));
     // Named, as a held message's try is: once the lead has been told why one failed, the next ones say nothing.
     let sent = std::future::poll_fn(|cx| as_held_try(&id, || turn.as_mut().poll(cx))).await;
@@ -194,7 +202,7 @@ pub(crate) fn install(state: &AppState) {
             tokio::time::sleep(LOOK_EVERY).await;
             for uid in waiting_others::agents() {
                 // Also of an agent that can't be reached, or whose next try is a while off.
-                end_expired(&state, &uid).await;
+                end_expired_unless_giving(&state, &uid).await;
                 if waiting_others::due(&uid, now_ms()) {
                     look(&state, &uid).await;
                 }
@@ -206,6 +214,20 @@ pub(crate) fn install(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_message_does_not_run_out_of_time_while_it_is_given() {
+        let (state, uid) = (crate::server::tests::test_state(), format!("uid-{}", uuid::Uuid::new_v4()));
+        let origin = crate::backend::message_origin::MessageOrigin::from_sender("agent1");
+        let late = WaitingOther { text: "late".into(), origin, files: Vec::new(), notes: Vec::new(), recorded: false, expires_at_ms: Some(now_ms() - 1) };
+        waiting_others::carry(&uid, vec![late.clone()], now_ms());
+        let giving = Giving::to(&uid).unwrap();
+        end_expired_unless_giving(&state, &uid).await;
+        assert_eq!(waiting_others::next_for(&uid), Some(late));
+        drop(giving);
+        end_expired_unless_giving(&state, &uid).await;
+        assert_eq!(waiting_others::next_for(&uid), None);
+    }
 
     #[tokio::test]
     async fn a_move_waits_for_the_message_that_is_being_given() {

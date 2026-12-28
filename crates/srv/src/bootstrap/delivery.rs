@@ -50,6 +50,7 @@ pub(crate) fn route_agent_message_from(
     inline: &[serde_json::Value],
     expires_at_ms: Option<i64>,
 ) -> Result<AgentRoute, String> {
+    // `inline` is not kept: each picture is a file the list in the text names as well.
     if crate::server::leaving_pane::keep(block_id, message, &from, &[], expires_at_ms, false) {
         return Ok(AgentRoute::Sent(reactive::SenderDelivery::Deferred));
     }
@@ -277,6 +278,7 @@ fn start_after_sign_in(
 /// a turn for an agent whose controller takes one per message.
 fn install_supervisor(state: &AppState, deps: crate::server::agent_handlers::AgentTurnDeps) {
     crate::server::judge_route::install(state);
+    backend::supervisor::send_gate::set_leaving(crate::server::leaving_pane::is_leaving);
     install_supervisor_turn_starter(deps);
 }
 

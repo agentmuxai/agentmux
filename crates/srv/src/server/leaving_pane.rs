@@ -111,6 +111,11 @@ impl Drop for Leaving {
     }
 }
 
+/// Whether the agent of pane `block_id` is on its way to another one.
+pub(crate) fn is_leaving(block_id: &str) -> bool {
+    leaving().contains_key(block_id)
+}
+
 /// A message on its way to the agent in pane `block_id`, whoever sent it and by whatever way, before anything takes it. Kept
 /// (`true`) when the agent is leaving that pane.
 pub(crate) fn keep(block_id: &str, message: &str, from: &MessageOrigin, files: &[AttachmentRef], expires_at_ms: Option<i64>, resend: bool) -> bool {
@@ -120,7 +125,7 @@ pub(crate) fn keep(block_id: &str, message: &str, from: &MessageOrigin, files: &
     if persons {
         going.kept.push((None, Typed { text: message.to_string(), files: files.to_vec(), ..Default::default() }));
     } else {
-        going.others.push(WaitingOther { text: message.to_string(), origin: from.clone(), notes: Vec::new(), recorded: resend, expires_at_ms });
+        going.others.push(WaitingOther { text: message.to_string(), origin: from.clone(), files: files.to_vec(), notes: Vec::new(), recorded: resend, expires_at_ms });
     }
     tracing::info!(block_id, to = %going.to, persons, "sent to a pane its agent is leaving: it goes with the agent");
     true

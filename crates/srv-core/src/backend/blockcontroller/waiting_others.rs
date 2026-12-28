@@ -13,7 +13,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use super::waiting_typed::typed_words;
+use crate::backend::blockcontroller::health::TriggerKind;
 use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+use crate::backend::rpc_types::AttachmentRef;
 
 /// How long a message is carried for an agent that can't take it: as long as one is held for an agent that isn't running.
 pub const KEEP_MS: i64 = agentmux_common::jekt_windows::HELD_TTL_MS;
@@ -28,6 +30,8 @@ pub struct WaitingOther {
     /// The message as the agent would have been given it, without the notes srv appended.
     pub text: String,
     pub origin: MessageOrigin,
+    /// The files sent with it that its text does not name yet. One that waited in a queue has their list in its text.
+    pub files: Vec<AttachmentRef>,
     /// srv's notes that went with it, with their keys: held again for the agent's next message.
     pub notes: Vec<(String, String)>,
     /// The transcript has it already: it was written there when it was queued.
@@ -44,7 +48,7 @@ impl WaitingOther {
         let text = message.strip_suffix(&appended).filter(|_| !record.notes.is_empty()).unwrap_or(message).to_string();
         // A queue that keeps no keys: a note is its own.
         let notes = record.notes.iter().map(|note| (note.clone(), note.clone())).collect();
-        Some(Self { text, origin: record.origin.clone(), notes, recorded: recorded || record.resend, expires_at_ms: None })
+        Some(Self { text, origin: record.origin.clone(), files: Vec::new(), notes, recorded: recorded || record.resend, expires_at_ms: None })
     }
 
     fn from_person_in(&self, person_ids: &[String]) -> bool {
@@ -81,8 +85,10 @@ impl Queue {
     }
 }
 
-/// Carry `messages` for `agent`, behind what is carried for it already.
-pub fn carry(agent: &str, messages: Vec<WaitingOther>, now_ms: i64) {
+/// Carry `messages` for `agent`, behind what is carried for it already. Not a continuation of the Supervisor: the run it was
+/// decided in is over once the agent leaves its pane.
+pub fn carry(agent: &str, mut messages: Vec<WaitingOther>, now_ms: i64) {
+    messages.retain(|m| m.origin.kind != TriggerKind::Supervisor);
     if agent.is_empty() || messages.is_empty() {
         return;
     }
