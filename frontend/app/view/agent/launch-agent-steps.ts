@@ -177,8 +177,9 @@ export function launchAgentColor(agent: AgentDefinition, contentMap: Record<stri
 }
 
 /**
- * The backdrop the pane is born with: the agent's saved one, else one that follows the border, saved
- * (assign-if-missing). Templates get none. Undefined leaves the pane as it is: this agent's own pane, launched
+ * The backdrop the pane is born with: the agent's saved one, else one that follows the border. That default is not saved
+ * here: a content write rewrites the agent's shared definition from this data folder, which may be older, and may not
+ * show a choice the definition already has. Templates get none. Undefined leaves the pane as it is: this agent's own pane, launched
  * again, keeps the backdrop it has, or its None. A pane only named for the agent (a quick fork, an open by
  * link) has had no launch yet: a launch is what writes `controller`.
  */
@@ -190,17 +191,7 @@ export function launchAgentBackdrop(
 ): BackdropMeta | null | undefined {
     if (agent.is_seeded === 1) return null;
     if (paneMeta?.agentId === agent.id && paneMeta.controller) return undefined;
-    let stored = contentMap[AGENT_BACKDROP_CONTENT]?.trim();
-    if (!stored) {
-        stored = FOLLOW_BORDER;
-        RpcApi.SetAgentContentCommand(TabRpcClient, {
-            agent_id: agent.id,
-            content_type: AGENT_BACKDROP_CONTENT,
-            content: stored,
-        }).catch((e: any) => {
-            Logger.warn("agent", "Failed to persist the agent's backdrop", { error: String(e) });
-        });
-    }
+    const stored = contentMap[AGENT_BACKDROP_CONTENT]?.trim() || FOLLOW_BORDER;
     // The hue of the border the pane shows: its own pick, which a launch leaves in place, else the agent's color.
     const picked = slotOf((paneMeta?.["frame:color"] ?? paneMeta?.["frame:hue"]) as string | number | undefined);
     return agentBackdrop(stored, picked?.hex ?? agentColor);

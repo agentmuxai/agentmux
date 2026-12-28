@@ -10,7 +10,8 @@
 //! from one that never had one, so it gets one once; from then on None is saved with the agent.
 //!
 //! It never stops the start: what can't be read or written is skipped and logged, and opening the agent saves the
-//! same default. A backdrop already saved with an agent is never changed.
+//! same default. An agent's shared definition may be newer than this data folder's copy of it, so nothing in it
+//! changes but the backdrop, and only where it has none; where it has one, that is the agent's choice here too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ impl Migration for M0061AgentBackdrop {
         }
         let done = Store::open(&ctx.channel_store_path).and_then(|store| {
             attach_shared_definitions(&store);
-            apply(&store, &|content| store.agent_content_set(content))
+            apply(&store, &|content| store.agent_content_give(content))
         });
         if let Err(e) = done {
             tracing::warn!(error = %e, "agent_backdrop: not done; an agent gets its backdrop when it is next opened");
@@ -66,8 +67,8 @@ fn attach_shared_definitions(store: &Store) {
     }
 }
 
-/// `save` writes an agent's content; a test makes it fail for one agent.
-fn apply(store: &Store, save: &dyn Fn(&AgentContent) -> Result<(), StoreError>) -> Result<(), StoreError> {
+/// `save` gives an agent its backdrop and says which is then in force; a test makes it fail for one agent.
+fn apply(store: &Store, save: &dyn Fn(&AgentContent) -> Result<String, StoreError>) -> Result<(), StoreError> {
     let agents = store.agent_def_list()?;
     // All the panes are read before any agent is given one: a pick that can't be seen must not be written over.
     let mut blocks = store.get_all::<Block>()?;
@@ -92,7 +93,7 @@ fn give(
     store: &Store,
     agent: &AgentDefinition,
     panes: Vec<Block>,
-    save: &dyn Fn(&AgentContent) -> Result<(), StoreError>,
+    save: &dyn Fn(&AgentContent) -> Result<String, StoreError>,
 ) -> Result<(), StoreError> {
     let content = |content_type: &str| -> Result<Option<String>, StoreError> {
         Ok(store
@@ -100,21 +101,16 @@ fn give(
             .map(|c| c.content.trim().to_string())
             .filter(|c| !c.is_empty()))
     };
-    let saved = match content(CONTENT_TYPE)? {
-        Some(saved) => saved,
-        None => {
-            let value = common_pick(&panes).unwrap_or_else(|| FOLLOW_BORDER.to_string());
-            save(&AgentContent {
-                agent_id: agent.id.clone(),
-                content_type: CONTENT_TYPE.to_string(),
-                content: value.clone(),
-                updated_at: agentmux_common::time::now_ms(),
-            })?;
-            value
-        }
-    };
-    // With a pick of its own, or none, the panes stay as the person has them.
-    if saved != FOLLOW_BORDER {
+    let value = content(CONTENT_TYPE)?.or_else(|| common_pick(&panes)).unwrap_or_else(|| FOLLOW_BORDER.to_string());
+    let saved = save(&AgentContent {
+        agent_id: agent.id.clone(),
+        content_type: CONTENT_TYPE.to_string(),
+        content: value.clone(),
+        updated_at: agentmux_common::time::now_ms(),
+    })?;
+    // With a pick of its own, or none, the panes stay as the person has them; one the shared definition already had
+    // reaches the panes with none.
+    if saved != FOLLOW_BORDER && saved == value {
         return Ok(());
     }
     let color = content("ui:color")?.unwrap_or_default();
@@ -122,7 +118,7 @@ fn give(
         if pane.meta.contains_key(META_KEY) || !obj::meta_get_string(&pane.meta, "bg", "").is_empty() {
             continue;
         }
-        if let Some(record) = record_for(FOLLOW_BORDER, &border_color(&pane, &color)) {
+        if let Some(record) = record_for(&saved, &border_color(&pane, &color)) {
             pane.meta.insert(META_KEY.to_string(), record);
             if let Err(e) = store.update(&mut pane) {
                 tracing::warn!(block_id = %pane.oid, error = %e, "agent_backdrop: skipped a pane");
@@ -160,7 +156,8 @@ fn common_pick(panes: &[Block]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::agent_backdrop::NONE;
+    use crate::backend::agent_backdrop::{for_new_pane, NONE};
+    use crate::backend::storage::skills::AgentSkill;
     use crate::backend::obj::MetaMapType;
     use crate::backend::storage::agents::test_agent_def;
     use serde_json::json;
@@ -214,7 +211,7 @@ mod tests {
     }
 
     fn run(store: &Store) {
-        apply(store, &|content| store.agent_content_set(content)).unwrap();
+        apply(store, &|content| store.agent_content_give(content)).unwrap();
     }
 
     #[test]
@@ -320,7 +317,7 @@ mod tests {
             if content.agent_id == failing {
                 return Err(StoreError::NotFound);
             }
-            store.agent_content_set(content)
+            store.agent_content_give(content)
         })
         .unwrap();
 
@@ -342,5 +339,143 @@ mod tests {
             channel_store_path: path,
         };
         M0061AgentBackdrop.up(&ctx).unwrap();
+    }
+
+    /// A definition as one data folder has it, at the version of the app that last wrote it.
+    fn copy_of_agent(store: &Store, version: &str, provider: &str, color: &str) -> String {
+        let mut def = test_agent_def("shared-agent", &format!("{version} name"), provider, "host", 1, "");
+        def.slug = String::new();
+        def.working_directory = format!("/{version}");
+        def.environment = format!("X={version}");
+        store.agent_def_insert(&mut def).unwrap();
+        set(store, &def.id, "ui:color", &hex(color));
+        set(store, &def.id, "agentmd", &format!("{version} instructions"));
+        store
+            .agent_skill_insert(&AgentSkill {
+                id: format!("{version}-skill"),
+                agent_id: def.id.clone(),
+                name: version.to_string(),
+                trigger: String::new(),
+                skill_type: "prompt".to_string(),
+                description: String::new(),
+                content: format!("{version} skill"),
+                created_at: 1,
+            })
+            .unwrap();
+        def.id
+    }
+
+    fn definitions(dir: &std::path::Path) -> Arc<DefinitionStore> {
+        Arc::new(DefinitionStore::open(dir.to_path_buf()).unwrap())
+    }
+
+    /// Two data folders sharing one definitions folder: the first published the agent, the second has an older copy of it.
+    fn two_folders(dir: &std::path::Path) -> (Store, Store, String) {
+        let first = Store::open_in_memory().unwrap();
+        first.set_def_registry(definitions(dir));
+        let id = copy_of_agent(&first, "new", "codex", "teal");
+        let second = Store::open_in_memory().unwrap();
+        copy_of_agent(&second, "old", "claude", "rose");
+        second.set_def_registry(definitions(dir));
+        (first, second, id)
+    }
+
+    fn record_bytes(dir: &std::path::Path, id: &str) -> Vec<u8> {
+        std::fs::read(dir.join(format!("{id}.json"))).unwrap()
+    }
+
+    fn record(dir: &std::path::Path, id: &str) -> Value {
+        serde_json::from_slice(&record_bytes(dir, id)).unwrap()
+    }
+
+    /// `record` with the backdrop taken out, and the backdrop it had.
+    fn split_backdrop(mut record: Value) -> (Value, Option<String>) {
+        fn take(value: &mut Value, found: &mut Option<String>) {
+            let Some(map) = value.as_object_mut() else { return };
+            for (key, inner) in map.iter_mut() {
+                match inner {
+                    Value::Array(blobs) if key == "content" => blobs.retain(|blob| {
+                        let ours = blob["content_type"] == CONTENT_TYPE;
+                        if ours {
+                            *found = blob["content"].as_str().map(str::to_string);
+                        }
+                        !ours
+                    }),
+                    other => take(other, found),
+                }
+            }
+        }
+        let mut found = None;
+        take(&mut record, &mut found);
+        (record, found)
+    }
+
+    #[test]
+    fn an_older_data_folder_adds_only_the_backdrop_to_the_shared_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, second, id) = two_folders(dir.path());
+        let before = record(dir.path(), &id);
+
+        run(&second);
+
+        let (rest, added) = split_backdrop(record(dir.path(), &id));
+        assert_eq!(rest, before);
+        assert_eq!(added.as_deref(), Some(FOLLOW_BORDER));
+        assert_eq!(saved(&second, &id).as_deref(), Some(FOLLOW_BORDER));
+    }
+
+    #[test]
+    fn a_backdrop_chosen_in_one_data_folder_is_kept_and_used_in_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second, id) = two_folders(dir.path());
+        set(&first, &id, CONTENT_TYPE, &hue("amber").to_string());
+        agent_pane(&second, "p1", &id, json!({}));
+        let before = record_bytes(dir.path(), &id);
+
+        run(&second);
+
+        assert_eq!(record_bytes(dir.path(), &id), before);
+        assert_eq!(saved(&second, &id), Some(hue("amber").to_string()));
+        assert_eq!(backdrop(&second, "p1"), Some(hue("amber")));
+    }
+
+    #[test]
+    fn an_agent_known_only_by_its_shared_record_gets_only_the_backdrop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, _second, id) = two_folders(dir.path());
+        let elsewhere = Store::open_in_memory().unwrap();
+        elsewhere.set_def_registry(definitions(dir.path()));
+        let before = record(dir.path(), &id);
+
+        run(&elsewhere);
+
+        let (rest, added) = split_backdrop(record(dir.path(), &id));
+        assert_eq!(rest, before);
+        assert_eq!(added.as_deref(), Some(FOLLOW_BORDER));
+    }
+
+    #[test]
+    fn a_shared_record_that_cannot_be_read_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, second, id) = two_folders(dir.path());
+        std::fs::write(dir.path().join(format!("{id}.json")), b"{").unwrap();
+
+        run(&second);
+
+        assert_eq!(record_bytes(dir.path(), &id), b"{");
+        assert_eq!(saved(&second, &id), None);
+    }
+
+    #[test]
+    fn opening_an_agent_writes_no_more_of_the_shared_record_than_the_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, second, id) = two_folders(dir.path());
+        let before = record(dir.path(), &id);
+
+        assert_eq!(for_new_pane(&second, &id, false, &hex("teal")), Some(hue("teal")));
+
+        let (rest, added) = split_backdrop(record(dir.path(), &id));
+        assert_eq!(rest, before);
+        assert_eq!(added.as_deref(), Some(FOLLOW_BORDER));
     }
 }
