@@ -70,6 +70,8 @@ mod child_env;
 mod container_verbs;
 mod bash_path;
 mod bash_wrap;
+#[cfg(any(unix, test))]
+mod cli_watch;
 mod gate;
 mod hold;
 mod cwd_state;

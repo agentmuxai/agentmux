@@ -1,0 +1,250 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! The real program, on macOS and Linux: when an agent's CLI goes in the middle of a call it waits for, the call's command
+//! ends; every other command goes on (`cli_watch.rs`).
+//!
+//! The CLI is a shell script here. It is written down as srv writes one down, waits until it is, and then starts the wrapper
+//! as the CLI does: as its shell prefix, with the record its hook left.
+
+#![cfg(unix)]
+
+// This binary must hold this checkout's code (`agentmux_common::checkout`).
+agentmux_common::checkout_guard!();
+
+#[allow(dead_code)]
+mod own_files;
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use agentmux_common::agent_roots::{self, AgentRoots, Root};
+use agentmux_common::process::process_start_time;
+use agentmux_common::time::now_ms_u64;
+
+/// How long a test waits for something that should come soon. A busy machine starts programs late.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// A command that was to be ended has ended this long after its CLI went, also one that is asked first and doesn't listen.
+const ENDED_BY_THEN: Duration = Duration::from_secs(6);
+/// Longer than any test runs.
+const LONG: Option<u64> = Some(300_000);
+
+/// What the CLI starts for the call: the wrapper itself.
+const DIRECTLY: &str = "\"$WRAPPER\" \"$SCRIPT\"";
+/// Or a shell that is slow to start and stays above the wrapper.
+const THROUGH_A_SLOW_SHELL: &str = "sh -c 'sleep 3; \"$WRAPPER\" \"$SCRIPT\"; :'";
+
+/// Leaves a beat about ten times a second until the file `stop` is there, or for a minute.
+const BEATS: &str = "i=0; while [ $i -lt 600 ] && [ ! -e stop ]; do echo $i >> beats; echo \"line $i\"; i=$((i+1)); sleep 0.1; done";
+
+struct Call {
+    dir: PathBuf,
+    cli: Child,
+}
+
+/// How the agent made the call.
+#[derive(Clone, Copy)]
+struct Made {
+    in_background: bool,
+    waited_for_ms: Option<u64>,
+}
+
+const WAITED_FOR: Made = Made { in_background: false, waited_for_ms: LONG };
+
+impl Call {
+    /// Starts a CLI that makes the call and then does `then`. `written_down` is what srv wrote down of the CLI.
+    fn start(name: &str, made: Made, command: &str, how: &str, then: &str, written_down: impl Fn(Root) -> Root) -> Self {
+        let dir = agentmux_common::home::name_a_temp_one_for_tests().join("ends-with-its-agent").join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        let calls = dir.join("calls");
+        std::fs::create_dir_all(calls.join(name)).unwrap();
+        let record = serde_json::json!({
+            "tool_use_id": format!("toolu_{name}"),
+            "command": command,
+            "run_in_background": made.in_background,
+            "waited_for_ms": made.waited_for_ms,
+            "created_ms": now_ms_u64(),
+        });
+        std::fs::write(calls.join(name).join("call.json"), record.to_string()).unwrap();
+        let cli = Command::new("sh")
+            .arg("-c")
+            .arg(format!("while [ ! -e \"$AGENTMUX_AGENT_ROOTS_FILE\" ]; do sleep 0.02; done; {how} > out 2>&1 < /dev/null & {then}"))
+            .envs(own_files::vars())
+            .env_remove("AGENTMUX_LOCAL_URL")
+            .env("AGENTMUX_BASHWRAP_CALLS_DIR", &calls)
+            .env("AGENTMUX_BASHWRAP_LOG_FILE", dir.join("log"))
+            .env("AGENTMUX_BASHWRAP_CWD_STATE_FILE", dir.join("last.cwd"))
+            .env("CLAUDE_CODE_SESSION_ID", name)
+            .env(agent_roots::FILE_ENV, agent_roots::path(&dir))
+            .env("WRAPPER", env!("CARGO_BIN_EXE_agentmux-bashwrap"))
+            .env("SCRIPT", format!("true && eval '{}' < /dev/null", command.replace('\'', "'\"'\"'")))
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let root = Root { pid: cli.id(), start: process_start_time(cli.id()).unwrap() };
+        agent_roots::write(&dir, &AgentRoots { srv_pid: 1, cgroup: None, roots: vec![written_down(root)] }).unwrap();
+        Self { dir, cli }
+    }
+
+    fn beats(&self) -> usize {
+        std::fs::read_to_string(self.dir.join("beats")).unwrap_or_default().lines().count()
+    }
+
+    fn log(&self) -> String {
+        std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
+    }
+
+    /// Waits until the command runs, and until the wrapper looks for the CLI when it is to do that.
+    fn runs(&self, looks_for_the_cli: bool) {
+        let looks = || self.log().contains("the command ends if the agent goes");
+        assert!(within(PATIENCE, || self.beats() >= 3 && (looks() || !looks_for_the_cli)), "the call didn't start: {}", self.log());
+        if !looks_for_the_cli {
+            // Long enough for it to have begun, if it did.
+            std::thread::sleep(Duration::from_secs(1));
+            assert!(!looks(), "the wrapper looks for the CLI of a call that is to be left alone");
+        }
+    }
+
+    /// Ends the CLI alone, as a stop does when nothing of it reaches the command.
+    fn stop_the_cli(&mut self) {
+        self.cli.kill().unwrap();
+        self.cli_ended();
+    }
+
+    /// Waits for the CLI's end. Until then it still has its pid.
+    fn cli_ended(&mut self) {
+        self.cli.wait().unwrap();
+    }
+
+    /// No beat comes any more.
+    fn command_ends(&self) {
+        let went = Instant::now();
+        let mut before = self.beats();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let now = self.beats();
+            if now == before {
+                return;
+            }
+            before = now;
+            assert!(went.elapsed() < ENDED_BY_THEN, "the command goes on without its agent, which waited for it: {}", self.log());
+        }
+    }
+
+    /// Beats still come when a command that was to be ended would have ended.
+    fn command_goes_on(&self) {
+        std::thread::sleep(ENDED_BY_THEN);
+        let before = self.beats();
+        assert!(within(PATIENCE, || self.beats() >= before + 3), "the command ended with its agent: {}", self.log());
+    }
+}
+
+impl Drop for Call {
+    fn drop(&mut self) {
+        let _ = std::fs::write(self.dir.join("stop"), "");
+        let _ = self.cli.kill();
+        let _ = self.cli.wait();
+    }
+}
+
+fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
+    let asked = Instant::now();
+    while asked.elapsed() < limit {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+fn has(file: &Path, words: &str) -> bool {
+    std::fs::read_to_string(file).unwrap_or_default().contains(words)
+}
+
+#[test]
+fn a_command_the_agent_waits_for_ends_with_it() {
+    let mut call = Call::start("waited-for", WAITED_FOR, BEATS, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+    assert!(within(PATIENCE, || has(&call.dir.join("out"), "line 0")), "what the command had printed is lost: {}", call.log());
+}
+
+#[test]
+fn also_one_with_a_shell_between_the_agent_and_the_wrapper() {
+    let mut call = Call::start("shell-between", WAITED_FOR, BEATS, THROUGH_A_SLOW_SHELL, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+}
+
+#[test]
+fn the_command_is_asked_first_and_can_clean_up() {
+    let command = format!("trap \"echo bye > said; exit\" TERM; {BEATS}");
+    let mut call = Call::start("asked-first", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+    assert!(has(&call.dir.join("said"), "bye"), "the command was not asked before it was ended: {}", call.log());
+}
+
+#[test]
+fn a_command_that_does_not_listen_ends_all_the_same() {
+    let command = format!("trap \"\" TERM HUP; {BEATS}");
+    let mut call = Call::start("does-not-listen", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+}
+
+#[test]
+fn a_call_in_the_background_goes_on() {
+    let made = Made { in_background: true, ..WAITED_FOR };
+    let mut call = Call::start("background", made, BEATS, DIRECTLY, "wait", |cli| cli);
+    call.runs(false);
+    call.stop_the_cli();
+    call.command_goes_on();
+}
+
+#[test]
+fn a_call_goes_on_when_nobody_knows_how_long_the_agent_waits() {
+    let made = Made { waited_for_ms: None, ..WAITED_FOR };
+    let mut call = Call::start("unknown-wait", made, BEATS, DIRECTLY, "wait", |cli| cli);
+    call.runs(false);
+    call.stop_the_cli();
+    call.command_goes_on();
+}
+
+/// The pid srv wrote down is another process by now: nothing is known of this CLI.
+#[test]
+fn a_call_goes_on_when_its_cli_is_not_the_one_written_down() {
+    let other = |cli: Root| Root { start: cli.start + 1, ..cli };
+    let mut call = Call::start("another-cli", WAITED_FOR, BEATS, DIRECTLY, "wait", other);
+    call.runs(false);
+    call.stop_the_cli();
+    call.command_goes_on();
+}
+
+/// The turn is over, its long call was moved to the background, and the CLI ends by itself.
+#[test]
+fn a_cli_that_ends_after_its_turn_ends_nothing() {
+    let made = Made { waited_for_ms: Some(3_000), ..WAITED_FOR };
+    let mut call = Call::start("after-the-turn", made, BEATS, DIRECTLY, "sleep 5; exit 0", |cli| cli);
+    call.cli_ended();
+    assert!(within(PATIENCE, || call.beats() >= 3), "the call didn't start: {}", call.log());
+    call.command_goes_on();
+}
+
+/// The CLI goes at the very moment it stops waiting. Its clock runs from when it has started the call's process, and the
+/// wrapper comes three seconds later, so a wrapper that went by its own start would still take the call for a waited-for one.
+#[test]
+fn a_call_the_agent_has_just_let_go_goes_on() {
+    let made = Made { waited_for_ms: Some(10_000), ..WAITED_FOR };
+    let mut call = Call::start("just-let-go", made, BEATS, THROUGH_A_SLOW_SHELL, "sleep 10; kill -9 $$", |cli| cli);
+    call.runs(true);
+    call.cli_ended();
+    call.command_goes_on();
+}

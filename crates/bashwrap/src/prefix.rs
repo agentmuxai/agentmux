@@ -409,7 +409,8 @@ pub async fn run(script: String) -> Result<i32> {
         );
     }
     let background = args.declared_background;
-    crate::hold::agent_waits_for(record.waited_for_ms);
+    // Two agents' records that can't be told apart may differ in this too.
+    crate::hold::agent_waits_for(record.waited_for_ms.filter(|_| !record.agent_ambiguous));
     let result = crate::bash_wrap::run_call(args, script).await;
     // After the output, where the model reads it: a job started with `&` ended with the call.
     if crate::hold::jobs_end_with_the_call() {

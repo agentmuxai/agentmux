@@ -772,6 +772,19 @@ async fn run_proc(
     }
 }
 
+/// Ends the command that the agent waited for when it went, and returns its exit code.
+async fn end_without_its_agent(tool_id: &str, wait_task: &mut tokio::task::JoinHandle<Result<i32>>) -> i32 {
+    tracing::info!(target: "bashwrap", tool_id, "the agent went while it waited for this command; ending it");
+    crate::hold::ending_it();
+    #[cfg(unix)]
+    let _ = tokio::task::spawn_blocking(crate::cli_watch::end_command).await;
+    // As with an idle command: a wait that doesn't come back must not keep this process.
+    match tokio::time::timeout(Duration::from_secs(5), wait_task).await {
+        Ok(Ok(Ok(code))) => code,
+        _ => 143, // what a shell says of a command ended by SIGTERM
+    }
+}
+
 /// PTY-backed run path. Holds master alive across child.wait() and
 /// answers DSR queries from bash at startup.
 pub(crate) async fn run_via_pty(
@@ -903,60 +916,54 @@ pub(crate) async fn run_via_pty(
     // `idle_rx` resolves for TWO distinct reasons, and they must not be conflated (#2156): either
     // `pty_reader_loop` sent the idle-timeout signal (`Ok(())`), or it dropped its `idle_tx` unsent because it hit a
     // normal EOF and returned, as it does for every ordinary command (`Err`). That drop can resolve before `wait_task`
-    // finishes, on its own thread, so only `Ok(())` is a real signal; `Err` means "keep waiting on wait_task directly".
+    // finishes, on its own thread, so only `Ok(())` is a real signal; after `Err` the other two are still waited on.
     let mut idle_killed = false;
     let exit_code = tokio::select! {
         res = &mut wait_task => {
             res.context("PTY wait task join")??
         }
-        idle_signal = idle_rx => {
-            if idle_signal.is_err() {
-                // idle_tx dropped without sending — not a real timeout.
-                // idle_rx is now consumed either way, so just await the
-                // real completion directly instead of re-entering select.
-                wait_task.await.context("PTY wait task join")??
-            } else {
-                idle_killed = true;
-                crate::hold::ending_it();
-                tracing::warn!(
-                    target: "bashwrap",
-                    tool_id = %args.tool_id,
-                    idle_secs = idle_kill_timeout().as_secs(),
-                    "child produced no PTY output for the idle timeout — likely \
-                     blocked waiting for interactive input (e.g. a pager); killing",
-                );
-                // Tree-kill FIRST, `killer.kill()` second — order matters.
-                // `taskkill /T` finds descendants through the root (bash), which must
-                // still be there: killing bash first left 1 of 2 backgrounded test
-                // children alive. killer.kill() still runs afterward, in case the
-                // tree kill didn't fully land (e.g. taskkill unavailable).
-                if let Some(pid) = child_pid {
-                    // spawn_blocking: kill_process_tree shells out synchronously
-                    // (std::process::Command::output()) — running it inline here
-                    // would block this tokio worker thread for the taskkill
-                    // round-trip. Bounded (reagent P1, PR #2156): `taskkill /T`
-                    // itself can hang (a documented Windows failure mode —
-                    // unresponsive process enumeration) — without this timeout,
-                    // an unresponsive taskkill reintroduces the exact unbounded
-                    // hang this whole fix exists to eliminate.
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(5),
-                        tokio::task::spawn_blocking(move || kill_process_tree(pid)),
-                    )
-                    .await;
-                }
-                let _ = killer.kill();
-                // Bounded grace period for the kill to actually land and for
-                // the wait task to finish (which drops writer/pair, releasing
-                // the PTY). If it still doesn't, abandon the wait rather than
-                // block forever — main()'s process::exit() tears down every
-                // thread in this process regardless, once run() returns.
-                match tokio::time::timeout(Duration::from_secs(5), &mut wait_task).await {
-                    Ok(Ok(Ok(code))) => code,
-                    _ => 124, // matches the conventional `timeout` command's exit code
-                }
+        Ok(()) = idle_rx => {
+            idle_killed = true;
+            crate::hold::ending_it();
+            tracing::warn!(
+                target: "bashwrap",
+                tool_id = %args.tool_id,
+                idle_secs = idle_kill_timeout().as_secs(),
+                "child produced no PTY output for the idle timeout — likely \
+                 blocked waiting for interactive input (e.g. a pager); killing",
+            );
+            // Tree-kill FIRST, `killer.kill()` second — order matters.
+            // `taskkill /T` finds descendants through the root (bash), which must
+            // still be there: killing bash first left 1 of 2 backgrounded test
+            // children alive. killer.kill() still runs afterward, in case the
+            // tree kill didn't fully land (e.g. taskkill unavailable).
+            if let Some(pid) = child_pid {
+                // spawn_blocking: kill_process_tree shells out synchronously
+                // (std::process::Command::output()) — running it inline here
+                // would block this tokio worker thread for the taskkill
+                // round-trip. Bounded (reagent P1, PR #2156): `taskkill /T`
+                // itself can hang (a documented Windows failure mode —
+                // unresponsive process enumeration) — without this timeout,
+                // an unresponsive taskkill reintroduces the exact unbounded
+                // hang this whole fix exists to eliminate.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    tokio::task::spawn_blocking(move || kill_process_tree(pid)),
+                )
+                .await;
+            }
+            let _ = killer.kill();
+            // Bounded grace period for the kill to actually land and for
+            // the wait task to finish (which drops writer/pair, releasing
+            // the PTY). If it still doesn't, abandon the wait rather than
+            // block forever — main()'s process::exit() tears down every
+            // thread in this process regardless, once run() returns.
+            match tokio::time::timeout(Duration::from_secs(5), &mut wait_task).await {
+                Ok(Ok(Ok(code))) => code,
+                _ => 124, // matches the conventional `timeout` command's exit code
             }
         }
+        () = crate::hold::agent_went(args.declared_background) => end_without_its_agent(&args.tool_id, &mut wait_task).await,
     };
 
     // `buffered` (read by the caller for the model blob) is populated

@@ -19,7 +19,8 @@
 //! reach, such as a script a shell runs, went on before there was an owner, and still does: once the agent no longer waits
 //! for a call, the owner's end takes nothing else with it.
 //!
-//! On other systems nothing here applies: the process the CLI started owns the terminal, and closes it with the call.
+//! On other systems the process the CLI started owns the terminal, and closes it with the call. There a stopped agent's
+//! command is ended by that process, which looks for the CLI (`cli_watch.rs`).
 
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
@@ -73,6 +74,25 @@ pub(crate) fn agent_waits_for(milliseconds: Option<u64>) {
     WAITED_FOR.store(milliseconds.unwrap_or(0), SeqCst);
 }
 
+/// How long the agent waits for a call it did not make in the background, when that is known.
+fn waited_for(declared_background: bool) -> Option<Duration> {
+    let waited_for = WAITED_FOR.load(SeqCst);
+    (!declared_background && waited_for > 0).then(|| Duration::from_millis(waited_for))
+}
+
+/// Comes back when the agent is gone while it still waited for this call, whose command then has to end. Never on Windows,
+/// where the owner ends a stopped call.
+pub(crate) async fn agent_went(declared_background: bool) {
+    let waited_for = waited_for(declared_background);
+    #[cfg(unix)]
+    crate::cli_watch::agent_went(waited_for).await;
+    #[cfg(not(unix))]
+    {
+        let _ = waited_for;
+        std::future::pending().await
+    }
+}
+
 /// The process the CLI started for this call. It ends with the call, which this one may not.
 pub(crate) fn call_pid() -> u32 {
     match CALL_PID.load(SeqCst) {
@@ -83,6 +103,8 @@ pub(crate) fn call_pid() -> u32 {
 
 /// The command runs in `shell`.
 pub(crate) fn started(shell: Option<u32>) {
+    #[cfg(unix)]
+    crate::cli_watch::started(shell);
     *SHELL.lock().unwrap_or_else(|e| e.into_inner()) = shell;
 }
 
