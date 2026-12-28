@@ -124,6 +124,23 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
     );
 }
 
+/** What is shared with another person and by them, and which of my shares have to be chosen again. */
+function SharedLines(props: { p: Pairing; agents: ShareAgent[] }): JSX.Element {
+    const mine = () => covering(props.p).map((entry) => nameOf(props.agents, entry));
+    const theirs = () => props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`);
+    return (
+        <>
+            <div class="lan-pair-note" data-testid="lan-pair-shared">
+                {mine().length > 0 ? t("lanPairing.youShare", { agents: mine().join(", ") }) : t("lanPairing.youShareNone", { name: pairingLabel(props.p) })}
+                {theirs().length > 0 ? ` · ${t("lanPairing.theyShare", { agents: theirs().join(", ") })}` : ""}
+            </div>
+            <Show when={props.p.choose_again?.length}>
+                <Notice tone="warning">{t("lanPairing.chooseAgain", { agents: (props.p.choose_again ?? []).join(", ") })}</Notice>
+            </Show>
+        </>
+    );
+}
+
 type PairedRowProps = {
     p: Pairing;
     actor: PairingActor;
@@ -139,7 +156,6 @@ export function PairedRow(props: PairedRowProps): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
     const [notShared, setNotShared] = createSignal<string[]>([]);
-    const shared = () => covering(props.p).map((entry) => nameOf(props.agents ?? props.names ?? [], entry));
     const own = () => props.p.relation === "own";
     const tick = useTick(REREAD_MS);
     const seen = () => (tick(), formatRelativeTime(props.p.last_seen_at * 1000, Date.now()));
@@ -176,15 +192,7 @@ export function PairedRow(props: PairedRowProps): JSX.Element {
                 </Button>
             </div>
             <Show when={!own()}>
-                <div class="lan-pair-note" data-testid="lan-pair-shared">
-                    {shared().length > 0
-                        ? t("lanPairing.youShare", { agents: shared().join(", ") })
-                        : t("lanPairing.youShareNone", { name: pairingLabel(props.p) })}
-                    {props.p.shared_with_me.length > 0 ? ` · ${t("lanPairing.theyShare", { agents: props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`).join(", ") })}` : ""}
-                </div>
-            </Show>
-            <Show when={!own() && props.p.choose_again?.length}>
-                <Notice tone="warning">{t("lanPairing.chooseAgain", { agents: (props.p.choose_again ?? []).join(", ") })}</Notice>
+                <SharedLines p={props.p} agents={props.agents ?? props.names ?? []} />
             </Show>
             <Show when={open() === "grants" && props.computers?.byInstall(props.p.install_id)}>
                 {(c) => <GrantPanel c={c()} computers={props.computers!} />}

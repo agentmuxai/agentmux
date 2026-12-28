@@ -199,5 +199,6 @@ async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &
 
 /// The answer for a message that was not sent, with the reason in plain words.
 fn not_sent(req: &InjectionRequest, why: String) -> serde_json::Value {
+    crate::server::jekt_files::settle(req, false); // files made ready for it count against nobody
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id.clone().unwrap_or_default(), "error": why })
 }
