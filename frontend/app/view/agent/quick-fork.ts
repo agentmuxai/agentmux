@@ -29,6 +29,7 @@
  */
 
 import { errorDetail } from "@/app/notification/toast-debug";
+import { setNotificationAction } from "@/app/notification/usenotification";
 import { closeBlockInStack, getLayoutModelForStaticTab, openBlockInStack } from "@/layout/index";
 import { atoms, pushNotification, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -47,6 +48,9 @@ import { Logger } from "@/util/logger";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { isContainerAgentType } from "@/util/runtime-kind";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { withoutErrorCode } from "@/app/util/error-code";
+import { isKeyringLockedRefusal } from "./keyring-refusal";
 import { t } from "@/app/i18n/i18n";
 
 /** Block-meta key the non-Claude fallback banner (`ForkProviderFallbackBanner`,
@@ -71,6 +75,8 @@ interface QuickForkModel {
     ) => Promise<boolean>;
     /** Set when the launch was held for the person's answer about a folder a container agent can write. */
     sharedFolder?: { hostName: string } | null;
+    /** Why the last launch did not start, when it can say. */
+    launchError?: string | null;
 }
 
 /**
@@ -80,8 +86,45 @@ interface QuickForkModel {
 function failedForkMessage(model: QuickForkModel, name: string): string {
     const held = model.sharedFolder;
     model.sharedFolder = null;
-    if (!held) return t("quickFork.launchFailed");
-    return t("quickFork.sharedFolder", { name });
+    const why = model.launchError;
+    model.launchError = null;
+    if (held) return t("quickFork.sharedFolder", { name });
+    return why || t("quickFork.launchFailed");
+}
+
+/** A fork srv would not make while the keyring is locked: said as it is, with the button that unlocks it. */
+function sayForkWaitsForKeyring(refusal: string): void {
+    const actionKey = "quick-fork-unlock-keyring";
+    const say = (message: string, unlock: boolean) =>
+        pushNotification({
+            ...(unlock
+                ? {
+                      id: actionKey,
+                      actions: [
+                          {
+                              label: t("muxbusDelivery.unlock"),
+                              actionKey,
+                              operatorOnly: "Only the person at this computer unlocks the keyring.",
+                          },
+                      ],
+                  }
+                : {}),
+            icon: "fa-triangle-exclamation",
+            title: t("quickFork.failed"),
+            message,
+            timestamp: new Date().toISOString(),
+            type: "error",
+            expiration: Date.now() + 8000,
+        });
+    setNotificationAction(actionKey, () => {
+        void unlockMuxBusKeyring().catch((e: any) => say(String(e?.message ?? e), false));
+    });
+    say(withoutErrorCode(refusal), true);
+}
+
+/** Whether a fork that continues `sessionId` on `providerId` carries its source's history, which is copied into it. */
+export function forkCarriesHistory(sessionId: string, providerId: string): boolean {
+    return resolveForkSessionArgs({ continueSessionId: sessionId, forkSession: true }, providerId).appendForkFlag;
 }
 
 /**
@@ -96,7 +139,7 @@ function failedForkMessage(model: QuickForkModel, name: string): string {
  * ("Fork, spawn and worker" in `server/agent_handlers/mod.rs`).
  */
 export async function copyForkHistory(forkId: string, sourceId: string, sessionId: string, providerId: string): Promise<void> {
-    if (!resolveForkSessionArgs({ continueSessionId: sessionId, forkSession: true }, providerId).appendForkFlag) return;
+    if (!forkCarriesHistory(sessionId, providerId)) return;
     try {
         const result = await RpcApi.CopyForkHistoryCommand(TabRpcClient, {
             fork_id: forkId,
@@ -219,9 +262,14 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
     };
 
     try {
+        // A fork that is to carry history says so, and srv makes nothing when a locked keyring would leave the
+        // history behind. A pane that names no provider is taken to carry it.
+        const sourceProvider = resolveProviderAlias((meta?.["agentProvider"] as string) ?? "");
+        const carries = !!sessionId && (!sourceProvider || forkCarriesHistory(sessionId, sourceProvider));
         const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
             source_id: definitionId,
             branch_label: "",
+            ...(carries ? { carries_history: true } : {}),
         });
 
         // Same resolution as launchAgentDefinition itself (agent-model.ts):
@@ -273,6 +321,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
         });
         if (!newBlockId) return false;
 
+        model.launchError = null;
         const launched = await model.launchAgentDefinition(
             forkedDef,
             {
@@ -325,6 +374,11 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
         // (e.g. ForkAgentDefinitionCommand itself failed, before any block
         // existed to clean up).
         await cleanupPushedBlock();
+        const why = e instanceof Error ? e.message : String(e);
+        if (isKeyringLockedRefusal(why)) {
+            sayForkWaitsForKeyring(why);
+            return false;
+        }
         pushNotification({
             icon: "fa-triangle-exclamation",
             title: t("quickFork.failed"),

@@ -20,7 +20,7 @@ import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
-import { copyForkHistory } from "../quick-fork";
+import { copyForkHistory, forkCarriesHistory } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
 import type { SwitchToExistingResult } from "./MyAgentsList";
 import { switchToExistingAgent } from "./agent-switch";
@@ -246,9 +246,14 @@ export function createPickerLaunch(
         if (!def) return;
         setLaunching(row.definition_id);
         try {
+            // Said before the fork is made: srv makes nothing when a locked keyring would leave its history behind.
+            const sourceProviderId = row.session_id
+                ? (getProvider(await resolveEffectiveLaunchProvider(def))?.id ?? "")
+                : "";
             const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
                 source_id: row.definition_id,
                 branch_label: branchLabel,
+                ...(forkCarriesHistory(row.session_id ?? "", sourceProviderId) ? { carries_history: true } : {}),
             });
             // refreshOpenDefinitions after fork so the new def won't
             // also show as "active" before it's actually launched.

@@ -161,6 +161,7 @@ const NotificationItem = ({
                                             "py-[4px] px-[8px] text-[13px] rounded-[4px]"
                                         )}
                                         disabled={action.disabled}
+                                        data-operator-only={action.operatorOnly}
                                     >
                                         {action.label}
                                         <Show when={action.rightIcon}>
