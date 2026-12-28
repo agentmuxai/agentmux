@@ -8,7 +8,8 @@ use mdns_sd::{ServiceEvent, ServiceInfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::handle_event_tests::test_discovery;
-use super::{LanDiscovery, LanInstance, SERVICE_TYPE};
+use super::{peer_base_url, LanDiscovery, LanDiscoveryController, LanInstance, SERVICE_TYPE};
+use crate::backend::lan::envelope_send::announced_among;
 
 fn now() -> u64 {
     agentmux_common::time::now_secs_u64()
@@ -128,4 +129,53 @@ fn a_restart_on_the_same_port_takes_the_new_key_from_its_announcement() {
     discovery.handle_event(ServiceEvent::ServiceResolved(announced("new-key")));
     let keys: Vec<String> = discovery.get_all_instances().into_iter().map(|i| i.auth_key).collect();
     assert_eq!(keys, ["new-key"]);
+}
+
+#[tokio::test]
+async fn an_entry_that_is_not_listed_keeps_its_install_for_the_trust_check_and_the_envelope() {
+    let (old, new) = (closed().await, answering("200 OK").await);
+    let discovery = table(vec![entry("install-a", "stable", old, "old-key", now() - 20), entry("install-a", "stable", new, "new-key", 0)]);
+    poll(&discovery).await;
+    let found = announced_among(&discovery.get_all_instances(), &peer_base_url("127.0.0.1", old));
+    assert_eq!(found.as_deref(), Some("install-a"));
+}
+
+/// Two entries of one install on two ports, neither ever polled; `first` was heard from last, so it is the choice.
+fn never_polled(first: u16, second: u16) -> (LanDiscoveryController, LanInstance) {
+    let one = entry("install-a", "stable", first, "k1", 0);
+    let mut two = entry("install-a", "stable", second, "k2", 0);
+    two.last_seen -= 60;
+    let discovery = test_discovery("this-computer", 1);
+    let mut instances = discovery.instances.write();
+    instances.insert(format!("agentmux-other-computer-{first}.{SERVICE_TYPE}"), one.clone());
+    instances.insert(format!("agentmux-other-computer-{second}.{SERVICE_TYPE}"), two);
+    drop(instances);
+    let bus = std::sync::Arc::new(crate::backend::eventbus::EventBus::new());
+    let controller = LanDiscoveryController::new("self".into(), "this-computer".into(), "0.60.9".into(), 1, bus, "k".into());
+    *controller.slot.write() = Some(std::sync::Arc::new(discovery));
+    (controller, one)
+}
+
+fn choice(controller: &LanDiscoveryController) -> Option<u16> {
+    controller.entry_of_install("install-a").map(|e| e.port)
+}
+
+#[test]
+fn a_send_that_failed_is_forgotten_after_a_while() {
+    let (controller, one) = never_polled(29701, 29703);
+    assert_eq!(choice(&controller), Some(29701));
+    assert_eq!(controller.entry_of_install_besides(&one).map(|e| e.port), Some(29703));
+    assert_eq!(choice(&controller), Some(29703));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert_eq!(choice(&controller), Some(29701));
+}
+
+#[test]
+fn a_send_that_failed_is_forgotten_when_the_entry_is_announced_again() {
+    let (controller, one) = never_polled(29701, 29703);
+    controller.entry_of_install_besides(&one);
+    let properties = [("hostname", "other-computer"), ("auth_key", "k1")];
+    let again = ServiceInfo::new(SERVICE_TYPE, "agentmux-other-computer-29701", "other-computer.local.", "127.0.0.1", 29701, &properties[..]).unwrap();
+    controller.slot.read().as_ref().unwrap().handle_event(ServiceEvent::ServiceResolved(again));
+    assert_eq!(choice(&controller), Some(29701));
 }
