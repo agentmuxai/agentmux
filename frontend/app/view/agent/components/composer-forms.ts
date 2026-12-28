@@ -180,10 +180,10 @@ const NARROWER_REACH = 240;
 const NARROWER_STEP = 4;
 
 /**
- * `chooseForms` at `width`, where a wider strip never shows less of the ranked slot than a narrower one of as many
- * lines: cut where that one shows it whole (in its full form, or wider, in room to spare: `spare`). Lines are packed,
- * so shortening another slot can be enough at one width and, a little wider, not be called for. The narrower strip's
- * forms fit the wider one, which takes them.
+ * `chooseForms` at `width`, where a wider strip does not cut the ranked slot that a narrower one of as many lines
+ * shows whole (in its full form, or wider, in room to spare: `spare`). Lines are packed, so shortening another slot
+ * can be enough at one width and, a little wider, not be called for. The narrower strip's forms fit the wider one,
+ * which takes them. Another slot's word is never given up for a longer cut, only for what a narrower strip does.
  */
 export function chooseFormsAt(
     order: readonly string[],
@@ -194,27 +194,25 @@ export function chooseFormsAt(
     ranked?: RankedSlot,
     spare?: readonly number[]
 ): Forms {
-    const at = (w: number) => {
-        const rowCount = (widths: Record<string, number>) => rowCountAt(widths, w);
-        const forms = chooseForms(order, full, compact, rowCount, ranked);
-        let shown = 0;
-        if (ranked) {
-            const budget = forms.budget ?? (spare && spareBudget(forms.keys, full, compact, rowCount, ranked, spare));
-            const own = (forms.keys.has(ranked.key) ? compact : full)[ranked.key] ?? 0;
-            shown = budget === undefined ? own : ranked.middle[budget]!;
-        }
-        return { forms, shown, lines: Math.ceil(rowCount(applied(forms, full, compact, ranked)) - 1e-9) };
-    };
-    const here = at(width);
-    if (!ranked) return here.forms;
+    const count = (w: number) => (widths: Record<string, number>) => rowCountAt(widths, w);
+    const here = chooseForms(order, full, compact, count(width), ranked);
+    if (!ranked) return here;
     const whole = Math.max(full[ranked.key] ?? 0, ...(spare ?? []).map((budget) => ranked.middle[budget] ?? 0));
-    let best = here;
-    for (let w = width - NARROWER_STEP; best.shown < whole && w > Math.max(0, width - NARROWER_REACH); w -= NARROWER_STEP) {
-        const there = at(w);
-        if (there.lines > here.lines) break;
-        if (there.shown > best.shown) best = there;
+    const wholeAt = (forms: Forms, w: number) => {
+        const budget = forms.budget ?? (spare && spareBudget(forms.keys, full, compact, count(w), ranked, spare));
+        const own = (forms.keys.has(ranked.key) ? compact : full)[ranked.key] ?? 0;
+        return (budget === undefined ? own : ranked.middle[budget]!) >= whole;
+    };
+    if (wholeAt(here, width)) return here;
+    // A cost is the lines a layout takes, with a fraction for a pair it splits.
+    const costAt = (forms: Forms, w: number) => count(w)(applied(forms, full, compact, ranked));
+    const cost = costAt(here, width);
+    for (let w = width - NARROWER_STEP; w > Math.max(0, width - NARROWER_REACH); w -= NARROWER_STEP) {
+        const there = chooseForms(order, full, compact, count(w), ranked);
+        if (Math.floor(costAt(there, w) + 1e-9) > Math.floor(cost + 1e-9)) break;
+        if (costAt(there, width) <= cost + 1e-9 && wholeAt(there, w)) return there;
     }
-    return best.forms;
+    return here;
 }
 
 /** The widths the slots have in these forms. */

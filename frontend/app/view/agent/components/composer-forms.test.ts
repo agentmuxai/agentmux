@@ -655,3 +655,32 @@ describe("chooseFormsAt: an address longer than its full form", () => {
         }
     });
 });
+
+describe("chooseFormsAt: a sweep with every slot, lines packed as the strip packs them", () => {
+    // A 29-character address at 6.5 px a character beside 20 px of chip.
+    const chars = (n: number) => 20 + 6.5 * Math.min(n, 29);
+    const full = { runtime: 146, auth: chars(22), ctx: 155, stats: 102, hostShell: 76 };
+    const compact = { auth: 30, ctx: 52, stats: 94, hostShell: 39 };
+    const budgets = [...ACCOUNT_BUDGETS, ...ACCOUNT_SPARE_BUDGETS];
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: Object.fromEntries(budgets.map((b) => [b, chars(b)])) };
+    const rowsAtWidth = (widths: Record<string, number>, width: number) =>
+        lineCost(Object.keys(full).map((key) => ({ key, width: widths[key] ?? 0 })), width, 8);
+
+    it("never cuts the address where a narrower strip of as many lines shows it whole", () => {
+        const wholeFrom = new Map<number, number>();
+        for (let width = 300; width <= 900; width += 2) {
+            const { keys, budget } = chooseFormsAt(COMPACT_ORDER, full, compact, rowsAtWidth, width, ranked, ACCOUNT_SPARE_BUDGETS);
+            const count = (widths: Record<string, number>) => rowsAtWidth(widths, width);
+            const shown = budget ?? spareBudget(keys, full, compact, count, ranked, ACCOUNT_SPARE_BUDGETS);
+            const widths = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, keys.has(k) ? compact[k as keyof typeof compact] : v]));
+            if (shown !== undefined) widths.auth = chars(shown);
+            const lines = Math.ceil(count(widths) - 1e-9);
+            if (widths.auth === chars(29)) {
+                if (!wholeFrom.has(lines)) wholeFrom.set(lines, width);
+            } else {
+                expect(wholeFrom.get(lines), `cut at ${width} px (${lines} lines)`).toBeUndefined();
+            }
+        }
+        expect(wholeFrom.size).toBeGreaterThan(0);
+    });
+});
