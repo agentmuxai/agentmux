@@ -732,16 +732,28 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
     let target = target.trim();
     let uid = match mstore.instance_get(target) {
         Ok(Some(row)) => row.id,
-        _ => match mstore.agents_matching_name(target) {
-            Ok(rows) if rows.len() == 1 => rows[0].id.clone(),
-            _ => return None,
-        },
+        _ => agent_named(mstore, target)?,
     };
     let slug = match mstore.agent_def_get(&uid) {
         Ok(Some(def)) if !def.slug.is_empty() => def.slug,
         _ => target.to_string(),
     };
     Some((uid, slug))
+}
+
+/// The one agent `target` names: by id, display or instance name, else as delivery reads a name nothing is registered
+/// under: its route form as an id, whatever its case ("Noa-2" for noa-2), else as the route form of a current display
+/// name ("Naki-2" for "Naki #2"). `None` when no agent answers, or two do.
+fn agent_named(mstore: &crate::backend::storage::store::Store, target: &str) -> Option<String> {
+    let mut rows = mstore.agents_matching_name(target).ok()?;
+    if rows.is_empty() {
+        let route = crate::backend::reactive::sanitize::route_name(target)?.to_lowercase();
+        rows = mstore.agents_matching_name(&route).ok()?;
+        if rows.is_empty() {
+            return mstore.display_route_owner(&route).ok().flatten().map(|owner| owner.uid);
+        }
+    }
+    (rows.len() == 1).then(|| rows.remove(0).id)
 }
 
 /// Where a jekt goes when no tier found its target live
