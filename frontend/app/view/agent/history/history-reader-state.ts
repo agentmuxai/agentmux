@@ -91,7 +91,7 @@ export interface AgentHistoryViewProps {
     zoomFactor?: Accessor<number>;
     /** The agent's definition id: lists its archived conversations and sessions. */
     agentId?: string;
-    /** Goes back to the live conversation's tab, when the reader was opened beside one. */
+    /** Goes back to the live conversation, when the reader was opened beside one and it still has a pane. */
     onBackToConversation?: () => void;
     /** Whether that tab is in this reader's own pane, so Next can go on there. Either one may be moved to another. */
     conversationBeside?: () => boolean;
