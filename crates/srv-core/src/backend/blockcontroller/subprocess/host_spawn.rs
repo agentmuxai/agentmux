@@ -42,23 +42,44 @@ impl SubprocessController {
     }
 
     /// The pinned CLI, and argv that matches the binary which will actually start.
-    fn started_cli(&self, saved: &str, args: Vec<String>, shown: bool) -> (String, Vec<String>) {
+    fn started_cli(
+        &self,
+        saved: &str,
+        args: Vec<String>,
+        facts: &crate::backend::prompt_suggestions::SuggestionStart,
+    ) -> (String, Vec<String>) {
         let cli_command = self.cli_to_start(saved);
-        let args = crate::backend::prompt_suggestions::for_started_cli(&cli_command, args, shown);
+        let args = crate::backend::prompt_suggestions::for_started_cli(
+            &cli_command,
+            args,
+            facts.shown,
+            facts.wanted,
+            facts.version.as_deref(),
+        );
         (cli_command, args)
     }
 
-    /// Argv for the binary that starts, and the suggestion variable when the pane is off screen.
+    /// Argv for the binary that starts, and the suggestion variable for this pane.
     fn launch_cli(&self, config: &mut SubprocessSpawnConfig, args: Vec<String>) -> (String, Vec<String>) {
-        let shown = self.pane_on_screen();
-        let started = self.started_cli(&config.cli_command, args, shown);
-        crate::backend::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
+        let facts = self.suggestion_facts();
+        let started = self.started_cli(&config.cli_command, args, &facts);
+        crate::backend::prompt_suggestions::apply_start_env(
+            &mut config.env_vars,
+            facts.shown,
+            facts.wanted,
+            facts.held_value(),
+        );
         started
     }
 
     /// Whether the pane this controller belongs to is on screen.
     pub(crate) fn pane_on_screen(&self) -> bool {
         crate::backend::prompt_suggestions::pane_shown(self.mstore.as_deref(), &self.block_id)
+    }
+
+    /// The pane, the suggestion setting, and the value the person had set.
+    pub(crate) fn suggestion_facts(&self) -> crate::backend::prompt_suggestions::SuggestionStart {
+        crate::backend::prompt_suggestions::start_facts(self.mstore.as_deref(), &self.block_id)
     }
 
     /// The argv of one turn, the same without anything not to be logged (the

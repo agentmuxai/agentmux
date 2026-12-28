@@ -299,17 +299,23 @@ impl RuntimeAdapter for ContainerAdapter {
         // The container runs the image's own CLI with its own working directory: the host's resolved
         // command and path mean nothing there. Its version is the provider pin the start installs,
         // not the binary already in the volume, and not the bare command name.
-        let shown = ctrl.pane_on_screen();
+        let facts = ctrl.suggestion_facts();
         if super::providers::resolve_provider_alias(&launch.provider_id) == "claude" {
             let pin = super::container::cli::CliInstall::for_provider(&launch.provider_id, &launch.container_command);
-            let version = pin.as_ref().map(|install| install.version.as_str());
+            let pinned = pin.as_ref().map(|install| install.version.as_str());
             config.cli_args = super::prompt_suggestions::for_started_version(
-                version,
+                pinned.or(facts.version.as_deref()),
                 std::mem::take(&mut config.cli_args),
-                shown,
+                facts.shown,
+                facts.wanted,
             );
         }
-        super::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
+        super::prompt_suggestions::apply_start_env(
+            &mut config.env_vars,
+            facts.shown,
+            facts.wanted,
+            facts.held_value(),
+        );
         let mut base_cmd = vec![launch.container_command.clone()];
         base_cmd.extend(super::container::argv::container_turn_argv(std::mem::take(&mut config.cli_args), &launch.provider_id));
         // The message keeps its whole command: one that waits in the queue runs with its own arguments.

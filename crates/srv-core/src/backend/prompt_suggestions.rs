@@ -7,13 +7,16 @@
 //! Print or SDK mode is `--output-format stream-json` and `--verbose`, plus
 //! `-p`/`--print` or `--input-format stream-json`. The bare flag is the
 //! preset (on). An explicit value is left alone by `with_prompt_suggestions`.
-//! `for_started_cli` keeps an explicit off on a new enough pin and drops the
-//! flag from an older one, when the pane is on screen. A start with no pane
-//! forces the flag and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` off. Only the
-//! first word of a version is read, so a name after the number still counts.
-//! A version that is missing, short, or below 2.1.354 does not get the flag.
+//! `for_started_cli` asks when the pane is on screen and `agent:promptsuggestions`
+//! is on, and a stale `false` becomes the bare flag. The setting off, or a pane
+//! that is not on screen, forces the flag and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION`
+//! off on a new enough CLI and drops the flag from an older one. A missing
+//! version keeps the argv. Only the first word of a version is read, so a name
+//! after the number still counts. A version that is short or below 2.1.354
+//! does not get the flag.
 
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use crate::backend::obj::{meta_get_bool, meta_get_string, Block, Client, MetaMapType, Tab, Window, Workspace};
 use crate::backend::storage::store::Store;
@@ -22,8 +25,24 @@ pub const SINCE: &str = "2.1.354";
 pub const FLAG: &str = "--prompt-suggestions";
 pub const META_CLI_VERSION: &str = "agent:cli_version";
 pub const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+/// The person's own value, kept while the setting forces the variable off.
+/// `{ "value": null }` means they had not set it.
+pub const PROMPT_SUGGESTION_HELD: &str = "agent:prompt_suggestion_held";
+const SETTING: &str = "agent:promptsuggestions";
 /// The same key as `persist_subscriber::parked::PARKED_META_KEY`.
 const PARKED_META_KEY: &str = "agent:parked";
+
+static CONFIG: OnceLock<Arc<crate::backend::wconfig::ConfigState>> = OnceLock::new();
+
+/// Attach the live settings (bootstrap), so a start can read `agent:promptsuggestions`.
+pub fn install_config(config: Arc<crate::backend::wconfig::ConfigState>) {
+    let _ = CONFIG.set(config);
+}
+
+/// On unless the person turned `agent:promptsuggestions` off. Unset settings stay on.
+fn suggestions_wanted() -> bool {
+    CONFIG.get().and_then(|config| config.extra_bool(SETTING)).unwrap_or(true)
+}
 
 fn version_triple(version: &str) -> Option<(u64, u64, u64)> {
     let token = version.split_whitespace().next().unwrap_or("");
@@ -135,56 +154,60 @@ fn managed_pin_version(cmd: &str) -> Option<String> {
     Some(version.split(['-', '+']).next().unwrap_or(version).to_string())
 }
 
-fn is_off_value(word: &str) -> bool {
-    matches!(suggestion_word(word), Some(false))
+/// What a start needs from the pane and from settings. `held` is the person's
+/// own variable: `Some(None)` means they had not set it. `version` is
+/// `agent:cli_version`, used only when the path is not a managed pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestionStart {
+    pub shown: bool,
+    pub wanted: bool,
+    pub held: Option<Option<String>>,
+    pub version: Option<String>,
 }
 
-/// An explicit off (`false`, `0`, `no`, `off`, or `--prompt-suggestions=off`).
-/// A bare flag is not off.
-fn explicit_off(args: &[String]) -> bool {
-    let prefixed = format!("{FLAG}=");
-    for (i, arg) in args.iter().enumerate() {
-        if arg == FLAG {
-            return args.get(i + 1).is_some_and(|next| is_off_value(next));
-        }
-        if let Some(value) = arg.strip_prefix(&prefixed) {
-            return is_off_value(value);
+impl SuggestionStart {
+    /// The held value as `apply_start_env` takes it.
+    pub fn held_value(&self) -> Option<Option<&str>> {
+        match &self.held {
+            None => None,
+            Some(None) => Some(None),
+            Some(Some(value)) => Some(Some(value.as_str())),
         }
     }
-    false
 }
 
-/// After the start path replaces a managed pin, that path's version wins:
-/// an older pin loses the flag, a new enough pin gains it. An explicit off
-/// stays off on a new pin and is removed from an old one, so the pin rewrite
-/// cannot turn suggestions back on. Any other path keeps the argv the
-/// frontend already chose. `shown` is the pane on screen. A start with no
-/// pane forces the flag off when this version is new enough, and still drops
-/// it from an older one. A missing version keeps the argv either way.
-pub fn for_started_cli(cmd: &str, args: Vec<String>, shown: bool) -> Vec<String> {
-    for_started_version(managed_pin_version(cmd).as_deref(), args, shown)
+/// The pin's version wins over `recorded`. A missing version keeps the argv,
+/// so an unknown CLI is not given a flag it may reject. `wanted` is the
+/// `agent:promptsuggestions` setting. A hidden pane forces the flag off even
+/// when the setting is on.
+pub fn for_started_cli(
+    cmd: &str,
+    args: Vec<String>,
+    shown: bool,
+    wanted: bool,
+    recorded: Option<&str>,
+) -> Vec<String> {
+    let pin = managed_pin_version(cmd);
+    for_started_version(pin.as_deref().or(recorded), args, shown, wanted)
 }
 
 /// The same decision as [`for_started_cli`] when the version is already known.
-/// A container start passes its provider pin here. `None` leaves the argv.
-pub fn for_started_version(version: Option<&str>, args: Vec<String>, shown: bool) -> Vec<String> {
+/// A container start passes its provider pin here, ahead of any recorded version.
+/// `None` leaves the argv.
+pub fn for_started_version(
+    version: Option<&str>,
+    args: Vec<String>,
+    shown: bool,
+    wanted: bool,
+) -> Vec<String> {
     let Some(version) = version else {
         return args;
     };
-    if shown { version_on_screen(version, args) } else { version_off_screen(version, args) }
-}
-
-fn version_on_screen(version: &str, args: Vec<String>) -> Vec<String> {
-    let off = explicit_off(&args);
     let stripped = strip_flag(args);
-    if !off {
+    if shown && wanted {
         return with_prompt_suggestions(stripped, Some(version));
     }
     push_off_when_accepted(version, stripped)
-}
-
-fn version_off_screen(version: &str, args: Vec<String>) -> Vec<String> {
-    push_off_when_accepted(version, strip_flag(args))
 }
 
 fn push_off_when_accepted(version: &str, mut args: Vec<String>) -> Vec<String> {
@@ -195,12 +218,60 @@ fn push_off_when_accepted(version: &str, mut args: Vec<String>) -> Vec<String> {
     args
 }
 
-/// Force the suggestion variable off when the pane is not on screen.
-/// A shown pane keeps the value the window or the person already set.
-pub fn apply_start_env(env: &mut HashMap<String, String>, shown: bool) {
-    if !shown {
+/// Force the variable off when the pane is hidden or the setting is off.
+/// When both ask for a suggestion, a held value is restored. `Some(None)`
+/// means the person had not set it, so the variable becomes `true`.
+/// `Some(Some(value))` writes that value, including an empty one. No held
+/// marker leaves the map as it is.
+pub fn apply_start_env(
+    env: &mut HashMap<String, String>,
+    shown: bool,
+    wanted: bool,
+    held: Option<Option<&str>>,
+) {
+    if !shown || !wanted {
         env.insert(PROMPT_SUGGESTION_ENV.to_string(), "false".to_string());
+        return;
     }
+    match held {
+        None => {}
+        Some(None) => {
+            env.remove(PROMPT_SUGGESTION_ENV);
+            env.insert(PROMPT_SUGGESTION_ENV.to_string(), "true".to_string());
+        }
+        Some(Some(value)) => {
+            env.insert(PROMPT_SUGGESTION_ENV.to_string(), value.to_string());
+        }
+    }
+}
+
+/// One read of the pane's saved marker and recorded version, plus whether it
+/// is on screen and whether the setting asks for a suggestion.
+pub fn start_facts(store: Option<&Store>, block_id: &str) -> SuggestionStart {
+    let saved = store.and_then(|store| store.get::<Block>(block_id).ok().flatten());
+    let (held, version) = match &saved {
+        Some(block) => (held_from_meta(&block.meta), recorded_version(&block.meta)),
+        None => (None, None),
+    };
+    SuggestionStart {
+        shown: pane_shown(store, block_id),
+        wanted: suggestions_wanted(),
+        held,
+        version,
+    }
+}
+
+fn held_from_meta(meta: &MetaMapType) -> Option<Option<String>> {
+    let value = meta.get(PROMPT_SUGGESTION_HELD)?.as_object()?.get("value")?;
+    if value.is_null() {
+        return Some(None);
+    }
+    value.as_str().map(|text| Some(text.to_string()))
+}
+
+fn recorded_version(meta: &MetaMapType) -> Option<String> {
+    let version = meta_get_string(meta, META_CLI_VERSION, "");
+    (!version.is_empty()).then_some(version)
 }
 
 /// Whether this block's pane is on screen: it sits in a tab of a workspace an
@@ -288,13 +359,13 @@ mod tests {
         let new = "/data/cli/claude/2.1.354/node_modules/.bin/claude";
         let mut flagged = print_args();
         flagged.push(FLAG.to_string());
-        assert!(!for_started_cli(old, flagged, true).iter().any(|a| a == FLAG));
-        assert!(for_started_cli(new, print_args(), true).iter().any(|a| a == FLAG));
+        assert!(!for_started_cli(old, flagged, true, true, None).iter().any(|a| a == FLAG));
+        assert!(for_started_cli(new, print_args(), true, true, None).iter().any(|a| a == FLAG));
         let system = r"C:\Program Files\claude\claude.cmd";
         let kept = print_args();
-        assert_eq!(for_started_cli(system, kept.clone(), true), kept);
+        assert_eq!(for_started_cli(system, kept.clone(), true, true, None), kept);
         let channel = r"C:\Users\u\.agentmux\channels\local-main-x\cli\claude\node_modules\.bin\claude.cmd";
-        assert_eq!(for_started_cli(channel, kept.clone(), true), kept);
+        assert_eq!(for_started_cli(channel, kept.clone(), true, true, None), kept);
     }
 
     #[test]
@@ -303,12 +374,12 @@ mod tests {
         args.push(FLAG.to_string());
         args.push("False".to_string());
         let new = "/data/cli/claude/2.1.354/node_modules/.bin/claude";
-        let kept = for_started_cli(new, args.clone(), true);
+        let kept = for_started_cli(new, args.clone(), true, false, None);
         assert!(!kept.iter().any(|arg| arg == "False"));
         assert_eq!(kept[kept.len() - 2], FLAG);
         assert_eq!(kept.last().map(String::as_str), Some("false"));
         let old = r"C:\data\cli\claude\2.1.353\node_modules\.bin\claude.cmd";
-        let dropped = for_started_cli(old, args, true);
+        let dropped = for_started_cli(old, args, true, false, None);
         assert!(!dropped.iter().any(|arg| arg == "False" || arg == FLAG || arg.starts_with(&format!("{FLAG}="))));
     }
 
@@ -319,11 +390,11 @@ mod tests {
         let mut off = print_args();
         off.push(FLAG.to_string());
         off.push("false".to_string());
-        let kept = for_started_cli(new, off.clone(), true);
+        let kept = for_started_cli(new, off.clone(), true, false, None);
         assert_eq!(kept[kept.len() - 2], FLAG);
         assert_eq!(kept.last().map(String::as_str), Some("false"));
         assert_eq!(kept.iter().filter(|arg| *arg == FLAG).count(), 1);
-        assert!(!for_started_cli(old, off, true).iter().any(|arg| arg == FLAG || arg.starts_with(&format!("{FLAG}="))));
+        assert!(!for_started_cli(old, off, true, false, None).iter().any(|arg| arg == FLAG || arg.starts_with(&format!("{FLAG}="))));
     }
 
     #[test]
@@ -332,31 +403,88 @@ mod tests {
         let old = r"C:\data\cli\claude\2.1.353\node_modules\.bin\claude.cmd";
         let mut bare = print_args();
         bare.push(FLAG.to_string());
-        let hidden = for_started_cli(new, bare.clone(), false);
+        let hidden = for_started_cli(new, bare.clone(), false, true, None);
         assert_eq!(hidden[hidden.len() - 2], FLAG);
         assert_eq!(hidden.last().map(String::as_str), Some("false"));
-        assert!(!for_started_cli(old, bare.clone(), false).iter().any(|arg| arg == FLAG || arg.starts_with(&format!("{FLAG}="))));
-        let from_pin = for_started_version(Some("2.1.354"), print_args(), false);
+        assert!(!for_started_cli(old, bare.clone(), false, true, None).iter().any(|arg| arg == FLAG || arg.starts_with(&format!("{FLAG}="))));
+        let from_pin = for_started_version(Some("2.1.354"), print_args(), false, true);
         assert_eq!(from_pin.last().map(String::as_str), Some("false"));
-        let shown = for_started_version(Some("2.1.354"), print_args(), true);
+        let shown = for_started_version(Some("2.1.354"), print_args(), true, true);
         assert_eq!(shown.last().map(String::as_str), Some(FLAG));
         let system = r"C:\Program Files\claude\claude.cmd";
-        assert_eq!(for_started_cli(system, bare.clone(), false), bare);
-        assert_eq!(for_started_version(None, bare, false), bare);
+        assert_eq!(for_started_cli(system, bare.clone(), false, true, None), bare);
+        assert_eq!(for_started_version(None, bare, false, true), bare);
     }
 
     #[test]
     fn a_start_with_no_pane_forces_the_variable_off_and_a_shown_pane_leaves_it() {
         let mut hidden = HashMap::from([("KEEP".to_string(), "1".to_string()), (PROMPT_SUGGESTION_ENV.to_string(), "true".to_string())]);
-        apply_start_env(&mut hidden, false);
+        apply_start_env(&mut hidden, false, true, None);
         assert_eq!(hidden.get(PROMPT_SUGGESTION_ENV).map(String::as_str), Some("false"));
         assert_eq!(hidden.get("KEEP").map(String::as_str), Some("1"));
         let mut shown = HashMap::from([(PROMPT_SUGGESTION_ENV.to_string(), "true".to_string())]);
-        apply_start_env(&mut shown, true);
+        apply_start_env(&mut shown, true, true, None);
         assert_eq!(shown.get(PROMPT_SUGGESTION_ENV).map(String::as_str), Some("true"));
         let mut absent = HashMap::new();
-        apply_start_env(&mut absent, true);
+        apply_start_env(&mut absent, true, true, None);
         assert!(!absent.contains_key(PROMPT_SUGGESTION_ENV));
+    }
+
+    #[test]
+    fn a_shown_pane_with_the_setting_off_forces_the_flag_and_the_variable_off() {
+        let new = "/data/cli/claude/2.1.354/node_modules/.bin/claude";
+        let mut bare = print_args();
+        bare.push(FLAG.to_string());
+        let off = for_started_cli(new, bare, true, false, None);
+        assert_eq!(off[off.len() - 2], FLAG);
+        assert_eq!(off.last().map(String::as_str), Some("false"));
+        let mut env = HashMap::from([(PROMPT_SUGGESTION_ENV.to_string(), "true".to_string())]);
+        apply_start_env(&mut env, true, false, None);
+        assert_eq!(env.get(PROMPT_SUGGESTION_ENV).map(String::as_str), Some("false"));
+    }
+
+    #[test]
+    fn a_stale_off_comes_back_when_the_setting_is_on_and_nothing_was_held() {
+        let new = "/data/cli/claude/2.1.354/node_modules/.bin/claude";
+        let mut args = print_args();
+        args.push(FLAG.to_string());
+        args.push("false".to_string());
+        let on = for_started_cli(new, args, true, true, None);
+        assert_eq!(on.last().map(String::as_str), Some(FLAG));
+        assert!(!on.iter().any(|arg| arg == "false"));
+        let mut env = HashMap::from([(PROMPT_SUGGESTION_ENV.to_string(), "false".to_string())]);
+        apply_start_env(&mut env, true, true, Some(None));
+        assert_eq!(env.get(PROMPT_SUGGESTION_ENV).map(String::as_str), Some("true"));
+    }
+
+    #[test]
+    fn a_persons_own_false_stays_when_the_setting_comes_back_on() {
+        let new = "/data/cli/claude/2.1.354/node_modules/.bin/claude";
+        let mut args = print_args();
+        args.push(FLAG.to_string());
+        args.push("false".to_string());
+        let on = for_started_cli(new, args, true, true, None);
+        assert_eq!(on.last().map(String::as_str), Some(FLAG));
+        let mut env = HashMap::from([(PROMPT_SUGGESTION_ENV.to_string(), "false".to_string())]);
+        apply_start_env(&mut env, true, true, Some(Some("false")));
+        assert_eq!(env.get(PROMPT_SUGGESTION_ENV).map(String::as_str), Some("false"));
+        let mut empty = HashMap::from([(PROMPT_SUGGESTION_ENV.to_string(), "true".to_string())]);
+        apply_start_env(&mut empty, true, true, Some(Some("")));
+        assert_eq!(empty.get(PROMPT_SUGGESTION_ENV).map(String::as_str), Some(""));
+    }
+
+    #[test]
+    fn a_recorded_version_is_used_only_when_the_path_is_not_a_pin() {
+        let old = r"C:\data\cli\claude\2.1.353\node_modules\.bin\claude.cmd";
+        let pinned = for_started_cli(old, print_args(), true, true, Some("2.1.400"));
+        assert!(!pinned.iter().any(|arg| arg == FLAG));
+        let system = r"C:\Program Files\claude\claude.cmd";
+        let gained = for_started_cli(system, print_args(), true, true, Some("2.1.354 (Claude Code)"));
+        assert_eq!(gained.last().map(String::as_str), Some(FLAG));
+        let mut stale = print_args();
+        stale.push(FLAG.to_string());
+        stale.push("false".to_string());
+        assert_eq!(for_started_version(None, stale.clone(), true, true), stale);
     }
 
     fn seeded_agent() -> (Store, String) {
@@ -387,5 +515,25 @@ mod tests {
         client.windowids.clear();
         store.update(&mut client).expect("close windows");
         assert!(!pane_shown(Some(&store), &id));
+    }
+
+    #[test]
+    fn start_facts_reads_the_held_marker_and_the_recorded_version() {
+        let (store, id) = seeded_agent();
+        let mut block = store.get::<Block>(&id).expect("read").expect("block");
+        block.meta.insert(META_CLI_VERSION.to_string(), serde_json::json!("2.1.354 (Claude Code)"));
+        block.meta.insert(PROMPT_SUGGESTION_HELD.to_string(), serde_json::json!({ "value": null }));
+        store.update(&mut block).expect("save");
+        let facts = start_facts(Some(&store), &id);
+        assert!(facts.shown);
+        assert!(facts.wanted);
+        assert_eq!(facts.held, Some(None));
+        assert_eq!(facts.version.as_deref(), Some("2.1.354 (Claude Code)"));
+        assert_eq!(facts.held_value(), Some(None));
+        block.meta.insert(PROMPT_SUGGESTION_HELD.to_string(), serde_json::json!({ "value": "false" }));
+        store.update(&mut block).expect("save held");
+        let again = start_facts(Some(&store), &id);
+        assert_eq!(again.held, Some(Some("false".to_string())));
+        assert!(!start_facts(None, &id).shown);
     }
 }
