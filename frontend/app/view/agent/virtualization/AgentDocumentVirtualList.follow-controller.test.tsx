@@ -182,7 +182,7 @@ function setup(opts: { geo: Geo; hasOlder?: boolean | (() => boolean); loadOlder
         onLoadOlder,
         setNodes,
         jump: (r?: string) => jump!(r),
-        jumpToTopOf: (nodeId: string) => setCommand((c) => ({ nodeId, align: "top", seq: (c?.seq ?? 0) + 1 })),
+        jumpToTopOf: (nodeId: string, align: "top" | "latest" = "top") => setCommand((c) => ({ nodeId, align, seq: (c?.seq ?? 0) + 1 })),
         pageOlder: () => pageOlder!(),
         /** Content grows: the browser lays it out and runs the ResizeObservers. */
         grow(px: number) {
@@ -414,6 +414,41 @@ describe("follow controller (one-way flow)", () => {
         await Promise.resolve();
         flushRaf();
         expect(s.g.top).toBe(550);
+    });
+
+    /** Scrolled up in 1000 px of rows, then a jump to the newest message, whose row begins at `px`. */
+    const jumpedToLatest = (px: number, align?: "top") => {
+        const s = setup({ geo, tailPolicy: "count" });
+        s.setNodes([md("a"), md("newest")]);
+        s.grow(0);
+        s.wheel(-700);
+        s.scrollTo(10);
+        clock += 1_000; // the wheel is over
+        place(s, "newest", px);
+        s.jumpToTopOf("newest", align ?? "latest");
+        expect(s.following()).toBe(false);
+        flushRaf();
+        return s;
+    };
+
+    it("follows again after a jump to the newest message that brings the end into view, also as the answer grows", () => {
+        const s = jumpedToLatest(850);
+        expect([s.g.top, s.following()]).toEqual([700, true]);
+        s.grow(500);
+        expect(s.following()).toBe(true);
+        expectAt(s.g.top, 1200);
+    });
+
+    it("stays on the newest message when what follows it is longer than the view", () => {
+        const s = jumpedToLatest(600);
+        expect([s.g.top, s.following()]).toEqual([600, false]);
+        s.grow(500);
+        expect([s.g.top, s.following()]).toEqual([600, false]);
+    });
+
+    it("stays on any other message with the end in view", () => {
+        const s = jumpedToLatest(850, "top");
+        expect([s.g.top, s.following()]).toEqual([700, false]);
     });
 
     it("leaves a jump made as that page came in where it landed", async () => {

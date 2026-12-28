@@ -24,6 +24,8 @@ export interface MessageJumpControls {
     atOldest: () => boolean;
     /** The person stands on an older message: a jump took them there, and they have not been back at the latest since. */
     away: Accessor<boolean>;
+    /** They stand on the latest message, so another next step goes to the very end. */
+    nextIsEnd: Accessor<boolean>;
     /** They are back at the latest message: the mark goes to the newest. */
     rest: () => void;
     /** Land on this loaded message. */
