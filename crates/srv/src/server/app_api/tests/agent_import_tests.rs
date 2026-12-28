@@ -279,7 +279,7 @@ async fn a_container_agent_arrives_as_one_where_a_container_can_be_made_and_is_r
 async fn a_codex_agent_is_told_it_is_not_given_the_arrival_note_and_a_claude_agent_is_not_warned() {
     let w = world().await;
     let (_, claude) = import(&w.state, &w.importer, &w.file, Some("copy"), Some("Wanderer"), false).await;
-    assert_eq!(claude["arrival_note_given_to_agent"], json!(true));
+    assert_eq!(claude["arrival_note_read_at_start"], json!(true));
     assert!(claude["next"].as_str().unwrap().contains("not sent to it as a message"));
     assert!(!claude["warnings"].to_string().contains("only a Claude agent"), "{claude}");
 
@@ -293,7 +293,7 @@ async fn a_codex_agent_is_told_it_is_not_given_the_arrival_note_and_a_claude_age
     assert!(dry["warnings"].to_string().contains("only a Claude agent"), "the dry run says so too: {dry}");
     let (status, body) = import(&w.state, &w.importer, "codex.abf", Some("copy"), Some("Coder"), false).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["arrival_note_given_to_agent"], json!(false));
+    assert_eq!(body["arrival_note_read_at_start"], json!(false));
     assert!(body["warnings"].to_string().contains("codex"), "{body}");
     assert!(body["next"].as_str().unwrap().contains("not given the arrival note"), "{body}");
 }

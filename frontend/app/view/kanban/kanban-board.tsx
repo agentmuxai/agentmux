@@ -35,6 +35,7 @@ import {
 } from "./kanban-stages";
 import { KanbanStageStrip } from "./kanban-stage-strip";
 import type { KanbanAgent, KanbanStageCounts, KanbanTask } from "./kanban-types";
+import { useKeptTopCard } from "./kanban-top-card";
 import { LARGE_BOARD, LARGE_BOARD_WINDOW_MIN, WindowedList } from "./kanban-window";
 
 import "./kanban-stage-colours.scss";
@@ -351,9 +352,12 @@ function stageCount(props: BoardProps, stage: KanbanStage): number {
     return finished.length + (stage.takes.includes("progress") ? props.untracked.length : 0);
 }
 
+type Keep = () => string | null | undefined;
+
 export function KanbanBoard(props: BoardProps): JSX.Element {
     const s = createBoardState(props);
     let board: HTMLDivElement | undefined;
+    const keptCard = useKeptTopCard(() => board, () => !!props.narrow);
     const sections = () => sectionOrder(stagesOf(props));
     const entries = (): SectionBarEntry[] =>
         sections().map((stage) => ({ id: stage.id, name: stage.name, colour: stage.colour, count: stageCount(props, stage) }));
@@ -411,12 +415,13 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
                     bindBar={bar.bindBar}
                 />
             </Show>
-            <For each={stagesOf(props)}>{(stage) => <ColumnSection s={s} stage={stage} />}</For>
+            <For each={stagesOf(props)}>{(stage) => <ColumnSection s={s} stage={stage} keep={() => keptCard(stage.id) ?? props.openId} />}</For>
         </div>
     );
 }
 
-function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
+/** `keep`: the card this stage's lists draw wherever the view is. */
+function ColumnSection({ s, stage, keep }: { s: BoardState; stage: KanbanStage; keep: Keep }) {
     const { props, folded, stripped } = s;
     // Filtered and sorted once for each new set of tasks, not once for each reader (nor on each tick).
     const tasks = createMemo(() => stageTasks(props.tasks, stage, s.sort(stage.id)));
@@ -447,8 +452,8 @@ function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
                 <ColumnHead s={s} stage={stage} count={stageCount(props, stage)} />
                 {/* A folded section is its head alone: no cards are drawn for a list nobody can see. */}
                 <Show when={!folded(stage)}>
-                    <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} />}>
-                        <ColumnList s={s} stage={stage} finished={finished} cancelled={cancelled} />
+                    <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} keep={keep} />}>
+                        <ColumnList s={s} stage={stage} keep={keep} finished={finished} cancelled={cancelled} />
                     </Show>
                 </Show>
             </Show>
@@ -640,7 +645,7 @@ function card(s: BoardState, t: () => KanbanTask) {
 
 /** A waiting stage: one group per agent, each a drop target. A stage that shows Backlog always shows Anyone,
  *  so a card can be given to anyone; one that shows only Spec'd has only the groups it has. */
-function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
+function WaitingList({ s, stage, keep }: { s: BoardState; stage: KanbanStage; keep: Keep }) {
     const { props, groups } = s;
     // Grouped once per board update, not once per group that reads it.
     const grouped = createMemo(() => groups(stage));
@@ -661,7 +666,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
                                 holding={props.holding}
                                 onOpen={props.onOpen}
                                 windowMin={s.windowMin()}
-                                openId={props.openId}
+                                openId={keep()}
                             />
                         )}
                     </Show>
@@ -684,6 +689,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
 function ColumnList(listProps: {
     s: BoardState;
     stage: KanbanStage;
+    keep: Keep;
     finished: () => KanbanTask[];
     cancelled: () => KanbanTask[];
 }) {
@@ -702,7 +708,7 @@ function ColumnList(listProps: {
                     )}
                 </For>
             </Show>
-            <WindowedList items={finished()} min={s.windowMin()} keep={props.openId} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+            <WindowedList items={finished()} min={s.windowMin()} keep={listProps.keep()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
             <Show when={isFinishedStage(stage) && props.model.hasOlderFinished?.()}>
                 <Button
                     density="compact"
@@ -726,7 +732,7 @@ function ColumnList(listProps: {
                     {tr("kanbanBoard.column.cancelled", { n: cancelled().length })}
                 </Button>
                 <Show when={showCancelled()}>
-                    <WindowedList items={cancelled()} min={s.windowMin()} keep={props.openId} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+                    <WindowedList items={cancelled()} min={s.windowMin()} keep={listProps.keep()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
                 </Show>
             </Show>
         </div>

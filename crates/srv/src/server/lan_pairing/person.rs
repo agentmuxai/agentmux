@@ -87,7 +87,7 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
         "nickname" => nickname(state, &a.install_id, &a.nickname),
         "rename_me" => rename_me(state, &a.name),
         "share" => match super::ops::share(state, &me, &a.install_id, &a.agents).await {
-            Ok(shared) => ok(json!({ "shared": shared })),
+            Ok(done) => ok(json!({ "shared": done.shared, "not_shared": done.not_shared })),
             Err(why) => no(StatusCode::CONFLICT, &why),
         },
         other => no(StatusCode::BAD_REQUEST, &format!("unknown action {other:?}")),

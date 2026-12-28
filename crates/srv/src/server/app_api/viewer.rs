@@ -199,11 +199,20 @@ pub(crate) fn revoke_impl(state: &AppState, device_id: &str) -> Result<ViewerRev
 pub(crate) fn remove_impl(state: &AppState, device_id: &str) -> Result<(ViewerRevokeResult, Option<String>), String> {
     let listed = crate::server::http_viewer_computers::listed_computer(state, device_id)
         .map_err(|()| "viewer.revoke: the computer's list could not be read".to_string())?;
+    // A pairing by link that the list took over keeps its row beside the list's own: removing it takes that row only.
+    let listed = listed.filter(|install_id| !is_left_by_link(state, install_id, device_id));
     let result = revoke_impl(state, device_id)?;
     if let Some(install_id) = &listed {
         crate::server::lan_computers::change(state, install_id, false, false, "operator", "removed from the device list")?;
     }
     Ok((result, listed))
+}
+
+/// Whether `device_id` is a row left from a pairing by link, with the computer's own row beside it.
+fn is_left_by_link(state: &AppState, install_id: &str, device_id: &str) -> bool {
+    let Some(wan) = crate::server::lan_computers::identity(state) else { return false };
+    let by_link = wan.lan_grant_link_devices(install_id).unwrap_or_default();
+    by_link.iter().any(|d| d == device_id) && wan.lan_grant_devices(install_id).unwrap_or_default().iter().any(|d| !by_link.contains(d))
 }
 
 fn register_revoke(engine: &Arc<WshRpcEngine>, state: &AppState) {

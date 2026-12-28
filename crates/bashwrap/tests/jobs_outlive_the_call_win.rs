@@ -319,12 +319,20 @@ fn a_background_call_that_is_stopped_takes_its_command_with_it() {
 
 /// The wrapper as the CLI starts it, for a call the hook wrote down: the agent waits `waited_for` milliseconds for it.
 fn wrapper_with_a_record(name: &str, command: &str, waited_for: u64) -> Command {
+    wrapper_with_records(name, command, waited_for, &[None])
+}
+
+/// The same when each of `agents` makes this call at once; `None` is the main conversation.
+fn wrapper_with_records(name: &str, command: &str, waited_for: u64, agents: &[Option<&str>]) -> Command {
     let (cmd, log) = wrapper(name, "true");
     let calls = log.with_extension("calls");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-    let record = serde_json::json!({ "tool_use_id": "toolu_1", "command": command, "created_ms": now, "waited_for_ms": waited_for });
     std::fs::create_dir_all(calls.join(name)).unwrap();
-    std::fs::write(calls.join(name).join("toolu_1.json"), record.to_string()).unwrap();
+    for (nth, agent) in agents.iter().enumerate() {
+        let id = format!("toolu_{nth}");
+        let record = serde_json::json!({ "tool_use_id": id, "command": command, "agent_id": agent, "created_ms": now, "waited_for_ms": waited_for });
+        std::fs::write(calls.join(name).join(format!("{id}.json")), record.to_string()).unwrap();
+    }
     let mut by_prefix = Command::new(cmd.get_program());
     by_prefix
         .envs(own_files::vars())
@@ -409,6 +417,18 @@ fn the_time_that_is_told_is_the_commands_end_and_not_that_of_its_last_line() {
     let (told, came) = terminal.unwrap_or_else(|| panic!("no end was told: {}", std::fs::read_to_string(&log).unwrap_or_default()));
     assert!(came >= ended + 1400, "nothing was on its way any more when the command ended: {} ms", came - ended);
     assert!(told < ended + 1000, "the end that is told is {} ms after the command's", told - ended);
+}
+
+/// Also when another agent runs the same command at that moment, so that nobody can tell whose call this is.
+#[test]
+fn a_moved_call_that_could_be_another_agents_goes_on_too() {
+    let job = Job::new("whose");
+    let by_two = wrapper_with_records("whose", &job.command("bash {d}/job.sh"), 500, &[None, Some("another-agent")]);
+    let child = started(by_two, &job);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is_marked(child.id()), "a stop of the agent can't tell that the call is in the background");
+    stop_the_agent("whose", child);
+    assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
 }
 
 /// But not one the agent still waits for: that one is stopped with it.

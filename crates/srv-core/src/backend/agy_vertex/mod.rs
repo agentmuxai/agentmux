@@ -28,6 +28,7 @@
 //! for the Vault key itself.
 
 mod account;
+pub mod refused;
 mod server;
 pub mod spend;
 pub mod usage;

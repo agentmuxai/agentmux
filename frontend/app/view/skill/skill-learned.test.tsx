@@ -207,4 +207,80 @@ describe("learned skills in Memory → Skills", () => {
         );
         expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
     });
+
+    it("switches a learned skill opened before the catalog loads to the full catalog view once the catalog arrives", async () => {
+        let resolveCatalog!: (skills: ReturnType<typeof catalogSkill>[]) => void;
+        rpc.SkillCatalogListCommand.mockReturnValue(
+            new Promise((resolve) => {
+                resolveCatalog = resolve;
+            }),
+        );
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        expect(await screen.findByText("Learned from finished tasks")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+
+        resolveCatalog([
+            catalogSkill("k1", "pdf-extraction"),
+            { ...catalogSkill("k2", "fix-ci"), bound_count: 1, content: "Run the index check first." },
+        ]);
+        expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+    });
+
+    it("keeps the open learned skill visible when reloading the learned list fails", async () => {
+        rpc.SkillCatalogListCommand.mockResolvedValue([catalogSkill("k1", "pdf-extraction")]);
+        rpc.SkillLearnedSetArchivedCommand.mockResolvedValue({ changed: true });
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        expect(await screen.findByText("Learned from finished tasks")).toBeTruthy();
+
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        await screen.findByText("Archive “fix-ci”?");
+        rpc.SkillLearnedListCommand.mockRejectedValueOnce(new Error("temporary failure"));
+        fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        await waitFor(() =>
+            expect(rpc.SkillLearnedSetArchivedCommand).toHaveBeenCalledWith({}, { skill_id: "k2", archived: true }),
+        );
+        // Wait for the failed refresh to settle; the detail view must stay open instead of closing.
+        await waitFor(() => expect(rpc.SkillLearnedListCommand).toHaveBeenCalledTimes(2));
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByText("Learned from finished tasks")).toBeTruthy();
+    });
+
+    it("ignores an older learned-list reload that finishes after a newer one", async () => {
+        rpc.SkillCatalogListCommand.mockResolvedValue([catalogSkill("k1", "pdf-extraction")]);
+        rpc.SkillLearnedSetArchivedCommand.mockResolvedValue({ changed: true });
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        expect(await screen.findByText("Learned from finished tasks")).toBeTruthy();
+
+        let resolveStale!: (items: ReturnType<typeof learned>[]) => void;
+        rpc.SkillLearnedListCommand.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveStale = resolve;
+            }),
+        );
+        // Trigger first reload (stays pending).
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        await screen.findByText("Archive “fix-ci”?");
+        fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        await waitFor(() => expect(rpc.SkillLearnedListCommand).toHaveBeenCalledTimes(2));
+
+        // Trigger second reload while the first is still in flight; this newer one finishes first.
+        rpc.SkillLearnedListCommand.mockResolvedValueOnce([learned({ state: "archived" })]);
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        await screen.findByText("Archive “fix-ci”?");
+        fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
+
+        // Now the older reload settles late without k2; it must not overwrite lastLearned or close the open skill.
+        resolveStale([]);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByText("Learned from finished tasks")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+    });
 });

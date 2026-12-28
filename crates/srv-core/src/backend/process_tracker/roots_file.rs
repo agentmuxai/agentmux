@@ -21,6 +21,11 @@ struct State {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
+/// The file, for the CLIs that are recorded in it.
+pub fn path() -> PathBuf {
+    agent_roots::path(&crate::backend::base::get_mux_data_dir())
+}
+
 /// Record a freshly spawned agent CLI.
 pub fn record(pid: u32) {
     let Some(start) = agentmux_common::process::process_start_time(pid) else { return };

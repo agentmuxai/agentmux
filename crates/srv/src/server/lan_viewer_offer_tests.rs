@@ -392,3 +392,31 @@ async fn an_offer_is_refused_unless_a_computer_of_mine_signed_it_for_this_one() 
     assert!(connected, "the accepted offer is connected to");
     assert_eq!(post(&app, &host, Some(&mine), &offer).await, StatusCode::CONFLICT, "the same counter again");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_has_quit_reads_as_not_there_while_it_is_still_announced() {
+    let host = start_host();
+    let mine = peer_id(&host.state);
+    tick(&host, &mine, true);
+    let _other = Other::on(&host, &mine, StatusCode::ACCEPTED).await;
+    let announced = |polled_ago: u64| {
+        let mut entries = host.state.lan_discovery.get_all_instances();
+        let now = agentmux_common::time::now_secs_u64();
+        entries.iter_mut().for_each(|e| e.last_polled_ok = now - polled_ago);
+        host.state.lan_discovery.seed_peers_for_test(entries);
+    };
+    announced(30);
+    assert_eq!(why_not(&host, &mine).await, None, "it answered a moment ago");
+    announced(600);
+    assert_eq!(why_not(&host, &mine).await.as_deref(), Some("away"));
+
+    // The people list says the same, once it was not seen for the away time either.
+    let wan = lan_computers::identity(&host.state).unwrap();
+    let mut pairing = wan.lan_pairings_list().unwrap().into_iter().find(|p| p.install_id == mine).unwrap();
+    pairing.last_seen_at = 1;
+    wan.lan_pairing_put(&pairing).unwrap();
+    let listed = || crate::server::lan_pairing::lists::people_now(&host.state)[0]["installs"][0]["state"].clone();
+    assert_eq!(listed(), "away");
+    announced(30);
+    assert_eq!(listed(), "online");
+}

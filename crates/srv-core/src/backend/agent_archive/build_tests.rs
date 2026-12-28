@@ -208,6 +208,18 @@ fn an_agent_on_the_computers_own_copy_says_so_in_its_file_and_one_on_agentmuxs_c
 }
 
 #[test]
+fn a_template_is_not_written_as_the_agent_it_came_from() {
+    let mut w = world();
+    let mut template = w.def.clone();
+    (template.id, template.name, template.slug, template.is_seeded) = ("tmpl-x".into(), "Template".into(), "template".into(), 1);
+    w.mstore.agent_def_insert(&mut template).unwrap();
+    w.def.parent_id = template.id.clone();
+    assert_eq!(written_definition(&w).0.parent_id, "");
+    w.def.parent_id = "agent-that-was-forked".to_string();
+    assert_eq!(written_definition(&w).0.parent_id, "agent-that-was-forked");
+}
+
+#[test]
 fn a_long_conversation_goes_in_parts_of_whole_lines_that_together_are_all_of_it() {
     let w = world();
     let id = w.def.id.clone();

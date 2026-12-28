@@ -15,7 +15,8 @@
  * (the strip's one action). The jump arrow has no compact form: it is part of Shell's width at every pane width.
  *
  * Once the account is collapsed, `chooseForms` gives it the widest middle form that collapsing the later slots makes room
- * for, so it is never shorter in a wider strip.
+ * for, and where a narrower strip would show it full it stays full, so in nearly all cases it is not shorter in a
+ * wider strip (`chooseFormsAt`).
  *
  * How far it goes is decided by rows, not by one row: the fewest rows the strip can have is what it gets with every
  * compact form (one row when they fit, else two, ...); the fewest slots then collapse that reach that many rows
@@ -175,6 +176,66 @@ export function chooseForms(
 
 type Forms = { keys: Set<string>; budget: number | undefined };
 
+// The narrower strips `chooseFormsAt` asks, as px under the width, nearest first. Each costs a `chooseForms`, so it
+// asks a few: those that most often showed the address whole in made-up layouts.
+const NARROWER_OFFSETS = [24, 40, 60, 92, 120] as const;
+
+/**
+ * `chooseForms` at `width`, where in nearly all cases a wider strip does not cut the ranked slot that a narrower one
+ * of as many lines shows whole (in its full form, or wider, in room to spare: `spare`). Lines are packed, so
+ * shortening another slot can be enough at one width and, a little wider, not be called for. The narrower strip's
+ * forms fit the wider one, which takes them. Another slot's word is never given up for a longer cut, only for what a
+ * narrower strip does.
+ *
+ * It asks the strips at `NARROWER_OFFSETS` under this one, not every width. A case it misses is cut where a narrower
+ * strip shows it whole.
+ */
+export function chooseFormsAt(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCountAt: (widths: Record<string, number>, width: number) => number,
+    width: number,
+    ranked?: RankedSlot,
+    spare?: readonly number[]
+): Forms {
+    // A count packs the strip, and the search asks for the same layout again: each is counted once a width.
+    const counted = new Map<string, number>();
+    const count = (w: number) => (widths: Record<string, number>) => {
+        const key = `${w} ${JSON.stringify(widths)}`;
+        let rows = counted.get(key);
+        if (rows === undefined) counted.set(key, (rows = rowCountAt(widths, w)));
+        return rows;
+    };
+    const here = chooseForms(order, full, compact, count(width), ranked);
+    if (!ranked) return here;
+    const whole = Math.max(full[ranked.key] ?? 0, ...(spare ?? []).map((budget) => ranked.middle[budget] ?? 0));
+    const wholeAt = (forms: Forms, w: number) => {
+        const budget = forms.budget ?? (spare && spareBudget(forms.keys, full, compact, count(w), ranked, spare));
+        const own = (forms.keys.has(ranked.key) ? compact : full)[ranked.key] ?? 0;
+        return (budget === undefined ? own : ranked.middle[budget]!) >= whole;
+    };
+    if (wholeAt(here, width)) return here;
+    // A cost is the lines a layout takes, with a fraction for a pair it splits.
+    const costAt = (forms: Forms, w: number) => count(w)(applied(forms, full, compact, ranked));
+    const cost = costAt(here, width);
+    const linesOf = (value: number) => Math.floor(value + 1e-9);
+    const lines = linesOf(cost);
+    // Where even the shortest forms of everything else leave no room for it whole, no narrower strip's forms do.
+    const shortest = new Set(Object.keys(compact).filter((k) => k !== ranked.key));
+    const roomiest = { ...applied({ keys: shortest, budget: undefined }, full, compact), [ranked.key]: whole };
+    if (linesOf(count(width)(roomiest)) > lines) return here;
+
+    for (const offset of NARROWER_OFFSETS) {
+        const narrower = width - offset;
+        if (narrower <= 0) break;
+        const there = chooseForms(order, full, compact, count(narrower), ranked);
+        if (linesOf(costAt(there, narrower)) > lines) break;
+        if (costAt(there, width) <= cost + 1e-9 && wholeAt(there, narrower)) return there;
+    }
+    return here;
+}
+
 /** The widths the slots have in these forms. */
 function applied(forms: Forms, full: Record<string, number>, compact: Record<string, number>, ranked?: RankedSlot): Record<string, number> {
     const widths = { ...full };
@@ -225,6 +286,13 @@ function chooseRest(
     if (keys.has(LABEL_KEY)) return { keys, budget: floor };
     const others = order.filter((k) => k !== ranked.key && k !== LABEL_KEY);
     const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, held[k]]));
+    // A slot that frees more than the account would is shortened alone by a narrower strip, which then shows the account
+    // full: a wider one must not cut it.
+    const saved = (k: string) => full[k] - held[k];
+    const narrowerKeepsIt = others.some((k) => candidates.includes(k) && saved(k) > saved(ranked.key));
+    if (narrowerKeepsIt && rowCount({ ...full, ...everyOther }) <= target + 1e-9) {
+        return { keys: searchKeys(others, full, held, rowCount, target), budget: undefined };
+    }
     for (const budget of ranked.budgets) {
         if (floor !== undefined && budget < floor) break;
         const width = ranked.middle[budget];
@@ -286,35 +354,64 @@ export function spareBudget(
 /** How much of the name a cut address shows before its domain is worth keeping. */
 const MIN_NAME_CHARS = 4;
 
-/** How long an address is in the account's full form (`shortenEmail`'s default). */
-const FULL_FORM_CHARS = 22;
+/** How much of the name's end a cut address keeps: what tells `…one@` from `…two@`. */
+const NAME_TAIL = 2;
+
+/** How long an address is in the account's full form. */
+export const ACCOUNT_FULL_BUDGET = 22;
 
 /**
- * An address cut to `budget` characters in the middle, the ellipsis counted: the start of the local part and the
- * whole domain when the domain fits beside at least four characters of the name ("taylo…@mail.dev"), else the start
- * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that
- * already fits is left as it is.
+ * An address cut to `budget` characters, the ellipsis counted, the one way the chip cuts it at every width: the start
+ * of the local part and the whole domain when the domain fits beside at least four characters of the name
+ * ("taylo…@mail.dev"), with the name's end too once there is room for both ("alice.d…ne@example.com"), else the start
+ * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that already fits is
+ * left as it is. From the full form up, two labels that differ at the end of the name, of the domain or of a key's
+ * name do not come out the same: those ends stay, whichever part has to give.
  */
 export function middleTruncate(label: string, budget: number): string {
+    return cutLabel(label, budget, budget >= ACCOUNT_FULL_BUDGET);
+}
+
+/** How much of a long domain's end, or of a long name with no address, tells it from another. */
+const END_TAIL = 6;
+
+/** The fewest characters a domain is cut to where its end has to show ("c…rp.com"). */
+const MIN_DOMAIN_CHARS = END_TAIL + 2;
+
+/** `text` in `max` characters, its start and its last `tail` around one ellipsis. */
+function keepEnds(text: string, max: number, tail: number): string {
+    return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1 - tail))}…${text.slice(-tail)}`;
+}
+
+/** `middleTruncate`; `apart`: the label's ends stay, past the budget where an organisation leaves too little of it. */
+function cutLabel(label: string, budget: number, apart: boolean): string {
     if (label.length <= budget) return label;
     // A key account's label ends in its mark ("Work key · API"): the mark goes first, and the name is cut only when
     // it does not fit on its own.
     const mark = ` · ${API_MARK}`;
     if (label.endsWith(mark)) {
         const name = label.slice(0, -mark.length);
-        return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
+        if (name.length <= budget) return name;
+        return apart ? `${keepEnds(name, budget - mark.length, END_TAIL)}${mark}` : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
     }
-    // Two accounts can share an address, and the organisation after it tells them apart. The forms wider than the full
-    // one keep it, as the full one does.
+    // Two accounts can share an address, and the organisation after it tells them apart: from the shortest name up,
+    // the address is cut and the organisation kept, past the budget where the two don't fit in it.
     const shared = /^([^\s@]+@[^\s@]+)( \(.+\))$/.exec(label);
-    if (shared && budget > FULL_FORM_CHARS) {
-        return middleTruncate(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1)) + shared[2];
+    if (shared && budget >= ACCOUNT_NAME_BUDGET) {
+        return cutLabel(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1), apart) + shared[2];
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
     const keep = budget - domain.length - 1;
-    if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) return `${label.slice(0, Math.min(keep, at))}…${domain}`;
-    return `${label.slice(0, Math.max(1, budget - 1))}…`;
+    if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) {
+        const tail = keep >= MIN_NAME_CHARS + (apart ? 0 : NAME_TAIL) ? NAME_TAIL : 0;
+        return `${label.slice(0, keep - tail)}…${label.slice(at - tail, at)}${domain}`;
+    }
+    if (!apart) return `${label.slice(0, Math.max(1, budget - 1))}…`;
+    if (!domain) return keepEnds(label, budget, END_TAIL);
+    // The domain doesn't fit: the name stays whole where that leaves the domain its end, else it keeps both its ends.
+    const name = keepEnds(label.slice(0, at), Math.max(NAME_TAIL * 2 + 1, budget - 1 - MIN_DOMAIN_CHARS), NAME_TAIL);
+    return `${name}@${keepEnds(domain.slice(1), Math.max(MIN_DOMAIN_CHARS, budget - 1 - name.length), END_TAIL)}`;
 }
 
 /**
