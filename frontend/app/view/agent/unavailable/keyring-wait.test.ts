@@ -95,6 +95,16 @@ describe("createKeyringGate", () => {
         expect(waitsForKeyring("lost-key")).toBe(false);
     });
 
+    it("starts a sealed pane at once where the keyring can't lock", async () => {
+        loadVaultKeyring.mockResolvedValue({ keyring_locked: false, can_lock: false });
+        reloadMuxObject.mockImplementation(async () => {});
+        const start = vi.fn(async () => {});
+        void createKeyringGate("cant-lock").start(start);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(start).toHaveBeenCalledOnce();
+        expect(reloadMuxObject).toHaveBeenCalledTimes(1);
+    });
+
     it("starts nothing once the pane is gone", async () => {
         const start = vi.fn(async () => {});
         const gate = createKeyringGate("closed");

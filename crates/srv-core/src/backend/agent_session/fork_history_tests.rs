@@ -619,3 +619,39 @@ fn a_fork_waits_for_the_unlock_while_the_history_key_is_out_of_reach() {
     }
     assert!(matches!(copy_parent_history(&gfs, PARENT, FORK, "sess-b", "session_id", WriterRuntime::Host), Ok(ForkHistory::Copied { .. })));
 }
+
+#[test]
+fn the_pass_over_older_forks_leaves_a_sealed_mark_alone_while_the_history_key_is_out_of_reach() {
+    use crate::identity::linux_keyring::fake;
+    let gfs = FileStore::open_in_memory().unwrap();
+    parent_with(&gfs, "sess-b");
+    copy_parent_history(&gfs, PARENT, FORK, "sess-b", "session_id", WriterRuntime::Container).unwrap();
+    let zone = agent_current_zone(FORK);
+    let sealed = gfs.read_file(&zone, FORK_MARK_FILE).unwrap().expect("a mark");
+    // The fork has gone on since, and the pass would now say its parent ran on the host.
+    gfs.append_lines(&zone, OUTPUT_FILE, b"{\"type\":\"user\"}\n").unwrap();
+
+    fake::set_locked(true);
+    let wrote_locked = seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host);
+    fake::set_locked(false);
+
+    assert!(!wrote_locked);
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap(), Some(sealed.clone()), "as it was");
+    assert!(!seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host), "after the unlock it is still sealed");
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap(), Some(sealed));
+}
+
+#[test]
+fn the_pass_over_older_forks_leaves_a_mark_signed_with_another_key_alone() {
+    let gfs = FileStore::open_in_memory().unwrap();
+    let data = parent_with(&gfs, "sess-b");
+    let zone = agent_current_zone(FORK);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::new(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &data).unwrap();
+    let other: &[u8] = br#"{"from":"parent-def","runtime":"container","upto":7,"sig":"00ff"}"#;
+    write_zone_file(&gfs, &zone, FORK_MARK_FILE, other).unwrap();
+
+    assert!(!seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host));
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap().as_deref(), Some(other), "as it was");
+    assert!(fork_history_cover(&gfs, &zone).is_none(), "and it proves nothing");
+}

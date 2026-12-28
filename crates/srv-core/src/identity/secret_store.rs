@@ -347,7 +347,7 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
 /// Service has no dialog for a locked collection: it answers `IsLocked` (on
 /// the collection, or as `org.freedesktop.Secret.Error.IsLocked`), while
 /// macOS uses `errSecInteractionNotAllowed` (handled by status above).
-fn is_locked_keyring(message: &str) -> bool {
+pub(crate) fn is_locked_keyring(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     ["is locked", "locked keyring", "islocked", "not unlocked", "object locked", "prompt dismissed"].iter().any(|words| message.contains(words))
 }

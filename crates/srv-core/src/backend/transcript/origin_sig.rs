@@ -99,8 +99,9 @@ fn settle<'a>(
     }
     match read() {
         Ok(key) => Some(kept.get_or_init(|| key)),
-        // Locked is not "there is none": nothing is settled, and the next look reads it.
-        Err(_) if locked() => None,
+        // Locked is not "there is none": nothing is settled, and the next look reads it. The error's own words count
+        // too: the keyring can have been unlocked between the refused read and this look.
+        Err(e) if locked() || crate::identity::secret_store::is_locked_keyring(&e) => None,
         Err(e) => {
             tracing::warn!("transcript origin key: {e}; using one for this run only");
             Some(kept.get_or_init(random_key))
@@ -1166,5 +1167,13 @@ mod tests {
         assert_eq!(read[0]["amx"]["device"], "Pixel 9");
         assert_eq!(read[0]["amx"]["origin"]["kind"], "user");
         assert_eq!(read[0]["amx"]["verified"], true);
+    }
+
+    #[test]
+    fn a_read_refused_for_the_lock_settles_nothing_though_the_keyring_is_open_again() {
+        let kept = OnceLock::new();
+        let refused = || Err("keychain read failed: the keyring is locked".to_string());
+        assert_eq!(settle(&kept, refused, || false, || false), None);
+        assert!(kept.get().is_none(), "no key of this run's own");
     }
 }

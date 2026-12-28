@@ -212,13 +212,23 @@ pub fn seal_existing_forks(gfs: &FileStore, mstore: &crate::backend::storage::st
 
 /// A fork made before its mark named where the copy came from: the mark gets it now, signed. The copied part isn't
 /// bounded here (the whole transcript is taken as the copy), so `runtime` must be the less trusted of the parent's and the
-/// fork's. `true` when the mark was written; `false` when it is already sealed or the zone is no fork's.
+/// fork's. `true` when the mark was written; `false` when it carries a signature, the zone is no fork's, or there is no
+/// key.
 pub fn seal_existing_fork(gfs: &FileStore, fork_id: &str, parent_id: &str, runtime: WriterRuntime) -> bool {
+    // With no key a sealed mark can't be told from an unsealed one, and writing would replace what it records. The
+    // pass after the unlock comes back to it.
+    if crate::backend::transcript::origin_sig::key_out_of_reach() {
+        return false;
+    }
     if !is_valid_definition_id(parent_id) || !is_valid_definition_id(fork_id) || parent_id == fork_id {
         return false;
     }
     let zone = agent_current_zone(fork_id);
-    if gfs.read_file(&zone, FORK_MARK_FILE).ok().flatten().is_none() || fork_history_cover(gfs, &zone).is_some() {
+    let Some(mark) = gfs.read_file(&zone, FORK_MARK_FILE).ok().flatten() else { return false };
+    // A signed mark stays as it is, also when its signature doesn't hold here: the key is another run's or is gone (a
+    // file store, a key that was reset), and writing would replace what the mark records with what is true today. A
+    // mark that doesn't hold is read as a container's history, the least trusted.
+    if serde_json::from_slice::<serde_json::Value>(&mark).is_ok_and(|m| m.get("sig").is_some_and(|sig| sig.is_string())) {
         return false;
     }
     let Some(upto) = transcript_len(gfs, &zone) else { return false };

@@ -4752,7 +4752,7 @@
     "hostPopover.expiredRelogin": "Expired — re-login",
     "hostPopover.keychainNotice": "macOS will ask for Keychain access after you sign in — that's AgentMux securely storing your session.",
     "hostPopover.keyringLocked": "Keyring locked",
-    "hostPopover.keyringNotice": "Linux may ask for your keyring password after you sign in — that's AgentMux securely storing your session.",
+    "hostPopover.keyringNotice": "AgentMux keeps your session in your keyring. If it is locked, unlock it before you sign in.",
     "hostPopover.ipc": "IPC",
     "hostPopover.backend": "Backend",
     "hostPopover.ws": "WS",

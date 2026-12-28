@@ -76,10 +76,14 @@ export function createKeyringGate(blockId: string): KeyringGate {
     let gone = false;
     let waitingNow = false;
     const sealed = () => envIsSealed(getBlockMetaKeyAtom(blockId, "cmd:env")());
+    let canLock = true;
     /** A look that fails says nothing, so `otherwise` stands. */
     const locked = (otherwise: boolean) =>
         loadVaultKeyring().then(
-            (s) => s.keyring_locked,
+            (s) => {
+                canLock = s.can_lock !== false;
+                return s.keyring_locked;
+            },
             () => otherwise
         );
 
@@ -98,8 +102,9 @@ export function createKeyringGate(blockId: string): KeyringGate {
             } else {
                 // Opening a value changes nothing stored, so the block comes back at the version already cached.
                 await MOS.reloadMuxObject(oref, { sameVersion: true }).catch(() => {});
-                // Still sealed after all that time: the key is not the one, and the start says so.
-                if (!sealed() || openFor >= OPEN_WAIT_MS) break;
+                // Still sealed after all that time, or with no keyring that locks (macOS, Windows, a file store): the key
+                // is not the one, and the start says so.
+                if (!sealed() || !canLock || openFor >= OPEN_WAIT_MS) break;
                 await pause(REREAD_MS);
                 openFor += REREAD_MS;
             }
