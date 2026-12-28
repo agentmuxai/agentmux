@@ -388,7 +388,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
             return "auth_failed";
         }
         opts.onAuthCheckResult?.(false);
-        if (keyInvalid && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId))) return stopOnRejectedKey(opts, log, notify);
+        if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify);
         return finishLaunch(opts, log, setPhase, notify, true);
     }
 
@@ -409,7 +409,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
 
     await writeCliMeta(blockId, cliResult.cli_path, effectiveAuthEnv);
 
-    if (keyInvalid && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId))) return stopOnRejectedKey(opts, log, notify);
+    if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify);
 
     // Phase 2: Auth Check → if not authenticated, notify and stop (the user starts login)
     setPhase({ kind: "checking-auth" });
@@ -525,6 +525,11 @@ async function writeCliMeta(blockId: string, cliPath: string, effectiveAuthEnv: 
                 : {}),
         },
     });
+}
+
+/** Whether the agent would run on the rejected key: one with its own model server or on a model route does not. */
+async function runsOnRejectedKey(rejected: boolean, provider: ProviderDefinition, blockId: string, onRoute: Promise<boolean>): Promise<boolean> {
+    return rejected && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId)) && !(await onRoute);
 }
 
 /** A key already known to be refused starts nothing: the start-up turn would only come back refused. */

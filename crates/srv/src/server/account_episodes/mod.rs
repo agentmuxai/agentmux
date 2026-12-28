@@ -153,7 +153,7 @@ use failover::IdentityAccountSetFailoverReq;
 use moves::IdentityAccountMoveAgentsReq;
 pub(crate) use accounts::IdentityAccountsResult;
 pub(crate) use conversations::seed as conversation_to_resume;
-pub(crate) use key_account::is_bad_key;
+pub(crate) use key_account::{is_bad_key, key_passed};
 pub(crate) use switch_error::{SwitchError, SwitchRefusal};
 pub(crate) use switch::{is_all_limited, AccountSwitchAllResult, AccountSwitchWhen, AgentAccountSwitchReq, AgentAccountSwitchResult};
 
@@ -631,8 +631,7 @@ pub(super) fn rebind_clearing(mstore: &Arc<Store>, identity: &Store, event_bus: 
     let mut cleared = 0;
     let mut signed_out = Vec::new();
     let linked = !account_id.is_empty();
-    // A container agent signs in on its own: of what is linked to it, only a key is given to it, and answers its mark.
-    let key = identity.identity_get(account_id).ok().flatten().is_some_and(|a| a.kind == "api_key");
+    let key = given_to_containers(identity, account_id);
     for (block_id, accounts) in before {
         if accounts.iter().any(|a| a == account_id) {
             continue;
@@ -781,9 +780,15 @@ fn uses_for_pane(mstore: &Store, identity: &Store, block: &Block, account_id: &s
     links.unwrap_or_default().iter().any(|l| l.account_id == account_id && key_account::is_link_of(&provider, &l.provider))
 }
 
+/// Whether `account_id` is an API key: of what is linked to a container agent, only that is given to it.
+fn given_to_containers(identity: &Store, account_id: &str) -> bool {
+    identity.identity_get(account_id).ok().flatten().is_some_and(|a| a.kind == "api_key")
+}
+
 /// [`clear_signed_out`], returning the panes it cleared with when their turn failed, for
 /// [`resume::start`], which tells those agents. BLOCKING.
 fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, account_id: &str) -> Vec<Failed> {
+    let key = given_to_containers(identity, account_id);
     let mut cleared = Vec::new();
     let mut cleared_panes = 0;
     for block in tab_blocks(mstore) {
@@ -792,7 +797,7 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
             .filter(|_| run_accounts_of_block(identity, &block).iter().any(|a| a == account_id));
         // A container agent signs in on its own, so a host account's sign-in says nothing of its mark either.
         let marked = agent_state::launch_blocked_on_sign_in(&block)
-            && crate::backend::container::container_of_meta(&block.meta).is_none()
+            && (key || crate::backend::container::container_of_meta(&block.meta).is_none())
             && uses_for_pane(mstore, identity, &block, account_id);
         if auth_failure.is_none() && !marked {
             continue;

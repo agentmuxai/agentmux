@@ -177,3 +177,28 @@ async fn a_failover_never_moves_an_agent_onto_a_key_nor_off_one() {
     assert!(stored_failure(&state, &on_key).is_some());
     cleanup(&[&on_plan, &on_key]);
 }
+
+/// A container agent is given a key, so a key made good again answers its mark.
+#[tokio::test]
+async fn a_key_made_good_lifts_a_container_agents_mark() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    state.identity_store.identity_upsert(&key("key-c", "valid")).unwrap();
+    linked_agent(&state, "m5", &[("key-c", "anthropic")]);
+    let block = pane(&state, &tab, "m5", "Boxed", "key-c", None, false).await;
+    mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "key-c");
+    assert!(!marked(&state, &block), "the key it is given works again");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_key_that_passed_its_check_is_stored_as_good() {
+    let state = test_state();
+    state.identity_store.identity_upsert(&key("key-v", "invalid")).unwrap();
+
+    key_passed(&state, &state.identity_store, "key-v");
+
+    assert_eq!(state.identity_store.identity_get("key-v").unwrap().unwrap().status, "valid");
+}

@@ -596,7 +596,7 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     // credential-validity answer is genuinely correct and callers use it to
     // check a key, not to predict a spawn — but do not read `valid` as
     // "this agent can launch". See the note in identity_self_accounts_impl.
-    let (acct, _account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
+    let (acct, account_store) = crate::identity::resolver::resolve_account(&state.id_store, &state.identity_store, account_id)
         .map_err(|e| format!("identity.account.validate: {e}"))?
         .ok_or_else(|| ApiError::not_found(format!("identity.account.validate: account {account_id} not found")))?;
     // An OAuth account is validated by its access token, refreshed first when
@@ -655,6 +655,9 @@ pub(crate) async fn identity_account_validate_stored_impl<'o>(
     .map_err(|e| format!("identity.account.validate: key: {e}"))?;
     let tail = crate::identity::key_validator::masked_tail(&plaintext);
     let outcome = crate::identity::key_validator::validate(&acct.provider, &plaintext).await;
+    if outcome.valid && acct.status != "valid" {
+        crate::server::account_episodes::key_passed(state, &account_store, &acct.id);
+    }
     Ok(proven(account_id, IdentityAccountValidateResult::of(outcome, tail)))
 }
 

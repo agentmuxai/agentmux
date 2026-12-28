@@ -1063,6 +1063,15 @@ describe("boundAccountDir", () => {
         );
     });
 
+    it.each(["host", "container"])("starts a %s agent on a model route whatever its linked key", async (agentMode) => {
+        hub.getMuxObjectAtom.mockReturnValue(() => ({ meta: { agentMode, agentId: "agent-1" } }));
+        hub.listAgentIdentities.mockResolvedValue([{ provider: "anthropic", account_id: "acct-key-invalid" }]);
+        hub.getIdentityAccount.mockResolvedValue({ id: "acct-key-invalid", provider: "anthropic", kind: "api_key", status: "invalid" });
+        hub.getAgentContent.mockResolvedValueOnce({ content: '{"route":"openrouter","model":"z-ai/glm-5"}' });
+        const result = await runLaunchFlow({ blockId: "block-1", provider: claude, log: vi.fn(), setLaunchPhase: vi.fn(), onNotify: vi.fn() });
+        expect(result).toBe("success");
+    });
+
     it.each([
         ["host", { "ANTHROPIC_BASE_URL": "http://127.0.0.1:9" }, "success"],
         ["container", {}, "auth_failed"],
