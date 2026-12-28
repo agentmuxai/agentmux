@@ -389,12 +389,12 @@ fn closed_shadow_has_fields(node: &Value, inside_closed: bool) -> bool {
 async fn has_unseen_fields(cdp: &mut CdpSession) -> Option<bool> {
     // Not `DOM.getDocument`: that makes the browser send every later change of the page here, for as long as the page stays, and a
     // page that changes all the time then holds up the app's main thread.
-    const GROUP: &str = "agentmux-unseen-fields";
     let ctx = isolated_context(cdp, None).await.ok()?;
-    let document = cdp.call("Runtime.evaluate", json!({ "expression": "document", "contextId": ctx, "objectGroup": GROUP })).await.ok()?;
+    let document = cdp.call("Runtime.evaluate", json!({ "expression": "document", "contextId": ctx })).await.ok()?;
     let id = document.pointer("/result/objectId")?;
     let tree = cdp.call("DOM.describeNode", json!({ "objectId": id, "depth": -1, "pierce": true })).await;
-    let _ = cdp.call("Runtime.releaseObjectGroup", json!({ "objectGroup": GROUP })).await;
+    // Only this one: another look at the pane may be on, and holds its own.
+    let _ = cdp.call("Runtime.releaseObject", json!({ "objectId": id })).await;
     Some(closed_shadow_has_fields(tree.ok()?.get("node")?, false))
 }
 
@@ -596,13 +596,13 @@ mod tests {
     #[tokio::test]
     async fn a_page_that_cant_be_read_for_unseen_fields_is_not_taken_for_one_without() {
         let page = |fails: &'static str| {
-            CdpSession::scripted(move |method, _| match method {
+            CdpSession::scripted(move |method, params| match method {
                 m if m == fails => Err("gone".to_string()),
                 "Page.getFrameTree" => Ok(json!({ "frameTree": { "frame": { "id": "f" } } })),
                 "Page.createIsolatedWorld" => Ok(json!({ "executionContextId": 1 })),
                 "Runtime.evaluate" => Ok(json!({ "result": { "objectId": "1.1.1" } })),
                 "DOM.describeNode" => Ok(json!({ "node": { "nodeName": "#document", "children": [] } })),
-                "Runtime.releaseObjectGroup" => Ok(json!({})),
+                "Runtime.releaseObject" if params["objectId"] == "1.1.1" => Ok(json!({})),
                 other => panic!("{other}"),
             })
         };
