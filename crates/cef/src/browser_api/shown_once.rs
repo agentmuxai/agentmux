@@ -32,8 +32,18 @@ fn name(node: &Value) -> &str {
     node.get("name").and_then(|v| v.get("value")).and_then(Value::as_str).unwrap_or("").trim()
 }
 
+/// Set on a Copy button before anything in its name is masked: what is around it is still where a page shows a secret.
+const COPY_BUTTON: &str = "agentmuxCopyButton";
+
 fn is_copy_button(node: &Value) -> bool {
-    matches!(role(node), "button" | "link") && name(node).to_lowercase().contains("copy")
+    node.get(COPY_BUTTON).is_some() || (matches!(role(node), "button" | "link") && name(node).to_lowercase().contains("copy"))
+}
+
+/// Marks every Copy button, by the name the page gives it.
+pub(super) fn mark_copy_buttons(nodes: &mut [Value]) {
+    for node in nodes.iter_mut().filter(|n| is_copy_button(n)) {
+        node[COPY_BUTTON] = json!(true);
+    }
 }
 
 /// The nodes (by id) whose subtree is the row or container of a Copy button: the
