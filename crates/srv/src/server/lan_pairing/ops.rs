@@ -84,7 +84,7 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     if !others.iter().any(|p| p.person_id == pairing.person_id) {
         let _ = wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &[], now);
         if pairing.relation == Relation::Other {
-            crate::backend::blockcontroller::drop_queued_from(std::slice::from_ref(&pairing.person_id));
+            crate::server::leaving_pane::drop_queued_from(std::slice::from_ref(&pairing.person_id));
         }
     }
     // An entry that stands for two merged ids stays while a computer of either is paired.

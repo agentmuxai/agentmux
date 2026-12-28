@@ -112,8 +112,22 @@ pub fn set_turn_starter(starter: TurnStarter) {
     let _ = STARTER.set(starter);
 }
 
+static LEAVING: OnceLock<fn(&str) -> bool> = OnceLock::new();
+
+/// Register what says whether an agent is on its way out of a pane (Move here). Later calls change nothing.
+pub fn set_leaving(leaving: fn(&str) -> bool) {
+    let _ = LEAVING.set(leaving);
+}
+
+/// Whether the agent of `block_id` is on its way to another pane. A continuation sent now would start it again in the pane it
+/// leaves, and the run it was decided in ends with the move, so it is dropped ([`NO_LONGER_WANTED`]) and does not go along.
+pub fn is_leaving(block_id: &str) -> bool {
+    LEAVING.get().is_some_and(|leaving| leaving(block_id))
+}
+
 /// What the server layer answers when it drops a continuation just before dispatching it, because the Supervisor no longer
-/// wants it sent (`Supervisor::delivery_wanted`): the pane was turned off, or taken over, while the turn was being prepared.
+/// wants it sent (`Supervisor::delivery_wanted`): the pane was turned off, or taken over, or its agent went to another
+/// pane, while the turn was being prepared.
 pub const NO_LONGER_WANTED: &str = "the Supervisor no longer wants this continuation sent";
 
 /// Start a turn of `text` in `block_id`, as the Supervisor's own input.

@@ -176,6 +176,8 @@ impl PersistentSubprocessController {
             crate::backend::identity_spawn::SpawnPath::Persistent,
             &config.env_vars,
         );
+        // Not in the agent's own variables: only the stdout reader of this process knows what to do with the answer.
+        cmd.env(crate::backend::cli_native::frame::SAYS_ITS_STATE, "1");
 
         // On Windows: suppress console-window allocation. The srv runs without a
         // console of its own, so spawning the agent CLI without CREATE_NO_WINDOW
@@ -445,6 +447,7 @@ impl PersistentSubprocessController {
 
         // The user turns the stdin writer sends, by uuid: the CLI echoes them back (`cli_native::sent`).
         let sent_prompts = crate::backend::cli_native::sent::SentPrompts::default();
+        self.inner.lock().unwrap().sent = sent_prompts.clone();
         Self::spawn_stdin_writer(
             stdin,
             msg_rx,

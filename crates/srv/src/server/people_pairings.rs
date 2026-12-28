@@ -112,7 +112,7 @@ pub(crate) async fn end_all(state: &AppState, ids: &[String]) -> Result<(), Stri
         return Err("a paired computer of theirs could not be unpaired".to_string());
     }
     // Also under an id of theirs that had no pairing left.
-    crate::backend::blockcontroller::drop_queued_from(ids);
+    crate::server::leaving_pane::drop_queued_from(ids);
     Ok(())
 }
 

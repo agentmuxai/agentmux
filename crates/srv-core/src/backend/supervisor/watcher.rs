@@ -1319,8 +1319,11 @@ fn turn_active(block_id: &str) -> bool {
 /// Send the continuation the way a broadcast reaches an agent, as automated input. A controller that takes a turn per
 /// message (Codex, Gemini) has its next turn started; an agent whose process stopped is not started: that is the person's
 /// or its lead's to decide (spec §3.2).
-async fn deliver(block_id: &str, text: &str) -> Result<(), String> {
-    use super::send_gate::{start_turn, step_of, Step};
+pub async fn deliver(block_id: &str, text: &str) -> Result<(), String> {
+    use super::send_gate::{is_leaving, start_turn, step_of, Step, NO_LONGER_WANTED};
+    if is_leaving(block_id) {
+        return Err(NO_LONGER_WANTED.to_string());
+    }
     let from = crate::backend::message_origin::MessageOrigin::supervisor();
     let input = TurnInput { from: from.clone(), text: text.to_string(), joins_turn: None };
     match step_of(crate::backend::agent_route::route_agent_message_from(block_id, text, Some(input), from, &[], None)) {
