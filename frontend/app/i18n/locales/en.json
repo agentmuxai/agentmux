@@ -7482,6 +7482,7 @@
     "kanban.reason.signIn": "needs sign-in",
     "kanban.reason.errored": "agent errored",
     "kanban.reason.stopped": "agent stopped",
+    "kanban.reason.noRepo": "This card names no repository. If the work is done, accept this task yourself.",
     "kanban.reason.otherRepo": "The merged pull request is in another repository. If the work is done, accept this task yourself.",
     "kanban.who.youVia": "you, via {{who}}",
     "kanban.who.you": "you",

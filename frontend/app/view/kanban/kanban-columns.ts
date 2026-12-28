@@ -10,7 +10,7 @@ import { formatResetTime } from "@/app/store/agent-unavailable";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 
 import { compareTasks, sortTie, type SortChoice } from "./kanban-sort";
-import type { KanbanAfter, KanbanAgent, KanbanTask } from "./kanban-types";
+import type { KanbanAfter, KanbanAgent, KanbanCardPr, KanbanTask } from "./kanban-types";
 
 export type ColumnId = "backlog" | "research" | "specd" | "progress" | "needs" | "review" | "merged" | "released";
 
@@ -167,29 +167,50 @@ function withoutGit(name: string): string {
     return bare;
 }
 
-/** A card that names no repository takes any pull request as its own. */
+/** A stored id for a caller who had none. The same mark srv writes. */
+const NO_AGENT = "-";
+
+/** Whether this pull request is in the repository the card names. A card that names none is not its own:
+ *  the linker and the other linked pull requests still decide. */
 function ofTheTasksRepo(cardRepo: string, prRepo: string): boolean {
-    if (!cardRepo.trim()) return true;
     const card = githubRepo(cardRepo);
     const pr = githubRepo(prRepo);
     return !!card && !!pr && card === pr;
 }
 
-/** An id matches the agent who handed the task in. A row with no id still counts for a holder or a hand-in. */
-function linkedByHandIn(source: string, linkedBy: string | undefined, handedInBy: string): boolean {
-    if (linkedBy) return linkedBy === handedInBy;
-    return source === "holder" || source === "hand_in";
+/** An id matches the agent who handed the task in. A row with no id still counts for a holder or a hand-in.
+ *  No token on both sides counts. A hand-in with no token also matches a row whose id is that agent's name. */
+function linkedByHandIn(source: string, linkedBy: string | undefined, uid: string, name: string): boolean {
+    const id = linkedBy ?? "";
+    if (id === "") return source === "holder" || source === "hand_in";
+    if (id === uid && uid !== "" && uid !== NO_AGENT) return true;
+    const noToken = uid === "" || uid === NO_AGENT;
+    if (id === NO_AGENT && noToken) return true;
+    return uid === "" && id.toLowerCase() === name.toLowerCase();
 }
 
-/** Why a task stays in Review after another repository's pull request merged, or null when that merge counts. */
+/** Another linked pull request is still open, or was closed without merging. */
+function unfinishedSibling(prs: readonly KanbanCardPr[], merged: KanbanCardPr): boolean {
+    return prs.some(
+        (p) =>
+            !p.unlinked &&
+            (p.state === "open" || p.state === "closed") &&
+            !(p.number === merged.number && p.repo.toLowerCase() === merged.repo.toLowerCase()),
+    );
+}
+
+/** Why a task stays in Review after a pull request merged, or null when that merge counts. The task's own
+ *  repository counts. A card that names none does not, and neither does another repository, unless the agent
+ *  who handed the task in linked it and no other linked pull request is unfinished. */
 export function stayReason(t: KanbanTask): string | null {
     if (t.state !== "review") return null;
-    const others = (t.card.prs ?? []).filter(
-        (p) => !p.unlinked && p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo)
+    const prs = t.card.prs ?? [];
+    const others = prs.filter((p) => !p.unlinked && p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo));
+    const counts = others.some(
+        (p) => linkedByHandIn(p.source, p.linked_by, t.claimed_by_uid, t.claimed_by) && !unfinishedSibling(prs, p),
     );
-    const counts = others.some((p) => linkedByHandIn(p.source, p.linked_by, t.claimed_by_uid));
     if (others.length === 0 || counts) return null;
-    return tr("kanban.reason.otherRepo");
+    return t.card.repo.trim() ? tr("kanban.reason.otherRepo") : tr("kanban.reason.noRepo");
 }
 
 /** The release that has the task's own work: none while a task that is not finished is linked to another
