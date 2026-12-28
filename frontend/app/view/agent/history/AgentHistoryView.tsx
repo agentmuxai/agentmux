@@ -45,6 +45,7 @@ import { historyLaterMessages } from "./history-later";
 import { useHistoryLoading } from "./history-loading";
 import { useHistoryMount } from "./history-mount";
 import { useHistoryNavigation } from "./history-navigation";
+import { useHistoryNewest } from "./history-newest";
 import { useHistoryPaging } from "./history-paging";
 import { useHistoryPlace } from "./history-place";
 import { useHistoryPublishing } from "./history-publishing";
@@ -117,6 +118,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryDormancy(s);
     useHistoryNavigation(s);
     useHistoryPaging(s);
+    useHistoryNewest(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
     const { messageJump, placeReady, showNext } = useReaderJump(props, s, scroll.jumpTo);

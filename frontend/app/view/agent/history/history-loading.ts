@@ -8,7 +8,7 @@
 
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { batch } from "solid-js";
+import { batch, untrack } from "solid-js";
 import { historyPin } from "../transcript-cursor";
 import { firstLineOf, type HistoryReader, type LoadStaticOptions } from "./history-reader-state";
 
@@ -66,6 +66,7 @@ function createLoad(s: HistoryReader): (from?: number) => Promise<void> {
             s.accStamps = s.stampsOf(resp);
             s.parser = s.newParser(offset);
             s.parser.feed(s.accLines, s.accStamps);
+            s.shownMode = "live";
             batch(() => {
                 s.act.publishNow();
                 s.setHistoryOffset(Math.min(offset, typeof resp.total === "number" ? resp.total : offset));
@@ -141,10 +142,11 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: LoadStaticOpt
             s.accStamps = s.stampsOf(resp);
             s.parser = s.newParser(offset);
             s.parser.feed(s.accLines, s.accStamps);
+            s.shownMode = into ? (into.zone === null ? "jumped" : "archive") : untrack(s.mode);
             batch(() => {
                 if (into) {
                     s.setArchiveZone(into.zone);
-                    s.setMode(into.zone === null ? "jumped" : "archive");
+                    s.setMode(s.shownMode);
                 }
                 s.act.publishNow();
                 s.setHistoryOffset(offset);

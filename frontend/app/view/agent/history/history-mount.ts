@@ -21,7 +21,8 @@ export function useHistoryMount(s: HistoryReader): void {
                 if (ev.fileop !== "append") s.resetWhileHidden = true;
                 return;
             }
-            s.cursor?.push(ev);
+            if (!s.cursor) return s.act.noteWritten();
+            s.cursor.push(ev);
         });
 
         const stopPoll = startHistoryPoll({

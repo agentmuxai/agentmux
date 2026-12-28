@@ -46,7 +46,10 @@ vi.mock("@/app/store/rpc-api", () => ({
         }),
     },
 }));
-vi.mock("@/app/store/mps", () => ({ getFileSubject: () => Object.assign(new Emitter<unknown>(), { release: () => {} }) }));
+const file = vi.hoisted(() => ({ subject: null as null | { next: (ev: unknown) => void } }));
+vi.mock("@/app/store/mps", () => ({ getFileSubject: () => (file.subject = Object.assign(new Emitter<unknown>(), { release: () => {} })) }));
+/** Whether the list follows the end, as it would say itself. */
+const [following, setFollowing] = createSignal(false);
 const [hiddenTab, setHiddenTab] = createSignal(false);
 vi.mock("@/app/store/block-component-registry", () => ({ isBlockDormant: () => () => hiddenTab() }));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabDisplayed: () => () => true }));
@@ -67,8 +70,13 @@ let drawHeader = false;
 let shown: DocumentNode[] = [];
 let shownList: { onLoadOlder?: () => Promise<void>; placeReady?: () => boolean } = {};
 vi.mock("../components/AgentDocumentView", () => ({
-    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void>; scrollToBottomRef?: (fn: () => void) => void }) => (
-        <div class="agent-document" ref={() => p.scrollToBottomRef?.(() => {})}>
+    AgentDocumentView: (p: {
+        documentNodes: () => DocumentNode[];
+        onLoadOlder?: () => Promise<void>;
+        scrollToBottomRef?: (fn: () => void) => void;
+        followingRef?: (f: () => boolean) => void;
+    }) => (
+        <div class="agent-document" ref={() => (p.followingRef?.(following), p.scrollToBottomRef?.(() => setFollowing(true)))}>
             {(() => {
                 shownList = p;
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
@@ -102,6 +110,7 @@ beforeEach(() => {
 afterEach(() => {
     cleanup();
     setHiddenTab(false);
+    setFollowing(false);
     resetHistoryPlacesForTests();
     sessionStorage.clear();
     vi.useRealTimers();
@@ -256,5 +265,57 @@ describe("a History tab moved to another pane", () => {
         build();
         await settle();
         expect(words()).toEqual(["one", "two"]);
+    });
+});
+
+describe("a message written in the conversation while History stands in a pane of its own", () => {
+    const write = async (message: string) => {
+        disk.lines = [...disk.lines, user(message)];
+        file.subject!.next({ fileop: "append", data64: btoa(user(message) + "\n") });
+        await settle();
+        await vi.advanceTimersByTimeAsync(1_500);
+        await settle();
+    };
+
+    it("is where Next goes from the message that was the latest", async () => {
+        build({ at: fromUp(), back: () => {}, beside: () => false });
+        await settle();
+        controls().next();
+        await settle();
+        expect([marked(), nextButton()?.getAttribute("aria-label")]).toEqual(["three", "To the end"]);
+
+        await write("four");
+        expect(nextButton()?.getAttribute("aria-label")).not.toBe("To the end");
+        controls().next();
+        await settle();
+        expect(marked()).toBe("four");
+    });
+
+    it("is reached also when nothing told the reader about it", async () => {
+        build({ at: fromUp(), back: () => {}, beside: () => false });
+        await settle();
+        controls().next();
+        await settle();
+        disk.lines = [...disk.lines, user("four")];
+        controls().next();
+        await settle();
+        expect(marked()).toBe("four");
+    });
+
+    it("shows by itself once the person is at the end, and what was loaded above stays", async () => {
+        disk.lines = Array.from({ length: HISTORY_PAGE + 5 }, (_, i) => user(`m${i}`));
+        build({ at: makeHistoryAt({ prompt: "before", at_line: 3 }), back: () => {}, beside: () => false });
+        await settle();
+        expect(words()[0]).toBe("m0");
+        while (words().at(-1) !== `m${HISTORY_PAGE + 4}`) {
+            const had = words().length;
+            header.onShowNewer();
+            await settle();
+            expect(words().length).toBeGreaterThan(had);
+        }
+        setFollowing(true);
+        await settle();
+        await write("four");
+        expect([words()[0], words().at(-1)]).toEqual(["m0", "four"]);
     });
 });

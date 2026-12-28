@@ -115,6 +115,10 @@ interface HistoryActions {
     appendRecords(text: string): void;
     newCursor(): TranscriptCursor;
     jumpToLatest(): Promise<void>;
+    /** Something was written to the transcript, while the page shown has no cursor on it (history-newest.ts). */
+    noteWritten(): void;
+    /** How many lines the current conversation has by now, for a page of it that isn't followed. */
+    recount(): Promise<void>;
     /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
     again(left: () => boolean): Promise<boolean>;
     /** The first load: where the tab stood before (history-place.ts), else the newest page. */
@@ -281,6 +285,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         disposed: false,
         cursor: null as TranscriptCursor | null,
         loadSeq: 0,
+        // The mode of the page that is shown: `mode` itself changes before the page for it is read.
+        shownMode: "live" as HistoryMode,
         // Counts the places asked for, from outside or in the reader: only the newest moves it.
         placeSeq: 0,
         // The request of the landing under way, by its number.

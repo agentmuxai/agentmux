@@ -54,6 +54,11 @@ async function loadLater(p: LaterSource, current: () => boolean, further: () => 
         return placesItself ? "there" : "replaced";
     }
     const end = untrack(s.endLine);
+    // Written since the page was read. While the page itself is still being read, its own end is not known yet.
+    if (end >= untrack(s.totalLines) && !untrack(s.loading)) {
+        await s.act.recount();
+        if (!current()) return "failed";
+    }
     if (end < untrack(s.totalLines)) {
         await s.act.loadNewer();
         return untrack(s.endLine) > end ? "loaded" : "failed";
