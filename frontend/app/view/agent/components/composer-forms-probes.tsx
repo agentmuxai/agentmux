@@ -138,7 +138,7 @@ export function useSlotForms(
         if (!w) return { keys: new Set(), budgets: {} };
         const slot = slots().find((s) => s.compact && s.budgets && w.order.includes(s.key));
         const ranked: RankedSlot | undefined = slot && { key: slot.key, budgets: slot.budgets!, middle: measured().middle[slot.key] ?? {} };
-        const chosen = chooseFormsAt(w.order, w.full, w.compact, rowCount, stripWidth(), ranked);
+        const chosen = chooseFormsAt(w.order, w.full, w.compact, rowCount, stripWidth(), ranked, slot?.spare);
         const roomy = ranked && slot?.spare ? spareBudget(chosen.keys, w.full, w.compact, rowCount, ranked, slot.spare) : undefined;
         const budget = chosen.budget ?? roomy;
         return { keys: chosen.keys, budgets: slot && budget !== undefined ? { [slot.key]: budget } : {} };

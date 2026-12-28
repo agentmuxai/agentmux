@@ -637,3 +637,21 @@ describe("middleTruncate: the organisation from the shortest name up", () => {
         expect(at(7, "Acme Team")).toBe("robin.…");
     });
 });
+
+describe("chooseFormsAt: an address longer than its full form", () => {
+    // One line: the context reading's short form frees more than the account's would, so a narrow strip shortens it
+    // and draws the address whole (170) in the room; from 350 px both fit full, and the address would be cut again.
+    const full = { auth: 150, ctx: 200 };
+    const compact = { auth: 20, ctx: 60 };
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { ...Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 20 + b])), 254: 170 } };
+    const rowsFor = (widths: Record<string, number>, width: number) => (widths.auth + widths.ctx <= width ? 1 : 2);
+
+    it("is whole at every width from the first that shows it whole", () => {
+        for (let width = 230; width <= 420; width++) {
+            const { keys, budget } = chooseFormsAt(COMPACT_ORDER, full, compact, rowsFor, width, ranked, ACCOUNT_SPARE_BUDGETS);
+            const roomy = spareBudget(keys, full, compact, (w) => rowsFor(w, width), ranked, ACCOUNT_SPARE_BUDGETS);
+            expect(budget ?? roomy, `at ${width} px`).toBe(254);
+            expect(keys.has("ctx"), `at ${width} px`).toBe(width < 370);
+        }
+    });
+});
