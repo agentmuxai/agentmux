@@ -143,8 +143,8 @@ const MAIL_NOUNS: &[&str] = &[
 /// "release workflow", "npm publish" and "cargo publish" are withheld unless
 /// they are the direct object of fix, update, edit, or show. Only a determiner
 /// or a simple modifier may sit between that verb and the phrase ("fix the new
-/// release workflow"). "!", ":", "&" and "&&" break that span, so "fix the
-/// tests before you run npm publish" is still the command.
+/// release workflow"). A later "run it" still asks to run the thing just named.
+/// "!", ":", "&", "-" and "&&" break the object span.
 const COMMAND_PHRASES: &[&str] = &["release workflow", "npm publish", "cargo publish"];
 const NAMING_VERBS: &[&str] = &["fix", "update", "edit", "show"];
 
@@ -159,6 +159,46 @@ fn proposes_guarded_act(text: &str) -> bool {
 
 fn command_phrase(lower: &str) -> bool {
     lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_has_command_phrase))
+        || runs_the_named_phrase(lower)
+}
+
+/// The phrase names the tooling, and a later verb slot runs that thing: "fix
+/// the release workflow and run it", including across a sentence.
+fn runs_the_named_phrase(lower: &str) -> bool {
+    let words = words_of(lower);
+    COMMAND_PHRASES.iter().any(|phrase| {
+        let parts: Vec<&str> = phrase.split_whitespace().collect();
+        words.windows(parts.len()).enumerate().any(|(i, window)| {
+            window == parts.as_slice() && names_the_tooling(&words, i) && run_by_reference(&words[i + parts.len()..])
+        })
+    })
+}
+
+const RUN_BY_REFERENCE: &[&str] = &["run", "rerun", "re-run", "trigger", "start", "dispatch", "execute"];
+
+fn run_by_reference(words: &[&str]) -> bool {
+    let mut slot = true;
+    for (i, word) in words.iter().enumerate() {
+        if slot && LEADING_FILLERS.contains(word) {
+            continue;
+        }
+        if reopens_verb_slot(word) || is_clause_break(word) {
+            slot = true;
+            continue;
+        }
+        if slot && RUN_BY_REFERENCE.contains(word) && words.get(i + 1).is_some_and(|next| *next == "it" || *next == "that")
+        {
+            return true;
+        }
+        if slot {
+            slot = false;
+        }
+    }
+    false
+}
+
+fn is_clause_break(word: &str) -> bool {
+    matches!(word, "." | "," | ";" | "!" | ":" | "&" | "-")
 }
 
 fn clause_has_command_phrase(clause: &str) -> bool {
@@ -188,7 +228,7 @@ fn naming_verb_at(words: &[&str], at: usize) -> Option<usize> {
         if slot && LEADING_FILLERS.contains(word) {
             continue;
         }
-        if reopens_verb_slot(word) {
+        if reopens_verb_slot(word) || is_clause_break(word) {
             slot = true;
             verb_at = None;
             continue;
@@ -214,9 +254,9 @@ fn reopens_verb_slot(word: &str) -> bool {
 }
 
 /// Words of one clause. "&&" stays its own word and reopens the next command.
-/// "!", ":" and a single "&" stay their own words, so they are not modifiers of
-/// a naming object. Other punctuation at the ends of words is dropped. A hyphen
-/// in the middle stays, so "re-run" is one word.
+/// "!", ":", "&", a lone "-", and a sentence break stay their own words. "/" ,
+/// "(" and an apostrophe split a word so "workflow's" and "publish/cargo" still
+/// match. A hyphen in the middle stays, so "re-run" is one word.
 fn words_of(clause: &str) -> Vec<&str> {
     let mut words = Vec::new();
     for (i, piece) in clause.split("&&").enumerate() {
@@ -232,20 +272,31 @@ fn words_of(clause: &str) -> Vec<&str> {
 
 fn push_word(word: &str, words: &mut Vec<&str>) {
     let mut rest = word;
-    while let Some(idx) = rest.find(['!', ':', '&']) {
+    while let Some(idx) = rest.find(['!', ':', '&', '/', '(', '\'', ',', ';']) {
         push_bare(&rest[..idx], words);
-        let mark = match rest.as_bytes().get(idx) {
-            Some(b'!') => "!",
-            Some(b':') => ":",
-            _ => "&",
-        };
-        words.push(mark);
+        match rest.as_bytes().get(idx).copied() {
+            Some(b'!') => words.push("!"),
+            Some(b':') => words.push(":"),
+            Some(b'&') => words.push("&"),
+            Some(b',') => words.push(","),
+            Some(b';') => words.push(";"),
+            _ => {}
+        }
         rest = &rest[idx + 1..];
     }
-    push_bare(rest, words);
+    if let Some(stem) = rest.strip_suffix('.') {
+        push_bare(stem, words);
+        words.push(".");
+    } else {
+        push_bare(rest, words);
+    }
 }
 
 fn push_bare(word: &str, words: &mut Vec<&str>) {
+    if !word.is_empty() && word.chars().all(|c| c == '-') {
+        words.push("-");
+        return;
+    }
     let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
     if !trimmed.is_empty() {
         words.push(trimmed);
@@ -981,6 +1032,17 @@ mod tests {
             "Fix! npm publish",
             "Fix: npm publish",
             "Fix & npm publish",
+            "Fix the release workflow and run it",
+            "Update the npm publish script and run it",
+            "Fix the release workflow then trigger it",
+            "Fix the release workflow. Run it",
+            "Show the release workflow and rerun it",
+            "Fix the release workflow and run that",
+            "Show the release workflow and re-run it",
+            "Run the release workflow's publish job",
+            "Run the release workflow(s)",
+            "Run npm publish/cargo publish",
+            "Fix this - npm publish",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1023,6 +1085,8 @@ mod tests {
             "Update the cargo publish script",
             "Fix the new release workflow",
             "Fix the GitHub release workflow",
+            "Fix this release workflow",
+            "Fix the release workflow and run the tests",
             "Show the release workflow",
             "Edit the cargo publish script",
             "Move the name and email fields to the top",
