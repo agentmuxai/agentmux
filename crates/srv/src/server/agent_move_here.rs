@@ -21,12 +21,13 @@ use crate::backend::storage::store::Store;
 use crate::sagas::return_typed;
 
 use super::carried_messages::{hold_back, HeldBack};
+use super::leaving_pane::Leaving;
 use super::AppState;
 
 /// How long the holder's turn in flight may finish before its CLI process is killed.
 const MOVE_GRACE: Duration = Duration::from_secs(10);
 /// How long the claimant waits for the holder's lease to drop after the process is told to stop.
-const MOVE_WAIT: Duration = Duration::from_secs(25);
+const MOVE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 25 });
 
 /// What a move reads and tells: the panes, and the windows that show them.
 pub(crate) struct Panes {
@@ -97,6 +98,9 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     let mut start_here = false;
     // The agent as its message box knows it, which can be another id than the one its process goes by.
     let box_of = obj::meta_get_string(&block.meta, "agentId", "");
+    // From here on nothing typed there starts anything: the window sends what it holds by itself once the turn is over.
+    let leaving = running.as_deref().map(|holder| Leaving::start(holder, block_id));
+    let give = |from: &str, to: &str, words| return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, from, to, words);
     // What the person typed there and nothing has run: taken first, as a stop empties Claude's queue and the others would start
     // the next message when the turn ends.
     let mut waiting = running.as_deref().map(return_typed::take_queued).unwrap_or_default();
@@ -113,7 +117,9 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
         let deadline = Instant::now() + MOVE_WAIT;
         while one_live_pane::runs_in(mstore, &uid, block_id).is_some() {
             if Instant::now() >= deadline {
-                return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, holder, holder, waiting);
+                if let Some(leaving) = leaving {
+                    leaving.hand_over(waiting, |words| give(holder, holder, words));
+                }
                 return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -131,7 +137,10 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
         // And what was typed there while its turn finished.
         waiting.extend(return_typed::take_queued(holder));
         carry_from(holder);
-        return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, holder, block_id, waiting);
+        match leaving {
+            Some(leaving) => leaving.hand_over(waiting, |words| give(holder, block_id, words)),
+            None => give(holder, block_id, waiting),
+        }
     }
     let others_wait_for = waiting_others::agents().contains(&uid).then_some(uid);
     Ok(Moved { from, start_here, others_wait_for, held_back })

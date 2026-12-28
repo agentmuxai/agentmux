@@ -848,3 +848,6 @@ async fn move_here_of_an_agent_that_runs_nowhere_makes_it_this_panes() {
 
 #[path = "carried_messages_tests.rs"]
 mod carried_messages;
+
+#[path = "leaving_pane_tests.rs"]
+mod leaving_pane;

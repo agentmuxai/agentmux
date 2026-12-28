@@ -253,6 +253,7 @@ async function send(
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
+            ...(item.initiatedTurnOptimistically ? {} : { held: true }),
         });
     } catch (e) {
         console.warn("[held-on-leaving] couldn't send a held message", e);

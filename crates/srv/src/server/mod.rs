@@ -27,6 +27,7 @@ pub(crate) mod dispatch_guard;
 mod http_action;
 pub(crate) mod agent_move_here;
 pub(crate) mod carried_messages;
+pub(crate) mod leaving_pane;
 pub(crate) mod lan_computers;
 pub(crate) mod lan_gate;
 pub(crate) mod lan_pairing;

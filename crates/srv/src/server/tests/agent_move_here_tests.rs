@@ -189,6 +189,66 @@ async fn another_agents_messages_that_wait_for_claude_go_with_it() {
     assert_eq!(waiting_others::next_for(&f.uid, 0), None);
 }
 
+/// Claude's pane holds what the person typed during a turn in its window, which sends it once the turn is over: one as Claude's
+/// process ends, one when the move is done. Both are in the message box of the new pane, in order, once. When the process
+/// does not end the agent stays, and what was sent meanwhile is in the box of its own pane, which is an ordinary one again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_claudes_window_sends_when_the_turn_ends_goes_after_it() {
+    use crate::backend::mps_events::WordsReturnedEvent;
+    use crate::server::agent_handlers::{input::agent_input, AgentTurnDeps};
+    for lets_go in [true, false] {
+        let f = Fixture::new();
+        let state = crate::server::tests::test_state();
+        let mut def = crate::backend::storage::agents::test_agent_def(&f.uid, "Waiter", "claude", "agent", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let [holder, claimant] = [(); 2].map(|_| f.controller_in("this-srv", uuid::Uuid::new_v4().to_string()));
+        let held = crate::backend::agent_admission::acquire(&f.store(), &f.uid, "Waiter", &Arc::from("this-srv"), holder.block_id(), None, |_| {}).unwrap();
+        let stop = holder.hold_lease_for_test(held);
+        crate::backend::blockcontroller::register_controller(holder.block_id(), holder.clone());
+        for id in [holder.block_id(), claimant.block_id()] {
+            let mut pane = crate::backend::obj::Block { oid: id.to_string(), ..Default::default() };
+            pane.meta.insert("agentId".to_string(), serde_json::json!(f.uid));
+            state.mstore.insert(&mut pane).unwrap();
+        }
+        let told = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let sink = told.clone();
+        state.broker.add_observer(Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+            if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+                let e: WordsReturnedEvent = serde_json::from_value(e.data.clone().unwrap()).unwrap();
+                sink.lock().unwrap().extend(e.messages.into_iter().map(|m| (e.to_block.clone(), m.text)));
+            }
+        }));
+        let deps = AgentTurnDeps::from_state(&state);
+        let message = |text: &str| -> crate::backend::rpc_types::CommandAgentInputData {
+            serde_json::from_value(serde_json::json!({ "blockid": holder.block_id(), "message": text, "message_id": text, "held": true })).unwrap()
+        };
+        let window = crate::backend::rpc_types::RpcContext::operator_for_tests();
+        let (exiting, first, sends, asks) = (Arc::clone(&holder), message("one"), deps.clone(), window.clone());
+        let stopped = tokio::spawn(async move {
+            stop.was_graceful().await;
+            agent_input(&sends, &asks, first).await.unwrap();
+            if lets_go {
+                exiting.drop_lease_for_test();
+            }
+        });
+        let moved = crate::server::agent_move_here::move_here(&state, claimant.block_id()).await;
+        stopped.await.unwrap();
+        assert_eq!(moved.is_ok(), lets_go, "{moved:?}");
+        if lets_go {
+            agent_input(&deps, &window, message("two")).await.unwrap();
+        } else {
+            assert!(crate::server::leaving_pane::catch(&deps, &message("two")).is_none(), "the agent is still there: it gets the message");
+            holder.drop_lease_for_test();
+        }
+        crate::backend::blockcontroller::delete_controller(holder.block_id());
+
+        let (at, texts) = if lets_go { (claimant.block_id(), vec!["one", "two"]) } else { (holder.block_id(), vec!["one"]) };
+        assert_eq!(state.mstore.input_draft_get(&f.uid).unwrap(), Some(texts.join("\n\n")), "lets go: {lets_go}");
+        let expected: Vec<_> = texts.iter().map(|t| (at.to_string(), t.to_string())).collect();
+        assert_eq!(*told.lock().unwrap(), expected, "lets go: {lets_go}");
+    }
+}
+
 /// Nobody else holds the agent: nothing to move, and the caller just retries.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn moving_an_agent_nobody_else_holds_is_a_no_op() {

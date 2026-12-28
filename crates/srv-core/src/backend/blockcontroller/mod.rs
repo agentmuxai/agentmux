@@ -1210,7 +1210,7 @@ pub struct MessageQueuedEvent {
 
 /// Publish `agent-message-queued` for `message_id` on `block:<id>`: the agent's process is still alive, so the message
 /// waits for it, behind `ahead` others.
-pub(crate) fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
+pub fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
     let payload = MessageQueuedEvent { block_id: block_id.to_string(), message_id: message_id.to_string(), ahead };
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }

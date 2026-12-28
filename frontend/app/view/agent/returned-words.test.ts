@@ -19,6 +19,7 @@ const hub = vi.hoisted(() => ({
     draftFiles: [] as { id: string; name: string }[],
     tray: [] as { id: string; name: string }[],
     answer: undefined as Promise<void> | undefined,
+    tray_answer: undefined as Promise<void> | undefined,
 }));
 
 vi.mock("@/app/store/mps", () => ({
@@ -40,7 +41,13 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("./attachments/attachment-draft", () => ({
-    getAttachmentDraft: () => ({ refs: () => hub.tray, restoreRefs: async (files: { id: string; name: string }[]) => void hub.tray.push(...files) }),
+    getAttachmentDraft: () => ({
+        refs: () => hub.tray,
+        restoreRefs: async (files: { id: string; name: string }[]) => {
+            if (files.length > 0) await hub.tray_answer;
+            hub.tray.push(...files);
+        },
+    }),
 }));
 
 import { useComposerRestore } from "./composer-restore";
@@ -95,7 +102,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     for (const c of cleanups.splice(0).reverse()) c();
-    Object.assign(hub, { draft: null, draftFiles: [], tray: [], answer: undefined });
+    Object.assign(hub, { draft: null, draftFiles: [], tray: [], answer: undefined, tray_answer: undefined });
     hub.handlers.clear();
     model.state.pending = [];
     model.dispatchPane.mockReset();
@@ -144,6 +151,17 @@ describe("the message box of the pane that has the agent now", () => {
         await returned([], { messages: [{ text: "look", files: [a, b] }] });
         expect(hub.tray).toEqual([a, b]);
         expect(hub.draftFiles).toEqual([]);
+    });
+
+    it("gets what is returned later behind what came first, also when the first has files", async () => {
+        const ta = openBox();
+        await settled();
+        ta.value = "half a line";
+        hub.tray_answer = new Promise((r) => setTimeout(r, 20));
+        await returned([], { messages: [{ text: "one", files: [{ id: "a", name: "a.txt" }] }] });
+        await returned(["two"]);
+        await new Promise((r) => setTimeout(r, 40));
+        expect(ta.value).toBe("half a line\n\none\n\ntwo");
     });
 
     it("is left to the agent's draft while it is closed", async () => {

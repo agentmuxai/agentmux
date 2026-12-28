@@ -17,25 +17,38 @@ import type { WordsReturnedEvent } from "@/types/rpc/WordsReturnedEvent";
 import { takeDraftFiles } from "./agent-input-history";
 import { composerDraftRead, composerHoldsItsOwn, returnToComposer } from "./composer-restore";
 
+/** Messages that went with the agent before srv had answered their send. */
+const returnedUnanswered = new Set<string>();
+
+/** The send of `messageId` has ended, answered or not: whether the message had gone with the agent by then. */
+export function wentWithAgent(messageId: string): boolean {
+    return returnedUnanswered.delete(messageId);
+}
+
 /** Watch for messages that come to, or leave, the pane of `blockId`; returns what stops it. */
 export function registerReturnedWords(blockId: string, model: Pick<AgentPaneModel, "state" | "dispatchPane">): () => void {
+    // One after another: files take time, and what came first stays first.
+    let last = Promise.resolve();
     const stop = onMuxEvent(
         WpsEvent.AgentWordsReturned,
         (data) => {
             if (data.from_block === blockId) unlist(model, data);
-            if (data.to_block === blockId) void putInBox(blockId, data);
+            if (data.to_block === blockId) last = last.then(() => putInBox(blockId, data)).catch((e) => console.warn("[returned-words] not all of them are in the box", e));
         },
         MOS.makeORef("block", blockId)
     );
     return () => stop?.();
 }
 
-/** The rows of the messages srv had: not those this window still holds, which it sends or keeps itself. */
+/** The rows of the messages srv had, or is being sent just now: not those this window still holds, which it sends or keeps itself. */
 function unlist(model: Pick<AgentPaneModel, "state" | "dispatchPane">, { messages }: WordsReturnedEvent): void {
-    const rows = model.state.pending.filter((m) => m.delivered != null || m.waiting);
+    const rows = model.state.pending.filter((m) => m.delivered != null || m.waiting || m.flushing);
     for (const { text } of messages) {
         const at = rows.findIndex((m) => m.text === text);
-        if (at >= 0) model.dispatchPane({ type: "PendingMessageRejected", id: rows.splice(at, 1)[0].id });
+        if (at < 0) continue;
+        const [row] = rows.splice(at, 1);
+        if (row.delivered == null && !row.waiting) returnedUnanswered.add(row.id);
+        model.dispatchPane({ type: "PendingMessageRejected", id: row.id });
     }
 }
 
