@@ -808,6 +808,31 @@ async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session()
     }
 }
 
+/// Asking for a new session clears what the pane's last one held, so its first reading is not taken for a compaction;
+/// asking to take the old one back keeps it.
+#[tokio::test]
+async fn a_new_session_clears_the_context_reading_and_a_saved_one_keeps_it() {
+    let lines = include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl");
+    let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
+    for (saved, kept) in [(None, None), (Some("old-sid"), Some(200_000))] {
+        let block = format!("acp-new-{}", uuid::Uuid::new_v4());
+        let c = AcpController::new("tab".into(), block.clone(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(8);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.init_request_id = Some(1);
+            inner.resume_session_id = saved.map(str::to_string);
+        }
+        let r = reader_for(&c, &block);
+        r.handle_line(usage(200_000));
+        r.handle_line(initialized.to_string());
+        rx.try_recv().expect("a session request");
+        assert_eq!(crate::backend::context_reading::get(&block).unwrap().tokens, kept, "saved: {saved:?}");
+        crate::backend::context_reading::forget(&block);
+    }
+}
+
 /// An agent that asks for Application Default Credentials (`AGY_ADC_AUTH`) is asked to `authenticate` once `initialize` is
 /// answered, and its session request goes only after that answer; a refusal opens no session. One that asks for nothing
 /// goes straight to the session request.
