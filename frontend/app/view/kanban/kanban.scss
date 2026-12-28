@@ -839,7 +839,9 @@ $kanban-narrow: 760px;
 }
 
 .kanban-gate-marks__failed {
-    color: var(--error-text-color);
+    // The plain error text is just under 4.5:1 on the drawer's menu surface in several dark themes.
+    // The menu's danger text is the existing colour kept at 4.5:1 on that surface.
+    color: var(--menu-danger-text-color);
 }
 
 .kanban-drawer__doc {
