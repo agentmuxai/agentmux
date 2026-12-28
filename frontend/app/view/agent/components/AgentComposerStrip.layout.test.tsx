@@ -852,6 +852,14 @@ describe("AgentComposerStrip — the arrow and the NATIVE / CONTAINER tag (#5234
         expect(tag(container).textContent).toBe(word);
     });
 
+    // Next goes away under the pointer, and the tag takes its place: a quick second press lands on it.
+    it("a press on the tag leaves the focus where it was", () => {
+        const { container } = measuredPane();
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        tag(container).dispatchEvent(down);
+        expect(down.defaultPrevented).toBe(true);
+    });
+
     it("has the arrow and the whole word at 1000 px", () => {
         const { container } = measuredPane();
         resizeTo(container, 1000);
