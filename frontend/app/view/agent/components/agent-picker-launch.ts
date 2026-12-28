@@ -80,10 +80,6 @@ function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string | u
     return hasRun(row) ? `~/.agentmux/agents/${pathSlug(def.name)}` : undefined;
 }
 
-/**
- * What a launch leaves in the picker: why it aborted (identity M4b-3: its row could not be recorded), and a launch held
- * for the person, a host agent that opens in a folder a container agent can write (`shared-folder-ask.ts`).
- */
 /** The fork of a row's agent. One that is to carry the row's conversation says so before anything is made: srv makes
  *  nothing when a locked keyring would leave its history behind. */
 async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLabel: string) {
@@ -95,6 +91,10 @@ async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLa
     });
 }
 
+/**
+ * What a launch leaves in the picker: why it aborted (identity M4b-3: its row could not be recorded), and a launch held
+ * for the person, a host agent that opens in a folder a container agent can write (`shared-folder-ask.ts`).
+ */
 function createLaunchNotices(model: AgentViewModel, setLaunching: (id: string | null) => void, agents: Accessor<AgentDefinition[]>) {
     const [launchError, setLaunchError] = createSignal<string | null>(null);
     const [sharedFolder, setSharedFolder] = createSignal<SharedFolderAsk<HeldLaunch> | null>(null);
