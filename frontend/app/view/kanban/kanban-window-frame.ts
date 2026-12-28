@@ -27,12 +27,28 @@ export interface Relayout {
 
 const views = new Set<ReadView>();
 const relayouts = new Set<Relayout>();
+const mounted = new Set<ReadView>();
 let asked = false;
 
 function ask(): void {
     if (asked) return;
     asked = true;
     requestAnimationFrame(flush);
+}
+
+/**
+ * A list's first view. It is read before the board is painted, so no frame shows the list short, and the lists
+ * that mount together share that read.
+ */
+export function queueFirstView(read: ReadView): void {
+    if (mounted.size === 0) queueMicrotask(flushMounted);
+    mounted.add(read);
+}
+
+function flushMounted(): void {
+    const writes = [...mounted].map((read) => read());
+    mounted.clear();
+    for (const write of writes) write?.();
 }
 
 /** Reads and then writes a list's view in the next frame, once however often it is asked. */
@@ -49,6 +65,7 @@ export function queueRelayout(relayout: Relayout): void {
 
 /** A list that is gone has nothing left to do. */
 export function dropWork(read: ReadView, relayout: Relayout): void {
+    mounted.delete(read);
     views.delete(read);
     relayouts.delete(relayout);
 }

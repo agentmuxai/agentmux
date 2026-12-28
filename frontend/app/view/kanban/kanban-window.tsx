@@ -11,7 +11,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, t
 
 import { Key } from "@/util/keyed";
 
-import { dropWork, queueRelayout, queueView, type KeptCard, type Relayout } from "./kanban-window-frame";
+import { dropWork, queueFirstView, queueRelayout, queueView, type KeptCard, type Relayout } from "./kanban-window-frame";
 
 /** A list this long or shorter is drawn whole. */
 export const WINDOW_MIN = 60;
@@ -240,7 +240,7 @@ function createPageSync(wrap: () => HTMLElement, layout: ReturnType<typeof creat
         document.addEventListener("scroll", onScroll, { capture: true, passive: true });
         window.addEventListener("resize", later);
         ro?.observe(wrap());
-        later();
+        queueFirstView(read);
         onCleanup(() => {
             dropWork(read, relayout);
             document.removeEventListener("scroll", onScroll, { capture: true });
