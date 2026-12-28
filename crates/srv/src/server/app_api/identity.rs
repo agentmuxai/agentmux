@@ -381,7 +381,7 @@ pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, va
         .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
     if !is_bad {
         // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
-        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.identity_store, &state.event_bus, failed, account_id, valid);
     }
     crate::server::account_episodes::refresh_linked_auth_env(&state.mstore, &state.event_bus, &state.identity_store, def_id, account_id, provider);
     Ok(())
@@ -487,7 +487,7 @@ pub(crate) fn identity_self_unlink(
     );
     if unlinked {
         // No account left: whatever limit its panes carried belonged to the one it left.
-        crate::server::account_episodes::after_rebind(&state.mstore, &state.event_bus, failed, "");
+        crate::server::account_episodes::after_rebind(&state.mstore, &state.identity_store, &state.event_bus, failed, "");
         state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&req.agent_id, &(), vec![], 0);
     }
     Ok(IdentitySelfUnlinkResult { unlinked })

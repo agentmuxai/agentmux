@@ -609,16 +609,16 @@ pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: 
 /// stored failure of each of `before` ([`failed_panes`]) whose run wasn't on
 /// that account, then wake held messages and the episodes. Returns how many
 /// were cleared.
-pub fn after_rebind(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str) -> usize {
-    after_rebind_telling(mstore, event_bus, before, account_id, false)
+pub fn after_rebind(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str) -> usize {
+    after_rebind_telling(mstore, identity, event_bus, before, account_id, false)
 }
 
 /// [`after_rebind`], and with `tell` set the agents whose last turn failed on the old login are told they are
 /// signed in ([`resume::start`]). Set it only when the new login is known to work: a move to an account the
 /// choice found valid, or a key that just passed its check. Not for an unlink (no account at all) or a key
 /// nobody has checked, whose next turn could fail again.
-pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> usize {
-    let (cleared, signed_out) = rebind_clearing(mstore, event_bus, before, account_id, tell);
+pub fn after_rebind_telling(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> usize {
+    let (cleared, signed_out) = rebind_clearing(mstore, identity, event_bus, before, account_id, tell);
     resume::start(signed_out, agentmux_common::time::now_ms());
     cleared
 }
@@ -627,7 +627,7 @@ pub fn after_rebind_telling(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, befo
 /// `tell` set) whose last turn failed on the login, for the caller to pass to [`resume::start`] once the pane is
 /// running on the new account. A move restarts its panes after the relink, so telling at the relink would reach
 /// the old process, still on the expired login.
-pub(super) fn rebind_clearing(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
+pub(super) fn rebind_clearing(mstore: &Arc<Store>, _identity: &Store, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
     let mut cleared = 0;
     let mut signed_out = Vec::new();
     let clear_mark = !account_id.is_empty();
