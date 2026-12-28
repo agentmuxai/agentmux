@@ -219,6 +219,9 @@ const SCHEMA: &str = "
         device_id  TEXT PRIMARY KEY,
         install_id TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS lan_computer_link_devices (
+        device_id  TEXT PRIMARY KEY
+    );
     CREATE TABLE IF NOT EXISTS lan_offer_counters (
         install_id TEXT    PRIMARY KEY,
         sent       INTEGER NOT NULL DEFAULT 0,

@@ -33,6 +33,18 @@ export interface SignInFacts {
     now: number;
 }
 
+/**
+ * Whether srv's runtime row leaves the pane's agent waiting for a sign-in: `signed_out`, or `stopped` (nothing registered,
+ * no controller) in a pane whose launch stopped at sign-in, which is all the row can say of that one. The launch mark alone
+ * is not enough: it can outlive the sign-in.
+ */
+export function waitsForSignIn(
+    meta: Record<string, unknown> | null | undefined,
+    runtimeState: AgentRuntimeState | undefined
+): boolean {
+    return runtimeState === "signed_out" || (runtimeState === "stopped" && meta?.["agent:launch_blocked"] === "sign_in");
+}
+
 export function signInStateOf(f: SignInFacts): SignInState {
     if (f.liveAuthFailure) return "unauthenticated";
     if (!f.live) {
