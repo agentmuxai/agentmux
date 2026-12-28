@@ -29,6 +29,7 @@ const openVault = vi.hoisted(() => vi.fn());
 vi.mock("@/app/view/vault/open-vault", () => ({ openVault }));
 
 import { SERVICES, forgetOfferedServices, type GoogleService } from "@/app/view/accounts/google-services";
+import { setOAuthNote } from "@/app/view/accounts/oauth-account-state";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { ConnectorsList } from "./connectors-list";
 
@@ -745,6 +746,47 @@ describe("a sign-in outlives the change it makes to its account", () => {
         fireEvent.click(tile().querySelector<HTMLElement>(".connector-card-disclosure")!);
         const region = await screen.findByRole("region", { name: "Google details" });
         await waitFor(() => expect(region.querySelector(".google-account-note")?.textContent).toContain("Partly granted"));
+    });
+});
+
+describe("a sign-in Google refused", () => {
+    it("says so and offers Reconnect, on the card and on the account's line", async () => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([{ ...google("g8", "me@example.com", ["drive"]), status: "invalid" }]);
+        // What an earlier consent left out does not stand in for saying that it failed.
+        setOAuthNote("g8", { missingScopes: SERVICES.find((x) => x.service === "calendar")!.readScopes });
+        render(() => <ConnectorsList />);
+        await refreshAccountCache();
+        await waitFor(() => expect(within(tile()).getByRole("button", { name: /Reconnect/ })).toBeTruthy());
+        fireEvent.click(tile().querySelector<HTMLElement>(".connector-card-disclosure")!);
+        const region = await screen.findByRole("region", { name: "Google details" });
+        const line = region.querySelector<HTMLElement>(".google-accounts .google-account")!;
+        expect(await within(line).findByRole("button", { name: "Reconnect" })).toBeTruthy();
+        expect(line.textContent).toContain("Couldn't connect");
+        expect(line.textContent).toContain("Reconnect needed");
+        setOAuthNote("g8", null);
+    });
+});
+
+describe("the open tile with a long address", () => {
+    const LONG = "quarterly.planning.and.reports@longer-example-company.com";
+
+    it("keeps the whole address in a tooltip where a row or a heading shortens it", async () => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([google("g7", LONG, ["drive"]), ME]);
+        await openTile();
+        const state = row("drive").querySelector(".google-row-state")!;
+        expect(state.textContent).toContain(LONG);
+        expect(state.getAttribute("data-hover-tip")).toBe(state.textContent);
+        // Each address is a part of its own, so it is shortened once, whole, not where the line happens to break.
+        expect([...state.querySelectorAll(".google-row-who")].map((n) => n.textContent)).toEqual(
+            expect.arrayContaining([LONG, "me@example.com"].filter((who) => state.textContent!.includes(who)))
+        );
+        expect([...state.querySelectorAll(".google-row-who")].map((n) => n.textContent)).toContain(LONG);
+        // A state that names no account has nothing to shorten.
+        expect(row("calendar").querySelector(".google-row-state")!.hasAttribute("data-hover-tip")).toBe(false);
+        fireEvent.click(row("drive").querySelector<HTMLElement>(".google-row-head")!);
+        await waitFor(() => expect(row("drive").querySelectorAll(".google-row-account")).toHaveLength(2));
+        const heading = [...row("drive").querySelectorAll(".google-row-account")].find((h) => h.textContent === LONG)!;
+        expect(heading.getAttribute("data-hover-tip")).toBe(LONG);
     });
 });
 

@@ -15,7 +15,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 **Open**, two groups, in this order:
 
 1. **Services.** One short row each for Gmail, Calendar, Drive, Gemini and Vertex AI, with its state and one button. The row opens for the rest: what it does, what each agent may do, its other actions and its activity. Long explanations are only there.
-2. **Accounts.** One line per Google account: address, state, **Details**, Edit and Delete. Provider, Kind, Secret, Backend, Key, Client, what Google allowed, Used by and Created are under Details, closed by default. Edit and Delete stay outside it.
+2. **Accounts.** One line per Google account: address, state, **Details**, Edit and Delete. Provider, Kind, Secret, Backend, Key, Client, what Google allowed, Used by and Created are under Details, closed by default. Edit and Delete stay outside it. Edit changes the account's name and display name; a sign-in made inside an agent or by a CLI has nothing else to change. A sign-in Google refused offers Reconnect, as a lapsed one does. In the open tile, an address longer than a row or a heading is shortened, with the whole of it in the tooltip; the account line shows all of it.
 
 | Row | State on the row | Button | Inside the opened row |
 |---|---|---|---|

@@ -72,6 +72,8 @@ export function cardStatus(a: Pick<Account, "id" | "kind" | "status">): { tone: 
 export function accountNote(a: Pick<Account, "id" | "status">): string | null | undefined {
     const n = oauthNote(a.id);
     if (n?.blocked) return BLOCKED.label;
+    // Refused: the state says so, and what an earlier consent left out must not stand in its place.
+    if (a.status === "invalid") return null;
     if (a.status === "needs_reauth") return STATUS.needs_reauth.label;
     return partlyGrantedLine(n?.missingScopes ?? []);
 }
