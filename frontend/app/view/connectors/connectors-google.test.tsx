@@ -755,3 +755,64 @@ describe("a sign-in outlives the change it makes to its account", () => {
         await waitFor(() => expect(region.querySelector(".google-account-note")?.textContent).toContain("Partly granted"));
     });
 });
+
+describe("a link to a Google card with nothing Google connected", () => {
+    beforeEach(() => rpc.ListIdentityAccountsCommand.mockResolvedValue([]));
+
+    function followLink(name: string) {
+        const [meta, setMeta] = createSignal<Record<string, unknown>>({ "connectors:card": name, "deeplink:focus": true });
+        const pane = { blockId: "conn", meta, setMeta: (p: Record<string, unknown>) => setMeta({ ...meta(), ...p }) };
+        render(() => (
+            <div data-blockid="conn">
+                <ConnectorsList pane={pane as never} />
+            </div>
+        ));
+        return (next: string) => setMeta({ ...meta(), "connectors:card": next, "deeplink:focus": true });
+    }
+    const ready = async (panel: HTMLElement) => {
+        const connect = await within(panel).findByRole("button", { name: "Connect Google" });
+        await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
+        await new Promise((r) => setTimeout(r, 50));
+        return connect;
+    };
+
+    it.each([
+        ["gmail", "Gmail"],
+        ["calendar", "Calendar"],
+        ["drive", "Drive"],
+    ])("to %s opens Connect at that service and starts nothing", async (name, label) => {
+        followLink(name);
+        const panel = await screen.findByRole("group", { name: `Connect ${label}` });
+        await ready(panel);
+        expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+    });
+
+    it("to gemini says how Antigravity is signed in", async () => {
+        followLink("gemini");
+        const panel = await screen.findByRole("group", { name: "Connect Google" });
+        await waitFor(() => expect(panel.textContent).toContain("sign in there"));
+    });
+
+    it("to vertex shows the lines for a key", async () => {
+        followLink("vertex");
+        const panel = await screen.findByRole("group", { name: "Connect Google" });
+        await waitFor(() =>
+            expect(within(panel).getAllByRole("button", { name: "Copy the line for My Agents" })).toHaveLength(2)
+        );
+    });
+
+    it("a later link moves the open section to its service, but not while a sign-in is under way", async () => {
+        signInWaits();
+        const follow = followLink("gmail");
+        await screen.findByRole("group", { name: "Connect Gmail" });
+        follow("drive");
+        const panel = await screen.findByRole("group", { name: "Connect Drive" });
+        fireEvent.click(await ready(panel));
+        await within(panel).findByText(/Waiting for browser/);
+        follow("calendar");
+        await new Promise((r) => setTimeout(r, 50));
+        expect(panel.getAttribute("aria-label")).toBe("Connect Drive");
+        expect(within(panel).queryByText(/Waiting for browser/)).toBeTruthy();
+        expect(rpc.AccountOAuthCancelCommand).not.toHaveBeenCalled();
+    });
+});

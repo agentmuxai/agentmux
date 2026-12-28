@@ -68,7 +68,7 @@ AgentMux Cloud and Custom stay as they are. Muse, DeepSeek Harness, Pi and OpenC
 ## 6. Nothing is lost
 
 - Accounts keep their records and tokens. No new sign-in, no migration: only how the list groups them changes.
-- A link to `connectors:card` `gmail`, `calendar`, `drive`, `gemini` or `vertex` opens the Google tile with that row open; `google` is new and opens the tile.
+- A link to `connectors:card` `gmail`, `calendar`, `drive`, `gemini` or `vertex` opens the Google tile with that row open; `google` is new and opens the tile. With nothing Google connected there are no rows: the link opens Connect Google at that service (Gemini: Antigravity; Vertex: the keys) and starts nothing.
 - The filter finds the Google tile by any service name ("Gmail", "Vertex") and by any account on it.
 - Several accounts of one vendor stay several rows in its tile.
 - Right-click menus, Reconnect from an agent pane, and delete with its confirm are unchanged.
