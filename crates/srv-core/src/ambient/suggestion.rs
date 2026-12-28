@@ -137,6 +137,31 @@ impl Requests {
     }
 }
 
+/// Words that, by themselves, do not say what the work is. A short "yes" is the
+/// same as "continue": nothing is suggested from it. A word that is only digits
+/// counts the same way.
+const APPROVAL_WORDS: &[&str] = &[
+    "yes", "y", "yeah", "yep", "yup", "ok", "okay", "k", "continue", "go", "ahead", "on", "looks", "look", "good",
+    "sounds", "sound", "do", "it", "that", "please", "thanks", "thank", "you", "lgtm", "sure", "fine", "to", "me",
+    "proceed", "for", "green", "light", "great", "all", "hi", "hello", "hey",
+];
+const APPROVAL_MAX_WORDS: usize = 6;
+
+fn is_approval_word(word: &str) -> bool {
+    word.chars().all(|c| c.is_ascii_digit())
+        || APPROVAL_WORDS.iter().any(|known| word.eq_ignore_ascii_case(known))
+}
+
+/// Whether the current request says what is being worked on. A greeting, a nudge,
+/// or a short approval does not, so no suggestion is built from it.
+pub fn shows_the_work(request: &str) -> bool {
+    let words: Vec<&str> = request.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+    if words.is_empty() || words.len() > APPROVAL_MAX_WORDS {
+        return !words.is_empty();
+    }
+    !words.iter().all(|word| is_approval_word(word))
+}
+
 /// Whether a suggestion stays within what the person has said. A token with a digit in it (a version, a
 /// PR or task number, a hash, a count) must appear in their requests or the goal line: such a token in a
 /// suggestion came from somewhere else, which is how a stale line from an agent ended up in the composer.
@@ -223,6 +248,33 @@ mod tests {
         assert_eq!(r.earlier, vec!["refine the ghost text".to_string()]);
         assert!(!r.last.contains("release") && !r.earlier.concat().contains("release"));
         assert_eq!(Requests::from_digest("[assistant] hello\n[tool] Read"), None);
+    }
+
+    #[test]
+    fn a_short_approval_does_not_show_the_work_and_a_real_request_does() {
+        for request in ["yes", "Yes!", "yes, looks good", "yes looks good to me", "ok go", "OK.", "continue", "go on", "thanks"] {
+            assert!(!shows_the_work(request), "{request}");
+        }
+        for request in ["fix the login bug", "show me the release notes", "yes, publish the notes", "look at the tests"] {
+            assert!(shows_the_work(request), "{request}");
+        }
+    }
+
+    #[test]
+    fn proceed_green_light_and_a_bare_number_do_not_show_the_work() {
+        for request in ["yes proceed", "proceed do it", "go for it", "green light", "yes to 1,2,3", "yes great", "all good", "hi", "hello", "hey"] {
+            assert!(!shows_the_work(request), "{request}");
+        }
+        for request in [
+            "proceed with the login fix",
+            "green light the merge",
+            "great, fix the login",
+            "fix all the login bugs",
+            "fix bug 12",
+            "hello, fix the login",
+        ] {
+            assert!(shows_the_work(request), "{request}");
+        }
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! macOS: who takes a window tab that was let go.
+//! macOS and Windows: who takes a window tab that was let go.
 //!
 //! Three parties see the release: the mouse hook, which knows the window under the pointer; that window's page, which
 //! knows whether the point is on its tab strip; and the source window's page, which tears the tab off unless another
@@ -40,6 +40,10 @@ pub(super) struct Handover {
     changed: Condvar,
     begun: AtomicU64,
 }
+
+/// Who takes the tab of the drag the mouse hook follows, or followed last.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(super) static HANDOVER: Handover = Handover::new();
 
 impl Handover {
     pub(super) const fn new() -> Self {

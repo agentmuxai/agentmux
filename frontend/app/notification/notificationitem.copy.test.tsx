@@ -90,3 +90,11 @@ describe("the toast's Copy button", () => {
         expect(onCopy).toHaveBeenCalledTimes(1);
     });
 });
+
+describe("a toast's action that only the person may press", () => {
+    it("says why on the button, so an agent driving the window leaves it", () => {
+        const n: NotificationType = { ...toast, actions: [{ label: "Unlock", actionKey: "k", operatorOnly: "Only the person." }] };
+        const { getByRole } = renderItem(async () => {}, n);
+        expect(getByRole("button", { name: "Unlock" }).getAttribute("data-operator-only")).toBe("Only the person.");
+    });
+});

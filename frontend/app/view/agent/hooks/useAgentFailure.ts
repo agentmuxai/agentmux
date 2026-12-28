@@ -44,7 +44,7 @@
  * docs/specs/SPEC_OFFLINE_RESILIENCE_2026_10_20.md §4.3.
  */
 
-import { createEffect, createMemo, createSignal, on, onCleanup, onMount, type Accessor, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type Accessor, type Setter } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import * as MOS from "@/app/store/mos";
@@ -114,6 +114,8 @@ export function jitteredBackoffSeconds(baseSeconds: number, rand: () => number =
 
 /** How long a persisted account failure waits for srv's state of the agent before it is shown. */
 export const SEED_WAIT_MS = 1500;
+/** How long the "Open in another pane" notice may be off while srv still has it stored before it is put up again. */
+export const ELSEWHERE_BACK_MS = 1000;
 
 /**
  * A provider whose translator does not mark a failed `session_end` can still make the pane say `turn-ended completed`
@@ -192,6 +194,8 @@ export interface UseAgentFailureOptions {
      * no Take over. Spec: SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24.md §4.6.
      */
     onTakeOver?: (turnAttempted: boolean) => Promise<void>;
+    /** Whether the pane shows a turn running. */
+    working?: () => boolean;
     /** `open_in_other_pane`: focus the pane that holds the agent. */
     onGoThere?: (holderBlockId: string) => void;
     /** `open_in_other_pane`: stop the holder pane and run the agent here, sending the refused message. */
@@ -282,6 +286,13 @@ interface FailureHookState {
     /** The reset the pending resend waits for: a later reset replaces it. */
     resendFor: number | undefined;
     resentReset: number | undefined;
+    /** The failure srv has stored for this pane now. */
+    stored: Accessor<unknown>;
+    /** This pane started the turn that is running, so what it sent may still be taken. */
+    ownTurn: Accessor<boolean>;
+    setOwnTurn: Setter<boolean>;
+    /** When srv recorded the "Open in another pane" notice that the person dismissed or acted on. */
+    noticeDoneWith: number | undefined;
 }
 
 function createFailureHookState(opts: UseAgentFailureOptions): FailureHookState {
@@ -295,6 +306,7 @@ function createFailureHookState(opts: UseAgentFailureOptions): FailureHookState 
     const [ladderEnded, setLadderEnded] = createSignal(false);
     const [clockTick, setClockTick] = createSignal(0);
     const [accountChangedAt, setAccountChangedAt] = createSignal(0);
+    const [ownTurn, setOwnTurn] = createSignal(false);
     return {
         opts,
         expanded, setExpanded,
@@ -320,6 +332,9 @@ function createFailureHookState(opts: UseAgentFailureOptions): FailureHookState 
         resendTimer: undefined,
         resendFor: undefined,
         resentReset: undefined,
+        stored: getBlockMetaKeyAtom(opts.blockId, "agent:last_failure"),
+        ownTurn, setOwnTurn,
+        noticeDoneWith: undefined,
     };
 }
 
@@ -514,6 +529,7 @@ function onPaneEvent(s: FailureHookState, settleSeed: () => void, blockId: strin
     if (blockId !== s.opts.blockId) return;
     if (event.type === "turn-started") {
         settleSeed();
+        s.setOwnTurn(true);
         // A turn begun here (the person's own send) takes the place of a resend waiting for a reset.
         cancelResend(s);
     }
@@ -637,7 +653,11 @@ function takeOver(s: FailureHookState, turnAttempted: boolean) {
 
 function moveHere(s: FailureHookState, alreadyChosen = false) {
     const onMoveHere = s.opts.onMoveHere;
-    if (onMoveHere) confirmed(s, onMoveHere, () => t("agentFailure.moveHereFailed"), alreadyChosen);
+    const move = async () => {
+        await onMoveHere!();
+        noticeIsDoneWith(s);
+    };
+    if (onMoveHere) confirmed(s, move, () => t("agentFailure.moveHereFailed"), alreadyChosen);
 }
 
 // The agent was opened here from the picker: that was the choice Move here asks a second click for.
@@ -649,19 +669,50 @@ function watchMoveHereAtOnce(s: FailureHookState) {
     });
 }
 
-// srv takes the stored refusal back when the pane that had the agent is gone: there is nothing to go to or to move, and the
+/** What srv has stored for a pane whose agent is open in another one. */
+function storedElsewhere(s: FailureHookState): AgentFailure | undefined {
+    const stored = s.stored() as AgentFailure | null | undefined;
+    return stored?.code === "open_in_other_pane" ? stored : undefined;
+}
+
+function noticeIsDoneWith(s: FailureHookState) {
+    const stored = untrack(() => storedElsewhere(s));
+    if (stored) s.noticeDoneWith = recordedAt(stored, 0);
+}
+
+// srv has the refusal stored for as long as the agent is open in the other pane, and the notice follows it.
+//
+// It takes the refusal back when the pane that had the agent is gone: there is nothing to go to or to move, and the
 // next message starts the agent here. A move under way ends the row itself, and sends the message this pane refused.
-function watchHolderGone(s: FailureHookState) {
-    const stored = getBlockMetaKeyAtom(s.opts.blockId, "agent:last_failure");
+//
+// While it is stored, a notice that is off comes back: the stored state may arrive after the pane was mounted, and a
+// turn this pane starts by itself takes the row off. Not when the person was done with it, and not while a turn of this
+// pane runs, which srv may have taken.
+function watchElsewhere(s: FailureHookState) {
+    const { opts } = s;
+    const working = () => opts.working?.() ?? false;
     createEffect(
         on(
-            () => stored()?.code === "open_in_other_pane",
+            () => storedElsewhere(s) !== undefined,
             (elsewhere, was) => {
-                const shown = s.opts.failure()?.data;
+                const shown = opts.failure()?.data;
                 if (was && !elsewhere && !s.takingOver() && shown?.code === "open_in_other_pane") dismissRow(s, shown);
             },
         ),
     );
+    createEffect(() => {
+        if (!working()) s.setOwnTurn(false);
+    });
+    createEffect(() => {
+        const stored = storedElsewhere(s);
+        if (!stored || opts.failure() || s.takingOver() || (s.ownTurn() && working())) return;
+        const at = recordedAt(stored, 0);
+        const timer = setTimeout(() => {
+            if (at === s.noticeDoneWith) return;
+            raiseFailure(opts.model, { source: "live", failure: stored, at: at || Date.now(), endsTurn: false });
+        }, ELSEWHERE_BACK_MS);
+        onCleanup(() => clearTimeout(timer));
+    });
 }
 
 // The failure against what is true now (failure-verdict.ts).
@@ -805,6 +856,7 @@ function dismissRow(s: FailureHookState, f: PaneFailure["data"]) {
     // A message this pane refused has nobody to send it once the row is gone (not signed in, a send that failed, the
     // agent open in another pane): it goes back to the composer. With none kept this does nothing.
     void restoreRefusedSend(opts.blockId);
+    if (f.code === "open_in_other_pane") noticeIsDoneWith(s);
     endEpisode(s);
 }
 
@@ -863,7 +915,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
     watchNoAnswerRow(opts.blockId, opts.model, opts.failure);
     watchUnusableRouteRow(opts.blockId, opts.model, opts.failure);
     watchMoveHereAtOnce(s);
-    watchHolderGone(s);
+    watchElsewhere(s);
     watchAccount(s);
     watchUsageResend(s);
     const verdict = createMemo((): FailureVerdict | null => {

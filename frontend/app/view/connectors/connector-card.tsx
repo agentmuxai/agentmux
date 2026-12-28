@@ -10,9 +10,10 @@
 
 import { Show, type JSX } from "solid-js";
 
-import { t } from "@/app/i18n/i18n";
 import { tip } from "@/app/element/tip";
 import { Button, StatusDot, type StatusTone } from "@/app/element/ui";
+import { t } from "@/app/i18n/i18n";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import type { ConnectorEntry, StateParts } from "./connector-entries";
 import "./connector-card.scss";
@@ -36,6 +37,8 @@ interface ConnectorCardProps {
 function press(props: ConnectorCardProps): void {
     if (props.entry.control === "reconnect") props.onReconnect();
     else if (props.entry.control === "connect") props.onConnect();
+    // The system's own dialog. A call that fails opens the details, which say where the keyring stands.
+    else if (props.entry.control === "unlock") void unlockMuxBusKeyring().catch(() => props.onToggle());
     else props.onToggle();
 }
 
@@ -53,6 +56,8 @@ function Control(props: ConnectorCardProps): JSX.Element {
                 return t("connectors.control.connect");
             case "howto":
                 return t("connectors.control.howTo");
+            case "unlock":
+                return t("muxbusDelivery.unlock");
             default:
                 return t("connectors.control.reconnect");
         }
@@ -65,6 +70,8 @@ function Control(props: ConnectorCardProps): JSX.Element {
                     : t("connectors.control.connectNamed", { name: e().name });
             case "howto":
                 return t("connectors.control.howToNamed", { name: e().name });
+            case "unlock":
+                return t("muxbusDelivery.unlock");
             default:
                 return t("connectors.control.reconnectNamed", { name: e().name });
         }
@@ -76,11 +83,15 @@ function Control(props: ConnectorCardProps): JSX.Element {
                 return e().connected ? "plus" : "plug";
             case "howto":
                 return "circle-question";
+            case "unlock":
+                return "lock-open";
             default:
                 return "rotate-right";
         }
     };
-    const chevron = () => <span class="connector-card-chevron" aria-hidden="true" data-open={props.open ? "" : undefined} />;
+    const chevron = () => (
+        <span class="connector-card-chevron" aria-hidden="true" data-open={props.open ? "" : undefined} />
+    );
     // What the button opens: a card's Connect section, or its details for the one that has no Connect section.
     const expanded = () => (e().control === "connect" && e().connected ? props.adding : props.open);
     return (
@@ -94,17 +105,25 @@ function Control(props: ConnectorCardProps): JSX.Element {
         >
             <Show when={e().control !== "open"} fallback={chevron()}>
                 <Show when={e().connected}>{chevron()}</Show>
-                <Button
-                    class="connector-card-square"
-                    density="comfortable"
-                    tone={e().control === "howto" ? "neutral" : "accent"}
-                    icon={icon()}
-                    aria-label={named()}
-                    aria-expanded={e().control === "reconnect" ? undefined : expanded() ? "true" : "false"}
-                    aria-controls={e().control === "reconnect" ? undefined : props.detailId}
-                    onClick={() => press(props)}
-                    {...tip(label())}
-                />
+                {/* The open details have the unlock themselves: one at a time. */}
+                <Show when={e().control !== "unlock" || !props.open}>
+                    <Button
+                        class="connector-card-square"
+                        density="comfortable"
+                        tone={e().control === "howto" ? "neutral" : "accent"}
+                        icon={icon()}
+                        aria-label={named()}
+                        aria-expanded={e().control === "reconnect" ? undefined : expanded() ? "true" : "false"}
+                        aria-controls={e().control === "reconnect" ? undefined : props.detailId}
+                        data-operator-only={
+                            e().control === "unlock"
+                                ? "Only the person at this computer unlocks the keyring."
+                                : undefined
+                        }
+                        onClick={() => press(props)}
+                        {...tip(label())}
+                    />
+                </Show>
             </Show>
         </Show>
     );
@@ -162,7 +181,12 @@ export function ConnectorCard(props: ConnectorCardProps): JSX.Element {
     return (
         <div
             class="connector-card"
-            classList={{ "is-open": props.open, "is-flash": props.flash, "is-attention": e().connected && e().tone === "error", "is-connected": e().connected }}
+            classList={{
+                "is-open": props.open,
+                "is-flash": props.flash,
+                "is-attention": e().connected && e().tone === "error",
+                "is-connected": e().connected,
+            }}
             data-connector={e().key}
             // The whole card is a target for a mouse: a connected one is its disclosure, any other does what its control
             // does. The keyboard and screen readers use the card's button, so there is no second tab stop.

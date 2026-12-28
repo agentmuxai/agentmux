@@ -29,7 +29,8 @@ export type SummaryClick =
     /** `pane` is the asking agent's own, where the request has its card too: the click goes there while a window shows it. */
     | { to: "vault"; id: string; pane?: string }
     | { to: "swarm" }
-    | { to: "kanban" };
+    /** With a `task`, its card; `board` is absent for the default board. */
+    | { to: "kanban"; task?: { number: number; board?: string } };
 
 export interface SummaryRow {
     /** Unique within the summary. */
@@ -274,7 +275,7 @@ export function summarize(input: SummaryInput): Summary {
         { id: "signedout", count: byPart("signedout").length, rows: byPart("signedout") },
         { id: "quota", count: byPart("quota").length, rows: byPart("quota") },
         { id: "held", count: byPart("held").length, rows: byPart("held") },
-        // A task row stands for all of them; the count is the Kanban's own.
+        // The count is the Kanban's own. This one row stands for them until the panel has the tasks (task-rows.ts).
         { id: "tasks", count: input.tasks, rows: taskRows },
     ];
     return { parts, waiting: parts.filter((p) => p.id !== "agents").reduce((n, p) => n + p.count, 0), ended: input.ended ?? [], roster };

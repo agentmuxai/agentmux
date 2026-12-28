@@ -379,6 +379,17 @@ describe("the account's own details", () => {
         expect(sections()).toEqual(["Secret", "Used by"]);
     });
 
+    it("says an address was typed, and by whom, beside the key's status", () => {
+        mount(acct({ context: { typed_email: { address: "made@up.example", by: "helper" } } }));
+        expect(fieldValue("Email")).toBe("made@up.example");
+        expect(document.body.textContent).toContain("Added by helper. AgentMux did not check it.");
+    });
+
+    it("shows no typed-address row for an address the provider reports", () => {
+        mount(acct({ context: { email: "made@up.example" } }));
+        expect(fieldValue("Email")).toBeNull();
+    });
+
     it("shows no notes row without a description", () => {
         mount(acct());
         expect(fieldValue("Notes")).toBeNull();

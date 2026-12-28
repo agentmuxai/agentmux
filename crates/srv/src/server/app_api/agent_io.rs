@@ -137,7 +137,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 crate::backend::swarm_remote::fill_account_labels(&mut snapshot, &account_labels);
                 crate::backend::swarm_remote::mark_mine(&mut snapshot, &lan_peers, |id| crate::server::lan_computers::is_mine_now(&gate, id));
                 // Not waited for: what it learns shows at the next read.
-                crate::server::lan_computers::ask_about(&gate, lan_peers.iter().map(|p| p.install_id.clone()).collect());
+                crate::server::lan_computers::ask_about(&gate, lan_peers.iter().map(|p| (p.install_id.clone(), p.address.clone())).collect());
                 let cloud = crate::muxbus::cloud_installs::view().await;
                 crate::backend::swarm_cloud::add_cloud(&mut snapshot, cloud.as_ref(), own_wan_id.as_deref(), &lan_peers, now_ms);
                 serde_json::to_value(&snapshot).map_err(|e| format!("swarm.other-instances: {e}"))

@@ -11,6 +11,7 @@
 import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
 import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { getApi } from "@/store/global";
+import { isLinux } from "@/util/platformutil";
 
 const CHANNEL = "agentmux:tab-leaving";
 
@@ -53,9 +54,10 @@ async function mayGo(tabId: string, id: string): Promise<boolean> {
 /** Whether a tab of this window that no other window takes may be torn off. */
 export const mayTearOff = (tabId: string): Promise<boolean> => mayGo(tabId, newId());
 
-/** How many times in a row the window must be found in front to be left alone, and how often it is raised at most. */
+/** How many times in a row the window must be found in front to be left alone, and how often it is raised at most: once
+ *  on Linux, where the desktop doesn't bring up the window a tab is dropped on, and may answer a raise with a notice. */
 const IN_FRONT_TIMES = 3;
-const RAISES_AT_MOST = 10;
+const raisesAtMost = (): number => (isLinux() ? 1 : 10);
 
 /**
  * Has window `label` in front, for as long as it is `wanted` there. The system brings up the window a tab was dropped
@@ -64,7 +66,7 @@ const RAISES_AT_MOST = 10;
  */
 export async function bringForward(label: string, wanted: () => boolean = () => true): Promise<void> {
     try {
-        for (let raises = 0, inFront = 0; wanted() && inFront < IN_FRONT_TIMES && raises < RAISES_AT_MOST; raises++) {
+        for (let raises = 0, inFront = 0; wanted() && inFront < IN_FRONT_TIMES && raises < raisesAtMost(); raises++) {
             inFront = (await getApi().focusWindow(label)).foreground ? inFront + 1 : 0;
         }
     } catch (e) {

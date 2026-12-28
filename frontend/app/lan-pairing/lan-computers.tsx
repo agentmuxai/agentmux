@@ -7,7 +7,7 @@
 // asks first, inside the same panel, with the words Settings asks with: it is the same right.
 
 import "./lan-pairing.scss";
-import { Button } from "@/app/element/ui";
+import { Button, Field } from "@/app/element/ui";
 import { ConfirmPanel } from "@/app/element/ui/ConfirmPanel";
 import { Switch } from "@/app/element/ui/inputs";
 import { Notice } from "@/app/element/ui/Notice";
@@ -95,16 +95,13 @@ export function GrantPanel(props: { c: LanComputerInfo; computers: Computers }):
     return (
         <div class="lan-pair-panel" role="group" aria-label={ask()} data-testid="lan-computer-grants">
             <div class="lan-pair-ask">{ask()}</div>
-            <div class="lan-grant">
-                <span class="lan-grant-name">{t("lanComputers.watch")}</span>
+            {/* The notes are `hint`, not `description`: what a switch gives away is read without hovering. */}
+            <Field layout="compact" label={t("lanComputers.watch")} hint={t("lanComputers.watchNote")}>
                 <Switch checked={props.c.watch} disabled={busy()} ariaLabel={t("lanComputers.watch")} onChange={watch} />
-            </div>
-            <div class="lan-pair-note">{t("lanComputers.watchNote")}</div>
-            <div class="lan-grant">
-                <span class="lan-grant-name">{t("lanComputers.drive")}</span>
+            </Field>
+            <Field layout="compact" label={t("lanComputers.drive")} hint={t("lanComputers.driveNote")}>
                 <Switch checked={props.c.drive} disabled={busy() || !props.c.watch} ariaLabel={t("lanComputers.drive")} onChange={drive} />
-            </div>
-            <div class="lan-pair-note">{t("lanComputers.driveNote")}</div>
+            </Field>
             <Show when={asking() && props.c.watch && !props.c.drive}>
                 {/* The network panel may be too short to show it where it opens: it is brought into view. */}
                 <div ref={(el) => requestAnimationFrame(() => el.scrollIntoView?.({ block: "nearest" }))}>

@@ -106,4 +106,55 @@ describe("the counts-only follower and Needs-you arithmetic", () => {
         expect(seen.at(-1)).toBe(3);
         stop();
     });
+
+    const answer = (n: number, tasks?: unknown[]) => ({ counts: { needs_by_board: { main: n }, unavailable: [] }, ...(tasks ? { tasks } : {}), now: 0 });
+
+    it("asks for the tasks only while somebody wants them, and at once, not after the gap between reads", async () => {
+        h.list.mockImplementation((_c: unknown, data: { needs_tasks?: boolean }) =>
+            Promise.resolve(answer(1, data.needs_tasks ? [{ id: "w1", v: "a" }] : undefined))
+        );
+        const badge = followCounts({ onCounts: () => {} });
+        await settle();
+        expect(h.list).toHaveBeenLastCalledWith({}, { board: "all", counts_only: true });
+        const seen: unknown[] = [];
+        const panel = followCounts({ wantsTasks: true, onCounts: (_c, tasks) => seen.push(tasks) });
+        await settle();
+        expect(h.list).toHaveBeenLastCalledWith({}, { board: "all", counts_only: true, needs_tasks: true });
+        expect(seen.at(-1)).toEqual([{ id: "w1", v: "a" }]);
+        panel();
+        await vi.advanceTimersByTimeAsync(COUNTS_MIN_GAP_MS);
+        h.handlers.forEach((fn) => fn());
+        await vi.advanceTimersByTimeAsync(COUNTS_BURST_MS + 10);
+        expect(h.list).toHaveBeenLastCalledWith({}, { board: "all", counts_only: true });
+        badge();
+    });
+
+    it("tells of a task that changed while the number stayed", async () => {
+        h.list.mockResolvedValue(answer(1, [{ id: "w1", v: "a" }]));
+        const seen: unknown[] = [];
+        const stop = followCounts({ wantsTasks: true, onCounts: (_c, tasks) => seen.push(tasks?.[0]?.v) });
+        await settle();
+        await vi.advanceTimersByTimeAsync(COUNTS_MIN_GAP_MS);
+        h.list.mockResolvedValue(answer(1, [{ id: "w1", v: "b" }]));
+        h.handlers.forEach((fn) => fn());
+        await vi.advanceTimersByTimeAsync(COUNTS_BURST_MS + 10);
+        expect(seen).toEqual(["a", "b"]);
+        stop();
+    });
+
+    it("sends no tasks from a srv that only counts, and says when a read failed", async () => {
+        h.list.mockResolvedValue(answer(2));
+        const seen: unknown[] = [];
+        const failed = vi.fn();
+        const stop = followCounts({ wantsTasks: true, onCounts: (_c, tasks) => seen.push(tasks), onError: failed });
+        await settle();
+        expect(seen).toEqual([null]);
+        expect(h.list).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(COUNTS_MIN_GAP_MS);
+        h.list.mockRejectedValue(new Error("gone"));
+        h.handlers.forEach((fn) => fn());
+        await vi.advanceTimersByTimeAsync(COUNTS_BURST_MS + 10);
+        expect(failed).toHaveBeenCalled();
+        stop();
+    });
 });

@@ -36,8 +36,11 @@ mod self_check;
 mod probe_version;
 pub mod reach;
 mod recent_peers;
+mod restarted;
 pub mod udp_peers;
 pub mod uid_refetch;
+#[cfg(test)]
+mod restart_tests;
 
 pub use events::{LanDiscoverability, LanDiscoveryError, LanInstanceList, BLOCKED_BY_MACOS_LOCAL_NETWORK};
 pub use agent_names::{agent_names_body, parse_agent_names_body, PeerAgents};
@@ -667,6 +670,7 @@ impl LanDiscovery {
     async fn agent_names_refresh_loop(self: Arc<Self>, mut cancel: oneshot::Receiver<()>) {
         let http = crate::http_client::local_client_with(|b| b.timeout(std::time::Duration::from_secs(LAN_PEER_QUERY_TIMEOUT_SECS)));
 
+        let mut polled = tokio::time::Instant::now();
         loop {
             // Cancellation is checked at the sleep, not just between
             // iterations: this task holds its own `Arc<LanDiscovery>`, so
@@ -677,90 +681,86 @@ impl LanDiscovery {
                 _ = tokio::time::sleep(std::time::Duration::from_secs(
                     LAN_AGENT_NAMES_REFRESH_SECS,
                 )) => {}
+                _ = self.probe_state.answers.due(polled) => {}
                 _ = &mut cancel => {
                     tracing::debug!("LAN agent-name refresh loop cancelled");
                     return;
                 }
             }
 
-            // Snapshot (key, url, lan_key) so the lock is not held across any
-            // await — the map is read by every inject/discovery call.
-            let targets: Vec<(String, String, String)> = {
-                let instances = self.instances.read();
-                instances
-                    .iter()
-                    .map(|(key, inst)| {
-                        (
-                            key.clone(),
-                            peer_base_url(&inst.address, inst.port),
-                            inst.auth_key.clone(),
-                        )
-                    })
-                    .collect()
-            };
-
-            // Fan out concurrently, same pattern as `query_peers_concurrently`
-            // — sequential awaits here would let N stale/unreachable peers
-            // each burn their full LAN_PEER_QUERY_TIMEOUT_SECS in turn
-            // (Codex P2 on PR #3102), stretching the nominal 30s refresh
-            // interval by however many peers are currently slow to answer.
-            let outcomes: Vec<(String, Option<PeerAgents>)> = {
-                use futures_util::StreamExt as _;
-                let http_ref = &http;
-                let mut inflight = futures_util::stream::FuturesUnordered::new();
-                for (key, base_url, lan_key) in &targets {
-                    inflight.push(async move {
-                        (
-                            key.clone(),
-                            Self::fetch_peer_agent_names(http_ref, base_url, lan_key).await,
-                        )
-                    });
-                }
-                let mut out = Vec::with_capacity(targets.len());
-                while let Some(item) = inflight.next().await {
-                    out.push(item);
-                }
-                out
-            };
-
-            // Only broadcast `laninstances` when something actually changed
-            // (Codex P2 on PR #3102) — otherwise the display-oriented point
-            // of this loop is defeated: without this, a refresh that DOES
-            // find new names still leaves connected clients showing the
-            // stale `agents: []` from first mDNS resolution until some
-            // unrelated, unsynchronized mDNS event happens to fire.
-            let mut changed = false;
-            {
-                let mut instances = self.instances.write();
-                for (key, peer) in outcomes {
-                    if let Some(entry) = instances.get_mut(&key) {
-                        let now = agentmux_common::time::now_secs_u64();
-                        changed |= agent_names::apply_agent_names_poll(entry, peer, now);
-                    }
-                }
-            }
-            // Garbage-collect entries `get_instances()` would hide as stale,
-            // after the polls above: a successful poll advances `last_seen`,
-            // and mdns-sd emits no event for an unchanged re-announce, so
-            // sweeping first would prune peers that still answer. A failed
-            // poll leaves `last_seen` alone, so a departed peer is swept
-            // this cycle (#3245).
-            {
-                let now = agentmux_common::time::now_secs_u64();
-                let mut instances = self.instances.write();
-                let before = instances.len();
-                recent_peers::sweep(&mut instances, now);
-                one_per_instance::drop_superseded(&mut instances);
-                changed |= instances.len() != before;
-            }
-            if changed {
-                self.broadcast_instances();
-            }
+            polled = tokio::time::Instant::now();
+            self.poll_peers_once(&http).await;
         }
     }
 
-    /// One peer's contribution to `agent_names_refresh_loop`. Returns `None`
-    /// on any failure (unreachable, non-2xx, oversized, or malformed body) —
+    /// One round of `agent_names_refresh_loop`: ask every entry, record what each said, drop what has gone.
+    async fn poll_peers_once(&self, http: &reqwest::Client) {
+        // Snapshot (table key, address/port/lan_key) so the lock is not held across
+        // any await — the map is read by every inject/discovery call.
+        let targets = self.poll_targets();
+
+        // Fan out concurrently, same pattern as `query_peers_concurrently`
+        // — sequential awaits here would let N stale/unreachable peers
+        // each burn their full LAN_PEER_QUERY_TIMEOUT_SECS in turn
+        // (Codex P2 on PR #3102), stretching the nominal 30s refresh
+        // interval by however many peers are currently slow to answer.
+        let outcomes: Vec<(String, restarted::Endpoint, Result<PeerAgents, restarted::Silent>)> = {
+            use futures_util::StreamExt as _;
+            let http_ref = http;
+            let mut inflight = futures_util::stream::FuturesUnordered::new();
+            for (key, at) in &targets {
+                inflight.push(async move {
+                    let answer = Self::fetch_peer_agent_names(http_ref, &peer_base_url(&at.0, at.1), &at.2).await;
+                    (key.clone(), at.clone(), answer)
+                });
+            }
+            let mut out = Vec::with_capacity(targets.len());
+            while let Some(item) = inflight.next().await {
+                out.push(item);
+            }
+            out
+        };
+
+        // Only broadcast `laninstances` when something actually changed
+        // (Codex P2 on PR #3102) — otherwise the display-oriented point
+        // of this loop is defeated: without this, a refresh that DOES
+        // find new names still leaves connected clients showing the
+        // stale `agents: []` from first mDNS resolution until some
+        // unrelated, unsynchronized mDNS event happens to fire.
+        let mut changed = false;
+        {
+            let mut instances = self.instances.write();
+            let mut said = Vec::with_capacity(outcomes.len());
+            for (key, at, peer) in outcomes {
+                said.push((at, peer.as_ref().err().copied()));
+                if let Some(entry) = instances.get_mut(&key) {
+                    let now = agentmux_common::time::now_secs_u64();
+                    changed |= agent_names::apply_agent_names_poll(entry, peer.ok(), now);
+                }
+            }
+            changed |= self.probe_state.answers.round(&said, &mut instances);
+        }
+        // Garbage-collect entries `get_instances()` would hide as stale,
+        // after the polls above: a successful poll advances `last_seen`,
+        // and mdns-sd emits no event for an unchanged re-announce, so
+        // sweeping first would prune peers that still answer. A failed
+        // poll leaves `last_seen` alone, so a departed peer is swept
+        // this cycle (#3245).
+        {
+            let now = agentmux_common::time::now_secs_u64();
+            let mut instances = self.instances.write();
+            let before = instances.len();
+            recent_peers::sweep(&mut instances, now);
+            one_per_instance::drop_superseded(&mut instances);
+            changed |= instances.len() != before;
+        }
+        if changed {
+            self.broadcast_instances();
+        }
+    }
+
+    /// One peer's contribution to `agent_names_refresh_loop`. An `Err` on any
+    /// failure (unreachable, non-2xx, oversized, or malformed body) —
     /// this list is display-only, so a bad peer response should leave the
     /// last-known list in place rather than blank it (see the loop's own
     /// "non-destructive" framing).
@@ -768,28 +768,29 @@ impl LanDiscovery {
         http: &reqwest::Client,
         base_url: &str,
         lan_key: &str,
-    ) -> Option<PeerAgents> {
-        if super::envelope_send::may_send(base_url, super::gate::Surface::Lookup).await.is_err() { return None; } // not trusted: listed, and nothing asked of it
+    ) -> Result<PeerAgents, restarted::Silent> {
+        use restarted::Silent;
+        if super::envelope_send::may_send(base_url, super::gate::Surface::Lookup).await.is_err() { return Err(Silent::Other); } // not trusted: listed, and nothing asked of it
         let url = format!("{base_url}/agentmux/reactive/agent-names");
         let resp = match super::envelope_send::attach(http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key), base_url).send().await {
             Ok(r) => r,
             Err(e) => {
                 tracing::debug!(peer = %base_url, error = %e, "LAN agent-name refresh: unreachable");
-                return None;
+                return Err(Silent::Gone);
             }
         };
         if !resp.status().is_success() {
             // A peer running a build without this route answers 404 —
             // expected during a rolling upgrade, not an error.
             tracing::debug!(peer = %base_url, status = %resp.status(), "LAN agent-name refresh: non-2xx");
-            return None;
+            return Err(if resp.status() == reqwest::StatusCode::UNAUTHORIZED { Silent::Gone } else { Silent::Other });
         }
 
         let body = match Self::read_body_capped(resp, LAN_AGENT_NAMES_MAX_RESPONSE_BYTES).await {
             Ok(b) => b,
             Err(e) => {
                 tracing::warn!(peer = %base_url, error = %e, "LAN agent-name refresh: response too large, discarded");
-                return None;
+                return Err(Silent::Other);
             }
         };
 
@@ -797,11 +798,11 @@ impl LanDiscovery {
             Ok(v) => v,
             Err(e) => {
                 tracing::debug!(peer = %base_url, error = %e, "LAN agent-name refresh: bad JSON");
-                return None;
+                return Err(Silent::Other);
             }
         };
 
-        Some(parse_agent_names_body(&value))
+        Ok(parse_agent_names_body(&value))
     }
 
     /// Reads an HTTP response body up to `max_bytes`, erroring out as soon as
@@ -1218,9 +1219,7 @@ impl LanDiscovery {
                 if !os.is_empty() {
                     entry.os = os;
                 }
-                // The UDP route may have found this peer first; one entry per
-                // peer, the mDNS one (udp_peers::merge_udp_peer is the converse).
-                udp_peers::drop_udp_duplicates(&mut instances);
+                self.after_announcement(&mut instances, &fullname_for_log);
                 drop(instances);
 
                 tracing::info!(
@@ -1284,7 +1283,7 @@ impl LanDiscovery {
 
     /// Get current list of discovered LAN peers (excludes self), each instance once (`one_per_instance`).
     pub fn get_instances(&self) -> Vec<LanInstance> {
-        one_per_instance(self.get_all_instances())
+        one_per_instance(self.listed_instances())
     }
 
     /// Get peer count (excludes self).
@@ -2885,7 +2884,7 @@ mod agent_names_refresh_tests {
 
         let names = LanDiscovery::fetch_peer_agent_names(&http, &base_url, "irrelevant").await;
         assert!(
-            names.is_none(),
+            names.is_err(),
             "an oversized response must be discarded entirely, not truncated into a result"
         );
     }

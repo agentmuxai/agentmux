@@ -197,16 +197,56 @@ pub(crate) async fn allowed(state: &AppState, install_id: &str) -> ComputerGrant
     allowed_now(state, install_id)
 }
 
-/// Ask, in the background, about those of `install_ids` that are mine or not known either way: for Fleet's rows, which
-/// say which computers are mine. Without it a computer of my account that was never paired is known as one only for a
-/// while after something else asked. A read of the Fleet does not wait; what is learnt shows at the next one. A listing
-/// getting old is asked about again, so a row does not lose its mark between two answers.
-pub(crate) fn ask_about(state: &AppState, install_ids: Vec<String>) -> tokio::task::JoinHandle<()> {
-    let ids: std::collections::BTreeSet<String> =
-        install_ids.into_iter().filter(|id| !id.is_empty() && standing(state, id) != Standing::NotMine).collect();
+/// How many computers this machine has no record of [`ask_about`] asks the account about in a minute: for one announcing
+/// address, and in all.
+const ANNOUNCED_PER_ADDRESS: u32 = 10;
+const ANNOUNCED_IN_ALL: u32 = 20;
+/// How many of [`ask_about`]'s questions are out at once.
+static ASKING_OUT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+/// Whether one more computer announced at `address` may be asked about this minute; counts it when it may.
+fn may_ask_announced(state: &AppState, address: &str) -> bool {
+    let mut asks = state.viewer.announced_asks.lock();
+    let now = std::time::Instant::now();
+    if asks.0.is_none_or(|since| now.duration_since(since) >= std::time::Duration::from_secs(60)) {
+        *asks = (Some(now), Default::default());
+    }
+    if asks.1.values().sum::<u32>() >= ANNOUNCED_IN_ALL {
+        return false;
+    }
+    let count = asks.1.entry(address.to_string()).or_default();
+    if *count >= ANNOUNCED_PER_ADDRESS {
+        return false;
+    }
+    *count += 1;
+    true
+}
+
+/// Ask, in the background, about those of the computers `seen` on the network (install id and address) that are mine or
+/// not known either way: for Fleet's rows, which say which computers are mine. Without it a computer of my account that
+/// was never paired is known as one only for a while after something else asked. A read of the Fleet does not wait; what
+/// is learnt shows at the next one. A listing getting old is asked about again, so a row does not lose its mark between
+/// two answers. Computers this machine has no record of are asked about only so often, and few questions are out at once.
+pub(crate) fn ask_about(state: &AppState, seen: Vec<(String, String)>) -> tokio::task::JoinHandle<()> {
+    let wan = identity(state);
+    let pins = wan.as_ref().map(|wan| classify::pinned_installs(state, wan)).unwrap_or_default();
+    let seen: std::collections::BTreeMap<String, String> = seen.into_iter().filter(|(id, _)| !id.is_empty()).collect();
+    let mut ids = Vec::new();
+    for (id, address) in seen {
+        if standing(state, &id) == Standing::NotMine {
+            continue;
+        }
+        let free = classify::answer_kept(&id) || wan.as_ref().is_some_and(|wan| classify::recorded(wan, &pins, &id));
+        if free || may_ask_announced(state, &address) {
+            ids.push(id);
+        }
+    }
     let asked = ids.into_iter().map(|id| {
         let state = state.clone();
-        async move { classify::renew(&state, &id).await }
+        async move {
+            let _one = ASKING_OUT.acquire().await;
+            classify::renew(&state, &id).await
+        }
     });
     tokio::spawn(futures_util::FutureExt::map(futures_util::future::join_all(asked), |_| ()))
 }
@@ -250,7 +290,9 @@ mod tests {
         let _ = crate::server::lan_gate::test_support::peer_id(&state);
         classify::directory_says_for_test("fleet-account-computer", Dir::Live);
         classify::directory_says_for_test("fleet-stranger", Dir::NotLive);
-        let seen = || vec!["fleet-account-computer".to_string(), "fleet-stranger".to_string(), String::new()];
+        let seen = || {
+            ["fleet-account-computer", "fleet-stranger", ""].map(|id| (id.to_string(), "192.0.2.7".to_string())).to_vec()
+        };
         // As after a restart: nothing has been asked yet, and asking does not hold the read up.
         let asking = ask_about(&state, seen());
         assert_eq!(standing(&state, "fleet-account-computer"), Standing::Unknown);
@@ -261,6 +303,31 @@ mod tests {
         classify::seed_listing_age_for_test("fleet-account-computer", 500);
         ask_about(&state, seen()).await.unwrap();
         assert!(classify::listing_age_for_test("fleet-account-computer").is_some_and(|age| age < 60));
+    }
+
+    #[tokio::test]
+    async fn computers_with_no_record_are_asked_about_only_so_often_and_a_real_one_is_still_marked() {
+        let state = crate::server::tests::test_state();
+        let _ = crate::server::lan_gate::test_support::peer_id(&state);
+        let at = |id: &str, address: &str| (id.to_string(), address.to_string());
+        let mut seen: Vec<(String, String)> = (0..40).map(|n| at(&format!("announced-unknown-{n}"), "192.0.2.66")).collect();
+        for (id, _) in &seen {
+            classify::directory_says_for_test(id, Dir::NotLive);
+        }
+        let unknown: Vec<String> = seen.iter().map(|(id, _)| id.clone()).collect();
+        let asked = || unknown.iter().filter(|id| standing(&state, id) == Standing::NotMine).count();
+        // A new one of mine at its own address, and one the account listed before, at the busy address.
+        classify::directory_says_for_test("announced-new-computer", Dir::Live);
+        classify::directory_says_for_test("announced-listed-before", Dir::Live);
+        identity(&state).unwrap().lan_live_seen("announced-listed-before", agentmux_common::time::now_secs()).unwrap();
+        seen.push(at("announced-new-computer", "192.0.2.7"));
+        seen.push(at("announced-listed-before", "192.0.2.66"));
+        ask_about(&state, seen.clone()).await.unwrap();
+        assert_eq!(asked(), 10, "one address is asked about only so often");
+        assert_eq!(standing(&state, "announced-new-computer"), Standing::Mine);
+        assert_eq!(standing(&state, "announced-listed-before"), Standing::Mine);
+        ask_about(&state, seen).await.unwrap();
+        assert_eq!(asked(), 10, "and no more at the next read");
     }
 
     #[tokio::test]
