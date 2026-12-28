@@ -122,6 +122,36 @@ function sayForkWaitsForKeyring(refusal: string): void {
     say(withoutErrorCode(refusal), true);
 }
 
+/** Why a fork failed on an error. A locked keyring's refusal is known by its code, and offers the unlock. */
+function sayForkFailed(e: unknown): void {
+    const why = e instanceof Error ? e.message : String(e);
+    if (isKeyringLockedRefusal(why)) {
+        sayForkWaitsForKeyring(why);
+        return;
+    }
+    pushNotification({
+        icon: "fa-triangle-exclamation",
+        title: t("quickFork.failed"),
+        message: why,
+        timestamp: new Date().toISOString(),
+        type: "error",
+        expiration: Date.now() + 8000,
+        debug: { code: "quick-fork", detail: errorDetail(e) },
+    });
+}
+
+/** The fork of a pane's agent. One that is to carry the pane's conversation says so before anything is made: srv makes
+ *  nothing when a locked keyring would leave its history behind. A pane that names no provider is taken to carry it. */
+async function forkPaneAgent(definitionId: string, meta: Record<string, unknown> | undefined, sessionId: string) {
+    const provider = resolveProviderAlias((meta?.["agentProvider"] as string) ?? "");
+    const carries = !!sessionId && (!provider || forkCarriesHistory(sessionId, provider));
+    return RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
+        source_id: definitionId,
+        branch_label: "",
+        ...(carries ? { carries_history: true } : {}),
+    });
+}
+
 /** Whether a fork that continues `sessionId` on `providerId` carries its source's history, which is copied into it. */
 export function forkCarriesHistory(sessionId: string, providerId: string): boolean {
     return resolveForkSessionArgs({ continueSessionId: sessionId, forkSession: true }, providerId).appendForkFlag;
@@ -262,15 +292,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
     };
 
     try {
-        // A fork that is to carry history says so, and srv makes nothing when a locked keyring would leave the
-        // history behind. A pane that names no provider is taken to carry it.
-        const sourceProvider = resolveProviderAlias((meta?.["agentProvider"] as string) ?? "");
-        const carries = !!sessionId && (!sourceProvider || forkCarriesHistory(sessionId, sourceProvider));
-        const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
-            source_id: definitionId,
-            branch_label: "",
-            ...(carries ? { carries_history: true } : {}),
-        });
+        const forkedDef = await forkPaneAgent(definitionId, meta, sessionId);
 
         // Same resolution as launchAgentDefinition itself (agent-model.ts):
         // effective provider -> PROVIDERS lookup, with an alias fallback.
@@ -374,20 +396,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
         // (e.g. ForkAgentDefinitionCommand itself failed, before any block
         // existed to clean up).
         await cleanupPushedBlock();
-        const why = e instanceof Error ? e.message : String(e);
-        if (isKeyringLockedRefusal(why)) {
-            sayForkWaitsForKeyring(why);
-            return false;
-        }
-        pushNotification({
-            icon: "fa-triangle-exclamation",
-            title: t("quickFork.failed"),
-            message: e instanceof Error ? e.message : String(e),
-            timestamp: new Date().toISOString(),
-            type: "error",
-            expiration: Date.now() + 8000,
-            debug: { code: "quick-fork", detail: errorDetail(e) },
-        });
+        sayForkFailed(e);
         return false;
     }
 }

@@ -84,6 +84,17 @@ function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string | u
  * What a launch leaves in the picker: why it aborted (identity M4b-3: its row could not be recorded), and a launch held
  * for the person, a host agent that opens in a folder a container agent can write (`shared-folder-ask.ts`).
  */
+/** The fork of a row's agent. One that is to carry the row's conversation says so before anything is made: srv makes
+ *  nothing when a locked keyring would leave its history behind. */
+async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLabel: string) {
+    const providerId = row.session_id ? (getProvider(await resolveEffectiveLaunchProvider(def))?.id ?? "") : "";
+    return RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
+        source_id: row.definition_id,
+        branch_label: branchLabel,
+        ...(forkCarriesHistory(row.session_id ?? "", providerId) ? { carries_history: true } : {}),
+    });
+}
+
 function createLaunchNotices(model: AgentViewModel, setLaunching: (id: string | null) => void, agents: Accessor<AgentDefinition[]>) {
     const [launchError, setLaunchError] = createSignal<string | null>(null);
     const [sharedFolder, setSharedFolder] = createSignal<SharedFolderAsk<HeldLaunch> | null>(null);
@@ -246,15 +257,7 @@ export function createPickerLaunch(
         if (!def) return;
         setLaunching(row.definition_id);
         try {
-            // Said before the fork is made: srv makes nothing when a locked keyring would leave its history behind.
-            const sourceProviderId = row.session_id
-                ? (getProvider(await resolveEffectiveLaunchProvider(def))?.id ?? "")
-                : "";
-            const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
-                source_id: row.definition_id,
-                branch_label: branchLabel,
-                ...(forkCarriesHistory(row.session_id ?? "", sourceProviderId) ? { carries_history: true } : {}),
-            });
+            const forkedDef = await forkFromRow(def, row, branchLabel);
             // refreshOpenDefinitions after fork so the new def won't
             // also show as "active" before it's actually launched.
             refreshOpenDefinitions();

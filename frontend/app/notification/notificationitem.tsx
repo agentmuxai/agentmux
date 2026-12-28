@@ -70,6 +70,34 @@ function ToastMessage(props: { notification: NotificationType }): JSX.Element {
     );
 }
 
+/** The toast's own buttons. One only the person may press carries why, and an agent driving the window leaves it. */
+function ToastActions(props: {
+    actions: NotificationActionType[] | undefined;
+    onClick: (e: MouseEvent, action: NotificationActionType) => void;
+}): JSX.Element {
+    return (
+        <Show when={props.actions && props.actions.length > 0}>
+            <div class="notification-actions">
+                <For each={props.actions}>
+                    {(action) => (
+                        <Button
+                            onClick={(e) => props.onClick(e, action)}
+                            className={clsx(action.color, "py-[4px] px-[8px] text-[13px] rounded-[4px]")}
+                            disabled={action.disabled}
+                            data-operator-only={action.operatorOnly}
+                        >
+                            {action.label}
+                            <Show when={action.rightIcon}>
+                                <i class={makeIconClass(action.rightIcon, false)}></i>
+                            </Show>
+                        </Button>
+                    )}
+                </For>
+            </div>
+        </Show>
+    );
+}
+
 const NotificationItem = ({
     notification,
     onRemove,
@@ -150,28 +178,7 @@ const NotificationItem = ({
                     <Show when={isBubble && notification.countdown}>
                         <ToastCountdownLine countdown={hold.countdown} />
                     </Show>
-                    <Show when={actions && actions.length > 0}>
-                        <div class="notification-actions">
-                            <For each={actions}>
-                                {(action, index) => (
-                                    <Button
-                                        onClick={(e) => onActionClick(e, action, id)}
-                                        className={clsx(
-                                            action.color,
-                                            "py-[4px] px-[8px] text-[13px] rounded-[4px]"
-                                        )}
-                                        disabled={action.disabled}
-                                        data-operator-only={action.operatorOnly}
-                                    >
-                                        {action.label}
-                                        <Show when={action.rightIcon}>
-                                            <i class={makeIconClass(action.rightIcon, false)}></i>
-                                        </Show>
-                                    </Button>
-                                )}
-                            </For>
-                        </div>
-                    </Show>
+                    <ToastActions actions={actions} onClick={(e, action) => onActionClick(e, action, id)} />
                 </div>
             </div>
         </div>

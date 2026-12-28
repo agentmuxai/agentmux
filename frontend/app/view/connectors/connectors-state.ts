@@ -117,6 +117,15 @@ function useConnectFlash(entries: Accessor<ConnectorEntry[]>, openKey: Accessor<
     };
 }
 
+/** AgentMux Cloud as the cards are told of it. With a locked keyring the status can't read the sign-in and says
+ *  "not connected"; delivery status knows better. */
+function cloudAccount(muxbus: MuxBusController) {
+    return () =>
+        muxbusOnlyLocked(muxbusDelivery())
+            ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
+            : muxbus.status();
+}
+
 export function useConnectorsState(): ConnectorsState {
     // Block-free: account CRUD goes through the module-level RPC and cache, so the blockId and nodeModel are inert.
     const model = new IdentityViewModel("connectors:accounts", {} as BlockNodeModel);
@@ -134,11 +143,7 @@ export function useConnectorsState(): ConnectorsState {
     const openRow = (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row));
     const [link, setLink] = createSignal<{ way: Way } | null>(null);
 
-    // With a locked keyring the status can't read the sign-in and says "not connected"; delivery status knows better.
-    const cloud = () =>
-        muxbusOnlyLocked(muxbusDelivery())
-            ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
-            : muxbus.status();
+    const cloud = cloudAccount(muxbus);
     const entries = createMemo(() => connectorEntries(model.accountsAtom(), cloud()));
     const shown = createMemo(() => entries().filter((e) => connectorMatches(e, filter(), muxbus.status()?.email)));
     const connected = () => shown().filter((e) => e.connected);
