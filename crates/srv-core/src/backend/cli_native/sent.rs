@@ -13,6 +13,7 @@
 //! The echo comes with the CLI's first answer, so it does not say when the CLI took a turn in. Its `command_lifecycle` frames
 //! do: "queued" once it has read the line, and "started" when the turn goes into the conversation, where a resumed session has
 //! it too. A turn that never started is lost when the process ends, so its line is kept here until then ([`SentPrompts::take_unread`]).
+//! Not longer than it waits, or it would come a second time: what the CLI had read when it says that it is idle does not wait.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -33,6 +34,8 @@ pub struct Unread {
     pub line: String,
     pub record: RecordOrigin,
     pub expires_at_ms: Option<i64>,
+    /// The CLI has it, and has said nothing of it but that.
+    read: bool,
 }
 
 #[derive(Default)]
@@ -80,7 +83,7 @@ impl SentPrompts {
         if g.unread.len() >= REMEMBERED {
             g.unread.pop_front();
         }
-        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms });
+        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, read: false });
         tagged
     }
 
@@ -91,11 +94,26 @@ impl SentPrompts {
         }
     }
 
-    /// The CLI says that it began with the turn `uuid`.
-    pub fn began(&self, uuid: &str) {
+    /// The CLI says that the turn `uuid` is in the conversation, or that it threw it away.
+    pub fn done_with(&self, uuid: &str) {
+        self.read(uuid);
         let mut g = self.sent();
         g.tells = true;
         g.unread.retain(|u| u.uuid != uuid);
+    }
+
+    /// The CLI says that it has the turn `uuid`, so also those written before.
+    pub fn read(&self, uuid: &str) {
+        let mut g = self.sent();
+        if let Some(at) = g.unread.iter().position(|u| u.uuid == uuid) {
+            g.unread.iter_mut().take(at + 1).for_each(|u| u.read = true);
+        }
+    }
+
+    /// The CLI says that it is idle: nothing it has read waits any more, whatever it said of it. A turn written since then, or
+    /// just before, does.
+    pub fn idle(&self) {
+        self.sent().unread.retain(|u| !u.read);
     }
 
     /// What `wanted` answers for among the turns the CLI never began with, taken out into `taken`. Ask only when the process is
@@ -199,7 +217,7 @@ mod tests {
     fn what_the_cli_never_began_with_is_there_once_in_its_order() {
         let sent = SentPrompts::default();
         let [first, _second, _third] = ["first", "second", "third"].map(|text| kept(&sent, text));
-        sent.began(&uuid_of(&first));
+        sent.done_with(&uuid_of(&first));
         assert_eq!(unread(&sent), ["second", "third"]);
         assert!(unread(&sent).is_empty());
     }
@@ -208,11 +226,22 @@ mod tests {
     fn what_was_echoed_or_not_sent_is_not_unread() {
         let sent = SentPrompts::default();
         let [first, echoed, refused] = ["first", "echoed", "refused"].map(|text| kept(&sent, text));
-        sent.began(&uuid_of(&first));
+        sent.done_with(&uuid_of(&first));
         assert_eq!(uuid_of(&sent.tag(&echoed)), uuid_of(&echoed));
         assert!(sent.take(&uuid_of(&echoed)));
         sent.not_sent(&refused);
         assert!(unread(&sent).is_empty());
+    }
+
+    #[test]
+    fn once_the_cli_is_idle_only_what_it_had_not_read_waits() {
+        let sent = SentPrompts::default();
+        let [first, _silent, _strange, last, _just_written] = ["first", "silent", "strange", "last", "just written"].map(|text| kept(&sent, text));
+        sent.done_with(&uuid_of(&first));
+        // It said nothing of the two before this one, and of this one only that it has it.
+        sent.read(&uuid_of(&last));
+        sent.idle();
+        assert_eq!(unread(&sent), ["just written"]);
     }
 
     #[test]
