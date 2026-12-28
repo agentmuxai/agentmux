@@ -254,9 +254,8 @@ function buildAccount(ctx: FormCtx): Omit<Account, "id" | "status" | "created_at
 }
 
 /** A browser sign-in whose provider reports no address: it saves here, with the address typed for it. */
-function takesAddress({ editing }: FormCtx): boolean {
-    const account = editing();
-    return account?.kind === "oauth" && !account.context.email?.includes("@");
+function takesAddress(ctx: FormCtx): boolean {
+    return editsSignIn(ctx) && !ctx.editing()!.context.email?.includes("@");
 }
 
 /** The typed address, and the names where they changed. Nothing else: the sign-in owns the rest of the account. */
@@ -286,6 +285,11 @@ function handleSubmit(ctx: FormCtx): void {
     const { model, editing, isEdit } = ctx;
     const data = buildAccount(ctx);
     if (!data) return;
+    // Only the names: where the sign-in is kept and what it may do stay as they are.
+    if (editsSignIn(ctx)) {
+        model.updateAccount(editing()!.id, { name: data.name, display_name: data.display_name });
+        return;
+    }
     if (isEdit()) {
         model.updateAccount(editing()!.id, data);
     } else {
@@ -416,7 +420,18 @@ const SOLE_KEY_PROVIDERS: AccountProvider[] = ["anthropic", "openai", "agentmux"
  * custom account, or a provider with more kinds (GitHub, AWS), still asks for what is left to choose.
  */
 function alreadyChosen(preset: AddPreset, editing: Account | null, f: FormFields): boolean {
+    if (signsInElsewhere(editing)) return true;
     return (editing !== null || preset !== null) && SOLE_KEY_PROVIDERS.includes(f.provider()) && f.kind() === "api_key";
+}
+
+/** A sign-in this form does not run (a CLI's, or one made inside an agent): what it is for is settled there. */
+function signsInElsewhere(editing: Account | null): boolean {
+    return editing?.kind === "oauth" && !supportsOAuth(editing.provider);
+}
+
+/** An edit of a sign-in as it is, not one turned into a key: its names are saved without signing in again. */
+function editsSignIn({ editing, f }: FormCtx): boolean {
+    return editing()?.kind === "oauth" && f.kind() === "oauth" && f.provider() === editing()!.provider;
 }
 
 /** What the Name field suggests: the provider's own name, which follows the Provider select. */
@@ -520,7 +535,7 @@ function OAuthSection({ ctx }: { ctx: FormCtx }): JSX.Element {
         // itself, so this form's secret-ref + Save path is skipped.
         // Editing an account connected that way authorizes it
         // again rather than making a second one.
-        <Show when={f.kind() === "oauth"}>
+        <Show when={f.kind() === "oauth" && !signsInElsewhere(editing())}>
             <OAuthConnectPanel
                 provider={f.provider()}
                 name={f.name}
@@ -747,14 +762,9 @@ function FormFooter({ ctx }: { ctx: FormCtx }): JSX.Element {
                 in both. A locked keychain account (editing, not replacing
                 the key) still uses this button for metadata-only saves;
                 buildAccount preserves the keychain pointer + context. */}
-            <Show when={f.kind() !== "oauth" && (f.secretBackend() !== "keychain" || (isEdit() && !key.keyReplacing()))}>
-                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => handleSubmit(ctx)}>
+            <Show when={editsSignIn(ctx) || (f.kind() !== "oauth" && (f.secretBackend() !== "keychain" || (isEdit() && !key.keyReplacing())))}>
+                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => (takesAddress(ctx) ? saveSignIn(ctx) : handleSubmit(ctx))}>
                     {isEdit() ? t("accountForm.save") : t("accountForm.addAccount")}
-                </Button>
-            </Show>
-            <Show when={takesAddress(ctx)}>
-                <Button tone="accent" class="identity-btn identity-btn-primary" onClick={() => saveSignIn(ctx)}>
-                    {t("accountForm.save")}
                 </Button>
             </Show>
         </div>

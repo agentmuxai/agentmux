@@ -1056,3 +1056,33 @@ describe("AccountForm: the address of an account that reports none", () => {
         expect(h.verify).not.toHaveBeenCalled();
     });
 });
+
+describe("AccountForm: editing an account that signed in", () => {
+    it.each(["agy", "gemini", "claude", "codex"])("saves only the names of a %s sign-in, which this form does not run", (provider) => {
+        const { updateAccount } = renderForm({
+            editing: makeAccount({
+                provider: provider as AccountProvider,
+                kind: "oauth",
+                secret_ref: { backend: "oauth_config_dir" },
+                context: { email: "me@example.com" },
+            }),
+        });
+        expect(hasField("Provider")).toBe(false);
+        expect(hasField("Kind")).toBe(false);
+        expect(screen.queryByTestId("oauth-panel")).toBeNull();
+        typeInto(inputOf("Display name"), "  Home  ");
+        fireEvent.click(button("Save"));
+        // Nothing else is sent, so where the sign-in is kept and what it is for stay as they were.
+        expect(updateAccount).toHaveBeenCalledWith("acc-1", { name: "work", display_name: "Home" });
+    });
+
+    it("saves the names of a Google sign-in without signing in again, and still offers that", () => {
+        const { updateAccount } = renderForm({
+            editing: makeAccount({ provider: "google", kind: "oauth", context: { email: "me@example.com" } }),
+        });
+        expect(screen.getByTestId("oauth-panel")).toBeTruthy();
+        typeInto(inputOf("Name *"), "personal");
+        fireEvent.click(button("Save"));
+        expect(updateAccount).toHaveBeenCalledWith("acc-1", { name: "personal", display_name: undefined });
+    });
+});

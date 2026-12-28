@@ -134,6 +134,20 @@ export function gmailIsOwnConnection(
     return clientId !== early.clientId;
 }
 
+/** A Google address is one account to the person, however many times it signed in. */
+export const googleAddress = (a: { name: string; context: { email?: string } }): string =>
+    (a.context.email || a.name).toLowerCase();
+
+/** Whether any sign-in for `account`'s address has `info`'s service, in whole or in part. */
+export function addressHas(
+    info: ServiceInfo,
+    account: { name: string; context: { email?: string } },
+    accounts: readonly { name: string; context: { email?: string; granted_scopes?: string[] } }[],
+): boolean {
+    const address = googleAddress(account);
+    return accounts.some((a) => googleAddress(a) === address && serviceState(info, a.context.granted_scopes ?? []) !== "off");
+}
+
 /** Whether the account's token covers `scopes`: all, some or none of them. */
 export function scopesState(scopes: readonly string[], granted: readonly string[]): "on" | "partly" | "off" {
     const have = scopes.filter((s) => granted.includes(s)).length;

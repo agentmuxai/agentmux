@@ -10,11 +10,12 @@ import { createEffect, createMemo, createSignal, onCleanup, onMount, untrack, ty
 import type { BlockNodeModel } from "@/app/block/blocktypes";
 import { useAccountUseCounts } from "@/app/view/accounts/account-card";
 import { useMuxBusStatus, type MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
+import type { Way } from "@/app/view/accounts/GoogleConnectChoice";
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { IdentityViewModel } from "@/app/view/identity/identity-model";
 import { connectorEntries, connectorMatches, type ConnectorEntry } from "./connector-entries";
-import type { GoogleRow } from "./google-tile";
+import { connectWay, type GoogleRow } from "./google-tile";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
 export const CONNECTED_FLASH_MS = 2800;
@@ -42,6 +43,9 @@ export interface ConnectorsState {
     openRows: Accessor<ReadonlySet<GoogleRow>>;
     openRow: (row: GoogleRow) => void;
     toggleRow: (row: GoogleRow) => void;
+    /** The latest link to a row: what a tile with nothing connected, which has no rows, opens its Connect at. */
+    link: Accessor<{ way: Way } | null>;
+    linkRow: (row: GoogleRow) => void;
     close: () => void;
     toggle: (e: ConnectorEntry) => void;
     /** Connect: opens the card's Connect section, or closes it when it is already showing. */
@@ -126,6 +130,8 @@ export function useConnectorsState(): ConnectorsState {
     const [openKey, setOpenKey] = createSignal<string | null>(null);
     const [adding, setAdding] = createSignal(false);
     const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
+    const openRow = (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row));
+    const [link, setLink] = createSignal<{ way: Way } | null>(null);
 
     const entries = createMemo(() => connectorEntries(model.accountsAtom(), muxbus.status()));
     const shown = createMemo(() => entries().filter((e) => connectorMatches(e, filter(), muxbus.status()?.email)));
@@ -137,6 +143,7 @@ export function useConnectorsState(): ConnectorsState {
         setOpenKey(null);
         setAdding(false);
         setOpenRows(new Set<GoogleRow>());
+        setLink(null);
         model.setSelectedAccount(null);
     };
     const flashes = useConnectFlash(entries, openKey, () => close());
@@ -144,6 +151,7 @@ export function useConnectorsState(): ConnectorsState {
         if (!e.connected || withAdd) flashes.waiting(e);
         model.setSelectedAccount(null);
         setOpenRows(new Set<GoogleRow>());
+        setLink(null);
         setAdding(withAdd);
         setOpenKey(e.key);
         // One account: its details show at once, not behind a second click, unless Connect opened the card. Not
@@ -169,7 +177,12 @@ export function useConnectorsState(): ConnectorsState {
         adding,
         setAdding: setAddingOpen,
         openRows,
-        openRow: (row) => setOpenRows((s) => new Set(s).add(row)),
+        openRow,
+        link,
+        linkRow: (row) => {
+            openRow(row);
+            setLink({ way: connectWay(row) });
+        },
         toggleRow: (row) =>
             setOpenRows((s) => {
                 const n = new Set(s);

@@ -12,12 +12,12 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { AccountForm } from "@/app/view/identity/identity-account-form";
 import type { AccountKind, IdentityViewModel } from "@/app/view/identity/identity-model";
 import { ProviderLogo } from "@/element/ProviderLogo";
-import { createEffect, createSignal, For, on, onCleanup, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
 import { modeLabel, type AuthMode, type ServiceTile } from "./accounts-catalog";
 import { AgentMuxConnectBody, type MuxBusController } from "./AgentMuxConnectPanel";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import { ProviderGuideDetails, ProviderGuideInside } from "./ProviderGuideDetails";
-import { GoogleConnectChoice } from "./GoogleConnectChoice";
+import { GoogleConnectChoice, type Way } from "./GoogleConnectChoice";
 import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import { guideFor, optionForMode, shown } from "./provider-guide";
 import { githubStatusLine } from "./github-account-copy";
@@ -57,6 +57,8 @@ export function AddAccountSection(props: {
     muxbus: MuxBusController;
     /** Collapse the section. */
     onClose: () => void;
+    /** Google: the way a link to one of its services named. */
+    link?: Accessor<{ way: Way } | null>;
 }): JSX.Element {
     const { tile, model } = props;
     const name = () => props.name ?? tile.displayName;
@@ -122,7 +124,7 @@ export function AddAccountSection(props: {
             </Show>
             <Show when={guide}>{(g) => <ProviderGuideInside guide={g()} />}</Show>
             <Show when={google}>
-                <GoogleConnectChoice onClose={() => props.onClose()} onService={setService} />
+                <GoogleConnectChoice onClose={() => props.onClose()} onService={setService} link={props.link} />
             </Show>
             <Show when={!google && tile.id !== "agentmux" && tile.authModes.length > 0 && mode() === null}>
                 <ModeChooser modes={tile.authModes} label={labelFor} onPick={pick} />

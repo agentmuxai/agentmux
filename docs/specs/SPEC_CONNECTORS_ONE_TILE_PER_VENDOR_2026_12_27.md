@@ -15,7 +15,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 **Open**, two groups, in this order:
 
 1. **Services.** One short row each for Gmail, Calendar, Drive, Gemini and Vertex AI, with its state and one button. The row opens for the rest: what it does, what each agent may do, its other actions and its activity. Long explanations are only there.
-2. **Accounts.** One line per Google account: address, state, **Details**, Edit and Delete. Provider, Kind, Secret, Backend, Key, Client, what Google allowed, Used by and Created are under Details, closed by default. Edit and Delete stay outside it.
+2. **Accounts.** One line per Google account: address, state, **Details**, Edit and Delete. Provider, Kind, Secret, Backend, Key, Client, what Google allowed, Used by and Created are under Details, closed by default. Edit and Delete stay outside it. Edit changes the account's name and display name; a sign-in made inside an agent or by a CLI has nothing else to change. A sign-in Google refused offers Reconnect, as a lapsed one does. In the open tile, an address longer than a row or a heading is shortened, with the whole of it in the tooltip; the account line shows all of it.
 
 | Row | State on the row | Button | Inside the opened row |
 |---|---|---|---|
@@ -26,6 +26,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 | Vertex AI | "Billed to your Google Cloud project" | Set up | A service account key in the Vault or this computer's Google Cloud sign-in; Monthly cap |
 
 - **Several accounts:** a row names the accounts that have the service on ("On for me@example.com, work@example.com"). Turn on then opens the row to pick the account. With one account it goes straight to Google.
+- **Gmail as a connection of its own** (early access): the row offers Connect while some address's sign-ins don't have Gmail, and the other sign-in of an address that has it says so.
 - **Antigravity is in the Gemini row,** since Gemini is what it signs in for.
 - **Plain words.** No variable names or internal ids on screen. A Gemini key and a Vertex key are set up today by a line in an agent's Environment, so the opened row has Open Vault and "Copy the line for My Agents", which copies that line without showing it.
 
@@ -68,7 +69,7 @@ AgentMux Cloud and Custom stay as they are. Muse, DeepSeek Harness, Pi and OpenC
 ## 6. Nothing is lost
 
 - Accounts keep their records and tokens. No new sign-in, no migration: only how the list groups them changes.
-- A link to `connectors:card` `gmail`, `calendar`, `drive`, `gemini` or `vertex` opens the Google tile with that row open; `google` is new and opens the tile.
+- A link to `connectors:card` `gmail`, `calendar`, `drive`, `gemini` or `vertex` opens the Google tile with that row open; `google` is new and opens the tile. With nothing Google connected there are no rows: the link opens Connect Google at that service (Gemini: Antigravity; Vertex: the keys) and starts nothing.
 - The filter finds the Google tile by any service name ("Gmail", "Vertex") and by any account on it.
 - Several accounts of one vendor stay several rows in its tile.
 - Right-click menus, Reconnect from an agent pane, and delete with its confirm are unchanged.
