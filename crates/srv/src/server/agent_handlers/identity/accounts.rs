@@ -172,6 +172,8 @@ pub(super) async fn verify_account_key(
     // A key the provider just accepted proves the account works (#2237).
     if probe.valid {
         crate::server::account_episodes::after_sign_in(&account_id);
+    } else if !crate::server::account_episodes::is_bad_key(&account) {
+        crate::server::account_episodes::lift_refused_sign_in(&account_id);
     }
     Ok(AccountKeyVerifyResult {
         valid: probe.valid,

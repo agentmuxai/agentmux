@@ -11,7 +11,7 @@ import { Emitter } from "@/util/emitter";
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentNode } from "../../../agent-model/types";
-import { messageJumpControlsFor } from "../message-jump-bridge";
+import { messageJumpControlsFor, registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
 import { AgentHistoryView } from "./AgentHistoryView";
 import { HISTORY_PAGE } from "./history-reader-state";
 import { makeHistoryAt } from "./history-start-at";
@@ -46,7 +46,8 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/mps", () => ({ getFileSubject: () => Object.assign(new Emitter<unknown>(), { release: () => {} }) }));
-vi.mock("@/app/store/block-component-registry", () => ({ isBlockDormant: () => () => false }));
+const [hiddenTab, setHiddenTab] = createSignal(false);
+vi.mock("@/app/store/block-component-registry", () => ({ isBlockDormant: () => () => hiddenTab() }));
 vi.mock("@/app/workspace/window-tab-visibility", () => ({ useWindowTabDisplayed: () => () => true }));
 vi.mock("@/app/store/agent-pane-layout-store", () => ({ registerPane: () => {}, unregisterPane: () => {} }));
 vi.mock("./HistoryNavigator", async (importOriginal) => {
@@ -63,10 +64,10 @@ vi.mock("./HistoryNavigator", async (importOriginal) => {
 let header: HistoryNavigatorProps;
 let drawHeader = false;
 let shown: DocumentNode[] = [];
-let shownList: { onLoadOlder?: () => Promise<void> } = {};
+let shownList: { onLoadOlder?: () => Promise<void>; scrollToBottomRef?: (fn: () => void) => void } = {};
 vi.mock("../components/AgentDocumentView", () => ({
-    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void> }) => (
-        <div class="agent-document">
+    AgentDocumentView: (p: { documentNodes: () => DocumentNode[]; onLoadOlder?: () => Promise<void>; scrollToBottomRef?: (fn: () => void) => void }) => (
+        <div class="agent-document" ref={() => p.scrollToBottomRef?.(() => {})}>
             {(() => {
                 shownList = p;
                 shown = p.documentNodes().filter((n) => n.type !== "day_divider");
@@ -79,6 +80,7 @@ vi.mock("../components/AgentDocumentView", () => ({
 const words = () => shown.filter((n) => n.type === "user_message").map((n) => (n as { message: string }).message);
 const controls = () => messageJumpControlsFor("hist")!;
 const marked = () => (shown.find((n) => n.id === controls().markedId()) as { message?: string } | undefined)?.message;
+const nextButton = () => document.querySelector(".agent-history-strip .agent-jump-next-message");
 const settle = async () => {
     for (let i = 0; i < 20; i++) await vi.advanceTimersByTimeAsync(20);
 };
@@ -98,6 +100,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    setHiddenTab(false);
     vi.useRealTimers();
 });
 
@@ -107,6 +110,7 @@ describe("opened by Up from the conversation", () => {
         return render(() => (
             <AgentHistoryView
                 blockId="hist"
+                sourceBlockId="live"
                 agentId="a1"
                 outputFormat={() => "claude-stream-json"}
                 startAt={startAt}
@@ -134,8 +138,266 @@ describe("opened by Up from the conversation", () => {
         expect(marked()).toBe("long ago");
         expect(controls().atOldest()).toBe(true);
 
+        // The conversation's tab is closed: the way forward is all here, and ends at the latest.
+        for (const message of ["one", "two", "three"]) {
+            controls().next();
+            await settle();
+            expect(marked()).toBe(message);
+            expect(back).not.toHaveBeenCalled();
+        }
         controls().next();
-        expect(back).toHaveBeenCalledTimes(1);
+        await settle();
+        expect([marked(), nextButton()]).toEqual(["three", null]);
+    });
+
+    describe("while the conversation's tab is open", () => {
+        /** The conversation's own jump: it holds these messages, and stands on `at`. */
+        let live: { holds: string[]; whole: boolean; at?: string; ended: boolean; further?: number };
+        let forget = () => {};
+        beforeEach(() => {
+            live = { holds: ["three"], whole: false, ended: false };
+            const takes = (message: string | undefined): boolean => {
+                if (message === undefined || !live.holds.includes(message)) return false;
+                live.at = message;
+                return true;
+            };
+            forget = registerMessageJumpControls("live", {
+                takeOver: (m: DocumentNode, further = 0) => takes((m as { message?: string }).message) && ((live.further = further), true),
+                takeOverStart: (further = 0) => live.whole && takes(live.holds[0]) && ((live.further = further), true),
+                rest: () => (live.at = live.holds.at(-1)),
+                next: () => (live.ended = true),
+            } as unknown as MessageJumpControls);
+        });
+        afterEach(() => forget());
+
+        /** The messages in the order the presses pass them, each with the view it is in. */
+        const passed = async (press: () => void, back: { mock: { calls: unknown[] } }, times: number) => {
+            const order: string[] = [];
+            for (let i = 0; i < times; i++) {
+                press();
+                await settle();
+                if (back.mock.calls.length) return [...order, `live ${live.at}`];
+                order.push(marked()!);
+            }
+            return order;
+        };
+
+        it("passes the same messages forward as back, and goes on in the conversation at the first one that has", async () => {
+            disk.archived = [user("long ago"), user("less long ago")];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            expect(marked()).toBe("two");
+            expect(await passed(controls().previous, back, 3)).toEqual(["one", "less long ago", "long ago"]);
+            expect(await passed(controls().next, back, 9)).toEqual(["less long ago", "one", "two", "live three"]);
+            expect(back).toHaveBeenCalledTimes(1);
+        });
+
+        it("leaves the archive for the conversation's first message when that holds all of it", async () => {
+            live = { holds: ["one", "two", "three"], whole: true, ended: false };
+            const back = vi.fn();
+            open(back);
+            await settle();
+            expect(await passed(controls().previous, back, 2)).toEqual(["one", "long ago"]);
+            expect(await passed(controls().next, back, 9)).toEqual(["live one"]);
+        });
+
+        it("walks through every archived conversation in between, oldest to newest", async () => {
+            archiveRows.rows = [
+                { archive_zoneid: "agent:a1:archive:2000", archived_at_ms: 2000 },
+                { archive_zoneid: ARCHIVE, archived_at_ms: 1000 },
+            ];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            // Both archives read the same here: twice the way through is the point.
+            expect(await passed(controls().previous, back, 3)).toEqual(["one", "long ago", "long ago"]);
+            expect(await passed(controls().next, back, 9)).toEqual(["long ago", "one", "two", "live three"]);
+        });
+
+        it("goes to the conversation's end from the newest message, when the conversation does not have it", async () => {
+            live.holds = [];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            expect(await passed(controls().next, back, 1)).toEqual(["three"]);
+            controls().next();
+            await settle();
+            expect([live.ended, back.mock.calls.length]).toEqual([true, 1]);
+        });
+
+        it("counts presses made while a page is read, and stays when the page cannot be read", async () => {
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            expect(marked()).toBe("long ago");
+
+            disk.fail = true;
+            controls().next();
+            await settle();
+            expect(back).not.toHaveBeenCalled();
+            disk.fail = false;
+            disk.hold = true;
+            controls().next();
+            controls().next();
+            await release();
+            expect(marked()).toBe("two");
+            expect(back).not.toHaveBeenCalled();
+        });
+
+        it("waits for a page that is already being read, and then goes on", async () => {
+            // After the point asked for there is one page more than the landing loads.
+            disk.lines = Array.from({ length: 2 * HISTORY_PAGE }, (_, i) => user(`m${i}`));
+            live.holds = [];
+            const back = vi.fn();
+            open(back);
+            await settle();
+            const last = words().at(-1)!;
+            const newest = Number(last.slice(1));
+            expect(newest).toBeLessThan(disk.lines.length - 1);
+            controls().landOn(shown.at(-1)!.id);
+            disk.hold = true;
+            header.onShowNewer();
+            await settle();
+            expect(disk.waiting).toHaveLength(1);
+            controls().next();
+            controls().next();
+            await release();
+            expect(marked()).toBe(`m${newest + 2}`);
+        });
+
+        describe("a newer page that arrives is not a message just written: the reader stays", () => {
+            const scroll = () => void fireEvent.keyDown(document.querySelector(".agent-history-body")!, { key: "PageUp" });
+            it.each([
+                ["a Next called off by a scroll", 0, () => controls().next(), scroll, 0],
+                ["a Next called off by Up", 0, () => controls().next(), () => controls().previous(), -1],
+                ["Show newer, from an older message", -9, () => header.onShowNewer(), () => {}, -9],
+            ])("%s", async (_what, from, ask, move, stands) => {
+                disk.lines = Array.from({ length: 2 * HISTORY_PAGE }, (_, i) => user(`m${i}`));
+                open(vi.fn());
+                await settle();
+                const newest = shown.length - 1;
+                const older = words().at(from - 1);
+                controls().landOn(shown[newest + from].id);
+                expect(marked()).toBe(older);
+                const expected = words().at(stands - 1);
+                disk.hold = true;
+                ask();
+                await settle();
+                expect(disk.waiting).toHaveLength(1);
+                move();
+                await settle();
+                await release();
+                expect(shown.length).toBeGreaterThan(newest + 1);
+                expect(marked()).toBe(expected);
+            });
+        });
+
+        it("hands the presses made while a page was read over with the message", async () => {
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            disk.hold = true;
+            for (let i = 0; i < 5; i++) controls().next(); // one, two, three (there), and two more
+            await release();
+            expect([live.at, live.further, back.mock.calls.length]).toEqual(["three", 2, 1]);
+        });
+
+        it("hands them over with the conversation's first message too", async () => {
+            live = { holds: ["one", "two", "three"], whole: true, ended: false };
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            controls().next();
+            controls().next();
+            await settle();
+            expect([live.at, live.further, back.mock.calls.length]).toEqual(["one", 1, 1]);
+        });
+
+        it("drops an older page of the conversation it leaves, asked for while the next one was being read", async () => {
+            disk.archived = Array.from({ length: HISTORY_PAGE + 5 }, (_, i) => user(`old ${i}`));
+            live.holds = [];
+            open(vi.fn());
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            expect(marked()).toBe(`old ${HISTORY_PAGE + 4}`);
+            disk.hold = true;
+            controls().next();
+            await settle();
+            header.onShowOlder!();
+            await settle();
+            expect(disk.waiting).toHaveLength(2);
+            // The next conversation first, then the late page.
+            disk.waiting.shift()!();
+            await settle();
+            await release();
+            expect(words()).toEqual(["one", "two", "three"]);
+            expect(marked()).toBe("one");
+        });
+
+        it("goes to no other conversation when the archive shown is not in the list", async () => {
+            const back = vi.fn();
+            open(back);
+            await settle();
+            controls().previous();
+            controls().previous();
+            await settle();
+            archiveRows.rows = [{ archive_zoneid: "agent:a1:archive:10", archived_at_ms: 10 }];
+            vi.mocked(RpcApi.BlockfileReadRangeCommand).mockClear();
+            controls().next();
+            await settle();
+            expect(marked()).toBe("long ago");
+            expect(RpcApi.BlockfileReadRangeCommand).not.toHaveBeenCalled();
+            expect(back).not.toHaveBeenCalled();
+        });
+
+        describe("a Next that waits for a page is called off", () => {
+            it.each([
+                ["by Up", () => controls().previous(), "less long ago"],
+                ["by a scroll", () => void fireEvent.keyDown(document.querySelector(".agent-history-body")!, { key: "PageUp" }), "long since"],
+                ["by going to another tab", () => void setHiddenTab(true), "long since"],
+            ])("%s", async (_what, move, stands) => {
+                disk.archived = [user("less long ago"), user("long since")];
+                const back = vi.fn();
+                open(back);
+                await settle();
+                controls().previous();
+                controls().previous();
+                await settle();
+                expect(marked()).toBe("long since");
+                disk.hold = true;
+                controls().next();
+                await settle();
+                expect(disk.waiting).toHaveLength(1);
+                move();
+                await settle();
+                await release();
+                // What they looked at is still there, and nothing moved it.
+                expect(words()).toEqual(["less long ago", "long since"]);
+                expect(marked()).toBe(stands);
+                expect([live.at, back.mock.calls.length]).toEqual([undefined, 0]);
+            });
+        });
+
+        it("offers Next from the landing until the person chooses the latest", async () => {
+            open(vi.fn());
+            await settle();
+            expect(nextButton()).not.toBeNull();
+            header.onLatest();
+            await settle();
+            expect(nextButton()).toBeNull();
+        });
     });
 
     it("no longer leads back once the tab is reopened at a position from somewhere else", async () => {
@@ -179,7 +441,7 @@ describe("opened by Up from the conversation", () => {
         const back = vi.fn();
         const view = open(back);
         await settle();
-        view.getByText("Back to conversation").click();
+        view.getByLabelText("Back to conversation").click();
         expect(back).toHaveBeenCalledTimes(1);
     });
 });

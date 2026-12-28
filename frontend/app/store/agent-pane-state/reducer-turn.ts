@@ -150,10 +150,9 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
         }
         return { state: { ...state, pendingCompactionPing: null }, events: [] };
     }
-    // Dual-write outcome: stop-in-flight → "stopped"; otherwise
-    // "completed". "interrupted" / "errored" are reserved for
-    // bounded force-transition arms (InterruptTimeoutElapsed,
-    // SubmitTimeoutElapsed).
+    // Dual-write outcome: stop-in-flight → "stopped"; a failed
+    // turn-end → "errored"; otherwise "completed". "interrupted" is
+    // reserved for bounded force-transition arms (InterruptTimeoutElapsed).
     //
     // TS narrowing: read the phase via a local so the
     // `.kind === "Done"` ternary below narrows `outcome` /
@@ -164,7 +163,9 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
         ? phase.outcome
         : stoppingWasSet
             ? "stopped"
-            : "completed";
+            : command.failed
+                ? "errored"
+                : "completed";
     const finishedAt = phase.kind === "Done"
         ? phase.finishedAt
         : nowMs;

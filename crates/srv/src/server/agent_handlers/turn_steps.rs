@@ -110,7 +110,10 @@ pub(super) async fn gated_spawn_env(
         None => {
             let uid = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
             let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "");
-            match crate::backend::agent_admission::handed_over_check(&mstore, &uid, &name) {
+            // Nor has it one against a second pane of this AgentMux, which it is asked for a turn that starts a process.
+            let starts = ctrl.get_runtime_status().shellprocstatus != blockcontroller::STATUS_RUNNING;
+            let elsewhere = || starts.then(|| blockcontroller::one_live_pane::refusal(&mstore, block_id, &block.meta)).flatten();
+            match crate::backend::agent_admission::handed_over_check(&mstore, &uid, &name).or_else(elsewhere) {
                 Some(refusal) => Err(refusal),
                 None => Ok(()),
             }
@@ -152,9 +155,8 @@ pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &st
     // the agent's global zone: a pane with an agentId reads
     // that on reload, so without it the frame still vanished
     // (Phase 5a-3c).
-    // A pane bound with Open here is refused once and answers it with Move here: that refusal is
-    // left out of its history (open_here_mark.rs) and reaches the recovery row below all the same.
-    if !crate::backend::open_here_mark::expected_for_block(&mstore, block_id, message) {
+    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
+    if !blockcontroller::one_live_pane::only_in_the_notice(message) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(mstore.clone()),
             &block_id,
@@ -591,7 +593,7 @@ pub(super) async fn dispatch_subprocess(
 }
 
 /// Register the agent with the cloud subscriber and the reactive handler, so cloud-injected messages reach it.
-pub(super) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: &str, turn_agent_id: Option<&str>, turn_uid: Option<&str>) {
+pub(crate) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: &str, turn_agent_id: Option<&str>, turn_uid: Option<&str>) {
     // Register with cloud subscriber + reactive handler so cloud-injected
     // messages (e.g. GitHub PR review notifications) reach this agent.
     // Uses agentName (the logical display name, e.g. "smike") as the name
@@ -689,10 +691,19 @@ pub(super) fn dispatch_app_server(
     app_server_ctrl: &blockcontroller::app_server_controller::AppServerController,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
+    // A no-op while its process runs. Without one (it ended, or its pane was closed for another) the message starts it.
+    blockcontroller::Controller::start(app_server_ctrl, turn.block.meta.clone(), None, false).inspect_err(|e| surface_if_elsewhere(&turn, e))?;
     let hint = ArmedJoinHint::arm(turn.joins_turn, tracker);
     app_server_ctrl.send_message_from(turn.message, turn.image_paths, turn.message_id.is_some(), Some(&turn.record))?;
     hint.keep();
     Ok(())
+}
+
+/// A start refused because another pane got there first is told in the pane, like the check before the turn.
+fn surface_if_elsewhere(turn: &Turn<'_>, refusal: &str) {
+    if blockcontroller::persistent::is_held_elsewhere_error(refusal) {
+        surface_refusal(turn.deps, turn.block_id, refusal);
+    }
 }
 
 /// ACP agents (Copilot, OpenClaw, Pi) and Muse Code (MSP): the message
@@ -704,7 +715,7 @@ pub(super) fn dispatch_session_agent(
     acp_ctrl: &dyn blockcontroller::session_agent::SessionAgent,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
-    acp_ctrl.ensure_started(turn.block.meta.clone())?;
+    acp_ctrl.ensure_started(turn.block.meta.clone()).inspect_err(|e| surface_if_elsewhere(&turn, e))?;
     let hint = ArmedJoinHint::arm(turn.joins_turn, tracker);
     acp_ctrl.send_message(turn.message, turn.message_id.as_deref(), Some(&turn.record))?;
     hint.keep();

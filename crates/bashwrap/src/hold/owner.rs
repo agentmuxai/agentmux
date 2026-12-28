@@ -6,8 +6,10 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::channel;
+use std::sync::OnceLock;
 use std::time::Duration;
 
+use agentmux_common::background_call::{mark, Mark};
 use anyhow::{anyhow, Context, Result};
 use serde::{Deserialize, Serialize};
 
@@ -47,10 +49,34 @@ struct Answer {
 
 /// The answer is on its way: the first process is free to go.
 static ANSWERED: AtomicBool = AtomicBool::new(false);
+/// This process runs a call in the background, which a stop of the agent leaves alone.
+static IN_BACKGROUND: OnceLock<Mark> = OnceLock::new();
+
+/// Does `it` once the agent no longer waits for its call: at once for one it made in the background, and for another when
+/// it has surely been moved there.
+fn once_in_background(declared: bool, waited_for: u64, it: fn()) {
+    if declared {
+        it();
+    } else if waited_for > 0 {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(waited_for) + MOVED);
+            it();
+        });
+    }
+}
+
+/// When the agent is stopped, this process stays, and so does everything below it.
+fn stay_when_the_agent_is_stopped() {
+    match mark(std::process::id()) {
+        Ok(mark) => drop(IN_BACKGROUND.set(mark)),
+        Err(e) => tracing::warn!(target: "bashwrap", error = %e, "this background call may end when its agent is stopped"),
+    }
+}
 
 /// Runs a call's command in a terminal that has an owner of its own. Returns what the agent reads and the exit code.
 pub(crate) async fn run(args: Args, command: String) -> Result<(String, i32)> {
     let call = Call { args, command, pid: std::process::id(), waited_for: WAITED_FOR.load(SeqCst) };
+    once_in_background(call.args.declared_background, call.waited_for, stay_when_the_agent_is_stopped);
     match process::start() {
         Ok(owner) => tokio::task::spawn_blocking(move || ask(owner, &call)).await.context("asking the terminal's owner")?,
         Err(e) => {
@@ -95,14 +121,7 @@ fn answer_a_call() -> Result<()> {
     if let Err(e) = &watching {
         tracing::warn!(target: "bashwrap", error = %e, "no job object; a job this command leaves ends with it");
     }
-    if args.declared_background {
-        process::let_go_of_what_runs();
-    } else if waited_for > 0 {
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(waited_for) + MOVED);
-            process::let_go_of_what_runs();
-        });
-    }
+    once_in_background(args.declared_background, waited_for, process::let_go_of_what_runs);
     OWNER.store(true, SeqCst);
     std::thread::spawn(|| {
         // Nothing more is sent: this ends when the first process does.

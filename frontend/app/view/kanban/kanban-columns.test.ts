@@ -16,6 +16,7 @@ import {
     matchesWaits,
     needsCountOf,
     needsReason,
+    stayReason,
     quotaReason,
     parseAfter,
     parseCollapsed,
@@ -33,7 +34,7 @@ import {
     untrackedAgents,
     waitingOn,
 } from "./kanban-columns";
-import type { KanbanAgent, KanbanAgentState, KanbanTask, TaskState } from "./kanban-types";
+import type { KanbanAgent, KanbanAgentState, KanbanCardPr, KanbanTask, TaskState } from "./kanban-types";
 import repositoryNames from "./repository-names.json";
 
 function agent(name: string, state: KanbanAgentState, uid = `uid-${name}`): KanbanAgent {
@@ -569,6 +570,54 @@ describe("what a card says", () => {
     it("labels a PR link with its number", () => {
         expect(prLabel("https://github.com/agentmuxai/agentmux/pull/5248")).toBe("#5248");
         expect(prLabel("https://example.com/merge_requests/3")).toBe("PR");
+    });
+});
+
+const OTHER_REPO = "The merged pull request is in another repository. If the work is done, accept this task yourself.";
+
+function pull(repo: string, source: string, over: Partial<KanbanCardPr> = {}): KanbanCardPr {
+    return {
+        repo,
+        number: 7,
+        url: `https://github.com/${repo}/pull/7`,
+        state: "merged",
+        review: "none",
+        checks: "none",
+        updated_at: 1,
+        source,
+        ...over,
+    };
+}
+
+function inReview(repo: string, prs: KanbanCardPr[], claimedByUid = "uid-a"): KanbanTask {
+    return task(1, "review", {
+        claimed_by_uid: claimedByUid,
+        card: { repo, prs } as KanbanTask["card"],
+    });
+}
+
+describe("a merged pull request of another repository", () => {
+    it("says why the card stays when the agent who handed the task in did not link it", () => {
+        const stayed = inReview("o/app", [pull("o/engine", "person")]);
+        expect(columnOf(stayed)).toBe("review");
+        expect(stayReason(stayed)).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [pull("o/engine", "event")]))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [pull("o/engine", "read")]))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder", { linked_by: "uid-earlier" })]))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("local:/work/app", [pull("o/engine", "person")]))).toBe(OTHER_REPO);
+    });
+
+    it("says nothing when that agent linked it, or the pull request is the task's own", () => {
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder")]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "hand_in")]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "person", { linked_by: "uid-a" })]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/app", "person")]))).toBeNull();
+        expect(stayReason(inReview("", [pull("o/engine", "person")]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "person", { unlinked: true })]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "person", { state: "open" })]))).toBeNull();
+        expect(stayReason(task(2, "done", { card: { repo: "o/app", prs: [pull("o/engine", "person")] } as KanbanTask["card"] }))).toBeNull();
+        const oneCounts = inReview("o/app", [pull("o/engine", "person"), pull("o/other", "holder", { number: 8 })]);
+        expect(stayReason(oneCounts)).toBeNull();
     });
 });
 

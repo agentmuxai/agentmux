@@ -103,7 +103,8 @@ fn is_shell(p: &TrackedProcess) -> bool {
 /// On Windows a second process of `agentmux-bashwrap` owns the terminal a command runs in, and stays after the call while
 /// something the command started still runs. It is no work of the agent's: it and the host of its console are left out, and
 /// what it holds counts as started by the process that started it. That one is another `agentmux-bashwrap` while the call
-/// runs and gone afterwards; a call's first `agentmux-bashwrap` has a shell above it.
+/// runs and gone afterwards. A call's first `agentmux-bashwrap` has a shell above it, or, when the agent was stopped and
+/// the call goes on in the background, nothing; it has the terminal's owner below it.
 fn without_terminal_owners(members: Vec<TrackedProcess>) -> Vec<TrackedProcess> {
     let wrappers: HashSet<u32> = members.iter().filter(|p| p.image() == "agentmux-bashwrap").map(|p| p.pid).collect();
     if wrappers.is_empty() {
@@ -114,7 +115,10 @@ fn without_terminal_owners(members: Vec<TrackedProcess>) -> Vec<TrackedProcess> 
         .iter()
         // Where a tracker reads the arguments too, `hold` says which one it is.
         .filter(|p| wrappers.contains(&p.pid) && (p.exe.is_empty() || p.command.ends_with(" hold")))
-        .filter(|p| p.parent_pid.is_none_or(|parent| wrappers.contains(&parent) || !present.contains(&parent)))
+        .filter(|p| match p.parent_pid.filter(|parent| present.contains(parent)) {
+            Some(parent) => wrappers.contains(&parent),
+            None => !members.iter().any(|c| c.parent_pid == Some(p.pid) && wrappers.contains(&c.pid)),
+        })
         .map(|p| (p.pid, p.parent_pid))
         .collect();
     let held = |p: &TrackedProcess| p.parent_pid.and_then(|parent| owners.get(&parent)).copied();
@@ -491,6 +495,16 @@ mod tests {
         let started = agent_started(bash_call(), &HashSet::from([10]));
         assert_eq!(pids(&started), vec![20, 21, 24, 25]);
         // What the owner runs is the call's own, so a task known by the wrapper's pid still holds it.
+        assert_eq!(started.iter().find(|p| p.pid == 24).unwrap().parent_pid, Some(21));
+    }
+
+    /// A stop ends the CLI and the shell above a call in the background, which goes on: its task is known by the wrapper.
+    #[test]
+    fn a_call_that_a_stop_kept_is_still_listed_with_its_wrapper() {
+        let mut members = bash_call();
+        members.retain(|p| p.pid >= 21);
+        let started = agent_started(members, &HashSet::from([10]));
+        assert_eq!(pids(&started), vec![21, 24, 25]);
         assert_eq!(started.iter().find(|p| p.pid == 24).unwrap().parent_pid, Some(21));
     }
 

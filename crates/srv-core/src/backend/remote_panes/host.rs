@@ -10,9 +10,29 @@ use reqwest::StatusCode;
 
 use super::key::ComputerKey;
 use crate::backend::tower::peers::{Peer, Peers};
-use crate::backend::viewer::client::{pinned_client, pinned_stream_client};
+use crate::backend::viewer::client::{pinned_client_connecting, pinned_stream_client, ADDRESS_TIMEOUT};
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
 use std::time::Duration;
+
+/// The computers that stopped letting this one watch since this srv started: their names, by the pairing's id. What is
+/// asked of one after its entry is gone still says whose doing that was.
+static STOPPED: LazyLock<parking_lot::Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+
+/// The computer `name`, paired here as `id`, has stopped letting this one watch it.
+pub fn stopped_letting(id: &str, name: &str) {
+    STOPPED.lock().insert(id.to_string(), name.to_string());
+}
+
+/// The name of the computer paired here as `id`, when it was its own doing that the entry is gone.
+pub(crate) fn who_stopped(id: &str) -> Option<String> {
+    STOPPED.lock().get(id).cloned()
+}
+
+fn not_watching(name: &str) -> String {
+    format!("{name} no longer lets this computer watch it.")
+}
 
 /// A request that is not a stream.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -75,6 +95,11 @@ pub fn newer_text(host: &str, host_version: &str) -> String {
 }
 
 impl Refusal {
+    /// Whether the host answered that it has no such agent.
+    pub fn no_such_agent(&self) -> bool {
+        matches!(self, Self::Refused { status: 404, .. })
+    }
+
     /// What to tell the person when a send to `host` was not taken. Built from the status and this computer's own
     /// words, never from the text the other computer sent.
     pub fn send_text(&self, host: &str) -> String {
@@ -92,6 +117,8 @@ impl Refusal {
         match (status, reason) {
             (401, _) => format!("{host} no longer accepts this computer (it was unpaired there). Pair again."),
             (403, "pair_again") => format!("This pairing with {host} can't send: pair again."),
+            (403, "computers_off") => format!("{host} isn't letting this computer in now. It works again by itself once it does."),
+            (403, "stopped_by_host") => format!("{host} stopped this computer's viewing for now. Its person can allow it again in Settings \u{203a} Paired devices there."),
             (403, "send_off") => format!(
                 "{host} has not let this computer drive. Its person can turn on Can drive for this computer in Settings › Paired devices there."
             ),
@@ -132,6 +159,8 @@ mod send_text_tests {
         for (r, expect) in [
             (refused(403, "send_off", hostile), "has not let this computer drive"),
             (refused(403, "stale_timestamp", hostile), "clock"),
+            (refused(403, "computers_off", hostile), "works again by itself"),
+            (refused(403, "stopped_by_host", hostile), "allow it again"),
             (refused(403, "bad_signature", hostile), "signature"),
             (refused(409, "in_flight", hostile), "try again in a moment"),
             (refused(409, "needs_login", hostile), "sign in"),
@@ -249,7 +278,10 @@ pub struct Host {
 impl Host {
     /// The host this computer paired with as `id`, with its token and key read from the secret store.
     pub async fn connect(peers: &'static Peers, id: &str) -> Result<Self, String> {
-        let peer = peers.computers().into_iter().find(|p| p.id == id).ok_or("That computer is no longer paired.")?;
+        let peer = peers.computers().into_iter().find(|p| p.id == id).ok_or_else(|| match who_stopped(id) {
+            Some(name) => not_watching(&name),
+            None => "This computer is not set up to watch that computer.".to_string(),
+        })?;
         // Keychain reads may wait on the OS: off the async workers.
         let (token_name, key_name) = (peer.secret_key(), peer.signing_key_secret());
         let (token, key) = tokio::task::spawn_blocking(move || Ok::<_, String>((peers.tokens().get(&token_name)?, peers.tokens().get(&key_name)?)))
@@ -258,11 +290,26 @@ impl Host {
             .map_err(|e| format!("Couldn't read the pairing with {}: {e}", peer.hostname))?;
         Ok(Self {
             key: ComputerKey::from_pkcs8(&key)?,
-            client: pinned_client(&peer.fingerprint, TIMEOUT)?,
+            client: pinned_client_connecting(&peer.fingerprint, ADDRESS_TIMEOUT, TIMEOUT)?,
             stream: pinned_stream_client(&peer.fingerprint, CONNECT_TIMEOUT, FEED_SILENCE)?,
             peer,
             token,
         })
+    }
+
+    /// What the person here is told when a send was refused. A computer that let this one in by its list was paired with
+    /// no code: it refusing the token means its ticks changed, not that the two are no longer paired.
+    pub fn send_refused(&self, refusal: &Refusal) -> String {
+        if refusal.unpaired() && !self.peer.install_id.is_empty() {
+            return not_watching(&self.peer.hostname);
+        }
+        refusal.send_text(&self.peer.hostname)
+    }
+
+    /// The same pairing, reached at `address`. What it accepts there is unchanged: the pinned certificate only.
+    pub(crate) fn at(mut self, address: &str) -> Self {
+        self.peer.host = address.to_string();
+        self
     }
 
     /// The URL of `segments` (each one escaped as a path segment) on the host, and its path and query as signed.

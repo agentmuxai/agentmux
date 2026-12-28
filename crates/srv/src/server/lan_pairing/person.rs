@@ -137,6 +137,7 @@ async fn ask(state: &AppState, me: &Me, install_id: &str) -> Response {
         return no(StatusCode::BAD_GATEWAY, &why);
     }
     publish(state, install_id, "", "progress", "waiting for the other person to press Pair");
+    super::watch(state, me, &sid, install_id);
     ok(json!({ "sid": sid }))
 }
 

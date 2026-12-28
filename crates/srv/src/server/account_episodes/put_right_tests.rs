@@ -162,3 +162,27 @@ async fn a_route_change_leaves_a_running_pane_until_its_relaunch_and_a_model_cha
     assert_eq!(left_on(&state, &block).as_deref(), Some(LIMIT));
     cleanup(&[&runs]);
 }
+
+/// No sign-in is needed on a route, and leaving one says nothing of it. A failure that is no account's stays either way.
+#[tokio::test]
+async fn an_agent_whose_launch_waits_for_a_sign_in_waits_no_longer_on_a_model_route() {
+    let state = test_state();
+    accounts_and_agent(&state);
+    let tab = new_tab(&state).await;
+    let mut blocks = Vec::new();
+    for code in [None, Some(LIMIT), Some("unknown")] {
+        let block = pane(&state, &tab, "ag", "ag", "a", code.and_then(failed_on), false).await;
+        blockcontroller::delete_controller(&block);
+        mark_launch_blocked(&state, &block, json!({}));
+        blocks.push(block);
+    }
+
+    let onto = onto_a_route(&state);
+    let off = route_switch::Moved { from: onto.to.clone(), to: None };
+    assert_eq!(after_route_change(&state, "ag", &off, false), 1, "the one that is out of quota");
+    assert_eq!(left_on(&state, &blocks[1]), None);
+    assert!(blocks.iter().all(|b| marked(&state, b)), "its own sign-in is still needed");
+    assert_eq!(after_route_change(&state, "ag", &onto, false), 3);
+    assert!(!blocks.iter().any(|b| marked(&state, b)));
+    assert_eq!(left_on(&state, &blocks[2]).as_deref(), Some("unknown"), "a crash");
+}

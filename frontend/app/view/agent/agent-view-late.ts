@@ -23,4 +23,6 @@ export interface PaneLate {
     pageOlder: (() => boolean) | null;
     /** AgentFooter supplies the composer's emptiness once it mounts; until then it counts as empty. */
     composerIsEmpty: (() => boolean) | null;
+    /** Whether srv is currently waiting to retry a failed/busy turn (Escape stops the wait). */
+    isRetrying?: () => boolean;
 }

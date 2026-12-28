@@ -104,7 +104,7 @@ fn shorten(command: &str) -> String {
 
 /// The process trees among `members` (what an agent started: the tracker's
 /// `list_block`), one [`Work`] per tree: a root is a member whose parent
-/// isn't one.
+/// isn't one. A tree is named after its first process that is not AgentMux's own wrapper.
 pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
     let pids: HashSet<u32> = members.iter().map(|p| p.pid).collect();
     let mut children: HashMap<u32, Vec<&TrackedProcess>> = HashMap::new();
@@ -129,10 +129,11 @@ pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
                 i += 1;
             }
             let images: Vec<String> = tree.iter().map(|p| image(p)).collect();
+            let named = tree.iter().zip(&images).find(|(_, i)| *i != "agentmux-bashwrap").map_or(root, |(p, _)| *p);
             Work {
                 agent: agent.to_string(),
                 key: key.to_string(),
-                label: shorten(if root.command.is_empty() { &root.exe } else { &root.command }),
+                label: shorten(if named.command.is_empty() { &named.exe } else { &named.command }),
                 agentmux: images.iter().any(|i| AGENTMUX_IMAGES.contains(&i.as_str())),
                 started_at_ms: root.started_at_ms,
                 hosts: tree

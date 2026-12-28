@@ -281,6 +281,8 @@ fn definition() -> PortableDefinition {
         route: Some(RouteChoice { route: "anthropic".into(), model: "sonnet".into() }),
         seat: None,
         cli_source: None,
+        color: None,
+        backdrop: None,
         soul: None,
         agentmd: None,
         left_out: None,
@@ -345,6 +347,19 @@ fn the_super_seat_is_never_carried_and_a_malformed_value_is_refused() {
     }
     assert!(PortableDefinition::parse(b"[]").is_err());
     assert!(PortableDefinition::parse(b"nope").is_err());
+}
+
+#[test]
+fn the_color_and_backdrop_are_carried_and_ones_that_cannot_be_read_are_left_behind() {
+    let mut with = definition();
+    with.color = Some("#336699".into());
+    with.backdrop = Some("none".into());
+    let parsed = PortableDefinition::parse(&with.to_json().unwrap()).unwrap();
+    assert_eq!((parsed.definition.color, parsed.definition.backdrop), (with.color.clone(), with.backdrop.clone()));
+    with.color = Some("red; }".into());
+    with.backdrop = Some(r#"{"kind":"builtin","id":"nope"}"#.into());
+    let parsed = PortableDefinition::parse(&with.to_json().unwrap()).unwrap();
+    assert_eq!((parsed.definition.color, parsed.definition.backdrop), (None, None));
 }
 
 #[test]

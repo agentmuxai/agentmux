@@ -14,16 +14,16 @@ import type { AgentDisplayStatus } from "./swarm-display-status";
 import { longRunningToolRows, type LongRunningToolRow } from "./swarm-longrunning";
 
 /**
- * The chip collapses the finer AgentDisplayStatus to four states:
+ * The chip collapses the finer AgentDisplayStatus to five states:
  * **working**, the agent is mid-turn, whether generating, running tools, or
  * stopping, in red (user, 2026-09-27); **question**, mid-turn and waiting on
  * the user's answer, in the theme's primary colour; **stopped**, no process or stopped by somebody,
- * muted; and **idle**, everything else, in green. The finer-grained AgentDisplayStatus is still computed and
+ * muted; **error**, srv says the agent's process ended with one, in red; and **idle**, everything else, in green. The finer-grained AgentDisplayStatus is still computed and
  * still drives other logic (e.g. which subagent rows can be retired); only
  * what the chip shows collapses.
  * docs/specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md §3.
  */
-type ChipStatus = "working" | "question" | "stopped" | "idle";
+type ChipStatus = "working" | "question" | "stopped" | "error" | "idle";
 
 /** `awaitingUser` is `isAwaitingUser(meta, agentStatus)` from swarm-line.ts,
  *  the same check as the row's "Waiting for you" line. `browserRequest` is
@@ -38,6 +38,7 @@ export function chipStatus(status: AgentDisplayStatus, awaitingUser = false, bro
     });
     if (ranked.kind === "needs-you") return "question";
     if (isActiveStatus(ranked)) return "working";
+    if (status === "crashed") return "error";
     return status === "stopped" ? "stopped" : "idle";
 }
 
@@ -45,6 +46,8 @@ export function chipStatus(status: AgentDisplayStatus, awaitingUser = false, bro
 function chipWord(chip: ChipStatus): string {
     if (chip === "working") return t("swarm.chip.working");
     if (chip === "question") return t("swarm.chip.question");
+    // The word the app's other runtime chips use for srv's `error` (AgentRuntimeChip).
+    if (chip === "error") return t("agentRuntimeChip.error");
     return chip === "stopped" ? t("swarm.chip.stopped") : t("swarm.chip.idle");
 }
 
@@ -99,15 +102,18 @@ export function AgentStatusChip(props: {
     );
     return (
         <span class={`swarm-status-chip swarm-status-chip--${shown()}`}>
-            {/* The two animated states carry the ASCII spinner (the composer's
-                mark, one shared timer); a working agent whose current tool call has run long shows that
-                kind of work instead (ActivityAnimation); the resting states keep a still dot. */}
-            <Show when={shown() === "working" || shown() === "question"} fallback={<span class="swarm-status-dot" />}>
-                <Show when={operation()} fallback={<AsciiSpinner class="swarm-status-spinner" />}>
-                    {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
+            {/* The mark and the word are one piece: a narrow row never puts one above the other. */}
+            <span class="swarm-status-word">
+                {/* The two animated states carry the ASCII spinner (the composer's
+                    mark, one shared timer); a working agent whose current tool call has run long shows that
+                    kind of work instead (ActivityAnimation); the resting states keep a still dot. */}
+                <Show when={shown() === "working" || shown() === "question"} fallback={<span class="swarm-status-dot" />}>
+                    <Show when={operation()} fallback={<AsciiSpinner class="swarm-status-spinner" />}>
+                        {(op) => <ActivityAnimation bucket={op().bucket} since={op().since} />}
+                    </Show>
                 </Show>
-            </Show>
-            <span class="swarm-status-label">{chipWord(shown())}</span>
+                <span class="swarm-status-label">{chipWord(shown())}</span>
+            </span>
             <Show when={countdown()}>
                 {(cd) => (
                     <Show when={!cd().paused} fallback={<span class="swarm-status-countdown">{t("swarm.chip.paused")}</span>}>

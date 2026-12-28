@@ -314,7 +314,7 @@ fn every_current_table_and_column_is_there_after_an_upgrade_from_nothing() {
         ("db_work_ui", &["work_id", "ui_change", "no_media_reason", "reason_attempt", "updated_at"]),
         ("db_boards", &["id", "slug", "name", "tier", "readable", "agents", "is_default", "archived", "next_num", "aliases", "pending_delete_at", "created_by", "created_at", "updated_at", "stages", "stages_rev"]),
         ("db_board_events", &["id", "board_id", "at", "actor", "actor_kind", "kind", "body", "detail"]),
-        ("db_work_card_prs", &["work_id", "repo", "number", "state", "head", "reviews", "checks", "opened_at", "merged_at", "updated_at", "source", "unlinked", "linked_at", "repo_id", "checks_head", "checks_at", "flow_merge", "flow_at", "named_heads"]),
+        ("db_work_card_prs", &["work_id", "repo", "number", "state", "head", "reviews", "checks", "opened_at", "merged_at", "updated_at", "source", "unlinked", "linked_at", "repo_id", "checks_head", "checks_at", "flow_merge", "flow_at", "named_heads", "linked_by"]),
         ("db_work_pr_unmatched", &["repo", "number", "state", "agent_id", "task_ref", "why", "head", "updated_at", "first_seen", "last_seen"]),
         ("db_work_spend", &["work_id", "stage", "agent", "host", "provider", "model", "cause", "basis", "calls", "uncached_input", "cache_read", "cache_write_5m", "cache_write_1h", "output", "reasoning", "first_at", "last_at"]),
         ("db_work_spend_calls", &["zone", "id", "at", "key", "counted"]),
@@ -451,7 +451,8 @@ fn a_version_gone_back_to_after_this_build_prepared_the_data_still_opens_it() {
     let (_dir, path) = released(KNOWN_BY_0_60_96);
     Store::open_identity_store(&path).unwrap();
     let conn = open(&path);
-    assert!(columns(&conn, "db_work_card_prs").contains(&"named_heads".to_string()), "the new shape is there");
+    let cols = columns(&conn, "db_work_card_prs");
+    assert!(cols.contains(&"named_heads".to_string()) && cols.contains(&"linked_by".to_string()), "the new shape is there");
     assert!(stored_version(&conn) <= KNOWN_BY_0_60_96);
 }
 
@@ -495,9 +496,9 @@ fn the_writes_of_0_60_96_work_on_the_new_shape_and_name_no_commit() {
          VALUES ('b', 'acme/app', 13, 'open', NULL, 0, 'holder', 5);",
     )
     .unwrap();
-    let mut stmt = conn.prepare("SELECT named_heads FROM db_work_card_prs ORDER BY work_id").unwrap();
-    let named: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
-    assert_eq!(named, ["[]", "[]"]);
+    let mut stmt = conn.prepare("SELECT named_heads, linked_by FROM db_work_card_prs ORDER BY work_id").unwrap();
+    let named: Vec<(String, String)> = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+    assert_eq!(named, [("[]".into(), "".into()), ("[]".into(), "".into())]);
 }
 
 #[test]

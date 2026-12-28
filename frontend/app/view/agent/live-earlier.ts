@@ -39,16 +39,17 @@ export function liveEarlierMessages(p: {
     canPageOlder: Accessor<boolean>;
     nodes: Accessor<readonly DocumentNode[]>;
 }): EarlierMessages {
-    const open = (at: Parameters<typeof makeHistoryAt>[0]) =>
-        openOrFocusHistoryTab({ currentBlockId: p.blockId, agentId: p.agentId!, at: makeHistoryAt({ ...at, prompt: "before" }) });
+    const open = (at: Parameters<typeof makeHistoryAt>[0], left: () => boolean, further: () => number) =>
+        openOrFocusHistoryTab({ currentBlockId: p.blockId, agentId: p.agentId!, at: makeHistoryAt({ ...at, prompt: "before" }), left, further });
     const isCut = (): boolean => p.rolledOff() || hasGap(p.nodes());
     return {
         may: () => !!p.agentId || p.history.historyOffset() > 0,
+        whole: () => !isCut() && p.history.historyOffset() === 0 && !p.history.opening() && !p.history.openFailed(),
         reading: () => p.history.opening() || p.history.loadingOlder(),
         ahead: () => {
             if (p.history.historyOffset() > 0 && p.canPageOlder() && !isCut()) void p.history.loadOlder();
         },
-        reach: async (tries, stopped) => {
+        reach: async (tries, stopped, further) => {
             const cut = isCut();
             const offset = p.history.historyOffset();
             if (offset > 0 && (!p.agentId || (!cut && tries < LIVE_OLDER_TRIES))) {
@@ -58,7 +59,7 @@ export function liveEarlierMessages(p: {
             const unread = p.history.openFailed();
             if (!p.agentId) return unread ? "failed" : "none";
             if (cut || offset > 0 || unread) {
-                await open(earlierPosition(p.nodes()) ?? {});
+                await open(earlierPosition(p.nodes()) ?? {}, stopped, further);
                 return "left";
             }
             // The whole conversation is here: only an archived one can hold something earlier.
@@ -67,7 +68,7 @@ export function liveEarlierMessages(p: {
                 if (stopped()) return "left";
                 const newest = [...(archives ?? [])].sort((a, b) => b.archived_at_ms - a.archived_at_ms)[0];
                 if (!newest) return "none";
-                await open({ zone: newest.archive_zoneid });
+                await open({ zone: newest.archive_zoneid }, stopped, further);
                 return "left";
             } catch {
                 return "failed";

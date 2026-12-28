@@ -23,6 +23,8 @@ fn start_sensitive_requests(state: &AppState) {
 /// Wires delivery and the restart-time resumers to the app state, and starts the native
 /// memory watchers.
 pub fn install_state_hooks(state: &AppState) {
+    // Before anything can be received: a file sent from elsewhere needs the store.
+    crate::server::attachments::start(state);
     // The relay's delivery path reaches the server's holds and file steps through this, before anything is claimed.
     crate::server::muxbus_hooks::install();
     // The controller code reaches the agent teardown through this, before any controller runs.

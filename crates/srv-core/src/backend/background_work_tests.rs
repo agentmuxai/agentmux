@@ -254,3 +254,13 @@ fn what_a_call_left_is_listed_under_its_own_command() {
     assert_eq!(with_its_shell.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), [r"C:\Program Files\Git\usr\bin\bash.exe"]);
     assert_eq!(left_by_a_call(vec![]), vec![], "an owner with nothing to hold is on its way out");
 }
+
+/// A call in the background that a stop kept has its first wrapper above it still, and no shell above that.
+#[test]
+fn a_call_that_goes_on_after_a_stop_is_named_after_its_command() {
+    let kept = left_by_a_call(vec![
+        proc(29, Some(28), "", r"C:\am\runtime\tools\bin\agentmux-bashwrap.exe", 1_990),
+        proc(33, Some(30), "", "node server.js", 2_100),
+    ]);
+    assert_eq!(kept.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["node server.js"]);
+}

@@ -101,6 +101,11 @@ describe("service-OAuth accounts", () => {
         expect(canReconnect(google({ id: "c1", secret_ref: { backend: "oauth_config_dir" }, status: "needs_reauth" }))).toBe(false);
     });
 
+    it("offer Reconnect when the provider refused the sign-in", () => {
+        // What the card calls "Couldn't connect": agents can't run on it, so signing in again is the way on.
+        expect(canReconnect(google({ status: "invalid" }))).toBe(true);
+    });
+
     it("keep a note only while it says something", () => {
         setOAuthNote("g1", { missingScopes: [CAL] });
         expect(oauthNote("g1")?.missingScopes).toEqual([CAL]);
