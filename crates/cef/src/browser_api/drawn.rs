@@ -154,14 +154,16 @@ struct Document<'a> {
     layout: HashMap<usize, usize>,
     styles: Vec<&'a Value>,
     bounds: Vec<Option<Rect>>,
-    /// Of each box, in its own measure: its place and size, those of what is within its borders, and how far it is scrolled and how
-    /// much there is to scroll.
+    /// Of each box, in the page's own points and not the screen's: its place and size, those of what is within its borders, and how
+    /// far it is scrolled and how much there is to scroll.
     offset: Vec<Option<Rect>>,
     client: Vec<Option<Rect>>,
     scroll: Vec<Option<Rect>>,
     /// How far the document is scrolled, and how large it is.
     scrolled: [f64; 2],
     size: [f64; 2],
+    /// See [`Document::points`].
+    points: f64,
 }
 
 impl<'a> Document<'a> {
@@ -185,7 +187,7 @@ impl<'a> Document<'a> {
         };
         let rects = |p: &str| -> Vec<Option<Rect>> { doc.pointer(p).and_then(Value::as_array).map(|a| a.iter().map(rect).collect()).unwrap_or_default() };
         let number = |key: &str| doc.get(key).and_then(Value::as_f64).unwrap_or(0.0);
-        Self {
+        let mut me = Self {
             strings,
             kinds: ints("/nodes/nodeType"),
             names: ints("/nodes/nodeName"),
@@ -204,7 +206,10 @@ impl<'a> Document<'a> {
             scroll: rects("/layout/scrollRects"),
             scrolled: [number("scrollOffsetX"), number("scrollOffsetY")],
             size: [number("contentWidth"), number("contentHeight")],
-        }
+            points: 1.0,
+        };
+        me.points = me.points();
+        me
     }
 
     fn style(&self, layout: usize, name: &str) -> &'a str {
@@ -229,6 +234,13 @@ impl<'a> Document<'a> {
         (0..2).any(|way| !matches!(self.cuts(i, way), "visible" | ""))
     }
 
+    /// How many points of the screen, which boxes are told in, one of the page has: more than one on a sharp screen or a page made larger.
+    fn points(&self) -> f64 {
+        let html = self.roots.iter().flat_map(|root| &self.children[*root]).find(|i| self.name(**i) == "HTML");
+        let sizes = html.and_then(|i| Some((self.bounds_of(*i)?[2], self.offset.get(*self.layout.get(i)?).copied().flatten()?[2])));
+        sizes.filter(|(b, own)| *b > 0.0 && *own > 0.0).map_or(1.0, |(b, own)| b / own)
+    }
+
     /// The part of the document that is on the screen. None of it when that isn't known.
     fn screen(&self) -> Area {
         let size = self.roots.iter().find(|i| self.name(**i) == "#DOCUMENT").and_then(|i| self.bounds_of(*i)).unwrap_or([0.0; 4]);
@@ -251,13 +263,15 @@ impl<'a> Document<'a> {
         })
     }
 
-    /// Where what is in box `l` can be scrolled to, one way. The box itself when that isn't certain: it is scaled, or starts at its end.
+    /// Where what is in box `l` can be scrolled to, one way. The box itself when that isn't certain: it is scaled on its own, or starts
+    /// at its end.
     fn scroll_area(&self, l: usize, b: Rect, way: usize) -> (f64, f64) {
+        let points = self.points;
         let of = |rects: &[Option<Rect>]| rects.get(l).copied().flatten();
         match (of(&self.offset), of(&self.client), of(&self.scroll)) {
-            (Some(offset), Some(client), Some(scroll)) if (offset[way + 2] - b[way + 2]).abs() <= 1.0 && scroll[way] >= 0.0 => {
-                let from = b[way] + client[way] - scroll[way];
-                (from, from + scroll[way + 2])
+            (Some(offset), Some(client), Some(scroll)) if (offset[way + 2] * points - b[way + 2]).abs() <= points && scroll[way] >= 0.0 => {
+                let from = b[way] + (client[way] - scroll[way]) * points;
+                (from, from + scroll[way + 2] * points)
             }
             _ => (b[way], b[way] + b[way + 2]),
         }

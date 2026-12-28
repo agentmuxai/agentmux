@@ -37,7 +37,9 @@ fn documents(docs: &[&[Node]], shadow: &[usize], frames: &[(usize, usize)]) -> V
                 let Some((b, own)) = layout else { continue };
                 at.push(i);
                 bounds.push(b.to_vec());
-                own_size.push(vec![0.0, 0.0, b[2], b[3]]);
+                // `points`: how many of the screen's one of the page has.
+                let points = own.iter().chain(nodes[0].2.iter().flat_map(|(_, s)| s.iter())).find(|(n, _)| *n == "points").map_or(1.0, |(_, v)| v.parse::<f64>().unwrap());
+                own_size.push(vec![0.0, 0.0, b[2] / points, b[3] / points]);
                 // `scroll`: how far it is scrolled and how much there is, not a style.
                 let far = own.iter().find(|(n, _)| *n == "scroll").map_or("0,0,900,900", |(_, v)| v);
                 scroll.push(far.split(',').map(|n| n.parse::<f64>().unwrap()).collect::<Vec<_>>());
@@ -130,6 +132,18 @@ fn text_is_drawn_where_a_person_can_scroll_to_each_way_on_its_own() {
     assert!(!one([500.0, 280.0, 100.0, 60.0], &auto), "before its start");
     assert!(one([100.0, 280.0, 100.0, 60.0], &[("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", "95,0,900,900")]), "scrolled past it");
     assert!(!one([100.0, 280.0, 100.0, 60.0], &[("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", "95,0,300,900")]), "more than there is to scroll");
+}
+
+#[test]
+fn how_far_a_box_scrolls_is_told_in_the_pages_points() {
+    const PAGE: [f64; 4] = [0.0, 0.0, 1000.0, 700.0];
+    let sharp = |far: &str, own: &[(&str, &str)]| {
+        let mut style = vec![("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", far)];
+        style.extend(own);
+        drawn(&page(&[(-1, "#document", Some((PAGE, &[("points", "2")]))), (0, "HTML", Some((PAGE, &[]))), (1, "PRE", Some(([0.0, 0.0, 500.0, 60.0], &style))), (2, TEXT, Some(([8.0, 300.0, 400.0, 27.0], &[])))]))
+    };
+    assert!(sharp("0,0,250,170", &[]) && !sharp("0,0,250,150", &[]) && !sharp("0,160,250,170", &[]));
+    assert!(!sharp("0,0,250,170", &[("points", "3")]), "one that is scaled on its own");
 }
 
 #[test]
