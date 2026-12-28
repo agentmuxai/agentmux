@@ -57,20 +57,30 @@ pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
 
 /// The agent of pane `from` is in pane `to` now, or still in `from` when the two are one: `queued`, and what `from` held for
 /// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
+/// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed.
 pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, queued: Vec<Typed>) {
     let left = mstore.get::<Block>(from).ok().flatten().filter(|_| from != to);
     let held = left.map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
-    let held_any = !held.is_empty();
-    let messages: Vec<Typed> = queued.into_iter().chain(held).collect();
+    let mut returned = save(mstore, agent_id, &queued);
+    let mut messages = queued;
+    if !held.is_empty() {
+        let went = held_input::take_held(mstore, event_bus, from, held, |message| {
+            let one = save(mstore, agent_id, std::slice::from_ref(message));
+            // A message of files only is there with its files.
+            let there = one.unsaved == 0 && !(message.text.is_empty() && one.files);
+            if there {
+                returned.saved += one.saved;
+                returned.files |= one.files;
+            }
+            there
+        });
+        messages.extend(went);
+    }
     if messages.is_empty() {
         return;
     }
-    let returned = save(mstore, agent_id, &messages);
     // A file that was gone before is in neither.
     let gone = messages.iter().any(|m| m.lost_files);
-    if held_any {
-        held_input::forget_held(mstore, event_bus, from);
-    }
     tracing::info!(from, to, messages = messages.len(), in_draft = returned.saved, "messages that waited for the agent are in its message box");
     let event = WordsReturnedEvent {
         from_block: from.to_string(),

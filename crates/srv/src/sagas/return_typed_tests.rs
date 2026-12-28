@@ -213,3 +213,31 @@ async fn words_the_draft_cannot_take_are_still_told() {
     let told = told.lock().unwrap();
     assert_eq!((told.len(), told[0].0.in_draft, told[0].0.messages[0].text.as_str()), (1, false, "first"));
 }
+
+#[tokio::test]
+async fn a_held_message_the_draft_cannot_take_stays_held_and_is_not_told() {
+    let state = test_state();
+    define_agent(&state);
+    let long = "x".repeat(INPUT_HISTORY_MAX_TEXT + 1);
+    let held = serde_json::json!([{ "id": "m1", "text": long, "heldAt": 1 }, { "id": "m2", "text": "short", "heldAt": 2 }]);
+    let from = block_holding(&state, held);
+    let told = told(&state);
+    for _ in 0..2 {
+        hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", Vec::new());
+    }
+    let texts = |typed: Vec<Typed>| typed.into_iter().map(|t| t.text).collect::<Vec<_>>();
+    assert_eq!(texts(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta)), [long]);
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("short"));
+    let told = told.lock().unwrap();
+    assert_eq!(told.iter().map(|(e, _)| (e.in_draft, e.messages[0].text.as_str(), e.messages.len())).collect::<Vec<_>>(), [(true, "short", 1)]);
+}
+
+#[tokio::test]
+async fn held_messages_of_an_agent_without_a_draft_stay_held() {
+    let state = test_state();
+    let from = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1 }]));
+    let told = told(&state);
+    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", Vec::new());
+    assert!(told.lock().unwrap().is_empty());
+    assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len(), 1);
+}
