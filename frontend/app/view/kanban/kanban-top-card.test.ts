@@ -49,6 +49,7 @@ const scrolled = (el: HTMLElement, top: number) => {
 
 describe("the board's place across the switch of layouts", () => {
     let frames: FrameRequestCallback[];
+    let observers: Set<() => void>;
     const flush = () => {
         while (frames.length) frames.shift()!(0);
     };
@@ -57,6 +58,15 @@ describe("the board's place across the switch of layouts", () => {
         vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
         vi.stubGlobal("cancelAnimationFrame", () => {});
         vi.stubGlobal("CSS", { escape: (s: string) => s });
+        observers = new Set();
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(private told: () => void) {}
+                observe = () => observers.add(this.told);
+                disconnect = () => observers.delete(this.told);
+            }
+        );
     });
     afterEach(() => {
         document.body.innerHTML = "";
@@ -127,14 +137,16 @@ describe("the board's place across the switch of layouts", () => {
         dispose();
     });
 
-    it("puts the card back before the switched layout is first painted", async () => {
+    it("puts the card back before the switched layout is first painted", () => {
         const { board, lists, dispose, to } = mount();
         scrolled(lists[1], 5 * CARD);
         flush();
         to(true);
-        // No animation frame has run: a microtask is all there is before the paint.
-        await Promise.resolve();
+        // No animation frame has run: a resize observer's notice is what comes before the paint.
+        observers.forEach((told) => told());
         expect(board.scrollTop).toBe(15 * CARD);
+        flush();
+        expect(observers.size).toBe(0);
         dispose();
     });
 

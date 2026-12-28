@@ -71,11 +71,13 @@ function place(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, 
 }
 
 /**
- * Puts the `wanted` cards at the top: once before the switched layout is first painted, then each frame until they
- * stay. Calls `done` then; returns a function that stops it.
+ * Puts the `wanted` cards at the top: before the switched layout is first painted, then each frame until they stay.
+ * Calls `done` then; returns a function that stops it.
  */
 function settle(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, string>, done: () => void): () => void {
-    let stopped = false;
+    // An observer made now is told of its target after the ones already watching have acted on this switch (the
+    // section bar sets its height in one) and still before the paint.
+    const observer = new ResizeObserver(() => place(board, narrow, wanted));
     let width = board.clientWidth;
     let frames = 0;
     let still = 0;
@@ -89,14 +91,15 @@ function settle(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string,
             frames++;
         }
         if (still < STILL_FRAMES && frames < MOST_FRAMES) frame = requestAnimationFrame(step);
-        else done();
+        else {
+            observer.disconnect();
+            done();
+        }
     };
-    queueMicrotask(() => {
-        if (!stopped) place(board, narrow, wanted);
-    });
+    observer.observe(board);
     let frame = requestAnimationFrame(step);
     return () => {
-        stopped = true;
+        observer.disconnect();
         cancelAnimationFrame(frame);
     };
 }
