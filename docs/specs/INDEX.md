@@ -226,6 +226,12 @@ partial list.
 | [`SPEC_COMPACTION_STARTED_RECONCILIATION_RACE_2026_09_02`](SPEC_COMPACTION_STARTED_RECONCILIATION_RACE_2026_09_02.md) | Spec: `compaction_started` Arriving Before Turn-Phase Reconciliation Drops the Ping Permanently | implemented | 2026-09-02 |  |
 | [`SPEC_COMPACTION_DETECTION_AND_HANDLING_2026_07_31`](SPEC_COMPACTION_DETECTION_AND_HANDLING_2026_07_31.md) | Spec: Detecting and Handling Context Compaction in Agent Panes | none | 2026-07-31 |  |
 
+### connectors
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27`](SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md) | Connectors: one tile per vendor | active | 2026-12-27 |  |
+
 ### floating panes / drag-and-dock
 
 | Spec | Title | Status | Date | Replaces / replaced by |

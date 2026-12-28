@@ -186,6 +186,10 @@
         p {
             margin: 0;
         }
+
+        &:last-child {
+            padding-bottom: var(--space-2);
+        }
     }
 
     // What Gmail early access means, above its Connect: the paragraphs read as separate lines, not one block.
