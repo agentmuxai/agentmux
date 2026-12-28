@@ -23,7 +23,7 @@ import { markEscaped } from "@/app/drag/drag-session";
 import { noteHostEscape } from "@/app/drag/host-escape";
 import { acceptWindowTabsFromOtherWindows, type WindowTabDragData } from "@/app/drag/foreign-drop";
 import { declineTab, takeTab, type TabOverHere } from "@/app/drag/tab-handover";
-import { letTabsLeave, type Leaving } from "@/app/drag/tab-leaving";
+import { bringForward, letTabsLeave, type Leaving } from "@/app/drag/tab-leaving";
 
 /**
  * Phase 4 — listen for the host's tear-off events. Each AgentMux
@@ -392,6 +392,8 @@ async function joinTab(
             await WorkspaceService.MoveTabToWorkspace(payload.tabId, payload.fromWsId, ownWsId, insertIdx);
         }
         markTabLanded(payload.tabId);
+        // The window with the question came to the front for it. The tab is here now, so this one does.
+        if (leaving.asked) void bringForward(await getApi().getWindowLabel());
         Logger.info("dnd", `${via} complete`, {
             tabId: payload.tabId,
             fromWsId: payload.fromWsId,

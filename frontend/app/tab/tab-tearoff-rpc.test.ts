@@ -44,12 +44,12 @@ vi.mock("@/util/logger", () => ({ Logger: { info: vi.fn(), warn: vi.fn(), error:
 
 const workspace = { oid: "ws-src", tabids: ["t0", "tab-1"], pinnedtabids: [] } as unknown as Workspace;
 
-async function tearOff(): Promise<void> {
+async function tearOff(tabId = "tab-1"): Promise<void> {
     const release = createTearOffTabAtRelease(
         () => workspace,
         () => null as unknown as HTMLDivElement
     );
-    release("tab-1", { clientX: 5, clientY: 6 });
+    release(tabId, { clientX: 5, clientY: 6 });
     await pending;
 }
 
@@ -67,6 +67,12 @@ describe("tab tear-off on release", () => {
         api.tabDropTaken.mockResolvedValue(true);
         await tearOff();
         expect(api.tabDropTaken).toHaveBeenCalledWith("tab-1");
+        expect(tearOffTab).not.toHaveBeenCalled();
+    });
+
+    it("leaves a tab alone that is not in this window any more, and asks the host nothing about it", async () => {
+        await tearOff("tab-gone");
+        expect(api.tabDropTaken).not.toHaveBeenCalled();
         expect(tearOffTab).not.toHaveBeenCalled();
     });
 

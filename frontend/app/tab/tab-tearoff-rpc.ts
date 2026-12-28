@@ -257,6 +257,8 @@ export function createTearOffTabAtRelease(
         const tabIdsRaw = ws?.tabids ?? [];
         const pinnedIdx = pinnedIds.indexOf(draggedTabId);
         const wasPinned = pinnedIdx >= 0;
+        // Not this window's any more: it can have joined another one while this page still ends an old drag of it.
+        if (!wasPinned && !tabIdsRaw.includes(draggedTabId)) return;
         const originalTabIndex = wasPinned
             ? pinnedIdx
             : Math.max(0, tabIdsRaw.indexOf(draggedTabId));

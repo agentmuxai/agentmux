@@ -19,6 +19,9 @@ const hub = vi.hoisted(() => ({
     answer: vi.fn<(...args: unknown[]) => Promise<boolean>>(async () => true),
     /** The person's answer for a tab with unsaved text: true lets it go. */
     ask: vi.fn<(blocks: string[]) => Promise<boolean>>(async () => true),
+    /** Blocks with unsaved text. */
+    unsaved: [] as string[],
+    focus: vi.fn<(label: string) => Promise<{ foreground: boolean }>>(async () => ({ foreground: true })),
     mac: true,
     tabs: ["tab-a", "tab-b"],
 }));
@@ -32,6 +35,7 @@ vi.mock("@/store/global", () => ({
         closeWindowByLabel: hub.closeWindow,
         getWindowLabel: async () => "main",
         answerTabDrop: hub.answer,
+        focusWindow: hub.focus,
     }),
 }));
 vi.mock("../store/services", () => ({ WorkspaceService: { RestoreTornOffTab: hub.restore, MoveTabToWorkspace: hub.move } }));
@@ -41,6 +45,7 @@ vi.mock("@/util/platformutil", async (importOriginal) => ({
     isMacOS: () => hub.mac,
 }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ askBeforeMoving: hub.ask, blocksOfTab: (tab: string) => [`block-of-${tab}`] }));
+vi.mock("@/app/view/editor/editor-unsaved", () => ({ unsavedBlocks: (blocks: string[]) => blocks.filter((b) => hub.unsaved.includes(b)) }));
 vi.mock("@/app/drag/foreign-drop", () => ({ acceptWindowTabsFromOtherWindows: () => () => {} }));
 
 import { insertionPoint, setInsertionPoint, tabWrapperRefs } from "./tabbar-dnd";
@@ -85,6 +90,8 @@ beforeEach(() => {
     hub.move.mockClear();
     hub.answer.mockReset().mockResolvedValue(true);
     hub.ask.mockReset().mockResolvedValue(true);
+    hub.focus.mockClear();
+    hub.unsaved = [];
     hub.mac = true;
     hub.tabs = ["tab-a", "tab-b"];
     tabWrapperRefs.clear();
@@ -222,6 +229,36 @@ describe("tabdrag:merge-direct", () => {
         expect(hub.move).not.toHaveBeenCalled();
         expect(hub.restore).not.toHaveBeenCalled();
         expect(hub.closeWindow).not.toHaveBeenCalled();
+    });
+
+    it("stays behind the window with the question, and comes forward once the tab has arrived", async () => {
+        let answer = (_go: boolean) => {};
+        hub.ask.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        hub.unsaved = ["block-of-t9"];
+        source(true);
+        const fire = await mount();
+        fire("tabdrag:merge-direct", { ...payload, isLastTab: true });
+        await vi.waitFor(() => expect(hub.focus).toHaveBeenCalledWith("window-2"));
+        await settle();
+        expect(hub.focus).not.toHaveBeenCalledWith("main");
+        answer(true);
+        await vi.waitFor(() => expect(hub.focus).toHaveBeenLastCalledWith("main"));
+        expect(hub.focus.mock.invocationCallOrder.at(-1)).toBeGreaterThan(hub.closeWindow.mock.invocationCallOrder[0]);
+    });
+
+    it("raises no window when there was nothing to ask, or the person keeps the tab", async () => {
+        source();
+        const fire = await mount();
+        fire("tabdrag:merge-direct", payload);
+        await vi.waitFor(() => expect(hub.move).toHaveBeenCalled());
+        await settle();
+        expect(hub.focus).not.toHaveBeenCalled();
+        hub.unsaved = ["block-of-t9"];
+        hub.ask.mockResolvedValue(false);
+        fire("tabdrag:merge-direct", payload);
+        await vi.waitFor(() => expect(hub.focus).toHaveBeenCalled());
+        await settle();
+        expect(hub.focus).not.toHaveBeenCalledWith("main");
     });
 
     it("does not close a window that got another tab while the person was asked", async () => {
