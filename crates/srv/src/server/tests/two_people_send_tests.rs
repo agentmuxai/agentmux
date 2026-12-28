@@ -915,3 +915,15 @@ async fn an_agent_that_is_not_shared_cannot_write_as_a_shared_one() {
     assert!(two.reached_b.lock().unwrap().is_empty(), "{answer}");
     assert!(nothing_came(&mut two.bo));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_caller_with_an_id_no_agent_has_cannot_write_as_a_shared_one() {
+    let mut two = two_people("p2-noid").await;
+    let posing = By { name: two.ada.name.clone(), uid: uuid::Uuid::new_v4().to_string() };
+
+    let answer = send(&two.a, &posing, &format!("{}@bea", two.bo.name), "from nobody", None).await;
+
+    assert_ne!(answer["success"], true, "{answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty(), "{answer}");
+    assert!(nothing_came(&mut two.bo));
+}

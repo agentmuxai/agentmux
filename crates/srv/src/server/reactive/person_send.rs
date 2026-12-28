@@ -19,7 +19,7 @@ use crate::backend::reactive::types::InjectionResponse;
 use crate::backend::storage::jekt_held::HoldOutcome;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::server::lan_gate::address::{self, Address};
-use crate::server::lan_gate::people::{meant, shared_with, try_shared_with, Meant};
+use crate::server::lan_gate::people::{shared_with, try_shared_with};
 
 /// The target key of a message held for another person's agent: `peer:person|<person id>|<agent>`. It starts like every
 /// key held for a peer, so no replay for agents of this machine reads it, and `|` is in no agent's name.
@@ -186,7 +186,7 @@ fn not_for_people(state: &AppState, pairing: &Pairing, handle: &str, req: &Injec
         return Some("a sensitive action can't be asked of another person's agent: nothing was sent".to_string());
     }
     let source = req.source_agent.as_deref().unwrap_or("").trim();
-    (source.is_empty() || !shared_with(state, pairing, sender_of(state, &req.audit_source_uid, source))).then(|| {
+    (source.is_empty() || !shared_with(state, pairing, sender_of(&req.audit_source_uid, source))).then(|| {
         format!(
             "{} takes messages only from agents you share with them: share {} with {handle} first. Nothing was sent",
             pairing.person_name,
@@ -195,12 +195,13 @@ fn not_for_people(state: &AppState, pairing: &Pairing, handle: &str, req: &Injec
     })
 }
 
-/// Which of my agents is sending, for what it may send: the one its token names, else the name it sends as.
-fn sender_of<'a>(state: &AppState, caller_uid: &'a str, source: &'a str) -> &'a str {
-    if !caller_uid.is_empty() && matches!(meant(state, caller_uid), Meant::One(_)) {
-        caller_uid
-    } else {
+/// Which of my agents is sending, for what it may send: the id its token names whenever there is one, so that an id that
+/// is no agent's shares nothing and one that cannot be looked up is not decided; the name only for a caller with no id.
+fn sender_of<'a>(caller_uid: &'a str, source: &'a str) -> &'a str {
+    if caller_uid.is_empty() {
         source
+    } else {
+        caller_uid
     }
 }
 
@@ -214,7 +215,7 @@ pub(super) fn standing(state: &AppState, person_id: &str, agent: &str, caller_ui
     if !wan.lan_person_agents_list(&pairing.install_id).ok()?.iter().any(|(name, _)| name.eq_ignore_ascii_case(agent)) {
         return Some(Err(format!("{agent} is no longer shared with you by {}", pairing.person_name)));
     }
-    if !try_shared_with(state, &pairing, sender_of(state, caller_uid, source)).ok()? {
+    if !try_shared_with(state, &pairing, sender_of(caller_uid, source)).ok()? {
         return Some(Err(format!("you no longer share {source} with {}", pairing.person_name)));
     }
     Some(Ok(pairing))
