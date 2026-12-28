@@ -7,6 +7,7 @@ const setMetaCommand = vi.fn().mockResolvedValue(undefined);
 const setAgentContentCommand = vi.fn().mockResolvedValue(undefined);
 const setConfigCommand = vi.fn().mockResolvedValue(undefined);
 const getAgentContentCommand = vi.fn().mockResolvedValue(null);
+const listAgents = vi.fn();
 let paneMeta: Record<string, unknown> | undefined;
 let paneColors: Record<string, string | number | null> | undefined;
 
@@ -16,6 +17,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         SetAgentContentCommand: (...args: unknown[]) => setAgentContentCommand(...args),
         SetConfigCommand: (...args: unknown[]) => setConfigCommand(...args),
         GetAgentContentCommand: (...args: unknown[]) => getAgentContentCommand(...args),
+        ListAgentDefinitionsCommand: (...args: unknown[]) => listAgents(...args),
     },
 }));
 vi.mock("@/app/store/block-atom-cache", () => ({
@@ -138,6 +140,7 @@ describe("setPaneColor and the pane's backdrop", () => {
     beforeEach(() => {
         setMetaCommand.mockClear();
         getAgentContentCommand.mockReset().mockResolvedValue({ content: "border" });
+        listAgents.mockReset().mockResolvedValue([{ id: "agent-42" }]);
         paneMeta = { view: "agent", agentId: "agent-42", "frame:activebordercolor": slotById("teal")!.hex };
     });
 
@@ -153,6 +156,32 @@ describe("setPaneColor and the pane's backdrop", () => {
         setPaneColor("block-1", "black", "agent-42");
         await settle();
         expect(written()).toEqual([{ backdrop: null }]);
+    });
+
+    it("follows the border for an agent with no choice saved", async () => {
+        getAgentContentCommand.mockResolvedValue(null);
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([{ backdrop: hue("rose") }]);
+    });
+
+    it("gives a template's pane none", async () => {
+        getAgentContentCommand.mockResolvedValue(null);
+        listAgents.mockResolvedValue([{ id: "another-agent" }]);
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([]);
+    });
+
+    it("leaves the backdrop alone when the choice can't be read, or whether it is a template", async () => {
+        getAgentContentCommand.mockRejectedValueOnce(new Error("no answer"));
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        getAgentContentCommand.mockResolvedValue(null);
+        listAgents.mockRejectedValueOnce(new Error("no answer"));
+        setPaneColor("block-1", "rose", "agent-42");
+        await settle();
+        expect(written()).toEqual([]);
     });
 
     it("leaves a backdrop the person picked, or None", async () => {
