@@ -11,7 +11,7 @@
  * The pill derives the state from the inputs srv's `decide()` reads
  * (`controllerstatus` events and the block's meta) by the same rule, through the
  * two functions the Swarm already shares (`rankAgentStatus`, `unavailableOfMeta`).
- * It also takes `signed_out` from the agent's runtime row: a launch that stopped
+ * It also asks the agent's runtime row (`waitsForSignIn`): a launch that stopped
  * at sign-in has run nothing and stores no failure.
  * `test/fixtures/agent-state-decide.json` holds the rows both sides are tested
  * against, so a change to `decide()` that this does not follow fails CI.
@@ -26,7 +26,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { BlockService } from "@/app/store/services";
 import { META_AWAITING_CONFIRM, rankAgentStatus } from "@/app/store/agent-status";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
-import { signInStateOf } from "@/app/store/agent-sign-in";
+import { signInStateOf, waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
@@ -56,15 +56,15 @@ const META_AWAITING_USER = "term:awaiting_user";
 /** srv's `decide()`, as far as a pill shows it: working, waiting or signed out, else nothing. */
 export function progressOf(facts: ProgressFacts): PaneTabProgress | null {
     const live = facts.turnActive;
-    const signedOutBySrv = !live && facts.runtimeState === "signed_out";
+    const waiting = !live && waitsForSignIn(facts.meta, facts.runtimeState);
     // A runtime row is only an agent's, so it answers for a pane with no controller yet (a launch stopped at sign-in).
-    if (!facts.isAgentPane && !signedOutBySrv) return null;
+    if (!facts.isAgentPane && !waiting) return null;
     const unavailable = unavailableOfMeta(facts.meta, live, facts.now);
     const status = rankAgentStatus({
         live,
         needsYou: facts.meta?.[META_AWAITING_USER] === true,
         confirmPending: facts.meta?.[META_AWAITING_CONFIRM] === true,
-        unavailable: unavailable?.reason ?? (signedOutBySrv ? "signed_out" : null),
+        unavailable: unavailable?.reason ?? (waiting ? "signed_out" : null),
     });
     if (status.kind === "needs-you") return { state: "waiting", text: "Waiting for you" };
     if (status.kind === "working") return { state: "working", text: "Working" };
@@ -73,7 +73,7 @@ export function progressOf(facts: ProgressFacts): PaneTabProgress | null {
         live,
         liveAuthFailure: false,
         meta: facts.meta,
-        runtimeState: facts.runtimeState,
+        runtimeState: waiting ? "signed_out" : facts.runtimeState,
         launch: "unknown",
         now: facts.now,
     });

@@ -30,6 +30,7 @@ import { remoteDisplay } from "@/app/store/remote-display";
 import { isContainerRuntime, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { heldTaskOf } from "@/app/store/held-tasks";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
@@ -429,7 +430,7 @@ export function tabIdleOf(id: string): boolean {
     const meta = blockMeta(id);
     if (meta?.view !== "agent") return false;
     const state = sharedAgentRuntime().rowOfBlock(id)?.state;
-    if (state === "signed_out" || state === "limited") return false;
+    if (waitsForSignIn(meta, state) || state === "limited") return false;
     return unavailableOfMeta(meta, false, Date.now()) === null;
 }
 
