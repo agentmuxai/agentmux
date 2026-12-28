@@ -22,8 +22,8 @@ function guard(html, before = () => {}) {
 }
 /** The words of the page that could be a key, by the kind of place they are in. */
 const told = () => {
-    const { words, beside, held } = window.checklook.keys();
-    return Object.fromEntries(Object.entries({ words, beside, held }).filter(([, list]) => list.length).map(([kind, list]) => [kind, [...list]]));
+    const { words, beside, held, named } = window.checklook.keys();
+    return Object.fromEntries(Object.entries({ words, beside, held, named: named ?? [] }).filter(([, list]) => list.length).map(([kind, list]) => [kind, [...list]]));
 };
 /** All of them. */
 const words = () => [...new Set(Object.values(told()).flat())];
@@ -282,6 +282,10 @@ describe("read_guard: the words it answers that could be a key", () => {
             ["held", `<div><i data-k=${KEY}></i><button>Reveal</button></div>`],
             ["held", `<div><i></i><made-copy-button text=${KEY}></made-copy-button></div>`],
             ["held", `<div><i></i><template>${KEY}</template><button>Copy</button></div>`],
+            ["named", `<div><i data-testid=${KEY}></i><button>Copy</button></div>`],
+            ["named", `<div><i data-cy=${KEY}></i><button>Reveal</button></div>`],
+            ["named", `<template><div><i data-qa=${KEY}></i><button>Copy</button></div></template>`],
+            ["named", `<div><i></i><made-copy-button data-test=${KEY}></made-copy-button></div>`],
         ];
         for (const [kind, html] of places) {
             guard(html);
@@ -309,10 +313,10 @@ describe("read_guard: the words it answers that could be a key", () => {
         }
     });
 
-    it("are those in every data attribute but the names that tests know an element by", () => {
+    it("are those in every data attribute, and the names that tests know an element by apart from them", () => {
         for (const name of ["data-testid", "data-test-id", "data-test", "data-test-selector", "data-cy", "data-qa"]) {
             guard(`<div><i ${name}=made-up-name-of-a-button></i><button>Copy</button></div>`);
-            expect(told(), name).toEqual({});
+            expect(told(), name).toEqual({ named: ["made-up-name-of-a-button"] });
         }
         for (const name of ["data-test-made-up", "data-testing", "data-cymade-up", "data-qa-made-up", "data-made-up-test"]) {
             guard(`<div><i ${name}=${KEY}></i><button>Copy</button></div>`);
@@ -364,9 +368,9 @@ describe("read_guard: the words it answers that could be a key", () => {
         for (const [inside, name] of [[`<style>${KEY}</style>`, "Copy"], [`<i>${KEY}</i>`, "More"]]) expect(beside(inside, name), `${inside}, ${name}`).toEqual([]);
     });
 
-    it("are no names that a page gives its elements for its own tests", () => {
-        guard("<div><i data-testid=made-up-name-of-a-button data-test-id=made-up-name-of-a-button data-cy=made-up-name-of-a-button data-qa=made-up-name-of-a-button></i><button>Copy</button></div>");
-        expect(words()).toEqual([]);
+    it("are told as held where a page doesn't only name an element for its own tests by them", () => {
+        guard("<div><i data-testid=made-up-plain-pass-phrase data-made-up=made-up-plain-pass-phrase></i><button>Copy</button></div>");
+        expect(told()).toEqual({ held: ["made-up-plain-pass-phrase"], named: ["made-up-plain-pass-phrase"] });
         guard("<div><i data-clipboard-text=made-up-plain-pass-phrase></i><button>Copy</button></div>");
         expect(words()).toEqual(["made-up-plain-pass-phrase"]);
     });

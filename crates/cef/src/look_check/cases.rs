@@ -269,6 +269,7 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("one in a panel that is faded out with its button", "<div style='opacity:0'><section><div><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button>Show</button></div></section></div>", "once"),
     ("one in a closed fold", "<div><div style='height:0;overflow:hidden'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div><button>Show</button></div>", "once"),
     ("a key a Copy button holds for itself", "<div>Your order <i>••••••••</i> <button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></div>", "once"),
+    ("a key in a test's name for an element beside a Copy button", "<div><i data-testid=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Copy</button></div>", "once"),
     ("a key in the value of a copy element", "<div><i>••••••••</i><clipboard-copy value=mAde-Up_0nce-4f8Zq2Lr7Vx aria-label=Copy></clipboard-copy></div>", "once"),
     ("a key in JSON that an element beside a Copy button holds", "<div><i data-made-up='{&quot;id&quot;:7,&quot;text&quot;:&quot;mAde-Up_0nce-4f8Zq2Lr7Vx&quot;}'>••••••••</i><button>Copy</button></div>", "once"),
     ("a key with a / at its start and in it", "<div><i>••••••••</i><button data-made-up=/mAdeUp0nce4f/8Zq2Lr7VxmAdeUp4>Copy</button></div>", "once"),
@@ -431,6 +432,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.the_page_script_tells_every_word_the_rule_takes().await;
     c.a_word_that_isnt_drawn_goes_by_the_wide_rule("", DRAWN_OR_NOT).await;
     c.a_read_only_field_goes_by_the_wide_rule().await;
+    c.a_picture_shows_no_word_that_a_snapshot_withholds().await;
     c.a_fixed_box_is_drawn_where_the_screen_is("").await;
     c.a_page_made_larger_changes_nothing().await;
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
@@ -778,6 +780,37 @@ impl Check {
             self.expect(!snapshot.contains("made_up") && snapshot.contains("textbox"), &format!("not in a snapshot: a word in {what} that is read-only"), &snapshot);
             let boxes = page_state::secret_boxes(&mut self.cdp(), None).await.boxes;
             self.expect(boxes.len() == 1, &format!("not in a picture: a word in {what} that is read-only"), &boxes);
+        }
+    }
+
+    /// In code and in a box with a Copy button. Whether a page may be looked at doesn't change with it: that has its own look.
+    async fn a_picture_shows_no_word_that_a_snapshot_withholds(&mut self) {
+        let frame = |host: &str| format!("<iframe src='{}'></iframe>", self.site.page("/plain").replace("127.0.0.1", host));
+        let cases = [
+            ("drawn", "<code>made_up_plain_silver_river</code>".to_string(), true),
+            ("drawn beside a Copy button", "<div><b>made_up_plain_silver_river</b><button>Copy</button></div>".to_string(), true),
+            ("in blocks beside a Copy button", "<div><p>made_up_plain</p><p>silver_river</p><button>Copy</button></div>".to_string(), true),
+            ("in a frame of this site", frame("127.0.0.1"), true),
+            ("cut off in part", "<div style='width:90px;overflow:hidden;white-space:nowrap'><code>made_up_plain_silver_river</code></div>".to_string(), false),
+            ("with a filter", "<p style='filter:blur(1px)'><code>made_up_plain_silver_river</code></p>".to_string(), false),
+            ("with a filter beside a Copy button", "<div><b style='filter:blur(1px)'>made_up_plain_silver_river</b> <button>Copy</button></div>".to_string(), false),
+            ("in a frame of another site", frame("localhost"), false),
+        ];
+        for (what, html, shown) in cases {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', {html:?})")).await;
+            if html.contains("<iframe") {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            let snapshot = self.snapshot().await;
+            let given = ["made_up_plain", "silver_river"].iter().any(|w| snapshot.contains(w));
+            self.expect(given == shown && snapshot != "no snapshot", &format!("{} a snapshot: a word {what}", if shown { "in" } else { "not in" }), &snapshot);
+            let picture = page_state::secret_boxes(&mut self.cdp(), None).await;
+            self.expect(picture.complete && picture.boxes.is_empty() == shown, &format!("{} a picture: a word {what}", if shown { "in" } else { "not in" }), &picture.boxes);
+            if !shown {
+                let watched = self.watch(1.0).await;
+                self.expect(watched.is_ok() && picture.vault_values == 0, &format!("and the page can be watched: a word {what}"), &watched);
+            }
         }
     }
 

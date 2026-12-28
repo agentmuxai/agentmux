@@ -435,6 +435,22 @@ fn answer_of(reply: Result<Value, String>) -> Result<Option<Answer>, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_name_for_a_pages_tests_goes_by_the_rule_for_what_is_drawn() {
+        let told = |kind: &str, word: &str| {
+            let mut told = json!({ "words": [], "beside": [], "held": [], "named": [], "vault": false });
+            told[kind] = json!([word]);
+            Keys::of(&told).unwrap().refuse(Some(&Drawn::default()))
+        };
+        assert_eq!(told("named", "made-up-name-of-a-button"), Ok(()));
+        assert_eq!(told("named", "made_up_plain_silver_river"), Ok(()));
+        assert!(told("named", "mAde-Up_0nce-4f8Zq2Lr7Vx").is_err());
+        for kind in ["words", "beside", "held"] {
+            assert!(told(kind, "made_up_plain_silver_river").is_err(), "{kind}");
+        }
+        assert!(Keys::of(&json!({ "words": [], "beside": [], "held": [], "vault": false })).is_none(), "what isn't told isn't taken for nothing");
+    }
+
     /// The reply to a script whose answer `read_guard.js` made into this.
     fn gave(how: &str, what: &str, text: &str) -> Answer {
         let value = json!([how, what, text]).to_string();
