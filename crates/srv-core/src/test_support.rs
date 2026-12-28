@@ -41,10 +41,10 @@ impl Drop for EnvRestore {
 }
 
 /// Runs the calling test in a copy of the test program, for a test that changes what the whole process reads (the channel,
-/// the cloud gateway) or that such a change would break: the tests of one program run side by side. `true` in the shared
-/// program, where the copy has run the test and passed, so the caller returns. `false` in the copy, which goes on.
-#[cfg(test)]
-pub(crate) fn ran_in_own_process() -> bool {
+/// the cloud gateway) or the control group it is in, or that such a change would break: the tests of one program run side
+/// by side. `true` in the shared program, where the copy has run the test and passed, so the caller returns. `false` in
+/// the copy, which goes on.
+pub fn ran_in_own_process() -> bool {
     const INSIDE: &str = "AGENTMUX_TEST_IN_OWN_PROCESS";
     // The test runner names each test's thread after the test.
     let name = std::thread::current().name().expect("a test's thread").to_string();
