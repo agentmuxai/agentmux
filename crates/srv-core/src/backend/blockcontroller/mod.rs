@@ -46,6 +46,7 @@ pub mod prompt_record;
 mod queued_from;
 pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
+pub mod one_live_pane;
 pub mod resync_lock;
 pub mod resync_steps;
 pub mod process_tree;
@@ -1117,12 +1118,7 @@ pub fn resync_controller(
         auth_key,
         config,
     };
-    if let Some(ctrl) = get_controller(block_id) {
-        if let Some(result) = ctx.resync_existing(&ctrl, &controller_type) {
-            return result;
-        }
-    }
-    ctx.create_and_start(&controller_type)
+    ctx.run(&controller_type, asked)
 }
 
 /// Publish a controller status event via MPS broker. The sole publish point

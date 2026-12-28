@@ -9,11 +9,15 @@
 //! roles swapped, so the move can be undone from there.
 //! Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.3.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::blockcontroller::{self, persistent};
+use crate::backend::blockcontroller::{self, one_live_pane, persistent};
+use crate::backend::eventbus::EventBus;
+use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block};
 use crate::backend::rpc_types::AgentMoveHereResult;
+use crate::backend::storage::store::Store;
 
 use super::AppState;
 
@@ -22,42 +26,157 @@ const MOVE_GRACE: Duration = Duration::from_secs(10);
 /// How long the claimant waits for the holder's lease to drop after the process is told to stop.
 const MOVE_WAIT: Duration = Duration::from_secs(25);
 
+/// What a move reads and tells: the panes, and the windows that show them.
+pub(crate) struct Panes {
+    pub mstore: Arc<Store>,
+    pub event_bus: Arc<EventBus>,
+    pub broker: Arc<Broker>,
+    /// This AgentMux's own address, filed with the pane an agent came to. `None` for a turn a delivery starts: it holds the
+    /// lock of the registry of addresses, and came by the address of this pane.
+    pub local_web_url: Option<String>,
+}
+
+impl Panes {
+    pub(crate) fn of(state: &AppState) -> Self {
+        Self { mstore: state.mstore.clone(), event_bus: state.event_bus.clone(), broker: state.broker.clone(), local_web_url: Some(state.local_web_url.clone()) }
+    }
+
+    async fn block(&self, block_id: &str) -> Result<Option<Block>, String> {
+        let (mstore, id) = (self.mstore.clone(), block_id.to_string());
+        tokio::task::spawn_blocking(move || mstore.get::<Block>(&id)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    }
+}
+
 /// Stop the pane that holds `block_id`'s agent, wait for the agent to be free, and tell the holder
 /// pane where it went. `Ok` with no `from_block` when no other pane held it.
+///
+/// An agent whose process stays up and which holds no lease (ACP, MSP, app-server) is started here, as it ran there. Claude's
+/// starts with the message this pane refused, or its next one.
 pub(crate) async fn move_here(state: &AppState, block_id: &str) -> Result<AgentMoveHereResult, String> {
-    let mstore = state.mstore.clone();
-    let id = block_id.to_string();
-    let block = tokio::task::spawn_blocking(move || mstore.get::<Block>(&id))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "block not found".to_string())?;
-    let uid = obj::meta_get_string(&block.meta, "agentId", "");
-    if uid.is_empty() {
-        return Err("this pane has no agent".to_string());
+    let panes = Panes::of(state);
+    let moved = take(&panes, block_id, None).await?;
+    if moved.start_here {
+        let block = panes.block(block_id).await?.ok_or_else(|| "block not found".to_string())?;
+        super::app_api::agent_attach::resync_for_start(state, &block, "")?;
+        super::app_api::agent_attach::set_desired(state, block_id, super::app_api::agent_attach::DESIRED_RUNNING);
     }
-    let Some(holder) = persistent::lifecycle::local_holder_of(&uid, block_id) else {
-        return Ok(AgentMoveHereResult { from_block: None });
-    };
-    let stopping = blockcontroller::get_controller(&holder)
-        .as_ref()
-        .and_then(|c| c.as_any().downcast_ref::<persistent::PersistentSubprocessController>())
-        .is_some_and(|p| p.release_to_other_instance(Instant::now() + MOVE_GRACE));
-    // A holder with no process to signal may already be exiting: the wait below decides.
-    tracing::info!(block_id, holder = %holder, stopping, "agent_admission.move_here: asked the holder pane to let go");
+    Ok(AgentMoveHereResult { from_block: moved.from })
+}
 
-    let deadline = Instant::now() + MOVE_WAIT;
-    while persistent::lifecycle::local_holder_of(&uid, block_id).is_some() {
-        if Instant::now() >= deadline {
-            return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
+struct Moved {
+    from: Option<String>,
+    start_here: bool,
+}
+
+/// `only_from`: the one pane it may be taken from. Without it, whichever pane has the agent is stopped, as Move here asks.
+async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<Moved, String> {
+    let block = panes.block(block_id).await?.ok_or_else(|| "block not found".to_string())?;
+    let mstore = &panes.mstore;
+    let Some(uid) = one_live_pane::agent_of(mstore, block_id, &block.meta) else {
+        return Err("this pane has no agent".to_string());
+    };
+    let running = one_live_pane::runs_in(mstore, &uid, block_id);
+    if let Some(other) = running.as_deref().filter(|pane| only_from.is_some_and(|only| only != *pane)) {
+        return Err(format!("pane {other} runs the agent"));
+    }
+    // Nothing runs it: the pane this one says has it, which says from now on that it is here.
+    let named = || one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(mstore, &block));
+    let mut start_here = false;
+    if let Some(holder) = &running {
+        start_here = stop_holder(mstore, holder).await;
+        let deadline = Instant::now() + MOVE_WAIT;
+        while one_live_pane::runs_in(mstore, &uid, block_id).is_some() {
+            if Instant::now() >= deadline {
+                return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let from = running.or_else(named);
+    if let Some(holder) = &from {
+        address_here(panes, &uid, holder, block_id).await;
     }
     // The agent is here: the refusal this pane asked the move for no longer stands, and an Open here mark has done its work.
-    crate::backend::open_here_mark::settle_after_move(block_id, &state.mstore, &Some(state.event_bus.clone()), &state.broker);
-    // The pane that lost the agent says so and offers the way back.
-    super::agent_takeover::surface_failure(state, &holder, &persistent::held_elsewhere_error(block_id, false));
-    Ok(AgentMoveHereResult { from_block: Some(holder) })
+    crate::backend::open_here_mark::settle_after_move(block_id, mstore, &Some(panes.event_bus.clone()), &panes.broker);
+    if let Some(holder) = &from {
+        // The pane that lost the agent says so and offers the way back.
+        one_live_pane::tell(holder, &persistent::held_elsewhere_error(block_id, false), &Some(mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
+    }
+    Ok(Moved { from, start_here })
+}
+
+/// What is sent to agent `uid` goes to pane `block_id` from now on, and not to `from`, the pane it came from. A typed turn does
+/// this too, but the next message can be another agent's.
+async fn address_here(panes: &Panes, uid: &str, from: &str, block_id: &str) {
+    let Some(url) = panes.local_web_url.clone() else { return };
+    let (mstore, uid, from, block_id) = (panes.mstore.clone(), uid.to_string(), from.to_string(), block_id.to_string());
+    let filed = tokio::task::spawn_blocking(move || {
+        if !file_address(&mstore, &uid, &block_id, &url) {
+            return;
+        }
+        crate::backend::reactive::registry::remove_for_block(&crate::backend::base::get_mux_data_dir(), &from, None);
+        crate::backend::reactive::registry::remove_shared_for_block_from_env(&from, None);
+    });
+    if let Err(e) = filed.await {
+        tracing::warn!("agent_admission.move_here: the agent's address was not moved: {e}");
+    }
+}
+
+/// File pane `block_id` as the address of agent `uid`: in memory, in the files other instances read, and for the cloud.
+fn file_address(mstore: &Store, uid: &str, block_id: &str, url: &str) -> bool {
+    let Ok(Some(block)) = mstore.get::<Block>(block_id) else { return false };
+    let slug = mstore.agent_def_get(uid).ok().flatten().map(|d| d.slug).filter(|s| !s.is_empty());
+    super::agent_handlers::turn_steps::register_turn_agent(&block, block_id, url, slug.as_deref(), Some(uid));
+    true
+}
+
+/// A second pane of agent `uid` asked to be its address, and pane `holder` has the agent: `holder` is, also when its own window
+/// has not asked yet (it is in a tab that was not shown since the start).
+pub(crate) async fn address_at(state: &AppState, uid: &str, holder: &str) {
+    if state.reactive_handler.block_for_uid(uid).as_deref() == Some(holder) {
+        return;
+    }
+    let (mstore, url, uid, holder) = (state.mstore.clone(), state.local_web_url.clone(), uid.to_string(), holder.to_string());
+    let _ = tokio::task::spawn_blocking(move || file_address(&mstore, &uid, &holder, &url)).await;
+}
+
+/// Tell `holder` to stop its agent: a turn in flight may finish for [`MOVE_GRACE`], then its process is killed. Whether it is a
+/// process that stays up between turns and has no lease, which the pane it goes to has to start.
+async fn stop_holder(mstore: &Arc<Store>, holder: &str) -> bool {
+    let Some(ctrl) = blockcontroller::get_controller(holder) else { return false };
+    let until = Instant::now() + MOVE_GRACE;
+    if let Some(p) = ctrl.as_any().downcast_ref::<persistent::PersistentSubprocessController>() {
+        let stopping = p.release_to_other_instance(until);
+        // A holder with no process to signal may already be exiting: the wait after this decides.
+        tracing::info!(holder, stopping, "agent_admission.move_here: asked the holder pane to let go");
+        return false;
+    }
+    while crate::backend::agent_state::in_turn(mstore, holder) && Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tracing::info!(holder, "agent_admission.move_here: stopping the holder pane's process");
+    ctrl.shutdown(Instant::now() + blockcontroller::SHUTDOWN_GRACE).await;
+    ctrl.controller_type() != blockcontroller::BLOCK_CONTROLLER_SUBPROCESS
+}
+
+/// Before pane `block_id` is shown or runs a turn: a process of its agent that is ending in another pane ends first. When it says its agent is open in another pane, and that one was closed with
+/// the agent kept (parked, in no tab), the agent comes here without being asked for, unless it is in a turn, which is not cut off.
+/// When a third pane has taken it since, it stays there, and this pane says so.
+pub(crate) async fn take_from_a_closed_pane(panes: &Panes, block_id: &str) {
+    let Ok(Some(block)) = panes.block(block_id).await else { return };
+    one_live_pane::until_ended_elsewhere(&panes.mstore, block_id, &block.meta).await;
+    let Some(holder) = one_live_pane::named_holder(&block.meta) else { return };
+    if let Some(other) = one_live_pane::agent_of(&panes.mstore, block_id, &block.meta).and_then(|agent| one_live_pane::runs_in(&panes.mstore, &agent, block_id)).filter(|pane| *pane != holder) {
+        one_live_pane::tell(block_id, &persistent::held_elsewhere_error(&other, false), &Some(panes.mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
+        return;
+    }
+    let parked = panes.block(&holder).await.ok().flatten().is_some_and(|b| obj::meta_get_bool(&b.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false));
+    if !parked || crate::backend::agent_state::in_turn(&panes.mstore, &holder) {
+        return;
+    }
+    if let Err(e) = take(panes, block_id, Some(&holder)).await {
+        tracing::warn!(block_id, holder, "the agent of a closed pane was not brought here: {e}");
+    }
 }
 
 #[cfg(test)]
