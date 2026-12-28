@@ -386,6 +386,20 @@ describe("read_guard: the words it answers that could be a key", () => {
         expect(told()).toEqual({ beside: [KEY] });
     });
 
+    it("are none in a long list of tags, one of which is named copy", () => {
+        const tags = (from) => Array.from({ length: 20 }, (_, i) => `<li><button>a-made-up-plain-tag-${"abcdefghijklmnopqrst"[i]}${from}</button></li>`).join("");
+        guard(`<ul>${tags("x")}${tags("y")}<li><button>copy</button></li>${tags("z")}</ul>`);
+        expect(told()).toEqual({});
+    });
+
+    it("are told whole with any sign in them", () => {
+        for (const name of ["Copy", "Show"]) {
+            const signed = KEY.replace("-", "\u0001");
+            guard(`<div><i hidden></i> <button>${name}</button></div>`, (doc) => (doc.querySelector("i").textContent = signed));
+            expect(Object.values(told()).flat().map((w) => w.length), name).toEqual([KEY.length]);
+        }
+    });
+
     it("are not put together from blocks, for a Show button", () => {
         guard("<div><div hidden><p>made-up.one</p><p>made-up.two</p></div><template><p>made-up.one</p><p>made-up.two</p></template><button>Show</button></div>");
         expect(told()).toEqual({});
