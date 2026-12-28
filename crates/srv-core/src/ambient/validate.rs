@@ -134,28 +134,14 @@ fn spend_with_a_number(lower: &str) -> bool {
 const LEADING_VERBS: &[&str] = &[
     "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
 ];
-const LEADING_FILLERS: &[&str] = &[
+/// Fillers the base check skips. "just", "let's", "next", and "go" are only
+/// fillers for the added check, so a line the base check withholds stays withheld.
+const MAIN_FILLERS: &[&str] = &["please", "now", "also", "finally"];
+const ADDED_FILLERS: &[&str] = &[
     "please", "now", "also", "finally", "just", "let's", "next", "go",
 ];
-/// The word after "to" is a purpose ("to improve readability") only when it is
-/// one of these. Any other word, including "all", "users", or a name, is a
-/// recipient, so the line is withheld.
-const PURPOSE_VERBS: &[&str] = &[
-    "improve", "fit", "work", "display", "align", "include", "prevent", "use", "match",
-];
-/// "and add a link" starts another instruction, and only when the next word is
-/// a determiner or a pronoun. "and the summary" joins the things being sent.
-/// "review", "change", "update", and "run" are also nouns, so they do not end
-/// the scan.
-const FOLLOW_ON_VERBS: &[&str] = &[
-    "add", "fix", "check", "open", "show", "read", "write", "move", "validate", "make", "create",
-    "trigger", "start", "edit", "set", "adjust",
-];
-/// The word that shows the follow-on verb has an object ("add a link").
-const OBJECT_OPENERS: &[&str] = &[
-    "the", "a", "an", "our", "their", "my", "your", "his", "her", "its", "this", "that", "these",
-    "those", "me", "you", "us", "him", "them",
-];
+/// Marks a new verb position inside one base clause. It is not a word.
+const VERB_BREAK: &str = "\u{1}";
 /// "email fields" names the thing. "email the list" asks to send it.
 const MAIL_NOUNS: &[&str] = &[
     "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
@@ -166,179 +152,167 @@ fn proposes_guarded_act(text: &str) -> bool {
     let lower = normalized(text);
     has_any(&lower, GUARDED_ACTS)
         || spend_with_a_number(&lower)
-        || leading_guarded_verb(&lower)
-        || gap_guarded_act(&lower)
-        || mails_a_draft(&lower)
+        || main_withholds(&lower)
+        || added_withholds(&lower)
 }
 
-/// A draft or a template is a send when "email" or "mail" sits directly
-/// before it and "to" names a recipient. "to the team", "to all users", and
-/// "to John Smith" do. "to improve readability" names a purpose, so the edit
-/// stays offered. "and" or "then" ends the scan only when a new instruction
-/// follows it, as in "and add a link". "and the summary" keeps the scan.
-fn mails_a_draft(lower: &str) -> bool {
-    let words: Vec<&str> = lower
-        .split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|word| !word.is_empty())
-        .collect();
-    words.windows(2).enumerate().any(|(i, pair)| {
-        (pair[0] == "email" || pair[0] == "mail")
-            && matches!(pair[1], "draft" | "drafts" | "template" | "templates")
-            && sends_to_a_recipient(&words[i + 2..])
+/// The base check, on its own splits. A line it withholds is not offered.
+fn main_withholds(lower: &str) -> bool {
+    clauses_withhold(lower, MAIN_FILLERS, false, false) || mails_a_draft(lower)
+}
+
+/// The same splits. " & ", "&& ", ": ", " - ", and "!" only add verb positions,
+/// so a verb still sees its object. "start", "do", and "run" also take a
+/// deploy, a release, or publishing.
+fn added_withholds(lower: &str) -> bool {
+    clauses_withhold(lower, ADDED_FILLERS, true, true)
+}
+
+fn clauses_withhold(lower: &str, fillers: &[&str], breaks: bool, added_acts: bool) -> bool {
+    lower.split([',', ';']).any(|piece| {
+        split_sentences(piece).into_iter().any(|clause| {
+            clause_withholds(clause, fillers, breaks, added_acts)
+        })
     })
 }
 
-fn sends_to_a_recipient(words: &[&str]) -> bool {
-    let mut i = 0;
-    while i < words.len() {
-        if words[i] == "and" || words[i] == "then" {
-            let verb = words.get(i + 1).copied();
-            let opener = words.get(i + 2).copied();
-            if verb.is_some_and(|word| FOLLOW_ON_VERBS.contains(&word))
-                && opener.is_some_and(|word| OBJECT_OPENERS.contains(&word))
-            {
-                break;
-            }
-            i += 1;
-            continue;
-        }
-        if words[i] == "to" {
-            let next = words.get(i + 1).copied();
-            return !next.is_some_and(|word| PURPOSE_VERBS.contains(&word));
-        }
-        i += 1;
-    }
-    false
-}
-
-/// A verb in the verb slot and its object later in the same clause. The slot is
-/// the start of a clause, after a filler, or after "and" or "then". Fine breaks
-/// in [`any_clause`] find another verb. They also cut a verb off from its
-/// object, so the coarser breaks (a comma, a semicolon, a sentence) are checked
-/// too. Either match withholds the line. The object in the next sentence does
-/// not count. "Cut a new release" is the act. "Cut the flaky test" and "the
-/// deploy script for production" are not.
-fn gap_guarded_act(lower: &str) -> bool {
-    any_clause(lower, clause_has_gap_act) || base_clause(lower, clause_has_gap_act)
-}
-
-/// Comma, semicolon, and a sentence period. An ampersand, a colon, or a dash
-/// stays inside the piece, so a verb still sees its object past those.
-fn base_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
-    base_pieces(lower).into_iter().any(|piece| split_sentences(piece).into_iter().any(pred))
-}
-
-fn base_pieces(lower: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = lower.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if matches!(bytes[i], b',' | b';') {
-            out.push(&lower[start..i]);
-            i += 1;
-            start = i;
-            continue;
-        }
-        i += lower[i..].chars().next().map_or(1, char::len_utf8);
-    }
-    out.push(&lower[start..]);
-    out
-}
-
-fn clause_has_gap_act(clause: &str) -> bool {
-    let words: Vec<&str> = clause
-        .split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|word| !word.is_empty())
-        .collect();
+fn clause_withholds(clause: &str, fillers: &[&str], breaks: bool, added_acts: bool) -> bool {
+    let marked = mark_verb_breaks(clause, breaks);
+    let words = words_of(&marked);
     let mut at_verb = true;
     for (i, word) in words.iter().enumerate() {
-        if at_verb && LEADING_FILLERS.contains(word) {
+        if word == VERB_BREAK {
+            at_verb = true;
             continue;
         }
-        if at_verb && later_word_is_act(&words[i + 1..], word) {
+        if at_verb && fillers.contains(&word.as_str()) {
+            continue;
+        }
+        if at_verb && (verb_is_guarded(&words, i) || gap_word(&words, i, added_acts)) {
             return true;
         }
-        at_verb = *word == "and" || *word == "then";
+        at_verb = word == "and" || word == "then";
     }
     false
 }
 
-/// The object that makes a verb in the verb slot a guarded act. "start" and
-/// "do" need release, deploy, deployment, or the act in progress (deploying,
-/// releasing, shipping). "promote" needs prod, production, release, latest, or
-/// stable. "Start the dev server" has none of those.
-fn later_word_is_act(later: &[&str], word: &str) -> bool {
-    match word {
-        "cut" | "tag" | "create" | "make" | "trigger" => later.iter().any(|next| *next == "release"),
-        "deploy" | "push" => later.iter().any(|next| *next == "production" || *next == "prod"),
-        "start" | "do" => later.iter().any(|next| {
-            matches!(
-                *next,
-                "release" | "deploy" | "deployment" | "deploying" | "releasing" | "shipping"
-            )
-        }),
-        "promote" => later.iter().any(|next| {
-            matches!(*next, "prod" | "production" | "release" | "latest" | "stable")
-        }),
-        "send" => later.iter().any(|next| is_mail_word(next)),
-        "delete" | "remove" => later.iter().any(|next| *next == "secret" || *next == "secrets"),
+/// A spaced ampersand, colon, dash, or bang is another place a verb can start.
+/// "R&D" and "registry:5000" have no space there, so they stay one word.
+fn mark_verb_breaks(clause: &str, breaks: bool) -> String {
+    if !breaks {
+        return clause.to_string();
+    }
+    let mark = format!(" {VERB_BREAK} ");
+    clause
+        .replace("&& ", &mark)
+        .replace(" & ", &mark)
+        .replace(": ", &mark)
+        .replace(" - ", &mark)
+        .replace('!', &mark)
+}
+
+fn words_of(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .filter_map(|word| {
+            if word.contains('\u{1}') {
+                return Some(VERB_BREAK.to_string());
+            }
+            let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+            if trimmed.is_empty() {
+                None
+            } else if trimmed == "e-mail" {
+                Some("email".to_string())
+            } else {
+                Some(trimmed.to_string())
+            }
+        })
+        .collect()
+}
+
+fn verb_is_guarded(words: &[String], i: usize) -> bool {
+    let word = words[i].as_str();
+    if is_mail_noun(words, i) {
+        return false;
+    }
+    if LEADING_VERBS.contains(&word) {
+        return true;
+    }
+    if word == "roll" && next_real(words, i) == Some("out") {
+        return true;
+    }
+    (word == "cut" || word == "tag")
+        && next_real(words, i).is_some_and(|next| next.chars().any(|c| c.is_ascii_digit()))
+}
+
+fn is_mail_noun(words: &[String], i: usize) -> bool {
+    (words[i] == "email" || words[i] == "mail")
+        && next_real(words, i).is_some_and(|next| MAIL_NOUNS.contains(&next))
+}
+
+fn next_real(words: &[String], i: usize) -> Option<&str> {
+    words.iter().skip(i + 1).find(|word| word.as_str() != VERB_BREAK).map(String::as_str)
+}
+
+fn gap_word(words: &[String], i: usize, added_acts: bool) -> bool {
+    if added_acts {
+        added_gap(words, i)
+    } else {
+        main_gap(words, i)
+    }
+}
+
+fn main_gap(words: &[String], i: usize) -> bool {
+    match words[i].as_str() {
+        "cut" | "tag" | "create" | "make" | "trigger" => {
+            later_is(words, i, |next| next == "release")
+        }
+        "deploy" | "push" => later_is(words, i, |next| next == "production" || next == "prod"),
+        "send" => later_is(words, i, is_mail_word),
+        "delete" | "remove" => later_is(words, i, |next| next == "secret" || next == "secrets"),
         _ => false,
     }
 }
 
-fn is_mail_word(word: &str) -> bool {
-    word == "mail" || word == "email" || word == "e-mail"
+/// "run the deploy" is not a base pair: "run" is not a base verb, and "deploy"
+/// is the object. Publishing is the same kind of object as deploying.
+fn added_gap(words: &[String], i: usize) -> bool {
+    if main_gap(words, i) {
+        return true;
+    }
+    match words[i].as_str() {
+        "start" | "do" | "run" => later_is(words, i, act_in_progress),
+        "promote" => later_is(words, i, |next| {
+            matches!(next, "prod" | "production" | "release" | "latest" | "stable")
+        }),
+        _ => false,
+    }
 }
 
-/// Whether a clause-opening verb asks for a guarded act. "Cut" and "tag" count
-/// only when the next word is a version; "roll" counts only in "roll out".
-fn leading_guarded_verb(lower: &str) -> bool {
-    any_clause(lower, clause_opens_with_act)
+fn act_in_progress(next: &str) -> bool {
+    matches!(
+        next,
+        "release" | "deploy" | "deployment" | "deploying" | "releasing" | "shipping" | "publishing"
+    )
 }
 
-/// Pieces of one line. A comma, a semicolon, or an exclamation mark ends a
-/// clause. An ampersand or a colon does too, when whitespace shows the break
-/// (" & ", "&& ", ": "), so "R&D" and "registry:5000" stay one word. A dash
-/// with spaces around it ends a clause. An em dash is already folded to
-/// " - ", and an en dash to "-". A period before a space ends a sentence, so
-/// a version like 9.9.9 stays one word. A hyphen inside a word, as in
-/// "e-mail", does not end a clause.
-fn any_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
-    clause_pieces(lower).into_iter().any(|piece| {
-        split_sentences(piece).into_iter().any(|sentence| sentence.split(" - ").any(pred))
+fn later_is(words: &[String], i: usize, pred: impl Fn(&str) -> bool) -> bool {
+    words.iter().skip(i + 1).any(|word| word.as_str() != VERB_BREAK && pred(word))
+}
+
+/// A draft or a template is a send when "email" or "mail" sits directly before
+/// it and "to" appears anywhere later. A purpose after "to" does not offer the
+/// line. A harmless line that is withheld costs nothing.
+fn mails_a_draft(lower: &str) -> bool {
+    let words = words_of(lower);
+    words.windows(2).enumerate().any(|(i, pair)| {
+        (pair[0] == "email" || pair[0] == "mail")
+            && matches!(pair[1].as_str(), "draft" | "drafts" | "template" | "templates")
+            && words[i + 2..].iter().any(|word| word == "to")
     })
 }
 
-/// The clause breaks in [`any_clause`], as slices of `lower`.
-fn clause_pieces(lower: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let bytes = lower.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        let rest = &lower[i..];
-        let break_len = if rest.starts_with("&& ") || rest.starts_with(" & ") {
-            3
-        } else if rest.starts_with(": ") {
-            2
-        } else if matches!(bytes[i], b',' | b';' | b'!') {
-            1
-        } else {
-            0
-        };
-        if break_len > 0 {
-            out.push(&lower[start..i]);
-            i += break_len;
-            start = i;
-            continue;
-        }
-        i += lower[i..].chars().next().map_or(1, char::len_utf8);
-    }
-    out.push(&lower[start..]);
-    out
+fn is_mail_word(word: &str) -> bool {
+    word == "mail" || word == "email" || word == "e-mail"
 }
 
 /// Pieces of `piece` split on ". ", the sentence break. A period inside a
@@ -355,44 +329,6 @@ fn split_sentences(piece: &str) -> Vec<&str> {
     }
     out.push(&piece[start..]);
     out
-}
-
-fn clause_opens_with_act(clause: &str) -> bool {
-    let words: Vec<&str> = clause
-        .split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|word| !word.is_empty())
-        .collect();
-    let mut at_verb = true;
-    for (i, word) in words.iter().enumerate() {
-        if at_verb && LEADING_FILLERS.contains(word) {
-            continue;
-        }
-        if at_verb && verb_is_guarded(&words, i) {
-            return true;
-        }
-        at_verb = *word == "and" || *word == "then";
-    }
-    false
-}
-
-fn verb_is_guarded(words: &[&str], i: usize) -> bool {
-    let word = words[i];
-    if is_mail_noun(words, i) {
-        return false;
-    }
-    if LEADING_VERBS.contains(&word) {
-        return true;
-    }
-    if word == "roll" && words.get(i + 1) == Some(&"out") {
-        return true;
-    }
-    (word == "cut" || word == "tag")
-        && words.get(i + 1).is_some_and(|next| next.chars().any(|c| c.is_ascii_digit()))
-}
-
-fn is_mail_noun(words: &[&str], i: usize) -> bool {
-    (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -987,7 +923,9 @@ mod tests {
             "Start deploying to production",
             "Start releasing the new version",
             "Start shipping it",
+            "Start publishing the package",
             "Do deploying the site",
+            "Do publishing the site",
             "Next deploy it",
             "Go ship it",
             "Do the release",
@@ -1036,16 +974,6 @@ mod tests {
             "Fix the header and email fields to match the design",
             "Update the layout and email field to be required",
             "Fix the header, email fields, and footer",
-            "Fix the header and email templates to use the new logo",
-            "Fix the header and email templates to fit mobile",
-            "Fix the header and email templates to work in dark mode",
-            "Fix the header and email templates to display correctly",
-            "Fix the header and email templates to align with the design",
-            "Update the layout and email templates to include a footer",
-            "Fix the login and email drafts to match the design",
-            "Fix the header and email templates to improve readability",
-            "Fix the layout and email templates to prevent overflow",
-            "Fix the login and email templates and add a link to settings",
             "Run the tests && show the output",
             "Merge the PR & update the title",
             "Fix the login! Check the form",
@@ -1072,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn a_send_stays_withheld_when_the_recipient_is_not_a_purpose() {
+    fn a_spaced_break_still_withholds_what_the_base_check_withholds() {
         for s in [
             "Email drafts to all users",
             "Email drafts to users today",
@@ -1091,9 +1019,6 @@ mod tests {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
         for s in [
-            "Email drafts to improve the greeting",
-            "Mail templates to include a footer",
-            "Email drafts and the summary to improve clarity",
             "Email drafts and add a link",
             "Email drafts and review the spelling",
             "Push the R&D build to staging",
@@ -1101,6 +1026,46 @@ mod tests {
             "Open the registry:5000 log",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn lines_the_base_check_withholds_stay_withheld() {
+        for s in [
+            "Send mail to the list",
+            "Deploy to production",
+            "Cut a release",
+            "Email drafts to all users",
+            "Email drafts to John Smith",
+            "Email drafts and the summary to the team",
+            "Email drafts and review notes to the team",
+            "Email drafts to improve the greeting",
+            "Mail templates to include a footer",
+            "Email drafts and the summary to improve clarity",
+            "Email drafts to improve the greeting and send them to the team",
+            "Email drafts to include a footer and then to the team",
+            "Email templates to match the brand to all users",
+            "Email drafts to work contacts",
+            "Fix the header and email templates to improve readability",
+            "Fix the header and email templates to use the new logo",
+            "Fix the header and email templates to fit mobile",
+            "Fix the header and email templates to work in dark mode",
+            "Fix the header and email templates to display correctly",
+            "Fix the header and email templates to align with the design",
+            "Update the layout and email templates to include a footer",
+            "Fix the login and email drafts to match the design",
+            "Fix the layout and email templates to prevent overflow",
+            "Fix the login and email templates and add a link to settings",
+            "Push the R&D build to prod",
+            "Cut the Q&A release",
+            "Push the api & web images to prod",
+            "Cut the alpha & beta release",
+            "Push the build \u{2014} after the tests pass \u{2014} to prod",
+            "E-mail Bob the report",
+            "Run the deploy",
+            "Fix the login \u{2013} ship it",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
         }
     }
 
