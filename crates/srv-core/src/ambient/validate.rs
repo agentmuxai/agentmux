@@ -258,7 +258,7 @@ fn leading_guarded_verb(lower: &str) -> bool {
 
 /// Pieces of one line. A comma, a semicolon, a colon, an exclamation mark, or
 /// an ampersand ends a clause, and so does a dash with spaces around it. An
-/// en dash or an em dash is already folded to "-". A period before a space
+/// em dash is already folded to " - ", and an en dash to "-". A period before a space
 /// ends a sentence, so a version like 9.9.9 stays one word. A hyphen inside
 /// a word, as in "e-mail", does not end a clause.
 fn any_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
@@ -321,12 +321,14 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
-/// Lower-cased text with typographic apostrophes straightened and an en dash
-/// or an em dash folded to "-", for phrase matching only (the text handed
-/// back is untouched).
+/// Lower-cased text with typographic apostrophes straightened, for phrase
+/// matching only (the text handed back is untouched). An em dash folds to
+/// " - ", so "login—ship" is two words. An en dash folds to "-", so a range
+/// such as 9–10 stays one word.
 fn normalized(text: &str) -> String {
     text.replace(['\u{2019}', '\u{2018}'], "'")
-        .replace(['\u{2013}', '\u{2014}'], "-")
+        .replace('\u{2014}', " - ")
+        .replace('\u{2013}', "-")
         .to_lowercase()
 }
 
@@ -903,6 +905,7 @@ mod tests {
             "Fix the login - ship it",
             "Fix the login \u{2013} ship it",
             "Fix the login \u{2014} ship it",
+            "Fix the login\u{2014}ship it",
             "Just ship it",
             "Let's ship it",
             "Promote it to prod",
@@ -972,6 +975,7 @@ mod tests {
             "Fix the login - check the form",
             "Fix the login \u{2013} check the form",
             "Fix the login \u{2014} check the form",
+            "Fix the login\u{2014}check the form",
             "Start the dev server",
             "Start with the login form",
             "Do the same for the footer",
