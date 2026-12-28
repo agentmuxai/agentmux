@@ -374,3 +374,31 @@ describe("Connect GitHub with AgentMux's own App (the App choice)", () => {
         expect(rpc.AccountOAuthStartCommand.mock.calls[0][1]).not.toHaveProperty("useBuiltinClient");
     });
 });
+
+describe("a panel left while its sign-in runs", () => {
+    const success = { status: "success", accountId: "acc-1", missingScopes: [CAL], email: "me@example.com" };
+    const leaveWhileWaiting = async () => {
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue(BUILTIN);
+        const view = render(() => <OAuthConnectPanel provider="google" onConnected={() => {}} />);
+        fireEvent.click(await readyConnect());
+        await screen.findByRole("button", { name: "Cancel" });
+        return view;
+    };
+
+    it("ends the sign-in, and records nothing when srv cancelled it", async () => {
+        const view = await leaveWhileWaiting();
+        rpc.AccountOAuthPollCommand.mockResolvedValue({ status: "failed", error: "cancelled" });
+        view.unmount();
+        await waitFor(() => expect(rpc.AccountOAuthPollCommand).toHaveBeenCalledTimes(1));
+        expect(rpc.AccountOAuthCancelCommand).toHaveBeenCalledTimes(1);
+        expect(oauthNote("acc-1")).toBeUndefined();
+    });
+
+    it("waits out a sign-in srv is past cancelling, and records what was left out", async () => {
+        const view = await leaveWhileWaiting();
+        rpc.AccountOAuthCancelCommand.mockResolvedValue({ cancelled: false });
+        rpc.AccountOAuthPollCommand.mockResolvedValueOnce({ status: "url-available", authUrl: "" }).mockResolvedValue(success);
+        view.unmount();
+        await waitFor(() => expect(oauthNote("acc-1")?.missingScopes).toEqual([CAL]), { timeout: 5000 });
+    }, 10000);
+});

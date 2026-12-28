@@ -429,7 +429,13 @@
         "viewer:allowcomputers": {
           "type": "boolean",
           "default": false,
-          "description": "Allow other computers to watch agents here: another computer can pair with this one and show its agents in remote panes, seeing what this computer's agent panes show. Default false (absent means off): while it is off, a computer can't pair, and a computer that paired is refused and its open views close. Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.",
+          "description": "Allow computers paired by link to watch agents here: another computer can pair with this one by a link and show its agents in remote panes, seeing what this computer's agent panes show. Default false (absent means off): while it is off, a computer can't pair by link, and one that did is refused and its open views close. A computer of yours that you ticked in the network panel follows its tick instead. Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_REMOTE_PANES_WATCH_AND_DRIVE_AN_AGENT_ON_ANOTHER_COMPUTER_2026_11_20.md.",
+          "x-section": "Cloud and sharing"
+        },
+        "viewer:blockcomputers": {
+          "type": "boolean",
+          "default": false,
+          "description": "Block every other computer from watching and driving agents here, whatever each computer's own list says, the lists left as they are. Default false (absent means off). Phones are not affected. Only the person at this computer changes it. See docs/specs/SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md.",
           "x-section": "Cloud and sharing"
         },
         "away:allow": {
@@ -1950,7 +1956,7 @@
         "agent:stopkeepsbackground": {
           "type": "boolean",
           "default": true,
-          "description": "Stopping an agent keeps its background tasks (dev servers) running when the caller does not say.",
+          "description": "Stopping an agent keeps what it runs in the background (a server, a build) running when the caller does not say.",
           "x-section": "Agents"
         },
         "agents:idle_stop_minutes": {

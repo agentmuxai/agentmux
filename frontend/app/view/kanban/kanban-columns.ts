@@ -121,12 +121,54 @@ export function needsReason(t: KanbanTask, now: number = Date.now()): string | n
     }
 }
 
-/** Whether a card's pull request link names a repository other than the task's. A card that names no repository
- *  takes any pull request as its own. */
+/** A card's repository as GitHub names one. `local:<folder>` and `host/group/project` are not. */
+const GITHUB_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/** Whether a card's pull request link names a repository other than the task's. A card that names no GitHub
+ *  repository takes any pull request as its own. srv's `linked_elsewhere` does the same. */
 function linksOtherRepo(card: KanbanTask["card"]): boolean {
     const m = /github\.com\/([^/]+\/[^/?#]+)\/pulls?\/|^\s*([^/\s]+\/[^/#\s]+)#/.exec(card.pr_url);
     const linked = (m?.[1] ?? m?.[2])?.toLowerCase();
-    return !!linked && card.repo.includes("/") && linked !== card.repo.toLowerCase();
+    const own = card.repo.trim();
+    return !!linked && GITHUB_REPO.test(own) && linked !== own.toLowerCase();
+}
+
+/** `owner/name` as GitHub names a repository, or null. The same test as srv's `github_repo`. */
+function githubRepo(repo: string): string | null {
+    const name = repo.trim();
+    return GITHUB_REPO.test(name) ? name.toLowerCase() : null;
+}
+
+/** A card that names no repository takes any pull request as its own. */
+function ofTheTasksRepo(cardRepo: string, prRepo: string): boolean {
+    if (!cardRepo.trim()) return true;
+    const card = githubRepo(cardRepo);
+    const pr = githubRepo(prRepo);
+    return !!card && !!pr && card === pr;
+}
+
+/** An id matches the agent who handed the task in. A row with no id still counts for a holder or a hand-in. */
+function linkedByHandIn(source: string, linkedBy: string | undefined, handedInBy: string): boolean {
+    if (linkedBy) return linkedBy === handedInBy;
+    return source === "holder" || source === "hand_in";
+}
+
+/** Why a task stays in Review after another repository's pull request merged, or null when that merge counts. */
+export function stayReason(t: KanbanTask): string | null {
+    if (t.state !== "review") return null;
+    const others = (t.card.prs ?? []).filter(
+        (p) => !p.unlinked && p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo)
+    );
+    const counts = others.some((p) => linkedByHandIn(p.source, p.linked_by, t.claimed_by_uid));
+    if (others.length === 0 || counts) return null;
+    return tr("kanban.reason.otherRepo");
+}
+
+/** The release that has the task's own work: none while a task that is not finished is linked to another
+ *  repository's pull request, whose release is not the task's. */
+export function releaseOf(t: KanbanTask): string {
+    const finished = t.state === "done" || t.state === "cancelled";
+    return !finished && linksOtherRepo(t.card) ? "" : (t.card.pr?.released_in ?? "");
 }
 
 /** Where a task's work in hand is: Merged once the pull request its link names merged, Review while it waits, else
@@ -183,7 +225,12 @@ function coveredByEpisode(t: KanbanTask, episodes: readonly CoveringEpisode[]): 
  *  open account episode covers that holder (e.g. no run account could be resolved); the episodes are counted
  *  once each by the caller. */
 export function needsCountOf(tasks: KanbanTask[], episodes: readonly CoveringEpisode[] = []): number {
-    return tasks.filter((t) => columnOf(t) === "needs" && !(isUnavailableHolder(t) && coveredByEpisode(t, episodes))).length;
+    return tasks.filter((t) => countsAsNeed(t, episodes)).length;
+}
+
+/** Whether a task is one of those {@link needsCountOf} counts: the one rule for the number and for a list of them. */
+export function countsAsNeed(t: KanbanTask, episodes: readonly CoveringEpisode[] = []): boolean {
+    return columnOf(t) === "needs" && !(isUnavailableHolder(t) && coveredByEpisode(t, episodes));
 }
 
 /** A waiting task's place in its backlog: the operator's rank, else when it was filed (srv's claim order). */

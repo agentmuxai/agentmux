@@ -245,6 +245,120 @@ async fn a_rebind_clears_only_the_failures_of_the_old_account() {
     cleanup(&[&old, &already, &other_agent]);
 }
 
+#[tokio::test]
+async fn linking_an_api_key_account_clears_the_stored_sign_in_failure_of_a_claude_agent() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let pane = pane(&state, &tab, "agent-claude", "Claude", "", Some(failure("auth", None, None)), false).await;
+
+    // A link for another provider (e.g. github) leaves the claude agent's failure untouched:
+    let other_provider = failed_panes(&state.mstore, &state.identity_store, "agent-claude", "github");
+    assert!(other_provider.is_empty(), "a link for another provider leaves the claude agent alone");
+
+    // An anthropic API key is matched for the claude agent through key_account::is_link_of:
+    let before = failed_panes(&state.mstore, &state.identity_store, "agent-claude", "anthropic");
+    assert_eq!(before.len(), 1, "an anthropic API-key matches a claude agent's failure");
+
+    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "key-acct"), 1);
+    assert_eq!(stored_failure(&state, &pane), None, "the failure is gone without a send");
+    cleanup(&[&pane]);
+}
+
+/// Put the "launch stopped at sign-in" mark on `block`, with `more` pane meta beside it.
+fn mark_launch_blocked(state: &AppState, block: &str, more: serde_json::Value) {
+    let mut meta: crate::backend::obj::MetaMapType = serde_json::from_value(more).unwrap();
+    meta.insert(agent_state::LAUNCH_BLOCKED_META_KEY.to_string(), json!(agent_state::LAUNCH_BLOCKED_SIGN_IN));
+    meta.insert(agent_state::LAUNCH_BLOCKED_AT_META_KEY.to_string(), json!(1_000_u64));
+    crate::backend::wcore::object_meta::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+}
+
+fn marked(state: &AppState, block: &str) -> bool {
+    agent_state::launch_blocked_on_sign_in(&state.mstore.get::<Block>(block).unwrap().unwrap())
+}
+
+/// Define `agent` and link it to each `(account, provider)`.
+fn linked_agent(state: &AppState, agent: &str, links: &[(&str, &str)]) {
+    agent_def(state, agent);
+    for (id, provider) in links {
+        state.id_store.identity_upsert(&account(id, provider, "valid")).unwrap();
+        state.identity_store.agent_identity_link(agent, id, provider).unwrap();
+    }
+}
+
+/// A pane that never started has no run account: only the agent's account for the pane's provider answers its mark.
+#[tokio::test]
+async fn a_github_sign_in_leaves_a_claude_panes_mark_and_the_agents_own_key_lifts_it() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    linked_agent(&state, "m4", &[("m4-key", "anthropic"), ("m4-gh", "github")]);
+    let block = pane(&state, &tab, "m4", "Never started", "", None, false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m4-gh");
+    assert!(marked(&state, &block), "Claude is still signed out");
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m4-key");
+    assert!(!marked(&state, &block), "the agent's own key answers it");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_pane_left_on_an_earlier_account_has_its_mark_judged_by_the_current_link() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    linked_agent(&state, "m5", &[("m5-now", "claude")]);
+    let block = pane(&state, &tab, "m5", "Moved", "m5-earlier", None, false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m5-earlier");
+    assert!(marked(&state, &block), "the agent no longer uses that account");
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m5-now");
+    assert!(!marked(&state, &block));
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_sign_in_lifts_the_mark_and_leaves_a_usage_limit_on_the_same_pane() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let limit = failure("usage_limit", Some(agentmux_common::time::now_ms_u64() + 60_000), Some("five_hour"));
+    linked_agent(&state, "m1", &[("acct-a", "claude")]);
+    let block = pane(&state, &tab, "m1", "Limited", "acct-a", Some(limit), false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
+    assert!(!marked(&state, &block), "the sign-in answers the mark");
+    assert!(stored_failure(&state, &block).is_some(), "the limit ends at its reset or a move");
+    cleanup(&[&block]);
+}
+
+/// A pane picked only for its mark keeps a failure that is no account's: a crash is not answered by a link.
+#[tokio::test]
+async fn a_rebind_lifts_the_mark_and_leaves_a_failure_that_is_not_the_accounts() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "m2", "Crashed", "", Some(failure("unknown", None, None)), false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+    let before = failed_panes(&state.mstore, &state.identity_store, "m2", "claude");
+
+    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "acct-new"), 1);
+    assert!(!marked(&state, &block));
+    assert!(stored_failure(&state, &block).is_some());
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_host_accounts_sign_in_leaves_a_container_agents_mark() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    linked_agent(&state, "m3", &[("acct-a", "claude")]);
+    let block = pane(&state, &tab, "m3", "Boxed", "acct-a", None, false).await;
+    mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
+    assert!(marked(&state, &block), "the container's own sign-in is still missing");
+    cleanup(&[&block]);
+}
+
 /// Whether `held_jekt_wake` was notified since it was last drained.
 async fn held_wake_notified() -> bool {
     tokio::time::timeout(Duration::from_millis(200), crate::backend::reactive::held_jekt_wake().notified()).await.is_ok()
@@ -276,6 +390,24 @@ async fn a_sign_in_to_the_same_account_ends_its_signed_out_episode() {
     let closed = eps.update(scan(&state, now + 1_000), now + 1_000);
     assert!(closed.iter().any(|e| matches!(e, Effect::Closed { account_id, .. } if account_id == "acct-a")), "{closed:?}");
     cleanup(&[&block]);
+}
+
+/// The sign-in may be someone else's, and its folder may name nobody: no old address stays.
+#[tokio::test]
+async fn a_new_sign_in_drops_the_address_the_account_had() {
+    let state = test_state();
+    let mut old = account("acct-old", "claude", "valid");
+    old.context = json!({ "email": "old@example.com" });
+    state.id_store.identity_upsert_with_mirror(&state.identity_store, &old).unwrap();
+    let typed = ("typed@example.com", None);
+    state.id_store.identity_set_typed_address_with_mirror(&state.identity_store, "acct-old", Some(typed)).unwrap();
+
+    call(&state, None, COMMAND_IDENTITY_ACCOUNT_SIGNED_IN, json!({ "account_id": "acct-old" })).await.unwrap();
+
+    for store in [&state.id_store, &state.identity_store] {
+        let context = store.identity_get("acct-old").unwrap().unwrap().context;
+        assert!(context.get("email").is_none() && context.get("typed_email").is_none(), "{context}");
+    }
 }
 
 /// A usage limit isn't a sign-in problem: it ends at the reset or a move.
@@ -310,7 +442,7 @@ async fn a_sign_in_names_only_the_panes_whose_turn_failed_on_the_login() {
     let elsewhere = pane(&state, &tab, "r4", "Elsewhere", "acct-b", Some(failure("auth", None, None)), false).await;
 
     let told = clear_signed_out_panes(&state.mstore, &state.identity_store, &state.event_bus, "acct-a");
-    assert_eq!(told, vec![Failed { block_id: signed_out.clone(), failed_at_ms: Some(1_700_000_000_000) }]);
+    assert_eq!(told, vec![Failed { block_id: signed_out.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(clear_signed_out_panes(&state.mstore, &state.identity_store, &state.event_bus, "acct-a").is_empty(), "the failure is cleared: a second report of the sign-in names no one");
     assert!(stored_failure(&state, &limited).is_some() && stored_failure(&state, &elsewhere).is_some());
     cleanup(&[&signed_out, &fine, &limited, &elsewhere]);
@@ -360,7 +492,7 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
 
     let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
     assert_eq!(cleared, 1);
-    assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000) }]);
+    assert_eq!(signed_out, vec![Failed { block_id: moved.clone(), failed_at_ms: Some(1_700_000_000_000), reason: FailedReason::LoginExpired }]);
     assert!(stored_failure(&state, &moved).is_none(), "the failure is cleared at the relink");
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     let (next, _guard) = crate::backend::reactive::held_notes::attach(&moved, "x");
@@ -371,6 +503,26 @@ async fn a_move_names_the_signed_out_pane_at_the_relink_but_tells_it_only_after_
     assert_eq!(switch::panes_to_tell("operator", signed_out.clone(), &ids), signed_out);
     assert!(switch::panes_to_tell("operator", signed_out.clone(), &[]).is_empty(), "a pane that didn't restart is not told");
     assert!(switch::panes_to_tell(failover::ACTOR_EXPIRED, signed_out, &ids).is_empty(), "login_expiry::resume tells its own");
+    cleanup(&[&moved]);
+}
+
+#[tokio::test]
+async fn a_rebind_for_an_agent_with_no_account_linked_records_no_account_linked_reason() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let mut failed = failure("auth", None, None);
+    failed["title"] = json!(crate::agents::failure::NO_ACCOUNT_LINKED_TITLE);
+    failed["atMs"] = json!(1_700_000_000_000u64);
+    let moved = pane(&state, &tab, "nolink1", "NoLink", "old", Some(failed), false).await;
+    let before = failed_panes(&state.mstore, &state.identity_store, "nolink1", "claude");
+
+    let (cleared, signed_out) = rebind_clearing(&state.mstore, &state.event_bus, before, "new", true);
+    assert_eq!(cleared, 1);
+    assert_eq!(signed_out, vec![Failed {
+        block_id: moved.clone(),
+        failed_at_ms: Some(1_700_000_000_000),
+        reason: FailedReason::NoAccountLinked,
+    }]);
     cleanup(&[&moved]);
 }
 

@@ -1249,7 +1249,7 @@
           "type": "string"
         },
         "repo": {
-          "description": "enqueue: the repository it is about, owner/repo (default: the one you work in)",
+          "description": "enqueue: the repository it is about, owner/repo. Omitting it stores none",
           "type": "string"
         },
         "result": {

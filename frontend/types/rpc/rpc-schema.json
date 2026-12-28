@@ -6101,6 +6101,25 @@
     }
   },
   {
+    "command": "identity.account.set_address",
+    "request": "agentmux_srv::server::app_api::identity::IdentityAccountSetAddressReq",
+    "requestName": "IdentityAccountSetAddressReq",
+    "requestTs": {
+      "imports": [
+        "IdentityAccountSetAddressReq"
+      ],
+      "name": "IdentityAccountSetAddressReq"
+    },
+    "response": "agentmux_srv::server::app_api::identity::IdentityAccountSetAddressResult",
+    "responseName": "IdentityAccountSetAddressResult",
+    "responseTs": {
+      "imports": [
+        "IdentityAccountSetAddressResult"
+      ],
+      "name": "IdentityAccountSetAddressResult"
+    }
+  },
+  {
     "command": "identity.account.set_failover",
     "request": "agentmux_srv::server::account_episodes::failover::IdentityAccountSetFailoverReq",
     "requestName": "IdentityAccountSetFailoverReq",
@@ -6877,6 +6896,44 @@
         "JsonValue"
       ],
       "name": "JsonValue"
+    }
+  },
+  {
+    "command": "lan.computers.list",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_computers::LanComputersResult",
+    "responseName": "LanComputersResult",
+    "responseTs": {
+      "imports": [
+        "LanComputersResult"
+      ],
+      "name": "LanComputersResult"
+    }
+  },
+  {
+    "command": "lan.computers.set",
+    "request": "agentmux_srv_core::backend::rpc_types::lan_computers::CommandLanComputersSetData",
+    "requestName": "CommandLanComputersSetData",
+    "requestTs": {
+      "imports": [
+        "CommandLanComputersSetData"
+      ],
+      "name": "CommandLanComputersSetData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_computers::LanComputersSetResult",
+    "responseName": "LanComputersSetResult",
+    "responseTs": {
+      "imports": [
+        "LanComputersSetResult"
+      ],
+      "name": "LanComputersSetResult"
     }
   },
   {
@@ -8983,6 +9040,25 @@
     "responseTs": {
       "imports": [],
       "name": "null"
+    }
+  },
+  {
+    "command": "remotepane.ask",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneAskReq",
+    "requestName": "RemotePaneAskReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneAskReq"
+      ],
+      "name": "RemotePaneAskReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneAskResult",
+    "responseName": "RemotePaneAskResult",
+    "responseTs": {
+      "imports": [
+        "RemotePaneAskResult"
+      ],
+      "name": "RemotePaneAskResult"
     }
   },
   {

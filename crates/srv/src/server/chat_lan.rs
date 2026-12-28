@@ -32,6 +32,7 @@ use crate::backend::storage::chat::{NewConversation, NewMessage};
 use crate::backend::storage::chat_lan::{Mirror, OutboxRow};
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::lan_retry::{reach_of_error, reach_of_status, to_computer, Reach};
 use crate::server::lan_gate::layer::OriginExt;
 use crate::server::{AppState, ReactiveAuthVia};
 use agentmux_common::time::now_ms;
@@ -555,7 +556,7 @@ fn held_behind(state: &AppState, rows: &[OutboxRow]) {
 async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswer, String> {
     let plain = serde_json::to_vec(op).map_err(|e| e.to_string())?;
     let sealed = crate::backend::lan_seal::seal(&peer.install_id, &plain).map_err(|e| format!("this conversation needs the machines paired by a code: {}", e.reason()))?;
-    let found = state.lan_discovery.get_all_instances().into_iter().find(|i| i.install_id == peer.install_id).ok_or("that machine is not on the network now")?;
+    let found = state.lan_discovery.entry_of_install(&peer.install_id).ok_or("that machine is not on the network now")?;
     let bytes = post_sealed(state, &found, sealed).await?;
     let opened = crate::backend::lan_seal::open(&peer.install_id, &bytes).map_err(|e| format!("that machine's answer could not be opened: {}", e.reason()))?;
     serde_json::from_slice(&opened).map_err(|e| format!("that machine's answer was not understood: {e}"))
@@ -563,8 +564,13 @@ async fn send(state: &AppState, peer: &Pairing, op: &WireOp) -> Result<WireAnswe
 
 /// The sealed bytes to the machine at its LAN address, and the sealed bytes it answers.
 pub(crate) async fn post_sealed(state: &AppState, found: &crate::backend::lan::discovery::LanInstance, sealed: Vec<u8>) -> Result<Vec<u8>, String> {
+    to_computer(state, found, |found| post_sealed_once(state, found, sealed.clone())).await
+}
+
+/// One attempt at [`post_sealed`], saying whether the machine may have it.
+async fn post_sealed_once(state: &AppState, found: crate::backend::lan::discovery::LanInstance, sealed: Vec<u8>) -> Result<Vec<u8>, (String, Reach)> {
     let base = crate::backend::lan::discovery::peer_base_url(&found.address, found.port);
-    crate::server::lan_gate::may_send(state, &base, Surface::Chat).await?;
+    crate::server::lan_gate::may_send(state, &base, Surface::Chat).await.map_err(|why| (why, Reach::Known))?;
     let request = state
         .local_http_client
         .post(format!("{base}{PATH}"))
@@ -572,11 +578,11 @@ pub(crate) async fn post_sealed(state: &AppState, found: &crate::backend::lan::d
         .header(header::CONTENT_TYPE, "application/octet-stream")
         .timeout(SEND_TIMEOUT)
         .body(sealed);
-    let response = crate::backend::lan::envelope_send::attach(request, &base).send().await.map_err(|e| format!("couldn't reach that machine: {e}"))?;
+    let response = crate::backend::lan::envelope_send::attach(request, &base).send().await.map_err(|e| (format!("couldn't reach that machine: {e}"), reach_of_error(&e)))?;
     if !response.status().is_success() {
-        return Err(format!("that machine answered {}", response.status()));
+        return Err((format!("that machine answered {}", response.status()), reach_of_status(response.status())));
     }
-    response.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
+    response.bytes().await.map(|b| b.to_vec()).map_err(|e| (e.to_string(), Reach::MayHaveIt))
 }
 
 /// Start of the loop that tries again what waits for a peer, and lets go of what has waited a day.

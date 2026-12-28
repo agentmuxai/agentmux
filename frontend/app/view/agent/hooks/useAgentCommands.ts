@@ -47,6 +47,7 @@ import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
+import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -129,6 +130,8 @@ export interface UseAgentCommandsOptions {
      * mounted mid-turn could kill a turn it never saw end (#2338).
      */
     isBackendTurnConfirmedIdle: () => boolean;
+    /** Whether srv is currently waiting to retry a turn (Escape on an idle pane stops the wait). */
+    retrying?: () => boolean;
     /** The model-level backToPicker action, shared with the pane-frame
      *  header button so it lives in one place (AgentViewModel).
      *  See SPEC_AGENT_PANE_FOLLOWUPS_2026_04_13.md item #8. */
@@ -780,6 +783,7 @@ async function runBangCommand(opts: UseAgentCommandsOptions, s: CommandsState, c
         // them after every `!cmd`, `/help` or `/model`).
         if (!wasAlreadyWorking) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         // Bang commands are shell execs — they never resolve auth.
         restoreAuthFailureIfUnresolved(opts, call, false);
@@ -809,6 +813,7 @@ async function runSlashCommand(opts: UseAgentCommandsOptions, s: CommandsState, 
         // doesn't stay locked for the 30s watchdog window.
         if (!wasAlreadyWorking) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         restoreAuthFailureIfUnresolved(opts, call, authFailureClearedByCommand);
         return true;
@@ -817,6 +822,7 @@ async function runSlashCommand(opts: UseAgentCommandsOptions, s: CommandsState, 
         // No agent turn started; revert as in the bang path above.
         if (!wasAlreadyWorking) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         restoreAuthFailureIfUnresolved(opts, call, authFailureClearedByCommand);
         return true;
@@ -1052,6 +1058,7 @@ function checkAuthGuard(
     });
     if (initiatesTurn) {
         opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        rollbackAgentActivitySummary(opts.blockId);
     }
     if (authFailureToPreserve) {
         // Re-dispatch the failure TurnStart cleared: its banner's
@@ -1159,6 +1166,7 @@ async function postToBackend(
         // send failure must keep (#2318).
         if (initiatesTurn) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         return false;
     }
@@ -1267,6 +1275,7 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
     // "Working…": deliverToBackend's TurnStartFailed never runs.
     if (item.initiatedTurnOptimistically) {
         opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        rollbackAgentActivitySummary(opts.blockId);
     }
     // Restore the login banner TurnStart cleared, when this
     // item's snapshot caused the rejection and no live failure
@@ -1332,6 +1341,7 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     // drops the banner (#2338).
     if (item.initiatedTurnOptimistically) {
         opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        rollbackAgentActivitySummary(opts.blockId);
     }
     if (item.authFailureToPreserve && paneSnapshot(opts.blockId)?.failure?.data.code !== "auth") {
         raiseFailure(opts.model, {
@@ -1432,7 +1442,12 @@ function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState):
         void flushHeldMessages(opts, s);
         return true;
     }
-    return stopAgent(opts);
+    if (stopAgent(opts)) return true;
+    if (opts.retrying?.()) {
+        stopRetrying(opts);
+        return true;
+    }
+    return false;
 }
 
 /**

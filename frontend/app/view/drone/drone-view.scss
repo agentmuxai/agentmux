@@ -644,6 +644,37 @@ div.drone-trigger-tile {
     }
 }
 
+// A text or number box keeps its heading beside it, on one line like the selects. The two share the row; a heading too
+// long for its share wraps between words. Where they do not fit side by side, the box drops below its heading.
+.drone-when-editor .ui-field-compact-row:has(> .ui-field-control > input) {
+    // The info mark never wraps alone: the box leaves it its room, and the mark takes none of its own in the line.
+    --drone-mark-room: calc(1.1 * var(--text-xs) + var(--space-3));
+
+    > .ui-field-heading {
+        flex: 1 1 5em;
+        min-width: min-content;
+    }
+
+    // Never a basis wider than the row less the mark's room, or the mark would have no line to share.
+    > .ui-field-control {
+        flex: 1 1 min(9em, 100% - var(--drone-mark-room));
+        min-width: 0;
+    }
+
+    // A date and a time cut off in a box their row's share wide: it drops below its heading until both fit.
+    > .ui-field-control:has(> input[type="datetime-local"]) {
+        flex-basis: min(16em, 100% - var(--drone-mark-room));
+    }
+
+    > .ui-field-control:has(~ .ui-field-info) {
+        margin-inline-end: var(--drone-mark-room);
+    }
+
+    > .ui-field-info {
+        margin-inline-start: calc(-1 * var(--drone-mark-room));
+    }
+}
+
 .drone-when-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -720,46 +751,20 @@ div.drone-trigger-tile {
             font-size: var(--text-xs);
         }
         // The info mark goes under its box, which then has the editor's width.
-        .ui-field--ghosted .ui-field-compact-row > .ui-field-control {
-            flex-basis: 100%;
+        .ui-field-compact-row:has(> .ui-field-control > input) {
+            > .ui-field-control:has(~ .ui-field-info) {
+                flex-basis: 100%;
+                margin-inline-end: 0;
+            }
+
+            > .ui-field-info {
+                margin-inline-start: 0;
+            }
         }
     }
     // A word wider than the editor ("spending") breaks rather than running over its border.
     .drone-when-editor .drone-trigger-note {
         overflow-wrap: anywhere;
-    }
-}
-
-// A text box's heading is its ghost text, which a box this narrow cuts ("Stop after this long (seconds)" needs a
-// box of some 216 px): the heading drops above its box, whole, as the other labels of the strip do.
-@container (max-width: 18rem) {
-    .drone-when-editor .ui-field--ghosted {
-        .ui-field-compact-row {
-            flex-wrap: wrap;
-
-            > .ui-field-heading {
-                display: block;
-                flex: 1 1 100%;
-            }
-
-            > .ui-field-control {
-                flex: 1 1 4em;
-            }
-        }
-
-        .ui-field-label--sr {
-            position: static;
-            width: auto;
-            height: auto;
-            margin: 0;
-            overflow: visible;
-            clip-path: none;
-            white-space: normal;
-        }
-
-        :is(input, textarea)::placeholder {
-            color: transparent;
-        }
     }
 }
 

@@ -368,33 +368,24 @@ fn output_of(state: &crate::server::AppState, block_id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Two panes of one agent read one history. The one that is refused says so in its recovery row; nothing is written that the
+/// pane which has the agent would show, whether or not the refused one was bound with Open here.
 #[tokio::test]
-async fn a_refusal_for_an_agent_open_in_another_pane_is_written_into_the_history_of_a_pane_not_bound_by_open_here() {
-    let state = test_state();
-    let deps = AgentTurnDeps::from_state(&state);
-    let mut block = block_with(&[]);
-    state.mstore.insert(&mut block).unwrap();
-    let refusal = crate::backend::blockcontroller::persistent::held_elsewhere_error("blk-holder", false);
+async fn a_refusal_for_an_agent_open_in_another_pane_reaches_the_recovery_row_and_no_history() {
+    for bound_with_open_here in [false, true] {
+        let state = test_state();
+        let deps = AgentTurnDeps::from_state(&state);
+        let mut block = block_with(&[(crate::backend::open_here_mark::META_OPEN_HERE, json!(bound_with_open_here))]);
+        state.mstore.insert(&mut block).unwrap();
+        let refusal = crate::backend::blockcontroller::persistent::held_elsewhere_error("blk-holder", false);
 
-    surface_refusal(&deps, &block.oid, &refusal);
+        surface_refusal(&deps, &block.oid, &refusal);
 
-    assert!(output_of(&state, &block.oid).contains("already open in another pane"), "the refusal is in the history");
-}
-
-#[tokio::test]
-async fn that_refusal_stays_out_of_the_history_of_a_pane_bound_by_open_here_and_still_reaches_its_recovery_row() {
-    let state = test_state();
-    let deps = AgentTurnDeps::from_state(&state);
-    let mut block = block_with(&[(crate::backend::open_here_mark::META_OPEN_HERE, json!(true))]);
-    state.mstore.insert(&mut block).unwrap();
-    let refusal = crate::backend::blockcontroller::persistent::held_elsewhere_error("blk-holder", false);
-
-    surface_refusal(&deps, &block.oid, &refusal);
-
-    assert_eq!(output_of(&state, &block.oid), "", "no red line above the conversation");
-    let stored: Block = state.mstore.must_get(&block.oid).unwrap();
-    let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the recovery row still gets it");
-    assert!(failure.to_string().contains("open_in_other_pane"), "{failure}");
+        assert_eq!(output_of(&state, &block.oid), "", "no red line in the conversation");
+        let stored: Block = state.mstore.must_get(&block.oid).unwrap();
+        let failure = stored.meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE).expect("the recovery row gets it");
+        assert!(failure.to_string().contains("open_in_other_pane"), "{failure}");
+    }
 }
 
 #[tokio::test]

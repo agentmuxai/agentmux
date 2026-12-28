@@ -37,6 +37,8 @@ const STDERR_TAIL_LINES: usize = 12;
 struct MspInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     current_pid: Option<u32>,
     stdin_tx: Option<mpsc::Sender<String>>,
@@ -66,7 +68,7 @@ pub struct MspController {
     id_store: Option<Arc<Store>>,
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
-    /// Serializes `ensure_started`, so two deliveries can't both start it.
+    /// One start at a time: two messages, or a message and the window that shows the pane, can't both start it.
     start_lock: Mutex<()>,
     /// srv's auth key, for the agent's `agentmux-mcp` (see the ACP controller).
     auth_key: String,
@@ -299,6 +301,7 @@ impl MspController {
             inner: Arc::new(Mutex::new(MspInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 current_pid: None,
                 stdin_tx: None,
@@ -358,6 +361,11 @@ impl MspController {
     fn set_status(inner: &mut MspInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn publish_status(&self) {
@@ -388,7 +396,7 @@ impl MspController {
             tracing::info!(block_id = %self.block_id, "[msp] the pane names another sign-in folder: restarting muse serve on it");
             Controller::stop(self, true, STATUS_DONE)?;
         }
-        Controller::start(self, block_meta, None, false)
+        self.start_now(block_meta)
     }
 
     /// The env a start gives `muse serve`, on the linked account's folder when there is one. Records that folder, which
@@ -607,16 +615,10 @@ impl MspController {
         });
 
         let outlet = self.outlet();
+        let runs = super::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
-            // The exit code when the process ended by itself; `None` when
-            // `stop` killed it.
-            let exited = tokio::select! {
-                _ = kill_rx => {
-                    let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
-                    None
-                }
-                status = child.wait() => Some(status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)),
-            };
+            let exited = process_end(child, kill_rx).await;
+            drop(runs);
             if exited.is_some() {
                 // Its last lines (a final `turn/completed`) go first.
                 let _ = tokio::time::timeout(std::time::Duration::from_secs(2), reader).await;
@@ -649,6 +651,17 @@ impl MspController {
             tracing::error!(block_id = %self.block_id, "[msp] initialize dropped; the agent will not start");
         }
         Ok(())
+    }
+}
+
+/// Waits for the process to end. The exit code when it ended by itself; `None` when `stop` killed it.
+async fn process_end(mut child: tokio::process::Child, kill_rx: tokio::sync::oneshot::Receiver<bool>) -> Option<i32> {
+    tokio::select! {
+        _ = kill_rx => {
+            let _ = agentmux_common::process::kill_child_and_group(&mut child).await;
+            None
+        }
+        status = child.wait() => Some(status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1)),
     }
 }
 
@@ -758,10 +771,11 @@ impl super::resync_steps::LeftStopped for MspController {
     }
 }
 
-impl Controller for MspController {
-    fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
+impl MspController {
+    /// Start `muse serve`. The caller holds `start_lock` and found it not running.
+    fn start_now(&self, block_meta: super::super::obj::MetaMapType) -> Result<(), String> {
         use super::super::obj::meta_get_string;
-        crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
+        let _claim = super::one_live_pane::may_start(&self.mstore, &self.block_id, &block_meta)?;
         let cmd = meta_get_string(&block_meta, super::META_KEY_CMD, "");
         if cmd.is_empty() {
             return Err("MSP controller: no cmd specified in block meta".to_string());
@@ -792,7 +806,19 @@ impl Controller for MspController {
         if workspace_server_is_ours(&cwd, &mcp_servers) {
             super::msp_workspace_mcp::carry_env_by_reference(&cwd, &env_vars);
         }
-        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })
+        self.spawn_process(cmd, args, Launch { working_dir, env_vars, mcp_servers, resume, model: chosen_model(&block_meta) })?;
+        super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
+        Ok(())
+    }
+}
+
+impl Controller for MspController {
+    fn start(&self, block_meta: super::super::obj::MetaMapType, _rt_opts: Option<serde_json::Value>, _force: bool) -> Result<(), String> {
+        let _one_at_a_time = self.start_lock.lock().unwrap();
+        if self.is_running() {
+            return Ok(());
+        }
+        self.start_now(block_meta)
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
@@ -802,6 +828,7 @@ impl Controller for MspController {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             Self::set_status(&mut inner, STATUS_DONE);
+            inner.stop_asked |= inner.kill_tx.is_some();
             inner.kill_tx.take()
         };
         self.health_monitor.note_turn_cut_off();

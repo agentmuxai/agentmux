@@ -63,7 +63,7 @@ pub const LAUNCH_BLOCKED_AT_META_KEY: &str = "agent:launch_blocked_at_ms";
 pub const LAUNCH_BLOCKED_SIGN_IN: &str = "sign_in";
 
 /// The pane's launch stopped at "needs sign-in" and has not registered since.
-fn launch_blocked_on_sign_in(block: &Block) -> bool {
+pub fn launch_blocked_on_sign_in(block: &Block) -> bool {
     crate::backend::obj::meta_get_string(&block.meta, LAUNCH_BLOCKED_META_KEY, "") == LAUNCH_BLOCKED_SIGN_IN
 }
 
@@ -171,8 +171,8 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
 
 /// The block's state now: its controller's runtime status and the block's
 /// `term:awaiting_user` and `agent:last_failure`. `None` without a controller
-/// (unless its launch stopped at "needs sign-in": `signed_out`), or when the
-/// block can't be read.
+/// (unless its launch stopped at "needs sign-in": `signed_out`, which also holds
+/// for a controller that has run no process), or when the block can't be read.
 pub fn current_state(mstore: &Store, block_id: &str) -> Option<AgentState> {
     current_state_at(mstore, block_id, agentmux_common::time::now_ms_u64())
 }
@@ -192,11 +192,17 @@ pub fn current_state_at(mstore: &Store, block_id: &str, now_ms: u64) -> Option<A
     };
     let status = controller.get_runtime_status();
     let block = mstore.get::<Block>(block_id).ok()??;
+    // The launch can stop at sign-in after `agent.open` made the controller: until a process has run, the pane's mark holds.
+    if status.shellprocstatus == blockcontroller::STATUS_INIT && !status.turn_active && launch_blocked_on_sign_in(&block) {
+        return Some(AgentState::SignedOut);
+    }
+    // An exit that was asked for is a normal end, whatever code the kill left.
+    let asked = blockcontroller::asked_exit::exit_was_asked_for(controller.as_ref());
     decide(&StateInputs {
         controller_type: controller.controller_type(),
         turn_active: status.turn_active,
         process_status: &status.shellprocstatus,
-        exit_code: status.shellprocexitcode,
+        exit_code: if asked { 0 } else { status.shellprocexitcode },
         // The pane's flag, or srv's own record of a request parked for the user: the second holds
         // with no window showing the agent (a headless or parked one).
         awaiting_user: crate::backend::obj::meta_get_bool(&block.meta, META_AWAITING_USER, false) || controller.awaiting_user_reply(),
@@ -906,6 +912,29 @@ mod tests {
         assert!(unavailable_of_block(&store, None, &plain, 9_000).is_none());
         let other = insert_block(&store, &[(LAUNCH_BLOCKED_META_KEY, serde_json::json!("something_else"))]);
         assert_eq!(current_state_at(&store, &other, 9_000), None);
+    }
+
+    /// `agent.open` can make the controller before the pane's launch stops at sign-in: no process has run, so the
+    /// pane's word still holds. Without this the agent read as idle until the app restarted.
+    #[test]
+    fn a_pane_stopped_at_sign_in_is_signed_out_while_its_controller_has_run_nothing() {
+        let store = store();
+        let at = 5_000_u64;
+        let blocked = insert_block(
+            &store,
+            &[
+                (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(at)),
+            ],
+        );
+        test_support::register_stub(&blocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
+        assert_eq!(current_state_at(&store, &blocked, 9_000), Some(AgentState::SignedOut));
+        let unavailable = unavailable_of_block(&store, None, &blocked, 9_000).expect("unavailable");
+        assert_eq!((unavailable.code, unavailable.since_ms), (FailureClass::Auth, at));
+
+        let unblocked = insert_block(&store, &[]);
+        test_support::register_stub(&unblocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
+        assert_eq!(current_state_at(&store, &unblocked, 9_000), Some(AgentState::Idle));
     }
 
     #[test]

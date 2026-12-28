@@ -664,4 +664,24 @@ describe("held input", () => {
         expect(p.sent).toEqual(["hi"]);
         p.dispose();
     });
+
+    it("keeps a message typed during a retry wait held while the resent turn runs, then sends it after", async () => {
+        const p = makePane({ api: "online" });
+        p.setRetrying(true);
+        await p.ui.submit("typed during wait");
+        expect(p.sent).toEqual([]);
+        expect(p.ui.held().map((m) => m.text)).toEqual(["typed during wait"]);
+        // srv sends the retried turn (working -> true) before clearing the retry banner (retrying -> false).
+        p.setWorking(true);
+        p.setRetrying(false);
+        await flush();
+        expect(p.sent).toEqual([]);
+        expect(p.ui.held().map((m) => m.text)).toEqual(["typed during wait"]);
+        // Once the resent turn finishes, the held message goes out under its own row.
+        p.setWorking(false);
+        await flush();
+        expect(p.sent).toEqual(["typed during wait"]);
+        expect(p.ui.held()).toEqual([]);
+        p.dispose();
+    });
 });

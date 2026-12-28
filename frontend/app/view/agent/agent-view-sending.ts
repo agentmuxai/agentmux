@@ -73,6 +73,7 @@ export function useSending(p: {
         quickFork: () => quickForkAgent(model), // /fork, like the context menu's Quick Fork
         askSideQuestion: (question: string) => askSideQuestion(model.blockId, question, paneModel.document()), // /btw
         onSent: () => late.scrollToBottom?.("sent"),
+        retrying: () => late.isRetrying?.() ?? false,
         pendingMessages: p.streams.pendingMessages,
     });
 

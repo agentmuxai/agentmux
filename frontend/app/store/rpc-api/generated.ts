@@ -290,6 +290,7 @@ import type { CommandInputHistorySearchData } from "@/types/rpc/CommandInputHist
 import type { CommandInputHistoryTrashData } from "@/types/rpc/CommandInputHistoryTrashData";
 import type { CommandInstallToolData } from "@/types/rpc/CommandInstallToolData";
 import type { CommandJektWaitingSyncData } from "@/types/rpc/CommandJektWaitingSyncData";
+import type { CommandLanComputersSetData } from "@/types/rpc/CommandLanComputersSetData";
 import type { CommandLanFirewallSetupData } from "@/types/rpc/CommandLanFirewallSetupData";
 import type { CommandLayoutIntentData } from "@/types/rpc/CommandLayoutIntentData";
 import type { CommandLayoutOpenData } from "@/types/rpc/CommandLayoutOpenData";
@@ -531,6 +532,8 @@ import type { IdentityAccount } from "@/types/rpc/IdentityAccount";
 import type { IdentityAccountAvailabilityResult } from "@/types/rpc/IdentityAccountAvailabilityResult";
 import type { IdentityAccountMoveAgentsReq } from "@/types/rpc/IdentityAccountMoveAgentsReq";
 import type { IdentityAccountMoveAgentsResult } from "@/types/rpc/IdentityAccountMoveAgentsResult";
+import type { IdentityAccountSetAddressReq } from "@/types/rpc/IdentityAccountSetAddressReq";
+import type { IdentityAccountSetAddressResult } from "@/types/rpc/IdentityAccountSetAddressResult";
 import type { IdentityAccountSetFailoverReq } from "@/types/rpc/IdentityAccountSetFailoverReq";
 import type { IdentityAccountSetFailoverResult } from "@/types/rpc/IdentityAccountSetFailoverResult";
 import type { IdentityAccountSignedInReq } from "@/types/rpc/IdentityAccountSignedInReq";
@@ -580,6 +583,8 @@ import type { JobsRunsResult } from "@/types/rpc/JobsRunsResult";
 import type { JobsSaveRequest } from "@/types/rpc/JobsSaveRequest";
 import type { JobsSaveResult } from "@/types/rpc/JobsSaveResult";
 import type { JobsUpdateDiffRequest } from "@/types/rpc/JobsUpdateDiffRequest";
+import type { LanComputersResult } from "@/types/rpc/LanComputersResult";
+import type { LanComputersSetResult } from "@/types/rpc/LanComputersSetResult";
 import type { LanFirewallSetupResult } from "@/types/rpc/LanFirewallSetupResult";
 import type { LaunchCost } from "@/types/rpc/LaunchCost";
 import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
@@ -689,6 +694,8 @@ import type { ReactiveRegistrationsResult } from "@/types/rpc/ReactiveRegistrati
 import type { RecordPageReq } from "@/types/rpc/RecordPageReq";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import type { RemoteComputersResult } from "@/types/rpc/RemoteComputersResult";
+import type { RemotePaneAskReq } from "@/types/rpc/RemotePaneAskReq";
+import type { RemotePaneAskResult } from "@/types/rpc/RemotePaneAskResult";
 import type { RemotePaneCloseReq } from "@/types/rpc/RemotePaneCloseReq";
 import type { RemotePaneForgetReq } from "@/types/rpc/RemotePaneForgetReq";
 import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
@@ -2088,6 +2095,10 @@ export const GeneratedApi = {
   RunsListCommand(client: RpcClient, data: RunsListRequest, opts?: RpcOpts): Promise<RunsListResult> {
     return client.rpcCall("runs.list", data, opts);
   },
+  // command "remotepane.ask"
+  RemotePaneAskCommand(client: RpcClient, data: RemotePaneAskReq, opts?: RpcOpts): Promise<RemotePaneAskResult> {
+    return client.rpcCall("remotepane.ask", data, opts);
+  },
   // command "remotepane.close"
   RemotePaneCloseCommand(client: RpcClient, data: RemotePaneCloseReq, opts?: RpcOpts): Promise<void> {
     return client.rpcCall("remotepane.close", data, opts);
@@ -2379,6 +2390,7 @@ export const GeneratedApi = {
       finished_limit?: number;
       boards_only?: boolean;
       counts_only?: boolean;
+      needs_tasks?: boolean;
       index_only?: boolean;
     },
     opts?: RpcOpts
@@ -4171,6 +4183,14 @@ export const GeneratedApi = {
   ): Promise<IdentityAccountSignedInResult> {
     return client.rpcCall("identity.account.signed_in", data, opts);
   },
+  // command "identity.account.set_address"
+  IdentityAccountSetAddressCommand(
+    client: RpcClient,
+    data: IdentityAccountSetAddressReq,
+    opts?: RpcOpts
+  ): Promise<IdentityAccountSetAddressResult> {
+    return client.rpcCall("identity.account.set_address", data, opts);
+  },
   // command "identity.account.set_failover"
   IdentityAccountSetFailoverCommand(
     client: RpcClient,
@@ -4182,6 +4202,18 @@ export const GeneratedApi = {
   // command "app.desktop"
   AppDesktopCommand(client: RpcClient, opts?: RpcOpts): Promise<DesktopEvent> {
     return client.rpcCall("app.desktop", {}, opts);
+  },
+  // command "lan.computers.list"
+  LanComputersListCommand(client: RpcClient, opts?: RpcOpts): Promise<LanComputersResult> {
+    return client.rpcCall("lan.computers.list", {}, opts);
+  },
+  // command "lan.computers.set"
+  LanComputersSetCommand(
+    client: RpcClient,
+    data: CommandLanComputersSetData,
+    opts?: RpcOpts
+  ): Promise<LanComputersSetResult> {
+    return client.rpcCall("lan.computers.set", data, opts);
   },
   // command "viewer.agent-hidden"
   ViewerAgentHiddenCommand(

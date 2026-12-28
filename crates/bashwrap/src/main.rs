@@ -71,6 +71,7 @@ mod container_verbs;
 mod bash_path;
 mod bash_wrap;
 mod gate;
+mod hold;
 mod cwd_state;
 mod exec_args;
 mod aws;
@@ -106,6 +107,11 @@ enum Command {
     /// to the AgentMux sidecar's MPS broker, and print the aggregated
     /// output on this process's stdout for Claude to capture.
     Exec(bash_wrap::Args),
+    /// Windows, started by this program itself: owns the terminal of one command, and keeps it open while something the
+    /// command started is still running (hold.rs).
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Hold,
     /// Read a PreToolUse JSON payload on stdin (from Claude Code) and
     /// emit a hook response that rewrites the command to invoke `exec`.
     Hook,
@@ -215,6 +221,10 @@ fn main() -> Result<()> {
     }
 
     let cli = Cli::parse();
+    #[cfg(windows)]
+    if let Command::Hold = &cli.command {
+        hold::own();
+    }
     // The git ones are synchronous, and git hooks run them on every ref update and index write of
     // an agent's git, so they start without an async runtime.
     match &cli.command {
@@ -244,6 +254,8 @@ fn main() -> Result<()> {
         Command::Precompact(args) => rt.block_on(precompact::run(args)),
         Command::Sessionstart(args) => rt.block_on(sessionstart::run(args)),
         // Handled above.
+        #[cfg(windows)]
+        Command::Hold => Ok(()),
         Command::GitCredential { .. } | Command::AwsCredentials { .. } | Command::GithubToken { .. } | Command::GithubOwnerTag { .. } | Command::GithubContainer { .. } | Command::GithubTextGuard { .. } | Command::GitHook { .. } | Command::GitEnv { .. } => Ok(()),
     }
 }

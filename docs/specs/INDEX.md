@@ -226,6 +226,12 @@ partial list.
 | [`SPEC_COMPACTION_STARTED_RECONCILIATION_RACE_2026_09_02`](SPEC_COMPACTION_STARTED_RECONCILIATION_RACE_2026_09_02.md) | Spec: `compaction_started` Arriving Before Turn-Phase Reconciliation Drops the Ping Permanently | implemented | 2026-09-02 |  |
 | [`SPEC_COMPACTION_DETECTION_AND_HANDLING_2026_07_31`](SPEC_COMPACTION_DETECTION_AND_HANDLING_2026_07_31.md) | Spec: Detecting and Handling Context Compaction in Agent Panes | none | 2026-07-31 |  |
 
+### connectors
+
+| Spec | Title | Status | Date | Replaces / replaced by |
+|---|---|---|---|---|
+| [`SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27`](SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md) | Connectors: one tile per vendor | active | 2026-12-27 |  |
+
 ### floating panes / drag-and-dock
 
 | Spec | Title | Status | Date | Replaces / replaced by |
@@ -287,7 +293,10 @@ than none. Add the line when you touch one and know which area it belongs to.
 
 | Spec | Title | Status | Date | Replaces / replaced by |
 |---|---|---|---|---|
+| [`SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27`](SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md) | Spec: Fleet rows, one wrapping line for the icon, name and every tag | implemented | 2026-12-27 |  |
 | [`SPEC_DEMO_MOCK_REPLIES_2026_12_26`](SPEC_DEMO_MOCK_REPLIES_2026_12_26.md) | Spec: the web demo answers you | living | 2026-12-26 |  |
+| [`SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26`](SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md) | Spec: One LAN pairing that carries a list of what the other computer may do | active | 2026-12-26 |  |
+| [`SPEC_PANE_TEAROFF_ACROSS_MONITORS_2026_12_26`](SPEC_PANE_TEAROFF_ACROSS_MONITORS_2026_12_26.md) | SPEC: A pane being torn off can be carried to another monitor | implemented | 2026-12-26 |  |
 | [`SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25`](SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md) | Large conversations and the compaction pass | active | 2026-12-25 |  |
 | [`SPEC_FACTORY_RULES_2026_12_24`](SPEC_FACTORY_RULES_2026_12_24.md) | SPEC: Factory rules: every agent knows its role and how work runs, without being reminded | living | 2026-12-24 |  |
 | [`SPEC_RELEASE_FOLLOWERS_2026_12_24`](SPEC_RELEASE_FOLLOWERS_2026_12_24.md) | Spec: what follows a release by itself | active | 2026-12-24 |  |

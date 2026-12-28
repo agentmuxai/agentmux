@@ -20,10 +20,64 @@ export interface LoginKeyEntryProps {
     subject: LoginSubject;
     /** The account that already keeps a key for this provider, when there is one. */
     savedKeyName?: string;
-    /** Saves the key; resolves with the error to show, or null when it was saved. */
-    onSave: (key: string) => Promise<string | null>;
+    /** Saves the key under its name; resolves with the error to show, or null when it was saved. */
+    onSave: (key: string, name: string) => Promise<string | null>;
     /** Uses the saved key; resolves with the error to show, or null. */
     onUseSaved: () => Promise<string | null>;
+}
+
+interface KeyRowProps {
+    service: string;
+    value: string;
+    busy: boolean;
+    error: string | null;
+    onInput: (value: string) => void;
+    onSave: (name: string) => void;
+    /** Asked to save with no name: nothing is sent, and the key stays in its box. */
+    onNoName: () => void;
+}
+
+/** The key's name and the key, with Save beside them. */
+function KeyRow(props: KeyRowProps): JSX.Element {
+    const [name, setName] = createSignal("");
+    const save = () => (name().trim() ? props.onSave(name()) : props.onNoName());
+    return (
+        <div class="in-app-login-key-row">
+            <Field layout="compact" label={t("login.keyName")} description={t("login.keyNameHelp")}>
+                <TextInput
+                    variant="plain"
+                    class="in-app-login-key-name"
+                    autocomplete="off"
+                    value={name()}
+                    disabled={props.busy}
+                    onInput={(e) => setName(e.currentTarget.value)}
+                />
+            </Field>
+            <Field
+                layout="compact"
+                label={t("login.keyField", { service: props.service })}
+                description={t("login.keyHelp", { service: props.service })}
+                error={props.error ?? undefined}
+            >
+                <TextInput
+                    variant="plain"
+                    class="in-app-login-key-input"
+                    type="password"
+                    autocomplete="off"
+                    spellcheck={false}
+                    value={props.value}
+                    disabled={props.busy}
+                    onInput={(e) => props.onInput(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter" && props.value.trim()) save();
+                    }}
+                />
+            </Field>
+            <Button className="grey solid" disabled={props.busy || !props.value.trim()} onClick={() => save()}>
+                {t("login.keySave")}
+            </Button>
+        </div>
+    );
 }
 
 export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
@@ -71,35 +125,15 @@ export function LoginKeyEntry(props: LoginKeyEntryProps): JSX.Element {
                         </Button>
                     }
                 >
-                    <div class="in-app-login-key-row">
-                        <Field
-                            layout="compact"
-                            label={t("login.keyField", { service: service() })}
-                            description={t("login.keyHelp", { service: service() })}
-                            error={error() ?? undefined}
-                        >
-                            <TextInput
-                                variant="plain"
-                                class="in-app-login-key-input"
-                                type="password"
-                                autocomplete="off"
-                                spellcheck={false}
-                                value={value()}
-                                disabled={busy()}
-                                onInput={(e) => setValue(e.currentTarget.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter" && value().trim()) void run(() => props.onSave(value()));
-                                }}
-                            />
-                        </Field>
-                        <Button
-                            className="grey solid"
-                            disabled={busy() || !value().trim()}
-                            onClick={() => run(() => props.onSave(value()))}
-                        >
-                            {t("login.keySave")}
-                        </Button>
-                    </div>
+                    <KeyRow
+                        service={service()}
+                        value={value()}
+                        busy={busy()}
+                        error={error()}
+                        onInput={setValue}
+                        onSave={(name) => void run(() => props.onSave(value(), name))}
+                        onNoName={() => setError(t("accountForm.keyNameRequired"))}
+                    />
                     <Show when={!subject()?.keyOnly}>
                         <Button className="grey" onClick={() => setOpen(false)}>
                             {t("login.keyBack")}

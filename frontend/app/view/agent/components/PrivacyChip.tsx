@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * "Limited": the mark on an agent whose provider or route the person trusts less (SPEC_PRIVACY_LEVEL_PER_PROVIDER, section
+ * "Privacy: limited": the mark on an agent whose provider or route the person trusts less (SPEC_PRIVACY_LEVEL_PER_PROVIDER, section
  * 4). Nothing for any other agent: the common case stays quiet. The hover names the cause, so the person knows which
  * setting to change (Settings › Advanced › Privacy level).
  */
@@ -41,11 +41,9 @@ export function PrivacyChip(props: PrivacyChipProps): JSX.Element {
     const limited = () => !!props.provider && agentPrivacy(settings(), props.provider, routeOf(props.meta)) === "limited";
     return (
         <Show when={limited()}>
-            <div class="privacy-chip-line">
-                <Tag tone="neutral" title={`${t("agent.privacy.limited.hint")} ${cause(settings(), props.provider!, routeOf(props.meta))}`}>
-                    <span data-testid="privacy-chip">{t("agent.privacy.limited.label")}</span>
-                </Tag>
-            </div>
+            <Tag tone="neutral" title={`${t("agent.privacy.limited.hint")} ${cause(settings(), props.provider!, routeOf(props.meta))}`}>
+                <span data-testid="privacy-chip">{t("agent.privacy.limited.label")}</span>
+            </Tag>
         </Show>
     );
 }

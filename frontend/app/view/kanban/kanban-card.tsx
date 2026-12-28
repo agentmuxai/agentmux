@@ -26,10 +26,12 @@ import {
     columnOf,
     isResearchKind,
     needsReason,
+    stayReason,
     prLabel,
     requestedBy,
     stageWord,
     waitingOn,
+    releaseOf,
 } from "./kanban-columns";
 import { refOf } from "./kanban-boards";
 import { DonePills } from "./kanban-done";
@@ -168,7 +170,7 @@ interface CardState {
 function createCardState(props: KanbanCardProps): CardState {
     const t = () => props.task;
     const column = createMemo(() => columnOf(t()));
-    const reason = createMemo(() => needsReason(t()));
+    const reason = createMemo(() => needsReason(t()) ?? stayReason(t()));
     // Equal by what it says: a new list of agents in which this card's agent is unchanged redraws nothing here.
     const who = createMemo(
         () => {
@@ -413,7 +415,7 @@ function StatusPills({ s }: { s: CardState }) {
             <Show when={column() === "needs" || column() === "review"}>
                 <Pill title={tr("kanbanBoard.card.whatItIs")}>{stageWord(t())}</Pill>
             </Show>
-            <Show when={t().card.pr?.released_in}>
+            <Show when={releaseOf(t())}>
                 {(tag) => (
                     <Pill icon="box" tone="ok" title={tr("kanbanBoard.card.shipped")}>
                         {tag()}

@@ -45,6 +45,20 @@
     visibility: hidden;
 }
 
+// The field where an address is typed for the agent's account (account-address-panel.tsx), above the strip's rows.
+.agent-composer-strip-address {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1);
+
+    > .ui-field {
+        flex: 1 1 200px;
+        min-width: 0;
+    }
+}
+
 // Hidden copies of each slot that has a compact form, in both forms, measured to pick the forms
 // (composer-forms-probes.tsx). Inert, out of the accessibility tree and out of layout.
 .agent-composer-strip-probes {
@@ -330,8 +344,9 @@
     }
 }
 
-// The jump to the person's last message, directly left of the View eye. It is in the strip at every pane width.
-.agent-composer-strip .agent-jump-last-message {
+// The jump to the person's last message, directly left of the View eye, and to the next one, left of that. They are in the
+// strip at every pane width.
+.agent-composer-strip :is(.agent-jump-last-message, .agent-jump-next-message) {
     flex: 0 0 auto;
 }
 

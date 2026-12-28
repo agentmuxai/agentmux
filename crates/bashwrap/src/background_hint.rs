@@ -1,10 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A job started with `&` ends with the Bash call that started it: only a call made with the tool's
-//! `run_in_background` keeps running. A model that does not know loses a download or a server and finds out
-//! later, with nothing in the output to say why. This module spots a command that starts such a job, so the
-//! call's output can say what happened and what to do.
+//! Where a call's terminal closes with the call (everywhere but on Windows, see `hold.rs`), a job started with `&` ends
+//! with it: only a call made with the tool's `run_in_background` keeps running. A model that does not know loses a
+//! download or a server and finds out later, with nothing in the output to say why. This module spots a command that
+//! starts such a job, so the call's output can say what happened and what to do.
 
 /// The line printed after the output of a call that started a job with `&`.
 pub const BACKGROUND_JOB_HINT: &str = "\n[agentmux] This command started a job with `&`. A job started that way ends when the Bash call ends. \

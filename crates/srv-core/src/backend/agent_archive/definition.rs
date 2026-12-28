@@ -11,6 +11,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::ArchiveError;
+use crate::backend::agent_backdrop::is_valid_stored;
+use crate::backend::agent_color::is_valid_agent_color;
 use crate::backend::agent_session::is_valid_definition_id;
 use crate::backend::storage::agent_cli_source::{AgentCliSource, CLI_SOURCE_SYSTEM};
 use crate::backend::storage::AgentDefinition;
@@ -75,6 +77,12 @@ pub struct PortableDefinition {
     /// destination decides whether it can honour it (`Agents import`, `Agents move`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_source: Option<String>,
+    /// Its border colour and backdrop (`ui:color`, `ui:backdrop`), so it looks the same where it arrives. An older
+    /// build drops the keys and says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<String>,
     /// The agent's own instructions, both kinds. An older build drops the keys and says so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soul: Option<String>,
@@ -107,6 +115,8 @@ pub const ALLOWED_KEYS: &[&str] = &[
     "cli_source",
     "soul",
     "agentmd",
+    "color",
+    "backdrop",
     "left_out",
     "source_os",
 ];
@@ -162,6 +172,8 @@ impl PortableDefinition {
             // Read from the side table by the builder, which has the store: a definition row does not carry it.
             cli_source: None,
             // Read and cleaned by the builder too.
+            color: None,
+            backdrop: None,
             soul: None,
             agentmd: None,
             left_out: None,
@@ -198,6 +210,9 @@ impl PortableDefinition {
                 oversize_instructions.push(kind);
             }
         }
+        // A look this build can't read is left behind: it is no reason to refuse the agent.
+        definition.color = definition.color.filter(|c| is_valid_agent_color(c));
+        definition.backdrop = definition.backdrop.filter(|b| is_valid_stored(b));
         definition.check()?;
         Ok(ParsedDefinition { definition, dropped, seat_role_dropped, oversize_instructions })
     }

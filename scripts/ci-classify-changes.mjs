@@ -142,7 +142,8 @@ const DOCS_ONLY_PATTERNS = [
  * must run the Rust legs: the ts-rs output and the schemas the srv tests regenerate and compare
  * (frontend/types/rpc/), the key table cef includes at build time, the manifest a srv test checks, and the widget
  * singleton file another srv test reads, the layout vectors a third reads, the text a new widgets.json starts with, which a
- * fourth parses, and the list of drop splits srv includes at build time. scripts/ci-classify-changes.test.mjs scans the crates for paths of frontend/ and fails when one is not listed here.
+ * fourth parses, the list of drop splits srv includes at build time, and the card-repository names a kanban
+ * test reads. scripts/ci-classify-changes.test.mjs scans the crates for paths of frontend/ and fails when one is not listed here.
  */
 const RUST_READS_FRONTEND = [
     /^frontend\/types\/rpc\//,
@@ -156,6 +157,7 @@ const RUST_READS_FRONTEND = [
     /^frontend\/layout\/lib\/drop-splits\.json$/,
     /^frontend\/app\/view\/drone\/drone-kinds\.generated\.json$/,
     /^frontend\/app\/view\/agent\/defaults\/free-route-models\.json$/,
+    /^frontend\/app\/view\/kanban\/repository-names\.json$/,
 ];
 
 /**

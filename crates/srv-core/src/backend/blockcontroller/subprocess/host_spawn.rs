@@ -559,8 +559,10 @@ impl SubprocessController {
             self_ref: self.self_ref.lock().unwrap().clone().unwrap_or_default(),
         };
         let result_slot = Arc::clone(&last_result_frame);
+        let runs = crate::backend::blockcontroller::one_live_pane::Process::started_in(&self.block_id);
         tokio::spawn(async move {
             let clean_exit = end.wait_for_exit(&mut child, kill_rx).await;
+            drop(runs);
             let run_failure = match clean_exit {
                 Some((exit_code, exit_signal)) => {
                     end.classify_clean_exit(

@@ -13,6 +13,8 @@ import { openVersionPanel } from "@/app/store/app-update";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { isFailure } from "@/app/selection/selection-machine";
 import { isInAWindow, revealBlock } from "@/app/util/reveal-block";
+import { sayIfNotOpened } from "@/app/element/link-failed";
+import { openKanbanTask } from "@/app/util/open-kanban-task";
 import { openSettingsAt } from "@/app/view/settings/open-settings";
 import { openVaultAt } from "@/app/view/vault/open-vault";
 import type { SummaryClick } from "./summary";
@@ -64,8 +66,12 @@ export async function goToSummaryRow(click: SummaryClick): Promise<void> {
             return goToVaultRequest(click.id, click.pane);
         case "swarm":
             return openViewForPerson("swarm");
-        case "kanban":
-            return openViewForPerson("kanban");
+        case "kanban": {
+            const task = click.task;
+            if (!task) return openViewForPerson("kanban");
+            const href = task.board ? `agentmux://kanban/board/${task.board}/task/${task.number}` : `agentmux://task/${task.number}`;
+            return sayIfNotOpened(href, openKanbanTask(task));
+        }
         case "app":
             return goToAnswerPlace(click.kind, click.key);
     }

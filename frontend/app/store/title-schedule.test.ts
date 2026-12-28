@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
     isReevaluationTurn,
     isTitleAged,
+    nextHumanTurn,
+    resetHumanTurns,
+    rewindHumanTurns,
     shouldRequestTitle,
     TITLE_AGED_AFTER_MS,
     TITLE_AGED_AFTER_TURNS,
@@ -87,5 +90,28 @@ describe("titleRequest", () => {
 
     it("an aged title is judged afresh on any message, scheduled or not", () => {
         for (const n of [1, 2, 3, 4, 5]) expect(titleRequest(true, n, true)).toBe("refresh");
+    });
+});
+
+describe("nextHumanTurn and rewindHumanTurns", () => {
+    const BLOCK = "block-rewind-test";
+
+    it("rewinds local turn count to previous turn number on failed send", () => {
+        resetHumanTurns(BLOCK);
+        expect(nextHumanTurn(BLOCK, null)).toBe(1);
+        expect(nextHumanTurn(BLOCK, 1)).toBe(2);
+        rewindHumanTurns(BLOCK, 1);
+        expect(nextHumanTurn(BLOCK, 1)).toBe(2);
+    });
+
+    it("resets local turn count when rewound to null / junk", () => {
+        resetHumanTurns(BLOCK);
+        expect(nextHumanTurn(BLOCK, null)).toBe(1);
+        rewindHumanTurns(BLOCK, null);
+        expect(nextHumanTurn(BLOCK, null)).toBe(1);
+        rewindHumanTurns(BLOCK, undefined);
+        expect(nextHumanTurn(BLOCK, null)).toBe(1);
+        rewindHumanTurns(BLOCK, -1);
+        expect(nextHumanTurn(BLOCK, null)).toBe(1);
     });
 });

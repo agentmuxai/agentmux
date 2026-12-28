@@ -15,6 +15,7 @@ import { setBlockMagnifyHidden } from "@/app/block/pane-magnify-hidden";
 import { setBlockMinimized } from "@/app/block/pane-minimized";
 import { agentMountForgotten, agentMountSettled, expectAgentMount } from "@/app/tab/agent-mount-watch";
 import { MOS } from "@/app/store/global";
+import { tabKeptInFront } from "@/app/store/tab-kept-in-front";
 import type { NodeModel } from "@/layout/index";
 import { paneStackIds } from "@/layout/lib/layoutNodeModels";
 import { memberAfter } from "@/layout/lib/stackMembers";
@@ -168,14 +169,25 @@ export function useDraggedTab(nodeModel: NodeModel): Accessor<string | undefined
  * (`memberAfter`, the rule its removal follows), so the pane already looks as the release leaves it and
  * nothing changes at the release. Only what is shown: the layout's own active tab is untouched, and it is
  * back in front if the drag ends with the tab still in the pane. Not while the tab's picture is being taken:
- * the picture is of the pane with the tab in front.
+ * the picture is of the pane with the tab in front. And the tab before the active one, while that is getting ready
+ * (store/tab-kept-in-front.ts).
  */
 export function useShownBlockId(nodeModel: NodeModel): Accessor<string> {
     return createMemo(() => {
         const active = nodeModel.activeBlockId?.() ?? nodeModel.blockId;
+        const before = tabKeptInFront(nodeModel.nodeId, active);
+        if (before && before !== active && paneStackIds(nodeModel).includes(before)) return before;
         const gone = paneCaptureInFlight() ? undefined : tabGoneFrom(nodeModel.layoutModel, nodeModel.nodeId);
         return (gone === active && memberAfter(paneStackIds(nodeModel), active)) || active;
     });
+}
+
+/** The pane's active tab while it gets ready behind the one still drawn: it works as if it were on screen. */
+export function useTabGettingReady(nodeModel: NodeModel, shownBlockId: Accessor<string>): Accessor<string | undefined> {
+    return () => {
+        const active = nodeModel.activeBlockId?.() ?? nodeModel.blockId;
+        return tabKeptInFront(nodeModel.nodeId, active) === shownBlockId() && active !== shownBlockId() ? active : undefined;
+    };
 }
 
 interface ViewModelSlot {

@@ -11,9 +11,11 @@
 //!   secret store.
 //! - [`host`] is the connection: pinned TLS, the token, and a signature on every read of a conversation and every
 //!   send.
+//! - [`by_list`] makes that pairing with no code, to a computer of mine whose person ticked Watch for this one.
 //! - [`pane`] is the channel for one remote agent: its feed, kept open while any pane shows it, and its lines in
 //!   memory ([`ring`]), never on disk.
 
+pub mod by_list;
 pub mod host;
 pub mod key;
 pub mod pane;

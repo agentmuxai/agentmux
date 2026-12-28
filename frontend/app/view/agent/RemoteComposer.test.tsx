@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-li
 import { afterEach, describe, expect, it } from "vitest";
 import { RemoteComposer } from "./RemoteComposer";
 import { createRemoteDrive } from "./remote-pane-drive";
+import { createSignal } from "solid-js";
 
 afterEach(() => cleanup());
 
@@ -26,11 +27,28 @@ function mount(opts: { grant?: string; live?: boolean; answers?: string[] } = {}
         },
     );
     drive.learn(opts.grant ?? "allowed");
-    const view = render(() => <RemoteComposer drive={drive} host={() => "Atrium"} agent={() => "Posa"} live={() => opts.live ?? true} />);
-    return { ...view, drive, sent };
+    const [ended, setEnded] = createSignal(false);
+    const [held, setHeld] = createSignal<string | undefined>(undefined);
+    const view = render(() => <RemoteComposer drive={drive} host={() => "Atrium"} agent={() => "Posa"} live={() => opts.live ?? true} ended={ended} held={held} />);
+    return { ...view, drive, sent, end: () => setEnded(true), hold: setHeld };
 }
 
 describe("RemoteComposer", () => {
+    it("while the other computer holds the view, says that and not that Can drive is off, and keeps unsent text", () => {
+        const view = mount();
+        view.drive.start();
+        fireEvent.input(screen.getByRole("textbox"), { target: { value: "half a thought" } });
+        view.drive.learn("off");
+        view.hold("Atrium is not letting this computer watch it now.");
+        expect(view.container.textContent).toContain("Atrium is not letting this computer watch it now.");
+        expect(view.container.textContent).not.toContain("has not let this computer drive");
+        expect(screen.queryByRole("button", { name: "Drive" })).toBeNull();
+        expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("half a thought");
+        view.drive.learn("allowed");
+        view.hold(undefined);
+        expect(screen.getByRole("button", { name: "Drive" })).toBeTruthy();
+    });
+
     it("opens watching: a Drive button and no text box", () => {
         mount();
         expect(screen.getByRole("button", { name: "Drive" })).toBeTruthy();
@@ -73,6 +91,43 @@ describe("RemoteComposer", () => {
         await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Atrium has no such agent any more."));
         expect(sent).toEqual(["hello"]);
         expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
+    });
+
+    it("keeps what was typed when the other computer unticks Drive, and has it in the box again when it ticks it", () => {
+        const { drive } = mount();
+        fireEvent.click(screen.getByRole("button", { name: "Drive" }));
+        fireEvent.input(screen.getByRole("textbox"), { target: { value: "half a thought" } });
+
+        drive.learn("off");
+        expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Stop driving" })).toBeNull();
+        const kept = screen.getByRole("textbox") as HTMLTextAreaElement;
+        expect([kept.value, kept.readOnly]).toEqual(["half a thought", true]);
+
+        drive.learn("allowed");
+        fireEvent.click(screen.getByRole("button", { name: "Drive" }));
+        const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+        expect([box.value, box.readOnly]).toEqual(["half a thought", false]);
+    });
+
+    it("has no driving foot once the view has ended, and leaves unsent text to be copied", () => {
+        const { end, container } = mount();
+        fireEvent.click(screen.getByRole("button", { name: "Drive" }));
+        fireEvent.input(screen.getByRole("textbox"), { target: { value: "not sent yet" } });
+
+        end();
+        expect(screen.queryByRole("button")).toBeNull();
+        expect(container.textContent).not.toContain("Driving");
+        const kept = screen.getByRole("textbox") as HTMLTextAreaElement;
+        expect([kept.value, kept.readOnly]).toEqual(["not sent yet", true]);
+    });
+
+    it("shows nothing to drive in a view that ended while only watching", () => {
+        const { end, container } = mount();
+        end();
+        expect(screen.queryByRole("button")).toBeNull();
+        expect(screen.queryByRole("textbox")).toBeNull();
+        expect(container.textContent).toBe("");
     });
 
     it("does not send while the feed is not live, by the button or by Enter", () => {

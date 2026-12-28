@@ -19,6 +19,19 @@ fn git_is_found_as_a_word_and_not_inside_another() {
     }
 }
 
+/// How long the agent waits is the timeout the call really runs with.
+#[test]
+fn the_agent_waits_for_the_timeout_the_call_ends_up_with() {
+    let waits = |input: Value, default_ms| waited_for(&input, default_ms);
+    assert_eq!(waits(json!({ "command": "cargo build" }), DEFAULT), Some(30_000), "the default");
+    assert_eq!(waits(json!({ "command": "cargo build", "timeout": 600_000 }), DEFAULT), Some(30_000), "clamped");
+    assert_eq!(waits(json!({ "command": "cargo build", "timeout": 5_000 }), DEFAULT), Some(5_000), "a short one stands");
+    assert_eq!(waits(json!({ "command": "git push" }), DEFAULT), Some(LONG_TIMEOUT_MS), "given a long one");
+    assert_eq!(waits(json!({ "command": "git push", "timeout": 90_000 }), DEFAULT), Some(90_000));
+    assert_eq!(waits(json!({ "command": "cargo build", "timeout": 90_000 }), None), Some(90_000), "no default");
+    assert_eq!(waits(json!({ "command": "cargo build" }), None), None, "not known");
+}
+
 /// The measured table (Claude Code 2.1.218): what the CLI stops at the timeout and what it moves.
 #[test]
 fn the_commands_the_cli_stops_are_told_from_the_ones_it_moves() {

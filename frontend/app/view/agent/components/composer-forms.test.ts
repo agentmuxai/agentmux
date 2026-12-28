@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
     ACCOUNT_BUDGETS,
     ACCOUNT_NAME_BUDGET,
+    ACCOUNT_SPARE_BUDGETS,
     COMPACT_ORDER,
     accountInitial,
     chooseCompactKeys,
@@ -14,6 +15,7 @@ import {
     foldLabelWidth,
     middleTruncate,
     shortContextText,
+    spareBudget,
 } from "./composer-forms";
 import { bestLines, lineCost } from "./composer-lines";
 
@@ -212,16 +214,16 @@ describe("middleTruncate", () => {
         expect(middleTruncate("Not logged in", 9)).toBe("Not logg…");
     });
 
-    it("keeps a key account's mark whole at every budget, cutting only the name", () => {
-        const long = "Research team shared evaluation key · API";
-        expect(middleTruncate(long, 15)).toBe("Research… · API");
-        expect(middleTruncate(long, 12)).toBe("Resea… · API");
-        expect(middleTruncate("Work key · API", 12)).toBe("Work… · API");
-        expect(middleTruncate("Work key · API", 7)).toBe("W · API");
+    it("drops a key account's mark before it cuts the name", () => {
         expect(middleTruncate("Work key · API", 14)).toBe("Work key · API");
+        expect(middleTruncate("Work key · API", 12)).toBe("Work key");
+        expect(middleTruncate("Work key · API", 8)).toBe("Work key");
+        expect(middleTruncate("Work key · API", 7)).toBe("Work k…");
+        const long = "Research team shared evaluation key · API";
+        expect(middleTruncate(long, 15)).toBe("Research team…");
         for (const budget of ACCOUNT_BUDGETS) {
             const cut = middleTruncate(long, budget);
-            expect(cut.endsWith("API")).toBe(true);
+            expect(cut).not.toContain("API");
             expect(cut.length).toBeLessThanOrEqual(budget);
         }
     });
@@ -475,6 +477,50 @@ describe("chooseForms with the strip's own widths, 200 to 900 px", () => {
         for (let available = 184; available <= 884; available++) {
             const { keys, account } = strip(110, 50, available);
             if (account === 1) expect(keys.has("seat"), `${available} px`).toBe(true);
+        }
+    });
+});
+
+describe("spareBudget: the account grows only into room nothing else needs", () => {
+    // 400 px is the address whole, 250 px cut to 40; the full form is FULL.auth.
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle: { 254: 400, 40: 250, 18: 120 } };
+    const spare = [254, 40] as const;
+    const at = (width: number, keys: string[] = []) => spareBudget(new Set(keys), FULL, COMPACT, rowsAt(width), ranked, spare);
+
+    it("takes the widest form that costs no line", () => {
+        expect(at(1000)).toBe(254);
+        expect(at(800)).toBe(40);
+        expect(at(672)).toBeUndefined();
+    });
+
+    it("counts the room the others' compact forms leave", () => {
+        expect(at(672, ["ctx"])).toBe(40);
+    });
+
+    it("grows nothing while the account is compact", () => {
+        expect(at(1000, ["auth"])).toBeUndefined();
+    });
+
+    it("never gives a form narrower than the full one", () => {
+        const narrow = { ...ranked, middle: { 254: FULL.auth - 1 } };
+        expect(spareBudget(new Set(), FULL, COMPACT, rowsAt(1000), narrow, spare)).toBeUndefined();
+    });
+});
+
+describe("middleTruncate: an address two accounts share", () => {
+    const shared = "taylor.somebody@project-one.iam.example.com (Acme Team)";
+
+    it("keeps the organisation in every form wider than the full one", () => {
+        for (const budget of ACCOUNT_SPARE_BUDGETS.filter((b) => b < shared.length)) {
+            expect(middleTruncate(shared, budget), `at ${budget}`).toMatch(/….* \(Acme Team\)$/);
+        }
+        expect(middleTruncate(shared, 56)).toBe(shared);
+        expect(middleTruncate(shared, 48)).toBe(`${middleTruncate("taylor.somebody@project-one.iam.example.com", 36)} (Acme Team)`);
+    });
+
+    it("keeps within the budget where the organisation and four characters of the address fit", () => {
+        for (let budget = 23; budget < shared.length; budget++) {
+            expect(middleTruncate(shared, budget).length, `at ${budget}`).toBeLessThanOrEqual(budget);
         }
     });
 });

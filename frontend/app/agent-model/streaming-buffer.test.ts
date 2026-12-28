@@ -237,10 +237,21 @@ describe("turnScopedFrontier", () => {
         expect(ids(nodes, turnScopedFrontier(nodes, { maxNodes: Infinity, maxBytes: budget - 1 }))).toEqual(["b3", "last"]);
     });
 
-    it("the ceiling never moves past a node that is still in progress", () => {
-        const nodes = [user("u1"), tool("t1", "running"), ...range(60)];
+    it("the ceiling does not move past a node that is still in progress, up to twice the ceiling", () => {
+        const nodes = [user("u1"), tool("t1", "running"), ...range(15)];
         const at = turnScopedFrontier(nodes, { maxNodes: 10, maxBytes: Infinity });
         expect(nodes[at].id).toBe("t1");
+    });
+
+    it("a node still in progress further back than twice the ceiling holds nothing", () => {
+        const nodes = [user("u1"), tool("t1", "running"), ...range(18_000)];
+        expect(nodes.length - turnScopedFrontier(nodes, { maxNodes: 40, maxBytes: Infinity })).toBe(40);
+    });
+
+    it("the same for the byte ceiling", () => {
+        const nodes = [user("u1"), tool("t1", "running"), big("b1", 300), big("b2", 300), big("b3", 300), md("last")];
+        const budget = nodeBytes(nodes[4]) + nodeBytes(nodes[5]);
+        expect(ids(nodes, turnScopedFrontier(nodes, { maxNodes: Infinity, maxBytes: budget }))).toEqual(["b3", "last"]);
     });
 
     it("always keeps at least the last node", () => {

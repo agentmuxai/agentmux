@@ -21,6 +21,7 @@ import {
     META_LIVE_PHRASE_AT,
     META_LIVE_PHRASE_SRC,
     META_RESTORED,
+    META_RESTORED_FROM_PROMPT,
     resolveSwarmLine,
     RESTORED_TOOLTIP,
     STATUS_NEEDS_YOU,
@@ -216,6 +217,30 @@ describe("resolveSwarmLine", () => {
             text: "Fix the login redirect",
             source: "heuristic",
         });
+    });
+
+    it("ranks a prompt-derived restored line after a newer heuristic message, while keeping it muted when alone", () => {
+        const withNewMessage = {
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+            [META_LAST_PROMPT]: "Update the docs",
+        };
+        expect(line({ meta: withNewMessage })).toEqual({ text: "Update the docs", source: "heuristic" });
+
+        const alone = {
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+        };
+        const resolved = line({ meta: alone });
+        expect(resolved).toEqual({ text: "Fix the login redirect", source: "restored" });
+        expect(isMutedLine(resolved)).toBe(true);
+
+        // A real older restored title still outranks a newer heuristic message.
+        const realTitle = {
+            [META_RESTORED]: "Set up CI for the docs site",
+            [META_LAST_PROMPT]: "Update the docs",
+        };
+        expect(line({ meta: realTitle })).toEqual({ text: "Set up CI for the docs site", source: "restored" });
     });
 
     it("describes what a running agent is doing when nothing else is known", () => {

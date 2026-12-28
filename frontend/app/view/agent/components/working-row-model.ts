@@ -12,6 +12,8 @@ import { TRIGGER_LEAD_IN_MS, triggerLeadIn } from "../turn-trigger-text";
 export interface AgentWorkingRowProps {
     loading: boolean;
     stopping?: boolean;
+    /** True when the turn that just ended finished in an error rather than completing normally. */
+    failed?: boolean;
     /** The pane's ambient (Haiku-written) session summary, or the CLI's own
      *  window-title topic when there isn't one yet — `readSwarmSummary` of the
      *  block meta, the same line the Swarm row shows. Shown in the left zone

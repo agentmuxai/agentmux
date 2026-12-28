@@ -110,6 +110,7 @@ pub(crate) fn forget(state: &AppState, install_id: &str) -> Response {
     if !classify::pinned_installs(state, &wan).iter().any(|p| p == install_id) {
         return no(StatusCode::NOT_FOUND, "no pin of this machine is bound to that one");
     }
+    crate::server::lan_computers::end_list(state, install_id, "operator", "forgotten here");
     if let Err(e) = wan.lan_pairing_end(install_id, now(), "me") {
         return no(StatusCode::INTERNAL_SERVER_ERROR, &format!("the choice could not be kept: {e}"));
     }

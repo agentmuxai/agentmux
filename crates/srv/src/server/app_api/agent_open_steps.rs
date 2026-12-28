@@ -5,18 +5,48 @@
 //! the code is moved from it unchanged.
 
 use super::*;
-use super::agent_open::{record_agent_open_launch, require_local_agent_row, resolve_cli_args, resolve_vendor_env_override, select_openable_agent, write_agent_config_files, AGENT_OPEN_INSTALL_WAIT_SECS};
+use super::agent_open::{and_list, record_agent_open_launch, require_local_agent_row, resolve_cli_args, resolve_vendor_env_override, select_openable_agent, write_agent_config_files, AGENT_OPEN_INSTALL_WAIT_SECS};
 
-/// Step 1: the definition to open, by id or name, with its provider settled.
-pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
+/// The agent `agent_ref` names (`select_openable_agent`), or why it is not opened here.
+pub(super) fn find_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
     let agents = state.mstore.agent_def_list()
         .map_err(|e| format!("agent.open: {e}"))?;
-    // An agent whose record this build cannot read has no row here to select: it is found by its id or name and refused with why,
-    // not reported as not found.
-    let mut agent = match select_openable_agent(&agents, agent_ref) {
-        Ok(found) => found.clone(),
-        Err(not_found) => return Err(unreadable_refusal(state, agent_ref).unwrap_or(not_found)),
-    };
+    match select_openable_agent(&agents, agent_ref) {
+        Ok(found) => Ok(found.clone()),
+        // An agent whose record this build cannot read has no row here to select: it is found by its id or name and refused with
+        // why, not reported as not found. Nor is one that runs on another computer.
+        Err(refused) => Err(unreadable_refusal(state, agent_ref)
+            .or_else(|| refused.starts_with("AGENT_NOT_FOUND").then(|| elsewhere_refusal(state, agent_ref)).flatten())
+            .unwrap_or(refused)),
+    }
+}
+
+/// The refusal for an agent that is not on this computer and that another one on the network lists, naming that computer.
+fn elsewhere_refusal(state: &AppState, agent_ref: &str) -> Option<String> {
+    let wanted = agent_ref.trim();
+    // A computer lists an agent by its route name: `Zed Bot` is `Zed-Bot` there.
+    let route = agentmux_common::slug::agent_route_name(wanted);
+    let mut listed_as = None;
+    let mut computers = std::collections::BTreeSet::new();
+    for peer in state.lan_discovery.listed_instances() {
+        if let Some(name) = peer.agents.iter().find(|a| a.eq_ignore_ascii_case(wanted) || a.eq_ignore_ascii_case(&route)) {
+            listed_as.get_or_insert_with(|| name.clone());
+            computers.insert(peer.hostname.trim().to_string());
+        }
+    }
+    let name = listed_as?;
+    let here = |c: &&String| c.eq_ignore_ascii_case(state.hostname.trim());
+    let others: Vec<&str> = computers.iter().filter(|c| !here(c) && !c.is_empty()).map(String::as_str).collect();
+    Some(match others.as_slice() {
+        [] if computers.iter().any(|c| here(&c)) => format!("AGENT_ELSEWHERE: {name} runs in another AgentMux on this computer"),
+        [] => format!("AGENT_ELSEWHERE: {name} runs on another computer"),
+        _ => format!("AGENT_ELSEWHERE: {name} runs on {}", and_list(&others)),
+    })
+}
+
+/// Step 1: the definition to open, by id, name or slug, with its provider settled.
+pub(super) fn pick_openable_agent(state: &AppState, agent_ref: &str) -> Result<AgentDefinition, String> {
+    let mut agent = find_openable_agent(state, agent_ref)?;
     // A definition a newer AgentMux wrote (or a damaged one) is not started from the older copy this channel may still hold: the
     // agent is kept as its record has it, and the reason is what the person is told.
     if let Some(why) = state.mstore.agent_def_unreadable_reason(&agent.id) {
@@ -485,6 +515,13 @@ pub(super) fn pane_identity_meta(mstore: &Store, agent: &AgentDefinition, provid
             }
         };
         meta.insert("frame:activebordercolor".to_string(), json!(&color));
+        // The agent's backdrop, saved the first time it has none; a terminal takes none.
+        if provider.controller_type != providers::ControllerType::Terminal {
+            use crate::backend::agent_backdrop::{for_new_pane, META_KEY};
+            if let Some(record) = for_new_pane(mstore, &agent.id, agent.is_seeded != 0, &color) {
+                meta.insert(META_KEY.to_string(), record);
+            }
+        }
     }
     meta.insert("agentProvider".to_string(), json!(&agent.provider));
     meta.insert("agentName".to_string(), json!(&agent.name));
@@ -570,6 +607,10 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     let target_block = empty_pane()?;
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
+        // Meta is merged: a backdrop left by an agent that was here before has to be cleared by name.
+        p.entry(crate::backend::agent_backdrop::META_KEY).or_insert(serde_json::Value::Null);
+        // A border pick of the pane's own stays, and the backdrop goes with the border.
+        crate::backend::agent_backdrop::follow_own_pick(mstore, &target_block.meta, p);
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
         let arriving: MetaMapType = p.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         p.extend(crate::backend::supervisor::control::carried_settings(&target_block.meta, &arriving));

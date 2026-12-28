@@ -68,6 +68,48 @@ pub(crate) fn asked_since_stop(block_id: &str) -> bool {
     ASKED_SINCE_STOP.lock().contains(block_id)
 }
 
+thread_local! {
+    static HELD_TRY: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `send`, a try of the held message `id`. A start fails at once, on the thread that asked for it, so a failure
+/// published meanwhile is this message's.
+pub fn as_held_try<T>(id: &str, send: impl FnOnce() -> T) -> T {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            HELD_TRY.set(self.0.take());
+        }
+    }
+    let _restore = Restore(HELD_TRY.replace(Some(id.to_string())));
+    send()
+}
+
+/// The held message being tried on this thread, if one is.
+pub(crate) fn held_try() -> Option<String> {
+    HELD_TRY.with_borrow(Clone::clone)
+}
+
+/// The held messages whose lead has been told of a failed try: the tries after it say nothing.
+static TOLD_OF: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+pub(crate) fn note_told(id: &str) {
+    let mut told = TOLD_OF.lock();
+    if told.len() > 4096 {
+        told.clear();
+    }
+    told.insert(id.to_string());
+}
+
+pub(crate) fn told_of(id: &str) -> bool {
+    TOLD_OF.lock().contains(id)
+}
+
+/// The held message `id` is over: whether its lead was told of a failed try of it.
+pub fn take_told(id: &str) -> bool {
+    TOLD_OF.lock().remove(id)
+}
+
 /// The block's stored failure, or `None` when it has none this build can read.
 pub(crate) fn stored(meta: &MetaMapType) -> Option<StoredFailure> {
     let f = meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE)?;

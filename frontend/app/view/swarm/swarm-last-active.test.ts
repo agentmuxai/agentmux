@@ -26,10 +26,10 @@ describe("lastActiveLabel", () => {
     it("says just now under a minute, then minutes, hours and days", () => {
         expect(lastActiveLabel(NOW - 20_000, NOW)).toBe("just now");
         expect(lastActiveLabel(NOW - 59_999, NOW)).toBe("just now");
-        expect(lastActiveLabel(NOW - 60_000, NOW)).toBe("1m ago");
-        expect(lastActiveLabel(NOW - 14 * MIN, NOW)).toBe("14m ago");
-        expect(lastActiveLabel(NOW - 125 * MIN, NOW)).toBe("2h ago");
-        expect(lastActiveLabel(NOW - 49 * 60 * MIN, NOW)).toBe("2d ago");
+        expect(lastActiveLabel(NOW - 60_000, NOW)).toBe("1m");
+        expect(lastActiveLabel(NOW - 14 * MIN, NOW)).toBe("14m");
+        expect(lastActiveLabel(NOW - 125 * MIN, NOW)).toBe("2h");
+        expect(lastActiveLabel(NOW - 49 * 60 * MIN, NOW)).toBe("2d");
     });
 
     it("never goes negative if the clock steps back", () => {
