@@ -184,7 +184,7 @@ const MAX_UNCLAIMED_OWNERS: usize = 4096;
 pub(crate) struct TaskFeed {
     pending: HashMap<String, Pending>,
     owners: HashMap<String, String>,
-    /// When its CLI started, or a moment later.
+    /// When its CLI started.
     cli_started_at_ms: i64,
 }
 

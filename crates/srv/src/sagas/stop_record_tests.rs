@@ -219,19 +219,28 @@ async fn a_background_call_nobody_knows_the_pid_of_ends_with_the_stop_and_one_ma
         tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         blockcontroller::register_controller(&id, std::sync::Arc::new(Stopping { block_id: id.clone(), meanwhile: Box::new(|| Ok(())) }));
         // The agent is started again while its stop still clears up, and makes a call.
-        let (st, again) = (state.clone(), id.clone());
-        let new_call = later.clone();
+        let ends = also_background && !in_container;
+        let (st, again, new_call) = (state.clone(), id.clone(), later.clone());
+        let (stopped, has_stopped) = tokio::sync::oneshot::channel::<()>();
         let made = tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            // Once the stop has said that the agent's work ended with it, or is over where it doesn't say so.
+            if ends {
+                while !ended_with_its_cli(&again, before) {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            } else {
+                has_stopped.await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             let now = agentmux_common::time::now_ms();
             st.mstore.background_task_observe(&new_call, &again, "a new build", now, now).unwrap();
             now
         });
         stop(&state, &id, true, Some(also_background)).await.unwrap();
         blockcontroller::take_controller(&id);
+        let _ = stopped.send(());
         let made_at = made.await.unwrap();
         let status = |call: &str| state.mstore.background_task_get(call).unwrap().unwrap().status;
-        let ends = also_background && !in_container;
         let wanted = if ends { BackgroundTaskStatus::Stopped } else { BackgroundTaskStatus::Running };
         let case = format!("also_background {also_background}, in_container {in_container}");
         assert_eq!(status(&call), wanted, "{case}");

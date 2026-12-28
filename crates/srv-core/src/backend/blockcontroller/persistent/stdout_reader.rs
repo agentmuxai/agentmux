@@ -39,6 +39,8 @@ pub(super) struct StdoutReaderCtx {
     pub(super) sent_prompts: crate::backend::cli_native::sent::SentPrompts,
     /// The model API this pane's CLI calls, which its frames report on (`connectivity`).
     pub(super) model_api: crate::connectivity::Service,
+    /// When the CLI was started, which this task may be long after.
+    pub(super) cli_started_at_ms: i64,
 }
 
 /// The stdout reader task: what its context carries, and what it builds up across lines.
@@ -183,12 +185,13 @@ impl StdoutReader {
             forked_from_read,
             sent_prompts,
             model_api,
+            cli_started_at_ms,
         } = ctx;
         let stats = super::super::session_stats::SessionStatsAccumulator::new(block_id_read.clone());
         // The CLI's own `task_started`/`task_updated`/`task_notification`
         // lines drive the background-task registry, including tasks a
         // subagent owns (see `background_task_feed.rs`).
-        let task_feed = crate::backend::background_task_feed::TaskFeed::of_a_cli_started_at(agentmux_common::time::now_ms());
+        let task_feed = crate::backend::background_task_feed::TaskFeed::of_a_cli_started_at(cli_started_at_ms);
         // Clears its retry when dropped, so also when this task is aborted.
         let api_retry =
             crate::backend::agent_api_retry::ApiRetryReader::new(&block_id_read, my_generation_read, broker_read.clone());
