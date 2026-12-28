@@ -336,16 +336,16 @@ export const DEEPLINK_REGISTRY: DeepLinkRegistry = {
                             kind: "enum",
                             values: [
                                 {
-                                    id: "skills",
-                                    labelKey: "deeplinks.places.memory.skills"
-                                },
-                                {
                                     id: "global",
                                     labelKey: "deeplinks.places.memory.global"
                                 },
                                 {
                                     id: "personal",
                                     labelKey: "deeplinks.places.memory.personal"
+                                },
+                                {
+                                    id: "skills",
+                                    labelKey: "deeplinks.places.memory.skills"
                                 },
                                 {
                                     id: "dreams",
