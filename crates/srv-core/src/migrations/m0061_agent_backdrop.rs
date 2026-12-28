@@ -10,7 +10,8 @@
 //! from one that never had one, so it gets one once; from then on None is saved with the agent.
 //!
 //! It never stops the start: what can't be read or written is skipped and logged, and opening the agent saves the
-//! same default. A backdrop already saved with an agent is never changed.
+//! same default. An agent's shared definition may be newer than this data folder's copy of it, so nothing in it
+//! changes but the backdrop, and only where it has none; where it has one, that is the agent's choice here too.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -46,7 +47,7 @@ impl Migration for M0061AgentBackdrop {
         }
         let done = Store::open(&ctx.channel_store_path).and_then(|store| {
             attach_shared_definitions(&store);
-            apply(&store, &|content| store.agent_content_set(content))
+            apply(&store, &|content| store.agent_content_give(content))
         });
         if let Err(e) = done {
             tracing::warn!(error = %e, "agent_backdrop: not done; an agent gets its backdrop when it is next opened");
@@ -66,8 +67,8 @@ fn attach_shared_definitions(store: &Store) {
     }
 }
 
-/// `save` writes an agent's content; a test makes it fail for one agent.
-fn apply(store: &Store, save: &dyn Fn(&AgentContent) -> Result<(), StoreError>) -> Result<(), StoreError> {
+/// `save` gives an agent its backdrop and says which is then in force; a test makes it fail for one agent.
+fn apply(store: &Store, save: &dyn Fn(&AgentContent) -> Result<String, StoreError>) -> Result<(), StoreError> {
     let agents = store.agent_def_list()?;
     // All the panes are read before any agent is given one: a pick that can't be seen must not be written over.
     let mut blocks = store.get_all::<Block>()?;
@@ -92,7 +93,7 @@ fn give(
     store: &Store,
     agent: &AgentDefinition,
     panes: Vec<Block>,
-    save: &dyn Fn(&AgentContent) -> Result<(), StoreError>,
+    save: &dyn Fn(&AgentContent) -> Result<String, StoreError>,
 ) -> Result<(), StoreError> {
     let content = |content_type: &str| -> Result<Option<String>, StoreError> {
         Ok(store
@@ -100,21 +101,16 @@ fn give(
             .map(|c| c.content.trim().to_string())
             .filter(|c| !c.is_empty()))
     };
-    let saved = match content(CONTENT_TYPE)? {
-        Some(saved) => saved,
-        None => {
-            let value = common_pick(&panes).unwrap_or_else(|| FOLLOW_BORDER.to_string());
-            save(&AgentContent {
-                agent_id: agent.id.clone(),
-                content_type: CONTENT_TYPE.to_string(),
-                content: value.clone(),
-                updated_at: agentmux_common::time::now_ms(),
-            })?;
-            value
-        }
-    };
-    // With a pick of its own, or none, the panes stay as the person has them.
-    if saved != FOLLOW_BORDER {
+    let value = content(CONTENT_TYPE)?.or_else(|| common_pick(&panes)).unwrap_or_else(|| FOLLOW_BORDER.to_string());
+    let saved = save(&AgentContent {
+        agent_id: agent.id.clone(),
+        content_type: CONTENT_TYPE.to_string(),
+        content: value.clone(),
+        updated_at: agentmux_common::time::now_ms(),
+    })?;
+    // With a pick of its own, or none, the panes stay as the person has them; one the shared definition already had
+    // reaches the panes with none.
+    if saved != FOLLOW_BORDER && saved == value {
         return Ok(());
     }
     let color = content("ui:color")?.unwrap_or_default();
@@ -122,7 +118,7 @@ fn give(
         if pane.meta.contains_key(META_KEY) || !obj::meta_get_string(&pane.meta, "bg", "").is_empty() {
             continue;
         }
-        if let Some(record) = record_for(FOLLOW_BORDER, &border_color(&pane, &color)) {
+        if let Some(record) = record_for(&saved, &border_color(&pane, &color)) {
             pane.meta.insert(META_KEY.to_string(), record);
             if let Err(e) = store.update(&mut pane) {
                 tracing::warn!(block_id = %pane.oid, error = %e, "agent_backdrop: skipped a pane");
@@ -215,7 +211,7 @@ mod tests {
     }
 
     fn run(store: &Store) {
-        apply(store, &|content| store.agent_content_set(content)).unwrap();
+        apply(store, &|content| store.agent_content_give(content)).unwrap();
     }
 
     #[test]
@@ -321,7 +317,7 @@ mod tests {
             if content.agent_id == failing {
                 return Err(StoreError::NotFound);
             }
-            store.agent_content_set(content)
+            store.agent_content_give(content)
         })
         .unwrap();
 
@@ -397,15 +393,15 @@ mod tests {
         fn take(value: &mut Value, found: &mut Option<String>) {
             let Some(map) = value.as_object_mut() else { return };
             for (key, inner) in map.iter_mut() {
-                match inner.as_array_mut().filter(|_| key == "content") {
-                    Some(blobs) => blobs.retain(|blob| {
+                match inner {
+                    Value::Array(blobs) if key == "content" => blobs.retain(|blob| {
                         let ours = blob["content_type"] == CONTENT_TYPE;
                         if ours {
                             *found = blob["content"].as_str().map(str::to_string);
                         }
                         !ours
                     }),
-                    None => take(inner, found),
+                    other => take(other, found),
                 }
             }
         }
