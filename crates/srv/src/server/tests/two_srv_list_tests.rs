@@ -317,6 +317,31 @@ async fn a_taken_over_link_pairing_answers_to_the_list_on_the_watched_computer()
     assert!(old.hello().await.is_err(), "and its token is no longer taken");
 }
 
+/// The row left over from a pairing by link is older than the list's own: removing it ends that pairing and unticks
+/// nothing, and removing the list's own row unticks the computer as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_the_row_a_take_over_left_behind_unticks_nothing() {
+    let (host, own, mine) = host_with_my_computer();
+    host.allow_computers(true);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let linked = pair_by_link(peers, &link_to(&host), "laptop").await.unwrap();
+    tick(&host, &mine, true, true).await;
+    connect(peers, &host, &own, &SEED).await.unwrap();
+    let wan = crate::server::lan_computers::identity(&host.state).unwrap();
+
+    let (_, told) = crate::server::app_api::viewer::remove_impl(&host.state, &linked.device_id).unwrap();
+
+    assert_eq!(told, None, "there is nothing to tell it");
+    let grant = wan.lan_grant_get(&mine).unwrap();
+    assert!(grant.watch && grant.drive);
+    let left = host.state.mstore.viewer_device_list().unwrap();
+    assert_eq!(left.len(), 1);
+    let (_, told) = crate::server::app_api::viewer::remove_impl(&host.state, &left[0].device_id).unwrap();
+    assert_eq!(told.as_deref(), Some(mine.as_str()));
+    assert!(!wan.lan_grant_get(&mine).unwrap().watch);
+}
+
 /// Naming a device is not enough: only one signed for with that pairing's own key is filed under the computer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_device_the_computer_cannot_sign_for_stays_as_it_was() {
