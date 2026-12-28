@@ -98,8 +98,9 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     let mut start_here = false;
     // The agent as its message box knows it, which can be another id than the one its process goes by.
     let box_of = obj::meta_get_string(&block.meta, "agentId", "");
-    // From here on nothing typed there starts anything: the window sends what it holds by itself once the turn is over.
-    let leaving = running.as_deref().map(|holder| Leaving::start(holder, block_id));
+    // From here on nothing sent there starts anything: the window sends what it holds by itself once the turn is over, and other
+    // agents don't know of the move.
+    let leaving = running.as_deref().map(|holder| Leaving::start(&uid, holder, block_id));
     let give = |from: &str, to: &str, words| return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, from, to, words);
     // What the person typed there and nothing has run: taken first, as a stop empties Claude's queue and the others would start
     // the next message when the turn ends.

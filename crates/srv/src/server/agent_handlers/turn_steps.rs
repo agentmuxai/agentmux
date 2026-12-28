@@ -495,6 +495,20 @@ pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &cra
     blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
 }
 
+/// For an agent that runs one process per turn: the agent is this pane's until the turn has its process. Preparing one can take
+/// minutes (a container), and a message in a second pane of the agent must not start another meanwhile.
+pub(super) fn claim_turn(
+    deps: &AgentTurnDeps,
+    ctrl: &Arc<dyn blockcontroller::Controller>,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<Option<blockcontroller::one_live_pane::Claim>, String> {
+    if ctrl.controller_type() != blockcontroller::BLOCK_CONTROLLER_SUBPROCESS {
+        return Ok(None);
+    }
+    blockcontroller::one_live_pane::claim_turn(&deps.mstore, block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
+}
+
 /// A continuation of the Supervisor is looked at once more after the awaits that prepare a turn (the spawn environment, a
 /// container runtime), just before it is dispatched: when the pane was turned off or taken over meanwhile, it is dropped
 /// with `NO_LONGER_WANTED`, which the Supervisor settles without a notice. Any other message goes on.

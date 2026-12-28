@@ -39,7 +39,22 @@ pub fn install_cron_delivery(state: &AppState) {
 }
 
 /// Where a message for an agent block goes, and the routing of one, live in the core (`backend/agent_route.rs`).
-pub(crate) use crate::backend::agent_route::{route_agent_message_from, AgentRoute};
+pub(crate) use crate::backend::agent_route::AgentRoute;
+
+/// [`crate::backend::agent_route::route_agent_message_from`], unless the agent is leaving that pane: then the message goes with it.
+pub(crate) fn route_agent_message_from(
+    block_id: &str,
+    message: &str,
+    origin: Option<backend::blockcontroller::health::TurnInput>,
+    from: backend::message_origin::MessageOrigin,
+    inline: &[serde_json::Value],
+    expires_at_ms: Option<i64>,
+) -> Result<AgentRoute, String> {
+    if crate::server::leaving_pane::keep(block_id, message, &from, &[], expires_at_ms, false) {
+        return Ok(AgentRoute::Sent(reactive::SenderDelivery::Deferred));
+    }
+    crate::backend::agent_route::route_agent_message_from(block_id, message, origin, from, inline, expires_at_ms)
+}
 
 // Live delivery passes inline blocks (`route_agent_message_from`); the tests
 // route text alone.

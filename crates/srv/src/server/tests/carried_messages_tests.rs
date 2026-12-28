@@ -13,7 +13,7 @@ fn other(text: &str) -> WaitingOther {
 }
 
 fn next(agent: &Agent) -> Option<String> {
-    waiting_others::next_for(&agent.uid, 0).map(|m| m.text)
+    waiting_others::next_for(&agent.uid).map(|m| m.text)
 }
 
 /// The agent was handed to another computer, so every try is refused, for as long as that lasts. The pane says so once. The
@@ -113,4 +113,94 @@ async fn nothing_is_given_to_the_pane_an_agent_is_leaving() {
         assert_eq!(agent.starts(2).await, 2, "{kind}: once in each pane");
         end(&[&here, &holder]);
     }
+}
+
+/// What another agent sends while the move waits for the turn starts nothing in the pane the agent leaves, by either way a
+/// message takes. The agent gets it in its new pane, behind what waited before; what the person sent goes to the message box.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_others_send_during_a_move_goes_with_the_agent() {
+    use crate::backend::reactive::SenderDelivery;
+    use crate::bootstrap::{route_agent_message_from, AgentRoute};
+    for kind in ["acp", "msp", "app-server", "subprocess"] {
+        let state = test_state();
+        let Some(agent) = Agent::new(kind) else { return };
+        let holder = agent.pane(&state, None);
+        show(&state, &holder);
+        if kind == "subprocess" {
+            message(&state, &holder).await.unwrap();
+        }
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
+        from_agent(&state, &holder, "before").await;
+        let here = agent.pane(&state, Some(&holder));
+        show(&state, &here);
+        in_a_turn(&holder, true);
+        let moving = tokio::spawn({
+            let (state, here) = (state.clone(), here.clone());
+            async move { crate::server::agent_move_here::move_here(&state, &here).await }
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        from_agent(&state, &holder, "during one").await;
+        let route = route_agent_message_from(&holder, "during two", None, MessageOrigin::from_sender("agent1"), &[], None);
+        assert!(matches!(route, Ok(AgentRoute::Sent(SenderDelivery::Deferred))), "{kind}: it waits");
+        message(&state, &holder).await.unwrap();
+        let left = blockcontroller::get_controller(&holder).unwrap();
+        assert!(left.take_waiting_others().is_empty() && left.take_waiting_typed().is_empty(), "{kind}: nothing waits there");
+        assert!(!moving.is_finished(), "{kind}");
+
+        in_a_turn(&holder, false);
+        moving.await.unwrap().unwrap();
+        // The first starts a process of its own where each turn is one, and the others wait there for theirs.
+        let wanted = if kind == "subprocess" { vec!["during one", "during two"] } else { vec!["before", "during one", "during two"] };
+        let mut there = Vec::new();
+        for _ in 0..200 {
+            there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default().into_iter().map(|m| m.text));
+            if there.len() >= wanted.len() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert_eq!(there, wanted, "{kind}");
+        assert_eq!(next(&agent), None, "{kind}: each once");
+        assert_eq!(agent.starts(2).await, 2, "{kind}: once in each pane");
+        assert_ne!(status(&holder), "running", "{kind}");
+        end(&[&here, &holder]);
+    }
+}
+
+/// A message runs out of time after a try has failed, which the lead was told of: how it ended is told as well.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_expires_after_a_failed_try_is_followed_up() {
+    use crate::backend::worker_failure_note::{note_queued_for_test, take_failed_note};
+    let (state, uid) = (test_state(), format!("uid-{}", uuid::Uuid::new_v4()));
+    let id = format!("msg-{uid}");
+    let mut late = other("late");
+    late.origin.msg_id = Some(id.clone());
+    late.expires_at_ms = Some(agentmux_common::time::now_ms() - 1);
+    waiting_others::carry(&uid, vec![late], agentmux_common::time::now_ms());
+    note_queued_for_test(&id);
+    deliver(&state, &uid, "no-pane").await;
+    assert_eq!(take_failed_note(&id), None, "the note of the failed try was taken to be followed up");
+    assert!(!waiting_others::agents().contains(&uid));
+}
+
+/// A container is readied for one pane's turn, which can take minutes, and a message comes for the agent in a second pane: that
+/// one is refused and says where the agent is. A second message in the first pane is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_per_turn_agent_whose_turn_is_being_prepared_is_not_started_in_a_second_pane() {
+    let state = test_state();
+    let Some(agent) = Agent::new("subprocess") else { return };
+    let (first, second) = (agent.pane(&state, None), agent.pane(&state, None));
+    show(&state, &first);
+    show(&state, &second);
+    let meta = state.mstore.must_get::<Block>(&first).unwrap().meta;
+    let prepared = blockcontroller::one_live_pane::claim_turn(&state.mstore, &first, &meta).unwrap();
+    let refused = message(&state, &second).await.unwrap_err();
+    assert!(refused.contains("already open in another pane"), "{refused}");
+    assert!(says_open_elsewhere(&state, &second));
+    message(&state, &first).await.unwrap();
+    assert_eq!(agent.starts(1).await, 1);
+    drop(prepared);
+    let refused = message(&state, &second).await.unwrap_err();
+    assert!(refused.contains("already open in another pane"), "now the process says it: {refused}");
+    end(&[&first, &second]);
 }

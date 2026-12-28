@@ -1,29 +1,44 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What the person typed in a pane while its agent goes to another one (`agent_move_here`).
+//! What is sent to a pane while its agent goes to another one (`agent_move_here`).
 //!
 //! A message typed while the agent works waits in the pane's window, which sends it by itself once the turn ends. A move ends
 //! the turn, so that message would start the agent again in the pane it leaves. From the start of a move until its words are
 //! handed over, nothing typed starts anything there: it is kept here and goes to the message box the other waiting words go
 //! to. A window that is slower than the move says that it held the message, and that one goes after them.
+//!
+//! What another agent, a schedule or AgentMux sends meanwhile would start the agent there as well, and be cut off with it or keep
+//! it from leaving. It is kept too, and goes with the agent (`blockcontroller::waiting_others`).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use super::agent_handlers::AgentTurnDeps;
 use super::held_input::Typed;
+use crate::backend::blockcontroller::health::TriggerKind;
+use crate::backend::blockcontroller::waiting_others::{self, WaitingOther};
 use crate::backend::blockcontroller::{self, one_live_pane, persistent};
+use crate::backend::message_origin::{MessageOrigin, OriginRelation};
 use crate::backend::obj::{meta_get_string, Block};
-use crate::backend::rpc_types::CommandAgentInputData;
+use crate::backend::rpc_types::{AttachmentRef, CommandAgentInputData};
 use crate::sagas::return_typed;
 
 /// A pane its agent is leaving.
 struct Move {
+    agent: String,
     /// The pane the agent goes to.
     to: String,
     /// What was typed since, each with the id it was sent with.
     kept: Vec<(Option<String>, Typed)>,
+    /// What others sent since.
+    others: Vec<WaitingOther>,
+}
+
+impl Move {
+    fn carry_others(&mut self) {
+        waiting_others::carry(&self.agent, std::mem::take(&mut self.others), agentmux_common::time::now_ms());
+    }
 }
 
 static LEAVING: LazyLock<Mutex<HashMap<String, Move>>> = LazyLock::new(Default::default);
@@ -36,13 +51,13 @@ fn leaving() -> MutexGuard<'static, HashMap<String, Move>> {
 pub(crate) struct Leaving(String);
 
 impl Leaving {
-    pub(crate) fn start(from: &str, to: &str) -> Self {
-        leaving().entry(from.to_string()).or_insert_with(|| Move { to: to.to_string(), kept: Vec::new() });
+    pub(crate) fn start(agent: &str, from: &str, to: &str) -> Self {
+        leaving().entry(from.to_string()).or_insert_with(|| Move { agent: agent.to_string(), to: to.to_string(), kept: Vec::new(), others: Vec::new() });
         Self(from.to_string())
     }
 
     /// Give `waiting`, and behind it what was typed here meanwhile, with `give`. What is typed while it is given goes as well,
-    /// after that: only once nothing is left is the pane an ordinary one again.
+    /// after that: only once nothing is left is the pane an ordinary one again. What others sent is carried for the agent.
     pub(crate) fn hand_over(self, mut waiting: Vec<Typed>, give: impl Fn(Vec<Typed>)) {
         waiting.extend(self.take());
         give(waiting);
@@ -56,14 +71,20 @@ impl Leaving {
     }
 
     fn take(&self) -> Vec<Typed> {
-        let kept = leaving().get_mut(&self.0).map(|m| std::mem::take(&mut m.kept)).unwrap_or_default();
+        let kept = leaving()
+            .get_mut(&self.0)
+            .map(|m| {
+                m.carry_others();
+                std::mem::take(&mut m.kept)
+            })
+            .unwrap_or_default();
         kept.into_iter().map(|(_, typed)| typed).collect()
     }
 
     fn take_or_end(&self) -> Vec<Typed> {
         let mut all = leaving();
         if all.get(&self.0).is_some_and(|m| m.kept.is_empty()) {
-            all.remove(&self.0);
+            all.remove(&self.0).into_iter().for_each(|mut m| m.carry_others());
         }
         drop(all);
         self.take()
@@ -72,8 +93,23 @@ impl Leaving {
 
 impl Drop for Leaving {
     fn drop(&mut self) {
-        leaving().remove(&self.0);
+        leaving().remove(&self.0).into_iter().for_each(|mut m| m.carry_others());
     }
+}
+
+/// A message on its way to the agent in pane `block_id`, whoever sent it and by whatever way, before anything takes it. Kept
+/// (`true`) when the agent is leaving that pane.
+pub(crate) fn keep(block_id: &str, message: &str, from: &MessageOrigin, files: &[AttachmentRef], expires_at_ms: Option<i64>, resend: bool) -> bool {
+    let mut all = leaving();
+    let Some(going) = all.get_mut(block_id) else { return false };
+    let persons = from.kind == TriggerKind::User && !from.person.as_ref().is_some_and(|p| p.relation == OriginRelation::Other);
+    if persons {
+        going.kept.push((None, Typed { text: message.to_string(), files: files.to_vec(), ..Default::default() }));
+    } else {
+        going.others.push(WaitingOther { text: message.to_string(), origin: from.clone(), notes: Vec::new(), recorded: resend, expires_at_ms });
+    }
+    tracing::info!(block_id, to = %going.to, persons, "sent to a pane its agent is leaving: it goes with the agent");
+    true
 }
 
 /// A message for pane `cmd.blockid`, before anything runs for it. `None`: the pane has its agent, and the message is an

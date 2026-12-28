@@ -90,22 +90,23 @@ pub fn carry(agent: &str, messages: Vec<WaitingOther>, now_ms: i64) {
     carried().entry(agent.to_string()).or_default().messages.extend(messages.into_iter().map(|message| Carried { message, since_ms: now_ms }));
 }
 
-/// The first message carried for `agent`. It stays until [`given`] or given up ([`failed`]); one whose time has passed is dropped.
-pub fn next_for(agent: &str, now_ms: i64) -> Option<WaitingOther> {
+/// The first message carried for `agent`. It stays until [`given`] or given up ([`failed`]), or its time has passed
+/// ([`take_expired`]).
+pub fn next_for(agent: &str) -> Option<WaitingOther> {
+    carried().get(agent)?.messages.front().map(|c| c.message.clone())
+}
+
+/// The messages carried for `agent` whose time has passed: they are carried no more, and nothing gives them to it.
+pub fn take_expired(agent: &str, now_ms: i64) -> Vec<WaitingOther> {
     let mut all = carried();
-    let queue = all.get_mut(agent)?;
-    queue.messages.retain(|c| {
-        let over = now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
-        if over {
-            tracing::warn!(agent, msg_id = ?c.message.origin.msg_id, "a message that went with the agent was not delivered in its time; dropped");
-        }
-        !over
-    });
-    let first = queue.messages.front().map(|c| c.message.clone());
-    if first.is_none() {
+    let Some(queue) = all.get_mut(agent) else { return Vec::new() };
+    let is_over = |c: &Carried| now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
+    let (over, left): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut queue.messages).into_iter().partition(is_over);
+    queue.messages = left;
+    if queue.messages.is_empty() {
         all.remove(agent);
     }
-    first
+    over.into_iter().map(|c| c.message).collect()
 }
 
 /// Nothing more is to be done with `message`, the one [`next_for`] gave: the agent has it, or no try would get it there. How many

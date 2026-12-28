@@ -116,17 +116,31 @@ async fn look(state: &AppState, uid: &str) {
 async fn give_in_order(state: &AppState, uid: &str, block_id: &str) {
     let deps = AgentTurnDeps::from_state(state);
     while !lock(&MOVING).contains_key(uid) {
-        let Some(message) = waiting_others::next_for(uid, now_ms()) else { return };
+        end_expired(state, uid).await;
+        let Some(message) = waiting_others::next_for(uid) else { return };
         if !give(state, &deps, uid, block_id, &message).await {
             return;
         }
     }
 }
 
+fn id_of(uid: &str, message: &WaitingOther) -> String {
+    message.origin.msg_id.clone().unwrap_or_else(|| format!("carried:{uid}"))
+}
+
+/// Drop what is carried for agent `uid` and has run out of time, and tell whoever heard that a try had failed.
+async fn end_expired(state: &AppState, uid: &str) {
+    for message in waiting_others::take_expired(uid, now_ms()) {
+        let id = id_of(uid, &message);
+        tracing::warn!(uid, id, "a message that went with the agent was not delivered in its time; dropped");
+        jekt_held::tell_end(state, &id, uid, false, HeldEnd::Expired).await;
+    }
+}
+
 /// Give agent `uid` one message. Whether that one is done with, and the next can be given.
 async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str, message: &WaitingOther) -> bool {
     held_notes::put_back(block_id, message.notes.clone());
-    let id = message.origin.msg_id.clone().unwrap_or_else(|| format!("carried:{uid}"));
+    let id = id_of(uid, message);
     let said = Arc::new(Mutex::new(waiting_others::refusal(uid, block_id)));
     let turn = run_agent_turn_joining(deps, block_id.to_string(), message.text.clone(), None, TurnRegistration::Register, message.origin.clone(), Vec::new(), None, message.recorded);
     let mut turn = std::pin::pin!(TRYING.scope(Trying { uid: uid.to_string(), said: said.clone() }, turn));
@@ -179,6 +193,8 @@ pub(crate) fn install(state: &AppState) {
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
             for uid in waiting_others::agents() {
+                // Also of an agent that can't be reached, or whose next try is a while off.
+                end_expired(&state, &uid).await;
                 if waiting_others::due(&uid, now_ms()) {
                     look(&state, &uid).await;
                 }
