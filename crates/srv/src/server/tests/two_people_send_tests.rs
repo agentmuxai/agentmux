@@ -168,6 +168,8 @@ async fn send(from: &Computer, source: &By, target: &str, words: &str, answering
         message: words.into(),
         request_id: Some(uuid::Uuid::new_v4().to_string()),
         in_reply_to: answering.map(str::to_string),
+        // An agent's own process signs what it writes, the address and all: that must not be what goes to them.
+        lan_sig: Some("c2lnbmVkIG92ZXIgdGhlIGFkZHJlc3M=".to_string()),
         ..Default::default()
     };
     crate::server::reactive::deliver(&from.state, ReactiveAuthVia::FullAuthKey, &source.uid, req).await
