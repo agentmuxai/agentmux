@@ -358,6 +358,8 @@ const DRAWN_OR_NOT: &[(&str, &str, &str)] = &[
     ("text shown as dots", "<code style='-webkit-text-security:disc'>WORD</code>", "<code style='-webkit-text-security:none'>WORD</code>"),
     ("a word drawn in part", "<code><span>made_up_plain</span><span hidden>_silver_river</span></code>", "<code><span>made_up_plain</span><span>_silver_river</span></code>"),
     ("a frame that isn't drawn", "<iframe hidden srcdoc='<code>WORD</code>'></iframe>", "<iframe srcdoc='<code>WORD</code>'></iframe>"),
+    ("an invisible frame", "<iframe style='visibility:hidden' srcdoc='<code>WORD</code>'></iframe>", "<iframe style='visibility:visible' srcdoc='<code>WORD</code>'></iframe>"),
+    ("a frame in an invisible box", "<div style='visibility:hidden'><iframe srcdoc='<code>WORD</code>'></iframe></div>", "<div style='visibility:hidden'><iframe style='visibility:visible' srcdoc='<code>WORD</code>'></iframe></div>"),
     ("a see-through frame", "<iframe style='opacity:0' srcdoc='<code>WORD</code>'></iframe>", "<iframe style='opacity:0.9' srcdoc='<code>WORD</code>'></iframe>"),
     ("a second place, not drawn", "<p><code>WORD</code></p><p hidden><code>WORD</code></p>", "<p><code>WORD</code></p><p><code>WORD</code></p>"),
     ("code beyond the edge", "<code style='display:block;white-space:pre;width:200px;overflow:hidden'>made-up made-up made-up made-up made-up WORD</code>", "<code style='display:block;white-space:pre;width:200px;overflow:auto'>made-up made-up made-up made-up made-up WORD</code>"),
