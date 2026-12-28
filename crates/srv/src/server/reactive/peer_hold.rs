@@ -376,6 +376,10 @@ pub(crate) async fn replay_pass(state: &AppState) {
             .and_then(Result::ok)
             .unwrap_or_default();
         let Some(first) = rows.first() else { continue };
+        if key.starts_with(person_send::KEY_PREFIX) {
+            replay_person(state, &key, &rows).await;
+            continue;
+        }
         let name = key.trim_start_matches(PEER_KEY_PREFIX);
         // Asked for as the sender wrote it, as the live path does.
         let lan = state.lan_discovery.find_agent(&first.target_agent, &state.local_http_client).await;
@@ -394,6 +398,52 @@ pub(crate) async fn replay_pass(state: &AppState) {
                 break;
             }
         }
+    }
+}
+
+/// The messages held for one agent of another person (`person_send`). What allowed each is checked again now: one that
+/// may no longer go is dropped, its sender is told why, and nothing of it is sent.
+async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
+    let Some((person_id, agent)) = key.strip_prefix(person_send::KEY_PREFIX).and_then(|rest| rest.rsplit_once('|')) else { return };
+    for row in rows {
+        if spent(row, agentmux_common::time::now_ms()) {
+            settle(state, row, Sent::Gone).await;
+            continue;
+        }
+        let pairing = match person_send::standing(state, person_id, agent, &row.source_agent) {
+            Ok(pairing) => pairing,
+            Err(why) => {
+                drop_with_a_word(state, row, &why).await;
+                continue;
+            }
+        };
+        let Some(entry) = person_send::entry_to_send(state, &pairing.install_id) else { break };
+        let mut req = request_for(row);
+        req.forward_hops = 1;
+        let mut out = req.clone();
+        out.target_agent = agent.to_string();
+        out.message = late_message(row, agentmux_common::time::now_ms());
+        match person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held").await.0 {
+            ForwardOutcome::Delivered(_) => settle(state, row, Sent::Gone).await,
+            ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => settle(state, row, Sent::Gone).await,
+            // Their gate, or mine: what is shared, or that we are paired at all, has changed.
+            ForwardOutcome::Refused(body) if body["reason"] == "not_paired" || body["refused_reason"] == "not_paired" => {
+                drop_with_a_word(state, row, body["error"].as_str().unwrap_or("their computer refused it")).await
+            }
+            // Their computer is there and the agent is not running yet.
+            ForwardOutcome::Refused(body) if body["refused_reason"] == "not_running_here" => break,
+            ForwardOutcome::Refused(_) => settle(state, row, Sent::Refused).await,
+            ForwardOutcome::Stale | ForwardOutcome::NoAnswer | ForwardOutcome::Inconclusive => break,
+        }
+    }
+}
+
+/// Drops a held message and tells the agent that sent it, at its next turn.
+async fn drop_with_a_word(state: &AppState, row: &HeldJekt, why: &str) {
+    settle(state, row, Sent::Gone).await;
+    let note = format!("[AgentMux] Your message to {} (id {}) was not sent: {why}.", row.target_agent, row.request_id);
+    if let Err(e) = state.reactive_handler.hold_system_note(&row.source_agent, &format!("person-drop:{}", row.request_id), &note) {
+        tracing::info!(agent = %row.source_agent, reason = %e, "a held message to another person was dropped and its sender is not here to be told");
     }
 }
 

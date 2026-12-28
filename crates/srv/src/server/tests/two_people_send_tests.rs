@@ -1,0 +1,398 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A message to another person's agent, `name@handle`, between two srv instances paired as two people: each sends
+//! through its own delivery, and the other takes it through its own LAN routes. Between them stands a small server on a
+//! loopback port that is the other computer's address: it signs the install envelope with the sender's key, which a
+//! test process cannot do through the process-wide identity, and hands the request to the receiver's router unchanged.
+
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::http::Request;
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+use crate::backend::lan::discovery::LanInstance;
+use crate::backend::lan::envelope;
+use crate::backend::reactive::types::InjectionRequest;
+use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::lan_gate::people::SHARE_AGENT;
+use crate::server::tests::test_state;
+use crate::server::{AppState, ReactiveAuthVia};
+
+/// One person's computer.
+struct Computer {
+    state: AppState,
+    wan: Arc<WanIdentityStore>,
+    id: String,
+    seed: [u8; 32],
+    public: [u8; 32],
+    _dir: tempfile::TempDir,
+}
+
+fn computer() -> Computer {
+    let state = test_state();
+    let dir = tempfile::tempdir().unwrap();
+    let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
+    state.mstore.set_wan_identity(wan.clone());
+    let public = ed25519_dalek::SigningKey::from_bytes(&me.private_key).verifying_key().to_bytes();
+    Computer { id: me.instance_id, seed: me.private_key, public, state, wan, _dir: dir }
+}
+
+fn now() -> i64 {
+    agentmux_common::time::now_secs()
+}
+
+/// `here` has paired `there` as `relation`, the person there being `name`.
+fn pair(here: &Computer, there: &Computer, person: &str, name: &str, relation: Relation) {
+    here.wan
+        .lan_pairing_put(&Pairing {
+            install_id: there.id.clone(),
+            public_key: BASE64.encode(there.public),
+            host_hint: format!("{name}-laptop"),
+            person_id: person.into(),
+            person_name: name.into(),
+            nickname: name.into(),
+            relation,
+            made: Made::Code,
+            paired_at: now() - 100,
+            last_seen_at: now(),
+            seal: String::new(),
+        })
+        .unwrap();
+}
+
+/// An agent of `here`, registered and, when `running`, with a process that takes what it is sent.
+struct Agent {
+    name: String,
+    /// Its definition's id, which its token names.
+    uid: String,
+    lines: Option<tokio::sync::mpsc::Receiver<String>>,
+}
+
+fn agent(here: &Computer, prefix: &str, running: bool) -> Agent {
+    let name = format!("{prefix}-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+    let block_id = uuid::Uuid::new_v4().to_string();
+    let uid = uuid::Uuid::new_v4().to_string();
+    let mut def = crate::backend::storage::agents::test_agent_def(&uid, &name, "claude", "standalone", 1, "");
+    def.slug = String::new();
+    here.state.mstore.agent_def_insert(&mut def).unwrap();
+    assert_eq!(def.slug, name, "the name it signs as");
+    let mut block = crate::backend::obj::Block { oid: block_id.clone(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(uid));
+    block.meta.insert("agentProvider".into(), json!("claude"));
+    here.state.mstore.insert(&mut block).unwrap();
+    here.state.reactive_handler.register_agent(&name, &block_id, None).unwrap();
+    let lines = running.then(|| {
+        use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
+        let pane = Arc::new(PersistentSubprocessController::new("tab".to_string(), block_id.clone(), Some(here.state.broker.clone()), None, Some(here.state.mstore.clone()), Some(here.state.filestore.clone())));
+        let stdin = pane.take_stdin_for_test();
+        blockcontroller::register_controller(&block_id, pane);
+        stdin
+    });
+    Agent { name, uid, lines }
+}
+
+/// `from` shares its agent `name` with the person `person`, and `to` has been told: what a share does on both sides.
+fn share(from: &Computer, person: &str, to: &Computer, names: &[&str]) {
+    let shared: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+    from.wan.lan_shares_set(person, SHARE_AGENT, &shared, now()).unwrap();
+    let keys: Vec<(String, String)> = shared.iter().map(|n| (n.clone(), from.state.mstore.agent_lan_key_ensure(n).unwrap().public_key)).collect();
+    to.wan.lan_person_agents_set(&from.id, &keys, now()).unwrap();
+}
+
+/// The address `there` answers at, for requests of `from`. What it received is kept in the returned list.
+async fn address_of(there: &Computer, from: &Computer) -> (LanInstance, Arc<Mutex<Vec<Value>>>) {
+    let app = crate::server::build_router(there.state.clone());
+    let (seed, to, lan_key) = (from.seed, there.id.clone(), there.state.lan_key.clone());
+    let got: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let kept = got.clone();
+    let door = axum::Router::new().route(
+        "/agentmux/reactive/inject",
+        axum::routing::post(move |body: axum::body::Bytes| {
+            let (app, to, lan_key, kept) = (app.clone(), to.clone(), lan_key.clone(), kept.clone());
+            async move {
+                kept.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or_default());
+                let mut request = Request::builder()
+                    .method("POST")
+                    .uri("/agentmux/reactive/inject")
+                    .header("X-AuthKey", lan_key)
+                    .header("Content-Type", "application/json")
+                    .extension(axum::extract::ConnectInfo(std::net::SocketAddr::new("192.0.2.7".parse().unwrap(), 40000)));
+                for (name, value) in envelope::sign(&seed, "POST", "/agentmux/reactive/inject", &body, &to, now()) {
+                    request = request.header(name, value);
+                }
+                let answer = app.oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
+                let status = answer.status();
+                let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+                (status, [("Content-Type", "application/json")], bytes)
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, door).await.unwrap() });
+    (entry(there, port), got)
+}
+
+fn entry(there: &Computer, port: u16) -> LanInstance {
+    serde_json::from_value(json!({
+        "instance_id": "v0", "hostname": "elsewhere", "version": "0.60.101", "address": "127.0.0.1", "port": port,
+        "auth_key": there.state.lan_key, "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": there.id
+    }))
+    .unwrap()
+}
+
+/// Who is sending: the name its agent signs as, and the id its token names.
+#[derive(Clone)]
+struct By {
+    name: String,
+    uid: String,
+}
+
+impl Agent {
+    fn by(&self) -> By {
+        By { name: self.name.clone(), uid: self.uid.clone() }
+    }
+}
+
+/// `from`'s agent `source` sends `words` to `target`, as its own send does.
+async fn send(from: &Computer, source: &By, target: &str, words: &str, answering: Option<&str>) -> Value {
+    let req = InjectionRequest {
+        target_agent: target.into(),
+        source_agent: Some(source.name.clone()),
+        message: words.into(),
+        request_id: Some(uuid::Uuid::new_v4().to_string()),
+        in_reply_to: answering.map(str::to_string),
+        ..Default::default()
+    };
+    crate::server::reactive::deliver(&from.state, ReactiveAuthVia::FullAuthKey, &source.uid, req).await
+}
+
+/// The first line `agent`'s process is given that says `words`.
+async fn line(agent: &mut Agent, words: &str) -> String {
+    let lines = agent.lines.as_mut().expect("running");
+    loop {
+        let line = tokio::time::timeout(std::time::Duration::from_secs(5), lines.recv()).await.expect("a line in time").expect("a line");
+        if line.contains(words) {
+            return line;
+        }
+    }
+}
+
+fn nothing_came(agent: &mut Agent) -> bool {
+    agent.lines.as_mut().expect("running").try_recv().is_err()
+}
+
+const ANA: &str = "loc:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BEA: &str = "loc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+/// Two people's computers, paired with each other, each able to reach the other, each with one agent it shares.
+struct Two {
+    a: Computer,
+    b: Computer,
+    ada: Agent,
+    bo: Agent,
+    reached_b: Arc<Mutex<Vec<Value>>>,
+}
+
+async fn two_people(prefix: &str) -> Two {
+    let (a, b) = (computer(), computer());
+    pair(&a, &b, BEA, "bea", Relation::Other);
+    pair(&b, &a, ANA, "ana", Relation::Other);
+    let ada = agent(&a, &format!("{prefix}-ada"), true);
+    let bo = agent(&b, &format!("{prefix}-bo"), true);
+    share(&a, BEA, &b, &[&ada.name]);
+    share(&b, ANA, &a, &[&bo.name]);
+    let (at_b, reached_b) = address_of(&b, &a).await;
+    a.state.lan_discovery.seed_peers_for_test(vec![at_b]);
+    let (at_a, _) = address_of(&a, &b).await;
+    b.state.lan_discovery.seed_peers_for_test(vec![at_a]);
+    Two { a, b, ada, bo, reached_b }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_a_shared_agent_arrives_and_so_does_the_answer() {
+    let mut two = two_people("p2-both").await;
+    let (ada, bo) = (two.ada.by(), two.bo.by());
+
+    let answer = send(&two.a, &ada, &format!("{}@bea", bo.name), "hello bo", None).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    let got = line(&mut two.bo, "hello bo").await;
+    assert!(got.contains(&format!("{}@ana", ada.name)) && got.contains("person-verified"), "{got}");
+    let sent = two.reached_b.lock().unwrap()[0].clone();
+    assert_eq!(sent["target_agent"], bo.name.as_str(), "their computer is given the name, not the address");
+    assert!(sent.get("lan_sig_v2").is_none_or(Value::is_null) && sent.get("source_uid").is_none_or(Value::is_null), "{sent}");
+
+    let answer = send(&two.b, &bo, &format!("{}@ana", ada.name), "hello ada, I have your message", sent["request_id"].as_str()).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    let got = line(&mut two.ada, "hello ada").await;
+    assert!(got.contains(&format!("{}@bea", bo.name)), "{got}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_leaves_for_an_agent_that_is_not_shared_in_either_direction() {
+    let mut two = two_people("p2-unshared").await;
+    let (ada, bo) = (two.ada.by(), two.bo.by());
+    let other = agent(&two.a, "p2-unshared-other", false);
+    let hidden = agent(&two.b, "p2-unshared-hidden", true);
+
+    // Not an agent of theirs that they share.
+    let answer = send(&two.a, &ada, &format!("{}@bea", hidden.name), "hello", None).await;
+    assert_eq!((answer["success"].as_bool(), answer["refused"].as_bool()), (Some(false), Some(true)), "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("not shared with you"), "{answer}");
+    // Not from an agent of mine that I share: their computer takes no other.
+    let answer = send(&two.a, &other.by(), &format!("{}@bea", bo.name), "hello", None).await;
+    assert!(answer["error"].as_str().unwrap().contains("agents you share with them"), "{answer}");
+    // Files never.
+    let mut req = InjectionRequest { target_agent: format!("{}@bea", bo.name), source_agent: Some(ada.name.clone()), message: "a file".into(), request_id: Some(uuid::Uuid::new_v4().to_string()), ..Default::default() };
+    req.files = Some(Vec::new());
+    let answer = crate::server::reactive::deliver(&two.a.state, ReactiveAuthVia::FullAuthKey, &ada.uid, req).await;
+    assert_eq!(answer["success"], false, "{answer}");
+
+    assert!(two.reached_b.lock().unwrap().is_empty(), "nothing left this computer");
+    assert!(nothing_came(&mut two.bo));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_bare_name_is_never_sent_to_another_person() {
+    let mut two = two_people("p2-bare").await;
+    // Bo runs on the other person's computer only, as far as this computer's records say.
+    let _ = two.b.state.reactive_handler.unregister_agent(&two.bo.name);
+    let answer = send(&two.a, &two.ada.by(), &two.bo.name.clone(), "hello", None).await;
+    assert_ne!(answer["success"], true, "{answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty(), "{answer}");
+    assert!(nothing_came(&mut two.bo));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unpaired_or_revoked_computer_is_told_so_and_takes_nothing() {
+    let mut two = two_people("p2-unpair").await;
+    let (ada, bo) = (two.ada.by(), two.bo.name.clone());
+    // They end it: this side has not heard yet, and their computer refuses what it is sent.
+    two.b.wan.lan_pairing_end(&two.a.id, now(), "me").unwrap();
+    let answer = send(&two.a, &ada, &format!("{bo}@bea"), "hello", None).await;
+    assert_eq!(answer["success"], false, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("not paired"), "{answer}");
+    assert!(nothing_came(&mut two.bo));
+    // Heard here too: nothing is sent, and it says why.
+    let before = two.reached_b.lock().unwrap().len();
+    crate::server::lan_pairing::ops::end(&two.a.state, &two.b.id, "peer").unwrap();
+    let answer = send(&two.a, &ada, &format!("{bo}@bea"), "hello", None).await;
+    assert!(answer["error"].as_str().unwrap().contains("no longer paired with bea"), "{answer}");
+    assert_eq!(two.reached_b.lock().unwrap().len(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_people_of_one_handle_are_both_named_and_nothing_is_sent() {
+    let two = two_people("p2-same").await;
+    let c = computer();
+    pair(&two.a, &c, "loc:cccccccccccccccccccccccccccccccc", "bea", Relation::Other);
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "hello", None).await;
+
+    let error = answer["error"].as_str().unwrap();
+    let of = |id: &str| format!("bea-{}", &id[..4]);
+    assert!(error.contains("more than one person") && error.contains(&of(&two.b.id)) && error.contains(&of(&c.id)), "{answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty());
+    // Either of those handles means that one.
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@{}", two.bo.name, of(&two.b.id)), "hello", None).await;
+    assert_eq!(answer["success"], true, "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_goes_to_the_person_it_answers_whatever_their_handle_is_now() {
+    let mut two = two_people("p2-reply").await;
+    let (ada, bo) = (two.ada.by(), two.bo.by());
+    let sent = send(&two.b, &bo, &format!("{}@ana", ada.name), "are you there", None).await;
+    assert_eq!(sent["success"], true, "{sent}");
+    let got = line(&mut two.ada, "are you there").await;
+    assert!(got.contains(&format!("{}@bea", bo.name)), "{got}");
+    let msgid = sent["request_id"].as_str().unwrap().to_string();
+    // Ana now calls them something else, and calls someone else "bea".
+    let mut pairing = two.a.wan.lan_pairing_get(&two.b.id).unwrap().unwrap();
+    pairing.nickname = "beatrix".into();
+    two.a.wan.lan_pairing_put(&pairing).unwrap();
+    let c = computer();
+    pair(&two.a, &c, "loc:cccccccccccccccccccccccccccccccc", "bea", Relation::Other);
+
+    let answer = send(&two.a, &ada, &format!("{}@bea", bo.name), "I am here, go ahead", Some(&msgid)).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    line(&mut two.bo, "I am here, go ahead").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_of_my_own_comes_before_a_person_of_its_name_and_the_answer_says_so() {
+    let two = two_people("p2-mine").await;
+    let studio = computer();
+    pair(&two.a, &studio, ANA, "me", Relation::Own);
+    pair(&studio, &two.a, ANA, "me", Relation::Own);
+    let kit = agent(&studio, "p2-mine-kit", true);
+    let (at_studio, reached) = address_of(&studio, &two.a).await;
+    two.a.state.lan_discovery.seed_peers_for_test(vec![at_studio]);
+    // My other computer's name is the person's handle.
+    let mut own = two.a.wan.lan_pairing_get(&studio.id).unwrap().unwrap();
+    own.host_hint = "bea".into();
+    own.nickname = String::new();
+    two.a.wan.lan_pairing_put(&own).unwrap();
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", kit.name), "hello", None).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    assert!(answer["route_note"].as_str().unwrap().contains("your own computer bea"), "{answer}");
+    assert_eq!(reached.lock().unwrap().len(), 1);
+    assert!(two.reached_b.lock().unwrap().is_empty(), "the person was sent nothing");
+}
+
+/// The person rows kept for `b`'s agent `bo`.
+fn held(a: &Computer, bo: &str) -> Vec<crate::backend::storage::jekt_held::HeldJekt> {
+    a.state.mstore.jekt_held_for_target(&format!("peer:person|{BEA}|{bo}"), 10).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_held_while_their_computer_is_off_is_checked_again_when_it_goes() {
+    for what in ["nothing changed", "they stopped sharing", "unpaired", "i stopped sharing my agent"] {
+        let mut two = two_people(&format!("p2-held-{}", what.len())).await;
+        let (ada, bo) = (two.ada.by(), two.bo.name.clone());
+        let at_b = two.a.state.lan_discovery.get_all_instances();
+        // Their computer is off: it is not on the network.
+        two.a.state.lan_discovery.seed_peers_for_test(vec![entry(&two.a, 1)]);
+        let answer = send(&two.a, &ada, &format!("{bo}@bea"), "when you are back", None).await;
+        assert_eq!((answer["held"].as_bool(), answer["held_reason"].as_str()), (Some(true), Some("peer_offline")), "{what}: {answer}");
+        assert_eq!(held(&two.a, &bo).len(), 1, "{what}");
+        let id = held(&two.a, &bo)[0].request_id.clone();
+
+        crate::server::reactive::peer_hold::replay_pass(&two.a.state).await;
+        assert_eq!(held(&two.a, &bo).len(), 1, "{what}: still off, still kept");
+
+        match what {
+            "they stopped sharing" => two.a.wan.lan_person_agents_set(&two.b.id, &[], now()).unwrap(),
+            "unpaired" => {
+                crate::server::lan_pairing::ops::end(&two.a.state, &two.b.id, "me").unwrap();
+            }
+            "i stopped sharing my agent" => two.a.wan.lan_shares_set(BEA, SHARE_AGENT, &[], now()).unwrap(),
+            _ => {}
+        }
+        // It is back.
+        two.a.state.lan_discovery.seed_peers_for_test(at_b);
+        crate::server::reactive::peer_hold::replay_pass(&two.a.state).await;
+
+        assert!(held(&two.a, &bo).is_empty(), "{what}");
+        let told = two.a.state.reactive_handler.holds_system_note(&ada.name, &format!("person-drop:{id}"));
+        if what == "nothing changed" {
+            line(&mut two.bo, "when you are back").await;
+            assert!(!told);
+        } else {
+            assert!(two.reached_b.lock().unwrap().is_empty(), "{what}: never sent");
+            assert!(nothing_came(&mut two.bo), "{what}");
+            assert!(told, "{what}: the sender is told");
+        }
+    }
+}

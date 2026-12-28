@@ -37,14 +37,17 @@ const nameOf = (agents: ShareAgent[], entry: string) => agentFor(agents, entry)?
 /** This machine's agents as the window knows them: what Share offers, and what a share's entry is called. */
 export const rosterAgents = (): ShareAgent[] => agentRoster().map((a) => ({ id: a.slug || a.id, name: a.name?.trim() || a.slug || a.id }));
 
+/** The shares that cover an agent: not one kept under a name that more than one agent now goes by. */
+const covering = (p: Pairing) => p.shared.filter((entry) => !p.choose_again?.includes(entry));
+
 /** The agents of this machine to choose from, and Save: what this person's machine may reach. The whole list is sent, so it can also be emptied. */
 function SharePanel(props: { p: Pairing; agents: ShareAgent[]; actor: PairingActor; onDone: (notShared: string[]) => void }): JSX.Element {
-    const [chosen, setChosen] = createSignal<string[]>(props.p.shared.map((n) => (agentFor(props.agents, n)?.id ?? n).toLowerCase()));
+    const [chosen, setChosen] = createSignal<string[]>(covering(props.p).map((n) => (agentFor(props.agents, n)?.id ?? n).toLowerCase()));
     // What can be ticked: this machine's agents the window shows, and every agent already shared (a stopped one may not be in the list). A share is
     // replaced whole on Save, so an agent already shared is always offered and stays shared unless the person unticks it.
     const offered = createMemo(() => {
         const all = new Map(props.agents.map((a) => [a.id.toLowerCase(), a]));
-        for (const shared of props.p.shared) if (!agentFor(props.agents, shared)) all.set(shared.toLowerCase(), { id: shared, name: shared });
+        for (const shared of covering(props.p)) if (!agentFor(props.agents, shared)) all.set(shared.toLowerCase(), { id: shared, name: shared });
         return [...all.values()];
     });
     /** Two agents of one name are told apart by their ids. */
@@ -136,7 +139,7 @@ export function PairedRow(props: PairedRowProps): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
     const [notShared, setNotShared] = createSignal<string[]>([]);
-    const shared = () => props.p.shared.map((entry) => nameOf(props.agents ?? props.names ?? [], entry));
+    const shared = () => covering(props.p).map((entry) => nameOf(props.agents ?? props.names ?? [], entry));
     const own = () => props.p.relation === "own";
     const tick = useTick(REREAD_MS);
     const seen = () => (tick(), formatRelativeTime(props.p.last_seen_at * 1000, Date.now()));
@@ -174,11 +177,14 @@ export function PairedRow(props: PairedRowProps): JSX.Element {
             </div>
             <Show when={!own()}>
                 <div class="lan-pair-note" data-testid="lan-pair-shared">
-                    {props.p.shared.length > 0
+                    {shared().length > 0
                         ? t("lanPairing.youShare", { agents: shared().join(", ") })
                         : t("lanPairing.youShareNone", { name: pairingLabel(props.p) })}
                     {props.p.shared_with_me.length > 0 ? ` · ${t("lanPairing.theyShare", { agents: props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`).join(", ") })}` : ""}
                 </div>
+            </Show>
+            <Show when={!own() && props.p.choose_again?.length}>
+                <Notice tone="warning">{t("lanPairing.chooseAgain", { agents: (props.p.choose_again ?? []).join(", ") })}</Notice>
             </Show>
             <Show when={open() === "grants" && props.computers?.byInstall(props.p.install_id)}>
                 {(c) => <GrantPanel c={c()} computers={props.computers!} />}

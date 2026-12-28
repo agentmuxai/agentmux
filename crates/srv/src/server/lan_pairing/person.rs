@@ -106,7 +106,8 @@ async fn list(state: &AppState, me: &Me) -> Response {
             // What this machine shares with that person, and what that install shares with this one.
             let mine = store.as_ref().and_then(|w| w.lan_shares_get(&p.person_id, crate::server::lan_gate::people::SHARE_AGENT).ok()).unwrap_or_default();
             let theirs: Vec<String> = store.as_ref().and_then(|w| w.lan_person_agents_list(&p.install_id).ok()).unwrap_or_default().into_iter().map(|(name, _)| name).collect();
-            json!({ "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
+            let again = crate::server::lan_gate::people::unclear_shares(state, &p.person_id);
+            json!({ "choose_again": again, "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
         })
         .collect();
     let sessions = {

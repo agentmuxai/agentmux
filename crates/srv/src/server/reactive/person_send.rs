@@ -1,0 +1,203 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! A message to another person's agent, written `name@handle`
+//! (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` sections 5.2 and 6).
+//!
+//! Where it goes is read from this machine's pairing and from the list that person shared with it
+//! (`lan_gate::address`): no computer is asked. It is sent to that paired computer and to no other, as version 1 words
+//! signed by the sending agent, which is what their gate checks. It is never handed to the routes that look an agent up
+//! by its name (the other AgentMux on this computer, the other computers, the relay, the outbox that resends), since any
+//! of them could give it to another agent of that name. When their computer is not answering it is kept here, and what
+//! allowed it is checked again when it goes (`peer_hold`).
+
+use super::*;
+use crate::backend::lan::discovery::{peer_base_url, LanInstance};
+use crate::backend::message_flow::MessageFlowVia;
+use crate::backend::reactive::types::InjectionResponse;
+use crate::backend::storage::jekt_held::HoldOutcome;
+use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
+use crate::server::lan_gate::address::{self, Address};
+use crate::server::lan_gate::people::shared_with;
+
+/// The target key of a message held for another person's agent: `peer:person|<person id>|<agent>`. It starts like every
+/// key held for a peer, so no replay for agents of this machine reads it, and `|` is in no agent's name.
+pub(super) const KEY_PREFIX: &str = "peer:person|";
+
+/// Where one message is to go, once worked out.
+struct To {
+    agent: String,
+    install_id: String,
+    /// The computer, as a sentence names it.
+    computer: String,
+    /// The person it belongs to; `None` for a computer of my own.
+    person_id: Option<String>,
+    /// What the sender is told besides the outcome.
+    note: Option<String>,
+}
+
+/// The answer to a message to `name@handle` that no agent here is called (`not_found`), or `None` when the target is no
+/// other person's address and the usual routes take it. Only an agent of this machine can write to one.
+pub(super) async fn route(
+    state: &AppState,
+    auth_via: crate::server::ReactiveAuthVia,
+    caller_uid: &str,
+    req: &InjectionRequest,
+    resp: &InjectionResponse,
+    not_found: bool,
+) -> Option<serde_json::Value> {
+    let mine = auth_via == crate::server::ReactiveAuthVia::FullAuthKey && req.delivery_tier.as_deref() == Some("host") && req.forward_hops == 0;
+    if !not_found || !mine || req.chat.is_some() || !req.target_agent.contains('@') {
+        return None;
+    }
+    let to = match address::resolve(state, &req.target_agent, req.in_reply_to.as_deref()).await {
+        Address::Usual => return None,
+        Address::Refused(why) => return Some(not_sent(req, why)),
+        Address::MyComputer { agent, install_id, computer, person } => To {
+            note: Some(format!("It went to {agent} on your own computer {computer}, not to {person}: your computer's name comes before a person's handle.")),
+            computer: format!("your own computer {computer}"),
+            person_id: None,
+            agent,
+            install_id,
+        },
+        Address::Person { agent, pairing, handle } => {
+            if let Some(why) = not_for_people(state, &pairing, &handle, req) {
+                return Some(not_sent(req, why));
+            }
+            To { agent, computer: format!("{}'s computer", pairing.person_name), install_id: pairing.install_id.clone(), person_id: Some(pairing.person_id.clone()), note: None }
+        }
+    };
+    let body = send(state, auth_via, caller_uid, req, resp, &to).await;
+    flow_notes::note(state, req, MessageFlowVia::Lan, flow_notes::answer_outcome(&body), None);
+    Some(body)
+}
+
+/// Why this message may not go to another person at all.
+fn not_for_people(state: &AppState, pairing: &Pairing, handle: &str, req: &InjectionRequest) -> Option<String> {
+    if req.files.is_some() {
+        return Some("files can't be sent to another person's agent: nothing was sent".to_string());
+    }
+    if crate::backend::jekt_v2::Terms::of(req).action.is_some() || crate::server::jekt_terms::asks_for_action(req) {
+        return Some("a sensitive action can't be asked of another person's agent: nothing was sent".to_string());
+    }
+    let source = req.source_agent.as_deref().unwrap_or("").trim();
+    (source.is_empty() || !shared_with(state, pairing, source)).then(|| {
+        format!(
+            "{} takes messages only from agents you share with them: share {} with {handle} first. Nothing was sent",
+            pairing.person_name,
+            if source.is_empty() { "the sending agent" } else { source }
+        )
+    })
+}
+
+/// The pairing a held message of `source` to `agent` still goes by, or why it no longer may.
+pub(super) fn standing(state: &AppState, person_id: &str, agent: &str, source: &str) -> Result<Pairing, String> {
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).ok_or("the pairings cannot be read")?;
+    let pairing = wan
+        .lan_pairings_list()
+        .map_err(|_| "the pairings cannot be read")?
+        .into_iter()
+        .find(|p| p.relation == Relation::Other && p.person_id == person_id)
+        .ok_or("you are no longer paired with that person")?;
+    if !wan.lan_person_agents_list(&pairing.install_id).unwrap_or_default().iter().any(|(name, _)| name.eq_ignore_ascii_case(agent)) {
+        return Err(format!("{agent} is no longer shared with you by {}", pairing.person_name));
+    }
+    if !shared_with(state, &pairing, source) {
+        return Err(format!("you no longer share {source} with {}", pairing.person_name));
+    }
+    Ok(pairing)
+}
+
+/// The entry of the computer `install_id` to send to, none when it is not announced or no longer answers.
+pub(super) fn entry_to_send(state: &AppState, install_id: &str) -> Option<LanInstance> {
+    let now = agentmux_common::time::now_secs_u64();
+    state.lan_discovery.entry_of_install(install_id).filter(|entry| !entry.stopped_answering(now))
+}
+
+/// Sends `out` to the computer of `entry`, and to no other: `req` is the message as its sender wrote it.
+pub(super) async fn to_entry(
+    state: &AppState,
+    caller_uid: &str,
+    req: &InjectionRequest,
+    out: &InjectionRequest,
+    entry: &LanInstance,
+    kind: &'static str,
+) -> (ForwardOutcome, Reach) {
+    // The sender's own process signed the name as it wrote it: what goes is signed again, over the name it goes to.
+    let mut words = out.clone();
+    words.lan_sig = None;
+    words.lan_sig_v2 = None;
+    words.source_uid = None;
+    let words = &words;
+    let sent = lan_retry::to_computer(state, entry, |at: LanInstance| async move {
+        let url = peer_base_url(&at.address, at.port);
+        let mut signed = lan_v2::sign_and_log(&state.mstore, caller_uid, words.clone(), &url);
+        // The signature their computer checks is the one by the key shared with it; my agent's UID is not theirs to keep.
+        signed.lan_sig_v2 = None;
+        signed.source_uid = None;
+        let trust = EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified };
+        let peer = ForwardPeer { url: &url, auth_key: &at.auth_key, kind, channel: None, trust };
+        let mut reach = Reach::Known;
+        let outcome = forward_inject_reporting(state, req, &signed, peer, &mut reach).await;
+        match outcome {
+            outcome @ (ForwardOutcome::Stale | ForwardOutcome::NoAnswer) if reach == Reach::Gone => Err(((outcome, reach), reach)),
+            outcome => Ok((outcome, reach)),
+        }
+    })
+    .await;
+    sent.unwrap_or_else(|unreached| unreached)
+}
+
+async fn send(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller_uid: &str, req: &InjectionRequest, resp: &InjectionResponse, to: &To) -> serde_json::Value {
+    let mut out = req.clone();
+    out.target_agent = to.agent.clone();
+    out.marker_target = None;
+    out.forward_hops = 1;
+    // One id for this try and for a held copy of it, so the receiver takes it once.
+    out.request_id = Some(req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| resp.request_id.clone()));
+    let Some(entry) = entry_to_send(state, &to.install_id) else { return hold(state, auth_via, req, resp, to).await };
+    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer").await {
+        (ForwardOutcome::Delivered(mut body), _) => {
+            if let Some(note) = &to.note {
+                body["route_note"] = note.clone().into();
+            }
+            if crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() {
+                body["quote_left_off"] = true.into();
+            }
+            body
+        }
+        (ForwardOutcome::Refused(body), _) => body,
+        (ForwardOutcome::Stale, Reach::Known) => not_sent(req, format!("{} did not take it: {} is not there. Nothing was delivered", to.computer, to.agent)),
+        (ForwardOutcome::Inconclusive, _) => not_sent(req, format!("{} did not take the message", to.computer)),
+        (ForwardOutcome::Stale | ForwardOutcome::NoAnswer, _) => hold(state, auth_via, req, resp, to).await,
+    }
+}
+
+/// Keeps a message for a person's computer that is not answering. One for a computer of my own is not kept: the answer
+/// says it was not sent.
+async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &InjectionRequest, resp: &InjectionResponse, to: &To) -> serde_json::Value {
+    let Some(person_id) = to.person_id.as_deref().filter(|_| hold_applies(state, auth_via, req, resp)) else {
+        return not_sent(req, format!("{} is not answering: nothing was sent", to.computer));
+    };
+    let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
+    held.target_uid = format!("{KEY_PREFIX}{person_id}|{}", to.agent);
+    let mstore = state.mstore.clone();
+    let outcome = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await;
+    match outcome {
+        Ok(Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => serde_json::json!({
+            "success": false,
+            "held": true,
+            "held_reason": HoldReason::PeerOffline.as_str(),
+            "retry_when": "peer_online",
+            "held_host": to.computer,
+            "request_id": resp.request_id,
+            "error": format!("{} is not answering: held on this AgentMux instance for up to 24 h, and sent when it is seen again if it may still go", to.computer),
+        }),
+        _ => not_sent(req, format!("{} is not answering, and the message could not be kept: nothing was sent", to.computer)),
+    }
+}
+
+/// The answer for a message that was not sent, with the reason in plain words.
+fn not_sent(req: &InjectionRequest, why: String) -> serde_json::Value {
+    serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id.clone().unwrap_or_default(), "error": why })
+}

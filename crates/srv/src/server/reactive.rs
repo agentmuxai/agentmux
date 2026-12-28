@@ -40,7 +40,7 @@ async fn refused_before_sending(state: &AppState, req: &InjectionRequest, forwar
         return Some(lan_v2::refusal(req, &why));
     }
     // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
-    super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await
+    super::lan_gate::forward_refusal(state, forwarded_req, peer.kind, peer.url, forwarded_req.files.is_some()).await
 }
 
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
@@ -112,7 +112,7 @@ pub(super) async fn forward_inject_reporting(
                 *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
             };
-            if super::jekt_hold::peer_refused(&body) {
+            if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["reason"] == "not_paired") {
                 return ForwardOutcome::Refused(body);
             }
             if body.get("success").and_then(|v| v.as_bool()) != Some(true) {
@@ -301,7 +301,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 mod stopped_key;
 pub(crate) mod former_slug;
-mod lan_v2; pub(super) mod moved_sender;
+mod lan_v2; pub(super) mod moved_sender; mod person_send;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{made_here, open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
@@ -595,6 +595,7 @@ async fn deliver_settled(
         return not_running_here(&resp.request_id, &req.target_agent);
     }
 
+    if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, &req, &resp, is_not_found)).await { return answer; }
     if is_not_found && req.chat.is_some() {
         // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
         if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {

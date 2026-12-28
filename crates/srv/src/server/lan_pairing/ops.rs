@@ -14,6 +14,7 @@ use crate::backend::lan::pairing::session::Peer;
 use crate::backend::lan::pairing::wire::{self, NoticeData, Opened, ShareData, SharedAgent, Signed};
 use crate::backend::storage::people::PersonRow;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
+use crate::server::lan_gate::people::{meant, Meant};
 use crate::server::{people, AppState};
 use axum::http::StatusCode;
 use axum::response::Response;
@@ -71,10 +72,15 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     let wan = wan(state)?;
     let pairing = wan.lan_pairing_get(install_id).ok().flatten()?;
     let now = now();
+    // The handle it went by, while the record still says.
+    let handle = (pairing.relation == Relation::Other).then(|| crate::server::lan_gate::people::handle_for(state, &pairing, &wan.lan_pairings_list().unwrap_or_default()));
     // Before the record goes: the computer's devices are revoked and its views closed.
     let (who, why) = if by == "me" { ("operator", "unpaired here") } else { ("peer", "the other computer unpaired") };
     crate::server::lan_computers::end_list(state, install_id, who, why);
     wan.lan_pairing_end(install_id, now, by).ok()?;
+    if let Some(handle) = handle {
+        crate::server::lan_gate::address::note_unpaired(state, &handle);
+    }
     // This computer's own side of it, what it kept to watch that one. Keychain deletes may wait on the OS.
     if let (Some(panes), Ok(runtime)) = (crate::backend::remote_panes::pane::Panes::installed(), tokio::runtime::Handle::try_current()) {
         let install_id = install_id.to_string();
@@ -257,21 +263,11 @@ pub(crate) fn on_notice(state: &AppState, me: &Me, notice: &Signed) -> Response 
 /// The agent of mine `asked` means (its id, the name it signs as, or its display name) and its key, under the name it signs
 /// as. `None` when no one agent is meant, or its key cannot be read.
 fn shared_agent(state: &AppState, asked: &str) -> Option<SharedAgent> {
-    let fold = |s: &str| s.trim().to_lowercase();
-    let mut defs: Vec<_> = state.mstore.agent_def_get(asked).ok().flatten().into_iter().collect();
-    if defs.is_empty() {
-        defs = state.mstore.agent_defs_for_target(asked).unwrap_or_default();
-    }
-    if defs.is_empty() {
-        // A display name that is no route name, "Demo Ada".
-        defs = state.mstore.agent_def_list().unwrap_or_default();
-        defs.retain(|d| d.is_seeded == 0 && fold(&d.name) == fold(asked));
-    }
-    match defs.as_slice() {
-        [def] => {
+    match meant(state, asked) {
+        Meant::One(def) => {
             // An agent made in another channel has no row here until it first runs: it gets one now, as that run would.
             let _ = state.mstore.agent_row_ensure_local(&def.id);
-            let def = state.mstore.agent_def_get(&def.id).ok().flatten().unwrap_or_else(|| def.clone());
+            let def = state.mstore.agent_def_get(&def.id).ok().flatten().map(Box::new).unwrap_or(def);
             let slug = def.slug.trim();
             if slug.is_empty() || !crate::server::actor::uid_owns_name(&state.mstore, &def.id, slug) {
                 return None;
@@ -281,11 +277,11 @@ fn shared_agent(state: &AppState, asked: &str) -> Option<SharedAgent> {
             Some(SharedAgent { name: slug.to_string(), key })
         }
         // An agent with no definition: a key kept under the name.
-        [] => {
+        Meant::NoDefinition => {
             let key = state.mstore.agent_lan_public_key_load(asked).ok().flatten()?;
             Some(SharedAgent { name: asked.to_string(), key })
         }
-        _ => None,
+        Meant::Several => None,
     }
 }
 

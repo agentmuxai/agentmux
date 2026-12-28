@@ -266,6 +266,16 @@ describe("a paired machine", () => {
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("They share: iris@Pat's laptop");
     });
 
+    it("says a share that covers no one agent has to be chosen again, and does not call it shared", async () => {
+        machine({ pairings: [pairing({ shared: ["Clare"], choose_again: ["Clare"] })] });
+        const row = await screen.findByTestId("lan-pair-row");
+        expect(row.textContent).toContain("Choose again what to share: Clare");
+        expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share no agents");
+        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        const boxes = await screen.findAllByRole("checkbox");
+        expect(boxes.filter((box) => (box as HTMLInputElement).checked)).toHaveLength(0);
+    });
+
     it("names the machine as well as its person, unless they are one name", async () => {
         machine({ pairings: [pairing({ name: "Pat", host: "pats-laptop" })] });
         expect((await screen.findByTestId("lan-pair-row-host")).textContent).toBe("on pats-laptop");

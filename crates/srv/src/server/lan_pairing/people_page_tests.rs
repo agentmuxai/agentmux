@@ -18,7 +18,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::pairings::Relation;
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::jekt::still_stands;
-use crate::server::lan_gate::people::{person_of, shared_with};
+use crate::server::lan_gate::people::{person_of, shared_with, unclear_shares};
 use crate::server::lan_pairing::ops;
 use crate::server::people::{COMMAND_PEOPLE_GET, COMMAND_PEOPLE_GRANT, COMMAND_PEOPLE_LIST, COMMAND_PEOPLE_REMOVE, COMMAND_PEOPLE_REVOKE, COMMAND_PEOPLE_SHARED};
 use crate::server::AppState;
@@ -301,4 +301,27 @@ async fn an_agent_of_another_channel_is_shared_and_what_was_shared_stays() {
     assert!(done.not_shared.is_empty(), "{done:?}");
     assert_eq!(done.shared.len(), 2, "{done:?}");
     assert_eq!(wan.lan_shares_get(PAT, "agent").unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_share_covers_the_one_agent_it_means_and_a_name_two_agents_have_covers_neither() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let (id, _) = make_pairing(&state, Relation::Other, 196, PAT).await;
+    let (_, first) = agent(&state, "uid-one", "Claude Helper");
+    let (_, second) = agent(&state, "uid-two", "Claude Helper");
+    let pairing = wan.lan_pairing_get(&id).unwrap().unwrap();
+    let share = |item: &str| wan.lan_shares_set(PAT, "agent", &[item.to_string()], agentmux_common::time::now_secs()).unwrap();
+
+    // Kept by a display name that both now go by: neither is covered, and it is to be chosen again.
+    share("Claude Helper");
+    assert!(!shared_with(&state, &pairing, &first) && !shared_with(&state, &pairing, &second));
+    assert!(!shared_with(&state, &pairing, "Claude Helper"));
+    assert_eq!(unclear_shares(&state, PAT), vec!["Claude Helper".to_string()]);
+
+    // Kept by the name one signs as: that one and no other, whatever either is called.
+    share(&first);
+    assert!(shared_with(&state, &pairing, &first) && shared_with(&state, &pairing, "uid-one"));
+    assert!(!shared_with(&state, &pairing, &second) && !shared_with(&state, &pairing, "Claude Helper"));
+    assert!(unclear_shares(&state, PAT).is_empty());
 }

@@ -53,6 +53,8 @@ export interface Pairing {
     /** The agents of this machine that this person's machine may reach. */
     shared: string[];
     shared_with_me: string[];
+    /** Entries of `shared` that more than one agent goes by: they cover none until the person chooses again. */
+    choose_again?: string[];
 }
 
 /** A machine that was refused, and how many times. */

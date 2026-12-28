@@ -119,6 +119,7 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
         return Err(refusal(id, "that agent is not shared with you"));
     }
     let person = super::people::person_of(state, &pairing);
+    super::address::note_from_person(state, &person.id, req.request_id.as_deref().unwrap_or(""));
     // Shown as `name@handle`, never by the bare name, so it cannot be taken for an agent of mine with the same name.
     req.source_agent = claimed.map(|name| format!("{name}@{}", person.handle));
     req.lan_person = Some(person);

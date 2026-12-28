@@ -382,7 +382,8 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
 
 /// The factory rules' reminder srv put on an answer, as its own line; empty when there is none.
 pub(crate) fn reminder_line(result: &Value) -> String {
-    result.get("reminder").and_then(|v| v.as_str()).map(|line| format!("\n{line}")).unwrap_or_default()
+    let line = |key: &str| result.get(key).and_then(|v| v.as_str()).map(|line| format!("\n{line}")).unwrap_or_default();
+    format!("{}{}", line("route_note"), line("reminder"))
 }
 
 /// What to add when srv left the `quote_of` off a message: the peer did not take it as a Jekt v2 envelope, which is the only way a quote travels.
