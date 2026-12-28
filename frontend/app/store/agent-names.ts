@@ -12,16 +12,16 @@ import { RpcApi, type AgentDefinition } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 /** What names need of an agent. */
-type AgentName = Pick<AgentDefinition, "id" | "slug" | "name">;
+type AgentName = Pick<AgentDefinition, "id" | "slug" | "name" | "provider">;
 
 /** The same agents under the same names, in whatever order. */
-const namesKey = (agents: AgentName[]) => agents.map((a) => JSON.stringify([a.id, a.slug, a.name])).sort().join();
+const namesKey = (agents: AgentName[]) => agents.map((a) => JSON.stringify([a.id, a.slug, a.name, a.provider])).sort().join();
 
 const store = createDomainStore<AgentName[]>({
     initial: [],
     events: ["AgentsChanged"],
     load: async () =>
-        ((await RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 })) ?? []).map(({ id, slug, name }) => ({ id, slug, name })),
+        ((await RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 })) ?? []).map(({ id, slug, name, provider }) => ({ id, slug, name, provider })),
     // An unchanged list stays the same list. A message's linked text loads it again when it is redrawn, so a list that
     // counted as new each time would redraw and load for ever.
     merge: (previous, next) => (namesKey(previous) === namesKey(next) ? previous : next),

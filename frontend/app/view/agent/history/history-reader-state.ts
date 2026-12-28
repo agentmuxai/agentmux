@@ -85,6 +85,8 @@ export interface AgentHistoryViewProps {
     agentId?: string;
     /** Goes back to the live conversation's tab, when the reader was opened beside one. */
     onBackToConversation?: () => void;
+    /** Whether that tab is in this reader's own pane, so Next can go on there. Either one may be moved to another. */
+    conversationBeside?: () => boolean;
 }
 
 export interface LoadStaticOptions {

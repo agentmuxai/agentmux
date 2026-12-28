@@ -122,6 +122,7 @@ describe("createJumpSettler with a top alignment", () => {
                 partition: () => ({ splitIndex: 0 }),
                 input: { windowOpen: () => false, pointerHeld: () => false },
                 settleNode: null as never,
+                jumpToBottom: () => {},
             };
             const settler = createJumpSettler(
                 {
@@ -162,6 +163,7 @@ describe("createJumpSettler with a top alignment", () => {
                 partition: () => ({ splitIndex: 2 }),
                 input: { windowOpen: () => false, pointerHeld: () => false },
                 settleNode: null as never,
+                jumpToBottom: () => {},
             };
             const settler = createJumpSettler(
                 {
@@ -205,6 +207,7 @@ describe("createJumpSettler with a top alignment", () => {
                 partition: () => ({ splitIndex: 2 }),
                 input: { windowOpen: () => false, pointerHeld: () => false },
                 settleNode: null as never,
+                jumpToBottom: () => {},
             };
             const settler = createJumpSettler(
                 {
@@ -257,6 +260,7 @@ describe("createJumpSettler with an occurrence", () => {
                 partition: () => ({ splitIndex: 0 }),
                 input: { windowOpen: () => false, pointerHeld: () => false },
                 settleNode: null as never,
+                jumpToBottom: () => {},
             };
             const settler = createJumpSettler(
                 {
@@ -316,6 +320,7 @@ describe("createJumpSettler with an occurrence", () => {
                 partition: () => ({ splitIndex: 0 }),
                 input: { windowOpen: () => false, pointerHeld: () => false },
                 settleNode: null as never,
+                jumpToBottom: () => {},
             };
             const settler = createJumpSettler(
                 {
@@ -382,6 +387,7 @@ describe("createJumpSettler with an occurrence", () => {
                 partition: () => ({ splitIndex: 0 }),
                 input: { windowOpen: () => false, pointerHeld: () => false },
                 settleNode: null as never,
+                jumpToBottom: () => {},
             };
             const settler = createJumpSettler(
                 {

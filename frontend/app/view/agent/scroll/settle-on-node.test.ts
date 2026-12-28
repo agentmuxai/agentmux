@@ -70,6 +70,33 @@ describe("createNodeSettler", () => {
         expect(s.active()).toBe(false);
     });
 
+    it("says once that it has landed, and never when it was called off, taken over, or ran out of time", () => {
+        let landed = 0;
+        const start = (ready = true) => {
+            landed = 0;
+            const p = page(() => 1000, () => ready);
+            const s = createNodeSettler({ ...p.h, landed: () => landed++ });
+            s.start();
+            p.step();
+            return { p, s };
+        };
+        const held = start();
+        expect(landed).toBe(0);
+        held.p.run();
+        expect([landed, held.s.active()]).toEqual([1, false]);
+
+        const off = start();
+        off.s.cancel();
+        off.p.run();
+        expect(landed).toBe(0);
+        const taken = start();
+        taken.p.host.user = true;
+        taken.p.run();
+        expect(landed).toBe(0);
+        start(false).p.run(2000);
+        expect(landed).toBe(0);
+    });
+
     it("re-aims in the frame that measured, not one later, unless the person has taken over", () => {
         let aim = 1000;
         const p = page(() => aim);
