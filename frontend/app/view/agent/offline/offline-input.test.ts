@@ -5,6 +5,7 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Reachability } from "@/types/rpc/Reachability";
 import type { DocumentNode } from "../../../agent-model/types";
+import { heldSend } from "./held-sends";
 import {
     type DeliveryOutcome,
     confirmedSend,
@@ -300,7 +301,7 @@ describe("held input", () => {
         p.dispose();
     });
 
-    it("is stored with the id of its send, and is not called held when it went with the agent meanwhile", async () => {
+    it("names itself in its send, and is not called held when it went with the agent meanwhile", async () => {
         const p = makePane({ api: "offline" });
         await p.ui.submit("one");
         let settle!: (outcome: DeliveryOutcome) => void;
@@ -311,6 +312,7 @@ describe("held input", () => {
         p.setApi("online");
         await flush();
         expect(p.store.held).toMatchObject([{ text: "one", unconfirmed: true, sentAs: "send-1" }]);
+        expect([heldSend("send-1"), heldSend("send-1")]).toEqual([{ held_id: p.store.held[0].id }, {}]);
         p.setHeld([]);
         settle("rejected");
         await flush();

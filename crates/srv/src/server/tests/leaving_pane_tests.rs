@@ -32,10 +32,12 @@ fn boxes(told: &Told) -> Vec<(String, String)> {
 
 /// Pane `id`'s window sends `text`. `held`: it was typed while the agent worked.
 async fn send(state: &AppState, id: &str, text: &str, held: bool) -> Result<(), String> {
-    let mut cmd = serde_json::json!({ "blockid": id, "message": text, "message_id": format!("id-{text}") });
-    if held {
-        cmd["held"] = true.into();
-    }
+    let cmd = serde_json::json!({ "blockid": id, "message": text, "message_id": format!("id-{text}") });
+    send_with(state, cmd, if held { serde_json::json!({ "held": true }) } else { serde_json::json!({}) }).await
+}
+
+async fn send_with(state: &AppState, mut cmd: serde_json::Value, more: serde_json::Value) -> Result<(), String> {
+    cmd.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     agent_input(&AgentTurnDeps::from_state(state), &RpcContext::operator_for_tests(), serde_json::from_value(cmd).unwrap()).await
 }
 
@@ -192,28 +194,32 @@ async fn without_a_move_a_held_message_is_like_any_other() {
 }
 
 /// A message the pane held for an outage goes out by itself as the turn ends, so its send comes during the move or right after
-/// it. It is in the message box of the new pane once, the old pane holds it no more, and nothing starts there.
+/// it, also from a window that has not stored yet that it is sending it. It is in the message box of the new pane once, the old
+/// pane holds it no more, and nothing starts there. `kept`: the agent's draft took it along; if not, it is held until its send.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
     let state = test_state();
     let told = told(&state);
-    for (kind, during) in KINDS.into_iter().flat_map(|kind| [(kind, true), (kind, false)]) {
+    for (kind, during, kept) in KINDS.into_iter().flat_map(|kind| [(kind, true, true), (kind, false, true), (kind, false, false)]) {
         let Some((agent, holder, here)) = in_a_turn_there(&state, kind).await else { return };
         // The draft takes a held message only for an agent it knows.
         let mut def = crate::backend::storage::agents::test_agent_def(&agent.uid, "Holder", "claude", "host", 1, "");
-        state.mstore.agent_def_insert(&mut def).unwrap();
-        let text = format!("{kind} {during}");
-        let row = serde_json::json!({ "id": "m1", "text": text, "heldAt": 1, "unconfirmed": true, "sentAs": format!("id-{text}") });
+        if kept {
+            state.mstore.agent_def_insert(&mut def).unwrap();
+        }
+        let text = format!("{kind} {during} {kept}");
+        let row = serde_json::json!({ "id": "held-1", "text": text, "heldAt": 1 });
+        let sends = || send_with(&state, serde_json::json!({ "blockid": holder, "message": text, "message_id": "m1" }), serde_json::json!({ "held_id": "held-1" }));
         state.mstore.set_person_text(&holder, "agent:held_input", Some(serde_json::json!({ "agentId": agent.uid, "messages": [row] }))).unwrap();
         let moving = move_to(&state, &here);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         if during {
-            send(&state, &holder, &text, false).await.unwrap_or_else(|e| panic!("{text}: {e}"));
+            sends().await.unwrap_or_else(|e| panic!("{text}: {e}"));
         }
         in_a_turn(&holder, false);
         moving.await.unwrap().unwrap();
         if !during {
-            send(&state, &holder, &text, false).await.unwrap_or_else(|e| panic!("{text}: {e}"));
+            sends().await.unwrap_or_else(|e| panic!("{text}: {e}"));
         }
         assert_eq!(boxes(&told), [(here.clone(), text.clone())], "{text}");
         let left = state.mstore.get::<Block>(&holder).unwrap().unwrap();

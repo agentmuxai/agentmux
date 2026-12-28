@@ -80,8 +80,8 @@ impl Drop for Leaving {
 /// ordinary one. Otherwise nothing is to start there: srv has the message (`Ok`), or it was not the person's (`Err`).
 pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option<Result<(), String>> {
     let persons = cmd.hidden != Some(true) && cmd.system != Some(true);
-    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false, sent_as: cmd.message_id.clone() };
-    if persons && cmd.message_id.as_deref().is_some_and(return_typed::went_before_it_came) {
+    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false, held_id: cmd.held_id.clone() };
+    if persons && cmd.held_id.as_deref().is_some_and(|id| return_typed::went_before_it_came(&cmd.blockid, id)) {
         tracing::info!(block_id = %cmd.blockid, "on its way while the agent left: it went with the agent already");
         return Some(Ok(()));
     }
@@ -103,7 +103,7 @@ pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option
         }
         return Some(Ok(()));
     }
-    if !persons || cmd.held != Some(true) {
+    if !persons || (cmd.held != Some(true) && cmd.held_id.is_none()) {
         return None;
     }
     let to = went_to(deps, &cmd.blockid)?;

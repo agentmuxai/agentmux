@@ -6,6 +6,6 @@ import type { AttachmentRef } from "./AttachmentRef";
  */
 export type ReturnedMessage = { text: string, files: Array<AttachmentRef>, 
 /**
- * The pane held it for an outage. Not set: it waited in the agent's queue.
+ * The pane held it for an outage, and holds it no more. Not set: it waited in the agent's queue.
  */
 held: boolean, };

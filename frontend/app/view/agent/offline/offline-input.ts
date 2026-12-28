@@ -24,6 +24,7 @@ import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { Reachability } from "@/types/rpc/Reachability";
 import type { ServiceStatus } from "@/types/rpc/ServiceStatus";
 import type { DocumentNode } from "../../../agent-model/types";
+import { sendsHeld } from "./held-sends";
 
 /** One held message. */
 export interface HeldInput {
@@ -37,8 +38,7 @@ export interface HeldInput {
     unconfirmed?: boolean;
     /** The latest send of it; a late answer to an earlier one is ignored. */
     attempt?: string;
-    /** The id its latest send goes by. srv may have that send and read this list at the same time, when the agent leaves the
-     *  pane: by this it knows that the two are one message. */
+    /** The id its latest send goes by, to end that send when the message goes with the agent to another pane. */
     sentAs?: string;
 }
 
@@ -382,6 +382,7 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
             let marked = false;
             const mark = (sentAs?: string) => {
                 marked = true;
+                if (sentAs) sendsHeld(sentAs, item.id);
                 markHeld(item.id, { unconfirmed: true, attempt, sentAs });
             };
             const answer = deps.deliver(item.text, item.attachments, (ok) => settleLate(item.id, attempt, ok), mark);

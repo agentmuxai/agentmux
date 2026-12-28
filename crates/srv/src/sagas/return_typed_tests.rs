@@ -264,16 +264,16 @@ async fn held_messages_of_an_agent_without_a_draft_stay_held() {
 #[tokio::test]
 async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
     let words = |long: bool| if long { "x".repeat(INPUT_HISTORY_MAX_TEXT / 2 + 1) } else { "same".to_string() };
-    let sent = |text: &str, id: &str| Typed { text: text.into(), sent_as: Some(id.into()), ..Default::default() };
+    let sent = |text: &str, id: &str| Typed { text: text.into(), held_id: Some(id.into()), ..Default::default() };
     for (long, queued_too, moved) in [(false, false, true), (false, true, true), (true, true, true), (false, true, false)] {
         let (state, text) = (test_state(), words(long));
         define_agent(&state);
-        let row = serde_json::json!({ "id": "m1", "text": text, "heldAt": 1, "unconfirmed": true, "attempt": "1_0", "sentAs": "send-1" });
+        let row = serde_json::json!({ "id": "held-1", "text": text, "heldAt": 1, "unconfirmed": true, "attempt": "1_0" });
         let from = block_holding(&state, serde_json::json!([row]));
         let told = told(&state);
-        let mut queued = vec![sent(&text, "send-1")];
+        let mut queued = vec![sent(&text, "held-1")];
         if queued_too {
-            queued.insert(0, sent(&text, "send-0"));
+            queued.insert(0, Typed { text: text.clone(), ..Default::default() });
         }
         let count = queued.len();
         let to = if moved { "pane-to" } else { from.as_str() };
@@ -287,14 +287,20 @@ async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
     }
 }
 
-/// The same, but the send comes only after the row went: it is known, once.
+/// The same, but the send comes only after the row went, when the pane had not even stored that it was sending it: it is known,
+/// once, also when it was kept while the row went.
 #[tokio::test]
 async fn a_send_that_comes_after_its_held_message_went_is_known() {
     let state = test_state();
     define_agent(&state);
-    let id = format!("send-{}", uuid::Uuid::new_v4());
-    let from = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1, "unconfirmed": true, "sentAs": id }]));
-    assert!(!went_before_it_came(&id));
-    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", Vec::new());
-    assert_eq!((went_before_it_came(&id), went_before_it_came(&id)), (true, false));
+    let from = block_holding(&state, serde_json::json!([{ "id": "h1", "text": "one", "heldAt": 1 }, { "id": "h2", "text": "two", "heldAt": 1 }]));
+    let told = told(&state);
+    let give = |queued| hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", queued);
+    assert!(!went_before_it_came(&from, "h1"));
+    give(Vec::new());
+    assert!(!went_before_it_came("another pane", "h1"));
+    assert_eq!((went_before_it_came(&from, "h1"), went_before_it_came(&from, "h1")), (true, false));
+    give(vec![Typed { text: "two".into(), held_id: Some("h2".into()), ..Default::default() }]);
+    let texts: Vec<String> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.text.clone())).collect();
+    assert_eq!(texts, ["one", "two"]);
 }

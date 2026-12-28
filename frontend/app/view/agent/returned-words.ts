@@ -17,6 +17,8 @@ import type { WordsReturnedEvent } from "@/types/rpc/WordsReturnedEvent";
 import { takeDraftFiles } from "./agent-input-history";
 import { composerDraftRead, composerHoldsItsOwn, returnToComposer } from "./composer-restore";
 
+export { heldSend } from "./offline/held-sends";
+
 /** Messages that went with the agent before srv had answered their send. */
 const returnedUnanswered = new Set<string>();
 

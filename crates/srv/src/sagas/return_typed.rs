@@ -58,22 +58,23 @@ pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
     gather(queued, Vec::new())
 }
 
-/// Held messages that went with their agent while their pane was sending them, by the id of that send, until it comes.
-static WENT: LazyLock<Mutex<VecDeque<String>>> = LazyLock::new(Default::default);
+/// Held messages that went with their agent, by the pane that held them and their id there: that pane may be sending one just then,
+/// or before it knows.
+static WENT: LazyLock<Mutex<VecDeque<(String, String)>>> = LazyLock::new(Default::default);
 const WENT_KEPT: usize = 100;
 
-fn note_went(id: String) {
+fn note_went(from: &str, id: String) {
     let mut went = WENT.lock().unwrap_or_else(|e| e.into_inner());
     if went.len() == WENT_KEPT {
         went.pop_front();
     }
-    went.push_back(id);
+    went.push_back((from.to_string(), id));
 }
 
-/// Whether the message sent as `id`, which comes only now, is in a message box already. Asked once.
-pub(crate) fn went_before_it_came(id: &str) -> bool {
+/// Whether the message `from` held as `id`, whose send comes only now, is in a message box already. Asked once.
+pub(crate) fn went_before_it_came(from: &str, id: &str) -> bool {
     let mut went = WENT.lock().unwrap_or_else(|e| e.into_inner());
-    let at = went.iter().position(|w| w == id);
+    let at = went.iter().position(|(pane, held)| pane == from && held == id);
     at.is_some_and(|at| went.remove(at).is_some())
 }
 
@@ -81,11 +82,13 @@ pub(crate) fn went_before_it_came(id: &str) -> bool {
 /// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
 /// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed. One that `from` was
 /// sending just then can be in `queued` as well: the two are one message, which goes as the others there do.
-pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, queued: Vec<Typed>) {
+pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, mut queued: Vec<Typed>) {
+    // Sent while the held ones were taken along.
+    queued.retain(|q| !q.held_id.as_deref().is_some_and(|id| went_before_it_came(from, id)));
     let held = mstore.get::<Block>(from).ok().flatten().map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
-    let (sent, held): (Vec<_>, Vec<_>) = held.into_iter().partition(|h| h.sent_as.is_some() && queued.iter().any(|q| q.sent_as == h.sent_as));
+    let (sent, held): (Vec<_>, Vec<_>) = held.into_iter().partition(|h| h.held_id.is_some() && queued.iter().any(|q| q.held_id == h.held_id));
     let held = if from == to { Vec::new() } else { held };
-    let sent: Vec<_> = held_input::take_held(mstore, event_bus, from, sent, |_| true).into_iter().map(|m| m.sent_as).collect();
+    let sent: Vec<_> = held_input::take_held(mstore, event_bus, from, sent, |_| true).into_iter().map(|m| m.held_id).collect();
     let mut returned = save(mstore, agent_id, &queued);
     let mut messages = queued;
     let from_queue = messages.len();
@@ -101,7 +104,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
             }
             there
         });
-        went.iter().filter_map(|m| m.sent_as.clone()).for_each(note_went);
+        went.iter().filter_map(|m| m.held_id.clone()).for_each(|id| note_went(from, id));
         messages.extend(went);
     }
     if messages.is_empty() {
@@ -116,7 +119,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
         agent_id: agent_id.to_string(),
         in_draft: returned.unsaved == 0 && (!returned.files || gone),
         draft_saved_at: returned.saved_at,
-        messages: messages.into_iter().enumerate().map(|(i, m)| ReturnedMessage { held: i >= from_queue || sent.contains(&m.sent_as), text: m.text, files: m.files }).collect(),
+        messages: messages.into_iter().enumerate().map(|(i, m)| ReturnedMessage { held: i >= from_queue || sent.contains(&m.held_id), text: m.text, files: m.files }).collect(),
     };
     let mut scopes = vec![format!("block:{from}")];
     if from != to {
@@ -129,7 +132,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
 /// files srv added to it is read back into the files.
 fn gather(queued: Vec<String>, held: Vec<Typed>) -> Vec<Typed> {
     let queued = queued.into_iter().map(|words| match prompt::split(&words) {
-        Some(sent) => Typed { text: sent.text.to_string(), files: sent.files, lost_files: sent.gone > 0, sent_as: None },
+        Some(sent) => Typed { text: sent.text.to_string(), files: sent.files, lost_files: sent.gone > 0, held_id: None },
         None => Typed { text: words, ..Default::default() },
     });
     queued.chain(held).collect()
