@@ -121,22 +121,50 @@ export function needsReason(t: KanbanTask, now: number = Date.now()): string | n
     }
 }
 
-/** A card's repository as GitHub names one. `local:<folder>` and `host/group/project` are not. */
-const GITHUB_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+/** `owner/name` as GitHub names one. A trailing `.git` is not part of the name. */
+const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-/** Whether a card's pull request link names a repository other than the task's. A card that names no GitHub
- *  repository takes any pull request as its own. srv's `linked_elsewhere` does the same. */
+/** Whether a card's pull request link names a repository other than the task's. A github.com address is
+ *  that repository. A card that names no GitHub repository takes any pull request as its own. srv's
+ *  `linked_elsewhere` does the same. */
 function linksOtherRepo(card: KanbanTask["card"]): boolean {
     const m = /github\.com\/([^/]+\/[^/?#]+)\/pulls?\/|^\s*([^/\s]+\/[^/#\s]+)#/.exec(card.pr_url);
-    const linked = (m?.[1] ?? m?.[2])?.toLowerCase();
-    const own = card.repo.trim();
-    return !!linked && GITHUB_REPO.test(own) && linked !== own.toLowerCase();
+    const linked = withoutGit(m?.[1] ?? m?.[2] ?? "").toLowerCase();
+    const own = githubRepo(card.repo);
+    return linked.length > 0 && !!own && linked !== own;
 }
 
-/** `owner/name` as GitHub names a repository, or null. The same test as srv's `github_repo`. */
+/** `owner/name` from what a card stores. A github.com address (with or without a scheme, and `www.`) is
+ *  that repository. `local:<folder>`, `host/group/project` and another host are not. The same rule as
+ *  srv's `owner_and_repo`. */
 function githubRepo(repo: string): string | null {
-    const name = repo.trim();
-    return GITHUB_REPO.test(name) ? name.toLowerCase() : null;
+    const raw = repo.trim();
+    const onGithub = githubComPath(raw);
+    if (onGithub !== null) {
+        const [owner, name] = onGithub.split(/[/?#]/).filter((part) => part.length > 0);
+        return owner && name ? ownerName(owner, name) : null;
+    }
+    const slash = raw.indexOf("/");
+    if (slash <= 0 || raw.indexOf("/", slash + 1) !== -1) return null;
+    return ownerName(raw.slice(0, slash), raw.slice(slash + 1));
+}
+
+/** The path after `github.com/` when `raw` names that host, or null. */
+function githubComPath(raw: string): string | null {
+    const rest = raw.replace(/^https?:\/\//i, "");
+    const found = /^(?:www\.)?github\.com\/(.*)$/i.exec(rest);
+    return found ? found[1] : null;
+}
+
+function ownerName(owner: string, name: string): string | null {
+    const bare = `${owner}/${withoutGit(name)}`;
+    return bare.length > 1 && OWNER_NAME.test(bare) ? bare.toLowerCase() : null;
+}
+
+function withoutGit(name: string): string {
+    let bare = name;
+    while (bare.endsWith(".git")) bare = bare.slice(0, -4);
+    return bare;
 }
 
 /** A card that names no repository takes any pull request as its own. */

@@ -151,6 +151,22 @@ describe("which column a task is in", () => {
         expect(releaseOf(task(3, "claimed", { card: { ...card, pr_url: "acme/app#8" } }))).toBe("v1");
     });
 
+    it("reads a github.com address as the card's repository, and host/group/project as none", () => {
+        const working = { holder: agent("Naki-2", "working") };
+        const other = "https://github.com/acme/engine/pull/7";
+        const own = "https://github.com/acme/app/pull/8";
+        const column = (repo: string, pr_url: string) =>
+            columnOf(task(1, "claimed", { ...working, card: { repo, pr_url, pr: { merged_at: 5 } } as KanbanTask["card"] }));
+        for (const repo of ["https://github.com/Acme/App", "github.com/acme/app", "https://www.github.com/acme/app.git"]) {
+            expect(column(repo, other), repo).toBe("progress");
+            expect(column(repo, own), `${repo} own`).toBe("merged");
+            expect(stayReason(inReview(repo, [pull("acme/app", "person")])), repo).toBeNull();
+        }
+        for (const repo of ["host/group/project", "https://gitlab.com/group/project", "gitlab.com/group/project"]) {
+            expect(column(repo, other), repo).toBe("merged");
+        }
+    });
+
     it("takes any pull request as its own for a card whose repository is not a GitHub one", () => {
         const working = { holder: agent("Naki-2", "working") };
         const pr_url = "https://github.com/acme/app/pull/8";

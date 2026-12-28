@@ -954,8 +954,14 @@ fn a_holder_with_no_token_is_the_one_who_handed_the_task_in() {
 fn a_github_address_on_the_card_is_that_repository() {
     assert_eq!(work_card_prs::owner_and_repo("https://github.com/O/App.git"), Some("o/app".into()));
     assert_eq!(work_card_prs::owner_and_repo("https://github.com/o/app"), Some("o/app".into()));
+    assert_eq!(work_card_prs::owner_and_repo("http://www.github.com/O/App"), Some("o/app".into()));
+    assert_eq!(work_card_prs::owner_and_repo("github.com/o/app"), Some("o/app".into()));
+    assert_eq!(work_card_prs::owner_and_repo("www.github.com/o/app.git"), Some("o/app".into()));
     assert_eq!(work_card_prs::owner_and_repo("o/app"), Some("o/app".into()));
     assert!(work_card_prs::owner_and_repo("local:checkout").is_none());
+    assert!(work_card_prs::owner_and_repo("gitlab.com/group/project").is_none());
+    assert!(work_card_prs::owner_and_repo("https://gitlab.com/group/project").is_none());
+    assert!(work_card_prs::owner_and_repo("host/group/project").is_none());
 
     let (s, _d) = open_store();
     filed(&s, "t", "https://github.com/O/App.git");
