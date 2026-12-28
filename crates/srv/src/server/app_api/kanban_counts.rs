@@ -416,7 +416,7 @@ mod tests {
         .unwrap();
         for row in rows {
             assert_eq!(
-                crate::backend::storage::work_card_prs::github_repo(&row.repo).is_some(),
+                crate::backend::storage::work_card_prs::owner_and_repo(&row.repo).is_some(),
                 row.github,
                 "{}",
                 row.repo
@@ -428,6 +428,19 @@ mod tests {
             let column = if row.github { "progress" } else { "merged" };
             assert_eq!(column_of(&t, Some("working")), column, "{}", row.repo);
         }
+    }
+
+    #[test]
+    fn a_card_on_another_host_still_reaches_merged() {
+        let mut t = task("claimed");
+        t.card.repo = "https://gitlab.com/group/project".into();
+        t.card.pr_url = "https://github.com/acme/app/pull/8".into();
+        t.card.pr = Some(WorkPr { merged_at: Some(1), released_in: String::new(), released_at: None });
+        assert_eq!(pr_stage(&t), Some("merged"));
+        t.card.repo = "gitlab.com/group/project".into();
+        assert_eq!(pr_stage(&t), Some("merged"));
+        t.card.repo = "host/group/project".into();
+        assert_eq!(pr_stage(&t), Some("merged"));
     }
 
     #[test]
