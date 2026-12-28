@@ -41,6 +41,7 @@ import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/u
 import { ACCOUNT_BUDGETS, ACCOUNT_FULL_BUDGET, ACCOUNT_SPARE_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, middleTruncate, shortContextText } from "./composer-forms";
 import type { JumpPhase } from "../hooks/walk-back";
 import { noteStripArranged, registerJumpArrow } from "../jump-place";
+import { keepFocusOnMouseDown } from "./JumpToLastMessageButton";
 import { MessageJumpButtons } from "./MessageJumpButtons";
 import { useSlotForms } from "./composer-forms-probes";
 import { useHeldAccount } from "./composer-first-draw";
@@ -593,9 +594,12 @@ function jumpInStrip(props: AgentComposerStripProps, forProbe: boolean): JSX.Ele
     );
 }
 
-/** NATIVE / CONTAINER. A stored `agentMode` that is not "container" (the legacy "standalone", or none) is the host. */
+/**
+ * NATIVE / CONTAINER. A stored `agentMode` that is not "container" (the legacy "standalone", or none) is the host.
+ * It moves under the pointer when Next goes away, so a press on it leaves the focus where it was, as one on Next does.
+ */
 function runtimeTag(props: AgentComposerStripProps, short: Accessor<boolean>): JSX.Element {
-    return <RuntimeBadge runtime={runtimeKindOfAgentMode(props.agentMode)} size="tag" short={short()} />;
+    return <RuntimeBadge runtime={runtimeKindOfAgentMode(props.agentMode)} size="tag" short={short()} onMouseDown={keepFocusOnMouseDown} />;
 }
 
 /**

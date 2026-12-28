@@ -24,6 +24,14 @@ import { shortWhen, type HistoryMode } from "./HistoryNavigator";
  *  under the backend's 10k per-request cap. */
 export const HISTORY_PAGE = 3_000;
 
+/** The most lines one read asks for: under the backend's cap per request. */
+const READ_MAX = 9_000;
+
+/** Where a read that ends at `end` starts: a page before it, or at `from` when that is earlier. */
+export function firstLineOf(end: number, from?: number): number {
+    return Math.max(0, end - READ_MAX, Math.min(end - HISTORY_PAGE, from ?? end));
+}
+
 /** Older pages loaded on their own while what is shown doesn't fill the pane. */
 export const FILL_MAX_PAGES = 8;
 
@@ -83,7 +91,7 @@ export interface AgentHistoryViewProps {
     zoomFactor?: Accessor<number>;
     /** The agent's definition id: lists its archived conversations and sessions. */
     agentId?: string;
-    /** Goes back to the live conversation's tab, when the reader was opened beside one. */
+    /** Goes back to the live conversation, when the reader was opened beside one and it still has a pane. */
     onBackToConversation?: () => void;
     /** Whether that tab is in this reader's own pane, so Next can go on there. Either one may be moved to another. */
     conversationBeside?: () => boolean;
@@ -92,6 +100,8 @@ export interface AgentHistoryViewProps {
 export interface LoadStaticOptions {
     /** The caller places the reader itself. */
     stay?: boolean;
+    /** Load from this line on, when that is more than a page. */
+    from?: number;
     /** Another conversation takes the place of the one shown: an archive's, or the current one's (null). */
     into?: { zone: string | null; wanted: () => boolean };
 }
@@ -105,9 +115,16 @@ interface HistoryActions {
     appendRecords(text: string): void;
     newCursor(): TranscriptCursor;
     jumpToLatest(): Promise<void>;
+    /** Something was written to the transcript, while the page shown has no cursor on it (history-newest.ts). */
+    noteWritten(): void;
+    /** How many lines the current conversation has by now, for a page of it that isn't followed. */
+    recount(): Promise<void>;
     /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
     again(left: () => boolean): Promise<boolean>;
-    load(): Promise<void>;
+    /** The first load: where the tab stood before (history-place.ts), else the newest page. */
+    open(): Promise<void>;
+    /** The newest page, or everything from line `from` on when that is more. */
+    load(from?: number): Promise<void>;
     loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void>;
     loadOlder(): Promise<void>;
     fillPane(seq: number): Promise<void>;
@@ -268,6 +285,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         disposed: false,
         cursor: null as TranscriptCursor | null,
         loadSeq: 0,
+        // The mode of the page that is shown: `mode` itself changes before the page for it is read.
+        shownMode: "live" as HistoryMode,
         // Counts the places asked for, from outside or in the reader: only the newest moves it.
         placeSeq: 0,
         // The request of the landing under way, by its number.

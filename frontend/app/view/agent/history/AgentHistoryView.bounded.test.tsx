@@ -40,6 +40,7 @@ vi.mock("@/app/store/mps", () => ({
 }));
 
 import { AgentHistoryView, HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 const NODES = 18_000;
 /** Tool calls per record: several nodes to a line, so one page of lines holds the whole conversation. */
@@ -95,6 +96,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
