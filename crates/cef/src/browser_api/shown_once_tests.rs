@@ -302,3 +302,19 @@ fn names_around_ordinary_code_and_text_elsewhere_stay_as_they_are() {
     let s = render(&guarded(nodes), &HashMap::new(), None, "");
     assert!(s.text.contains(&format!("Order {CLIENT_ID} is ready")), "{}", s.text);
 }
+
+#[test]
+fn a_copy_button_is_one_whatever_is_masked_in_its_name() {
+    for name in [format!("Copy:{SECRET}"), "Copy:made_up_plain_silver_river".to_string(), format!("Copy {SECRET}"), "Copy".to_string()] {
+        let nodes = guarded(vec![
+            n("1", None, "RootWebArea", "", Some(1), &["2"]),
+            n("2", Some("1"), "row", "", Some(2), &["3", "4"]),
+            n("3", Some("2"), "StaticText", SECRET, Some(3), &[]),
+            n("4", Some("2"), "button", &name, Some(4), &[]),
+        ]);
+        let s = render(&nodes, &HashMap::new(), None, "");
+        assert!(!s.text.contains(SECRET) && s.text.contains(&format!("text \"{SHOWN_ONCE}\"")), "{name}: {}", s.text);
+        let piece = ElementQuery { role: Some("text".into()), name: SECRET[..8].into(), ..Default::default() };
+        assert_eq!(find(&nodes, &HashMap::new(), &piece, "").total, 0, "{name}");
+    }
+}

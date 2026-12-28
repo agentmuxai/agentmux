@@ -845,6 +845,12 @@ impl Check {
         self.page(&format!("document.body.insertAdjacentHTML('beforeend', `<h2>Run <input readonly value={KEY}></h2>`)")).await;
         let snapshot = self.snapshot().await;
         self.expect(!snapshot.contains("mAde-Up") && snapshot.contains("heading \"Run"), "not given in the name of a heading around it: the value of a read-only field", &snapshot);
+        for name in [format!("Copy:{KEY}"), format!("Copy:{PLAIN}"), format!("Copy {KEY}")] {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', `<div><b>{KEY}</b> <button aria-label='{name}'>c</button></div>`)")).await;
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("mAde-Up") && snapshot.contains("text \"[secret"), &format!("a key beside a Copy button isn't given, the button named {name}"), &snapshot);
+        }
     }
 
     /// Make the pages twice as large, or as they were.
