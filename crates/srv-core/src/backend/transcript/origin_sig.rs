@@ -760,21 +760,16 @@ mod tests {
     }
 
     #[test]
-    fn a_signed_line_that_confines_still_does_while_there_is_no_key_to_check_it() {
+    fn a_claim_that_only_confines_still_does_while_there_is_no_key_to_check_it() {
         use crate::identity::linux_keyring::fake;
         let said = r#"{"type":"assistant","message":{"content":"see /etc/x"}}"#;
         let by_a_container = stamp_writer("agent-1", said, WriterRuntime::Container, 1).expect("signed");
-        let by_the_host = stamp_writer("agent-1", said, WriterRuntime::Host, 1).expect("signed");
         let from_agent = sign_line("agent-1", &line(json!({ "v": 1, "origin": { "kind": "agent", "from": "boxed" } }), "hi"), 1);
-        let from_person = sign_line("agent-1", &line(user_amx(), "hi"), 1);
 
         fake::set_locked(true);
         for held in [by_a_container.as_bytes(), &from_agent[..]] {
             assert_eq!(shown(&vet_line("agent-1", held))["amx"], confined());
             assert_eq!(shown(&drop_unsigned_amx("agent-1", held))["amx"], json!({ "v": 1, "restricted": true }));
-        }
-        for loose in [by_the_host.as_bytes(), &from_person[..]] {
-            assert!(shown(&vet_line("agent-1", loose)).get("amx").is_none(), "nothing else is passed on unchecked");
         }
         fake::set_locked(false);
 
@@ -782,6 +777,26 @@ mod tests {
         assert_eq!(shown(&vet_line("agent-1", &from_agent))["amx"]["verified"], true);
         let forged = line(json!({ "v": 1, "writer": { "runtime": "container" } }), "x");
         assert!(shown(&vet_line("agent-1", &forged)).get("amx").is_none());
+    }
+
+    #[test]
+    fn a_claim_that_would_widen_is_never_taken_from_an_unchecked_line() {
+        use crate::identity::linux_keyring::fake;
+        let said = r#"{"type":"assistant","message":{"content":"see /etc/x"}}"#;
+        let by_the_host = stamp_writer("agent-1", said, WriterRuntime::Host, 1).expect("signed");
+        let from_person = sign_line("agent-1", &line(user_amx(), "hi"), 1);
+        let claims_both = line(json!({ "v": 1, "verified": true, "origin": { "kind": "agent" }, "writer": { "runtime": "host" } }), "hi");
+
+        fake::set_locked(true);
+        for held in [by_the_host.as_bytes(), &from_person[..]] {
+            assert!(shown(&vet_line("agent-1", held)).get("amx").is_none(), "nothing it claims is passed on");
+            assert!(shown(&drop_unsigned_amx("agent-1", held)).get("amx").is_none(), "nor stored");
+        }
+        // What confines is kept from such a line, and only that.
+        assert_eq!(shown(&vet_line("agent-1", &claims_both))["amx"], confined());
+        fake::set_locked(false);
+
+        assert_eq!(shown(&vet_line("agent-1", &from_person))["amx"]["verified"], true, "after the unlock it is the person's");
     }
 
     #[test]
