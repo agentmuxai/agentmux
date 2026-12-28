@@ -381,6 +381,19 @@ fn follower(s: &Store) -> Option<String> {
     s.work_queue_claim(&f, 9000, 60_000).unwrap().map(|i| i.id)
 }
 
+/// A holder-linked merge in another repository, beside one open row on the card's repository.
+fn holder_merge_beside_an_open_row() -> (Store, tempfile::TempDir) {
+    let (s, dir) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    (s, dir)
+}
+
 /// `closed` is whether the merge accepts the task and frees the task that waits on it.
 fn expect_close(s: &Store, id: &str, pr: &PrRef, closed: bool) {
     assert_eq!(close_merged(s, id, pr, 8000, 8000), closed);
@@ -847,6 +860,36 @@ fn a_sibling_is_not_read_when_the_merge_cannot_accept_the_task() {
     hand_in(&s, "t", "ada", "uid-a", second, 6500);
     assert!(siblings_to_read(&s, "t", &merging, true, 4500).is_empty(), "sent back after the merge");
     assert_eq!(siblings_to_read(&s, "t", &merging, true, 7000).len(), 1, "a later merge is still this holder's");
+}
+
+#[test]
+fn a_missing_or_unread_private_sibling_does_not_block_the_merge() {
+    let merging = PrRef { repo: "o/engine".into(), number: 7 };
+    let (s, _d) = holder_merge_beside_an_open_row();
+    assert_eq!(siblings_to_read(&s, "t", &merging, true, 8000).len(), 1, "the row is still read later");
+    assert!(!close_merged_unseen(&s, "t", &merging, 8000, 8000, &Unseen::none()));
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::REVIEW);
+
+    let (s, _d) = holder_merge_beside_an_open_row();
+    assert!(close_merged_unseen(&s, "t", &merging, 8000, 8000, &Unseen::missing("o/app", 3)));
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::DONE);
+    assert_eq!(follower(&s).as_deref(), Some("next"));
+
+    let (s, _d) = holder_merge_beside_an_open_row();
+    assert!(close_merged_unseen(&s, "t", &merging, 8000, 8000, &Unseen::private_repo("O/App")));
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::DONE);
+
+    let (s, _d) = holder_merge_beside_an_open_row();
+    let open = PrRef { repo: "o/app".into(), number: 3 };
+    let mut checked = Checked::default();
+    checked.siblings.insert(sibling_look_key("t", &open), (1, Some(PrState::Open)));
+    checked.private_repos.insert(open.repo.clone(), 1);
+    let seen = Unseen::from_checked(&checked, "t");
+    assert!(!close_merged_unseen(&s, "t", &merging, 8000, 8000, &seen), "a read open row still blocks");
+    checked.siblings.insert(sibling_look_key("t", &open), (1, None));
+    checked.private_repos.clear();
+    let failed = Unseen::from_checked(&checked, "t");
+    assert!(!close_merged_unseen(&s, "t", &merging, 8000, 8000, &failed), "a failed look still blocks");
 }
 
 #[test]

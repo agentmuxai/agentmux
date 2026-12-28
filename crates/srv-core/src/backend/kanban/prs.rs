@@ -15,7 +15,8 @@
 //!   repository: no other linked pull request is still open or was closed unmerged, and the
 //!   agent who handed the task in linked it. While closing on merge is on, the task is in Review, and this
 //!   merge can still accept the task, those other rows are read from GitHub before that check, each on its
-//!   own wait. Off with the setting
+//!   own wait. A pull request GitHub does not show, and one in a repository it does not show that has not
+//!   been read, does not keep the task in Review. Off with the setting
 //!   `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
@@ -354,16 +355,17 @@ fn note_who_linked_this_one(
 /// Whether this merge accepts the task. Its own repository does, even while another linked pull request
 /// is still open or was closed unmerged. A card that names no repository does not: it counts when no other
 /// linked pull request is unfinished, and the agent who handed the task in linked it, or the row has no id
-/// and its source is the holder or a hand-in. Another repository counts on those same terms. While the task
-/// is in Review and closing on merge is on, the merge loop reads those other rows from GitHub before this
-/// check, so one left `open` after it merged does not keep the task in Review. A row already read waits its
-/// own interval.
-fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
+/// and its source is the holder or a hand-in. Another repository counts on those same terms. A pull request
+/// GitHub last called missing, or one in a repository set aside as private that this loop has not
+/// successfully read, is not unfinished for this check. While the task is in Review and closing on merge is
+/// on, the merge loop reads those other rows from GitHub before this check, so one left `open` after it
+/// merged does not keep the task in Review. A row already read waits its own interval.
+fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef, unseen: &Unseen) -> bool {
     let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
     if of_the_tasks_repo(&task.card.repo, &pr.repo) {
         return true;
     }
-    if another_unfinished(&prs, pr) {
+    if another_unfinished(&prs, pr, unseen) {
         return false;
     }
     prs.iter()
@@ -371,8 +373,73 @@ fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
         .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
 }
 
-fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef) -> bool {
-    !siblings_to_refresh(prs, pr).is_empty()
+/// An unfinished row this look has not set aside. A missing pull request, or one in a private repository
+/// this loop has not successfully read, does not count. It stays on the read list.
+fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef, unseen: &Unseen) -> bool {
+    siblings_to_refresh(prs, pr).iter().any(|row| !unseen.skips(&row.repo, row.number))
+}
+
+/// What this look learned about the other linked pull requests. `missing` and `seen` are `repo#number`,
+/// already lower case. A failed look is in neither, so it still blocks. `seen` keeps a later successful
+/// read of a repository once set aside: that mark is not cleared, and an open row must still block.
+#[derive(Default)]
+struct Unseen {
+    missing: HashSet<String>,
+    seen: HashSet<String>,
+    private_repos: HashSet<String>,
+}
+
+impl Unseen {
+    fn none() -> Self {
+        Self::default()
+    }
+
+    fn missing(repo: &str, number: u64) -> Self {
+        let mut unseen = Self::none();
+        unseen.missing.insert(Self::key(repo, number));
+        unseen
+    }
+
+    fn private_repo(repo: &str) -> Self {
+        let mut unseen = Self::none();
+        unseen.private_repos.insert(repo.to_ascii_lowercase());
+        unseen
+    }
+
+    fn from_checked(checked: &Checked, work_id: &str) -> Self {
+        let prefix = format!("{work_id}\n");
+        let mut unseen = Self::none();
+        for (key, (_, state)) in &checked.siblings {
+            let Some(rest) = key.strip_prefix(&prefix) else { continue };
+            match state {
+                Some(PrState::Missing) => {
+                    unseen.missing.insert(rest.to_string());
+                }
+                Some(_) => {
+                    unseen.seen.insert(rest.to_string());
+                }
+                None => {}
+            }
+        }
+        for repo in checked.private_repos.keys() {
+            unseen.private_repos.insert(repo.to_ascii_lowercase());
+        }
+        unseen
+    }
+
+    /// Whether this row does not block the merge. Missing does. A private repository does only until a
+    /// successful read of this pull request.
+    fn skips(&self, repo: &str, number: u64) -> bool {
+        let key = Self::key(repo, number);
+        if self.missing.contains(&key) {
+            return true;
+        }
+        self.private_repos.contains(&repo.to_ascii_lowercase()) && !self.seen.contains(&key)
+    }
+
+    fn key(repo: &str, number: u64) -> String {
+        format!("{}#{number}", repo.to_ascii_lowercase())
+    }
 }
 
 /// Rows the merge loop has not asked GitHub about. It asks about the card's one address, so another
@@ -478,8 +545,20 @@ fn linked_by_the_hand_in(row: &WorkCardPr, handed_in_by: &str) -> bool {
 
 /// A task's PR merged at `merged_ms`: accept it, if it is still in Review, nobody has brought it back since
 /// that merge, and [`merge_counts`] says this merge closes it. Returns whether it moved (another srv on this
-/// computer may have got there first).
+/// computer may have got there first). A caller without the merge loop's look treats every unfinished row
+/// as still in the way.
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
+    close_merged_unseen(identity, work_id, pr, merged_ms, now_ms, &Unseen::none())
+}
+
+fn close_merged_unseen(
+    identity: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    merged_ms: i64,
+    now_ms: i64,
+    unseen: &Unseen,
+) -> bool {
     // A reopened task waits for someone's accept, whatever its pull request does.
     if identity.work_reopened(work_id).unwrap_or(true) {
         return false;
@@ -492,7 +571,7 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
     if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
         return false;
     }
-    if !merge_counts(identity, &task, pr) {
+    if !merge_counts(identity, &task, pr, unseen) {
         return false;
     }
     match identity.work_accept(work_id, now_ms) {
@@ -505,10 +584,20 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
 }
 
 /// A merge srv has seen: noted on the task, and the task accepted when closing on merge is on, which frees what waited
-/// on it like an accept by hand. Whether the board changed.
-fn take_merge(identity: &Store, mstore: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, close: bool, now_ms: i64) -> bool {
+/// on it like an accept by hand. Whether the board changed. `unseen` is what this look learned about the other rows.
+#[allow(clippy::too_many_arguments)]
+fn take_merge(
+    identity: &Store,
+    mstore: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    merged_ms: i64,
+    close: bool,
+    now_ms: i64,
+    unseen: &Unseen,
+) -> bool {
     let noted = identity.work_pr_merged(work_id, merged_ms, now_ms).unwrap_or(false);
-    let closed = close && close_merged(identity, work_id, pr, merged_ms, now_ms);
+    let closed = close && close_merged_unseen(identity, work_id, pr, merged_ms, now_ms, unseen);
     if closed {
         crate::backend::kanban::notify_unlocked(identity, mstore, work_id);
     }
@@ -747,12 +836,14 @@ async fn note_merged_pr(
     close: bool,
 ) -> bool {
     let refreshed = refresh_unfinished_siblings(client, identity, checked, work_id, pr, close, merged_ms).await;
+    let unseen = Unseen::from_checked(checked, work_id);
     let identity = Arc::clone(identity);
     let mstore = Arc::clone(mstore);
     let work_id = work_id.to_string();
     let pr = pr.clone();
     let noted = tokio::task::spawn_blocking(move || {
-        take_merge(&identity, &mstore, &work_id, &pr, merged_ms, close, agentmux_common::time::now_ms())
+        let now = agentmux_common::time::now_ms();
+        take_merge(&identity, &mstore, &work_id, &pr, merged_ms, close, now, &unseen)
     })
     .await
     .unwrap_or(false);
