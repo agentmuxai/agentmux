@@ -108,8 +108,16 @@
     // What is in `el`: in its open shadow root, in itself when it is a template, and between its tags.
     const within = (el) => [...(el.shadowRoot?.childNodes ?? []), ...(el.localName === "template" ? (el.content?.childNodes ?? []) : []), ...el.childNodes];
     const NOT_TEXT = new Set(["script", "style", "noscript", "option"]);
-    // What the Copy, Show or Reveal button says is no part of the word before it.
+    // What the Copy, Show or Reveal button says is no part of the word before it: `EDGE` stands around it until `apart`. No text of
+    // the page has that sign: another one takes its place.
+    const EDGE = "\u0001";
+    const wordsOf = (n) => n.data.replaceAll(EDGE, "\u0002");
     const isButton = (n, says) => ["button", "a"].includes(n.localName) && /^\s*(copy|copied|show|reveal|hide)\b/i.test(says);
+    // Only a word that could be a key together with the button comes apart: a long list with a button named so in it is one word.
+    const apart = (text) => text.replace(/\S+/g, (w) => {
+        const whole = w.replaceAll(EDGE, "");
+        return w !== whole && couldBeKey(whole) && [...whole].length <= 512 ? w.replaceAll(EDGE, " ") : whole;
+    });
     // The elements of a box and all its text, also of those in open shadow roots in it; apart from that, the text of templates in it.
     // `boxes`: each box once.
     const lookedAt = (box, boxes) => {
@@ -126,14 +134,14 @@
         eachElement(box, seen);
         if (box.shadowRoot) eachElement(box.shadowRoot, seen);
         const text = (n, skip = NOT_TEXT) => {
-            if (n.nodeType === 3) return n.data;
+            if (n.nodeType === 3) return wordsOf(n);
             if (n.nodeType === 8) return "";
             if (skip.has(n.localName)) return " ";
             const inside = [...n.childNodes].map((c) => text(c, skip)).join("");
-            return isButton(n, inside) ? ` ${inside} ` : inside;
+            return isButton(n, inside) ? EDGE + inside + EDGE : inside;
         };
-        const all = (list) => list.map((n) => text(n)).join(" ");
-        const look = { elements, whole: `${text(box, new Set())} ${all(roots)}`, text: all([box, ...roots]), inTemplates: templates, templates: all(templates) };
+        const all = (list) => apart(list.map((n) => text(n)).join(" "));
+        const look = { elements, whole: `${apart(text(box, new Set()))} ${all(roots)}`, text: all([box, ...roots]), inTemplates: templates, templates: all(templates) };
         boxes.set(box, look);
         return look;
     };
@@ -141,16 +149,17 @@
     const spaced = (el, done) => {
         if (NOT_TEXT.has(el.localName) || done.has(el)) return " ";
         done.add(el);
-        const text = [...(el.shadowRoot?.childNodes ?? []), ...el.childNodes].map((n) => (n.nodeType === 3 ? n.data : n.nodeType === 1 ? spaced(n, done) : "")).join("");
+        const text = [...(el.shadowRoot?.childNodes ?? []), ...el.childNodes].map((n) => (n.nodeType === 3 ? wordsOf(n) : n.nodeType === 1 ? spaced(n, done) : "")).join("");
         const inline = el.nodeType === 1 && window.getComputedStyle(el).display.startsWith("inline");
-        return inline && !isButton(el, text) ? text : ` ${text} `;
+        if (!inline) return ` ${text} `;
+        return isButton(el, text) ? EDGE + text + EDGE : text;
     };
     // The same of a box beside a Reveal or Show button, and apart from it that of the templates in it. Asking for styles is slow: not
     // for a box in which no word is long enough.
     const spacedIn = (box, done) => {
         const { text, templates, inTemplates } = lookedAt(box, done.boxes);
         if (!/\S{20}/.test(`${text} ${templates}`)) return { beside: "", held: "" };
-        return { beside: spaced(box, done.spaced), held: inTemplates.map((root) => spaced(root, done.spaced)).join(" ") };
+        return { beside: apart(spaced(box, done.spaced)), held: apart(inTemplates.map((root) => spaced(root, done.spaced)).join(" ")) };
     };
     // An element that is named for copying.
     const copies = (el) => el.localName.includes("-") && el.localName.includes("copy");
