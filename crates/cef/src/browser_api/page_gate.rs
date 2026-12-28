@@ -39,7 +39,7 @@ pub(super) async fn admit(state: &Arc<AppState>, cdp: &mut CdpSession, block_id:
             "{action} is refused on this tab: a Vault value was typed into this page, and a script could read it back from wherever the page shows it; use snapshot or find to read the page, or navigate the tab away ({action} is allowed again then)"
         ));
     }
-    let scan = super::page_state::secret_boxes(cdp, None).await;
+    let scan = super::page_state::secrets_held(cdp).await;
     if scan.vault_values > 0 {
         return Err(format!(
             "{action} is refused on this tab while it holds a Vault value or shows a secret once: use snapshot or find to read it, or Browser capture to save the secret; it is allowed again once the tab navigates away"

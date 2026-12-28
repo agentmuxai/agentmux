@@ -39,7 +39,7 @@ import {
     rememberRefusedSend,
     takeKeptIfSending,
 } from "../failure/refused-send";
-import { registerReturnedWords, wentWithAgent } from "../returned-words";
+import { heldSend, registerReturnedWords, wentWithAgent } from "../returned-words";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
@@ -1132,7 +1132,7 @@ async function postToBackend(
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
-            ...(heldWhileBusy ? { held: true } : {}),
+            ...(heldWhileBusy ? { held: true } : {}), ...heldSend(messageId),
         });
         wentWithAgent(messageId);
         s.attachmentsByMessage.delete(messageId);

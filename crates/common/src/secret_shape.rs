@@ -5,7 +5,7 @@
 //! The Browser reads (`agentmux-cef`'s `hidden_secrets`) withhold hidden text that has this shape, and so does
 //! every string that comes back with an answer: a click's name in the waiting notice, a line of the pane's
 //! Log, the state an action reports. One rule, here, so they agree.
-use crate::shown_once::has_shown_once;
+use crate::shown_once::may_be_shown_once;
 
 /// What an agent reads in place of withheld text.
 pub const WITHHELD: &str = "[hidden text withheld: it may be a secret; use Browser capture to save it]";
@@ -36,7 +36,8 @@ pub fn has_known_key(text: &str) -> bool {
 /// Whether `text` holds something shaped like a secret: what a page shows once, a key with a known prefix, an
 /// access key id or a PEM header.
 pub fn has_key_shape(text: &str) -> bool {
-    has_shown_once(text)
+    // The wide shape: this is for text a page hides and for rows named like a secret, where a phrase of plain words can be one.
+    text.split_whitespace().any(may_be_shown_once)
         || text.to_ascii_lowercase().contains("-----begin")
         || text.split_whitespace().any(|t| {
             // A word in quotes or beside a comma is still the word.
@@ -98,6 +99,8 @@ mod tests {
         for word in ["Asia/Kolkata", "Asiatic", "keyboard", "2026-11-14"] {
             assert!(!has_key_shape(word), "{word}");
         }
+        // A phrase of plain words may be a secret where one is expected.
+        assert!(has_key_shape("Made-Up-Plain-Key-Words") && has_key_shape("made_up_plain_key_words"));
         assert!(token_like("q7Zp-93xaLm2Rt") && !token_like("At least eight characters") && !token_like("Reveal"));
     }
 }

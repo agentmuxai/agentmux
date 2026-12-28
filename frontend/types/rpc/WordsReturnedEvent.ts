@@ -20,4 +20,8 @@ messages: Array<ReturnedMessage>,
 /**
  * All of them are in the agent's stored draft too, which a message box reads when it opens.
  */
-in_draft: boolean, };
+in_draft: boolean, 
+/**
+ * When the last of them was put there, in Unix ms: a message box that read a draft stored before this has not all of them.
+ */
+draft_saved_at?: number, };

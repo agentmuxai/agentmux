@@ -324,9 +324,9 @@ pub(crate) fn input_draft(s: &AppState, cmd: CommandInputDraftData) -> Result<In
             changed(s, &cmd.agent_id, "draft");
         }
     }
-    let text = s.mstore.input_draft_get(&cmd.agent_id).map_err(|e| format!("agent.input-draft: {e}"))?;
+    let (text, saved_at) = s.mstore.input_draft_saved(&cmd.agent_id).map_err(|e| format!("agent.input-draft: {e}"))?.unzip();
     let files = draft_files(s, &cmd)?;
-    Ok(InputDraftResult { text, files })
+    Ok(InputDraftResult { text, saved_at, files })
 }
 
 /// What `add_files` or `take_files` answers; `None` when neither was asked, or there is no such agent to add to.
