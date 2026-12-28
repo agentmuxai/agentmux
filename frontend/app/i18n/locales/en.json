@@ -10230,6 +10230,7 @@
     "lanPairing.shareWith": "Share with {{name}}",
     "lanPairing.shareNote": "Their agents can message the agents you pick here, and those can answer. Nothing else is visible to them.",
     "lanPairing.noAgentsToShare": "This computer has no agents to share.",
+    "lanPairing.notShared": "Couldn't share: {{agents}}",
     "lanPairing.save": "Save",
     "lanPairing.nameAria": "Name this computer",
     "lanPairing.nicknamePlaceholder": "Name for this computer",

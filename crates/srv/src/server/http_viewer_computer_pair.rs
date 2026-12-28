@@ -189,6 +189,8 @@ async fn admit_computer(state: &AppState, install_id: &str, name: &str, proof: &
     // can't be filed under the list is closed instead.
     for old in &held {
         let filed = matches!(wan.lan_grant_device_install(old), Ok(Some(_))) || wan.lan_grant_device_add(old, install_id).is_ok();
+        // Marked as a link pairing's row, so that removing it is not taken for removing the computer.
+        let _ = wan.lan_grant_device_mark_link(old);
         let ticked = wan.lan_grant_get(install_id).unwrap_or_default();
         if !filed || !ticked.watch || state.mstore.viewer_device_set_can_send(old, ticked.drive).is_err() {
             let _ = crate::server::app_api::viewer::revoke_impl(state, old);
