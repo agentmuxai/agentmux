@@ -85,6 +85,12 @@ describe("the harness of an agent link", () => {
         expect(harnesses(container)).toEqual({ there: "grok", here: "claude" });
     });
 
+    it("is the harness's own id for an agent stored under another name of it", () => {
+        setRoster([agent("cc", "Cy", "claude-code"), agent("cx", "Dee", "codex-cli"), agent("ag", "Eve", "antigravity"), agent("twin-a", "Twin", "claude"), agent("twin-b", "Twin", "claude-code")]);
+        const { container } = render(() => <Markdown text={[link("a", "cc"), link("b", "cx"), link("c", "ag"), link("both", "twin")].join(" ")} scrollable={false} linkIcons />);
+        expect(harnesses(container)).toEqual({ a: "claude", b: "codex", c: "agy", both: "claude" });
+    });
+
     it("is not said when agents of one name run different harnesses", () => {
         setRoster([agent("twin-a", "Twin", "claude"), agent("twin-b", "Twin", "codex")]);
         const { container } = render(() => <Markdown text={[link("either", "twin"), link("one", "twin-b")].join(" ")} scrollable={false} linkIcons />);

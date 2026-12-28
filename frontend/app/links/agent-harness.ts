@@ -7,7 +7,17 @@ import { createMemo, createRoot, type Accessor } from "solid-js";
 import { classifyHref } from "@/app/element/link-target";
 import { agentRoster, followAgentNames } from "@/app/store/agent-names";
 import { lanInstancesAtom } from "@/app/store/global";
+import { resolveProviderAlias } from "@/app/view/agent/providers/catalog";
 import { addMarkStyles, hasMark } from "./agent-marks";
+
+/** An earlier Antigravity integration's ids, which its kept agents still have; the pane header draws them the same. */
+const RETIRED: Record<string, string> = { antigravity: "agy", antigravity_cli: "agy" };
+
+/** The harness's own id for what an agent is stored as (`claude-code` is Claude Code). */
+function harnessId(stored: string): string {
+    const id = stored.trim().toLowerCase();
+    return RETIRED[id] ?? resolveProviderAlias(id);
+}
 
 let byKey: Accessor<Map<string, string>> | undefined;
 
@@ -17,9 +27,10 @@ function harnesses(): Map<string, string> {
         createMemo(() => {
             const out = new Map<string, string>();
             const apart = new Set<string>();
-            const add = (key: string | undefined, harness: string | undefined) => {
+            const add = (key: string | undefined, stored: string | undefined) => {
                 const k = key?.trim().toLowerCase();
-                if (!k || !harness || apart.has(k)) return;
+                if (!k || !stored || apart.has(k)) return;
+                const harness = harnessId(stored);
                 // Two agents of one name on different harnesses: neither logo would be right for sure.
                 if (out.has(k) && out.get(k) !== harness) {
                     out.delete(k);
