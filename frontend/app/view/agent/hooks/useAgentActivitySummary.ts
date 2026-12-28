@@ -240,34 +240,10 @@ function performRollback(blockId: string): void {
     fireAndForget(() => s.writeInFlight);
 }
 
-function handleSubmit(
-    blockId: string,
-    state: BlockActivityState,
-    phase: Extract<TurnPhase, { kind: "Submitting" }>,
-    getRootWidth: () => number | undefined,
-    document?: Accessor<DocumentNode[]>,
-): void {
-    // Hidden turns (memory reinjection, PR #3502) and startup messages must never
-    // reach the ambient model or roll back human-visible pane metadata.
-    // They must not cancel a pending title request from an earlier accepted turn.
-    if (phase.hidden || STARTUP_HEADING_RE.test(phase.pendingContent)) {
-        state.pendingRollback = null;
-        state.capturedBaseline = null;
-        state.submittedMeta = null;
-        return;
-    }
-
-    const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
-
-    // Discard any retained baseline from an earlier turn unless a rollback is currently in flight.
+function captureRollbackBaseline(state: BlockActivityState, meta: Record<string, unknown> | undefined): BaselineMeta {
     if (!state.rollbackInFlight) {
         state.capturedBaseline = null;
     }
-
-    // Capture previous values before updating. If two refused messages happen
-    // in a row, preserve the existing baseline from before the first refusal
-    // so block meta latency doesn't treat the first refused words as the baseline.
-    // If a later message was accepted, advance baseline to the accepted message.
     const fromMetaTurns = typeof meta?.[META_HUMAN_TURNS] === "number" ? meta[META_HUMAN_TURNS] : 0;
     const fromAcceptedTurns = typeof state.acceptedMeta?.humanTurns === "number" ? state.acceptedMeta.humanTurns : 0;
     const fromBaselineTurns = typeof state.capturedBaseline?.humanTurns === "number" ? state.capturedBaseline.humanTurns : 0;
@@ -281,7 +257,60 @@ function handleSubmit(
                 humanTurns: meta?.[META_HUMAN_TURNS] ?? null,
             };
     }
-    state.pendingRollback = state.capturedBaseline;
+    return state.capturedBaseline;
+}
+
+function writeSubmittedMetadata(
+    blockId: string,
+    state: BlockActivityState,
+    turn: number,
+    lastPrompt: string | null,
+): void {
+    const doWrite = () =>
+        ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
+            [META_HUMAN_TURNS]: turn,
+            ...(lastPrompt ? { [META_LAST_PROMPT]: lastPrompt, [META_LAST_PROMPT_AT]: Date.now() } : {}),
+        } as any);
+    if (state.rollbackInFlight) {
+        state.writeInFlight = state.writeInFlight.then(doWrite, doWrite);
+    } else {
+        state.writeInFlight = doWrite();
+    }
+    fireAndForget(() => state.writeInFlight);
+}
+
+function handleSubmit(
+    blockId: string,
+    state: BlockActivityState,
+    phase: Extract<TurnPhase, { kind: "Submitting" }>,
+    getRootWidth: () => number | undefined,
+    document?: Accessor<DocumentNode[]>,
+): void {
+    // A pending title request from an earlier turn that was never scheduled (e.g. the turn
+    // timed out or errored in Submitting before starting) must be cancelled by the next submission.
+    // If a request was scheduled and its delay timer is still running, keep it.
+    if (state.titleTimer == null) {
+        cancelPendingTitle(state);
+    }
+
+    // Hidden turns (memory reinjection, PR #3502) and startup messages must never
+    // reach the ambient model or roll back human-visible pane metadata.
+    // They must not cancel a pending title request from an earlier accepted turn.
+    if (phase.hidden || STARTUP_HEADING_RE.test(phase.pendingContent)) {
+        state.pendingRollback = null;
+        state.capturedBaseline = null;
+        state.submittedMeta = null;
+        return;
+    }
+
+    const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
+
+    // Capture previous values before updating. If two refused messages happen
+    // in a row, preserve the existing baseline from before the first refusal
+    // so block meta latency doesn't treat the first refused words as the baseline.
+    // If a later message was accepted, advance baseline to the accepted message.
+    const baseline = captureRollbackBaseline(state, meta);
+    state.pendingRollback = baseline;
 
     // Remember what the user asked, for the swarm row's fallback line when no
     // generated title exists (store/swarm-line.ts). Only a message with a goal
@@ -295,29 +324,17 @@ function handleSubmit(
     // a remount (tab switch) does not restart the schedule. Using the captured
     // baseline count prevents an un-rolled-back optimistic count in block meta
     // from inflating the turn count while a rollback is in flight.
-    const turn = nextHumanTurn(blockId, state.capturedBaseline.humanTurns);
+    const turn = nextHumanTurn(blockId, baseline.humanTurns);
     const currentTitle = meta?.[META_TITLE];
     const hasTitle = typeof currentTitle === "string" && isUsableTitle(currentTitle);
 
     state.submittedMeta = {
-        lastPrompt: lastPrompt ?? state.capturedBaseline.lastPrompt,
-        lastPromptAt: lastPrompt ? Date.now() : state.capturedBaseline.lastPromptAt,
+        lastPrompt: lastPrompt ?? baseline.lastPrompt,
+        lastPromptAt: lastPrompt ? Date.now() : baseline.lastPromptAt,
         humanTurns: turn,
     };
 
-    // Serialize metadata updates: if a rollback is in flight, start write inside
-    // writeInFlight.then(...) so a subsequent good message does not race with it.
-    const doWrite = () =>
-        ObjectService.UpdateObjectMeta(makeORef("block", blockId), {
-            [META_HUMAN_TURNS]: turn,
-            ...(lastPrompt ? { [META_LAST_PROMPT]: lastPrompt, [META_LAST_PROMPT_AT]: Date.now() } : {}),
-        } as any);
-    if (state.rollbackInFlight) {
-        state.writeInFlight = state.writeInFlight.then(doWrite, doWrite);
-    } else {
-        state.writeInFlight = doWrite();
-    }
-    fireAndForget(() => state.writeInFlight);
+    writeSubmittedMetadata(blockId, state, turn, lastPrompt);
 
     // An aged title is judged afresh: the model is not shown it, so "still the same goal" is
     // not the easy answer (title-schedule.ts `isTitleAged`).
