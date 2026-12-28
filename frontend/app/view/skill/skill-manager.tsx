@@ -11,7 +11,7 @@
 
 // reactive-coverage: one-shot the installed application changes only when the person installs or removes it outside AgentMux, so its version is read when Memory opens and again whenever the skill list changes (an install, an edit, a delete)
 
-import { createResource, createSignal, onCleanup, For, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createResource, createSignal, onCleanup, For, Show, type Accessor, type JSX, type Setter } from "solid-js";
 import type { AppSkillHere } from "@/types/rpc/AppSkillHere";
 import type { LearnedSkillItem } from "@/types/rpc/LearnedSkillItem";
 import type { SkillCatalogItem } from "@/types/rpc/SkillCatalogItem";
@@ -123,18 +123,39 @@ function createManagerState(): ManagerState {
     const [showBrowse, setShowBrowse] = createSignal(false);
     const [filter, setFilter] = createSignal<AppFilter>("all");
     const [selectedLearnedId, setSelectedLearnedId] = createSignal<string | null>(null);
+    const [lastLearned, setLastLearned] = createSignal<LearnedSkillItem[]>([]);
+    // If a learned skill was opened before the catalog finished loading, switch to the full catalog view once it arrives.
+    createEffect(() => {
+        const id = selectedLearnedId();
+        if (!id) return;
+        const skill = model.skillsAtom().find((s) => s.id === id);
+        if (!skill) return;
+        setSelectedLearnedId(null);
+        model.handleSelect(skill);
+    });
     // Read again when the catalog changes (an install, an edit, a delete); a lookup that fails leaves the cards as they were.
     const [here] = createResource(
         () => model.revisionAtom(),
         async () => Object.fromEntries((await RpcApi.AppSkillsHereCommand(TabRpcClient, {})).items.map((h) => [h.skill_id, h])),
     );
     const appHere = () => (here.error ? {} : (here() ?? {}));
-    // Read again with the catalog too: an archive or a restore refreshes it.
+    // Read again with the catalog too: an archive or a restore refreshes it. Keep the last list on a failed reload.
     const [learnedList] = createResource(
         () => model.revisionAtom(),
-        async () => (await RpcApi.SkillLearnedListCommand(TabRpcClient, {})) ?? [],
+        async () => {
+            try {
+                const items = (await RpcApi.SkillLearnedListCommand(TabRpcClient, {})) ?? [];
+                setLastLearned(items);
+                if (selectedLearnedId() && !items.some((item) => item.id === selectedLearnedId())) {
+                    setSelectedLearnedId(null);
+                }
+                return items;
+            } catch {
+                return lastLearned();
+            }
+        },
     );
-    const learned = () => (learnedList.error ? [] : (learnedList.latest ?? []));
+    const learned = () => (learnedList.error ? lastLearned() : (learnedList.latest ?? lastLearned()));
     return {
         model,
         importing,
