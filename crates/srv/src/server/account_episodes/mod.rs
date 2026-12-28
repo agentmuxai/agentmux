@@ -757,11 +757,24 @@ pub fn lift_refused_sign_in(account_id: &str) {
 }
 
 /// Clear the refused sign-in stored on each pane whose run was on
-/// `account_id`, then wake held messages and the episodes. A usage limit
+/// `account_id`, and the launch-stopped mark of each pane whose agent uses it
+/// ([`uses_for_pane`]), then wake held messages and the episodes. A usage limit
 /// stays: it ends at the reset or a move. Returns how many were cleared.
 /// BLOCKING.
 pub(crate) fn clear_signed_out(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, account_id: &str) -> usize {
     clear_signed_out_panes(mstore, identity, event_bus, account_id).len()
+}
+
+/// Whether `account_id` is the account `block`'s agent is linked to now for the pane's own provider, its template's link
+/// included. A launch that stopped at sign-in ran on no account, so only this says whose sign-in answers its mark.
+fn uses_for_pane(mstore: &Store, identity: &Store, block: &Block, account_id: &str) -> bool {
+    let agent = obj::meta_get_string(&block.meta, "agentId", "");
+    let provider = canonical(&obj::meta_get_string(&block.meta, "agentProvider", ""));
+    let links = match mstore.agent_def_list().unwrap_or_default().into_iter().find(|d| d.id == agent) {
+        Some(def) => crate::identity::resolver::effective_identity_links(mstore, identity, &def),
+        None => identity.agent_identity_list_for_agent(&agent),
+    };
+    links.unwrap_or_default().iter().any(|l| l.account_id == account_id && key_account::is_link_of(&provider, &l.provider))
 }
 
 /// [`clear_signed_out`], returning the panes it cleared with when their turn failed, for
@@ -770,13 +783,14 @@ fn clear_signed_out_panes(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc
     let mut cleared = Vec::new();
     let mut cleared_panes = 0;
     for block in tab_blocks(mstore) {
-        let auth_failure = failure_of_block(&block).filter(|f| f.code == FailureClass::Auth && agent_state::counts_against_account(&block, f));
+        let auth_failure = failure_of_block(&block)
+            .filter(|f| f.code == FailureClass::Auth && agent_state::counts_against_account(&block, f))
+            .filter(|_| run_accounts_of_block(identity, &block).iter().any(|a| a == account_id));
         // A container agent signs in on its own, so a host account's sign-in says nothing of its mark either.
-        let marked = agent_state::launch_blocked_on_sign_in(&block) && crate::backend::container::container_of_meta(&block.meta).is_none();
+        let marked = agent_state::launch_blocked_on_sign_in(&block)
+            && crate::backend::container::container_of_meta(&block.meta).is_none()
+            && uses_for_pane(mstore, identity, &block, account_id);
         if auth_failure.is_none() && !marked {
-            continue;
-        }
-        if !run_accounts_of_block(identity, &block).iter().any(|a| a == account_id) {
             continue;
         }
         if clear_pane_failure_and_mark(mstore, event_bus, &block.oid, auth_failure.is_some(), marked) {

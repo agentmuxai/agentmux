@@ -276,11 +276,52 @@ fn marked(state: &AppState, block: &str) -> bool {
     agent_state::launch_blocked_on_sign_in(&state.mstore.get::<Block>(block).unwrap().unwrap())
 }
 
+/// Define `agent` and link it to each `(account, provider)`.
+fn linked_agent(state: &AppState, agent: &str, links: &[(&str, &str)]) {
+    agent_def(state, agent);
+    for (id, provider) in links {
+        state.id_store.identity_upsert(&account(id, provider, "valid")).unwrap();
+        state.identity_store.agent_identity_link(agent, id, provider).unwrap();
+    }
+}
+
+/// A pane that never started has no run account: only the agent's account for the pane's provider answers its mark.
+#[tokio::test]
+async fn a_github_sign_in_leaves_a_claude_panes_mark_and_the_agents_own_key_lifts_it() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    linked_agent(&state, "m4", &[("m4-key", "anthropic"), ("m4-gh", "github")]);
+    let block = pane(&state, &tab, "m4", "Never started", "", None, false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m4-gh");
+    assert!(marked(&state, &block), "Claude is still signed out");
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m4-key");
+    assert!(!marked(&state, &block), "the agent's own key answers it");
+    cleanup(&[&block]);
+}
+
+#[tokio::test]
+async fn a_pane_left_on_an_earlier_account_has_its_mark_judged_by_the_current_link() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    linked_agent(&state, "m5", &[("m5-now", "claude")]);
+    let block = pane(&state, &tab, "m5", "Moved", "m5-earlier", None, false).await;
+    mark_launch_blocked(&state, &block, json!({}));
+
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m5-earlier");
+    assert!(marked(&state, &block), "the agent no longer uses that account");
+    clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, "m5-now");
+    assert!(!marked(&state, &block));
+    cleanup(&[&block]);
+}
+
 #[tokio::test]
 async fn a_sign_in_lifts_the_mark_and_leaves_a_usage_limit_on_the_same_pane() {
     let state = test_state();
     let tab = new_tab(&state).await;
     let limit = failure("usage_limit", Some(agentmux_common::time::now_ms_u64() + 60_000), Some("five_hour"));
+    linked_agent(&state, "m1", &[("acct-a", "claude")]);
     let block = pane(&state, &tab, "m1", "Limited", "acct-a", Some(limit), false).await;
     mark_launch_blocked(&state, &block, json!({}));
 
@@ -309,6 +350,7 @@ async fn a_rebind_lifts_the_mark_and_leaves_a_failure_that_is_not_the_accounts()
 async fn a_host_accounts_sign_in_leaves_a_container_agents_mark() {
     let state = test_state();
     let tab = new_tab(&state).await;
+    linked_agent(&state, "m3", &[("acct-a", "claude")]);
     let block = pane(&state, &tab, "m3", "Boxed", "acct-a", None, false).await;
     mark_launch_blocked(&state, &block, json!({ "agentMode": "container" }));
 
