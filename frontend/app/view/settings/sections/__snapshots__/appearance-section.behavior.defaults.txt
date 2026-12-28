@@ -31,4 +31,4 @@ hostHas windowTransparency
       <span data-stand="NumberControl" class="setting-number" data-min="0" data-step="1" data-parse="int" data-value="0">
     <h3 data-stand="SectionHeader">
       "Widget colors"
-    <div data-stand="WidgetColorsSettings" data-id="appearance.widget_colors" data-label="Widget colors" data-description="The color of every pane of each widget type: its border, tabs and header. A pane's own Pane Color and an agent's color still win.">
+    <div data-stand="WidgetColorsSettings" data-id="appearance.widget_colors" data-label="Widget colors" data-description="The color of every pane of each widget type: its border, tabs and header. A pane's own Border Color and an agent's color still win.">

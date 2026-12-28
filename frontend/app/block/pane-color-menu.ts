@@ -4,6 +4,8 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { setBlockMeta } from "@/app/store/block-meta";
+import { MOS } from "@/app/store/global";
+import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER } from "@/app/backdrop/agent-backdrop";
 import { getSettingsKeyAtom } from "@/app/store/block-atom-cache";
 import { slotById } from "@/app/theme/palette";
 import { widgetColorKeys } from "./pane-identity";
@@ -24,6 +26,9 @@ import { widgetColorKeys } from "./pane-identity";
  * Only fires on an actual pick, not on "Default" (`slotId: null`): clearing
  * this one pane's color should not also reset the agent's identity color
  * everywhere else.
+ *
+ * While the agent's backdrop follows its border, the pane's backdrop takes the
+ * new hue too, "Default" included.
  */
 export function setPaneColor(blockId: string, slotId: string | null, agentId?: string): void {
     const slot = slotId === null ? undefined : slotById(slotId);
@@ -35,6 +40,18 @@ export function setPaneColor(blockId: string, slotId: string | null, agentId?: s
             content: slot.hex,
         });
     }
+    if (agentId) void followBorder(blockId, agentId, slot?.hex);
+}
+
+/** An agent's pane whose backdrop follows the border gets the hue of the border it now has. */
+async function followBorder(blockId: string, agentId: string, picked: string | undefined): Promise<void> {
+    const meta = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta;
+    if (meta?.view !== "agent") return;
+    const stored = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: AGENT_BACKDROP_CONTENT });
+    if (stored?.content?.trim() !== FOLLOW_BORDER) return;
+    // With no pick the border is the color the pane was born with.
+    const hex = picked ?? String(meta["frame:activebordercolor"] ?? "");
+    await setBlockMeta(blockId, { backdrop: agentBackdrop(FOLLOW_BORDER, hex) } as never);
 }
 
 /**
