@@ -123,6 +123,10 @@ describe("the open Google tile", () => {
         // Drive still works with one of three.
         expect(rowState("drive")).toBe("On for ok@example.com, Needs sign-in again · me@example.com, Couldn't connect · work@example.com");
         expect(rowState("calendar")).toBe("Off");
+        // The status dot is held in one unbreakable piece with the address's last letters, so it never wraps alone.
+        const end = region.querySelector(".google-accounts .google-account-line .google-account-end")!;
+        expect(end.textContent).toBe("com");
+        expect(end.querySelector(".ui-status-dot")).toBeTruthy();
         // Each address is its own shortenable piece, in the order the words name them.
         const named = [...row("drive").querySelectorAll(".google-row-who")].map((n) => n.textContent);
         expect(named).toEqual(["ok@example.com", "me@example.com", "work@example.com"]);

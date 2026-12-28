@@ -43,6 +43,8 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
     const a = () => props.account;
     const state = () => accountState(a());
     const who = () => accountLabel(a(), props.all);
+    // By code points: an emoji at a display name's end stays whole.
+    const letters = () => Array.from(who());
     const open = () => props.model.selectedAccountAtom()?.id === a().id;
     const attention = () => state().tone === "warn" || state().tone === "error";
     const asked = () => props.model.pendingDeleteAtom()?.id === a().id;
@@ -65,8 +67,9 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
                 <span class="google-account-who">
                     <ProviderLogo provider="google" size={16} />
                     <span class="google-account-name">
-                        {who()}
-                        <span class="google-account-dot">
+                        {letters().slice(0, -3).join("")}
+                        <span class="google-account-end">
+                            {letters().slice(-3).join("")}
                             <StatusDot tone={state().tone} label={state().word} />
                         </span>
                     </span>

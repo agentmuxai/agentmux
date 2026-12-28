@@ -142,11 +142,10 @@
     font-weight: 600;
 }
 
-// The status dot follows the address's last letter, and never wraps away from it (the word joiner holds them).
-.google-account-dot {
-    &::before {
-        content: "\2060";
-    }
+// The status dot follows the address's last letter. It is one unbreakable piece with the last few letters, so a wrap
+// takes them to the next line together and never the dot alone.
+.google-account-end {
+    white-space: nowrap;
 
     .ui-status-dot {
         margin-left: 8px;
