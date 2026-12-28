@@ -238,6 +238,42 @@ describe("middleTruncate", () => {
     });
 });
 
+describe("middleTruncate: two accounts never read alike from the full form up", () => {
+    // Each pair differs only at the end of the name, of the domain or of a key's name, or at the domain's start.
+    const PAIRS: [string, string][] = [
+        ["agent.one@contoso-corp.com", "agent.two@contoso-corp.com"],
+        ["taylor.morgan@northwind-traders.com", "taylor.morgan@northwind-traders.co.uk"],
+        ["Production key for team A · API", "Production key for team B · API"],
+        ["agent.one@northwind-traders.com", "agent.two@northwind-traders.com"],
+        ["jonathan.alexander.ross1@example.com", "jonathan.alexander.ross2@example.com"],
+        ["christopher.lee@contoso.onmicrosoft.com", "christopher.lee@fabrikam.onmicrosoft.net"],
+        ["taylor.morgan@contoso-europe.example.com", "taylor.morgan@contoso-europe.example.org"],
+        ["build.bot.staging@example-industries.dev", "build.bot.release@example-industries.dev"],
+        ["agent.one@contoso-corp.com (Acme Team)", "agent.two@contoso-corp.com (Acme Team)"],
+        ["taylor.morgan@northwind-traders.com (Personal)", "taylor.morgan@northwind-traders.co.uk (Personal)"],
+        ["Research team shared evaluation key 1 · API", "Research team shared evaluation key 2 · API"],
+        ["Shared service login for the build farm east", "Shared service login for the build farm west"],
+    ];
+
+    it.each(PAIRS)("%s and %s", (one, other) => {
+        for (const budget of [ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS]) {
+            expect(middleTruncate(one, budget), `at ${budget}`).not.toBe(middleTruncate(other, budget));
+        }
+    });
+
+    it("stays in the budget where no organisation is kept past it", () => {
+        for (const budget of [ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS]) {
+            for (const label of PAIRS.flat().filter((l) => !l.endsWith(")"))) {
+                expect(middleTruncate(label, budget).length, `${label} at ${budget}`).toBeLessThanOrEqual(budget);
+            }
+        }
+    });
+
+    it("keeps a long key's mark", () => {
+        expect(middleTruncate("Production key for team A · API", ACCOUNT_FULL_BUDGET)).toBe("Productio…team A · API");
+    });
+});
+
 describe("chooseMiddleBudget", () => {
     // The account's width at a budget: 8 px a character and a 30 px dot.
     const widthAt = (budget: number) => 30 + budget * 8;
@@ -521,8 +557,9 @@ describe("middleTruncate: an address two accounts share", () => {
         expect(middleTruncate(shared, 48)).toBe(`${middleTruncate("taylor.somebody@project-one.iam.example.com", 36)} (Acme Team)`);
     });
 
-    it("keeps within the budget where the organisation and four characters of the address fit", () => {
-        for (let budget = 23; budget < shared.length; budget++) {
+    it("keeps within the budget where the organisation and both ends of the address fit", () => {
+        // The shortest address that still shows both ends, "ta…dy@p…le.com", beside the organisation.
+        for (let budget = 14 + " (Acme Team)".length; budget < shared.length; budget++) {
             expect(middleTruncate(shared, budget).length, `at ${budget}`).toBeLessThanOrEqual(budget);
         }
     });
@@ -532,11 +569,11 @@ describe("middleTruncate: one way of cutting an address at every width", () => {
     const long = "samantha.longfellow-winter@customer-example.invalid";
     const all = [...ACCOUNT_BUDGETS, ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS];
 
-    it("cuts a long address from its end, never in two places", () => {
-        for (const budget of all.filter((b) => b < long.length)) {
+    it("cuts a long address from its end below the full form, and keeps both its ends from there up", () => {
+        for (const budget of all.filter((b) => b < ACCOUNT_FULL_BUDGET)) {
             expect(middleTruncate(long, budget).match(/…/g), `at ${budget}`).toHaveLength(1);
         }
-        expect(middleTruncate(long, 22)).toBe("samantha.longfellow-w…");
+        expect(middleTruncate(long, 22)).toBe("samantha.l…er@c…nvalid");
     });
 
     it("keeps the end of the name where the domain leaves room, so two like addresses stay apart", () => {
@@ -547,7 +584,7 @@ describe("middleTruncate: one way of cutting an address at every width", () => {
     const shared = "jonathan.ross@anthropic.example (Organisation)";
 
     it("keeps the organisation behind a long address", () => {
-        expect(middleTruncate(shared, ACCOUNT_FULL_BUDGET)).toBe("jonath… (Organisation)");
+        expect(middleTruncate(shared, ACCOUNT_FULL_BUDGET)).toBe("jo…ss@a…xample (Organisation)");
         expect(middleTruncate("jonathan.ross@anthropic.example (Acme)", 18)).toBe("jonathan.r… (Acme)");
     });
 

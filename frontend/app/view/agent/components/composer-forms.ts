@@ -15,7 +15,8 @@
  * (the strip's one action). The jump arrow has no compact form: it is part of Shell's width at every pane width.
  *
  * Once the account is collapsed, `chooseForms` gives it the widest middle form that collapsing the later slots makes room
- * for, and where a narrower strip would show it full it stays full, so it is never shorter in a wider strip.
+ * for, and where a narrower strip would show it full it stays full, so in nearly all cases it is not shorter in a
+ * wider strip (`chooseFormsAt`).
  *
  * How far it goes is decided by rows, not by one row: the fewest rows the strip can have is what it gets with every
  * compact form (one row when they fit, else two, ...); the fewest slots then collapse that reach that many rows
@@ -364,31 +365,53 @@ export const ACCOUNT_FULL_BUDGET = 22;
  * of the local part and the whole domain when the domain fits beside at least four characters of the name
  * ("taylo…@mail.dev"), with the name's end too once there is room for both ("alice.d…ne@example.com"), else the start
  * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that already fits is
- * left as it is.
+ * left as it is. From the full form up, two labels that differ at the end of the name, of the domain or of a key's
+ * name do not come out the same: those ends stay, whichever part has to give.
  */
 export function middleTruncate(label: string, budget: number): string {
+    return cutLabel(label, budget, budget >= ACCOUNT_FULL_BUDGET);
+}
+
+/** How much of a long domain's end, or of a long name with no address, tells it from another. */
+const END_TAIL = 6;
+
+/** The fewest characters a domain is cut to where its end has to show ("c…rp.com"). */
+const MIN_DOMAIN_CHARS = END_TAIL + 2;
+
+/** `text` in `max` characters, its start and its last `tail` around one ellipsis. */
+function keepEnds(text: string, max: number, tail: number): string {
+    return text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1 - tail))}…${text.slice(-tail)}`;
+}
+
+/** `middleTruncate`; `apart`: the label's ends stay, past the budget where an organisation leaves too little of it. */
+function cutLabel(label: string, budget: number, apart: boolean): string {
     if (label.length <= budget) return label;
     // A key account's label ends in its mark ("Work key · API"): the mark goes first, and the name is cut only when
     // it does not fit on its own.
     const mark = ` · ${API_MARK}`;
     if (label.endsWith(mark)) {
         const name = label.slice(0, -mark.length);
-        return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
+        if (name.length <= budget) return name;
+        return apart ? `${keepEnds(name, budget - mark.length, END_TAIL)}${mark}` : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
     }
     // Two accounts can share an address, and the organisation after it tells them apart: from the shortest name up,
     // the address is cut and the organisation kept, past the budget where the two don't fit in it.
     const shared = /^([^\s@]+@[^\s@]+)( \(.+\))$/.exec(label);
     if (shared && budget >= ACCOUNT_NAME_BUDGET) {
-        return middleTruncate(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1)) + shared[2];
+        return cutLabel(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1), apart) + shared[2];
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
     const keep = budget - domain.length - 1;
     if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) {
-        const tail = keep >= MIN_NAME_CHARS + NAME_TAIL ? NAME_TAIL : 0;
+        const tail = keep >= MIN_NAME_CHARS + (apart ? 0 : NAME_TAIL) ? NAME_TAIL : 0;
         return `${label.slice(0, keep - tail)}…${label.slice(at - tail, at)}${domain}`;
     }
-    return `${label.slice(0, Math.max(1, budget - 1))}…`;
+    if (!apart) return `${label.slice(0, Math.max(1, budget - 1))}…`;
+    if (!domain) return keepEnds(label, budget, END_TAIL);
+    // The domain doesn't fit: the name stays whole where that leaves the domain its end, else it keeps both its ends.
+    const name = keepEnds(label.slice(0, at), Math.max(NAME_TAIL * 2 + 1, budget - 1 - MIN_DOMAIN_CHARS), NAME_TAIL);
+    return `${name}@${keepEnds(domain.slice(1), Math.max(MIN_DOMAIN_CHARS, budget - 1 - name.length), END_TAIL)}`;
 }
 
 /**
