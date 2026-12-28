@@ -112,7 +112,7 @@ pub(super) fn standing(state: &AppState, person_id: &str, agent: &str, source: &
 
 /// The entry of the computer `install_id` to send to, none when it is not announced or no longer answers.
 pub(super) fn entry_to_send(state: &AppState, install_id: &str) -> Option<LanInstance> {
-    let now = agentmux_common::time::now_secs_u64();
+    let now = state.lan_discovery.polled_at();
     state.lan_discovery.entry_of_install(install_id).filter(|entry| !entry.stopped_answering(now))
 }
 
