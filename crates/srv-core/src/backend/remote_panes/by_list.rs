@@ -32,6 +32,16 @@ pub struct PairProof {
     /// The public half of the key the sender signs its reads and sends with.
     pub device_key: String,
     pub device_name: String,
+    /// The devices the sender paired here by link before, which its list takes over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_held: Vec<HeldDevice>,
+}
+
+/// A device paired here by link, and the signature of its pairing's key that the sender holds it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeldDevice {
+    pub device_id: String,
+    pub signature: String,
 }
 
 /// The host that offered to be watched, as its offer and its address say.
@@ -132,6 +142,16 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
         channel: offered.channel.clone(),
         install_id: offered.install_id.clone(),
     };
+    // The keys of the pairings by link with this same computer: it is shown they are held here, so that what it unticks
+    // closes them too.
+    let links: Vec<(String, String)> =
+        kept.iter().filter(|p| by_link(p) && !p.device_id.is_empty()).map(|p| (p.device_id.clone(), p.signing_key_secret())).collect();
+    // Keychain reads may wait on the OS: off the async workers.
+    let link_keys: Vec<(String, String)> = tokio::task::spawn_blocking(move || {
+        links.into_iter().filter_map(|(device, name)| Some((device, peers.tokens().get(&name).ok()?))).collect::<Vec<(String, String)>>()
+    })
+    .await
+    .unwrap_or_default();
     let key = ComputerKey::generate()?;
     let post = |path: &'static str, body: Vec<u8>| signed(&client, &peer, seed, path, body).send();
     let unreachable =
@@ -143,7 +163,15 @@ pub async fn connect(peers: &'static Peers, offered: &Offered, seed: &[u8; 32], 
     }
     let challenge = resp.json::<Challenge>().await.map_err(|e| format!("{} answered oddly: {e}", offered.hostname))?.challenge;
 
-    let proof = PairProof { challenge, fingerprint: peer.fingerprint.clone(), device_key: key.public(), device_name: my_name.to_string() };
+    let also_held = link_keys
+        .into_iter()
+        .filter_map(|(device_id, pkcs8)| {
+            let signature = ComputerKey::from_pkcs8(&pkcs8).ok()?.takeover_signature(&challenge, &peer.fingerprint, &device_id).ok()?;
+            Some(HeldDevice { device_id, signature })
+        })
+        .collect();
+    let proof =
+        PairProof { challenge, fingerprint: peer.fingerprint.clone(), device_key: key.public(), device_name: my_name.to_string(), also_held };
     let body = serde_json::to_vec(&proof).map_err(|e| e.to_string())?;
     let resp = post(PAIR_PATH, body).await.map_err(unreachable)?;
     if !resp.status().is_success() {

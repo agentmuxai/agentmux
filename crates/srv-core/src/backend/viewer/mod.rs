@@ -160,6 +160,9 @@ pub struct ViewerService {
     pub asked_again: parking_lot::Mutex<HashMap<String, std::time::Instant>>,
     /// For a computer of mine whose offer this one could not connect to at the last try: the port it offered.
     pub connect_trouble: parking_lot::Mutex<HashMap<String, u16>>,
+    /// How often Fleet asked the account about announced computers this minute: when the minute began, and the count for
+    /// each announcing address.
+    pub announced_asks: parking_lot::Mutex<(Option<std::time::Instant>, HashMap<String, u32>)>,
     pub hub: Arc<feed::FeedHub>,
     feeds: Arc<parking_lot::Mutex<FeedRegistry>>,
     max_per_device: usize,
@@ -209,6 +212,7 @@ impl ViewerService {
             offer_trouble: Default::default(),
             asked_again: Default::default(),
             connect_trouble: Default::default(),
+            announced_asks: Default::default(),
             hub,
             feeds: Arc::new(parking_lot::Mutex::new(FeedRegistry::default())),
             max_per_device,

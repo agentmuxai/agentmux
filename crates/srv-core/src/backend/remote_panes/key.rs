@@ -56,6 +56,11 @@ impl ComputerKey {
         Ok(b64(sig.as_ref()))
     }
 
+    /// This key's signature that its holder also holds the device `device_id` (`signing::takeover_text`).
+    pub fn takeover_signature(&self, challenge: &str, fingerprint: &str, device_id: &str) -> Result<String, String> {
+        self.sign(&signing::takeover_text(challenge, fingerprint, device_id))
+    }
+
     /// The headers of a read (a feed open, a history page, an attachment) of `path_and_query` from the host whose
     /// certificate is `host_fingerprint`, signed now with a fresh nonce (`signing::open_signed_text`).
     pub fn read_headers(&self, path_and_query: &str, host_fingerprint: &str) -> Result<Vec<(&'static str, String)>, String> {
