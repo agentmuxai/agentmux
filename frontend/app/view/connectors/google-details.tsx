@@ -64,9 +64,13 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
             <div class="google-account-line" onContextMenu={openMenu}>
                 <span class="google-account-who">
                     <ProviderLogo provider="google" size={16} />
-                    <span class="google-account-name">{who()}</span>
+                    <span class="google-account-name">
+                        {who()}
+                        <span class="google-account-dot">
+                            <StatusDot tone={state().tone} label={state().word} />
+                        </span>
+                    </span>
                 </span>
-                <StatusDot tone={state().tone} label={state().word} />
                 {/* What stopped it or what was left out; else the state, when it is not simply connected. */}
                 <Show
                     when={accountNote(a())}
@@ -348,20 +352,25 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const turnOn = createTurnOnPress();
     const onFor = (service: GoogleService) => signIns().filter((a) => serviceOn(a, service));
     // A sign-in that has run out or failed is said here: its line is out of sight while the row is closed.
-    const lostGemini = () => gemini().filter((a) => ["warn", "error"].includes(accountState(a).tone));
+    const lost = (a: Account) => ["warn", "error"].includes(accountState(a).tone);
+    const lostWords = (list: Account[]) =>
+        list.map((a) => t("connectors.state.withWho", { state: accountState(a).word, who: who([a]) }));
+    const lostGemini = () => gemini().filter(lost);
     const geminiState = () => {
         if (gemini().length === 0) return t("connectors.google.notSignedIn");
         if (lostGemini().length === 0) return t("connectors.google.signedIn", { who: who(gemini()) });
-        return lostGemini()
-            .map((a) => t("connectors.state.withWho", { state: accountState(a).word, who: who([a]) }))
-            .join(", ");
+        return lostWords(lostGemini()).join(", ");
+    };
+    // Agents can't use a service through a lapsed sign-in: it is named with what is wrong, after the ones that work.
+    const serviceState = (service: GoogleService) => {
+        if (onFor(service).length === 0) return t("connectors.google.off");
+        const working = onFor(service).filter((a) => !lost(a));
+        const on = working.length > 0 ? [t("connectors.google.onFor", { who: who(working) })] : [];
+        return [...on, ...lostWords(onFor(service).filter(lost))].join(", ");
     };
     const stateText = (row: GoogleRow) => {
         if (row === "vertex") return t("connectors.google.billed");
-        if (row === "gemini") return geminiState();
-        return onFor(row).length > 0
-            ? t("connectors.google.onFor", { who: who(onFor(row)) })
-            : t("connectors.google.off");
+        return row === "gemini" ? geminiState() : serviceState(row);
     };
     const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && onFor(row).length === 0;
     const namedIn = (row: GoogleRow) =>

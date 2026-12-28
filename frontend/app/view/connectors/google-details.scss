@@ -142,6 +142,17 @@
     font-weight: 600;
 }
 
+// The status dot follows the address's last letter, and never wraps away from it (the word joiner holds them).
+.google-account-dot {
+    &::before {
+        content: "\2060";
+    }
+
+    .ui-status-dot {
+        margin-left: 8px;
+    }
+}
+
 .google-account-state {
     color: var(--secondary-text-color);
 }

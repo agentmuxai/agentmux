@@ -111,6 +111,22 @@ describe("the open Google tile", () => {
         }
     });
 
+    it("says in a service's row what is wrong with a sign-in that has lapsed, not that the service is on for it", async () => {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([
+            { ...ME, status: "needs_reauth" },
+            { ...WORK, status: "invalid" },
+            google("g3", "ok@example.com", ["drive"]),
+        ]);
+        const region = await openTile();
+        // Gmail's only sign-in lapsed: the row says so, as the Gemini row does.
+        expect(rowState("gmail")).toBe("Needs sign-in again · me@example.com");
+        // Drive still works with one of three.
+        expect(rowState("drive")).toBe("On for ok@example.com, Needs sign-in again · me@example.com, Couldn't connect · work@example.com");
+        expect(rowState("calendar")).toBe("Off");
+        // It is still the service it was granted: the row manages it, and does not offer to turn it on.
+        expect(within(region).getByRole("button", { name: "Manage Gmail" })).toBeTruthy();
+    });
+
     it("lists each Google sign-in once, with Details closed and Edit and Delete beside it, and the Gemini one in its row only", async () => {
         const region = await openTile();
         const accounts = region.querySelector<HTMLElement>(".google-accounts")!;
