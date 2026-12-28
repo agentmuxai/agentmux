@@ -124,3 +124,37 @@ fn looking_again_gives_another_entry_and_never_the_one_tried() {
     controller.seed_peers_for_test(vec![old.clone()]);
     assert_eq!(controller.entry_of_install_besides(&old).map(|e| e.port), None);
 }
+
+#[test]
+fn an_entry_that_answered_and_no_longer_does_has_stopped_answering() {
+    let never = entry("192.0.2.1", 29700, "k", 1, 0);
+    assert!(!never.stopped_answering(10_000), "never polled: nothing is known either way");
+    let answered = entry("192.0.2.1", 29700, "k", 1, 1_000);
+    assert!(!answered.stopped_answering(1_090));
+    assert!(answered.stopped_answering(1_091));
+}
+
+#[test]
+fn an_entry_that_is_no_longer_asked_has_not_stopped_answering() {
+    let mut silent = entry("192.0.2.1", 29700, "k", 1, 1_000);
+    apply_poll(&mut silent, Err(Silent::Gone), 1_100);
+    assert!(silent.stopped_answering(1_100), "asked, and nothing answered");
+    assert!(apply_poll(&mut silent, Err(Silent::NotAsked), 1_100), "it changed");
+    assert!(!silent.stopped_answering(1_100), "not asked: nothing is known either way");
+}
+
+#[test]
+fn a_stretch_with_no_rounds_is_not_counted_as_silence() {
+    let answers = Answers::default();
+    let asleep = agentmux_common::time::now_secs_u64() - 600;
+    let answering = entry("192.0.2.1", 29700, "k", 1, asleep);
+    let quit = entry("192.0.2.2", 29700, "j", 1, asleep - 600);
+    let mut instances = table(&[("one", &answering), ("two", &quit)]);
+    answers.round_at.store(asleep, Ordering::Relaxed);
+
+    answers.round(&[], &mut instances);
+
+    let now = agentmux_common::time::now_secs_u64();
+    assert!(!instances["one"].stopped_answering(now), "it gets its three rounds");
+    assert!(instances["two"].stopped_answering(now), "it had stopped before");
+}
