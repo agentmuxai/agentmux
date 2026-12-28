@@ -1752,6 +1752,16 @@
     &:focus-visible {
         @include mixins.focus-ring-inset(2px);
     }
+
+    // The kit lays its spinner over a button's whole box, which a name that wraps doesn't have. Here it is a box of no
+    // width where the name starts, its icon drawn in the hidden name's room, so nothing moves.
+    .ui-button-spinner {
+        position: static;
+        display: inline-block;
+        width: 0;
+        white-space: nowrap;
+        vertical-align: middle;
+    }
 }
 
 // Under the row: where to enter the code the host shows (swarm-remote-open-ui.tsx). Part of the row, not a modal.

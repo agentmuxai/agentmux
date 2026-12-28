@@ -95,18 +95,20 @@ interface Row {
     chip?: string;
     /** Another computer's agent that can be opened: its name is `RemoteOpenName`'s control. */
     opens?: boolean;
+    spinning?: boolean;
 }
 
-/** As `RemoteOpenName` draws it (swarm-remote-open-ui.tsx). */
-const openName = (name: string) => `<span role="button" tabindex="0" class="ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open">${name}</span>`;
+/** As `RemoteOpenName` draws it (swarm-remote-open-ui.tsx); `spinning` while a slow open runs. */
+const openName = (name: string, spinning = false) =>
+    `<span role="button" tabindex="0" class="ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open${spinning ? " ui-button--spin-over" : ""}">${spinning ? `<span class="ui-button-spinner">${box(10)}</span>` : ""}${name}</span>`;
 
 /** A row as `RowHead` lays it out. */
-function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false, chip: own, opens = false }: Row = {}, zoom = 1): string {
+function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false, chip: own, opens = false, spinning = false }: Row = {}, zoom = 1): string {
     const remoteStatus = remote ? `<span class="swarm-remote-agent-status"><span class="swarm-unavailable-chip">${box(10)}<span class="swarm-unavailable-label">${remote}</span></span></span>` : "";
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
     return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="${stopped ? "swarm-stopped" : "swarm-agent-group"}"><div class="${stopped ? "swarm-stopped__row" : ""}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || own || status(state)}</span><span class="swarm-row-identity"><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${opens ? openName(name) : name}</span></span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
+<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || own || status(state)}</span><span class="swarm-row-identity"><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${opens ? openName(name, spinning) : name}</span></span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div></div>`;
 }
@@ -160,6 +162,9 @@ const farRows = FONTS.flatMap((font, f) => FAR_STATES.flatMap((state) => FAR_WID
     return `<div style="font-family:${font}">${row(`far-${f}-${state}-${w}-${opens}`, w, { name: FAR_NAME, chip: remote, opens })}</div>`;
 }))));
 
+const spinRows = FONTS.flatMap((font, f) => FAR_WIDTHS.flatMap((w) => [false, true].map((spinning) =>
+    `<div style="font-family:${font}">${row(`spin-${f}-${w}-${spinning}`, w, { name: FAR_NAME, opens: true, spinning })}</div>`)));
+
 const MEASURE = `
 // Tags that share a line must share its top and bottom.
 const unevenTags = (line) => {
@@ -212,6 +217,9 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     // Where the name starts, against its icon: 0 on the same line.
     nameStart: +(nameRects[0].top - R(icon).top).toFixed(1),
     nameRows: new Set([...nameRects].map((x) => Math.round(x.top))).size,
+    nameBoxes: [...nameRects].map((x) => [x.left - rr.left, x.top - rr.top, x.width, x.height].map(Math.round).join(' ')).join(', '),
+    // A spinning name's spinner: within the name's first line across, and centred on it.
+    spinnerIn: q('.ui-button-spinner > i') ? ((s) => s.left >= nameRects[0].left - 0.5 && s.right <= nameRects[0].right + 0.5 && Math.abs((s.top + s.bottom) - (nameRects[0].top + nameRects[0].bottom)) <= 3)(R(q('.ui-button-spinner > i'))) : null,
     // The name below its icon although the line could hold the two side by side.
     iconApart: nameRects[0].top - R(icon).top >= 8 && R(icon).width + 5 + nameRects[0].width + 5 <= line.getBoundingClientRect().width,
     markApart: !!mark && !!status && Math.abs(mid(mark) - mid(status)) >= 7,
@@ -249,6 +257,8 @@ interface Measured {
     iconApart: boolean;
     nameStart: number;
     nameRows: number;
+    nameBoxes: string;
+    spinnerIn: boolean | null;
     covers: boolean;
     wrapsWithRoom: boolean;
     height: number;
@@ -288,6 +298,7 @@ if (BROWSER) beforeAll(async () => {
         ...SETS.flatMap(([set, options]) => NARROW.map((w) => row(`narrow-${set}-${w}`, w, options))),
         ...chipRows,
         ...farRows,
+        ...spinRows,
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -428,6 +439,14 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
             const far = measured[`far-${f}-${state}-${w}-true`];
             expect([far.nameStart < 8, far.nameRows, far.past <= 0.5], `${state} at ${w}px, ${font}`).toEqual([local.nameStart < 8, local.nameRows, true]);
         })));
+    });
+
+    it("shows a slow open's spinner where that name starts, the name's own room unchanged", () => {
+        FONTS.forEach((font, f) => FAR_WIDTHS.forEach((w) => {
+            const still = measured[`spin-${f}-${w}-false`];
+            const spinning = measured[`spin-${f}-${w}-true`];
+            expect([spinning.nameBoxes, spinning.spinnerIn], `at ${w}px, ${font}`).toEqual([still.nameBoxes, true]);
+        }));
     });
 
     it("leaves no empty line at the top of a stopped agent's row", () => {

@@ -111,7 +111,7 @@ describe("RemoteAgentRows", () => {
         expect(opens).toEqual(["Manoz", "Opaz", "Zed"]);
     });
 
-    it("opens from the keyboard as a button does: Enter and Space, once per press, and not while busy", () => {
+    it("opens from the keyboard as a button does: Enter and Space, once per press, and not while busy", async () => {
         const activate = vi.fn(async () => {});
         const [busy, setBusy] = createSignal(false);
         const open = { openable: () => true, busy, activate } as unknown as Parameters<typeof RemoteOpenName>[0]["open"];
@@ -120,7 +120,9 @@ describe("RemoteAgentRows", () => {
         const name = getByRole("button");
         expect(name.tabIndex).toBe(0);
         fireEvent.keyDown(name, { key: "Enter" });
+        await Promise.resolve();
         fireEvent.keyDown(name, { key: " " });
+        await Promise.resolve();
         fireEvent.keyDown(name, { key: "Enter", repeat: true });
         fireEvent.keyDown(name, { key: "a" });
         fireEvent.click(name);
@@ -130,6 +132,33 @@ describe("RemoteAgentRows", () => {
         fireEvent.keyDown(name, { key: "Enter" });
         fireEvent.click(name);
         expect(activate).toHaveBeenCalledTimes(3);
+    });
+
+    it("shows a slow open as a button does: a spinner, then a word for a screen reader, and no second open meanwhile", async () => {
+        vi.useFakeTimers();
+        try {
+            let finish = () => {};
+            const activate = vi.fn(() => new Promise<void>((done) => (finish = done)));
+            const open = { openable: () => true, busy: () => false, activate } as unknown as Parameters<typeof RemoteOpenName>[0]["open"];
+            const row = rows0();
+            const { getByRole, queryByRole, container } = render(() => <RemoteOpenName row={row} open={open}>Manoz</RemoteOpenName>);
+            const name = getByRole("button");
+            fireEvent.click(name);
+            expect(container.querySelector(".ui-button-spinner")).toBeNull();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(container.querySelector(".ui-button-spinner")).not.toBeNull();
+            expect(name.getAttribute("aria-busy")).toBe("true");
+            fireEvent.keyDown(name, { key: "Enter" });
+            expect(activate).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(queryByRole("status")).not.toBeNull();
+            finish();
+            await vi.advanceTimersByTimeAsync(0);
+            expect(container.querySelector(".ui-button-spinner")).toBeNull();
+            expect(name.getAttribute("aria-busy")).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("tags each row with how its machine was found and its platform", () => {
