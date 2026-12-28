@@ -102,6 +102,6 @@ The Jekt v2 specification (public) says what a receiver does with `ESCALATE=requ
 
 ## 10. Decisions
 
-1. A message unanswered by its lead is raised to the person after 30 minutes. One whose lead was not told, or was stopped since, does not wait for that (section 6.1).
+1. A message unanswered by its lead is raised to the person after 30 minutes. One whose lead was not told, was stopped since, or was told and then had a turn fail on its sign-in, its account or its quota, does not wait for that (section 6.1).
 2. A lead cannot confirm a message from a sender srv cannot match to a record: that case stays with the person.
 3. What leads confirmed is shown in the Swarm view; no separate daily list.
