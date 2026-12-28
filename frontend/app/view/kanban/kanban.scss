@@ -578,6 +578,8 @@ $kanban-narrow: 760px;
     cursor: pointer;
     font-size: var(--text-sm);
     transition: border-color var(--duration-fast);
+    // A word with nowhere to break (a file's path in a question) wraps in the card, on any of its lines.
+    overflow-wrap: anywhere;
 
     // Not the left edge: that is the agent's colour.
     &:hover {
@@ -616,7 +618,6 @@ $kanban-narrow: 760px;
 // a strip beside a column of its own.
 .kanban-card__title {
     line-height: 1.35;
-    overflow-wrap: anywhere;
 }
 
 .kanban-card__num {
