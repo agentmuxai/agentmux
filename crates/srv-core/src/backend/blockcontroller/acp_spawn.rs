@@ -711,6 +711,10 @@ impl AcpStdoutReader {
             if let Some(((method, params), loading)) = next {
                 let id = self.rpc_id_clone.fetch_add(1, Ordering::Relaxed);
                 inner.session_request_id = Some(id);
+                // Nothing to load is a new conversation: a first one, a start afresh, or one the agent couldn't take back.
+                if loading.is_none() {
+                    crate::backend::context_reading::new_session(&self.block_id_stdout);
+                }
                 inner.loading_session = loading;
                 let req = serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
                 if let Some(ref tx) = inner.stdin_tx {

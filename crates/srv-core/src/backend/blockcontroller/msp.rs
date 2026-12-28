@@ -169,6 +169,9 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
         tracing::info!(block_id = %block_id, session_id = %sid, "[msp] session open");
         core::persist_session_id(block_id, sid, mstore, event_bus);
     }
+    if fx.new_session {
+        cr::new_session(block_id);
+    }
     if let Some((used, window)) = fx.usage {
         cr::observe_acp(block_id, used, window);
     }

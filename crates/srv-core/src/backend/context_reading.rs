@@ -180,6 +180,17 @@ pub fn tokens_now(block_id: &str) -> u64 {
     BY_BLOCK.lock().get(block_id).and_then(|r| r.tokens).unwrap_or(0)
 }
 
+/// A harness was asked for a new conversation in this pane: what the old one held says nothing about it, so its first,
+/// small reading is not taken for a compaction.
+pub fn new_session(block_id: &str) {
+    if let Some(r) = BY_BLOCK.lock().get_mut(block_id) {
+        r.tokens = None;
+        r.hinted = false;
+        r.acp_auto_sent = false;
+    }
+    crate::backend::reactive::held_notes::forget_key(block_id, HINT_NOTE_KEY);
+}
+
 /// A process was started on `model`: a reply from another model, seen before it, says nothing about it. Its model is dropped
 /// until the first reply of the new process names its own; the rest of the reading (the conversation's size) stands.
 pub fn drop_model_other_than(block_id: &str, model: &str) {
@@ -1028,6 +1039,17 @@ mod tests {
         observe_acp(&b, 30_000, Some(1_000_000));
         let r = get(&b).unwrap();
         assert_eq!((r.compactions, r.calls_since_compaction), (1, 1));
+        forget(&b);
+    }
+
+    #[test]
+    fn a_new_sessions_first_reading_is_no_compaction() {
+        let b = block();
+        observe_acp(&b, 200_000, Some(1_000_000));
+        new_session(&b);
+        assert_eq!(get(&b).unwrap().tokens, None);
+        observe_acp(&b, 20_000, Some(1_000_000));
+        assert_eq!(get(&b).unwrap().compactions, 0);
         forget(&b);
     }
 
