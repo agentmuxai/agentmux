@@ -326,7 +326,7 @@
         "display:pinned": true,
         "icon": "brain",
         "label": "Mind",
-        "description": "Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history: what agents know and carry",
+        "description": "Workspace instructions, Agent memory, Skills, Dreams, Pollination and Conversation history: what agents know and carry",
         "blockdef": {
             "meta": {
                 "view": "memory"
