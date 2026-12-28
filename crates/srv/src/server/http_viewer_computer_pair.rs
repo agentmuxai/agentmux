@@ -98,6 +98,10 @@ pub(crate) async fn handle_pair(State(state): State<AppState>, headers: HeaderMa
         Ok(id) => id,
         Err(refused) => return refused,
     };
+    // The route's limit refuses this first; here so the body's size is checked where it is parsed.
+    if body.len() > MAX_BODY {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, "", "that is more than a pairing request");
+    }
     let Some(proof) = serde_json::from_slice::<Value>(&body).ok().and_then(read_body) else {
         return refuse(StatusCode::BAD_REQUEST, "", "expected {challenge, fingerprint, device_key, device_name}");
     };

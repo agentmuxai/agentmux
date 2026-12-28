@@ -263,6 +263,16 @@ async fn a_pairing_body_with_a_field_missing_added_mistyped_or_too_long_is_refus
     }
     assert!(host.state.mstore.viewer_device_list().unwrap().is_empty());
 
+    // A body over the limit, by the handler itself: the route's limit would refuse it before the handler ran.
+    use crate::server::http_viewer_computer_pair::{handle_pair, MAX_BODY};
+    let long = vec![b' '; MAX_BODY + 1];
+    let mut headers = axum::http::HeaderMap::new();
+    for (name, value) in envelope::sign(&SEED, "POST", PAIR_PATH, &long, &own, agentmux_common::time::now_secs()) {
+        headers.insert(axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(), value.parse().unwrap());
+    }
+    let answer = handle_pair(axum::extract::State(host.state.clone()), headers, long.into()).await;
+    assert_eq!(answer.status(), 413);
+
     // None of those spent the challenge: the body as it should be still pairs.
     let paired = post(PAIR_PATH, serde_json::to_vec(&good).unwrap()).await.unwrap();
     assert_eq!(paired.status(), 200);
