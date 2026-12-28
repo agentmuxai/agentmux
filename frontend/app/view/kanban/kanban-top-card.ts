@@ -134,26 +134,17 @@ function settle(board: HTMLElement, put: () => boolean, laidOut: boolean, done: 
     };
 }
 
-/**
- * Keeps the person's place on `board` when `narrow` changes, and when a column they scrolled changes width. Returns, by stage, the card its lists must draw wherever
- * the view is while it is being put back (a long list draws only the cards near the view).
- */
-export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () => boolean): (stage: string) => string | undefined {
+/** What the person has scrolled to, noted once the scrolling has stopped; nothing is while `busy` says so. */
+function createNotes(board: () => HTMLElement | undefined, narrow: () => boolean, busy: () => boolean) {
     /** The top card of each stage the person has scrolled, the last scrolled last. */
     const tops = new Map<string, string>();
     const spots = new Map<string, Spot | null>();
     /** The width each looked-at scroller had. */
     const widths = new Map<HTMLElement, number>();
-    let watch: ResizeObserver | undefined;
     /** What has scrolled and not been looked at, the last scrolled last. */
     const scrolled = new Set<HTMLElement>();
     let idle: ReturnType<typeof setTimeout> | undefined;
-    // Set while a resize is being put right: the scrolls then are the page's own, until the person's hand is on the board.
-    let stop: (() => void) | undefined;
-    /** The stages being put back after a width change; none named: all of them, after a switch of layouts. */
-    let putting: ReadonlySet<string> | undefined;
-    let hand: { at: number; on: Node } | undefined;
-    const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
+    let watch: ResizeObserver | undefined;
 
     const forget = () => {
         clearTimeout(idle);
@@ -183,7 +174,7 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
     const onScroll = (e: Event) => {
         const el = board();
         const scroller = e.target;
-        if (stop || !el || !(scroller instanceof HTMLElement) || !el.contains(scroller)) return;
+        if (busy() || !el || !(scroller instanceof HTMLElement) || !el.contains(scroller)) return;
         // Side by side the columns scroll, and the board itself only sideways; stacked, the board does the scrolling.
         if (narrow() ? scroller !== el : !scroller.classList.contains("kanban-column__list")) return;
         scrolled.delete(scroller);
@@ -191,9 +182,58 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         clearTimeout(idle);
         idle = setTimeout(look, IDLE_MS);
     };
+    /** Calls `changed` when a watched scroller's size changes; returns what ends the watch. */
+    const watchWidths = (changed: () => void) => {
+        watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(changed);
+        return () => watch?.disconnect();
+    };
+    const drop = (scroller: HTMLElement) => {
+        widths.delete(scroller);
+        watch?.unobserve(scroller);
+    };
+    return { tops, spots, widths, scrolled, forget, watched, look, onScroll, watchWidths, drop };
+}
+type Notes = ReturnType<typeof createNotes>;
+/** Where the person's wheel, pointer, touch or key last was. */
+type Hand = { at: number; on: Node };
+
+/**
+ * The looked-at scrollers whose width has changed and that are to be put back. One the person is scrolling is left
+ * where it is, its new width noted, so that the next look takes it as it stands.
+ */
+function movedScrollers(notes: Notes, hand: Hand | undefined): HTMLElement[] {
+    const moved: HTMLElement[] = [];
+    for (const [scroller, width] of notes.widths) {
+        if (!scroller.isConnected) notes.drop(scroller);
+        // No width: not laid out, so there is nothing to put back.
+        else if (scroller.clientWidth > 0 && scroller.clientWidth !== width) {
+            const theirs = notes.scrolled.has(scroller) && !!hand && Date.now() - hand.at < HAND_MS && scroller.contains(hand.on);
+            if (theirs) notes.widths.set(scroller, scroller.clientWidth);
+            else moved.push(scroller);
+        }
+    }
+    return moved;
+}
+
+/** The stages `scroller` shows: its column's, or, when it is the stacked board, every one noted. */
+function stagesIn(scroller: HTMLElement, board: HTMLElement, narrow: boolean, tops: ReadonlyMap<string, string>): string[] {
+    // Side by side the board only scrolls sideways.
+    if (scroller === board) return narrow ? [...tops.keys()] : [];
+    const stage = scroller.closest<HTMLElement>("section[data-stage-id]")?.dataset.stageId;
+    return stage ? [stage] : [];
+}
+
+/** Puts noted cards back after a switch of layouts or a change of width, until the person's hand is on the board. */
+function createPutBack(board: () => HTMLElement | undefined, narrow: () => boolean, notes: Notes) {
+    // Set while a resize is being put right: the scrolls then are the page's own.
+    let stop: (() => void) | undefined;
+    /** The stages being put back after a width change; none named: all of them, after a switch of layouts. */
+    let putting: ReadonlySet<string> | undefined;
+    let hand: Hand | undefined;
+    const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
 
     const halt = () => {
-        forget();
+        notes.forget();
         stop?.();
         stop = undefined;
     };
@@ -207,58 +247,42 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         stop = undefined;
         setKept(new Map());
     };
+    /** What was put back is watched from now on, as what was looked at is: a later width puts it back too. */
+    const watchPut = (el: HTMLElement, stacked: boolean, stages: Iterable<string>) => {
+        for (const stage of stages) {
+            const list = el.querySelector<HTMLElement>(`section[data-stage-id="${CSS.escape(stage)}"] .kanban-column__list`);
+            const scroller = stacked ? el : list;
+            if (scroller) notes.watched(scroller);
+        }
+    };
     /** `only`: the layout is the same one and these stages' cards go back to their spots; else all go to the top. */
     const restore = (stacked: boolean, only?: ReadonlySet<string>) => {
         const el = board();
         // `narrow` follows the layout, so the old one is gone: a look not yet taken is dropped, the last one stands.
         halt();
-        if (!el || tops.size === 0) return;
-        if (!only) spots.clear();
-        const wanted = new Map([...tops].filter(([stage]) => !only || only.has(stage)));
+        if (!el || notes.tops.size === 0) return;
+        if (!only) notes.spots.clear();
+        const wanted = new Map([...notes.tops].filter(([stage]) => !only || only.has(stage)));
         if (wanted.size === 0) return;
         putting = only;
         setKept(wanted);
-        const put = () => place(el, stacked, wanted, spots);
+        const put = () => place(el, stacked, wanted, notes.spots);
         stop = settle(el, put, !!only, () => {
             stop = undefined;
             setKept(new Map());
-            // What was put back is watched from now on, as what was looked at is: a later width puts it back too.
-            for (const stage of wanted.keys()) {
-                const list = el.querySelector<HTMLElement>(`section[data-stage-id="${CSS.escape(stage)}"] .kanban-column__list`);
-                const scroller = stacked ? el : list;
-                if (scroller) watched(scroller);
-            }
+            watchPut(el, stacked, wanted.keys());
         });
     };
-
     const widthChanged = () => {
         const el = board();
-        const moved: HTMLElement[] = [];
-        for (const [scroller, width] of widths) {
-            if (!scroller.isConnected) {
-                widths.delete(scroller);
-                watch?.unobserve(scroller);
-            } else if (scroller.clientWidth > 0 && scroller.clientWidth !== width) {
-                // No width: not laid out, so there is nothing to put back.
-                const theirs = scrolled.has(scroller) && !!hand && Date.now() - hand.at < HAND_MS && scroller.contains(hand.on);
-                // Their scroll under way is where they want to be: noted as it stands, and not put back.
-                if (theirs) widths.set(scroller, scroller.clientWidth);
-                else moved.push(scroller);
-            }
-        }
+        const moved = movedScrollers(notes, hand);
         if (!el || moved.length === 0) return;
         // Scrolls still waiting on columns that have not changed are noted first: putting back drops what waits.
-        look();
+        notes.look();
         const stages = new Set<string>();
         for (const scroller of moved) {
-            widths.set(scroller, scroller.clientWidth);
-            // Stacked, the board is the one view of every stage; side by side it only scrolls sideways.
-            if (scroller === el) {
-                if (narrow()) for (const stage of tops.keys()) stages.add(stage);
-            } else {
-                const stage = scroller.closest<HTMLElement>("section[data-stage-id]")?.dataset.stageId;
-                if (stage) stages.add(stage);
-            }
+            notes.widths.set(scroller, scroller.clientWidth);
+            for (const stage of stagesIn(scroller, el, narrow(), notes.tops)) stages.add(stage);
         }
         if (stages.size === 0) return;
         if (stop) {
@@ -268,19 +292,30 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         }
         restore(narrow(), stages);
     };
+    return { kept, busy: () => !!stop, halt, onHand, restore, widthChanged };
+}
 
-    createEffect(on(narrow, (stacked) => restore(stacked), { defer: true }));
+/**
+ * Keeps the person's place on `board` when `narrow` changes, and when a column they scrolled changes width. Returns,
+ * by stage, the card its lists must draw wherever the view is while it is being put back (a long list draws only the
+ * cards near the view).
+ */
+export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () => boolean): (stage: string) => string | undefined {
+    const notes: Notes = createNotes(board, narrow, () => back.busy());
+    const back = createPutBack(board, narrow, notes);
+
+    createEffect(on(narrow, (stacked) => back.restore(stacked), { defer: true }));
     onMount(() => {
         // A scroll event does not bubble, so the capture phase sees the scroll of whatever holds the cards.
-        document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-        for (const type of HAND_EVENTS) document.addEventListener(type, onHand, { capture: true, passive: true });
-        watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(widthChanged);
+        document.addEventListener("scroll", notes.onScroll, { capture: true, passive: true });
+        for (const type of HAND_EVENTS) document.addEventListener(type, back.onHand, { capture: true, passive: true });
+        const unwatch = notes.watchWidths(back.widthChanged);
         onCleanup(() => {
-            watch?.disconnect();
-            document.removeEventListener("scroll", onScroll, { capture: true });
-            for (const type of HAND_EVENTS) document.removeEventListener(type, onHand, { capture: true });
-            halt();
+            unwatch();
+            document.removeEventListener("scroll", notes.onScroll, { capture: true });
+            for (const type of HAND_EVENTS) document.removeEventListener(type, back.onHand, { capture: true });
+            back.halt();
         });
     });
-    return (stage) => kept().get(stage);
+    return (stage) => back.kept().get(stage);
 }
