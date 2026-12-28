@@ -21,6 +21,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 
+use crate::bash_timeout;
+
 /// Subset of the PreToolUse payload we care about. Extra fields are
 /// ignored (serde default).
 #[derive(Deserialize)]
@@ -120,7 +122,7 @@ pub fn build_response(stdin_payload: &str) -> Value {
         .filter(|a| !a.is_empty())
         .map(|a| format!(" --agent={}", shell_quote(a)))
         .unwrap_or_default();
-    let waited_for = crate::bash_timeout::waited_for_as_made(&input.tool_input, crate::bash_timeout::default_from_env())
+    let waited_for = bash_timeout::waited_for_as_made(&input.tool_input, bash_timeout::default_from_env(), bash_timeout::max_from_env())
         .map(|ms| format!(" --waited-for-ms={ms}"))
         .unwrap_or_default();
     let wrapped = format!(
@@ -182,7 +184,7 @@ pub fn record_response(stdin_payload: &str) -> Value {
             .map(str::trim)
             .filter(|d| !d.is_empty())
             .map(str::to_string);
-        record.waited_for_ms = crate::bash_timeout::waited_for(&input.tool_input, crate::bash_timeout::default_from_env());
+        record.waited_for_ms = bash_timeout::waited_for(&input.tool_input, bash_timeout::default_from_env(), bash_timeout::max_from_env());
         record.agent_id = input.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
         if let Err(e) = crate::prefix::register(&input.session_id, &record) {
             tracing::warn!(target: "bashwrap", tool_id = %input.tool_use_id, error = %e, "couldn't record the Bash call; it runs unstreamed");
@@ -190,7 +192,7 @@ pub fn record_response(stdin_payload: &str) -> Value {
     }
     // The call's timeout: a long one clamped so the call goes to the background, or a long one for a call
     // the CLI would stop at the timeout (`bash_timeout`).
-    crate::bash_timeout::response_from_env(&input.tool_input).unwrap_or_else(passthrough)
+    bash_timeout::response_from_env(&input.tool_input).unwrap_or_else(passthrough)
 }
 
 fn passthrough() -> Value {
