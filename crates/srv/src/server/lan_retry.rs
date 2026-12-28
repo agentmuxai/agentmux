@@ -60,10 +60,10 @@ pub(crate) fn reach_of_status(status: reqwest::StatusCode) -> Reach {
 
 /// Sends to a computer of the network by its entry `first`, and once more by another start of it when nothing was taken
 /// there. Every send to a computer goes through here, so one rule holds for all. `send` is one attempt.
-pub(crate) async fn to_computer<T, F, Sent>(state: &AppState, first: &LanInstance, send: F) -> Result<T, String>
+pub(crate) async fn to_computer<T, E, F, Sent>(state: &AppState, first: &LanInstance, send: F) -> Result<T, E>
 where
     F: Fn(LanInstance) -> Sent,
-    Sent: std::future::Future<Output = Result<T, (String, Reach)>>,
+    Sent: std::future::Future<Output = Result<T, (E, Reach)>>,
 {
     let mut entry = first.clone();
     let mut sent = send(entry.clone()).await;
