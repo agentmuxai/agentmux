@@ -193,6 +193,16 @@ function idleNoticeOnly(model: AgentPaneModel, added: DocumentNode[], updated: D
 }
 
 /**
+ * Whether a command's output counts as the turn going on. It does for a turn that is under way, and never starts one: the
+ * last lines of a command whose turn was stopped come after the stop, and what a background command prints comes at any
+ * time. A turn that is under way is known without it, by the call's own row and by what srv reports.
+ */
+function outputCounts(model: AgentPaneModel): boolean {
+    const phase = model.state?.turnPhase?.kind;
+    return phase == null || phase === "Streaming" || phase === "Interrupting";
+}
+
+/**
  * Build one flush queue for a mounted `useAgentStream` instance. `model` is
  * the per-pane dispatch handle — all six pending buffers below are wrapped
  * into ONE `batch()` and dispatched through it, in the documented order:
@@ -266,6 +276,7 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
             for (const { shellId, status, exitCode, exitedAt } of batchShellExits) {
                 model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt });
             }
+            const outputs = outputCounts(model) ? batchChunks.length : 0;
             // Lifecycle counter bump — agent-pane-state owns streaming
             // metadata (active flag + bufferSize + lastEventTime).
             model.dispatchPane({
@@ -276,7 +287,8 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
                 // background process writing to (or closing) its own dock row,
                 // which says nothing about whether the model is working. Every
                 // other queue does imply turn activity — a new node, an update,
-                // a tool chunk, or the agent opening a shell in the first place.
+                // or the agent opening a shell in the first place; a tool chunk
+                // only in a turn that is under way (`outputCounts`).
                 //
                 // Without this split, output from a long-lived background shell
                 // refreshed the turn idle clock on every flush and pinned the
@@ -287,9 +299,9 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
                 turnRelevant:
                     (batchNew.length > 0
                         || batchUpdates.length > 0
-                        || batchChunks.length > 0
+                        || outputs > 0
                         || batchShellCreates.length > 0)
-                    && !idleNoticeOnly(model, batchNew, batchUpdates, batchChunks.length + batchShellCreates.length),
+                    && !idleNoticeOnly(model, batchNew, batchUpdates, outputs + batchShellCreates.length),
             });
         });
     }

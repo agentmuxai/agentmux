@@ -155,9 +155,12 @@ export type AgentDocumentCommand =
      * questions are deliberately untouched in this scope; their
      * lifecycles are session-bounded, not turn-bounded.
      *
+     * `only` narrows it further, to the tools with these ids: those of the
+     * turn that ended, when the next one has begun and runs tools of its own.
+     *
      * Spec: docs/specs/SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
      */
-    | { type: "ScrubOrphanedInProgress"; at: number; scope?: "tools-only" }
+    | { type: "ScrubOrphanedInProgress"; at: number; scope?: "tools-only"; only?: readonly string[] }
     /**
      * Force one specific `ToolNode` to `status: "canceled"`, regardless of
      * how long it's been running or whether a session boundary has
