@@ -43,12 +43,25 @@ export function setPaneColor(blockId: string, slotId: string | null, agentId?: s
     if (agentId) void followBorder(blockId, agentId, slot?.hex);
 }
 
+async function isNotTemplate(agentId: string): Promise<boolean> {
+    const agents = await RpcApi.ListAgentDefinitionsCommand(TabRpcClient, { is_seeded: 0 });
+    return Boolean(agents?.some((a) => a.id === agentId));
+}
+
 /** An agent's pane whose backdrop follows the border gets the hue of the border it now has. */
 async function followBorder(blockId: string, agentId: string, picked: string | undefined): Promise<void> {
     const meta = MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta;
     if (meta?.view !== "agent") return;
-    const stored = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: AGENT_BACKDROP_CONTENT });
-    if (stored?.content?.trim() !== FOLLOW_BORDER) return;
+    let choice: string | undefined;
+    try {
+        const stored = await RpcApi.GetAgentContentCommand(TabRpcClient, { agent_id: agentId, content_type: AGENT_BACKDROP_CONTENT });
+        choice = stored?.content?.trim();
+        // None saved is the default, following the border, but a template has no backdrop.
+        if (!choice && !(await isNotTemplate(agentId))) return;
+    } catch {
+        return; // Not knowing what the person chose, the backdrop stays as it is.
+    }
+    if (choice && choice !== FOLLOW_BORDER) return;
     // With no pick the border is the color the pane was born with.
     const hex = picked ?? String(meta["frame:activebordercolor"] ?? "");
     await setBlockMeta(blockId, { backdrop: agentBackdrop(FOLLOW_BORDER, hex) } as never);

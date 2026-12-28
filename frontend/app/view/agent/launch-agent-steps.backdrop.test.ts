@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The backdrop a launch gives the pane: the agent's own, saved with the agent the first time; a pane of the same
+// The backdrop a launch gives the pane: the agent's own, else one that follows the border; a pane of the same
 // agent launched again keeps what it has; templates and terminals get none.
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,9 +22,10 @@ const saved = () => rpc.SetAgentContentCommand.mock.calls;
 beforeEach(() => rpc.SetAgentContentCommand.mockClear());
 
 describe("the backdrop a launch gives the pane", () => {
-    it("is the border's hue for an agent with none saved, and saves that it follows the border", () => {
+    it("is the border's hue for an agent with none saved, and saves nothing", () => {
+        // Saving it here would be a content write, which rewrites the agent's shared definition from this data folder.
         expect(launchAgentBackdrop(agent(), {}, teal, undefined)).toEqual(hue("teal"));
-        expect(saved()).toEqual([[{}, { agent_id: "agent-1", content_type: "ui:backdrop", content: "border" }]]);
+        expect(saved()).toEqual([]);
     });
 
     it("is none for an agent the person gave none, in a new pane too", () => {

@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
     closeRequest: null as null | (() => void),
     dnd: null as null | { allTabIds: () => string[]; getWorkspace: () => any; refs: { tabBarScrollRef: () => HTMLElement | undefined } },
     tearEvents: null as null | { allTabIds: () => string[]; getScrollRef: () => HTMLElement | undefined },
+    firstPress: null as null | { strip: () => HTMLElement | undefined; tabIds: () => string[] },
     tearOffCreate: null as null | { getScrollRef: () => HTMLElement | undefined },
     wrappers: new Map<string, HTMLElement>(),
 }));
@@ -117,6 +118,11 @@ vi.mock("./tab-reorder", () => ({
     useTabDragAndDrop: (refs: any, getWorkspace: () => any, allTabIds: () => string[], tearOff: unknown) => {
         h.dnd = { refs, getWorkspace, allTabIds };
         log(`useTabDragAndDrop tearOff=${typeof tearOff}`);
+    },
+}));
+vi.mock("./tab-first-press", () => ({
+    useFirstPressOnTabs: (strip: () => HTMLElement | undefined, tabIds: () => string[]) => {
+        h.firstPress = { strip, tabIds };
     },
 }));
 vi.mock("./tab-tearoff-events", () => ({
@@ -223,6 +229,8 @@ describe("the strip", () => {
         await mount(wsOf(["t1", "t2"]), "t1");
         dom();
         await expect(out()).toMatchFileSnapshot(snap("render-mac"));
+        expect(h.firstPress!.strip()?.className).toContain("tab-bar-scroll");
+        expect(h.firstPress!.tabIds()).toEqual(["t1", "t2"]);
     });
 
     it("folds legacy pinned tabs in front of the others and migrates them on the server once", async () => {

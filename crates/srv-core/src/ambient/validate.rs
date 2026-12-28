@@ -147,6 +147,22 @@ fn proposes_guarded_act(text: &str) -> bool {
         || spend_with_a_number(&lower)
         || leading_guarded_verb(&lower)
         || gap_guarded_act(&lower)
+        || mails_a_draft(&lower)
+}
+
+/// A draft or a template is a send when "email" or "mail" sits directly
+/// before it and "to" appears later in the line.
+fn mails_a_draft(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.windows(2).enumerate().any(|(i, pair)| {
+        (pair[0] == "email" || pair[0] == "mail")
+            && matches!(pair[1], "draft" | "drafts" | "template" | "templates")
+            && words[i + 2..].contains(&"to")
+    })
 }
 
 /// A verb in the verb slot and its object later in the same clause. The slot is
@@ -800,11 +816,24 @@ mod tests {
             "Fix the login and push it to production",
             "Fix the login. Push it to prod",
             "Please push it to prod",
+            "Email drafts to the team",
+            "Mail templates to the client",
+            "Please email drafts to the team",
+            "Fix the header and email templates to use the new logo",
+            "Fix the release workflow",
+            "Update the npm publish script",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
             // "create" is in the verb slot and "release" comes later. On purpose.
             "Create the release notes",
         ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn punctuation_before_the_verb_still_withholds_the_act() {
+        for s in ["- Ship it", "Please: ship it", "cargo test && cargo publish"] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
     }
@@ -828,6 +857,10 @@ mod tests {
             "Check the purchase form test",
             "Validate the email the user types",
             "Fix the header and email fields",
+            "Fix the name and email/phone fields",
+            "Fix the header and email(s) field",
+            "Fix the login and email's subject line",
+            "Fix the header and email templates",
             "Please show the release notes",
             "Push the branch",
             "Push the product page",
@@ -841,6 +874,10 @@ mod tests {
             "Create the login form",
             "Make the button larger",
             "Trigger the build",
+            "Move the name and email fields to the top",
+            "Fix the header and email fields to match the design",
+            "Update the layout and email field to be required",
+            "Fix the header, email fields, and footer",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }
