@@ -32,14 +32,13 @@ import type { SessionStats } from "../../../agent-model/types";
 import { AgentRuntimeDropup } from "./AgentRuntimeDropup";
 import { harnessOffersChoice } from "../harness-options";
 import { RuntimeBadge } from "./RuntimeBadge";
-import { shortenEmail } from "@/app/view/identity/identity-model";
 import { compactionCountdownText, contextTitle, ctxBand } from "./context-bandwidth";
 import { lineCost, type StripLine } from "./composer-lines";
 import { StripLines, createShownLines, createSlotNodes, parkSlot } from "./composer-lines-view";
 import { useBlockStats } from "@/app/hook/useBlockStats";
 import { BlockStatsBadge } from "@/element/blockstats";
 import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/util/figures";
-import { ACCOUNT_BUDGETS, ACCOUNT_SPARE_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
+import { ACCOUNT_BUDGETS, ACCOUNT_FULL_BUDGET, ACCOUNT_SPARE_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, middleTruncate, shortContextText } from "./composer-forms";
 import type { JumpPhase } from "../hooks/walk-back";
 import { noteStripArranged, registerJumpArrow } from "../jump-place";
 import { MessageJumpButtons } from "./MessageJumpButtons";
@@ -91,7 +90,7 @@ interface AgentComposerStripProps {
     /** The address of the account this agent is bound to: the one the provider
      *  reports, else one that was typed (a key's carries its mark). The chip shows it
      *  whole when the strip has room to spare, else cut (to 22 characters by
-     *  `shortenEmail`, narrower still in a tight strip); the tooltip keeps it
+     *  `middleTruncate`, narrower still in a tight strip); the tooltip keeps it
      *  whole. Ignored unless `authStatus` is "authenticated" (or see `signInCheckedLater`). */
     authEmail?: string;
     /** What the run signed in with when that is not the linked account (a Google Cloud key or sign-in, an API key): its
@@ -356,6 +355,9 @@ function runtimeSlot(props: AgentComposerStripProps): Slot {
     };
 }
 
+/** An address as the account's full form shows it. */
+const shortAddress = (email: string) => middleTruncate(email, ACCOUNT_FULL_BUDGET);
+
 function authSlot(props: AgentComposerStripProps): Slot {
     return {
         key: "auth",
@@ -363,11 +365,11 @@ function authSlot(props: AgentComposerStripProps): Slot {
         budgets: ACCOUNT_BUDGETS,
         // The wider forms are measured only where the full one cuts an address: elsewhere they are the same width.
         get spare() {
-            return chipText(props, shortenEmail) === chipText(props, (email) => email) ? undefined : ACCOUNT_SPARE_BUDGETS;
+            return chipText(props, shortAddress) === chipText(props, (email) => email) ? undefined : ACCOUNT_SPARE_BUDGETS;
         },
         render: (compact, budget) => {
             const authed = () => props.authStatus === "authenticated";
-            const label = () => chipText(props, shortenEmail);
+            const label = () => chipText(props, shortAddress);
             // The label with its address cut to `room`: any address whole when it fits.
             const fitted = (room: number) => fitChipLabel(chipText(props, (email) => email), room, props.providerId);
             // The window srv gave the agent to reach a safe point: the time left rides on the label, the whole line
@@ -922,10 +924,10 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
         slots,
         stripWidth,
         slotWidths,
-        (widths) => {
+        (widths, width = stripWidth()) => {
             const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, stripGap(refs));
             const items = layoutSlots().map((s) => ({ key: s.key, width: folded[s.key] ?? 0 }));
-            return lineCost(items.filter((i) => i.width > 0 || i.key === "hostShell"), stripWidth(), stripGap(refs));
+            return lineCost(items.filter((i) => i.width > 0 || i.key === "hostShell"), width, stripGap(refs));
         },
         () => stripGap(refs),
     );

@@ -18,9 +18,9 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { shortenEmail } from "@/app/view/identity/identity-model";
 
 import { AgentComposerStrip } from "./AgentComposerStrip";
+import { ACCOUNT_FULL_BUDGET, middleTruncate } from "./composer-forms";
 import { createShownLines, SETTLE_MS } from "./composer-lines-view";
 
 vi.mock("../runtime-apply", () => ({ applyRuntimeChange: vi.fn().mockResolvedValue(undefined) }));
@@ -450,6 +450,9 @@ function real(container: HTMLElement, selector: string): HTMLElement {
 describe("AgentComposerStrip — compact forms", () => {
     const withProbes = () => Object.assign(probeWidths, PROBES);
     const authed = { authEmail: "alice@example.com" };
+    // The account's letter frees more than any other short form does, so it is the first to give way at every width.
+    // (With `PROBES` as they are Shell frees more, and a narrower strip then keeps the address whole.)
+    const withAccountFirst = () => Object.assign(probeWidths, { ...PROBES, "auth:compact": 20 });
 
     it("keeps every slot in its full form while they fit one row", () => {
         withProbes();
@@ -461,8 +464,21 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(real(container, ".agent-composer-strip-log-btn").textContent).toBe("Shell");
     });
 
-    it("shrinks the account first, then the context reading, then Shell, and stays on one row", () => {
+    it("never cuts an address that a narrower strip shows whole", () => {
         withProbes();
+        const { container } = renderStrip(authed);
+        const whole = () => real(container, ".agent-composer-strip-auth").textContent === authed.authEmail;
+        let cut = false;
+        for (let width = 540; width >= 320; width -= 2) {
+            resizeTo(container, width);
+            expect(whole() && cut, `whole again at ${width} px`).toBe(false);
+            cut ||= !whole();
+        }
+        expect(cut).toBe(true);
+    });
+
+    it("shrinks the account first, then the context reading, then Shell, and stays on one row", () => {
+        withAccountFirst();
         const { container } = renderStrip(authed);
         const shell = () => real(container, ".agent-composer-strip-log-btn");
         const compactBtn = () => real(container, ".agent-composer-strip-compact-btn");
@@ -522,7 +538,7 @@ describe("AgentComposerStrip — compact forms", () => {
     });
 
     it("marks a signed-out account with ! when it is tight, the full label in its accessible name", () => {
-        withProbes();
+        withAccountFirst();
         const { container } = renderStrip({ authStatus: "unauthenticated" });
         resizeTo(container, 400);
         const auth = real(container, ".agent-composer-strip-auth");
@@ -603,7 +619,7 @@ describe("AgentComposerStrip — compact forms", () => {
         resizeTo(container, 614); // 120 + 200 + 160 + 110 + 3 x 8
         expect(chip()).toBe(email);
         resizeTo(container, 613);
-        expect(chip()).toBe(shortenEmail(email));
+        expect(chip()).toBe(middleTruncate(email, ACCOUNT_FULL_BUDGET));
         expect(words()).toEqual(["Compact", "Shell"]);
         expect(layout(container)).toEqual(ONE_ROW);
     });
