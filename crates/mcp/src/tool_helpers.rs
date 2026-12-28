@@ -404,10 +404,10 @@ fn quote_note(result: &Value) -> &'static str {
     }
 }
 
-/// What to add when srv left the `act_on` off a message to another person.
+/// What to add when srv left the `act_on` off a message sent to `name@handle`.
 fn act_on_note(result: &Value) -> &'static str {
     if result.get("act_on_left_off").and_then(|v| v.as_bool()) == Some(true) {
-        " Your act_on was left off: a message to another person carries no link to the one you act on."
+        " Your act_on was left off: a message written to name@handle carries no link to the one you act on."
     } else {
         ""
     }

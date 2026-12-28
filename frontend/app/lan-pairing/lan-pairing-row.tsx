@@ -131,7 +131,7 @@ function SharedLines(props: { p: Pairing; agents: ShareAgent[] }): JSX.Element {
         const shared = covering(props.p).map((entry) => ({ entry, name: nameOf(props.agents, entry) }));
         return shared.map((a) => (shared.filter((b) => b.name === a.name).length > 1 ? `${a.name} (${a.entry})` : a.name));
     };
-    const theirs = () => props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`);
+    const theirs = () => props.p.shared_with_me.map((a) => `${a}@${props.p.handle || pairingLabel(props.p)}`);
     return (
         <>
             <div class="lan-pair-note" data-testid="lan-pair-shared">
@@ -139,7 +139,7 @@ function SharedLines(props: { p: Pairing; agents: ShareAgent[] }): JSX.Element {
                 {theirs().length > 0 ? ` · ${t("lanPairing.theyShare", { agents: theirs().join(", ") })}` : ""}
             </div>
             <Show when={props.p.choose_again?.length}>
-                <Notice tone="warning" label={t("lanPairing.chooseAgainTitle")}>
+                <Notice class="lan-pair-names-notice" tone="warning" label={t("lanPairing.chooseAgainTitle")}>
                     {t("lanPairing.chooseAgain", { agents: (props.p.choose_again ?? []).join(", ") })}
                 </Notice>
             </Show>
@@ -218,7 +218,7 @@ export function PairedRow(props: PairedRowProps): JSX.Element {
                 />
             </Show>
             <Show when={notShared().length > 0}>
-                <Notice tone="danger" label={t("lanPairing.notShared")} onDismiss={() => setNotShared([])}>
+                <Notice class="lan-pair-names-notice" tone="danger" label={t("lanPairing.notShared")} onDismiss={() => setNotShared([])}>
                     {notShared().join(", ")}
                 </Notice>
             </Show>

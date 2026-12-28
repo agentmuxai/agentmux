@@ -18,7 +18,7 @@ use crate::backend::reactive::types::InjectionResponse;
 use crate::backend::storage::jekt_held::HoldOutcome;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::server::lan_gate::address::{self, Address};
-use crate::server::lan_gate::people::shared_with;
+use crate::server::lan_gate::people::{shared_with, try_shared_with};
 
 /// The target key of a message held for another person's agent: `peer:person|<person id>|<agent>`. It starts like every
 /// key held for a peer, so no replay for agents of this machine reads it, and `|` is in no agent's name.
@@ -55,13 +55,19 @@ pub(super) async fn route(
     let to = match address::resolve(state, &req.target_agent, req.in_reply_to.as_deref()).await {
         Address::Usual => return None,
         Address::Refused(why) => return Some(not_sent(req, why)),
-        Address::MyComputer { agent, install_id, computer, person } => To {
-            note: Some(format!("It went to {agent} on your own computer {computer}, not to {person}: your computer's name comes before a person's handle.")),
-            computer: format!("your own computer {computer}"),
-            person_id: None,
-            agent,
-            install_id,
-        },
+        Address::MyComputer { agent, install_id, computer, person } => {
+            // It goes as version 1 words, so what asks for a signed envelope is not sent this way.
+            if asks_action(req) {
+                return Some(not_sent(req, format!("a sensitive action can't be asked through a computer's name: write to {agent} without it. Nothing was sent")));
+            }
+            To {
+                note: Some(format!("For {agent} on your own computer {computer}, not for {person}: your computer's name comes before a person's handle.")),
+                computer: format!("your own computer {computer}"),
+                person_id: None,
+                agent,
+                install_id,
+            }
+        }
         Address::Person { agent, pairing, handle } => {
             if let Some(why) = not_for_people(state, &pairing, &handle, req) {
                 return Some(not_sent(req, why));
@@ -79,7 +85,7 @@ fn not_for_people(state: &AppState, pairing: &Pairing, handle: &str, req: &Injec
     if req.files.is_some() {
         return Some("files can't be sent to another person's agent: nothing was sent".to_string());
     }
-    if crate::backend::jekt_v2::Terms::of(req).action.is_some() || crate::server::jekt_terms::asks_for_action(req) {
+    if asks_action(req) {
         return Some("a sensitive action can't be asked of another person's agent: nothing was sent".to_string());
     }
     let source = req.source_agent.as_deref().unwrap_or("").trim();
@@ -92,22 +98,20 @@ fn not_for_people(state: &AppState, pairing: &Pairing, handle: &str, req: &Injec
     })
 }
 
-/// The pairing a held message of `source` to `agent` still goes by, or why it no longer may.
-pub(super) fn standing(state: &AppState, person_id: &str, agent: &str, source: &str) -> Result<Pairing, String> {
-    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).ok_or("the pairings cannot be read")?;
-    let pairing = wan
-        .lan_pairings_list()
-        .map_err(|_| "the pairings cannot be read")?
-        .into_iter()
-        .find(|p| p.relation == Relation::Other && p.person_id == person_id)
-        .ok_or("you are no longer paired with that person")?;
-    if !wan.lan_person_agents_list(&pairing.install_id).unwrap_or_default().iter().any(|(name, _)| name.eq_ignore_ascii_case(agent)) {
-        return Err(format!("{agent} is no longer shared with you by {}", pairing.person_name));
+/// The pairing a held message of `source` to `agent` still goes by, or why it no longer may. `None` when that cannot be
+/// read now, which says nothing either way.
+pub(super) fn standing(state: &AppState, person_id: &str, agent: &str, source: &str) -> Option<Result<Pairing, String>> {
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global)?;
+    let Some(pairing) = wan.lan_pairings_list().ok()?.into_iter().find(|p| p.relation == Relation::Other && p.person_id == person_id) else {
+        return Some(Err("you are no longer paired with that person".to_string()));
+    };
+    if !wan.lan_person_agents_list(&pairing.install_id).ok()?.iter().any(|(name, _)| name.eq_ignore_ascii_case(agent)) {
+        return Some(Err(format!("{agent} is no longer shared with you by {}", pairing.person_name)));
     }
-    if !shared_with(state, &pairing, source) {
-        return Err(format!("you no longer share {source} with {}", pairing.person_name));
+    if !try_shared_with(state, &pairing, source).ok()? {
+        return Some(Err(format!("you no longer share {source} with {}", pairing.person_name)));
     }
-    Ok(pairing)
+    Some(Ok(pairing))
 }
 
 /// The entry of the computer `install_id` to send to, none when it is not announced or no longer answers.
@@ -116,9 +120,14 @@ pub(super) fn entry_to_send(state: &AppState, install_id: &str) -> Option<LanIns
     state.lan_discovery.entry_of_install(install_id).filter(|entry| !entry.stopped_answering(now))
 }
 
-/// Takes out what only means something between the sender's own machines: the person's words quoted and the message
-/// acted on.
-fn leave_off_for_a_person(words: &mut InjectionRequest) {
+/// Whether the message asks for a sensitive action.
+fn asks_action(req: &InjectionRequest) -> bool {
+    crate::backend::jekt_v2::Terms::of(req).action.is_some() || crate::server::jekt_terms::asks_for_action(req)
+}
+
+/// Takes out what travels only in a signed envelope, which this module does not make: the person's words quoted and the
+/// message acted on.
+fn leave_off_what_does_not_travel(words: &mut InjectionRequest) {
     if let Some(terms) = words.terms.as_mut() {
         terms.quote_of = None;
         terms.act_on = None;
@@ -136,6 +145,18 @@ fn say_left_off(req: &InjectionRequest, body: &mut serde_json::Value) {
     }
 }
 
+/// Says on an answer where the words are for, and what of the sender's does not go with them: when they were delivered,
+/// or that computer keeps them for later. A refusal is neither.
+fn say_how_it_goes(req: &InjectionRequest, note: Option<&str>, body: &mut serde_json::Value) {
+    if body["success"] == false && body["held"] != true {
+        return;
+    }
+    if let Some(note) = note {
+        body["route_note"] = note.into();
+    }
+    say_left_off(req, body);
+}
+
 /// Sends `out` to the computer of `entry`, and to no other: `req` is the message as its sender wrote it.
 pub(super) async fn to_entry(
     state: &AppState,
@@ -144,16 +165,13 @@ pub(super) async fn to_entry(
     out: &InjectionRequest,
     entry: &LanInstance,
     kind: &'static str,
-    to_a_person: bool,
 ) -> (ForwardOutcome, Reach) {
     // The sender's own process signed the name as it wrote it: what goes is signed again, over the name it goes to.
     let mut words = out.clone();
     words.lan_sig = None;
     words.lan_sig_v2 = None;
     words.source_uid = None;
-    if to_a_person {
-        leave_off_for_a_person(&mut words);
-    }
+    leave_off_what_does_not_travel(&mut words);
     let words = &words;
     let sent = lan_retry::to_computer(state, entry, |at: LanInstance| async move {
         let url = peer_base_url(&at.address, at.port);
@@ -182,15 +200,11 @@ async fn send(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller
     // One id for this try and for a held copy of it, so the receiver takes it once.
     out.request_id = Some(req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| resp.request_id.clone()));
     let Some(entry) = entry_to_send(state, &to.install_id) else { return hold(state, auth_via, req, resp, to).await };
-    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer", to.person_id.is_some()).await {
-        (ForwardOutcome::Delivered(mut body), _) => {
-            if let Some(note) = &to.note {
-                body["route_note"] = note.clone().into();
-            }
-            say_left_off(req, &mut body);
+    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer").await {
+        (ForwardOutcome::Delivered(mut body) | ForwardOutcome::Refused(mut body), _) => {
+            say_how_it_goes(req, to.note.as_deref(), &mut body);
             body
         }
-        (ForwardOutcome::Refused(body), _) => body,
         (ForwardOutcome::Stale, Reach::Known) => not_sent(req, format!("{} did not take it: {} is not there. Nothing was delivered", to.computer, to.agent)),
         (ForwardOutcome::Inconclusive, _) => not_sent(req, format!("{} did not take the message", to.computer)),
         (ForwardOutcome::Stale | ForwardOutcome::NoAnswer, _) => hold(state, auth_via, req, resp, to).await,
@@ -240,7 +254,7 @@ mod tests {
         let terms = agentmux_common::message_terms::MessageTerms { quote_of: Some("1796030203".into()), act_on: Some("m-1-1".into()), task: Some("#7".into()), ..Default::default() };
         let req = InjectionRequest { terms: Some(Box::new(terms)), ..Default::default() };
         let mut words = req.clone();
-        leave_off_for_a_person(&mut words);
+        leave_off_what_does_not_travel(&mut words);
         let left = words.terms.unwrap();
         assert_eq!((left.quote_of, left.act_on, left.task.as_deref()), (None, None, Some("#7")));
         let mut body = serde_json::json!({});
@@ -249,5 +263,26 @@ mod tests {
         let mut body = serde_json::json!({});
         say_left_off(&InjectionRequest::default(), &mut body);
         assert_eq!(body, serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_held_answer_says_what_a_delivered_one_says_and_a_refusal_neither() {
+        let terms = agentmux_common::message_terms::MessageTerms { act_on: Some("m-1-1".into()), ..Default::default() };
+        let req = InjectionRequest { terms: Some(Box::new(terms)), ..Default::default() };
+        for (mut body, said) in [
+            (serde_json::json!({ "success": true }), true),
+            (serde_json::json!({ "success": false, "held": true }), true),
+            (serde_json::json!({ "success": false, "refused": true }), false),
+        ] {
+            say_how_it_goes(&req, Some("for your own computer"), &mut body);
+            assert_eq!((body["route_note"] == "for your own computer", body["act_on_left_off"] == true), (said, said), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_message_that_asks_for_a_sensitive_action_is_known_by_its_terms() {
+        let terms = agentmux_common::message_terms::MessageTerms { action: Some("release".into()), ..Default::default() };
+        assert!(asks_action(&InjectionRequest { terms: Some(Box::new(terms)), ..Default::default() }));
+        assert!(!asks_action(&InjectionRequest::default()));
     }
 }

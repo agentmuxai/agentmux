@@ -266,6 +266,13 @@ describe("a paired machine", () => {
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("They share: iris@Pat's laptop");
     });
 
+    it("shows a shared agent by the handle a message takes, not by the name as it is written", async () => {
+        machine({ pairings: [pairing({ name: "Pat Smith", handle: "pat-smith", shared_with_me: ["iris"] })] });
+        const line = await screen.findByTestId("lan-pair-shared");
+        expect(line.textContent).toContain("They share: iris@pat-smith");
+        expect(line.textContent).not.toContain("iris@Pat Smith");
+    });
+
     it("says a share that covers no one agent has to be chosen again, and does not call it shared", async () => {
         machine({ pairings: [pairing({ shared: ["Clare"], choose_again: ["Clare"] })] });
         const row = await screen.findByTestId("lan-pair-row");

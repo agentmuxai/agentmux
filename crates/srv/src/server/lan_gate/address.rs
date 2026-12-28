@@ -173,7 +173,10 @@ async fn read_address(state: &AppState, wan: &WanIdentityStore, name: &str, at: 
     let found = named(state, &others, &all, at);
     let Some(first) = found.first() else {
         let unpaired = state.mstore.jekt_seen_contains(UNPAIRED_HANDLE, at, "unpaired", agentmux_common::time::now_secs()).map_err(|e| ("your pairings", e))?;
-        return Ok(if unpaired { Address::Refused(format!("you are no longer paired with {at}: nothing was sent")) } else { Address::Usual });
+        if unpaired {
+            return Ok(Address::Refused(format!("you are no longer paired with {at}: nothing was sent")));
+        }
+        return not_by_handle(state, wan, &others, &all, name, at).await.map_err(|e| ("your computers", e));
     };
     if label(&state.hostname).eq_ignore_ascii_case(at) {
         return Ok(Address::Refused(format!("{at} is the name of this computer: write to {name} without it. Nothing was sent")));
@@ -188,6 +191,21 @@ async fn read_address(state: &AppState, wan: &WanIdentityStore, name: &str, at: 
             Address::Refused(format!("more than one person you paired with goes by {at}: {}. Use one of those handles, or give one a nickname. Nothing was sent", which.join(" and ")))
         }
     })
+}
+
+/// What `name@at` means when no one goes by `at`: the usual routes take it, unless `at` is a paired person's name as it
+/// is written (with its spaces, or without the suffix their handle has), which is answered with the address that works. A
+/// name of this computer or of one of mine is not read as a person's.
+async fn not_by_handle(state: &AppState, wan: &WanIdentityStore, others: &[Pairing], all: &[Pairing], name: &str, at: &str) -> Result<Address, StoreError> {
+    let meant: Vec<&Pairing> = others
+        .iter()
+        .filter(|p| [base_of(p).as_str(), p.nickname.trim(), p.person_name.trim()].iter().any(|n| !n.is_empty() && n.eq_ignore_ascii_case(at)))
+        .collect();
+    if meant.is_empty() || label(&state.hostname).eq_ignore_ascii_case(at) || my_computer(state, wan, all, at).await?.is_some() {
+        return Ok(Address::Usual);
+    }
+    let write: Vec<String> = meant.iter().map(|p| format!("{name}@{}", super::people::handle_for(state, p, all))).collect();
+    Ok(Address::Refused(format!("{at} is not the address of a person you paired with: write {}. Nothing was sent", write.join(" or "))))
 }
 
 /// Why an answer to `pairing`'s person is not sent when `at` is also the name of this computer or of a computer of mine:

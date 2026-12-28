@@ -7,7 +7,7 @@
 
 use crate::backend::message_origin::OriginRelation;
 use crate::backend::reactive::types::LanPerson;
-use crate::backend::storage::AgentDefinition;
+use crate::backend::storage::{AgentDefinition, StoreError};
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::server::AppState;
 
@@ -100,14 +100,18 @@ pub(crate) enum Meant {
 /// The one agent `asked` means: by its id or the name it signs as, which always win, else by a display name that only one
 /// agent has.
 pub(crate) fn meant(state: &AppState, asked: &str) -> Meant {
+    try_meant(state, asked).unwrap_or(Meant::Several)
+}
+
+fn try_meant(state: &AppState, asked: &str) -> Result<Meant, StoreError> {
     let fold = |s: &str| s.trim().to_lowercase();
     let want = fold(asked);
-    if let Ok(Some(def)) = state.mstore.agent_def_get(asked.trim()) {
-        return Meant::One(Box::new(def));
+    if let Some(def) = state.mstore.agent_def_get(asked.trim())? {
+        return Ok(Meant::One(Box::new(def)));
     }
-    let Ok(defs) = state.mstore.agent_def_list() else { return Meant::Several };
+    let defs = state.mstore.agent_def_list()?;
     if let Some(def) = defs.iter().find(|d| fold(&d.slug) == want) {
-        return Meant::One(Box::new(def.clone()));
+        return Ok(Meant::One(Box::new(def.clone())));
     }
     let mut found: Vec<AgentDefinition> = defs
         .into_iter()
@@ -115,26 +119,38 @@ pub(crate) fn meant(state: &AppState, asked: &str) -> Meant {
         .collect();
     if found.is_empty() {
         // A name it went by before.
-        found = state.mstore.agent_defs_for_target(asked).unwrap_or_default();
+        found = state.mstore.agent_defs_for_target(asked)?;
         found.retain(|d| d.is_seeded == 0);
     }
-    match found.len() {
+    Ok(match found.len() {
         0 => Meant::NoDefinition,
         1 => Meant::One(Box::new(found.remove(0))),
         _ => Meant::Several,
-    }
+    })
 }
 
 /// Whether `target` (a name, a slug or an id of one of my agents) is shared with the person behind `pairing`: a share
 /// covers the one agent it means, and no other. Fails closed: a store that cannot be read shares nothing.
 pub(crate) fn shared_with(state: &AppState, pairing: &Pairing, target: &str) -> bool {
-    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return false };
-    let shared = wan.lan_shares_get(&pairing.person_id, SHARE_AGENT).unwrap_or_default();
-    match meant(state, target) {
-        Meant::One(wanted) => shared.iter().any(|s| matches!(meant(state, s), Meant::One(d) if d.id == wanted.id)),
-        Meant::NoDefinition => shared.iter().any(|s| s.eq_ignore_ascii_case(target.trim()) && matches!(meant(state, s), Meant::NoDefinition)),
-        Meant::Several => false,
+    try_shared_with(state, pairing, target).unwrap_or(false)
+}
+
+/// [`shared_with`], or that it cannot be read now.
+pub(crate) fn try_shared_with(state: &AppState, pairing: &Pairing, target: &str) -> Result<bool, StoreError> {
+    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return Ok(false) };
+    let shared = wan.lan_shares_get(&pairing.person_id, SHARE_AGENT)?;
+    let wanted = try_meant(state, target)?;
+    for share in &shared {
+        let covers = match (&wanted, try_meant(state, share)?) {
+            (Meant::One(wanted), Meant::One(one)) => wanted.id == one.id,
+            (Meant::NoDefinition, Meant::NoDefinition) => share.eq_ignore_ascii_case(target.trim()),
+            _ => false,
+        };
+        if covers {
+            return Ok(true);
+        }
     }
+    Ok(false)
 }
 
 /// The shares with `person_id` that mean no one agent, because more than one goes by the name: they cover nothing until

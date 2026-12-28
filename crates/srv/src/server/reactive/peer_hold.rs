@@ -411,8 +411,10 @@ async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
             continue;
         }
         let pairing = match person_send::standing(state, person_id, agent, &row.source_agent) {
-            Ok(pairing) => pairing,
-            Err(why) => {
+            // It stays for a pass that can read what allowed it.
+            None => break,
+            Some(Ok(pairing)) => pairing,
+            Some(Err(why)) => {
                 drop_with_a_word(state, row, &why).await;
                 continue;
             }
@@ -423,7 +425,7 @@ async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
         let mut out = req.clone();
         out.target_agent = agent.to_string();
         out.message = late_message(row, agentmux_common::time::now_ms());
-        match person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held", true).await.0 {
+        match person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held").await.0 {
             ForwardOutcome::Delivered(_) => settle(state, row, Sent::Gone).await,
             ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => settle(state, row, Sent::Gone).await,
             // Their gate, or mine: what is shared, or that we are paired at all, has changed.

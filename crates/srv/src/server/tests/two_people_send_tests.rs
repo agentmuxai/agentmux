@@ -559,6 +559,49 @@ async fn an_answer_is_not_sent_while_the_handle_is_also_this_computers_name() {
     an_answer_under_a_handle_that_is_also("this computer").await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_list_gives_the_handle_that_works_and_the_name_as_written_is_answered_with_it() {
+    // A name with a space, and a name no handle may be, which gets a suffix.
+    for (i, written) in ["Bea Smith", "user"].into_iter().enumerate() {
+        let mut two = two_people(&format!("p2-handle-{i}")).await;
+        let mut pairing = two.a.wan.lan_pairing_get(&two.b.id).unwrap().unwrap();
+        pairing.nickname = String::new();
+        pairing.person_name = written.into();
+        two.a.wan.lan_pairing_put(&pairing).unwrap();
+        let listed = crate::server::lan_pairing::person::pairings_listed(&two.a.state);
+        let handle = listed[0]["handle"].as_str().unwrap().to_string();
+        assert_ne!(handle, written, "{listed:?}");
+
+        let answer = send(&two.a, &two.ada.by(), &format!("{}@{written}", two.bo.name), "hello", None).await;
+
+        assert_eq!(answer["success"], false, "{written}: {answer}");
+        assert!(answer["error"].as_str().unwrap().contains(&format!("write {}@{handle}", two.bo.name)), "{written}: {answer}");
+        assert!(two.reached_b.lock().unwrap().is_empty(), "{written}");
+
+        let answer = send(&two.a, &two.ada.by(), &format!("{}@{handle}", two.bo.name), "hello by handle", None).await;
+        assert_eq!(answer["success"], true, "{written}: {answer}");
+        line(&mut two.bo, "hello by handle").await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_message_is_kept_while_what_allows_it_cannot_be_read() {
+    let two = two_people("p2-held-unread").await;
+    let (ada, bo) = (two.ada.by(), two.bo.name.clone());
+    let at_b = two.a.state.lan_discovery.get_all_instances();
+    two.a.state.lan_discovery.seed_peers_for_test(vec![entry(&two.a, 1)]);
+    let answer = send(&two.a, &ada, &format!("{bo}@bea"), "when you are back", None).await;
+    assert_eq!(answer["held"].as_bool(), Some(true), "{answer}");
+    let db = rusqlite::Connection::open(two.a._dir.path().join("wan.db")).unwrap();
+    db.execute("DROP TABLE lan_person_shares", []).unwrap();
+    two.a.state.lan_discovery.seed_peers_for_test(at_b);
+
+    crate::server::reactive::peer_hold::replay_pass(&two.a.state).await;
+
+    assert_eq!(held(&two.a, &bo).len(), 1, "it is kept");
+    assert!(two.reached_b.lock().unwrap().is_empty(), "and not sent");
+}
+
 /// The person rows kept for `b`'s agent `bo`.
 fn held(a: &Computer, bo: &str) -> Vec<crate::backend::storage::jekt_held::HeldJekt> {
     a.state.mstore.jekt_held_for_target(&format!("peer:person|{BEA}|{bo}"), 10).unwrap()
