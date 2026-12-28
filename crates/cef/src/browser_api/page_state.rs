@@ -612,6 +612,52 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn two_looks_at_one_page_at_once_both_read_it() {
+        use std::sync::{Arc, Mutex};
+        /// What the page holds for its looks: each object's id and group.
+        type Held = Arc<Mutex<Vec<(String, String)>>>;
+        // `meanwhile` runs when the look has its document and before it reads it.
+        fn look(held: &Held, id: &'static str, mut meanwhile: impl FnMut() + Send + 'static) -> CdpSession {
+            let held = held.clone();
+            CdpSession::scripted(move |method, params| {
+                let text = |key: &str| params[key].as_str().unwrap_or("").to_string();
+                match method {
+                    "Page.getFrameTree" => Ok(json!({ "frameTree": { "frame": { "id": "f" } } })),
+                    "Page.createIsolatedWorld" => Ok(json!({ "executionContextId": 1 })),
+                    "Runtime.evaluate" => {
+                        held.lock().unwrap().push((id.to_string(), text("objectGroup")));
+                        Ok(json!({ "result": { "objectId": id } }))
+                    }
+                    "DOM.describeNode" => {
+                        meanwhile();
+                        let there = held.lock().unwrap().iter().any(|(i, _)| *i == text("objectId"));
+                        if there { Ok(json!({ "node": { "nodeName": "#document" } })) } else { Err("Could not find object with given id".to_string()) }
+                    }
+                    "Runtime.releaseObject" => {
+                        held.lock().unwrap().retain(|(i, _)| *i != text("objectId"));
+                        Ok(json!({}))
+                    }
+                    "Runtime.releaseObjectGroup" => {
+                        held.lock().unwrap().retain(|(_, g)| *g != text("objectGroup"));
+                        Ok(json!({}))
+                    }
+                    other => panic!("{other}"),
+                }
+            })
+        }
+        let held = Held::default();
+        let second = Arc::new(Mutex::new(None));
+        let (all, answer) = (held.clone(), second.clone());
+        let mut first = look(&held, "1.1.1", move || {
+            let mut other = look(&all, "1.1.2", || {});
+            let run = std::thread::spawn(move || tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(has_unseen_fields(&mut other)));
+            *answer.lock().unwrap() = run.join().unwrap();
+        });
+        assert_eq!((has_unseen_fields(&mut first).await, *second.lock().unwrap()), (Some(false), Some(false)));
+        assert!(held.lock().unwrap().is_empty(), "and leave nothing behind");
+    }
+
     #[test]
     fn a_resize_between_the_scans_is_incomplete() {
         let mut wider = scan(&[[1.0, 2.0, 3.0, 4.0]], true);

@@ -440,6 +440,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_field_no_script_can_reach_stops_a_look().await;
+    c.two_looks_at_once_both_check_the_page().await;
     c.a_page_that_changes_all_the_time_doesnt_send_its_changes().await;
     c.a_watch_names_the_line().await;
     c.a_page_with_a_strict_policy_is_looked_at_too().await;
@@ -947,6 +948,23 @@ impl Check {
                 self.expect(answer.as_ref().is_err_and(|e| e.contains("couldn't check all of the page")), &format!("no {how} with a field in {what} that no script can reach"), &answer);
             }
         }
+    }
+
+    async fn two_looks_at_once_both_check_the_page(&mut self) {
+        self.open("/shop").await;
+        let mut unchecked = Vec::new();
+        for after in 0..40 {
+            let (mut one, mut other) = (self.cdp(), self.cdp());
+            let second = async {
+                tokio::time::sleep(Duration::from_micros(after * 250)).await;
+                page_state::secret_boxes(&mut other, None).await
+            };
+            let (a, b) = tokio::join!(page_state::secret_boxes(&mut one, None), second);
+            if !(a.complete && a.read_all && b.complete && b.read_all) {
+                unchecked.push(after);
+            }
+        }
+        self.expect(unchecked.is_empty(), "two looks at one page at once both count it as checked", &unchecked);
     }
 
     /// Every message of the browser goes through the app's own main thread, so a page that changes all the time must not send
