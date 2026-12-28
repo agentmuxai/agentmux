@@ -61,15 +61,18 @@ describe("WindowedList", () => {
         ));
     }
     const rows = (c: HTMLElement) => [...c.querySelectorAll(".row")].map((r) => r.textContent);
+    /** Lists read their first view in a microtask after they mount. */
+    const painted = () => Promise.resolve();
     const spacers = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(".kanban-window__spacer")].map((s) => s.style.height);
 
-    it("draws the kept card out of view, in its place, and keeps its element as the view reaches it", () => {
+    it("draws the kept card out of view, in its place, and keeps its element as the view reaches it", async () => {
         const kept = `t${WINDOW_MIN * 3 - 1}`;
         const { container } = render(() => (
             <div class="scroller" style={{ "overflow-y": "auto" }}>
                 <WindowedList items={items(WINDOW_MIN * 3)} keep={kept} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
             </div>
         ));
+        await painted();
         const drawn = rows(container);
         expect(drawn[drawn.length - 1]).toBe(kept);
         expect(drawn.length).toBeLessThan(WINDOW_MIN);
@@ -90,16 +93,18 @@ describe("WindowedList", () => {
         expect(container.querySelector(".kanban-window")).toBeNull();
     });
 
-    it("draws only the cards near the view of a long list, and a spacer for the rest", () => {
+    it("draws only the cards near the view of a long list, and a spacer for the rest", async () => {
         const { container } = list(500);
+        await painted();
         // 96 px a card until measured: those that start before 500 + 800 px.
         expect(rows(container)).toHaveLength(14);
         expect(rows(container)[0]).toBe("t0");
         expect(spacers(container)).toEqual([`${(500 - 14) * 96}px`]);
     });
 
-    it("moves the window with the scroll, keeping the list's length", () => {
+    it("moves the window with the scroll, keeping the list's length", async () => {
         const { container } = list(500);
+        await painted();
         scrollTop = 24_000;
         container.querySelector(".scroller")!.dispatchEvent(new Event("scroll"));
         const shown = rows(container);
@@ -149,7 +154,7 @@ describe("WindowedList in a zoomed pane and in the lanes view", () => {
         expect(rows(container).length).toBeLessThan(40);
     });
 
-    it("uses the ancestor that overflows, not a nearer one that grows to its content", () => {
+    it("uses the ancestor that overflows, not a nearer one that grows to its content", async () => {
         vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
             cb(0);
             return 0;
@@ -174,10 +179,118 @@ describe("WindowedList in a zoomed pane and in the lanes view", () => {
                 </div>
             </div>
         ));
+        await Promise.resolve();
         // The first screen draws 14 cards, as it does in the other lists, not all 500.
         expect(rows(container)).toHaveLength(14);
         scrollTop = 24_000;
         container.querySelector(".lanes")!.dispatchEvent(new Event("scroll"));
         expect(rows(container)[0]).toBe("t241");
+    });
+});
+
+describe("many lists re-measured at once", () => {
+    afterEach(() => {
+        cleanup();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}` }));
+
+    it("lets the page lay out a fixed number of times, however many lists there are", () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+        const runFrames = () => {
+            while (frames.length) frames.shift()!(0);
+        };
+        const observers: { cb: ResizeObserverCallback; seen: Set<Element> }[] = [];
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                seen = new Set<Element>();
+                constructor(cb: ResizeObserverCallback) {
+                    observers.push({ cb, seen: this.seen });
+                }
+                observe(el: Element) {
+                    this.seen.add(el);
+                }
+                unobserve(el: Element) {
+                    this.seen.delete(el);
+                }
+                disconnect() {}
+            }
+        );
+        // A browser lays the page out again when it is read after it changed: count the reads that find a change.
+        let page: HTMLElement | null = null;
+        let seen = "";
+        let layouts = 0;
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+            const now = page?.innerHTML ?? "";
+            if (now !== seen) {
+                seen = now;
+                layouts++;
+            }
+            const scroller = this.classList.contains("scroller");
+            const bottom = scroller ? 500 : this.classList.contains("kanban-window__item") ? 10 : 0;
+            return { top: 0, bottom, left: 0, right: 0, width: 0, height: 0 } as DOMRect;
+        });
+        const { container } = render(() => (
+            <div class="scroller" style={{ "overflow-y": "auto" }}>
+                {[0, 1, 2, 3, 4, 5].map(() => (
+                    <WindowedList items={items(WINDOW_MIN * 3)} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
+                ))}
+            </div>
+        ));
+        runFrames();
+        page = container;
+        seen = container.innerHTML;
+        layouts = 0;
+        // Every card of every list is now twice as tall, as when the pane's width halves.
+        for (const o of observers) {
+            const cards = [...o.seen].filter((el) => (el as HTMLElement).dataset.k !== undefined);
+            o.cb(cards.map((target) => ({ target, borderBoxSize: [{ blockSize: 200, inlineSize: 0 }] })) as never, {} as ResizeObserver);
+        }
+        runFrames();
+        expect(layouts).toBeLessThanOrEqual(2);
+    });
+});
+
+describe("many lists mounting at once", () => {
+    afterEach(() => {
+        cleanup();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}` }));
+
+    it("draws every list for its view before the first frame, laying the page out once", async () => {
+        // No frame ever runs: what is drawn here is what the first paint shows.
+        vi.stubGlobal("requestAnimationFrame", () => 0);
+        let page: HTMLElement | null = null;
+        let seen = "";
+        let layouts = 0;
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+            const now = page?.innerHTML ?? "";
+            if (now !== seen) {
+                seen = now;
+                layouts++;
+            }
+            const bottom = this.classList.contains("scroller") ? 2000 : 0;
+            return { top: 0, bottom, left: 0, right: 0, width: 0, height: 0 } as DOMRect;
+        });
+        const { container } = render(() => (
+            <div class="scroller" style={{ "overflow-y": "auto" }}>
+                {[0, 1, 2, 3, 4, 5].map(() => (
+                    <WindowedList items={items(WINDOW_MIN * 3)} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
+                ))}
+            </div>
+        ));
+        page = container;
+        seen = container.innerHTML;
+        await Promise.resolve();
+        // 96 px a card until measured: those that start before 2000 + 800 px, in each of the six lists.
+        expect(container.querySelectorAll(".row")).toHaveLength(6 * 30);
+        expect(layouts).toBeLessThanOrEqual(1);
     });
 });
