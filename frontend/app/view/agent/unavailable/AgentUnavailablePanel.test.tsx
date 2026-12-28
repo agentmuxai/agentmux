@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createSignal } from "solid-js";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentUnavailablePanel } from "./AgentUnavailablePanel";
@@ -71,7 +72,7 @@ function view(over: Partial<AgentUnavailableView> = {}, descriptorOver: Partial<
         ...descriptorOver,
     };
     const actions: UnavailableAction[] = [
-        action(descriptor.primary, "Add another account…", { title: "Add another account…" }),
+        ...(descriptor.primary ? [action(descriptor.primary, "Add another account…", { title: "Add another account…" })] : []),
         ...descriptor.secondaries.map((id) => {
             const label =
                 id === "dismiss" ? "Dismiss" : id === "details" ? "Details" : id === "copy_details" ? "Copy details" : id === "open_accounts" ? "Open Connectors → Accounts" : "Upgrade plan";
@@ -119,7 +120,7 @@ describe("AgentUnavailablePanel", () => {
             expect(document.querySelector(".agent-unavailable-head .agent-unavailable-close"), `${width}px`).toBeTruthy();
             expect(document.querySelector(".agent-unavailable-actions .agent-unavailable-close"), `${width}px`).toBeNull();
             const row = document.querySelector(".agent-unavailable-actions") as HTMLElement;
-            expect((row.firstElementChild as HTMLElement).textContent, `${width}px`).toContain(view().primary.label);
+            expect((row.firstElementChild as HTMLElement).textContent, `${width}px`).toContain(view().primary!.label);
             unmount();
         }
     });
@@ -209,6 +210,85 @@ describe("AgentUnavailablePanel", () => {
         expect(v.onSendNow).toHaveBeenCalledTimes(1);
         fireEvent.click(screen.getAllByText("Cancel")[0]);
         expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
+    });
+
+    it("draws no action buttons while a turn runs with held messages, keeping only the waiting list and Cancel", () => {
+        const held = [{ id: "h-1", text: "after this turn", heldAt: 1 }];
+        const v = view({
+            waiting: 1,
+            held,
+            onSendNow: undefined,
+            actions: [],
+            primary: undefined,
+        });
+        v.descriptor = {
+            ...v.descriptor,
+            kind: "held_waiting",
+            tone: "neutral",
+            title: "Messages waiting",
+            sentence: "This message goes out when the current turn ends.",
+            primary: undefined,
+            secondaries: [],
+            dismissible: false,
+        };
+        render(() => <AgentUnavailablePanel view={v} />);
+        expect(document.querySelector(".agent-unavailable-actions")).toBeNull();
+        expect(screen.queryByText("Details")).toBeNull();
+        expect(screen.queryByText("Send now")).toBeNull();
+        fireEvent.click(screen.getByText("1 message waiting"));
+        expect(screen.getByText("after this turn")).toBeTruthy();
+        expect(screen.queryByText("Send now")).toBeNull();
+        fireEvent.click(screen.getByText("Cancel"));
+        expect(v.onCancelHeld).toHaveBeenCalledWith("h-1");
+
+        // When idle, the action row with Send now is drawn as before.
+        cleanup();
+        const sendNowAction = action("send_now", "Send now");
+        const idle = view({
+            waiting: 1,
+            held,
+            actions: [sendNowAction],
+            primary: sendNowAction,
+        });
+        idle.descriptor = {
+            ...idle.descriptor,
+            kind: "held_waiting",
+            tone: "neutral",
+            title: "Messages waiting",
+            sentence: "These messages were written while the agent couldn't be reached, so they are still waiting to go out. Send them now, or cancel one to take it back.",
+            primary: "send_now",
+            secondaries: [],
+            dismissible: false,
+        };
+        render(() => <AgentUnavailablePanel view={idle} />);
+        expect(document.querySelector(".agent-unavailable-actions")).toBeTruthy();
+        expect(screen.getByText("Send now")).toBeTruthy();
+    });
+
+    it("updates the primary button reactively when the view swaps one primary action for another", () => {
+        const stopClick = vi.fn();
+        const retryClick = vi.fn();
+        const stopAction = action("stop_retrying", "Stop retrying", { onClick: stopClick });
+        const retryAction = action("retry_now", "Retry now", { onClick: retryClick });
+        const [current, setCurrent] = createSignal(
+            view(
+                { actions: [stopAction], primary: stopAction },
+                { kind: "api_offline", primary: "stop_retrying", secondaries: [] }
+            )
+        );
+        render(() => <AgentUnavailablePanel view={current()} />);
+        fireEvent.click(screen.getByText("Stop retrying"));
+        expect(stopClick).toHaveBeenCalledTimes(1);
+
+        setCurrent(
+            view(
+                { actions: [retryAction], primary: retryAction },
+                { kind: "api_offline", primary: "retry_now", secondaries: [] }
+            )
+        );
+        expect(screen.queryByText("Stop retrying")).toBeNull();
+        fireEvent.click(screen.getByText("Retry now"));
+        expect(retryClick).toHaveBeenCalledTimes(1);
     });
 
     it("opens Details with the reset, the raw code and what Copy did", () => {
