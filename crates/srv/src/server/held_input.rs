@@ -58,12 +58,14 @@ fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>>
 }
 
 /// A message the person typed that nothing has run.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Typed {
     pub text: String,
     pub files: Vec<AttachmentRef>,
     /// It had more files, which can't be told or are gone.
     pub lost_files: bool,
+    /// Its id in its pane's held list, for one held for an outage: it can be on its way and still held.
+    pub held_id: Option<String>,
 }
 
 /// What is held for this block's agent, oldest first: Shut down puts it back in the message box, as the block goes.
@@ -72,7 +74,8 @@ pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<Typed> {
         let named = m.get("attachments").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         let files: Vec<_> = named.iter().filter_map(|f| AttachmentRef::deserialize(f).ok()).collect();
         let text = m.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-        Typed { text, lost_files: files.len() < named.len(), files }
+        let held_id = m.get("id").and_then(Value::as_str).map(str::to_string);
+        Typed { text, lost_files: files.len() < named.len(), files, held_id }
     };
     held_messages(meta).into_iter().flatten().map(typed).collect()
 }
@@ -91,7 +94,8 @@ pub(crate) fn take_held(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id
     if !taken.is_empty() {
         let kept = edit_held(mstore, block_id, false, |messages| {
             for gone in &taken {
-                if let Some(at) = messages.iter().position(|m| m.get("text").and_then(Value::as_str) == Some(&gone.text)) {
+                let text = |m: &Value, key: &str| m.get(key).and_then(Value::as_str).map(str::to_string);
+                if let Some(at) = messages.iter().position(|m| text(m, "id") == gone.held_id && text(m, "text").as_ref() == Some(&gone.text)) {
                     messages.remove(at);
                 }
             }
