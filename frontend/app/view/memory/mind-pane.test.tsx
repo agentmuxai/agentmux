@@ -20,17 +20,18 @@ describe("the Mind pane", () => {
         expect(icons).not.toContain("wand-magic-sparkles");
     });
 
-    it("lists its tabs in order: Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history", () => {
+    it("lists its tabs in order: Workspace instructions, Agent memory, Skills, Dreams, Pollination and Conversation history", () => {
         expect(MEMORY_SECTIONS.items.map((s) => s.label)).toEqual([
-            "Skills",
             "Workspace instructions",
             "Agent memory",
+            "Skills",
             "Dreams",
             "Pollination",
             "Conversation history",
         ]);
-        expect(MEMORY_SECTIONS.default).toBe("skills");
-        expect(MEMORY_SECTIONS.items[0]).toMatchObject({ id: "skills", icon: "bolt" });
+        expect(MEMORY_SECTIONS.default).toBe("global");
+        expect(MEMORY_SECTIONS.items[0]).toMatchObject({ id: "global", icon: "globe" });
+        expect(MEMORY_SECTIONS.items[2]).toMatchObject({ id: "skills", icon: "bolt" });
     });
 
     it("keeps the old section ids as redirects to Dreams and its groups", () => {

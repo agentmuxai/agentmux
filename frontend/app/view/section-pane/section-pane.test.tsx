@@ -184,18 +184,18 @@ describe("Connectors → Remotes", () => {
 });
 
 describe("Mind pane (view id memory)", () => {
-    it("has Skills, Workspace instructions, Agent memory, Dreams, Pollination and Conversation history, on Skills by default", () => {
+    it("has Workspace instructions, Agent memory, Skills, Dreams, Pollination and Conversation history, on Workspace instructions by default", () => {
         const { container, title } = mount(memoryPaneTab);
         expect(tabLabels(container)).toEqual([
-            "Skills",
             "Workspace instructions",
             "Agent memory",
+            "Skills",
             "Dreams",
             "Pollination",
             "Conversation history",
         ]);
-        expect(visiblePane(container)).toBe("skill-manager");
-        expect(title()).toBe("Mind · Skills");
+        expect(visiblePane(container)).toBe("global-bundle-manager");
+        expect(title()).toBe("Mind · Workspace instructions");
     });
 
     it.each([
@@ -222,9 +222,9 @@ describe("Mind pane (view id memory)", () => {
         );
     });
 
-    it("opens a pane saved on the old Bundles section on Skills", () => {
+    it("opens a pane saved on the old Bundles section on Workspace instructions", () => {
         const { container } = mount(memoryPaneTab, { "memory:section": "bundles" });
-        expect(visiblePane(container)).toBe("skill-manager");
+        expect(visiblePane(container)).toBe("global-bundle-manager");
     });
 
     it("keeps every section mounted, hiding all but the selected one", () => {
