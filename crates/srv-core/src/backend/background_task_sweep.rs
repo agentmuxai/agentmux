@@ -19,7 +19,7 @@
 //! arrives during the pass stands. Pids here are the host's: a container pane's pid, from its own pid namespace, is
 //! filed apart (`container_tool_chunk`) and checked inside its container (`background_task_container_sweep`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -40,6 +40,8 @@ pub const ORPHAN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
 /// How long [`after_a_stop`] waits for a process that was just ended to be gone, and how often it looks.
 const GONE_WITHIN: Duration = Duration::from_secs(1);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
+/// By pane: when its agent was last asked for a stop that ended its background work too ([`background_work_ended`]).
+static ENDED_WITH_THE_AGENT: parking_lot::Mutex<BTreeMap<String, i64>> = parking_lot::Mutex::new(BTreeMap::new());
 
 /// When `task`, still `running`, ended as far as anyone can tell, or `None` if it may still be running.
 /// `alive(pid, started_at_ms)` is whether that process, started before the row, is still there.
@@ -90,17 +92,33 @@ fn end(store: &Store, task: &BackgroundTask, at: i64) -> bool {
     }
 }
 
+/// The agent in `block_id` is stopped, by a stop that was asked for at `asked_at_ms` and ends its background work too. What
+/// its CLI said last may not be read yet: a call that is recorded from it later has ended as well
+/// ([`ended_with_its_cli`]). Call it before the time is taken that [`after_a_stop`] is given, so that no row is made
+/// between the two.
+pub fn background_work_ended(block_id: &str, asked_at_ms: i64) {
+    ENDED_WITH_THE_AGENT.lock().insert(block_id.to_string(), asked_at_ms);
+}
+
+/// Whether the background work of the CLI that started in `block_id` at `started_at_ms` was ended with it. Never so for a
+/// CLI that was started after the stop was asked for.
+pub fn ended_with_its_cli(block_id: &str, started_at_ms: i64) -> bool {
+    ENDED_WITH_THE_AGENT.lock().get(block_id).is_some_and(|asked_at_ms| started_at_ms < *asked_at_ms)
+}
+
 /// The agent in `block_id` was stopped at `stopped_at_ms` and its background work ended with it: ends the rows of what is
-/// gone now, so its pane does not list them until the next pass. A row that began later is a new CLI's. BLOCKING.
-pub fn after_a_stop(store: &Store, broker: &Broker, block_id: &str, stopped_at_ms: i64) {
-    if sweep_stopped(store, block_id, stopped_at_ms, GONE_WITHIN, &pid_alive_since) {
+/// gone now, so its pane does not list them until the next pass. A row that began later is a new CLI's. A row without a pid
+/// (the call was moved to the background, or ended before it could say its pid) can't be checked, and ends if `all_ended`:
+/// everything the agent had started was ended, wherever it ran. BLOCKING.
+pub fn after_a_stop(store: &Store, broker: &Broker, block_id: &str, stopped_at_ms: i64, all_ended: bool) {
+    if sweep_stopped(store, block_id, stopped_at_ms, all_ended, GONE_WITHIN, &pid_alive_since) {
         publish_background_task_updated(broker, block_id);
     }
 }
 
 /// Ends the rows of `block_id` from before `stopped_at_ms` whose process is gone, and waits up to `patience` for those
-/// that still are to go. A row without a pid can't be checked and is left to the other paths. Returns whether one changed.
-fn sweep_stopped(store: &Store, block_id: &str, stopped_at_ms: i64, patience: Duration, alive: &impl Fn(u32, u64) -> bool) -> bool {
+/// that still are to go. Those without a pid end if `all_ended`. Returns whether one changed.
+fn sweep_stopped(store: &Store, block_id: &str, stopped_at_ms: i64, all_ended: bool, patience: Duration, alive: &impl Fn(u32, u64) -> bool) -> bool {
     let until = Instant::now() + patience;
     let mut changed = false;
     loop {
@@ -113,10 +131,15 @@ fn sweep_stopped(store: &Store, block_id: &str, stopped_at_ms: i64, patience: Du
         };
         let mut still_there = false;
         for task in rows {
-            if task.status != BackgroundTaskStatus::Running || task.pid.is_none() || task.started_at_ms > stopped_at_ms {
+            if task.status != BackgroundTaskStatus::Running || task.started_at_ms > stopped_at_ms {
                 continue;
             }
-            match ended_at(&task, agentmux_common::time::now_ms(), alive) {
+            let now_ms = agentmux_common::time::now_ms();
+            if task.pid.is_none() {
+                changed |= all_ended && end(store, &task, now_ms);
+                continue;
+            }
+            match ended_at(&task, now_ms, alive) {
                 Some(at) => changed |= end(store, &task, at),
                 None => still_there = true,
             }
@@ -243,12 +266,34 @@ mod tests {
         row(&s, "no-pid", "b1", NOW - 5000, NOW - 1000, None);
         row(&s, "newer", "b1", NOW + 1, NOW + 1, Some(2));
         row(&s, "elsewhere", "b2", NOW - 5000, NOW - 1000, Some(3));
-        assert!(sweep_stopped(&s, "b1", NOW, Duration::ZERO, &|_, _| false));
+        assert!(sweep_stopped(&s, "b1", NOW, false, Duration::ZERO, &|_, _| false));
         assert_eq!(status(&s, "ended").0, BackgroundTaskStatus::Stopped);
         for id in ["no-pid", "newer", "elsewhere"] {
             assert_eq!(status(&s, id), (BackgroundTaskStatus::Running, None), "{id}");
         }
-        assert!(!sweep_stopped(&s, "b1", NOW, Duration::ZERO, &|_, _| false), "nothing is left to end");
+        assert!(!sweep_stopped(&s, "b1", NOW, false, Duration::ZERO, &|_, _| false), "nothing is left to end");
+    }
+
+    /// A call that was moved to the background never says its pid, and one the stop came upon as it began had no time to.
+    #[test]
+    fn a_stop_that_ended_everything_ends_the_rows_without_a_pid_too() {
+        let s = store();
+        row(&s, "no-pid", "b1", NOW, NOW, None);
+        row(&s, "newer", "b1", NOW + 1, NOW + 1, None);
+        row(&s, "elsewhere", "b2", NOW - 5000, NOW - 1000, None);
+        assert!(sweep_stopped(&s, "b1", NOW, true, Duration::ZERO, &|_, _| panic!("no pid to look up")));
+        assert_eq!(status(&s, "no-pid").0, BackgroundTaskStatus::Stopped);
+        for id in ["newer", "elsewhere"] {
+            assert_eq!(status(&s, id), (BackgroundTaskStatus::Running, None), "{id}");
+        }
+    }
+
+    #[test]
+    fn only_a_cli_from_before_the_stop_had_its_background_work_ended() {
+        background_work_ended("ended-with-its-cli", 2_000);
+        assert!(ended_with_its_cli("ended-with-its-cli", 1_999));
+        assert!(!ended_with_its_cli("ended-with-its-cli", 2_000), "it may be a new one");
+        assert!(!ended_with_its_cli("another-pane", 1_999));
     }
 
     #[test]
@@ -261,7 +306,7 @@ mod tests {
             looks.set(looks.get() + 1);
             pid == 2 || looks.get() < 3
         };
-        assert!(sweep_stopped(&s, "b1", NOW, LOOK_EVERY * 4, &alive));
+        assert!(sweep_stopped(&s, "b1", NOW, true, LOOK_EVERY * 4, &alive));
         assert_eq!(status(&s, "going").0, BackgroundTaskStatus::Stopped);
         assert_eq!(status(&s, "staying"), (BackgroundTaskStatus::Running, None));
     }

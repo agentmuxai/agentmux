@@ -198,3 +198,45 @@ async fn the_background_calls_a_stop_ends_are_recorded_as_ended() {
     }
     assert!(!ended.join().unwrap().unwrap().success(), "the program was ended");
 }
+
+/// A call without a pid can't be looked up: it was moved to the background, or the stop came as it began.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_background_call_nobody_knows_the_pid_of_ends_with_the_stop_and_one_made_after_it_does_not() {
+    use crate::backend::background_task_sweep::ended_with_its_cli;
+    use crate::backend::storage::background_tasks::BackgroundTaskStatus;
+    let state = test_state();
+    for (also_background, in_container) in [(false, false), (true, true), (true, false)] {
+        let id = new_block(&state);
+        if in_container {
+            let mut block = block_of(&state, &id);
+            block.meta.insert("agentMode".into(), json!("container"));
+            block.meta.insert("agentId".into(), json!("an-agent"));
+            state.mstore.update(&mut block).unwrap();
+        }
+        let (call, later) = (format!("call-{id}"), format!("later-{id}"));
+        let before = agentmux_common::time::now_ms();
+        state.mstore.background_task_observe(&call, &id, "a build", before, before).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        blockcontroller::register_controller(&id, std::sync::Arc::new(Stopping { block_id: id.clone(), meanwhile: Box::new(|| Ok(())) }));
+        // The agent is started again while its stop still clears up, and makes a call.
+        let (st, again) = (state.clone(), id.clone());
+        let new_call = later.clone();
+        let made = tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let now = agentmux_common::time::now_ms();
+            st.mstore.background_task_observe(&new_call, &again, "a new build", now, now).unwrap();
+            now
+        });
+        stop(&state, &id, true, Some(also_background)).await.unwrap();
+        blockcontroller::take_controller(&id);
+        let made_at = made.await.unwrap();
+        let status = |call: &str| state.mstore.background_task_get(call).unwrap().unwrap().status;
+        let ends = also_background && !in_container;
+        let wanted = if ends { BackgroundTaskStatus::Stopped } else { BackgroundTaskStatus::Running };
+        let case = format!("also_background {also_background}, in_container {in_container}");
+        assert_eq!(status(&call), wanted, "{case}");
+        assert_eq!(status(&later), BackgroundTaskStatus::Running, "{case}");
+        // What the stopped CLI had said and is read only now.
+        assert_eq!((ended_with_its_cli(&id, before), ended_with_its_cli(&id, made_at)), (ends, false), "{case}");
+    }
+}

@@ -188,7 +188,7 @@ impl StdoutReader {
         // The CLI's own `task_started`/`task_updated`/`task_notification`
         // lines drive the background-task registry, including tasks a
         // subagent owns (see `background_task_feed.rs`).
-        let task_feed = crate::backend::background_task_feed::TaskFeed::default();
+        let task_feed = crate::backend::background_task_feed::TaskFeed::of_a_cli_started_at(agentmux_common::time::now_ms());
         // Clears its retry when dropped, so also when this task is aborted.
         let api_retry =
             crate::backend::agent_api_retry::ApiRetryReader::new(&block_id_read, my_generation_read, broker_read.clone());
