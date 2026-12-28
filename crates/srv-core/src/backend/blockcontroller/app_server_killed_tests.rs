@@ -119,8 +119,9 @@ async fn a_stop_in_a_turn_is_no_failure() {
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
 }
 
-/// Stop, then a message at once: the old process ends while the new one's turn runs, which goes on.
-#[tokio::test(flavor = "multi_thread")]
+/// Stop, then a message at once: the old process ends while the new one's turn runs, which goes on. On one thread, so that the old
+/// one's end is told only after the new turn has begun.
+#[tokio::test]
 async fn the_end_of_a_stopped_server_does_not_end_the_next_ones_turn() {
     let pane = Pane::sent("ready-for-turn").await;
     pane.working().await;
