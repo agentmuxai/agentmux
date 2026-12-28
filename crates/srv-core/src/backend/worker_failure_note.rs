@@ -94,6 +94,8 @@ pub(crate) fn held_try() -> Option<String> {
 /// due; whether anyone has it, or is about to, is what silences the tries after it.
 #[derive(Default)]
 struct Told {
+    /// A note was composed and queued. Before that the entry only says a failed try is being looked at.
+    due: bool,
     /// Copies still on their way.
     owed: usize,
     /// A copy was delivered, or kept for its watcher's next turn.
@@ -109,17 +111,34 @@ impl Told {
 /// The held messages whose note about a failed try was due.
 static TOLD_OF: LazyLock<Mutex<std::collections::HashMap<String, Told>>> = LazyLock::new(Default::default);
 
-/// A note about a failed try of the held message `id` is leaving for `copies` watchers. Counted from here, not from
-/// its arrival, so a message that ends while the note still waits gets its closing note.
-pub(crate) fn note_queued(id: &str, copies: usize) {
-    if copies == 0 {
-        return;
-    }
+/// A try of the held message `id` failed, and its note is about to be composed. Said on the thread the failure was
+/// published on, so it comes before anything that ends the message: what is queued after that end leaves no entry.
+pub(crate) fn note_expected(id: &str) {
     let mut told = TOLD_OF.lock();
     if told.len() > 4096 {
         told.clear();
     }
-    told.entry(id.to_string()).or_default().owed += copies;
+    told.entry(id.to_string()).or_default();
+}
+
+/// No note came of the failure [`note_expected`] announced.
+pub(crate) fn note_dropped(id: &str) {
+    let mut told = TOLD_OF.lock();
+    if told.get(id).is_some_and(|t| !t.due) {
+        told.remove(id);
+    }
+}
+
+/// A note about a failed try of the held message `id` is leaving for `copies` watchers. Counted from here, not from
+/// its arrival, so a message that ends while the note still waits gets its closing note.
+pub(crate) fn note_queued(id: &str, copies: usize) {
+    if copies == 0 {
+        return note_dropped(id);
+    }
+    if let Some(t) = TOLD_OF.lock().get_mut(id) {
+        t.due = true;
+        t.owed += copies;
+    }
 }
 
 /// What became of one copy.
@@ -138,7 +157,7 @@ pub(crate) fn told_of(id: &str) -> bool {
 /// The held message `id` is over. `None` when no note about a failed try of it was due, else whether a copy arrived or
 /// is on its way.
 pub fn take_failed_note(id: &str) -> Option<bool> {
-    TOLD_OF.lock().remove(id).map(|t| t.heard())
+    TOLD_OF.lock().remove(id).filter(|t| t.due).map(|t| t.heard())
 }
 
 /// The block's stored failure, or `None` when it has none this build can read.

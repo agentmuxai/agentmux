@@ -501,8 +501,8 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     ReplayOutcome::Failed
 }
 
-/// Tells whoever watches the row's target how it ended: that it was given up; that it arrived, when they were told of
-/// a failed try; that it expired or was refused, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
+/// Tells whoever watches the row's target how it ended: that it was given up or refused; that it arrived, when they
+/// were told of a failed try; that it expired, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
 async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
     tell_end(state, &row.request_id, &row.target_uid, row.is_digest(), end).await;
 }
@@ -515,7 +515,9 @@ async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: 
         // A message that got through needs no word unless the lead heard it had failed.
         HeldEnd::Delivered { failed_tries } => failed_tries == 0 || note != Some(true),
         // A dropped one does, also when that first word never arrived: no later try will make up for it.
-        HeldEnd::Expired | HeldEnd::Refused => note.is_none(),
+        HeldEnd::Expired => note.is_none(),
+        // A refusal can be the very first try, whose own note is not queued yet: it is said whatever was.
+        HeldEnd::Refused => false,
         HeldEnd::GivenUp { .. } => false,
     };
     if digest || nothing_to_follow_up {

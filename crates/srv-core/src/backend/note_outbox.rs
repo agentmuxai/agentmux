@@ -35,6 +35,8 @@ pub(crate) struct Line {
     pub held_key: Option<String>,
     /// The held message whose failed try this line tells of: what becomes of the note is recorded for it.
     pub about: Option<String>,
+    /// How a held message ended. The note about its failed try, composed late, doesn't replace it.
+    pub closing: bool,
 }
 
 /// A note ready to be delivered.
@@ -67,7 +69,7 @@ impl Outbox {
     pub fn push(&mut self, leader: &str, line: Line, now_ms: u64) -> Option<Out> {
         match self.windows.get_mut(leader) {
             Some(w) => {
-                match w.lines.iter_mut().find(|l| l.agent == line.agent) {
+                match w.lines.iter_mut().find(|l| l.agent == line.agent && !(l.closing && line.about.is_some())) {
                     Some(have) => self.replaced.extend(std::mem::replace(have, line).about),
                     None => w.lines.push(line),
                 }

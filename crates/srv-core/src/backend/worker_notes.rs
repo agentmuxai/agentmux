@@ -147,6 +147,9 @@ pub fn install(
             if held.as_deref().is_some_and(super::worker_failure_note::told_of) {
                 return;
             }
+            if let Some(id) = &held {
+                super::worker_failure_note::note_expected(id);
+            }
             let _ = observer_tx.send((e, held));
         }
     }));
@@ -189,6 +192,9 @@ pub fn install(
         let mut seen = Seen::default();
         while let Some((ev, held)) = rx.recv().await {
             if !seen.first(&ev) {
+                if let Some(id) = &held {
+                    super::worker_failure_note::note_dropped(id);
+                }
                 continue;
             }
             if let WorkerEvent::Failed { block_id, .. } = &ev {
@@ -211,11 +217,16 @@ async fn send_note(ev: WorkerEvent, held: Option<String>, mstore: Arc<Store>, wo
     let store = mstore.clone();
     let note = tokio::task::spawn_blocking(move || note_line_for(&store, Some(&work), &filestore, &ev)).await;
     // Only a note that got past the one-a-minute gap is owed to the lead.
-    let Ok(Some(n)) = note else { return };
+    let Ok(Some(n)) = note else {
+        if let Some(id) = &held {
+            super::worker_failure_note::note_dropped(id);
+        }
+        return;
+    };
     if let Some(id) = &held {
         super::worker_failure_note::note_queued(id, n.watchers.len());
     }
-    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key, about: held };
+    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key, about: held, closing: false };
     let _ = tokio::task::spawn_blocking(move || super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())).await;
 }
 
@@ -258,7 +269,7 @@ pub fn tell_held_end(mstore: &Store, config: &crate::backend::wconfig::ConfigSta
         return;
     }
     let body = held_end_body(&watched.name, watched.is_worker, end);
-    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None, about: None };
+    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None, about: None, closing: true };
     super::note_outbox::queue(mstore, config, &watched.watchers, &line, agentmux_common::time::now_ms_u64());
 }
 

@@ -618,6 +618,55 @@ async fn a_held_ask_refused_for_good_after_a_failed_try_notes_the_lead_once_more
     assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told so");
 }
 
+/// Refused for good on its very first try, which also publishes the failure as a refused start does: the lead hears of
+/// the failure and that the message was dropped, and no id is left behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_refused_for_good_on_its_first_try_notes_the_lead_that_it_was_dropped() {
+    let w = stopped_worker().await;
+    held_ask(&w, "refused-at-once").await;
+    let refusal = crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE;
+    let (broker, pane) = (w.state.broker.clone(), w.worker_pane.clone());
+    w.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| {
+        // As a turn's start does before anything can refuse it, so the stopped worker's failure is news.
+        crate::backend::worker_failure_note::note_turn_asked(&pane);
+        let failure = crate::agents::failure::classify(None, None, refusal, None);
+        broker.publish_event::<crate::backend::mps_events::AgentFailed>(&failure, vec![format!("block:{pane}")], 1);
+        Err(refusal.to_string())
+    }));
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "refused and dropped");
+    assert_eq!(notes_to(&w.lead_pane), 2, "the failure, and that the message was dropped");
+    assert_eq!(crate::backend::worker_failure_note::take_failed_note("refused-at-once"), None, "no id left behind");
+}
+
+/// The same with a refusal that publishes no failure: the one note says the message was dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_refused_for_good_with_no_failure_published_still_notes_the_lead() {
+    let w = stopped_worker().await;
+    held_ask(&w, "refused-quietly").await;
+    let refusal = crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE;
+    w.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err(refusal.to_string())));
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "refused and dropped");
+    assert_eq!(notes_to(&w.lead_pane), 1);
+}
+
+/// A digest refused at once says nothing of its messages either.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_digest_refused_for_good_on_its_first_try_says_nothing_of_it() {
+    let w = stopped_worker().await;
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), ..message(&w.worker, "refused-digest", None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, crate::backend::message_digest::REASON_DIGEST);
+    let refusal = crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE;
+    w.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err(refusal.to_string())));
+    let row = w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().remove(0);
+    crate::server::jekt_held::replay_in_order(&w.state, row).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(still_held(&w), 0, "refused and dropped");
+    assert_eq!(notes_to(&w.lead_pane), 0);
+}
+
 /// Dropped before its lead heard of any failed try: there is nothing to follow up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_ask_that_expires_before_its_lead_heard_of_a_failure_says_nothing_more() {
