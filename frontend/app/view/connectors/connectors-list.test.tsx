@@ -22,6 +22,7 @@ const rpc = vi.hoisted(() => ({
     AccountOAuthStartCommand: vi.fn(),
     AccountOAuthPollCommand: vi.fn(),
     AccountOAuthCancelCommand: vi.fn(),
+    MuxBusUnlockKeyringCommand: vi.fn(),
 }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -36,6 +37,7 @@ vi.mock("@/app/element/ui/open-menu-at", async (original) => ({
 import { SERVICES } from "@/app/view/accounts/google-services";
 import { refreshAccountCache } from "@/app/view/identity/identity-model";
 import { ConnectorsList } from "./connectors-list";
+import { acceptMuxbusDelivery } from "@/app/store/muxbus-delivery";
 import { CONNECTED_FLASH_MS } from "./connectors-state";
 import { makeXaiTextOnly } from "./text-only-tile-for-tests";
 
@@ -688,5 +690,24 @@ describe("a click anywhere on a tile that is not connected", () => {
         const css = sass.compile(join(__dirname, "connector-card.scss")).css;
         expect(css).toMatch(/\n\.connector-card \{[^}]*cursor: pointer;/);
         expect(css).toContain(".connector-card:not(.is-connected):has(.connector-card-square:focus-visible)");
+    });
+});
+
+describe("Connectors while the keyring is locked", () => {
+    afterEach(() => acceptMuxbusDelivery({ state: "connected", since_ms: 2 }));
+
+    it("offers Unlock on the closed AgentMux Cloud card, and leaves it to the details once they are open", async () => {
+        acceptMuxbusDelivery({ state: "keyring_locked", keyring_locked: true, since_ms: 1 });
+        rpc.MuxBusUnlockKeyringCommand.mockResolvedValue(undefined);
+        render(() => <ConnectorsList />);
+        await ready();
+        const card = () => document.querySelector('[data-connector="agentmux"] .connector-card-control')!;
+        const unlock = card().querySelector<HTMLElement>(".connector-card-square")!;
+        expect(unlock.getAttribute("aria-label")).toBe("Unlock");
+        expect(unlock.getAttribute("data-operator-only")).toBeTruthy();
+        fireEvent.click(unlock);
+        expect(rpc.MuxBusUnlockKeyringCommand).toHaveBeenCalledOnce();
+        fireEvent.click(disclosure(/AgentMux Cloud/));
+        await waitFor(() => expect(card().querySelector(".connector-card-square")).toBeNull());
     });
 });

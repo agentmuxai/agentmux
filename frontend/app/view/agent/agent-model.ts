@@ -11,6 +11,7 @@ import { atoms, lanInstancesAtom, MOS } from "@/app/store/global";
 import { getHostName } from "@/app/store/misc-utils";
 import { computerChoices } from "./components/my-agents-move";
 import { agentModels } from "./agent-models";
+import { vaultKeyFix } from "./keyring-refusal";
 import { buildAgentPaneIcon } from "./components/AgentPaneIcon";
 import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
 import { effectiveModelFacts, effectiveProvider } from "./icon-facts";
@@ -356,7 +357,7 @@ export class AgentViewModel {
         // An environment sealed with a Vault key AgentMux does not have reads as a comment with no variables; started from it the
         // agent would run against the provider's defaults, not the endpoint and keys it was given. srv refuses the same launch.
         if (isSealedEnvPlaceholder(contentMap[ENV_CONTENT_TYPE])) {
-            this.launchError = `${agent.name}'s environment is sealed with the Vault key, which is not available to AgentMux right now. It is not started without it: restore the Vault key and open it again.`;
+            this.launchError = `${agent.name}'s environment is sealed with the Vault key, which is not available to AgentMux right now. It is not started without it: ${await vaultKeyFix()}.`;
             return null;
         }
 

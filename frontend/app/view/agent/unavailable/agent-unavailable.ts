@@ -37,6 +37,7 @@ export const PANEL_DEBOUNCE_MS = 1500;
 /** Every state the panel can be in. `none` is the absence of one. */
 export type UnavailableKind =
     | "none"
+    | "keyring_locked"
     | "cant_start"
     | "stopped"
     | "no_account"
@@ -54,6 +55,7 @@ export type UnavailableKind =
 
 /** The action the person can take from the panel. The hook binds each id to its real command. */
 export type UnavailableActionId =
+    | "unlock_keyring"
     | "start"
     | "try_again"
     | "sign_in"
@@ -84,6 +86,8 @@ export type UnavailableTone = "error" | "warning" | "accent" | "neutral";
 /** The facts, as the pane holds them (see `useAgentUnavailable` for where each comes from). */
 export interface UnavailableFacts {
     now: number;
+    /** The pane waits for the system keyring to be unlocked before it starts its agent (`keyring-wait.ts`). */
+    keyringLocked?: boolean;
     /** The provider's display name ("Claude", "Codex", …). */
     provider: string;
     /** The pane's failure record, if any. */
@@ -199,6 +203,8 @@ export interface UnavailableAction {
     title?: string;
     disabled?: boolean;
     close?: boolean;
+    /** Why only the person may press it: an agent's UI tool is refused. */
+    operatorOnly?: string;
     onClick: (e?: MouseEvent) => void;
 }
 
@@ -227,6 +233,7 @@ export interface AgentUnavailableView {
 
 /** i18n key per action, for the hook to resolve with `t()`. */
 export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
+    unlock_keyring: "muxbusDelivery.unlock",
     start: "unavailable.action.start",
     try_again: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
@@ -408,6 +415,8 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
                 };
             }
             return { sentence: t("unavailable.sentence.heldWaiting") };
+        case "keyring_locked":
+            return { sentence: t("unavailable.sentence.keyringLocked") };
     }
 }
 
@@ -699,6 +708,19 @@ function describeHeld(f: UnavailableFacts): DescribedState {
     };
 }
 
+/** The keyring that holds the key of the pane's environment is locked. */
+function describeKeyring(): DescribedState {
+    return {
+        tone: "warning",
+        sigil: "▲",
+        title: t("unavailable.title.keyringLocked"),
+        primary: "unlock_keyring",
+        secondaries: [],
+        dismissible: false,
+        dismissKey: "keyring_locked",
+    };
+}
+
 function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): UnavailableDescriptor {
     const { sentence, suffix } = sentenceFor(kind, f);
     const base = {
@@ -708,7 +730,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
         ...(suffix ? { sentenceSuffix: suffix } : {}),
     };
     const state =
-        kind === "cant_start" || kind === "stopped"
+        kind === "keyring_locked"
+            ? describeKeyring()
+            : kind === "cant_start" || kind === "stopped"
             ? describeLifecycle(kind, f)
             : kind === "no_account" || kind === "sign_in_expired" || kind === "signed_out"
               ? describeAccount(kind, f)
@@ -738,6 +762,9 @@ function describe(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts): 
 export function resolveUnavailable(f: UnavailableFacts): UnavailableDescriptor | null {
     // The sign-in card and the disconnect banner own these moments: the panel would repeat them.
     if (f.signInFlowRunning || f.disconnected) return null;
+
+    // Nothing else can be checked, or started, until the pane's environment opens.
+    if (f.keyringLocked) return describe("keyring_locked", f);
 
     const failure = f.failure && f.verdict === "active" ? f.failure : null;
     const runtime = f.runtime;

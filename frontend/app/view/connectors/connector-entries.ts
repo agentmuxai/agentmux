@@ -22,13 +22,15 @@ export interface CloudSession {
     valid: boolean;
     needsReauth?: boolean;
     email?: string;
+    /** A locked keyring keeps the sign-in from being read: it is there, and `connected` can't say so. */
+    keyringLocked?: boolean;
 }
 
 /**
  * The one control at the card's right (§4.2). `connect` is Connect: on a card that is not connected it starts the first
  * sign-in, and on one that is it stays, to add another account (§4.10).
  */
-export type ConnectorControl = "connect" | "howto" | "open" | "reconnect";
+export type ConnectorControl = "connect" | "howto" | "open" | "reconnect" | "unlock";
 
 /** A state in parts, for a card that draws them apart. Joined with " · " they read as the state. */
 export interface StateParts {
@@ -192,6 +194,12 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
             canAdd: tile.id !== "agentmux" && !textOnly,
             keywords: tile.id === "google" ? "Gmail Calendar Drive Gemini Vertex Antigravity" : undefined,
         };
+        if (tile.id === "agentmux" && cloud?.keyringLocked) {
+            // The card stays where it was, with the unlock on it.
+            const word = t("connectors.state.keyringLocked");
+            const state = cloud.email ? t("connectors.state.withWho", { state: word, who: cloud.email }) : word;
+            return { ...base, connected: true, tone: "warn", state, control: "unlock" };
+        }
         if (tile.id === "agentmux" && cloud?.connected) {
             const c = cloudState(cloud);
             return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };

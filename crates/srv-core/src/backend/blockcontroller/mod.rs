@@ -145,7 +145,8 @@ fn refuse_removed_harness(meta: &MetaMapType) -> Result<(), String> {
 pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
     match crate::backend::storage::block_env_seal::unopened_var(meta) {
         Some(name) => Err(format!(
-            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now. Restore the Vault key and open it again"
+            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now; {}",
+            crate::identity::linux_keyring::vault_key_fix()
         )),
         None => Ok(()),
     }

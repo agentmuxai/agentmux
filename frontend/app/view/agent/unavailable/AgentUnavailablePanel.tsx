@@ -200,6 +200,7 @@ function PanelActions(props: {
             title={action().title ?? action().label}
             aria-label={action().title ?? action().label}
             disabled={action().disabled}
+            data-operator-only={action().operatorOnly}
             onClick={(e) => action().onClick(e)}
         >
             <span class="agent-unavailable-action-text">{action().label}</span>

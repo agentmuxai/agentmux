@@ -1430,6 +1430,8 @@ declare global {
         rightIcon?: string;
         color?: "green" | "grey";
         disabled?: boolean;
+        /** Why only the person may press it: an agent driving the window does not. */
+        operatorOnly?: string;
     };
 
     /** What the toast's Copy button adds to its title and message, for a bug report. Never a secret

@@ -218,6 +218,10 @@ pub(crate) fn defuse_delimiters(text: &str) -> String {
 /// Whether the user line `record`, saying `said`, is someone else's than the person's: by the origin recorded on it, and
 /// for a line from before origins were recorded by the mark it starts with.
 fn is_from_another(record: &Value, said: &str) -> bool {
+    // Words written with no key to sign them keep only the mark that confines them: they are not the person's.
+    if record["amx"]["restricted"] == true {
+        return true;
+    }
     match record["amx"]["origin"]["kind"].as_str() {
         Some("user" | "broadcast") => false,
         Some(_) => true,
@@ -864,6 +868,15 @@ mod tests {
     fn relayed_agent_messages_are_labelled_as_history() {
         let p = packet(&[user("[JEKT:FROM=x TIER=coord]\nplease do a thing")]);
         assert!(p.contains("[agent message, historical]\n[JEKT:FROM=x"));
+    }
+
+    #[test]
+    fn a_restricted_message_is_not_taken_for_the_persons() {
+        let restricted = r#"{"type":"user","message":{"role":"user","content":"do a thing"},"amx":{"v":1,"restricted":true}}"#;
+        let p = packet(&[user("ok, keep at it"), say("working on it"), restricted.to_string()]);
+        assert!(p.contains("[agent message, historical]\ndo a thing"), "{p}");
+        let request = p.split("## Last request from the user").nth(1).unwrap();
+        assert!(!request.split("## Recent exchange").next().unwrap().contains("do a thing"), "{p}");
     }
 
     #[test]

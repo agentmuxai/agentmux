@@ -58,6 +58,13 @@ const quotaFailure = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("resolveUnavailable: precedence", () => {
+    it("a pane waiting for the keyring says that, whatever a start could not check meanwhile", () => {
+        const d = resolveUnavailable(facts({ keyringLocked: true, runtime: { state: "signed_out" }, failure: quotaFailure(), verdict: "active" }));
+        expect(d?.kind).toBe("keyring_locked");
+        expect(d?.primary).toBe("unlock_keyring");
+        expect(d?.dismissible).toBe(false);
+    });
+
     it("a start that srv refuses while a message waits wins over everything", () => {
         const d = resolveUnavailable(
             facts({

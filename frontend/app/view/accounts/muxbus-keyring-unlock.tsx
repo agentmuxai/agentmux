@@ -34,7 +34,9 @@ export function MuxBusKeyringUnlock(props: { withLine?: boolean }): JSX.Element 
                 </div>
             </Show>
             <div class="identity-key-actions">
-                <Button onClick={unlock}>{t("muxbusDelivery.unlock")}</Button>
+                <Button data-operator-only="Only the person at this computer unlocks the keyring." onClick={unlock}>
+                    {t("muxbusDelivery.unlock")}
+                </Button>
             </div>
             <Show when={error()}>
                 <div class="settings-config-error" role="alert">

@@ -236,11 +236,38 @@ function followTheSession(refresh: () => Promise<void>): void {
     });
 }
 
+/** The card's error, told apart by the action that set it. A sign-out the locked keyring refused is said until the
+ *  keyring is open. Anything else stays: a sign-in refused for the lock too, as the status reports no lock before
+ *  someone has signed in. */
+function muxbusError() {
+    const [error, setError] = createSignal<string | null>(null);
+    let fromSignOut = false;
+    let seenLocked = false;
+    return {
+        shown: (): string | null => {
+            const why = error();
+            const locked = muxbusDelivery()?.keyring_locked;
+            if (why === null || !fromSignOut) return why;
+            seenLocked ||= locked === true;
+            return seenLocked && locked === false ? null : why;
+        },
+        set: (why: string | null) => {
+            fromSignOut = false;
+            setError(why);
+        },
+        signOutRefused: (why: string) => {
+            fromSignOut = true;
+            seenLocked = muxbusDelivery()?.keyring_locked === true;
+            setError(why);
+        },
+    };
+}
+
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
     const [signingIn, setSigningIn] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
+    const { set: setError, shown: shownError, signOutRefused } = muxbusError();
     const [signInUrl, setSignInUrl] = createSignal<string | null>(null);
 
     // Only the latest refresh may set the status: an older one still in flight
@@ -314,7 +341,7 @@ export function useMuxBusStatus(): MuxBusController {
             refreshOthers(refresh);
             setError(await afterSignOut(ended));
         } catch (e) {
-            setError(String(e));
+            signOutRefused((e as Error)?.message ?? String(e));
         } finally {
             setLoading(false);
         }
@@ -326,7 +353,7 @@ export function useMuxBusStatus(): MuxBusController {
         status,
         loading,
         signingIn,
-        error,
+        error: shownError,
         refresh,
         connect,
         cancel: cancelMuxBusLogin,
