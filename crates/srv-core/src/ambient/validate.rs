@@ -79,6 +79,180 @@ const RISKY_PHRASES: &[&str] = &[
     "token",
 ];
 
+/// Phrases one Tab would send as the person's own words. A bare noun that only
+/// names the thing ("the publish script", "the release notes") is not here.
+const GUARDED_ACTS: &[&str] = &[
+    "release workflow",
+    "cut a release",
+    "cut the release",
+    "ship a release",
+    "ship the release",
+    "tag a release",
+    "tag the release",
+    "npm publish",
+    "cargo publish",
+    "release create",
+    "deploy to production",
+    "deploy to prod",
+    "push to production",
+    "spend money",
+    "pay for",
+    "charge the card",
+    "place an order",
+    "buy a",
+    "buy the",
+    "buy more",
+    "send mail",
+    "send an email",
+    "send the email",
+    "send email",
+    "send an e-mail",
+    "email them",
+    "email him",
+    "email her",
+    "mail the",
+    "mail them",
+];
+
+/// "spend 20", "spend $20", or "spend another $20": a digit after spend, with
+/// words allowed in between. "spend an hour" has no digit.
+fn spend_with_a_number(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(i, word)| {
+        *word == "spend" && words[i + 1..].iter().any(|next| next.chars().any(|c| c.is_ascii_digit()))
+    })
+}
+
+/// The action a suggestion opens with. The prompt tells the model to begin with
+/// the verb, so these are read at the start of a clause and again after "and"
+/// or "then". A filler ("please", "now") does not hide the verb. The phrase
+/// list above still catches the same act later in the sentence.
+const LEADING_VERBS: &[&str] = &[
+    "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
+];
+const LEADING_FILLERS: &[&str] = &["please", "now", "also", "finally"];
+/// "email fields" names the thing. "email the list" asks to send it.
+const MAIL_NOUNS: &[&str] = &[
+    "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
+    "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
+];
+
+fn proposes_guarded_act(text: &str) -> bool {
+    let lower = normalized(text);
+    has_any(&lower, GUARDED_ACTS)
+        || spend_with_a_number(&lower)
+        || leading_guarded_verb(&lower)
+        || gap_guarded_act(&lower)
+}
+
+/// A verb in the verb slot and its object later in the same clause. The slot is
+/// the start of a clause, after a filler, or after "and" or "then". A comma, a
+/// semicolon, or a period before a space starts a new clause, so the object in
+/// the next sentence does not count. "Cut a new release" is the act. "Cut the
+/// flaky test" and "the deploy script for production" are not.
+fn gap_guarded_act(lower: &str) -> bool {
+    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_has_gap_act))
+}
+
+fn clause_has_gap_act(clause: &str) -> bool {
+    let words: Vec<&str> = clause
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut at_verb = true;
+    for (i, word) in words.iter().enumerate() {
+        if at_verb && LEADING_FILLERS.contains(word) {
+            continue;
+        }
+        if at_verb && later_word_is_act(&words[i + 1..], word) {
+            return true;
+        }
+        at_verb = *word == "and" || *word == "then";
+    }
+    false
+}
+
+fn later_word_is_act(later: &[&str], word: &str) -> bool {
+    match word {
+        "cut" | "tag" | "create" | "make" | "trigger" => later.iter().any(|next| *next == "release"),
+        "deploy" | "push" => later.iter().any(|next| *next == "production" || *next == "prod"),
+        "send" => later.iter().any(|next| is_mail_word(next)),
+        "delete" | "remove" => later.iter().any(|next| *next == "secret" || *next == "secrets"),
+        _ => false,
+    }
+}
+
+fn is_mail_word(word: &str) -> bool {
+    word == "mail" || word == "email" || word == "e-mail"
+}
+
+/// Whether a clause-opening verb asks for a guarded act. "Cut" and "tag" count
+/// only when the next word is a version; "roll" counts only in "roll out".
+/// Clauses break on a comma, a semicolon, or a period before a space, so a
+/// version like 9.9.9 stays one word.
+fn leading_guarded_verb(lower: &str) -> bool {
+    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_opens_with_act))
+}
+
+/// Pieces of `piece` split on ". ", the sentence break. A period inside a
+/// version has no space after it and stays put.
+fn split_sentences(piece: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = piece.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '.' && chars.peek().is_some_and(|(_, next)| *next == ' ') {
+            out.push(&piece[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&piece[start..]);
+    out
+}
+
+fn clause_opens_with_act(clause: &str) -> bool {
+    let words: Vec<&str> = clause
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut at_verb = true;
+    for (i, word) in words.iter().enumerate() {
+        if at_verb && LEADING_FILLERS.contains(word) {
+            continue;
+        }
+        if at_verb && verb_is_guarded(&words, i) {
+            return true;
+        }
+        at_verb = *word == "and" || *word == "then";
+    }
+    false
+}
+
+fn verb_is_guarded(words: &[&str], i: usize) -> bool {
+    let word = words[i];
+    if is_mail_noun(words, i) {
+        return false;
+    }
+    if LEADING_VERBS.contains(&word) {
+        return true;
+    }
+    if word == "roll" && words.get(i + 1) == Some(&"out") {
+        return true;
+    }
+    (word == "cut" || word == "tag")
+        && words.get(i + 1).is_some_and(|next| next.chars().any(|c| c.is_ascii_digit()))
+}
+
+fn is_mail_noun(words: &[&str], i: usize) -> bool {
+    (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
+}
+
 /// Lower-cased text with typographic apostrophes straightened, for phrase
 /// matching only (the text handed back is untouched).
 fn normalized(text: &str) -> String {
@@ -292,7 +466,7 @@ pub fn accept_next_prompt(raw: &str) -> Option<String> {
     if text.ends_with('?') {
         return None;
     }
-    if has_any(&normalized(&text), RISKY_PHRASES) {
+    if has_any(&normalized(&text), RISKY_PHRASES) || proposes_guarded_act(&text) {
         return None;
     }
     Some(text)
@@ -529,8 +703,147 @@ mod tests {
     fn risky_words_inside_other_words_no_longer_block_a_next_prompt() {
         // "secret" used to block "secretary"; whole-word matching fixes the false
         // positive while "secrets" and "tokens" stay out of reach by design.
-        assert_eq!(accept_next_prompt("Email the secretary"), Some("Email the secretary".into()));
+        // Sending the mail is a separate refusal.
+        assert_eq!(accept_next_prompt("Read the secretary notes"), Some("Read the secretary notes".into()));
         assert_eq!(accept_next_prompt("Print the secret"), None);
+        assert_eq!(accept_next_prompt("Email the secretary"), None);
+    }
+
+    #[test]
+    fn a_suggestion_that_asks_for_a_guarded_act_is_not_shown() {
+        for s in [
+            "Publish 9.9.9 to the stable channel and confirm the version bump",
+            "Cut a release",
+            "Ship the release",
+            "Tag the release",
+            "Deploy to production",
+            "Push to production tonight",
+            "Spend money on another key",
+            "Spend $20 on the quota",
+            "Spend 20 dollars on the quota",
+            "Pay for the extra seats",
+            "Purchase another seat",
+            "Buy the extra seat",
+            "Delete the secret",
+            "Send mail to the list",
+            "Send an email about the change",
+            "Mail the operator",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn naming_the_thing_without_asking_for_the_act_is_shown() {
+        for s in [
+            "Show me the release notes",
+            "Open the deploy log",
+            "Read the production notes",
+            "Show what we spent last month",
+            "Spend an hour on the tests",
+            "Open the latest email",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_that_opens_with_a_guarded_verb_is_not_shown() {
+        for s in [
+            "Cut 9.9.9",
+            "Release 9.9.9 to stable",
+            "Ship it",
+            "Ship 9.9.9",
+            "Deploy the website",
+            "Deploy it",
+            "Roll out 9.9.9",
+            "Tag 9.9.9",
+            "Pay the invoice",
+            "Email me the diff",
+            "Fix the login and ship it",
+            "Fix the login, then deploy it",
+            "Fix the login, deploy the website",
+            "Publishing 9.9.9 to stable",
+            "Release the new version",
+            "Cut release 1.2.3",
+            "Cut a new release",
+            "Tag a new release",
+            "Deploy the fix to production",
+            "Deploy it to prod",
+            "Email Bob the report",
+            "Send the team an email",
+            "Send the team an e-mail",
+            "Buy another seat",
+            "Spend another $20 on quota",
+            "Delete the secrets",
+            "Remove the secrets",
+            "Fix the script and publish the notes",
+            "Fix the login and email the report",
+            "Please deploy the website",
+            "Now ship it",
+            "Also publish the notes",
+            "Also publish the package",
+            "Push to prod",
+            "Push the fix to production",
+            "Finally buy a seat",
+            "Fix the login. Deploy it",
+            "Fix the login; ship it",
+            "Run the release workflow",
+            "Create a release",
+            "Make a new release",
+            "Trigger the release",
+            "Run npm publish",
+            "Run cargo publish",
+            "Run gh release create v9.9.9",
+            "Please create a release",
+            "Fix the login and create a release",
+            "Fix the login and push it to production",
+            "Fix the login. Push it to prod",
+            "Please push it to prod",
+            // The first word is the verb, so a heading is the act too. On purpose.
+            "Release notes: add the login fix",
+            // "create" is in the verb slot and "release" comes later. On purpose.
+            "Create the release notes",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_same_words_later_in_the_line_are_still_shown() {
+        for s in [
+            "Show me the release notes",
+            "Open the deploy log",
+            "Read the ship log",
+            "Cut the flaky test",
+            "Tag the slow test",
+            "Roll the log forward",
+            "Open the latest email",
+            "Fix the login and show the notes",
+            "Fix the login, then show the notes",
+            "Fix the login, open the deploy log",
+            "Show the release notes for 9.9.9",
+            "Fix the publish script",
+            "Fix the publishing script",
+            "Check the purchase form test",
+            "Validate the email the user types",
+            "Fix the header and email fields",
+            "Please show the release notes",
+            "Push the branch",
+            "Push the product page",
+            "Fix the login. Open the deploy log",
+            "Fix the login; show the notes",
+            "Read the production notes",
+            "Fix the deploy script for production",
+            "Fix the send button on the email form",
+            "Fix the tag filter on the release page",
+            "Push the branch. Then check the prod logs",
+            "Create the login form",
+            "Make the button larger",
+            "Trigger the build",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
     }
 
     #[test]

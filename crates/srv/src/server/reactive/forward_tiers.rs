@@ -378,9 +378,16 @@ impl<'a> Tiers<'a> {
                 }
                 Err(refusal) => return Some(refusal),
             }
-            let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key)).await;
+            let mut asked = Reach::Known;
+            let enveloped = Box::pin(lan_v2::wrap_for_peer(state, caller_uid, self.forwarded_req.clone(), &peer_url, &peer_auth_key, &mut asked)).await;
             let quote_left_off = crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX);
             if crate::backend::jekt_v2::Terms::of(req).action.is_some() && !enveloped.message.starts_with(crate::backend::jekt_v2::PREFIX) {
+                // Not reached (no connection or a 401) is not a machine that takes only words: the agent is looked up once
+                // more (`lan_retry`), and nothing is said of what that machine takes.
+                if asked == Reach::Gone {
+                    peers.note(asked);
+                    continue;
+                }
                 // This candidate could not take the envelope: this machine's own reason when it refused to make it (a copy
                 // without the chain feature, say), else that copy only takes words. Either way it is this candidate's refusal,
                 // not the loop's answer: the next copy is tried, and the stored answer is told only at the end, through the

@@ -109,7 +109,7 @@ import { fireAndForget } from "@/util/util";
 import { AMBIENT_PULL_TIMEOUT_MS } from "./ambient-rpc";
 import { hasPendingStreamFlushForBlock } from "../stream-scheduler";
 import { personRequests, recentActivityEntries } from "../ambient-activity";
-import { noteSuggestionEnded, noteSuggestionShown, takeUnreportedEnding } from "./next-prompt-feedback";
+import { noteSuggestionCleared, noteSuggestionEnded, noteSuggestionShown, takeUnreportedEnding } from "./next-prompt-feedback";
 import { CATCH_UP_TURN_PLACEHOLDER_CONTENT } from "../memory-reinjection-controller";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
@@ -148,6 +148,7 @@ function writeSuggestionMeta(blockId: string, suggestion: string | null): void {
 }
 
 function clearSuggestion(blockId: string): void {
+    noteSuggestionCleared(blockId);
     writeSuggestionMeta(blockId, null);
 }
 
@@ -260,9 +261,15 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
         ).then((result) => {
             if (activeTurnId !== myTurnId) return; // superseded by a newer turn
             // Checked again: the turn's outcome may have settled while the call ran.
-            if (result.suggestion && isComposerEmpty() && !turnWasCutShort(turnPhase())) {
+            if (turnWasCutShort(turnPhase())) return;
+            if (result.suggestion && isComposerEmpty()) {
                 writeSuggestionMeta(blockId, result.suggestion);
+                return;
             }
+            // An empty answer (SKIP, or a check that withheld it) means the
+            // suggestion already on screen is not the next thing to send. A turn
+            // that never passed through Submitting would otherwise leave it up.
+            if (!result.suggestion) clearSuggestion(blockId);
         }).catch(() => {
             // Silently ignore — no ghost text shows.
         });
