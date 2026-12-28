@@ -311,7 +311,8 @@ async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Op
     for f in fields {
         let facts = DomFacts::from_described(f);
         let filled = !facts.attr(super::vault_fill::TAINT_ATTR).is_empty();
-        let once = f.get("value").and_then(Value::as_str).is_some_and(agentmux_common::shown_once::has_shown_once);
+        // The value of a read-only field: no code, so any word that could be a secret counts, as for `eval`.
+        let once = f.get("value").and_then(Value::as_str).is_some_and(|v| v.split_whitespace().any(agentmux_common::shown_once::may_be_shown_once));
         if snapshot::is_secret(&facts) || once {
             boxes.extend(rect(f));
             vault_values += usize::from(filled || once);
