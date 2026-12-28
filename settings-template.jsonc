@@ -843,8 +843,8 @@
     // "agent:maystartagents": false,
 
     // Show a suggested next message in the composer after a turn. On by default. Turn this off
-    // and that suggestion is not shown: Claude is not asked for one, and AgentMux does not
-    // write one.
+    // and that suggestion is not shown: Claude is not asked for one from the agent's next
+    // start, and AgentMux does not write one.
     // "agent:promptsuggestions": true,
 
     // Open every browser an agent opens in a floating window of its own, when the agent does
