@@ -709,3 +709,52 @@ async fn the_board_is_the_work_stores_not_the_identity_stores() {
     let seen = task(&state, &json!({"id": real["id"]})).await;
     assert!(seen.is_err(), "nor can this build open it: {seen:?}");
 }
+
+/// The status bar's tasks panel lists the tasks the count counts: the same answer carries both.
+#[tokio::test]
+async fn counts_only_with_needs_tasks_sends_the_tasks_it_counted() {
+    let state = test_state();
+    let second = crate::backend::storage::work_boards::BoardEdit { name: Some("Work".into()), ..Default::default() };
+    state.work_store.work_board_create(&second, "operator", now_ms()).expect("a second board");
+    let make = |title: &'static str, board: &'static str| {
+        let state = state.clone();
+        async move {
+            let made = act(&state, json!({"action": "create", "title": title, "payload": "do it", "board": board})).await.unwrap();
+            made["id"].as_str().unwrap().to_string()
+        }
+    };
+    let set = |id: &str, state_name: &str| {
+        let conn = state.work_store.conn().lock().unwrap();
+        conn.execute("UPDATE db_work_queue SET state = ?2 WHERE id = ?1", rusqlite::params![id, state_name]).unwrap();
+    };
+    let blocked = make("Asks a question", "main").await;
+    let failed = make("Gave up", "work").await;
+    set(&blocked, work_state::BLOCKED);
+    set(&failed, work_state::FAILED);
+    let gone = held_task(&state, "nobody-registered").await;
+    limited_agent(&state, "limited-one", 4_000_000_000_000);
+    let limited = held_task(&state, "limited-one").await;
+    let open = make("Waits for anyone", "main").await;
+
+    let answer = list(&state, &json!({"board": "all", "counts_only": true, "needs_tasks": true})).await.unwrap();
+    let tasks = answer["tasks"].as_array().expect("the counted tasks");
+    let mut ids: Vec<&str> = tasks.iter().filter_map(|t| t["id"].as_str()).collect();
+    let mut expected = vec![blocked.as_str(), failed.as_str(), gone.as_str(), limited.as_str()];
+    ids.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(ids, expected, "exactly the counted tasks, not the open one {open}");
+    let counted: i64 = answer["counts"]["needs_by_board"].as_object().unwrap().values().filter_map(Value::as_i64).sum::<i64>()
+        + answer["counts"]["unavailable"].as_array().unwrap().iter().filter_map(|g| g["count"].as_i64()).sum::<i64>();
+    assert_eq!(counted, tasks.len() as i64, "{answer}");
+
+    let of = |id: &str| tasks.iter().find(|t| t["id"] == id).unwrap();
+    assert_eq!((of(&failed)["card"]["board"].as_str(), of(&failed)["card"]["task_ref"].as_str()), (Some("work"), Some("work#1")));
+    assert!(of(&blocked)["card"]["num"].is_i64() && of(&blocked)["updated_at"].is_i64(), "{answer}");
+    assert!(of(&gone)["holder"].is_null(), "{answer}");
+    assert_eq!(of(&limited)["holder"]["state"].as_str(), Some("limited"), "{answer}");
+    assert!(of(&blocked)["v"].is_string(), "a version, to tell a change: {answer}");
+
+    let without = list(&state, &json!({"board": "all", "counts_only": true})).await.unwrap();
+    assert!(without.get("tasks").is_none(), "only when asked for: {without}");
+    assert_eq!(without["counts"], answer["counts"]);
+}

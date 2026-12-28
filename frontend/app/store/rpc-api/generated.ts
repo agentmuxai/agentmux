@@ -2388,6 +2388,7 @@ export const GeneratedApi = {
       finished_limit?: number;
       boards_only?: boolean;
       counts_only?: boolean;
+      needs_tasks?: boolean;
       index_only?: boolean;
     },
     opts?: RpcOpts

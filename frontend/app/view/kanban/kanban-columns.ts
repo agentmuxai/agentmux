@@ -225,7 +225,12 @@ function coveredByEpisode(t: KanbanTask, episodes: readonly CoveringEpisode[]): 
  *  open account episode covers that holder (e.g. no run account could be resolved); the episodes are counted
  *  once each by the caller. */
 export function needsCountOf(tasks: KanbanTask[], episodes: readonly CoveringEpisode[] = []): number {
-    return tasks.filter((t) => columnOf(t) === "needs" && !(isUnavailableHolder(t) && coveredByEpisode(t, episodes))).length;
+    return tasks.filter((t) => countsAsNeed(t, episodes)).length;
+}
+
+/** Whether a task is one of those {@link needsCountOf} counts: the one rule for the number and for a list of them. */
+export function countsAsNeed(t: KanbanTask, episodes: readonly CoveringEpisode[] = []): boolean {
+    return columnOf(t) === "needs" && !(isUnavailableHolder(t) && coveredByEpisode(t, episodes));
 }
 
 /** A waiting task's place in its backlog: the operator's rank, else when it was filed (srv's claim order). */

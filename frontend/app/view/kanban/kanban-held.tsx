@@ -17,7 +17,7 @@ import { openKanbanTask } from "@/app/util/open-kanban-task";
 import { viewOfBoard } from "./kanban-boards";
 import { needsCountFromCounts, followCounts } from "./kanban-counts";
 import { followBoard } from "./kanban-follow";
-import type { KanbanBoard, KanbanNeedsCounts } from "./kanban-types";
+import type { KanbanBoard, KanbanNeedsCounts, KanbanTask } from "./kanban-types";
 
 import "./kanban-held.scss";
 
@@ -124,6 +124,24 @@ export function useKanbanNeeds(): Accessor<number> {
     followNeeds();
     const episodes = useAccountEpisodes();
     return () => needsCountFromCounts(needsCounts(), episodes());
+}
+
+/** The tasks {@link useKanbanNeeds} counts, for the status bar's tasks panel while it is open. Null until srv answers,
+ *  from a srv that only counts, and after a failed read. */
+export function useKanbanNeedRows(): Accessor<KanbanTask[] | null> {
+    const [rows, setRows] = createSignal<KanbanTask[] | null>(null);
+    onCleanup(
+        followCounts({
+            wantsTasks: true,
+            pollMs: POLL_MS,
+            onCounts: (counts, tasks) => {
+                setNeedsCounts(counts);
+                setRows(tasks);
+            },
+            onError: () => setRows(null),
+        })
+    );
+    return rows;
 }
 
 /** "#12 Write the spec" under an agent in the Swarm; opens the task on the Kanban. */
