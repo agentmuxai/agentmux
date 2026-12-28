@@ -347,9 +347,15 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
 /// Service has no dialog for a locked collection: it answers `IsLocked` (on
 /// the collection, or as `org.freedesktop.Secret.Error.IsLocked`), while
 /// macOS uses `errSecInteractionNotAllowed` (handled by status above).
-pub(crate) fn is_locked_keyring(message: &str) -> bool {
+fn is_locked_keyring(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     ["is locked", "locked keyring", "islocked", "not unlocked", "object locked", "prompt dismissed"].iter().any(|words| message.contains(words))
+}
+
+/// Whether an error's words say a Linux keyring is locked, so there is an unlock to wait for. Never on another system,
+/// and never the words for a locked macOS keychain ("the keychain is locked").
+pub(crate) fn says_a_linux_keyring_is_locked(message: &str) -> bool {
+    cfg!(target_os = "linux") && !message.contains("keychain is locked") && is_locked_keyring(message)
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.

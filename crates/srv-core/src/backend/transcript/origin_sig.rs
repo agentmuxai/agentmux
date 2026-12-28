@@ -100,8 +100,9 @@ fn settle<'a>(
     match read() {
         Ok(key) => Some(kept.get_or_init(|| key)),
         // Locked is not "there is none": nothing is settled, and the next look reads it. The error's own words count
-        // too: the keyring can have been unlocked between the refused read and this look.
-        Err(e) if locked() || crate::identity::secret_store::is_locked_keyring(&e) => None,
+        // too: the keyring can have been unlocked between the refused read and this look. Only for a Linux keyring: a
+        // locked macOS keychain has no unlock to wait for, so a key for this run is used.
+        Err(e) if locked() || crate::identity::secret_store::says_a_linux_keyring_is_locked(&e) => None,
         Err(e) => {
             tracing::warn!("transcript origin key: {e}; using one for this run only");
             Some(kept.get_or_init(random_key))
@@ -1220,6 +1221,21 @@ mod tests {
         assert_eq!(read[0]["amx"]["verified"], true);
     }
 
+    #[test]
+    fn a_locked_macos_keychain_settles_a_key_for_this_run_and_is_read_once() {
+        let kept = OnceLock::new();
+        let reads = std::cell::Cell::new(0);
+        let refused = || {
+            reads.set(reads.get() + 1);
+            Err("keychain read failed: the keychain is locked (errSecInteractionNotAllowed)".to_string())
+        };
+        let first = settle(&kept, refused, || false, || false).copied();
+        assert!(first.is_some(), "a key for this run");
+        assert_eq!(settle(&kept, refused, || false, || false).copied(), first);
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_read_refused_for_the_lock_settles_nothing_though_the_keyring_is_open_again() {
         let kept = OnceLock::new();
