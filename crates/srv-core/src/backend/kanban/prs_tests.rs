@@ -863,6 +863,30 @@ fn a_sibling_is_not_read_when_the_merge_cannot_accept_the_task() {
 }
 
 #[test]
+fn a_github_address_on_the_card_is_that_repository() {
+    assert_eq!(owner_and_repo("https://github.com/O/App.git"), Some("o/app".into()));
+    assert_eq!(owner_and_repo("https://github.com/o/app"), Some("o/app".into()));
+    assert_eq!(owner_and_repo("o/app"), Some("o/app".into()));
+    assert!(owner_and_repo("local:checkout").is_none());
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "https://github.com/O/App.git");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/app", 12, PrSource::Person, 4000);
+    expect_close(&s, "t", &PrRef { repo: "o/app".into(), number: 12 }, true);
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "https://github.com/o/engine");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/app", 12, PrSource::Person, 4000);
+    expect_close(&s, "t", &PrRef { repo: "o/app".into(), number: 12 }, false);
+}
+
+#[test]
 fn a_missing_or_unread_private_sibling_does_not_block_the_merge() {
     let merging = PrRef { repo: "o/engine".into(), number: 7 };
     let (s, _d) = holder_merge_beside_an_open_row();

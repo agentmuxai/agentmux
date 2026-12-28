@@ -11,7 +11,8 @@
 //!   merge can't close the task. Naming the pull request already on the card
 //!   records who handed the task in and leaves the address as it is.
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
-//!   repository merged. A card that names no repository is judged like one of another
+//!   repository merged. A GitHub address on the card is that repository. A card that names no
+//!   repository is judged like one of another
 //!   repository: no other linked pull request is still open or was closed unmerged, and the
 //!   agent who handed the task in linked it. While closing on merge is on, the task is in Review, and this
 //!   merge can still accept the task, those other rows are read from GitHub before that check, each on its
@@ -87,6 +88,22 @@ impl PrRef {
 /// not a local folder (`local:…`).
 fn github_repo(repo: &str) -> Option<String> {
     work_card_prs::github_repo(repo)
+}
+
+/// `owner/repo` from what a card stores: that form, or a github.com address of it. The first two path
+/// parts count, and a trailing `.git` does not. A local folder is none.
+fn owner_and_repo(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let no_scheme =
+        raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://")).unwrap_or(raw);
+    let rest = no_scheme.strip_prefix("github.com/").unwrap_or(no_scheme);
+    let mut parts = rest.split(['/', '?', '#']).filter(|part| !part.is_empty());
+    let owner = parts.next()?;
+    let name = parts.next()?.trim_end_matches(".git");
+    if name.is_empty() {
+        return None;
+    }
+    github_repo(&format!("{owner}/{name}"))
 }
 
 /// The PR a card's link names: a GitHub PR address, `owner/repo#12`, or
@@ -521,14 +538,11 @@ fn brought_back(identity: &Store, work_id: &str, merged_ms: i64) -> bool {
         .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms))
 }
 
-/// Whether this pull request is in the repository the card names. A card that names none is not its
-/// own: the linker and the other linked pull requests still decide. A named repository that is not
-/// this pull request's does not count as its own either.
+/// Whether this pull request is in the repository the card names. A github.com address is that
+/// repository. A card that names none is not its own: the linker and the other linked pull requests
+/// still decide. A named repository that is not this pull request's does not count as its own either.
 fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
-    if card_repo.trim().is_empty() {
-        return false;
-    }
-    match (github_repo(card_repo), github_repo(pr_repo)) {
+    match (owner_and_repo(card_repo), owner_and_repo(pr_repo)) {
         (Some(card), Some(pr)) => card == pr,
         _ => false,
     }
