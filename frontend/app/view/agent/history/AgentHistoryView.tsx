@@ -58,7 +58,8 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
     const [cameFromConversation, setCameFromConversation] = createSignal(false);
     const later = historyLaterMessages({
         s,
-        conversation: () => (cameFromConversation() && props.onBackToConversation ? messageJumpControlsFor(s.readBlockId) : undefined),
+        conversation: () =>
+            cameFromConversation() && props.onBackToConversation && props.conversationBeside?.() !== false ? messageJumpControlsFor(s.readBlockId) : undefined,
         showConversation: () => props.onBackToConversation?.(),
         land: (id) => messageJump.landOn(id),
     });
@@ -66,7 +67,7 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
         props.blockId,
         s.docNodes,
         s.following,
-        (id) => jumpTo(id, undefined, "top"),
+        (id, latest) => jumpTo(id, undefined, latest ? "latest" : "top"),
         (reason) => s.scrollToBottom?.(reason),
         historyEarlierMessages(s),
         () => s.rootEl,
@@ -91,8 +92,8 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
             })
         );
     };
-    // The end of what is loaded here is not the latest while they came from the conversation: Next goes on to it.
-    return { messageJump, showNext: () => messageJump.away() || cameFromConversation() };
+    // The end of what is loaded here is not the latest while something follows it: Next goes on to that.
+    return { messageJump, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
 }
 
 /**

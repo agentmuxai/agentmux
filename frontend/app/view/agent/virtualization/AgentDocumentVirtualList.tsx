@@ -926,7 +926,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
                 const onScreen = row.start >= top && row.start + row.height <= top + viewportPx;
                 if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, row.start + offsetPx));
                 else if (occurrence != null) settler.start(nodeId, occurrence);
-                else if (align === "top") settler.start(nodeId, undefined, "top");
+                else if (align && align !== "center") settler.start(nodeId, undefined, align);
                 else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
                 else settler.start(nodeId);
             }
@@ -940,7 +940,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
             const onScreen = elTop >= top && elTop + el.clientHeight <= top + s.scrollRef.clientHeight; // perf:allow-layout-read — user-initiated scrollToNode
             if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, elTop + offsetPx));
             else if (occurrence != null) settler.start(nodeId, occurrence);
-            else if (align === "top") settler.start(nodeId, undefined, "top");
+            else if (align && align !== "center") settler.start(nodeId, undefined, align);
             else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
             // Off screen: the rows above are estimates until drawn, so where the tail sits moves as they are
             // measured; one aim from now would land short (clamped at the bottom), so it settles instead.

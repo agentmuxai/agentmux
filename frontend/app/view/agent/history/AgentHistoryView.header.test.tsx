@@ -219,7 +219,7 @@ describe("the jump to your last message", () => {
         await flush();
         const btn = jumpButton();
         expect(btn).not.toBeNull();
-        expect(btn!.disabled).toBe(true);
+        expect(btn!.getAttribute("aria-disabled")).toBe("true");
         expect(btn!.getAttribute("aria-label")).toBe("No earlier message");
         expect(btn!.getAttribute("data-hover-tip")).toBe("No earlier message");
         expect(docView!.jumpTargetId?.()).toBe(people()[0].id);
@@ -233,13 +233,13 @@ describe("the jump to your last message", () => {
         expect(ids).toHaveLength(3);
         expect(docView!.jumpTargetId?.()).toBe(ids[2]);
         const btn = jumpButton()!;
-        expect(btn.disabled).toBe(false);
+        expect(btn.hasAttribute("aria-disabled")).toBe(false);
         btn.click();
         btn.click();
         await flush();
         expect(docView!.jumpTargetId?.()).toBe(ids[0]);
         expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: ids[0], align: "top" });
-        expect(jumpButton()!.disabled).toBe(true);
+        expect(jumpButton()!.getAttribute("aria-disabled")).toBe("true");
         expect(jumpButton()!.getAttribute("aria-label")).toBe("No earlier message");
     });
 
@@ -257,7 +257,7 @@ describe("the jump to your last message", () => {
         const third = people().find((n) => n.message === "third");
         expect(third).toBeDefined();
         expect(docView!.jumpTargetId?.()).toBe(third!.id);
-        expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: third!.id, align: "top" });
-        expect(jumpButton()!.disabled).toBe(false);
+        expect(docView!.scrollCommand?.()).toMatchObject({ nodeId: third!.id, align: "latest" });
+        expect(jumpButton()!.hasAttribute("aria-disabled")).toBe(false);
     });
 });

@@ -1,8 +1,10 @@
 # AgentMux Version History
 
-## 0.60.101 — 2026-12-28
+## 0.60.102 — 2026-12-28
 
-**Highlights**
+0.60.101 was never released. This release includes all of its changes, listed further down.
+
+### Highlights
 
 - Watch your agents from another of your computers on the same network, and drive them if you allow it, from its row in the network panel
 - Move here moves an agent to the pane you are in and brings along the messages that were waiting for it; an agent runs in one pane at a time
@@ -14,7 +16,21 @@
 - Tear a pane, pane tab or window tab off straight onto another monitor in one drag (Windows)
 - The pane colour menu is now Border Color, and agents get a backdrop in their border's colour
 
-**All changes**
+### Since 0.60.101
+
+- Agent pane: the Next arrow goes away as soon as you stand on your latest message with the end in view, a click on Up at the first message leaves the cursor in the message box, and Next and Up keep working when Agent History is in a pane of its own
+- Allow opening and archiving learned skill cards even when the skill is not in the global catalog list.
+- A message asking for a sensitive action reaches an agent whose computer restarted AgentMux: it is looked up again instead of being told the computer takes words only
+- Sending a held message again now says it was already held and the new copy was not stored
+- A suggested next message is withheld when it asks to publish or cut a release, deploy to production, spend money, delete a secret, or send mail, and a short approval is not treated as the work.
+- A suggested next message that mails a draft or a template is withheld, and naming the release workflow or a publish command stays withheld too.
+- A link to an agent shows its harness's logo instead of the robot head, on agents this computer or another of yours knows.
+- Revive an errored turn when a follow-up pass starts under the same turn id, and only attach a stored failure's explanation to a worker failure note when its title matches.
+- Connectors: a Google service row says what is wrong with a lapsed sign-in instead of listing it as on, and the status dot stays beside a long address.
+- Agents get their new backdrop, at the upgrade or when launched from the app, without an older copy of an agent being written over its shared settings
+- Move here: the message the pane had not sent goes out at once, also when the move cuts off a turn that runs in the other pane
+
+## 0.60.101 — 2026-12-28
 
 - An agent with no sign-in to use is said to be not signed in, not refused
 - A browser pane's tab shows a page's icon again when you return to that page

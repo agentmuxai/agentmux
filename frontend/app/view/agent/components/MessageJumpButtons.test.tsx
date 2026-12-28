@@ -42,6 +42,18 @@ describe("MessageJumpButtons", () => {
         expect([t.onNext.mock.calls.length, t.onPrevious.mock.calls.length]).toEqual([1, 0]);
     });
 
+    it("says so when its next step is to the end", () => {
+        const [toEnd, setToEnd] = createSignal(false);
+        const { container } = render(() => <MessageJumpButtons onPrevious={() => {}} onNext={() => {}} showNext={() => true} nextIsEnd={toEnd} />);
+        const next = container.querySelector(".agent-jump-next-message")!;
+        setToEnd(true);
+        expect(container.querySelector(".agent-jump-next-message")).toBe(next);
+        expect(next.getAttribute("aria-label")).toBe("To the end");
+        expect(next.getAttribute("data-hover-tip")).toMatch(/^To the end.*\S/);
+        setToEnd(false);
+        expect(next.getAttribute("aria-label")).toBe("Go to your next message");
+    });
+
     it("hands the keyboard focus to Up when Next goes, and takes it from nothing else", () => {
         const t = setup();
         t.next()!.focus();
