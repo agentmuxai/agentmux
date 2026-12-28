@@ -527,6 +527,28 @@ async fn until_connection(
     panic!("not so: {:?}", pane.facts().connection);
 }
 
+/// Only watching by link is turned off there: an open view says that, naming the computer, and so does one opened after.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_view_by_link_says_which_computer_no_longer_lets_links_watch_it() {
+    use crate::backend::remote_panes::pane::{Connection, Panes};
+    let (host, _own, _mine) = host_with_my_computer();
+    host.allow_computers(true);
+    let (open, later) = (host.seed_agent("by-link"), host.seed_agent("later"));
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let linked = pair_by_link(peers, &link_to(&host), "laptop").await.unwrap();
+    let panes = Panes::new(peers);
+    let pane = panes.open(&linked.id, &open.name).unwrap();
+    until_connection(&pane, |c| *c == Connection::Live).await;
+
+    host.allow_computers(false);
+    let says = format!("{} doesn't let a computer paired by link watch its agents now.", linked.hostname);
+    for pane in [pane, panes.open(&linked.id, &later.name).unwrap()] {
+        let ended = until_connection(&pane, |c| matches!(c, Connection::Ended { .. })).await;
+        assert!(matches!(&ended, Connection::Ended { message, .. } if message.starts_with(&says)), "{ended:?}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_view_cut_by_a_block_says_why_and_comes_back_by_itself_once_unblocked() {
     use crate::backend::remote_panes::pane::{Connection, Panes};
