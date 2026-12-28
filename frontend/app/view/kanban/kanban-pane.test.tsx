@@ -60,10 +60,10 @@ function setup(initial: Record<string, unknown> = {}, visibility: "active" | "do
 }
 
 describe("the Kanban pane", () => {
-    it("is a native, full-bleed pane that takes part in pane zoom, with no sections of its own", () => {
+    it("is a native, full-bleed pane that takes part in pane zoom and stays mounted behind another tab", () => {
         expect(kanbanPaneTab.view).toBe("kanban");
         expect(kanbanPaneTab.label).toBe("Kanban");
-        expect(kanbanPaneTab.capabilities).toEqual({ paneZoom: {}, noPadding: true });
+        expect(kanbanPaneTab.capabilities).toEqual({ lifecycle: "keepAlive", paneZoom: {}, noPadding: true });
         expect(kanbanPaneTab.sections).toBeUndefined();
     });
 

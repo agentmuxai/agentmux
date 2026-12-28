@@ -11,7 +11,7 @@ import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LayoutView } from "@/app/store/agent-pane-layout-store";
 import { createPreviewFollow } from "../scroll/preview-follow";
-import { createJumpSettler, reachableTop, scrollTopForRange } from "./jump-settler";
+import { createJumpSettler, endIsInView, reachableTop, scrollTopForRange } from "./jump-settler";
 
 const rect = (top: number, height: number): DOMRect => ({
     top,
@@ -36,6 +36,17 @@ describe("reachableTop", () => {
 
     it("leaves the aim alone when the page has no measured height", () => {
         expect(reachableTop(box(0, 0), 900)).toBe(900);
+    });
+});
+
+describe("endIsInView", () => {
+    const at = (scrollTop: number) => ({ scrollHeight: 1000, clientHeight: 400, scrollTop }) as HTMLElement;
+
+    // At a fractional zoom the two heights are each rounded to whole px and the scroll position is not.
+    it("takes the end for the end when only rounding keeps it from adding up, and a line further up not", () => {
+        expect(endIsInView(at(600))).toBe(true);
+        expect(endIsInView(at(598.4))).toBe(true);
+        expect(endIsInView(at(590))).toBe(false);
     });
 });
 
