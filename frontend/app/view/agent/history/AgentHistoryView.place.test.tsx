@@ -68,7 +68,7 @@ vi.mock("./HistoryNavigator", async (importOriginal) => {
 let header: HistoryNavigatorProps;
 let drawHeader = false;
 let shown: DocumentNode[] = [];
-let shownList: { onLoadOlder?: () => Promise<void>; placeReady?: () => boolean } = {};
+let shownList: { onLoadOlder?: () => Promise<void>; placeReady?: () => boolean; hasOlderHistory?: () => boolean } = {};
 vi.mock("../components/AgentDocumentView", () => ({
     AgentDocumentView: (p: {
         documentNodes: () => DocumentNode[];
@@ -217,6 +217,22 @@ describe("a History tab moved to another pane", () => {
         expect(shownList.placeReady?.()).toBe(false);
         await release();
         expect(shownList.placeReady?.()).toBe(true);
+    });
+
+    // The list measures itself when older pages become available. Before it is on its row it still has the size of the
+    // empty view, took that for a page too short to fill the pane, and loaded one page more with every move.
+    it("offers the list older pages only once it is back on its row", async () => {
+        disk.lines = Array.from({ length: HISTORY_PAGE + 5 }, (_, i) => user(`m${i}`));
+        const first = build();
+        await settle();
+        expect(shownList.hasOlderHistory?.()).toBe(true);
+        first.unmount();
+
+        build();
+        while (!shownList.placeReady?.()) await vi.advanceTimersByTimeAsync(1);
+        expect(shownList.hasOlderHistory?.()).toBe(false);
+        await settle();
+        expect(shownList.hasOlderHistory?.()).toBe(true);
     });
 
     it("keeps its place through a second move that comes before the first one has loaded", async () => {

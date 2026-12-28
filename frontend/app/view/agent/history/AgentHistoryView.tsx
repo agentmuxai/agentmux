@@ -95,7 +95,7 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
         );
     };
     // The end of what is loaded here is not the latest while something follows it: Next goes on to that.
-    const placeReady = useHistoryPlace(s, {
+    const place = useHistoryPlace(s, {
         marked: () => (messageJump.away() ? messageJump.markedId() : null),
         cameFromConversation,
         restore: (marked, came) => {
@@ -103,7 +103,7 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
             if (marked && s.docNodes().some((n) => n.id === marked)) messageJump.landOn(marked);
         },
     });
-    return { messageJump, placeReady, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
+    return { messageJump, place, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
 }
 
 /**
@@ -121,7 +121,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryNewest(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
-    const { messageJump, placeReady, showNext } = useReaderJump(props, s, scroll.jumpTo);
+    const { messageJump, place, showNext } = useReaderJump(props, s, scroll.jumpTo);
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
@@ -140,10 +140,10 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     documentNodes={s.docNodes}
                     documentStateAtom={[s.docState, s.setDocState]}
                     onLoadOlder={s.act.loadOlder}
-                    hasOlderHistory={() => s.historyOffset() > 0}
+                    hasOlderHistory={() => s.historyOffset() > 0 && place.inPlace()}
                     loadingOlder={s.loadingOlder}
                     blockId={s.layoutKey}
-                    placeReady={placeReady}
+                    placeReady={place.placeReady}
                     layoutView={s.layoutView}
                     scrollCommand={scroll.command}
                     jumpTargetId={messageJump.markedId}

@@ -70,11 +70,23 @@ export function resetHistoryPlacesForTests(): void {
     left.clear();
 }
 
-/** Sets the reader's first load (`act.open`): the place it had, or the newest page. Answers when the list may go to its row. */
-export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): Accessor<boolean> {
+/** For the list: when it may go back to its row, and when it is there. */
+export interface PlaceProgress {
+    placeReady: Accessor<boolean>;
+    /**
+     * False from when a place is gone back to until the list is on its row. Older pages are offered to the list only then:
+     * it measures itself when they become available, and with the size of the view that was still empty it took the page
+     * for too short to fill the pane and loaded one more, which moved the row.
+     */
+    inPlace: Accessor<boolean>;
+}
+
+/** Sets the reader's first load (`act.open`): the place it had, or the newest page. */
+export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): PlaceProgress {
     const { blockId } = s.props;
     const [placeReady, setPlaceReady] = createSignal(false);
     const [opening, setOpening] = createSignal(true);
+    const [inPlace, setInPlace] = createSignal(true);
     // The place being gone back to: a reader that goes away before it got there leaves it for the next one.
     let pending: HistoryPlace | undefined;
     const capture = (): HistoryPlace | undefined =>
@@ -116,6 +128,7 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): Accessor<boo
             await s.act.load();
         } else if (place) {
             pending = place;
+            setInPlace(false);
             await goBack(place);
         } else await s.act.load();
         if (s.disposed) return;
@@ -125,5 +138,10 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): Accessor<boo
     createEffect(() => {
         if (!opening() && !s.loading() && !s.landing()) setPlaceReady(true);
     });
-    return placeReady;
+    createEffect(() => {
+        if (!placeReady() || inPlace()) return;
+        // Two frames: the list goes to its row in the first.
+        requestAnimationFrame(() => requestAnimationFrame(() => !s.disposed && setInPlace(true)));
+    });
+    return { placeReady, inPlace };
 }
