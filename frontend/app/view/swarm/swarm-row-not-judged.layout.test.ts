@@ -50,10 +50,10 @@ function row(kind: (typeof KINDS)[number], width: number): string {
     const state =
         kind === "away"
             ? `<span class="swarm-unavailable-chip swarm-unavailable-chip--quota">${box("10px")}<span class="swarm-unavailable-label">Out of quota \u00b7 until Sun 7 PM</span></span><span class="ui-tooltip-anchor"><button class="ui-button ui-density-compact swarm-unavailable-check">${box("var(--ui-icon-size)")}<span class="swarm-unavailable-check-text">Check now</span></button></span>`
-            : `<span class="swarm-status-chip swarm-status-chip--question">${box("6px")}<span class="swarm-status-label">question</span></span>`;
+            : `<span class="swarm-status-chip swarm-status-chip--question"><span class="swarm-status-word">${box("6px")}<span class="swarm-status-label">question</span></span></span>`;
     return `<div class="pane" style="width:${width}px"><div class="swarm-tree" id="${kind}-${width}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select"></span><span class="swarm-row-lead__supervisor"><button class="ui-button ui-tone-accent ui-density-compact swarm-supervisor-chip swarm-supervisor-chip--steady swarm-supervisor-chip--not-judged">${box("var(--ui-icon-size)")}</button></span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${state}</span><span class="swarm-agent-icon">${box("16px")}</span><span class="swarm-agent-label">opener</span>${seat}${tag("neutral", "swarm-supervisor-words", `<span class="swarm-supervisor-mode">Steady</span> \u00b7 <span class="swarm-supervisor-detail">not judged</span>`)}<span class="ui-tag-anchor">${tag("neutral", "", "MuxAPI only")}</span><span class="messages-unread-chip"><span class="ui-pill ui-pill--accent">9</span></span><span class="swarm-ctx-size">392k context</span></div>
+<div class="swarm-row-line"><span class="swarm-row-status">${state}</span><span class="swarm-row-identity"><span class="swarm-agent-icon">${box("16px")}</span><span class="swarm-agent-label">opener</span></span>${seat}${tag("neutral", "swarm-supervisor-words", `<span class="swarm-supervisor-mode">Steady</span> \u00b7 <span class="swarm-supervisor-detail">not judged</span>`)}<span class="ui-tag-anchor">${tag("neutral", "", "MuxAPI only")}</span><span class="messages-unread-chip"><span class="ui-pill ui-pill--accent">9</span></span><span class="swarm-ctx-size">392k context</span></div>
 </div></div></div>`;
 }
 

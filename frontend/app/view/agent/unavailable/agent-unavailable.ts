@@ -142,6 +142,10 @@ export interface UnavailableFacts {
     containerOrHeadless: boolean;
     /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
     workspaceAccount?: boolean;
+    /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
+    turnRunning?: boolean;
+    /** Whether the held queue will go out on its own once the running turn ends. */
+    heldAutoReleases?: boolean;
 }
 
 /** What the panel needs to take a Google Cloud project: the form under the sentence and what it does (Antigravity's business route). */
@@ -172,7 +176,8 @@ export interface UnavailableDescriptor {
     /** The failure's own detail, shown in Details. */
     rawDetail?: string;
     stderrTail?: string;
-    primary: UnavailableActionId;
+    /** The one primary action, when the state has one (omitted for held_waiting while a turn runs). */
+    primary?: UnavailableActionId;
     secondaries: UnavailableActionId[];
     /** Why `cant_start` cannot start yet. */
     blockedReason?: string;
@@ -202,7 +207,7 @@ export interface AgentUnavailableView {
     descriptor: UnavailableDescriptor;
     /** The primary first, then the secondaries in display order. */
     actions: UnavailableAction[];
-    primary: UnavailableAction;
+    primary?: UnavailableAction;
     /** The pane's held messages: the panel's waiting chip and list. */
     held: HeldInput[];
     /** Messages waiting for this agent, for the chip. */
@@ -214,7 +219,8 @@ export interface AgentUnavailableView {
     startBusy: boolean;
     /** Present when the state can take a Google Cloud project (a Workspace account on Antigravity). */
     cloudProject?: CloudProjectForm;
-    onSendNow: () => void;
+    /** Omitted while a turn is running, so Send now cannot interrupt an active turn. */
+    onSendNow?: () => void;
     onCancelHeld: (id: string) => void;
     onDismiss: () => void;
 }
@@ -390,6 +396,17 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
                 sentence: t("unavailable.sentence.moved", { account: f.moved?.to ?? "", previous: f.moved?.from ?? "" }),
             };
         case "held_waiting":
+            if (f.turnRunning) {
+                const count = f.heldHere ?? f.waiting;
+                if (f.heldAutoReleases === false) {
+                    return {
+                        sentence: t(count === 1 ? "unavailable.sentence.heldWaitingManualOne" : "unavailable.sentence.heldWaitingManualMany"),
+                    };
+                }
+                return {
+                    sentence: t(count === 1 ? "unavailable.sentence.heldWaitingTurnOne" : "unavailable.sentence.heldWaitingTurnMany"),
+                };
+            }
             return { sentence: t("unavailable.sentence.heldWaiting") };
     }
 }
@@ -661,6 +678,16 @@ function describeMoved(f: UnavailableFacts): DescribedState {
  * the only place they can be seen, sent now or cancelled, so it stays for them alone.
  */
 function describeHeld(f: UnavailableFacts): DescribedState {
+    if (f.turnRunning) {
+        return {
+            tone: "neutral",
+            sigil: "✉",
+            title: t("unavailable.title.heldWaiting"),
+            secondaries: [],
+            dismissible: false,
+            dismissKey: "held_waiting:turn",
+        };
+    }
     return {
         tone: "neutral",
         sigil: "✉",
@@ -795,7 +822,7 @@ export function panelTier(visualWidth: number): PanelTier {
 
 /** The actions that stay on screen for a tier, and the rest that go behind "More". */
 interface SplitActions {
-    primary: UnavailableActionId;
+    primary?: UnavailableActionId;
     inline: UnavailableActionId[];
     more: UnavailableActionId[];
 }

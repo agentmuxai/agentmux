@@ -51,7 +51,8 @@ export function RowHead(props: {
                         {status()}
                     </span>
                 </Show>
-                {props.identity}
+                {/* The icon and the name travel together in a narrow pane: neither is left on a line without the other. */}
+                <span class="swarm-row-identity">{props.identity}</span>
                 <span class="swarm-row-marks" id={props.id && `${props.id}-marks`}>
                     {props.children}
                 </span>
