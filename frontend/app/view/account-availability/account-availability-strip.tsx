@@ -21,6 +21,7 @@ import { openConnectors } from "@/app/store/section-panes";
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 
 import "./account-availability-strip.scss";
+import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
 
 function statusWord(status: string): string {
@@ -74,7 +75,7 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                             when={props.ep().candidates.length > 0}
                             fallback={<span class="account-strip__dim">{t("accountAvailability.noOtherAccount")}</span>}
                         >
-                            <Button density="compact" tone="attention" icon="arrow-right-arrow-left" onClick={open}>
+                            <Button density="compact" tone="attention" icon="arrow-right-arrow-left" onClick={open} {...tip(t("accountAvailability.moveAgents"), { label: true })}>
                                 {t("accountAvailability.moveAgents")}
                             </Button>
                         </Show>
