@@ -135,7 +135,7 @@ fn on_this_computer(state: &AppState, block_id: &str) -> LeftRunning {
     let members = state.process_tracker.list_block_now(block_id);
     sort(Seen {
         members: &members,
-        cli: state.process_tracker.roots_running(block_id).into_iter().map(|k| k.pid).collect(),
+        cli: state.process_tracker.roots(block_id).0.into_iter().map(|k| k.pid).collect(),
         adopted: state.process_tracker.adopted_running(block_id).into_iter().collect(),
         task_pids: live_background_pids(&tasks).into_iter().collect(),
         tasks: &tasks,

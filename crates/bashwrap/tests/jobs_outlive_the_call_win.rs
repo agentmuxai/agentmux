@@ -365,6 +365,68 @@ fn a_call_moved_to_the_background_goes_on_when_the_agent_is_stopped() {
     assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
 }
 
+/// Also where the CLI has no shell prefix, and the hook puts the wrapper into the command.
+#[test]
+fn a_moved_call_goes_on_when_the_hook_rewrote_its_command() {
+    let job = Job::new("rewritten");
+    let (mut cmd, _) = wrapper("rewritten", &job.command("bash {d}/job.sh"));
+    cmd.arg("--waited-for-ms=500");
+    let child = started(cmd, &job);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is_marked(child.id()), "a stop of the agent can't tell that the call is in the background");
+    stop_the_agent("rewritten", child);
+    assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
+}
+
+/// Stands in for srv: takes what the wrapper sends and answers each only after `pause`. Gives the address, and what came with
+/// the time it came, in unix ms.
+fn slow_srv(pause: Duration) -> (String, std::sync::mpsc::Receiver<(serde_json::Value, u64)>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let (came, sent) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let (mut stream, came) = (stream.unwrap(), came.clone());
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let _ = came.send((serde_json::from_slice(&body).unwrap_or_default(), agentmux_common::time::now_ms_u64()));
+                std::thread::sleep(pause);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            });
+        }
+    });
+    (address, sent)
+}
+
+/// srv compares it with the time of a stop: a command that was over before that was not ended by it, though its last lines were
+/// still on their way.
+#[test]
+fn the_time_that_is_told_is_the_commands_end_and_not_that_of_its_last_line() {
+    let job = Job::new("when-it-ended");
+    let (address, sent) = slow_srv(Duration::from_millis(1500));
+    let (mut cmd, log) = wrapper("when-it-ended", &job.command("echo one; sleep 1; echo two; date +%s%3N > {d}/ended; exit 3"));
+    let status = cmd.env("AGENTMUX_LOCAL_URL", address).env("AGENTMUX_AUTH_KEY", "made-up").status().unwrap();
+    assert_eq!(status.code(), Some(3));
+    let ended: u64 = std::fs::read_to_string(job.dir.join("ended")).unwrap().trim().parse().unwrap();
+    let terminal = sent.try_iter().find_map(|(body, came)| (body["data"]["op"] == "terminal").then(|| (body["data"]["timestamp"].as_u64().unwrap(), came)));
+    let (told, came) = terminal.unwrap_or_else(|| panic!("no end was told: {}", std::fs::read_to_string(&log).unwrap_or_default()));
+    assert!(came >= ended + 1400, "nothing was on its way any more when the command ended: {} ms", came - ended);
+    assert!(told < ended + 1000, "the end that is told is {} ms after the command's", told - ended);
+}
+
 /// Also when another agent runs the same command at that moment, so that nobody can tell whose call this is.
 #[test]
 fn a_moved_call_that_could_be_another_agents_goes_on_too() {

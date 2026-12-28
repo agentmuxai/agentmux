@@ -750,3 +750,7 @@ mod sign_in_tests;
 #[cfg(test)]
 #[path = "jekt_held_gate_tests.rs"]
 mod gate_tests;
+
+#[cfg(test)]
+#[path = "jekt_held_name_tests.rs"]
+mod name_tests;

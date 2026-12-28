@@ -563,12 +563,15 @@ impl AgentProcessRegistry {
         Ok(true)
     }
 
-    /// The block's own process, if it runs: the agent's CLI, or a terminal's shell. More than one while a new one has
-    /// started and the one before it is still going. What srv ran for the agent besides is not in it.
-    pub fn roots_running(&self, block_id: &str) -> Vec<agentmux_procstats::ProcKey> {
+    /// The block's own processes that run (the agent's CLI, or a terminal's shell), and the pid of every one it ever had.
+    /// More than one runs while a new one has started and the one before it is still going. What srv ran for the agent
+    /// besides is in neither. Both are of one moment: a pid without a running process is one that has ended, and not one
+    /// that came in between.
+    pub fn roots(&self, block_id: &str) -> (Vec<agentmux_procstats::ProcKey>, HashSet<u32>) {
         let map = self.inner.lock();
-        let Some(entry) = map.get(block_id) else { return Vec::new() };
-        entry.started.iter().filter(|k| entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k)).copied().collect()
+        let Some(entry) = map.get(block_id) else { return Default::default() };
+        let own = |k: &&agentmux_procstats::ProcKey| entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k);
+        (entry.started.iter().filter(own).copied().collect(), entry.roots.clone())
     }
 
     /// What srv ran for the block's agent besides its own process ([`Self::adopt`]), if it still runs.
@@ -576,11 +579,6 @@ impl AgentProcessRegistry {
         let map = self.inner.lock();
         let Some(entry) = map.get(block_id) else { return Vec::new() };
         entry.started.iter().filter(|k| !entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k)).map(|k| k.pid).collect()
-    }
-
-    /// The pid of every process that was ever the block's own ([`Self::roots_running`]), whether it still runs or not.
-    pub fn roots(&self, block_id: &str) -> HashSet<u32> {
-        self.inner.lock().get(block_id).map(|e| e.roots.clone()).unwrap_or_default()
     }
 
     /// Whether `block_id` is an agent's pane, not a terminal a person types in. `false` without a tracker.
@@ -978,6 +976,36 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    /// One that is put on record while they are read is in both or in neither.
+    #[test]
+    fn a_blocks_own_processes_are_read_at_one_moment() {
+        let reg = Arc::new(AgentProcessRegistry::new(None));
+        reg.ensure_tracker_kind("one-moment", true);
+        let key = agentmux_procstats::key_of(std::process::id()).unwrap();
+        let recorded = std::thread::spawn({
+            let reg = reg.clone();
+            move || {
+                for round in 0..20_000 {
+                    let mut map = reg.inner.lock();
+                    let entry = map.get_mut("one-moment").unwrap();
+                    if round % 2 == 0 {
+                        entry.started.push(key);
+                        entry.roots.insert(key.pid);
+                    } else {
+                        entry.started.clear();
+                        entry.roots.clear();
+                    }
+                }
+            }
+        });
+        while !recorded.is_finished() {
+            let (running, all) = reg.roots("one-moment");
+            assert_eq!(running.len(), all.len(), "a process that runs looks like one that has ended");
+        }
+        recorded.join().unwrap();
+        reg.remove("one-moment");
     }
 
     /// A process in an agent's tree is found, with the block it belongs to; one in a terminal a person types in, or in no tree, is not.

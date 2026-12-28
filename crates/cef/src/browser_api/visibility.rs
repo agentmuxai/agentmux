@@ -173,6 +173,7 @@ pub(super) fn apply(nodes: &mut [Value], layout: &Layout, include_hidden: bool) 
 /// withheld elsewhere in its row is cleaned with every other repeat of it.
 pub(super) fn guard(nodes: &mut [Value], layout: &Layout) {
     super::icon_hints::mark(nodes, &layout.hints);
+    super::shown_once::mark_copy_buttons(nodes);
     super::hidden_secrets::withhold(nodes, &layout.hidden, layout.unknown);
     super::shown_once::mask_not_drawn(nodes, &layout.drawn);
 }

@@ -113,7 +113,7 @@ impl Agent {
     /// The program whose starter is gone.
     fn left(&self) -> Vec<u32> {
         let listed = self.state.process_tracker.list_block_now(&self.block_id);
-        let there = |parent: u32| listed.iter().any(|p| p.pid == parent) || self.state.process_tracker.roots(&self.block_id).contains(&parent);
+        let there = |parent: u32| listed.iter().any(|p| p.pid == parent) || self.state.process_tracker.roots(&self.block_id).1.contains(&parent);
         listed.iter().filter(|p| !p.parent_pid.is_some_and(there)).map(|p| p.pid).collect()
     }
 

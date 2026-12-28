@@ -50,6 +50,8 @@ static JOBS_END: AtomicBool = AtomicBool::new(cfg!(not(windows)));
 static CALL_PID: AtomicU32 = AtomicU32::new(0);
 /// How many milliseconds the agent waits for this call; 0 when that isn't known.
 static WAITED_FOR: AtomicU64 = AtomicU64::new(0);
+/// When the command's shell ended, in unix ms; 0 until then ([`shell_ended`]).
+static ENDED_AT_MS: AtomicU64 = AtomicU64::new(0);
 /// The shell the command runs in.
 static SHELL: Mutex<Option<u32>> = Mutex::new(None);
 /// When the command ended with its terminal kept.
@@ -114,8 +116,23 @@ pub(crate) fn ending_it() {
     process::end_what_runs();
 }
 
+/// The command's shell ended just now. Its last lines may still be on their way to the pane.
+pub(crate) fn shell_ended() {
+    ENDED_AT_MS.store(agentmux_common::time::now_ms_u64(), SeqCst);
+}
+
+/// When the command ended, in unix ms: now, when nobody saw it end. srv compares it with the time of a stop, so the time its
+/// last line went out won't do.
+pub(crate) fn ended_at_ms() -> u64 {
+    match ENDED_AT_MS.load(SeqCst) {
+        0 => agentmux_common::time::now_ms_u64(),
+        at => at,
+    }
+}
+
 /// The command ended: closes its terminal, or keeps it when this process owns it and something is left running.
 pub(crate) fn command_ended(input: Box<dyn Write + Send>, terminal: PtyPair) {
+    shell_ended();
     #[cfg(windows)]
     if is_owner() && !ENDED_BY_US.load(SeqCst) && process::something_is_left(owner::ENDING) {
         let _ = KEPT_SINCE.set(Instant::now());

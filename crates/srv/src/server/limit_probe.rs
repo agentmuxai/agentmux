@@ -95,8 +95,9 @@ pub(super) async fn maybe_probe(state: &AppState, req: &InjectionRequest, unavai
     let urgent = crate::backend::cold_hold::asks_to_wake(req.priority.as_deref());
     let (mstore, identity, request) = (state.mstore.clone(), state.work_store.clone(), req.clone());
     let now_ms = agentmux_common::time::now_ms_u64();
+    let pane = super::jekt_hold::pane_uid(state, &req.target_agent);
     let key = tokio::task::spawn_blocking(move || {
-        let (uid, slug) = super::reactive::defined_here(&mstore, &request.target_agent)?;
+        let (uid, slug) = super::jekt_hold::meant_here(&mstore, pane.as_deref(), &request.target_agent)?;
         let cannot_wait =
             urgent || super::jekt_cold::hands_over_work(&identity, &request, &uid, &slug, agentmux_common::time::now_ms());
         cannot_wait.then_some(uid)
