@@ -747,25 +747,6 @@ enum RetryBatchAction {
     BecomeSpawner { own_seq: u64 },
 }
 
-/// Which exclusivity claim a queue-drain task runs under — the spawn
-/// claim (`spawning_in_progress`, the post-spawn drain) or the retry
-/// flush claim (`drain_claim`, issue #2367). The task must release
-/// exactly the claim its initiator took, and nothing else.
-#[derive(Clone, Copy, PartialEq)]
-enum QueueDrainClaim {
-    SpawnClaim,
-    RetryFlush,
-}
-
-impl QueueDrainClaim {
-    fn release(self, inner: &mut PersistentInner) {
-        match self {
-            QueueDrainClaim::SpawnClaim => inner.spawning_in_progress = false,
-            QueueDrainClaim::RetryFlush => inner.drain_claim = false,
-        }
-    }
-}
-
 /// Result of `try_eager_resume` — see `start()`'s doc comment. `DeclinedTo`
 /// carries a short, non-exhaustive reason for the log line; it is not meant
 /// to be pattern-matched on by callers, just read.
@@ -1591,7 +1572,7 @@ pub mod outcome_line;
 pub mod process_waiter;
 pub mod queue;
 pub mod queued;
-use queued::{Deferred, QueuedMessage};
+use queued::{Deferred, QueueDrainClaim, QueuedMessage};
 pub mod resume_retry;
 pub mod segments;
 pub use resume_retry::pane_history_session_id;

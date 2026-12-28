@@ -375,8 +375,7 @@ impl AppServerController {
         self.set_status(STATUS_DONE);
     }
 
-    /// The process a stop took out has ended. Not told once another one is there: a message sent right after the stop starts it,
-    /// and the turn that runs is that one's.
+    /// The process a stop took out has ended. Not told once a message sent right after the stop started another: the turn is that one's.
     fn on_stopped_process_exit(&self, exit_code: i32) {
         let mut inner = self.inner.lock().unwrap();
         if inner.process.is_some() {

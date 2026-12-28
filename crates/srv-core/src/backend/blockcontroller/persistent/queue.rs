@@ -326,6 +326,16 @@ impl PersistentSubprocessController {
         self.drain_queue_with_claim(retry_config, allow_fallback_respawn, QueueDrainClaim::SpawnClaim);
     }
 
+    /// The drain's send of one message, kept until the CLI began with it when it says who it is from. The line back if the process is gone.
+    async fn send_from_queue(inner: &Mutex<PersistentInner>, tx: &mpsc::Sender<String>, line: &str, record: Option<&RecordOrigin>) -> Result<(), String> {
+        let line = {
+            let mut inner = inner.lock().unwrap();
+            inner.drain_send_in_flight = true;
+            record.map_or_else(|| line.to_string(), |record| inner.sent.keep(line, record, None))
+        };
+        tx.send(line).await.map_err(|e| e.0)
+    }
+
     /// The queue-drain loop itself, parameterized by which exclusivity
     /// claim it runs under ([`QueueDrainClaim`]) — the post-spawn drain
     /// (`SpawnClaim`) and issue #2367's retry-batch flush (`RetryFlush`)
@@ -439,12 +449,7 @@ impl PersistentSubprocessController {
                 // exit-handling can `.take()` the confirmed retry batch
                 // in the gap between a successful send and this task
                 // getting back around to recording it there).
-                let kept = {
-                    let mut inner = inner_arc.lock().unwrap();
-                    inner.drain_send_in_flight = true;
-                    record.as_ref().map(|record| inner.sent.keep(&json_str, record, None))
-                };
-                if tx.send(kept.clone().unwrap_or_else(|| json_str.clone())).await.is_err() {
+                if let Err(line) = Self::send_from_queue(&inner_arc, &tx, &json_str, record.as_ref()).await {
                     tracing::warn!(
                         block_id = %block_id,
                         "failed to deliver a queued message — receiver dropped, process likely exited"
@@ -455,9 +460,7 @@ impl PersistentSubprocessController {
                     // up. Same claim-retention rule as above.
                     let mut inner = inner_arc.lock().unwrap();
                     inner.drain_send_in_flight = false;
-                    if let Some(kept) = &kept {
-                        inner.sent.not_sent(kept);
-                    }
+                    inner.sent.not_sent(&line);
                     inner.pending_send_messages.push_front(QueuedMessage { seq, json_str, already_persisted, record });
                     let stalled = !inner.pending_send_messages.is_empty();
                     if !(stalled && allow_fallback_respawn) {
