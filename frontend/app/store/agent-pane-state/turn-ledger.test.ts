@@ -217,6 +217,26 @@ describe("reducer: a turn srv starts after one that failed or was stopped", () =
         expect(later.turnPhase).toMatchObject({ kind: "Done", outcome: "errored" });
     });
 
+    it("revives Done.errored when the same turn starts a follow-up pass", () => {
+        const r = update(ended("errored"), { type: "TurnObserved", ledger: ledger({ turnId: 10, seq: 4, passes: 2, active: true }) }, 5_000);
+        expect(r.state.turnPhase).toMatchObject({ kind: "Streaming", lastEventMs: 5_000 });
+        expect(r.events).toEqual([{ type: "turn-active-reconciled" }]);
+    });
+
+    it.each(["stopped", "interrupted"] as const)("does not revive a %s turn on a higher pass count of the same turn", (outcome) => {
+        const r = update(ended(outcome), { type: "TurnObserved", ledger: ledger({ turnId: 10, seq: 4, passes: 2, active: true }) }, 5_000);
+        expect(r.state.turnPhase).toMatchObject({ kind: "Done", outcome });
+        expect(r.events).toEqual([]);
+    });
+
+    it("does not revive Done.errored when the follow-up pass is already over", () => {
+        const l = ledger({ turnId: 10, seq: 4, passes: 2, active: false, endedAtMs: 4_000, end: "completed" });
+        expect(update(ended("errored"), { type: "TurnObserved", ledger: l }, 5_000).state.turnPhase).toMatchObject({
+            kind: "Done",
+            outcome: "errored",
+        });
+    });
+
     it("does not show a newer turn that is over already as running", () => {
         const l = ledger({ turnId: 11, seq: 4, active: false, endedAtMs: 4_000, end: "completed" });
         expect(update(ended("errored"), { type: "TurnObserved", ledger: l }, 5_000).state.turnPhase.kind).toBe("Done");
