@@ -1252,6 +1252,38 @@ describe("rechecking the login after a bind", () => {
         });
     });
 
+    it("returns false early without a CLI check when bound to an invalid or expired API key", async () => {
+        setMeta("agentId", "def-1");
+        hub.boundAccountDir.mockResolvedValueOnce({
+            accountId: "key-invalid",
+            key: true,
+            keyValid: false,
+        });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(false);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(true);
+        });
+    });
+
+    it("trusts the bind despite a bad key when the agent runs on its own model server", async () => {
+        setMeta("agentId", "def-1");
+        setMeta("cmd:env", { ANTHROPIC_BASE_URL: "http://model.example.invalid:1234" });
+        hub.provider = claude({ baseUrlEnvVar: "ANTHROPIC_BASE_URL" });
+        hub.boundAccountDir.mockResolvedValueOnce({ accountId: "key-invalid", key: true, keyValid: false });
+        hub.runLaunchFlow.mockResolvedValue("auth_failed");
+        await inRoot(async () => {
+            const { status } = mk();
+            await status.startLaunchFlow();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(hub.checkCliAuth).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+        });
+    });
+
     it("stays blocked when the check does not authenticate or throws", async () => {
         hub.runLaunchFlow.mockResolvedValue("auth_failed");
         for (const mode of ["no", "throw"]) {

@@ -127,7 +127,7 @@ mod open_tail;
 pub(crate) mod session;
 mod identity;
 #[cfg(test)]
-pub(crate) use identity::link_account;
+pub(crate) use identity::{identity_account_upsert, link_account, IdentityAccountUpsertReq};
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;

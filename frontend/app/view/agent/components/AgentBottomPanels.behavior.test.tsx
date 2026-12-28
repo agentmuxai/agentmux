@@ -426,4 +426,13 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         look("none");
         return snapshot("offline-notices");
     });
+
+    it("drops the Signed out card when srv's state changes and unavailable view clears", () => {
+        const c = mount({
+            unavailable: { descriptor: { kind: "signed_out" }, title: "Signed out" },
+        });
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).not.toBeNull();
+        c.setUnavailable(null);
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).toBeNull();
+    });
 });
