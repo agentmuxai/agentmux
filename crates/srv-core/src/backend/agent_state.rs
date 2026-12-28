@@ -50,11 +50,11 @@ pub const RUN_ACCOUNT_META_KEY: &str = "agent:run_account";
 pub const RUN_ROUTE_META_KEY: &str = "agent:run_route";
 
 /// Written by the agent pane's launch when it stops at "needs sign-in", and
-/// cleared once the pane registers its controller. Such a pane has no
-/// controller, or one that has run no process, so nothing else says why: a
-/// message to it is held for the sign-in by this mark
-/// ([`current_state_at`], [`unavailable_of_block`]). A mark left behind (the
-/// clear failed) is read until the controller's first process runs.
+/// cleared once the pane registers its controller, or a turn succeeds
+/// ([`clear_launch_mark`]). Nothing else may say why such a pane can't work, so
+/// a message to it is held for the sign-in by this mark while it has no
+/// controller, no process, or only a process older than the mark
+/// ([`current_state_at`], [`unavailable_of_block`]).
 pub const LAUNCH_BLOCKED_META_KEY: &str = "agent:launch_blocked";
 
 /// When (unix ms) the launch stopped there.
@@ -66,6 +66,39 @@ pub const LAUNCH_BLOCKED_SIGN_IN: &str = "sign_in";
 /// The pane's launch stopped at "needs sign-in" and has not registered since.
 pub fn launch_blocked_on_sign_in(block: &Block) -> bool {
     crate::backend::obj::meta_get_string(&block.meta, LAUNCH_BLOCKED_META_KEY, "") == LAUNCH_BLOCKED_SIGN_IN
+}
+
+/// The pane's mark says more than its controller does: no process has run, or the one that runs was started before the
+/// launch stopped at sign-in (`agent.open` can start it before the check). A process started since answers for itself.
+fn launch_mark_holds(block: &Block, status: &blockcontroller::BlockControllerRuntimeStatus) -> bool {
+    launch_blocked_on_sign_in(block)
+        && match status.spawn_ts_ms {
+            None => status.shellprocstatus == blockcontroller::STATUS_INIT,
+            Some(spawned) => block
+                .meta
+                .get(LAUNCH_BLOCKED_AT_META_KEY)
+                .and_then(|at| at.as_i64())
+                .is_some_and(|at| at >= spawned),
+        }
+}
+
+/// A turn on `block_id` succeeded, so its launch is past any sign-in: drop a mark left behind. Writes only when there is one.
+/// BLOCKING.
+pub fn clear_launch_mark(block_id: &str, mstore: &Option<std::sync::Arc<Store>>, event_bus: &Option<std::sync::Arc<crate::backend::eventbus::EventBus>>) {
+    let Some(store) = mstore else { return };
+    if !store.get::<Block>(block_id).ok().flatten().is_some_and(|b| launch_blocked_on_sign_in(&b)) {
+        return;
+    }
+    let meta: crate::backend::obj::MetaMapType =
+        [LAUNCH_BLOCKED_META_KEY, LAUNCH_BLOCKED_AT_META_KEY].into_iter().map(|k| (k.to_string(), serde_json::Value::Null)).collect();
+    if let Err(e) = crate::backend::wcore::object_meta::update_object_meta(store, &format!("block:{block_id}"), &meta) {
+        tracing::warn!(block_id = %block_id, error = %e, "failed to clear the sign-in mark after a clean turn");
+        return;
+    }
+    crate::backend::reactive::held_jekt_wake().notify_one();
+    if let Some(bus) = event_bus {
+        blockcontroller::core::broadcast_block_update(store, bus, block_id);
+    }
 }
 
 /// An agent's state as the wire reports it.
@@ -173,7 +206,8 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
 /// The block's state now: its controller's runtime status and the block's
 /// `term:awaiting_user` and `agent:last_failure`. `None` without a controller
 /// (unless its launch stopped at "needs sign-in": `signed_out`, which also holds
-/// for a controller that has run no process), or when the block can't be read.
+/// for a controller that has run no process, or only one older than the mark),
+/// or when the block can't be read.
 pub fn current_state(mstore: &Store, block_id: &str) -> Option<AgentState> {
     current_state_at(mstore, block_id, agentmux_common::time::now_ms_u64())
 }
@@ -193,8 +227,8 @@ pub fn current_state_at(mstore: &Store, block_id: &str, now_ms: u64) -> Option<A
     };
     let status = controller.get_runtime_status();
     let block = mstore.get::<Block>(block_id).ok()??;
-    // The launch can stop at sign-in after `agent.open` made the controller: until a process has run, the pane's mark holds.
-    if status.shellprocstatus == blockcontroller::STATUS_INIT && !status.turn_active && launch_blocked_on_sign_in(&block) {
+    // The launch can stop at sign-in after `agent.open` made the controller and started the CLI: the pane's mark holds then too.
+    if !status.turn_active && launch_mark_holds(&block, &status) {
         return Some(AgentState::SignedOut);
     }
     // An exit that was asked for is a normal end, whatever code the kill left.
