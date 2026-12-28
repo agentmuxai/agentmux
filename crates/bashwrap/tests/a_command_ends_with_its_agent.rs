@@ -208,10 +208,22 @@ fn a_program_the_shell_started_can_clean_up_too() {
     assert!(!call.dir.join("went-on").exists(), "the command went on to its next step");
 }
 
-/// The shell is held while the program below it still runs. That must not outlast the wrapper, whatever ends it.
+/// `timeout` gives its program a process group of its own. So does a shell's job control, which every system has.
+#[test]
+fn a_program_in_a_process_group_of_its_own_can_clean_up_and_ends() {
+    let command = format!("set -m; sh -c 'trap \"sleep 1; echo bye > said; exit\" TERM; {BEATS}' & wait");
+    let mut call = Call::start("own-group", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+    assert!(within(ENDED_BY_THEN, || has(&call.dir.join("said"), "bye")), "the program was not asked first: {}", call.log());
+}
+
+/// The shell is held while the program below it still runs. That must not outlast the wrapper, whatever ends it. This shell
+/// handles the end of its terminal, so on macOS that alone doesn't wake it.
 #[test]
 fn a_held_shell_is_let_go_when_the_wrapper_is_ended() {
-    let command = format!("echo $$ $PPID > pids; sh -c 'trap \"\" TERM HUP; {BEATS}'");
+    let command = format!("trap : HUP; echo $$ $PPID > pids; sh -c 'trap \"\" TERM HUP; {BEATS}'");
     let mut call = Call::start("wrapper-ended", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
     call.runs(true);
     let pids = std::fs::read_to_string(call.dir.join("pids")).unwrap();
@@ -223,7 +235,7 @@ fn a_held_shell_is_let_go_when_the_wrapper_is_ended() {
     call.stop_the_cli();
     assert!(within(PATIENCE, || state().starts_with('T')), "the shell was not held: {}", call.log());
     assert!(Command::new("kill").args(["-9", wrapper]).status().unwrap().success());
-    assert!(within(PATIENCE, || matches!(state().chars().next(), None | Some('Z'))), "a stopped shell is left behind: {}", state());
+    assert!(within(PATIENCE, || !state().starts_with('T')), "a stopped shell is left behind: {}", state());
 }
 
 /// Such a CLI is not the one srv wrote down, and its calls are none of the outer agent's.

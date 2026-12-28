@@ -29,10 +29,16 @@ const ENDS_BY_ITSELF: Duration = Duration::from_secs(2);
 /// How often the command is looked at while it ends.
 #[cfg(unix)]
 const POLL: Duration = Duration::from_millis(50);
+/// How long the command's shell has to stop once it is told to. It needs far less, but a busy machine takes its time.
+#[cfg(unix)]
+const STOPS_WITHIN: Duration = Duration::from_millis(500);
+/// How long what doesn't listen is ended again and again, for what it starts in that moment.
+#[cfg(unix)]
+const ENDED_WITHIN: Duration = Duration::from_millis(500);
 /// Where srv writes down the CLIs it starts ([`keep_roots_file`]).
 #[cfg(unix)]
 static ROOTS_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-/// The shell the command runs in. It leads a process group of its own.
+/// The shell the command runs in. It leads a session of its own.
 #[cfg(unix)]
 static SHELL: std::sync::Mutex<Option<Root>> = std::sync::Mutex::new(None);
 
@@ -138,35 +144,84 @@ pub(crate) fn started(shell: Option<u32>) {
     *SHELL.lock().unwrap_or_else(|e| e.into_inner()) = shell;
 }
 
-/// Whether anything in the process group of `shell` but the shell itself still runs. Yes when that can't be told.
+/// Whether `pid` is in the session that `shell` began.
 #[cfg(unix)]
-fn others_run(shell: u32) -> bool {
-    let Ok(all) = agentmux_procstats::snapshot() else { return true };
-    let in_its_group = |pid: u32| {
-        let (Ok(pid), Ok(shell)) = (libc::pid_t::try_from(pid), libc::pid_t::try_from(shell)) else { return false };
-        // SAFETY: getpgid(2) only reads.
-        unsafe { libc::getpgid(pid) == shell }
+fn in_session(pid: libc::pid_t, shell: libc::pid_t) -> bool {
+    // SAFETY: getsid(2) only reads.
+    unsafe { libc::getsid(pid) == shell }
+}
+
+/// What the command started: all of its shell's session but the shell, also what has a process group of its own, as the
+/// program of `timeout` has. Each one's pid, and whether it still runs. `None` when that can't be told.
+#[cfg(unix)]
+fn others(shell: libc::pid_t) -> Option<Vec<(libc::pid_t, bool)>> {
+    let of_the_command = |p: ProcInfo| {
+        let pid = libc::pid_t::try_from(p.pid).ok().filter(|pid| *pid >= 2 && *pid != shell)?;
+        // One without memory has ended, and stays in the list until the shell asks how.
+        in_session(pid, shell).then_some((pid, p.mem_resident.is_some()))
     };
-    // One without memory has ended, and stays in the list until the shell asks how.
-    all.iter().any(|p| p.pid != shell && p.mem_resident.is_some() && in_its_group(p.pid))
+    Some(agentmux_procstats::snapshot().ok()?.into_iter().filter_map(of_the_command).collect())
+}
+
+/// Whether any of the [`others`] still runs. Yes when that can't be told.
+#[cfg(unix)]
+fn others_run(shell: libc::pid_t) -> bool {
+    others(shell).is_none_or(|others| others.iter().any(|(_, runs)| *runs))
+}
+
+/// Sends `signal` to each of the [`others`] by itself. `false` when nobody knows which they are.
+#[cfg(unix)]
+fn signal_others(shell: libc::pid_t, signal: libc::c_int) -> bool {
+    let Some(others) = others(shell) else { return false };
+    for (pid, _) in others {
+        // Asked again: the one that was listed may be gone, and its pid another program's.
+        if in_session(pid, shell) {
+            // SAFETY: `pid` is one process of the command's, never a group or everybody.
+            unsafe { libc::kill(pid, signal) };
+        }
+    }
+    true
+}
+
+/// Whether `shell`, a child of this process, has stopped, now that it was told to. It doesn't at once: a signal that comes
+/// before it has still reaches it.
+#[cfg(unix)]
+fn stops(shell: libc::pid_t) -> bool {
+    let Ok(id) = libc::id_t::try_from(shell) else { return false };
+    let until = Instant::now() + STOPS_WITHIN;
+    loop {
+        // SAFETY: all zeros is a valid `siginfo_t`, and waitid(2) writes no more than one. WNOWAIT leaves the shell as it is
+        // for whoever waits for its end.
+        let (asked, info) = unsafe {
+            let mut info: libc::siginfo_t = std::mem::zeroed();
+            (libc::waitid(libc::P_PID, id, &mut info, libc::WSTOPPED | libc::WNOHANG | libc::WNOWAIT), info)
+        };
+        if asked == 0 && info.si_signo == libc::SIGCHLD {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }
 
 /// The command's shell, held: it neither ends nor goes on to the command's next step.
 #[cfg(unix)]
 struct Held {
     shell: libc::pid_t,
-    /// Lets the shell go once its input is closed, so also when this process is ended: a held shell can't be asked to end,
-    /// and macOS wakes none whose terminal goes.
+    /// Lets the shell go once its input is closed, so also when this process is ended: macOS doesn't wake a held shell that
+    /// handles the end of its terminal.
     release: std::process::Child,
 }
 
 #[cfg(unix)]
 impl Held {
-    /// `None` when nobody can be started who lets the shell go: one that goes too early is better than one that never does.
-    fn hold(shell: u32) -> Option<Self> {
+    /// `None` when the shell doesn't stop, or nobody can be started who lets it go: one that goes too early is better than
+    /// one that never does.
+    fn hold(shell: libc::pid_t) -> Option<Self> {
         use std::os::unix::process::CommandExt as _;
         use std::process::{Command, Stdio};
-        let pid = libc::pid_t::try_from(shell).ok().filter(|pid| *pid >= 2)?;
         let release = Command::new("/bin/sh")
             .args(["-c", "trap '' HUP INT TERM; read -r _; kill -CONT \"$1\"", "sh", &shell.to_string()])
             .stdin(Stdio::piped())
@@ -175,9 +230,10 @@ impl Held {
             .process_group(0)
             .spawn()
             .ok()?;
-        // SAFETY: `pid` is one process, the command's shell, never a group or everybody.
-        unsafe { libc::kill(pid, libc::SIGSTOP) };
-        Some(Self { shell: pid, release })
+        let held = Self { shell, release };
+        // SAFETY: `shell` is one process, never a group or everybody.
+        unsafe { libc::kill(shell, libc::SIGSTOP) };
+        stops(shell).then_some(held)
     }
 }
 
@@ -191,33 +247,37 @@ impl Drop for Held {
     }
 }
 
-/// Ends the command's shell and what is in its process group: asks first, then ends what is left. Each signal goes out only
-/// while the group is still the command's. Blocks for up to [`ENDS_BY_ITSELF`].
+/// Ends the command's shell and what it started: asks first, then ends what is left. Nothing is signalled that isn't the
+/// command's. Blocks for up to [`ENDS_BY_ITSELF`], and [`ENDED_WITHIN`] more when something can't be ended.
 ///
-/// The shell is held until the programs it started have ended. It would be gone at once, and the system then hangs up on
-/// every program in its terminal, also on one that is just cleaning up. Nor may it go on to the command's next step.
+/// The shell is held until the programs it started have ended, and is asked last. It would be gone at once, on macOS also
+/// while it is held, and the system then hangs up on the programs in its terminal, also on one that is just cleaning up. Nor
+/// may it go on to the command's next step. What a program starts while it cleans up is waited for and not asked to end.
 #[cfg(unix)]
 pub(crate) fn end_command() {
-    use agentmux_common::process::{leads_own_group, orphaned_group_alive, process_start_time, signal_process_group};
+    use agentmux_common::process::{process_start_time, signal_process_group};
     let Some(shell) = *SHELL.lock().unwrap_or_else(|e| e.into_inner()) else { return };
-    let is_there = || match process_start_time(shell.pid) {
-        Some(start) => start == shell.start && leads_own_group(shell.pid),
-        None => orphaned_group_alive(shell.pid),
-    };
-    if !is_there() {
+    let Ok(pid @ 2..) = libc::pid_t::try_from(shell.pid) else { return };
+    let shell_is_there = || process_start_time(shell.pid) == Some(shell.start);
+    if !shell_is_there() || !in_session(pid, pid) {
         return;
     }
     let until = Instant::now() + ENDS_BY_ITSELF;
-    let held = Held::hold(shell.pid);
-    let _ = signal_process_group(shell.pid, libc::SIGTERM);
-    while held.is_some() && others_run(shell.pid) && Instant::now() < until {
-        std::thread::sleep(POLL);
+    let held = Held::hold(pid);
+    if held.is_some() && signal_others(pid, libc::SIGTERM) {
+        while others_run(pid) && Instant::now() < until {
+            std::thread::sleep(POLL);
+        }
     }
+    // By now the shell alone, unless it isn't held or something doesn't listen.
+    let _ = signal_process_group(shell.pid, libc::SIGTERM);
     drop(held);
-    while is_there() {
+    // Its pid is nobody else's as long as something is left of its session.
+    let is_the_commands = || process_start_time(shell.pid).is_none_or(|start| start == shell.start);
+    while is_the_commands() && (shell_is_there() || others_run(pid)) && Instant::now() < until + ENDED_WITHIN {
         if Instant::now() >= until {
             let _ = signal_process_group(shell.pid, libc::SIGKILL);
-            return;
+            signal_others(pid, libc::SIGKILL);
         }
         std::thread::sleep(POLL);
     }
@@ -274,23 +334,25 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_program_that_has_ended_does_not_run_though_nobody_asked_how() {
+        use std::io::BufRead as _;
         use std::os::unix::process::CommandExt as _;
-        let start = |does: &str, group: i32| std::process::Command::new("sh").args(["-c", does]).process_group(group).spawn().unwrap();
-        let mut shell = start("exec sleep 60", 0);
-        let group = i32::try_from(shell.id()).unwrap();
-        let mut ended = start("exit", group);
+        let mut command = std::process::Command::new("sh");
+        command.args(["-c", "sh -c exit & sleep 60 > /dev/null & echo both; exec sleep 60"]).stdout(std::process::Stdio::piped());
+        // SAFETY: setsid(2) may be called between fork and exec.
+        unsafe { command.pre_exec(|| if libc::setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+        let mut shell = command.spawn().unwrap();
+        std::io::BufReader::new(shell.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
+        let pid = libc::pid_t::try_from(shell.id()).unwrap();
+        let one_ran = others_run(pid);
         let asked = Instant::now();
-        while others_run(shell.id()) && asked.elapsed() < Duration::from_secs(20) {
+        while others_run(pid) && asked.elapsed() < Duration::from_secs(10) {
+            signal_others(pid, libc::SIGKILL);
             std::thread::sleep(POLL);
         }
-        let ended_runs = others_run(shell.id());
-        let mut runs = start("exec sleep 60", group);
-        let other_runs = others_run(shell.id());
-        for program in [&mut runs, &mut ended, &mut shell] {
-            let _ = program.kill();
-            program.wait().unwrap();
-        }
-        assert_eq!((ended_runs, other_runs), (false, true));
+        let one_runs = others_run(pid);
+        let _ = shell.kill();
+        shell.wait().unwrap();
+        assert_eq!((one_ran, one_runs), (true, false));
     }
 
     #[test]
