@@ -42,10 +42,15 @@ impl SubprocessController {
     }
 
     /// The pinned CLI, and argv that matches the binary which will actually start.
-    fn started_cli(&self, saved: &str, args: Vec<String>) -> (String, Vec<String>) {
+    fn started_cli(&self, saved: &str, args: Vec<String>, shown: bool) -> (String, Vec<String>) {
         let cli_command = self.cli_to_start(saved);
-        let args = crate::backend::prompt_suggestions::for_started_cli(&cli_command, args);
+        let args = crate::backend::prompt_suggestions::for_started_cli(&cli_command, args, shown);
         (cli_command, args)
+    }
+
+    /// Whether the pane this controller belongs to is on screen.
+    pub(crate) fn pane_on_screen(&self) -> bool {
+        crate::backend::prompt_suggestions::pane_shown(self.mstore.as_deref(), &self.block_id)
     }
 
     /// The argv of one turn, the same without anything not to be logged (the
@@ -89,7 +94,7 @@ impl SubprocessController {
     /// reads NDJSON from stdout (publishing MPS events), and waits for exit.
     ///
     /// If a session_id exists from a previous turn, `--resume <sid>` is appended to args.
-    pub fn spawn_turn(&self, config: SubprocessSpawnConfig) -> Result<(), String> {
+    pub fn spawn_turn(&self, mut config: SubprocessSpawnConfig) -> Result<(), String> {
         if !self.take_run_lock_for_turn() {
             // Turn in progress — queue the message for after it exits.
             self.queue_behind_running_process(config, "subprocess busy");
@@ -132,7 +137,8 @@ impl SubprocessController {
         };
 
         // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
-        let (cli_command, args) = self.started_cli(&config.cli_command, args);
+        let shown = self.pane_on_screen();
+        let (cli_command, args) = self.started_cli(&config.cli_command, args, shown);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {
@@ -175,6 +181,7 @@ impl SubprocessController {
         {
             cmd.no_window();
         }
+        crate::backend::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
         core::apply_working_dir(&mut cmd, &self.block_id, &config.working_dir, &config.env_vars);
         codex_mcp::apply_env(&mut cmd, &mcp_env);
         // Identity M4a: record what this process is actually given.

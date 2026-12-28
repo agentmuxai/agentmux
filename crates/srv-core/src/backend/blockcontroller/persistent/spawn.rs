@@ -32,8 +32,10 @@ impl PersistentSubprocessController {
         // The CLI this AgentMux pins, whatever the pane saved when it was opened.
         let pane = crate::backend::cli_saved_path::PaneHandles { broker: self.broker.as_ref(), filestore: self.filestore.as_ref(), mstore: self.mstore.as_ref(), block_id: &self.block_id };
         let mut config = config;
+        let shown = crate::backend::prompt_suggestions::pane_shown(self.mstore.as_deref(), &self.block_id);
         config.cli_command = crate::backend::cli_saved_path::cli_for_start(&config.cli_command, pane);
-        config.cli_args = crate::backend::prompt_suggestions::for_started_cli(&config.cli_command, config.cli_args.clone());
+        config.cli_args = crate::backend::prompt_suggestions::for_started_cli(&config.cli_command, config.cli_args.clone(), shown);
+        crate::backend::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
         let mut launch = self.start_child(&config, resume_retry_payload)?;
         let pipes = self.take_pipes(&config, &mut launch)?;
         let msg_rx = self.mark_running(&config, &mut launch, pipes.kill_tx);

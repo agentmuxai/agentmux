@@ -297,7 +297,19 @@ impl RuntimeAdapter for ContainerAdapter {
         let launch = self.launch.as_ref().ok_or("this container adapter was made without a container to launch in")?;
         container_build_refusal(&launch.provider_id)?;
         // The container runs the image's own CLI with its own working directory: the host's resolved
-        // command and path mean nothing there.
+        // command and path mean nothing there. Its version is the provider pin the start installs,
+        // not the binary already in the volume, and not the bare command name.
+        let shown = ctrl.pane_on_screen();
+        if super::providers::resolve_provider_alias(&launch.provider_id) == "claude" {
+            let pin = super::container::cli::CliInstall::for_provider(&launch.provider_id, &launch.container_command);
+            let version = pin.as_ref().map(|install| install.version.as_str());
+            config.cli_args = super::prompt_suggestions::for_started_version(
+                version,
+                std::mem::take(&mut config.cli_args),
+                shown,
+            );
+        }
+        super::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
         let mut base_cmd = vec![launch.container_command.clone()];
         base_cmd.extend(super::container::argv::container_turn_argv(std::mem::take(&mut config.cli_args), &launch.provider_id));
         // The message keeps its whole command: one that waits in the queue runs with its own arguments.
