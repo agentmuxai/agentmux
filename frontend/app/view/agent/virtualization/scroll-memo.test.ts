@@ -119,6 +119,26 @@ describe("scroll memo (SPEC_RENDERER_RECYCLE_WHEN_IDLE_2026_10_13.md §2)", () =
         expect(scrollToRow).toHaveBeenCalledTimes(2);
     });
 
+    // A window in the background draws about one frame a second: by time alone the hold ended after the first, before the
+    // rows above had their heights, and the row stood some lines off.
+    it("holds the restored position for a few frames also when the window draws slowly, and then lets go", () => {
+        sessionStorage.setItem("agentmux:scroll:b1", JSON.stringify({ nodeId: "n1", offsetPx: 5 }));
+        const frames: (() => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
+        let now = 0;
+        const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+        const scrollToRow = vi.fn();
+        createRoot(() =>
+            useScrollMemo({ blockId: "b1", scroller: () => undefined, following: () => false, historyReady: () => true, scrollToRow })
+        );
+        while (frames.length) {
+            now += 1100;
+            frames.shift()!();
+        }
+        clock.mockRestore();
+        expect(scrollToRow).toHaveBeenCalledTimes(5);
+    });
+
     it("a pane that was at the bottom stays there (nothing to do)", () => {
         sessionStorage.setItem("agentmux:scroll:b1", JSON.stringify({ bottom: true }));
         const scrollToRow = vi.fn();

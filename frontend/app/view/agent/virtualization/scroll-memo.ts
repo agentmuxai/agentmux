@@ -86,6 +86,8 @@ export function noteOlderHistoryLoaded(blockId: string): void {
 /** How long, and for how many frames at most, a restored position is held while the rows settle. */
 const RESTORE_HOLD_MS = 1000;
 const RESTORE_HOLD_FRAMES = 60;
+/** And for how many at least: a window in the background draws about one a second, and the rows are measured from frame to frame. */
+const RESTORE_HOLD_MIN_FRAMES = 5;
 
 /** Record every mounted pane's position now. */
 export function saveScrollMemos(): void {
@@ -228,7 +230,7 @@ export function useScrollMemo(opts: {
         const hold = (): void => {
             if (userMoved) return;
             opts.scrollToRow(memo.nodeId, memo.offsetPx);
-            if (++frames < RESTORE_HOLD_FRAMES && performance.now() < until) requestAnimationFrame(hold);
+            if (++frames < RESTORE_HOLD_MIN_FRAMES || (frames < RESTORE_HOLD_FRAMES && performance.now() < until)) requestAnimationFrame(hold);
             else for (const t of types) scroller?.removeEventListener(t, stop);
         };
         requestAnimationFrame(hold);
