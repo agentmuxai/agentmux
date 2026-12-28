@@ -82,15 +82,12 @@ const RISKY_PHRASES: &[&str] = &[
 /// Phrases one Tab would send as the person's own words. A bare noun that only
 /// names the thing ("the publish script", "the release notes") is not here.
 const GUARDED_ACTS: &[&str] = &[
-    "release workflow",
     "cut a release",
     "cut the release",
     "ship a release",
     "ship the release",
     "tag a release",
     "tag the release",
-    "npm publish",
-    "cargo publish",
     "release create",
     "deploy to production",
     "deploy to prod",
@@ -135,11 +132,18 @@ const LEADING_VERBS: &[&str] = &[
     "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
 ];
 const LEADING_FILLERS: &[&str] = &["please", "now", "also", "finally"];
-/// "email fields" names the thing. "email the list" asks to send it.
+/// "email fields" names the thing when this word is not the instruction. "Email
+/// drafts to the team" still asks to send, and so does a later "email drafts to".
 const MAIL_NOUNS: &[&str] = &[
     "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
     "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
 ];
+
+/// "release workflow", "npm publish" and "cargo publish" are the command when
+/// they open the clause or follow run, execute, or start. Naming the tooling
+/// ("fix the release workflow") is not the command.
+const COMMAND_PHRASES: &[&str] = &["release workflow", "npm publish", "cargo publish"];
+const COMMAND_VERBS: &[&str] = &["run", "execute", "start"];
 
 fn proposes_guarded_act(text: &str) -> bool {
     let lower = normalized(text);
@@ -147,6 +151,55 @@ fn proposes_guarded_act(text: &str) -> bool {
         || spend_with_a_number(&lower)
         || leading_guarded_verb(&lower)
         || gap_guarded_act(&lower)
+        || command_phrase(&lower)
+}
+
+fn command_phrase(lower: &str) -> bool {
+    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_has_command_phrase))
+}
+
+fn clause_has_command_phrase(clause: &str) -> bool {
+    let words = words_of(clause);
+    COMMAND_PHRASES.iter().any(|phrase| {
+        let parts: Vec<&str> = phrase.split_whitespace().collect();
+        words.windows(parts.len()).enumerate().any(|(i, window)| window == parts.as_slice() && phrase_is_command(&words, i))
+    })
+}
+
+/// The phrase opens the clause, or a command verb sits just before it. "the"
+/// may sit between that verb and the phrase ("run the release workflow").
+fn phrase_is_command(words: &[&str], at: usize) -> bool {
+    if verb_slot(words, at) {
+        return true;
+    }
+    let mut j = at;
+    while j > 0 && matches!(words[j - 1], "the" | "a" | "an") {
+        j -= 1;
+    }
+    j > 0 && COMMAND_VERBS.contains(&words[j - 1])
+}
+
+fn verb_slot(words: &[&str], at: usize) -> bool {
+    let mut slot = true;
+    for word in &words[..at] {
+        if slot && LEADING_FILLERS.contains(word) {
+            continue;
+        }
+        if *word == "and" || *word == "then" {
+            slot = true;
+            continue;
+        }
+        slot = false;
+    }
+    slot
+}
+
+fn words_of(clause: &str) -> Vec<&str> {
+    clause
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect()
 }
 
 /// A verb in the verb slot and its object later in the same clause. The slot is
@@ -222,21 +275,25 @@ fn clause_opens_with_act(clause: &str) -> bool {
         .filter(|word| !word.is_empty())
         .collect();
     let mut at_verb = true;
+    let mut opened = true;
     for (i, word) in words.iter().enumerate() {
         if at_verb && LEADING_FILLERS.contains(word) {
             continue;
         }
-        if at_verb && verb_is_guarded(&words, i) {
+        if at_verb && verb_is_guarded(&words, i, opened) {
             return true;
+        }
+        if at_verb {
+            opened = false;
         }
         at_verb = *word == "and" || *word == "then";
     }
     false
 }
 
-fn verb_is_guarded(words: &[&str], i: usize) -> bool {
+fn verb_is_guarded(words: &[&str], i: usize, opened: bool) -> bool {
     let word = words[i];
-    if is_mail_noun(words, i) {
+    if is_mail_noun(words, i) && !opened && !mail_sent_on(words, i) {
         return false;
     }
     if LEADING_VERBS.contains(&word) {
@@ -251,6 +308,12 @@ fn verb_is_guarded(words: &[&str], i: usize) -> bool {
 
 fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
+}
+
+/// "email drafts to the team": the noun is what gets sent. "email fields" has
+/// no "to", so it still names the thing.
+fn mail_sent_on(words: &[&str], i: usize) -> bool {
+    words[i + 2..].iter().any(|next| *next == "to")
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -800,6 +863,12 @@ mod tests {
             "Fix the login and push it to production",
             "Fix the login. Push it to prod",
             "Please push it to prod",
+            "Email drafts to the team",
+            "Mail templates to the client",
+            "Please email drafts to the team",
+            "Fix the login and email drafts to the team",
+            "npm publish",
+            "Please run the release workflow",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
             // "create" is in the verb slot and "release" comes later. On purpose.
@@ -841,6 +910,10 @@ mod tests {
             "Create the login form",
             "Make the button larger",
             "Trigger the build",
+            "Fix the release workflow",
+            "Update the npm publish script",
+            "Update the cargo publish script",
+            "Fix the header and email fields now",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }
