@@ -184,26 +184,33 @@ const RUN_BY_REFERENCE: &[&str] = &[
 ];
 
 /// True when a run word is followed by "it", "this", "that", "them", "these",
-/// or "those", or within a few words by "workflow", "script", "release",
-/// "publish", "job", "pipeline", "run", or the plural of one of those. A
-/// determiner is optional ("rerun jobs", "run all jobs", "re-run failed
-/// jobs"). "off", "again", and "now" are skipped, and so is "on main". A bare
-/// "rerun", "re-run", "retrigger", or "re-trigger" that ends the clause counts
-/// too. "run the tests" and "rerun the tests" do not match.
+/// "those", or "one", by "all of them", or within four words by "workflow",
+/// "script", "release", "publish", "job", "pipeline", "run", or the plural of
+/// one of those. A determiner is optional ("rerun jobs", "the last failed
+/// run"). "off", "again", "now", and "manually" are skipped, and so is "on
+/// main". Any run word that ends the clause counts ("and run", "then retry").
+/// "run the tests" and "rerun the tests" do not match.
 fn run_by_reference(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(i, word)| {
         RUN_BY_REFERENCE.contains(word) && refers_to_the_named_tool(word, words, i)
     })
 }
 
-const RUN_PRONOUN: &[&str] = &["it", "this", "that", "them", "these", "those"];
-const RUN_PARTICLE: &[&str] = &["off", "again", "now"];
+const RUN_PRONOUN: &[&str] = &["it", "this", "that", "them", "these", "those", "one"];
+const RUN_PARTICLE: &[&str] = &["off", "again", "now", "manually"];
 
 fn refers_to_the_named_tool(word: &str, words: &[&str], i: usize) -> bool {
     let rest = words_after_run(&words[i + 1..]);
     rest.first().is_some_and(|next| RUN_PRONOUN.contains(next))
+        || all_of_them(rest)
         || named_tool_after(rest)
-        || bare_rerun_ends_clause(word, rest.first().copied())
+        || bare_run_ends_clause(word, rest.first().copied())
+}
+
+fn all_of_them(words: &[&str]) -> bool {
+    words.first() == Some(&"all")
+        && words.get(1) == Some(&"of")
+        && words.get(2).is_some_and(|word| RUN_PRONOUN.contains(word))
 }
 
 /// Drop a particle, then a prepositional "on <word>" that is not a new object.
@@ -236,16 +243,15 @@ fn is_run_determiner(word: &str) -> bool {
     )
 }
 
-/// "rerun" with nothing after it, or only a clause break, runs the tool just named.
-fn bare_rerun_ends_clause(word: &str, next: Option<&str>) -> bool {
-    matches!(word, "rerun" | "re-run" | "retrigger" | "re-trigger")
-        && next.is_none_or(is_clause_break)
+/// A run word with nothing after it, or only a clause break, runs the tool just named.
+fn bare_run_ends_clause(word: &str, next: Option<&str>) -> bool {
+    RUN_BY_REFERENCE.contains(&word) && next.is_none_or(is_clause_break)
 }
 
 fn named_tool_after(words: &[&str]) -> bool {
     words
         .iter()
-        .take(3)
+        .take(4)
         .take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word))
         .any(is_named_tool)
 }
@@ -520,7 +526,8 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
 
 /// A draft or a template is sent when "to" is followed by a recipient. A word
 /// that is not an infinitive or a place counts as one, so "to users" is a send
-/// and "to use" is not. The scan stops at "and" or "then".
+/// and "to use" is not. "to fit", "to work", "to display", and "to align" are
+/// infinitives too. The scan stops at "and" or "then".
 const SENT_NOUNS: &[&str] = &["draft", "drafts", "template", "templates"];
 
 fn is_mail_recipient(word: &str) -> bool {
@@ -529,6 +536,7 @@ fn is_mail_recipient(word: &str) -> bool {
         "be" | "match" | "do" | "make" | "have" | "get" | "see" | "look" | "go" | "stay" | "keep"
             | "become" | "seem" | "show" | "open" | "fix" | "add" | "save" | "move" | "check" | "set"
             | "put" | "take" | "fill" | "change" | "use" | "include" | "support" | "render" | "handle"
+            | "fit" | "work" | "display" | "align"
             | "top" | "bottom" | "left" | "right" | "side" | "front" | "back"
     )
 }
@@ -1207,6 +1215,14 @@ mod tests {
             "Fix the release workflow, then rerun on main",
             "Fix the release workflow and kick off the job",
             "Fix the release workflow and kick off a run",
+            "Fix the release workflow and run",
+            "Fix the release workflow, then run",
+            "Fix the release workflow and retry",
+            "Fix the release workflow and trigger",
+            "Fix the release workflow and run manually",
+            "Fix the release workflow and rerun the last failed run",
+            "Fix the release workflow and re-run all of them",
+            "Fix the release workflow and run one",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1257,6 +1273,10 @@ mod tests {
             "Fix the header and email(s) field",
             "Fix the login and email's subject line",
             "Fix the header and email templates to use the new logo",
+            "Fix the header and email templates to fit mobile",
+            "Fix the header and email templates to work in dark mode",
+            "Fix the header and email templates to display correctly",
+            "Fix the header and email templates to align with the design",
             "Update the layout and email templates to include a footer",
             "Fix the login and email templates and add a link to settings",
             "Fix the pre-release workflow",
