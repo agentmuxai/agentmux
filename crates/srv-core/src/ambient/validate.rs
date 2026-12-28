@@ -82,6 +82,7 @@ const RISKY_PHRASES: &[&str] = &[
 /// Phrases one Tab would send as the person's own words. A bare noun that only
 /// names the thing ("the publish script", "the release notes") is not here.
 const GUARDED_ACTS: &[&str] = &[
+    "release workflow",
     "cut a release",
     "cut the release",
     "ship a release",
@@ -124,11 +125,17 @@ fn spend_with_a_number(lower: &str) -> bool {
 }
 
 /// The action a suggestion opens with. The prompt tells the model to begin with
-/// the verb, so these are read at the start of a line and again after "and",
-/// "then", or a comma. The phrase list above still catches the same act later
-/// in the sentence.
+/// the verb, so these are read at the start of a clause and again after "and"
+/// or "then". A filler ("please", "now") does not hide the verb. The phrase
+/// list above still catches the same act later in the sentence.
 const LEADING_VERBS: &[&str] = &[
     "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
+];
+const LEADING_FILLERS: &[&str] = &["please", "now", "also", "finally"];
+/// "email fields" names the thing. "email the list" asks to send it.
+const MAIL_NOUNS: &[&str] = &[
+    "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
+    "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
 ];
 
 fn proposes_guarded_act(text: &str) -> bool {
@@ -166,8 +173,26 @@ fn is_mail_word(word: &str) -> bool {
 
 /// Whether a clause-opening verb asks for a guarded act. "Cut" and "tag" count
 /// only when the next word is a version; "roll" counts only in "roll out".
+/// Clauses break on a comma, a semicolon, or a period before a space, so a
+/// version like 9.9.9 stays one word.
 fn leading_guarded_verb(lower: &str) -> bool {
-    lower.split(',').any(clause_opens_with_act)
+    lower.split([',', ';']).any(|piece| split_sentences(piece).into_iter().any(clause_opens_with_act))
+}
+
+/// Pieces of `piece` split on ". ", the sentence break. A period inside a
+/// version has no space after it and stays put.
+fn split_sentences(piece: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut chars = piece.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if c == '.' && chars.peek().is_some_and(|(_, next)| *next == ' ') {
+            out.push(&piece[start..i]);
+            start = i + 1;
+        }
+    }
+    out.push(&piece[start..]);
+    out
 }
 
 fn clause_opens_with_act(clause: &str) -> bool {
@@ -178,6 +203,9 @@ fn clause_opens_with_act(clause: &str) -> bool {
         .collect();
     let mut at_verb = true;
     for (i, word) in words.iter().enumerate() {
+        if at_verb && LEADING_FILLERS.contains(word) {
+            continue;
+        }
         if at_verb && verb_is_guarded(&words, i) {
             return true;
         }
@@ -188,6 +216,9 @@ fn clause_opens_with_act(clause: &str) -> bool {
 
 fn verb_is_guarded(words: &[&str], i: usize) -> bool {
     let word = words[i];
+    if is_mail_noun(words, i) {
+        return false;
+    }
     if LEADING_VERBS.contains(&word) {
         return true;
     }
@@ -196,6 +227,10 @@ fn verb_is_guarded(words: &[&str], i: usize) -> bool {
     }
     (word == "cut" || word == "tag")
         && words.get(i + 1).is_some_and(|next| next.chars().any(|c| c.is_ascii_digit()))
+}
+
+fn is_mail_noun(words: &[&str], i: usize) -> bool {
+    (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -723,6 +758,14 @@ mod tests {
             "Delete the secrets",
             "Remove the secrets",
             "Fix the script and publish the notes",
+            "Fix the login and email the report",
+            "Please deploy the website",
+            "Now ship it",
+            "Also publish the notes",
+            "Finally buy a seat",
+            "Fix the login. Deploy it",
+            "Fix the login; ship it",
+            "Run the release workflow",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
         ] {
@@ -748,6 +791,10 @@ mod tests {
             "Fix the publishing script",
             "Check the purchase form test",
             "Validate the email the user types",
+            "Fix the header and email fields",
+            "Please show the release notes",
+            "Fix the login. Open the deploy log",
+            "Fix the login; show the notes",
             "Read the production notes",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");

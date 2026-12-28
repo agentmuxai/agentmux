@@ -275,6 +275,25 @@ describe("useNextPromptSuggestion — no call when there's nothing to suggest", 
             "block:b",
             expect.objectContaining({ "term:next_prompt_suggestion": null }),
         );
+
+        // The pane removed it. The next request the person sends is not a dismissal.
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 4 });
+        expect(hub.nextPromptSuggestion.mock.calls.at(-1)?.[1].previous).toBeUndefined();
+        dispose();
+    });
+
+    it("still counts a taken suggestion when a later empty answer clears the ghost text", async () => {
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
+        noteSuggestionTaken(BLOCK_ID);
+        hub.nextPromptSuggestion.mockResolvedValue({ suggestion: "", tokens: null });
+        bumpTurnEnded();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 4 });
+        expect(hub.nextPromptSuggestion.mock.calls.at(-1)?.[1].previous).toBe("tab");
         dispose();
     });
 
