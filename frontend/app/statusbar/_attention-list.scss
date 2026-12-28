@@ -74,7 +74,7 @@
             gap: var(--space-2);
             padding: var(--space-1-5) var(--space-2);
             // A row reached with the keyboard scrolls clear of the pinned button below.
-            scroll-margin-bottom: var(--space-12, 48px);
+            scroll-margin-bottom: var(--space-12);
         }
 
         .attention-list-why {
