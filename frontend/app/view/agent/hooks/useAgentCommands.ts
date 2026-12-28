@@ -130,6 +130,8 @@ export interface UseAgentCommandsOptions {
      * mounted mid-turn could kill a turn it never saw end (#2338).
      */
     isBackendTurnConfirmedIdle: () => boolean;
+    /** Whether srv is currently waiting to retry a turn (Escape on an idle pane stops the wait). */
+    retrying?: () => boolean;
     /** The model-level backToPicker action, shared with the pane-frame
      *  header button so it lives in one place (AgentViewModel).
      *  See SPEC_AGENT_PANE_FOLLOWUPS_2026_04_13.md item #8. */
@@ -1440,7 +1442,12 @@ function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState):
         void flushHeldMessages(opts, s);
         return true;
     }
-    return stopAgent(opts);
+    if (stopAgent(opts)) return true;
+    if (opts.retrying?.()) {
+        stopRetrying(opts);
+        return true;
+    }
+    return false;
 }
 
 /**

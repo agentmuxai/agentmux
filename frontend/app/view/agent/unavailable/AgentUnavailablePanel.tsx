@@ -96,9 +96,13 @@ function PanelWaitingHeld(props: { view: AgentUnavailableView }): JSX.Element {
                 <div class="agent-unavailable-held" role="group" aria-label={t("unavailable.held.title")}>
                     <div class="agent-unavailable-held-head">
                         <span>{t("unavailable.held.title")}</span>
-                        <Button density="compact" icon="paper-plane" onClick={() => props.view.onSendNow()}>
-                            {t("unavailable.action.sendNow")}
-                        </Button>
+                        <Show when={props.view.onSendNow}>
+                            {(sendNow) => (
+                                <Button density="compact" icon="paper-plane" onClick={() => sendNow()()}>
+                                    {t("unavailable.action.sendNow")}
+                                </Button>
+                            )}
+                        </Show>
                     </div>
                     <For each={props.view.held}>
                         {(msg) => (
@@ -188,24 +192,24 @@ function PanelActions(props: {
         }))
     );
 
-    const buttonFor = (action: UnavailableAction, primary = false): JSX.Element => (
+    const buttonFor = (action: () => UnavailableAction, primary = false): JSX.Element => (
         <Button
             density="compact"
             tone={primary ? "accent" : "neutral"}
             class="agent-unavailable-action"
-            title={action.title ?? action.label}
-            aria-label={action.title ?? action.label}
-            disabled={action.disabled}
-            onClick={(e) => action.onClick(e)}
+            title={action().title ?? action().label}
+            aria-label={action().title ?? action().label}
+            disabled={action().disabled}
+            onClick={(e) => action().onClick(e)}
         >
-            <span class="agent-unavailable-action-text">{action.label}</span>
+            <span class="agent-unavailable-action-text">{action().label}</span>
         </Button>
     );
 
     return (
         <div class="agent-unavailable-actions">
-            {buttonFor(props.view.primary, true)}
-            <For each={props.inline}>{(action) => buttonFor(action)}</For>
+            <Show when={props.view.primary}>{(primary) => buttonFor(primary, true)}</Show>
+            <For each={props.inline}>{(action) => buttonFor(() => action)}</For>
             <Show when={props.more.length > 0}>
                 <Button
                     density="compact"
@@ -312,9 +316,9 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
     const tier = createMemo(() => panelTier(width() || 9999));
     const d = () => props.view.descriptor;
     const closeAction = createMemo(() => props.view.actions.find((a) => a.close));
-    const secondaries = createMemo(() => props.view.actions.filter((a) => a.id !== props.view.primary.id && !a.close));
+    const secondaries = createMemo(() => props.view.actions.filter((a) => a.id !== props.view.primary?.id && !a.close));
     const split = createMemo(() =>
-        splitActions(tier(), { ...d(), primary: props.view.primary.id, secondaries: secondaries().map((a) => a.id) })
+        splitActions(tier(), { ...d(), primary: props.view.primary?.id, secondaries: secondaries().map((a) => a.id) })
     );
     const inline = createMemo(() => secondaries().filter((a) => split().inline.includes(a.id)));
     const more = createMemo(() => secondaries().filter((a) => split().more.includes(a.id)));
@@ -341,7 +345,9 @@ export function AgentUnavailablePanel(props: AgentUnavailablePanelProps): JSX.El
 
             <Show when={props.view.cloudProject}>{(form) => <PanelCloudProject form={form()} />}</Show>
 
-            <PanelActions view={props.view} inline={inline()} more={more()} />
+            <Show when={props.view.primary || inline().length > 0 || more().length > 0}>
+                <PanelActions view={props.view} inline={inline()} more={more()} />
+            </Show>
 
             <Show when={props.view.expanded}>
                 <PanelDetails descriptor={d()} copyState={props.view.copyState} />

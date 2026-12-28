@@ -102,8 +102,13 @@ fn oklch(hex: &str) -> Option<(f64, f64, f64)> {
     if b.len() != 7 || b[0] != b'#' || !b[1..].iter().all(u8::is_ascii_hexdigit) {
         return None;
     }
-    let ch = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map(|v| srgb_to_linear(f64::from(v) / 255.0));
-    let (r, g, bl) = (ch(1).ok()?, ch(3).ok()?, ch(5).ok()?);
+    let ch = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map(|v| f64::from(v) / 255.0);
+    Some(oklch_of_srgb(ch(1).ok()?, ch(3).ok()?, ch(5).ok()?))
+}
+
+/// sRGB channels, 0 to 1, as OKLCH lightness, chroma and hue.
+fn oklch_of_srgb(r: f64, g: f64, b: f64) -> (f64, f64, f64) {
+    let (r, g, bl) = (srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b));
     let l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl).cbrt();
     let m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl).cbrt();
     let s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl).cbrt();
@@ -111,7 +116,22 @@ fn oklch(hex: &str) -> Option<(f64, f64, f64)> {
     let a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
     let bb = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
     let h = bb.atan2(a).to_degrees();
-    Some((lightness, a.hypot(bb), if h < 0.0 { h + 360.0 } else { h }))
+    (lightness, a.hypot(bb), if h < 0.0 { h + 360.0 } else { h })
+}
+
+/// The slot an older HSL pick (a pane's `frame:hue`, in degrees) is read as: the hue slot nearest the colour at
+/// 65% saturation and 52% lightness, as the frontend's `slotOf` reads it.
+pub fn slot_of_hsl_hue(degrees: f64) -> Option<&'static Slot> {
+    if !degrees.is_finite() {
+        return None;
+    }
+    let (saturation, lightness) = (0.65_f64, 0.52_f64);
+    let a = saturation * lightness.min(1.0 - lightness);
+    let channel = |n: f64| {
+        let k = (n + degrees.rem_euclid(360.0) / 30.0) % 12.0;
+        lightness - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    Some(nearest_hue_slot(oklch_of_srgb(channel(0.0), channel(8.0), channel(4.0)).2))
 }
 
 /// The OKLCH hue, in degrees 0 to 360, of a `#rrggbb`; `None` for anything

@@ -352,13 +352,13 @@ export const shots = [
     }),
     shot({
         id: "chrome-pane-color-submenu",
-        title: "Color",
-        description: "A pane's right-click menu with its Color submenu open.",
+        title: "Border Color",
+        description: "A pane's right-click menu with its Border Color submenu open.",
         prep: async (session) => {
             const pane = await firstVisiblePane(session);
             await session.rightClickSelector(`${pane} .block-frame-default-header`);
             await session.wait(400);
-            await session.hoverText(CONTEXT_MENU, "Color");
+            await session.hoverText(CONTEXT_MENU, "Border Color");
             await session.wait(500);
         },
         keepPointer: true,

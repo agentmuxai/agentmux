@@ -118,8 +118,8 @@ export interface UnavailableFacts {
     canAddAccount: boolean;
     /** An agent or route daily spend cap is reached. */
     spend: { at: number; scope: "agent" | "route"; spent: number; cap: number; route?: string; routeId?: string } | null;
-    /** The model API: down, degraded, or the CLI is retrying. */
-    api: { offline: boolean; degraded: boolean; retrying: boolean };
+    /** The model API: down, degraded, or the CLI/srv is retrying (optionally because the provider answered busy). */
+    api: { offline: boolean; degraded: boolean; retrying: boolean; retryBusy?: boolean; retryInMs?: number };
     /** The identity accounts this agent was running on that were deleted or unlinked, by provider. */
     accountRemoved: string[];
     /** AgentMux moved the agent to another account after a failover. */
@@ -142,6 +142,10 @@ export interface UnavailableFacts {
     containerOrHeadless: boolean;
     /** An Antigravity agent signed in with a Google Workspace (or other managed-domain) account: its default plan is a starter quota. */
     workspaceAccount?: boolean;
+    /** A turn of this agent is currently running (`workingFromPhase(turnPhase)`). */
+    turnRunning?: boolean;
+    /** Whether the held queue will go out on its own once the running turn ends. */
+    heldAutoReleases?: boolean;
 }
 
 /** What the panel needs to take a Google Cloud project: the form under the sentence and what it does (Antigravity's business route). */
@@ -172,7 +176,8 @@ export interface UnavailableDescriptor {
     /** The failure's own detail, shown in Details. */
     rawDetail?: string;
     stderrTail?: string;
-    primary: UnavailableActionId;
+    /** The one primary action, when the state has one (omitted for held_waiting while a turn runs). */
+    primary?: UnavailableActionId;
     secondaries: UnavailableActionId[];
     /** Why `cant_start` cannot start yet. */
     blockedReason?: string;
@@ -202,7 +207,7 @@ export interface AgentUnavailableView {
     descriptor: UnavailableDescriptor;
     /** The primary first, then the secondaries in display order. */
     actions: UnavailableAction[];
-    primary: UnavailableAction;
+    primary?: UnavailableAction;
     /** The pane's held messages: the panel's waiting chip and list. */
     held: HeldInput[];
     /** Messages waiting for this agent, for the chip. */
@@ -214,7 +219,8 @@ export interface AgentUnavailableView {
     startBusy: boolean;
     /** Present when the state can take a Google Cloud project (a Workspace account on Antigravity). */
     cloudProject?: CloudProjectForm;
-    onSendNow: () => void;
+    /** Omitted while a turn is running, so Send now cannot interrupt an active turn. */
+    onSendNow?: () => void;
     onCancelHeld: (id: string) => void;
     onDismiss: () => void;
 }
@@ -368,6 +374,16 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             return { sentence: t(key, { spent: money(spend.spent), cap: money(spend.cap) }) };
         }
         case "api_offline":
+            if (isBusyRetry(f)) {
+                const wait = typeof f.api.retryInMs === "number" && Number.isFinite(f.api.retryInMs) && f.api.retryInMs > 0
+                    ? retryWaitLabel(f.api.retryInMs)
+                    : null;
+                return {
+                    sentence: wait
+                        ? t("unavailable.sentence.apiBusy", { in: wait })
+                        : t("unavailable.sentence.apiBusySoon"),
+                };
+            }
             return {
                 sentence: f.api.degraded && !f.api.offline
                     ? t("unavailable.sentence.apiDegraded", { provider })
@@ -380,6 +396,17 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
                 sentence: t("unavailable.sentence.moved", { account: f.moved?.to ?? "", previous: f.moved?.from ?? "" }),
             };
         case "held_waiting":
+            if (f.turnRunning) {
+                const count = f.heldHere ?? f.waiting;
+                if (f.heldAutoReleases === false) {
+                    return {
+                        sentence: t(count === 1 ? "unavailable.sentence.heldWaitingManualOne" : "unavailable.sentence.heldWaitingManualMany"),
+                    };
+                }
+                return {
+                    sentence: t(count === 1 ? "unavailable.sentence.heldWaitingTurnOne" : "unavailable.sentence.heldWaitingTurnMany"),
+                };
+            }
             return { sentence: t("unavailable.sentence.heldWaiting") };
     }
 }
@@ -581,19 +608,36 @@ function describeSpend(f: UnavailableFacts): DescribedState {
     };
 }
 
+function isBusyRetry(f: UnavailableFacts): boolean {
+    return f.api.retrying && !f.api.offline && !!f.api.retryBusy;
+}
+
+/** "a few seconds", "about 30 s", "about 2 min": how long until AgentMux sends a busy turn again. */
+function retryWaitLabel(ms: number): string {
+    const secs = Math.max(1, Math.round(ms / 1000));
+    if (secs < 10) return t("unavailable.retryWait.fewSeconds");
+    if (secs < 60) {
+        const rounded = Math.round(secs / 5) * 5;
+        return rounded >= 60 ? t("unavailable.retryWait.minutes", { count: 1 }) : t("unavailable.retryWait.seconds", { count: rounded });
+    }
+    const mins = Math.max(1, Math.round(secs / 60));
+    return t("unavailable.retryWait.minutes", { count: mins });
+}
+
 /** The model API down, degraded, or being retried. */
 function describeApi(f: UnavailableFacts): DescribedState {
     const failure = f.failure;
+    const busy = isBusyRetry(f);
     return {
         tone: "warning",
         sigil: "☁",
-        title: t("unavailable.title.apiOffline", { provider: f.provider }),
+        title: t(busy ? "unavailable.title.apiBusy" : "unavailable.title.apiOffline", { provider: f.provider }),
         // Retry now is the state's one action (spec §7, row 10); what it does depends on the source: a
         // failed turn is sent again, a connectivity-only outage lifts the hold.
         primary: f.api.retrying ? "stop_retrying" : "retry_now",
         secondaries: ["copy_details", "details", "dismiss"],
         dismissible: true,
-        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : "retrying"}:${failure?.at ?? ""}`,
+        dismissKey: `api_offline:${f.api.offline ? "offline" : f.api.degraded ? "degraded" : busy ? "busy" : "retrying"}:${failure?.at ?? ""}`,
         ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
     };
@@ -634,6 +678,16 @@ function describeMoved(f: UnavailableFacts): DescribedState {
  * the only place they can be seen, sent now or cancelled, so it stays for them alone.
  */
 function describeHeld(f: UnavailableFacts): DescribedState {
+    if (f.turnRunning) {
+        return {
+            tone: "neutral",
+            sigil: "✉",
+            title: t("unavailable.title.heldWaiting"),
+            secondaries: [],
+            dismissible: false,
+            dismissKey: "held_waiting:turn",
+        };
+    }
     return {
         tone: "neutral",
         sigil: "✉",
@@ -768,7 +822,7 @@ export function panelTier(visualWidth: number): PanelTier {
 
 /** The actions that stay on screen for a tier, and the rest that go behind "More". */
 interface SplitActions {
-    primary: UnavailableActionId;
+    primary?: UnavailableActionId;
     inline: UnavailableActionId[];
     more: UnavailableActionId[];
 }

@@ -171,8 +171,15 @@ impl AcpStdoutReader {
         let stop = json.pointer("/result/stopReason").and_then(Value::as_str);
         if state.turn_over && stop.is_some_and(|s| s != "cancelled" && s != "error") {
             // The provider said it is busy (Vertex's 429): the turn is sent again after a wait, not taken for done.
-            if self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply) && self.answer_busy(&reply, None) {
-                return;
+            if self.pane_provider().as_deref() == Some("agy") && super::busy::busy_reply(&reply) {
+                match self.answer_busy_outcome(&reply, None) {
+                    busy::Busy::Retrying => {
+                        state.busy_retrying = true;
+                        return;
+                    }
+                    busy::Busy::Spent => return,
+                    busy::Busy::Superseded => {}
+                }
             }
             // An answered turn whose whole answer is the gateway's refusal did not work: it shows as that, not as an agent at ease.
             if let Some(failure) = reply_failure(&reply).or_else(|| self.warned_limit(&reply)) {
