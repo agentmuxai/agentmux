@@ -77,7 +77,7 @@ const emptyDocumentState = (): DocumentState => ({
 
 const md = (i: number): DocumentNode => ({ type: "markdown", id: `md${i}`, content: `text ${i}`, timestamp: i });
 
-function setup(count: number) {
+function setup(count: number, placeReady?: () => boolean) {
     const [view, setView] = createSignal<LayoutView | undefined>(undefined);
     registerPane(BID, { layout: setView, zoom: () => {} });
     const [nodes, setNodes] = createSignal<DocumentNode[]>(Array.from({ length: count }, (_, i) => md(i)));
@@ -91,6 +91,7 @@ function setup(count: number) {
             documentState={docState}
             layoutView={view}
             zoomFactor={() => 1}
+            placeReady={placeReady}
             tailPolicy="count"
             onToggleCollapse={() => {}}
             onTogglePin={() => {}}
@@ -133,5 +134,22 @@ describe("AgentDocumentVirtualList: the scroll position comes back after a reloa
         viewStateRef.markHistoryReady();
         expect(to).not.toHaveBeenCalled();
         expect(viewStateRef.stickToBottom()).toBe(true);
+    });
+
+    it("puts it back when a view without that signal says its place is ready (History), with no enter animation", () => {
+        sessionStorage.setItem(`agentmux:scroll:${BID}`, JSON.stringify({ nodeId: "md5", offsetPx: 7 }));
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => {
+            cb();
+            return 1;
+        });
+        const [ready, setReady] = createSignal(false);
+        const { view, scroller } = setup(STREAMING_BUFFER_SIZE + 40, ready);
+        dispatch(BID, { type: "Scrolled", scrollTop: 0, viewportPx: 300 });
+        const to = vi.fn();
+        Object.defineProperty(scroller(), "scrollTop", { configurable: true, get: () => 0, set: to });
+        expect(to).not.toHaveBeenCalled();
+        setReady(true);
+        expect(to).toHaveBeenCalledWith(view()!.rows.find((r) => r.nodeId === "md5")!.start + 7);
+        expect(document.querySelector("[data-animate]")).toBeNull();
     });
 });

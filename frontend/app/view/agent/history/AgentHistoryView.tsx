@@ -46,6 +46,7 @@ import { useHistoryLoading } from "./history-loading";
 import { useHistoryMount } from "./history-mount";
 import { useHistoryNavigation } from "./history-navigation";
 import { useHistoryPaging } from "./history-paging";
+import { useHistoryPlace } from "./history-place";
 import { useHistoryPublishing } from "./history-publishing";
 import { createHistoryReader, type AgentHistoryViewProps, type HistoryReader } from "./history-reader-state";
 import { HistoryBar } from "./HistoryBar";
@@ -93,7 +94,15 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
         );
     };
     // The end of what is loaded here is not the latest while something follows it: Next goes on to that.
-    return { messageJump, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
+    const placeReady = useHistoryPlace(s, {
+        marked: () => (messageJump.away() ? messageJump.markedId() : null),
+        cameFromConversation,
+        restore: (marked, came) => {
+            setCameFromConversation(came);
+            if (marked && s.docNodes().some((n) => n.id === marked)) messageJump.landOn(marked);
+        },
+    });
+    return { messageJump, placeReady, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
 }
 
 /**
@@ -110,7 +119,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryPaging(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
-    const { messageJump, showNext } = useReaderJump(props, s, scroll.jumpTo);
+    const { messageJump, placeReady, showNext } = useReaderJump(props, s, scroll.jumpTo);
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
@@ -132,6 +141,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     hasOlderHistory={() => s.historyOffset() > 0}
                     loadingOlder={s.loadingOlder}
                     blockId={s.layoutKey}
+                    placeReady={placeReady}
                     layoutView={s.layoutView}
                     scrollCommand={scroll.command}
                     jumpTargetId={messageJump.markedId}

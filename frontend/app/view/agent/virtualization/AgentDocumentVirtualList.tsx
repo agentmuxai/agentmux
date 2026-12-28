@@ -139,6 +139,8 @@ export interface AgentDocumentVirtualListProps {
      * keyed by the row's expansion state (INV-3). Required for the slice-driven render path.
      */
     blockId?: string;
+    /** True once the row the pane was scrolled to can be put back, for a view that has no `markHistoryReady` (the History tab). */
+    placeReady?: Accessor<boolean>;
     /**
      * Derived layout view from the agent-pane-layout slice: rows render from `layoutView().rows`
      * (prefix-sum positions).
@@ -1408,7 +1410,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
     const searchPaint = useSearchPaint();
     useScrollObservers(props, s);
     useScrollCommands(props, s, () => searchPaint?.searched() ?? "");
-    useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: props.viewState.historyReady, scrollToRow: s.scrollToNode });
+    useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: () => props.viewState.historyReady() || !!props.placeReady?.(), scrollToRow: s.scrollToNode });
     useListZoomAnchor(props, () => s.scrollRef, () => s.follow);
     useScrolledOffHolds(props, s);
     const handleScroll = useScrollHandling(props, s);

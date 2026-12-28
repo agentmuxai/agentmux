@@ -10,17 +10,17 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { batch } from "solid-js";
 import { historyPin } from "../transcript-cursor";
-import { HISTORY_PAGE, type HistoryReader, type LoadStaticOptions } from "./history-reader-state";
+import { firstLineOf, type HistoryReader, type LoadStaticOptions } from "./history-reader-state";
 
 export function useHistoryLoading(s: HistoryReader): void {
     Object.assign(s.act, { load: createLoad(s), loadStatic: createLoadStatic(s) });
 }
 
 /** (Re)load the newest page and start following from where it ends. */
-function createLoad(s: HistoryReader): () => Promise<void> {
-    return async function load(): Promise<void> {
+function createLoad(s: HistoryReader): (from?: number) => Promise<void> {
+    return async function load(from?: number): Promise<void> {
         const seq = ++s.loadSeq;
-        s.act.again = () => load().then(() => false);
+        s.act.again = () => load(from).then(() => false);
         // A new cursor holds every event from now until it is settled below,
         // so nothing written during the read is lost or doubled.
         const c = s.act.newCursor();
@@ -55,7 +55,7 @@ function createLoad(s: HistoryReader): () => Promise<void> {
                 return;
             }
 
-            const offset = Math.max(0, total - HISTORY_PAGE);
+            const offset = firstLineOf(total, from);
             const resp = await RpcApi.BlockfileReadRangeCommand(
                 TabRpcClient,
                 { block_id: s.readBlockId, filename: "output", offset, limit: total - offset },
@@ -124,7 +124,7 @@ function createLoadStatic(s: HistoryReader): (end?: number, opts?: LoadStaticOpt
             if (!current()) return;
             const total = countResp?.count ?? 0;
             const upTo = Math.min(end ?? total, total);
-            const offset = Math.max(0, upTo - HISTORY_PAGE);
+            const offset = firstLineOf(upTo, opts?.from);
             const resp =
                 upTo > offset
                     ? await RpcApi.BlockfileReadRangeCommand(

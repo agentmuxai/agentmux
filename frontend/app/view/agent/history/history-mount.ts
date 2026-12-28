@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The History reader's start and end: subscribe to the transcript file, poll it, load the newest page,
+ * The History reader's start and end: subscribe to the transcript file, poll it, open where it stood or on the newest page,
  * and let go of all of it. Split out of AgentHistoryView.
  */
 
@@ -40,6 +40,6 @@ export function useHistoryMount(s: HistoryReader): void {
             s.cursor?.dispose();
             s.cursor = null;
         });
-        void s.act.load();
+        void s.act.open();
     });
 }

@@ -64,6 +64,12 @@ function takeLeft(blockId: string): ScrollMemo | undefined {
     return memo;
 }
 
+/** The pane was asked to open somewhere else: where it was scrolled is not to be put back. */
+export function forgetScrollMemo(blockId: string): void {
+    left.delete(leftKey(blockId));
+    writeSession(KEY + blockId, undefined);
+}
+
 /** For tests: forget every remembered position. */
 export function resetLeftScrollMemosForTests(): void {
     left.clear();

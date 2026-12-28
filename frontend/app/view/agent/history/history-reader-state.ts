@@ -24,6 +24,14 @@ import { shortWhen, type HistoryMode } from "./HistoryNavigator";
  *  under the backend's 10k per-request cap. */
 export const HISTORY_PAGE = 3_000;
 
+/** The most lines one read asks for: under the backend's cap per request. */
+const READ_MAX = 9_000;
+
+/** Where a read that ends at `end` starts: a page before it, or at `from` when that is earlier. */
+export function firstLineOf(end: number, from?: number): number {
+    return Math.max(0, end - READ_MAX, Math.min(end - HISTORY_PAGE, from ?? end));
+}
+
 /** Older pages loaded on their own while what is shown doesn't fill the pane. */
 export const FILL_MAX_PAGES = 8;
 
@@ -92,6 +100,8 @@ export interface AgentHistoryViewProps {
 export interface LoadStaticOptions {
     /** The caller places the reader itself. */
     stay?: boolean;
+    /** Load from this line on, when that is more than a page. */
+    from?: number;
     /** Another conversation takes the place of the one shown: an archive's, or the current one's (null). */
     into?: { zone: string | null; wanted: () => boolean };
 }
@@ -107,7 +117,10 @@ interface HistoryActions {
     jumpToLatest(): Promise<void>;
     /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
     again(left: () => boolean): Promise<boolean>;
-    load(): Promise<void>;
+    /** The first load: where the tab stood before (history-place.ts), else the newest page. */
+    open(): Promise<void>;
+    /** The newest page, or everything from line `from` on when that is more. */
+    load(from?: number): Promise<void>;
     loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void>;
     loadOlder(): Promise<void>;
     fillPane(seq: number): Promise<void>;
