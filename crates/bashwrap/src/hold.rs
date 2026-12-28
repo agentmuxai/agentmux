@@ -138,3 +138,16 @@ pub(crate) fn next_read<T>(reads: &Receiver<T>, pause: Duration) -> Result<T, Re
         next => next,
     }
 }
+
+/// Ends the command that the agent waited for when it went, and returns its exit code.
+pub(crate) async fn end_without_its_agent(tool_id: &str, wait_task: &mut tokio::task::JoinHandle<anyhow::Result<i32>>) -> i32 {
+    tracing::info!(target: "bashwrap", tool_id, "the agent went while it waited for this command; ending it");
+    ending_it();
+    #[cfg(unix)]
+    let _ = tokio::task::spawn_blocking(crate::cli_watch::end_command).await;
+    // As with an idle command: a wait that doesn't come back must not keep this process.
+    match tokio::time::timeout(Duration::from_secs(5), wait_task).await {
+        Ok(Ok(Ok(code))) => code,
+        _ => 143, // what a shell says of a command ended by SIGTERM
+    }
+}

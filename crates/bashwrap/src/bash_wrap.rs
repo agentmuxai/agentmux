@@ -772,19 +772,6 @@ async fn run_proc(
     }
 }
 
-/// Ends the command that the agent waited for when it went, and returns its exit code.
-async fn end_without_its_agent(tool_id: &str, wait_task: &mut tokio::task::JoinHandle<Result<i32>>) -> i32 {
-    tracing::info!(target: "bashwrap", tool_id, "the agent went while it waited for this command; ending it");
-    crate::hold::ending_it();
-    #[cfg(unix)]
-    let _ = tokio::task::spawn_blocking(crate::cli_watch::end_command).await;
-    // As with an idle command: a wait that doesn't come back must not keep this process.
-    match tokio::time::timeout(Duration::from_secs(5), wait_task).await {
-        Ok(Ok(Ok(code))) => code,
-        _ => 143, // what a shell says of a command ended by SIGTERM
-    }
-}
-
 /// PTY-backed run path. Holds master alive across child.wait() and
 /// answers DSR queries from bash at startup.
 pub(crate) async fn run_via_pty(
@@ -963,7 +950,7 @@ pub(crate) async fn run_via_pty(
                 _ => 124, // matches the conventional `timeout` command's exit code
             }
         }
-        () = crate::hold::agent_went(args.declared_background) => end_without_its_agent(&args.tool_id, &mut wait_task).await,
+        () = crate::hold::agent_went(args.declared_background) => crate::hold::end_without_its_agent(&args.tool_id, &mut wait_task).await,
     };
 
     // `buffered` (read by the caller for the model blob) is populated
