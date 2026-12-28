@@ -66,3 +66,42 @@ fn what_a_removed_person_sent_does_not_go_with_the_agent() {
     assert_eq!(left.text, "ours");
     given(&agent, &left);
 }
+
+#[test]
+fn a_message_the_agent_goes_on_refusing_is_tried_less_and_less_often_and_then_given_up() {
+    let agent = format!("uid-{}", uuid::Uuid::new_v4());
+    carry(&agent, vec![from_agent("one"), from_agent("two"), from_agent("three")], 0);
+    let refuse = |now| failed(&agent, &next_for(&agent, now).unwrap(), Some(("pane".to_string(), "no".to_string())), now);
+    let (mut now, mut waits) = (0, Vec::new());
+    for _ in 1..MAX_TRIES {
+        assert!(due(&agent, now));
+        assert!(!refuse(now), "not given up yet");
+        assert_eq!((refusal(&agent, "pane").as_deref(), refusal(&agent, "another")), (Some("no"), None));
+        let from = now;
+        while !due(&agent, now) {
+            now += 10_000;
+        }
+        waits.push((now - from) / 1000);
+    }
+    assert_eq!(waits[..6], [30, 60, 120, 240, 480, 600]);
+    assert!(waits[6..].iter().all(|w| *w == 600), "{waits:?}");
+    assert!(refuse(now), "given up");
+    assert_eq!(next_for(&agent, now).unwrap().text, "two", "it no longer stands in the way");
+    assert!(due(&agent, now), "which is tried at once");
+    assert!(refuse(now), "the same refusal: this one has waited as long");
+    assert_eq!(given(&agent, &next_for(&agent, now).unwrap()), MAX_TRIES - 1);
+    assert!(!agents().contains(&agent));
+}
+
+#[test]
+fn a_message_the_agent_takes_ends_the_waiting() {
+    let agent = format!("uid-{}", uuid::Uuid::new_v4());
+    carry(&agent, vec![from_agent("one"), from_agent("two")], 0);
+    let one = next_for(&agent, 0).unwrap();
+    assert!(!failed(&agent, &one, Some(("pane".to_string(), "no".to_string())), 0));
+    assert!(!due(&agent, 0));
+    assert_eq!(given(&agent, &one), 1);
+    assert!(due(&agent, 0), "the next one does not wait for what the first had to");
+    assert_eq!(refusal(&agent, "pane"), None);
+    given(&agent, &next_for(&agent, 0).unwrap());
+}

@@ -6,7 +6,8 @@
 //! (`Controller::take_waiting_others`) and carried here until the agent has them in the pane it went to: in their order, each
 //! once, with the marker they came with. Nobody typed them, so they never go to the message box.
 //!
-//! In memory, as the queue they come from is. One that finds nobody to take it stays for [`KEEP_MS`].
+//! In memory, as the queue they come from is. One that finds nobody to take it stays for [`KEEP_MS`]. One the agent refuses is
+//! tried again after longer and longer waits, and given up after [`MAX_TRIES`].
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -16,6 +17,11 @@ use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
 
 /// How long a message is carried for an agent that can't take it: as long as one is held for an agent that isn't running.
 pub const KEEP_MS: i64 = agentmux_common::jekt_windows::HELD_TTL_MS;
+
+/// Tries an agent that is there refuses before a message is given up, as many as one held for it gets.
+pub const MAX_TRIES: u32 = 20;
+const FIRST_WAIT_MS: i64 = 30_000;
+const LONGEST_WAIT_MS: i64 = 10 * 60_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WaitingOther {
@@ -51,10 +57,28 @@ struct Carried {
     since_ms: i64,
 }
 
-static CARRIED: LazyLock<Mutex<HashMap<String, VecDeque<Carried>>>> = LazyLock::new(Default::default);
+/// What is carried for one agent, and how its tries went since it last took one.
+#[derive(Default)]
+struct Queue {
+    messages: VecDeque<Carried>,
+    tries: u32,
+    not_before_ms: i64,
+    /// Why the last try was refused, and in which pane.
+    refusal: Option<(String, String)>,
+}
 
-fn carried() -> MutexGuard<'static, HashMap<String, VecDeque<Carried>>> {
+static CARRIED: LazyLock<Mutex<HashMap<String, Queue>>> = LazyLock::new(Default::default);
+
+fn carried() -> MutexGuard<'static, HashMap<String, Queue>> {
     CARRIED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Queue {
+    fn take_first(&mut self, message: &WaitingOther) {
+        if self.messages.front().is_some_and(|c| c.message == *message) {
+            self.messages.pop_front();
+        }
+    }
 }
 
 /// Carry `messages` for `agent`, behind what is carried for it already.
@@ -63,37 +87,69 @@ pub fn carry(agent: &str, messages: Vec<WaitingOther>, now_ms: i64) {
         return;
     }
     tracing::info!(agent, messages = messages.len(), "messages from others that waited for the agent go with it");
-    carried().entry(agent.to_string()).or_default().extend(messages.into_iter().map(|message| Carried { message, since_ms: now_ms }));
+    carried().entry(agent.to_string()).or_default().messages.extend(messages.into_iter().map(|message| Carried { message, since_ms: now_ms }));
 }
 
-/// The first message carried for `agent`. It stays until [`given`]; one whose time has passed is dropped.
+/// The first message carried for `agent`. It stays until [`given`] or given up ([`failed`]); one whose time has passed is dropped.
 pub fn next_for(agent: &str, now_ms: i64) -> Option<WaitingOther> {
     let mut all = carried();
     let queue = all.get_mut(agent)?;
-    queue.retain(|c| {
+    queue.messages.retain(|c| {
         let over = now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
         if over {
             tracing::warn!(agent, msg_id = ?c.message.origin.msg_id, "a message that went with the agent was not delivered in its time; dropped");
         }
         !over
     });
-    let first = queue.front().map(|c| c.message.clone());
+    let first = queue.messages.front().map(|c| c.message.clone());
     if first.is_none() {
         all.remove(agent);
     }
     first
 }
 
-/// The agent has `message`, the one [`next_for`] gave.
-pub fn given(agent: &str, message: &WaitingOther) {
+/// Nothing more is to be done with `message`, the one [`next_for`] gave: the agent has it, or no try would get it there. How many
+/// tries had failed.
+pub fn given(agent: &str, message: &WaitingOther) -> u32 {
     let mut all = carried();
-    let Some(queue) = all.get_mut(agent) else { return };
-    if queue.front().is_some_and(|c| c.message == *message) {
-        queue.pop_front();
-    }
-    if queue.is_empty() {
+    let Some(queue) = all.get_mut(agent) else { return 0 };
+    let failed = std::mem::take(&mut queue.tries);
+    (queue.not_before_ms, queue.refusal) = (0, None);
+    queue.take_first(message);
+    if queue.messages.is_empty() {
         all.remove(agent);
     }
+    failed
+}
+
+/// The agent is there and refused `message`, the one [`next_for`] gave; `refusal`: in which pane, and why. It is tried again later. After [`MAX_TRIES`]
+/// it is given up, which answers `true`: the one behind it is next, at once, and is given up too when it is refused as well.
+pub fn failed(agent: &str, message: &WaitingOther, refusal: Option<(String, String)>, now_ms: i64) -> bool {
+    let mut all = carried();
+    let Some(queue) = all.get_mut(agent) else { return false };
+    queue.tries += 1;
+    queue.refusal = refusal;
+    if queue.tries < MAX_TRIES {
+        let wait = FIRST_WAIT_MS << (queue.tries - 1).min(8);
+        queue.not_before_ms = now_ms + wait.min(LONGEST_WAIT_MS);
+        return false;
+    }
+    queue.tries = MAX_TRIES - 1;
+    queue.take_first(message);
+    if queue.messages.is_empty() {
+        all.remove(agent);
+    }
+    true
+}
+
+/// Whether what is carried for `agent` may be tried again.
+pub fn due(agent: &str, now_ms: i64) -> bool {
+    carried().get(agent).is_some_and(|queue| queue.not_before_ms <= now_ms)
+}
+
+/// Why `agent` refused the last try, when that was in `pane`.
+pub fn refusal(agent: &str, pane: &str) -> Option<String> {
+    carried().get(agent)?.refusal.as_ref().filter(|(of, _)| of == pane).map(|(_, why)| why.clone())
 }
 
 /// The agents messages are carried for.
@@ -104,11 +160,11 @@ pub fn agents() -> Vec<String> {
 /// Drop what another person under one of `person_ids` sent.
 pub(super) fn drop_from(person_ids: &[String]) -> usize {
     let mut all = carried();
-    let count = |all: &HashMap<String, VecDeque<Carried>>| all.values().map(VecDeque::len).sum::<usize>();
+    let count = |all: &HashMap<String, Queue>| all.values().map(|q| q.messages.len()).sum::<usize>();
     let before = count(&all);
     all.retain(|_, queue| {
-        queue.retain(|c| !c.message.from_person_in(person_ids));
-        !queue.is_empty()
+        queue.messages.retain(|c| !c.message.from_person_in(person_ids));
+        !queue.messages.is_empty()
     });
     before - count(&all)
 }

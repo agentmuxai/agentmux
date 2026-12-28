@@ -20,6 +20,7 @@ use crate::backend::rpc_types::AgentMoveHereResult;
 use crate::backend::storage::store::Store;
 use crate::sagas::return_typed;
 
+use super::carried_messages::{hold_back, HeldBack};
 use super::AppState;
 
 /// How long the holder's turn in flight may finish before its CLI process is killed.
@@ -61,6 +62,7 @@ pub(crate) async fn move_here(state: &AppState, block_id: &str) -> Result<AgentM
         super::app_api::agent_attach::resync_for_start(state, &block, "")?;
         super::app_api::agent_attach::set_desired(state, block_id, super::app_api::agent_attach::DESIRED_RUNNING);
     }
+    drop(moved.held_back);
     if let Some(uid) = moved.others_wait_for {
         // Not waited for: starting the agent for them can take long.
         let (state, block_id) = (state.clone(), block_id.to_string());
@@ -74,6 +76,7 @@ struct Moved {
     start_here: bool,
     /// The agent, when messages of others go with it.
     others_wait_for: Option<String>,
+    held_back: HeldBack,
 }
 
 /// `only_from`: the one pane it may be taken from. Without it, whichever pane has the agent is stopped, as Move here asks.
@@ -83,6 +86,8 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     let Some(uid) = one_live_pane::agent_of(mstore, block_id, &block.meta) else {
         return Err("this pane has no agent".to_string());
     };
+    // Until it is in its new pane, or stays: a message given to it now would run, or start it again, in the pane it leaves.
+    let held_back = hold_back(&uid).await;
     let running = one_live_pane::runs_in(mstore, &uid, block_id);
     if let Some(other) = running.as_deref().filter(|pane| only_from.is_some_and(|only| only != *pane)) {
         return Err(format!("pane {other} runs the agent"));
@@ -129,7 +134,7 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
         return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, holder, block_id, waiting);
     }
     let others_wait_for = waiting_others::agents().contains(&uid).then_some(uid);
-    Ok(Moved { from, start_here, others_wait_for })
+    Ok(Moved { from, start_here, others_wait_for, held_back })
 }
 
 /// What is sent to agent `uid` goes to pane `block_id` from now on, and not to `from`, the pane it came from. A typed turn does
