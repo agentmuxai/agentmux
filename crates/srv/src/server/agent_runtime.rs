@@ -737,6 +737,34 @@ mod tests {
         assert_eq!(one.block_id.as_deref(), Some(block.oid.as_str()));
     }
 
+    /// A launch from a pane that stopped at sign-in registers nothing and has no controller: only the block's mark says why
+    /// it isn't running. A stop still wins.
+    #[tokio::test]
+    async fn a_pane_stopped_at_sign_in_reads_signed_out_though_nothing_is_registered_or_running() {
+        use crate::backend::agent_state::{LAUNCH_BLOCKED_META_KEY, LAUNCH_BLOCKED_SIGN_IN};
+        let state = crate::server::tests::test_state();
+        for (id, slug, desired) in [("def-rt-3", "rt-three", None), ("def-rt-4", "rt-four", Some("stopped"))] {
+            let mut def: crate::backend::storage::AgentDefinition = serde_json::from_value(serde_json::json!({
+                "id": id, "slug": slug, "name": slug, "icon": "robot", "provider": "claude",
+                "description": "", "created_at": 1,
+            }))
+            .unwrap();
+            state.mstore.agent_def_insert(&mut def).unwrap();
+            let mut meta = crate::backend::obj::MetaMapType::new();
+            meta.insert("agentId".to_string(), serde_json::json!(id));
+            meta.insert(LAUNCH_BLOCKED_META_KEY.to_string(), serde_json::json!(LAUNCH_BLOCKED_SIGN_IN));
+            if let Some(desired) = desired {
+                meta.insert(agent_attach::META_DESIRED.to_string(), serde_json::json!(desired));
+            }
+            let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), meta, ..Default::default() };
+            state.mstore.insert(&mut block).unwrap();
+        }
+        let rows = list(&state, 10_000);
+        let row = |id: &str| rows.iter().find(|r| r.agent_id == id).expect("the agent is listed");
+        assert_eq!((row("def-rt-3").state, row("def-rt-3").detail.as_deref()), (AgentRuntimeState::SignedOut, Some("needs_login")));
+        assert_eq!(row("def-rt-4").state, AgentRuntimeState::Stopped, "stopped on purpose");
+    }
+
     #[test]
     fn an_agent_wanted_running_with_no_process_is_idle_and_says_it_starts_on_its_first_message() {
         use AgentRuntimeState as S;
