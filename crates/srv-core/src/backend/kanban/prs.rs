@@ -11,9 +11,9 @@
 //!   merge can't close the task. Naming the pull request already on the card
 //!   records who handed the task in and leaves the address as it is.
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
-//!   repository merged, or of a card that names none. One of another repository counts when
-//!   no other linked pull request is still open or was closed unmerged, and the agent who
-//!   handed the task in linked it. While closing on merge is on and the task is in Review, those
+//!   repository merged. A card that names no repository is judged like one of another
+//!   repository: no other linked pull request is still open or was closed unmerged, and the
+//!   agent who handed the task in linked it. While closing on merge is on and the task is in Review, those
 //!   other rows are read from GitHub before that check, each on its own wait. Off with the setting
 //!   `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
@@ -350,12 +350,13 @@ fn note_who_linked_this_one(
         .unwrap_or(false)
 }
 
-/// Whether this merge accepts the task. Its own repository does, and so does a card that names none, even
-/// while another linked pull request is still open or was closed unmerged. Another repository counts when
-/// no other linked pull request is unfinished, and the agent who handed the task in linked it, or the row
-/// has no id and its source is the holder or a hand-in. While the task is in Review and closing on merge
-/// is on, the merge loop reads those other rows from GitHub before this check, so one left `open` after
-/// it merged does not keep the task in Review. A row already read waits its own interval.
+/// Whether this merge accepts the task. Its own repository does, even while another linked pull request
+/// is still open or was closed unmerged. A card that names no repository does not: it counts when no other
+/// linked pull request is unfinished, and the agent who handed the task in linked it, or the row has no id
+/// and its source is the holder or a hand-in. Another repository counts on those same terms. While the task
+/// is in Review and closing on merge is on, the merge loop reads those other rows from GitHub before this
+/// check, so one left `open` after it merged does not keep the task in Review. A row already read waits its
+/// own interval.
 fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
     let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
     if of_the_tasks_repo(&task.card.repo, &pr.repo) {
@@ -386,8 +387,8 @@ fn siblings_to_refresh(prs: &[WorkCardPr], merging: &PrRef) -> Vec<PrRef> {
         .collect()
 }
 
-/// The unfinished rows of a merge in another repository. A merge of the task's own repository, or of a
-/// card that names none, does not wait on them.
+/// The unfinished rows of a merge that is not in the repository the card names. A card that names none
+/// waits on them too. A merge of the task's own repository does not.
 fn unfinished_siblings_of(identity: &Store, work_id: &str, merging: &PrRef) -> Vec<PrRef> {
     let Ok(Some(task)) = identity.work_board_get(work_id) else { return Vec::new() };
     if of_the_tasks_repo(&task.card.repo, &merging.repo) {
@@ -409,11 +410,12 @@ fn siblings_to_read(identity: &Store, work_id: &str, merging: &PrRef, close: boo
     unfinished_siblings_of(identity, work_id, merging)
 }
 
-/// A card that names no repository takes any pull request as its own. A named repository that is not
-/// this pull request's does not.
+/// Whether this pull request is in the repository the card names. A card that names none is not its
+/// own: the linker and the other linked pull requests still decide. A named repository that is not
+/// this pull request's does not count as its own either.
 fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
     if card_repo.trim().is_empty() {
-        return true;
+        return false;
     }
     match (github_repo(card_repo), github_repo(pr_repo)) {
         (Some(card), Some(pr)) => card == pr,

@@ -269,6 +269,7 @@ fn a_merge_does_not_accept_a_task_brought_back_after_it() {
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
     s.work_queue_enqueue(&item("t")).unwrap();
     s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("o/r"), None, 1000).unwrap();
     let pr = PrRef { repo: "o/r".into(), number: 12 };
     let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
     let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
@@ -288,6 +289,7 @@ fn a_merge_after_a_send_back_closes_the_task_and_an_older_one_does_not() {
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
     s.work_queue_enqueue(&item("t")).unwrap();
     s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("o/r"), None, 1000).unwrap();
     let pr = PrRef { repo: "o/r".into(), number: 12 };
     let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
     let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
@@ -550,7 +552,7 @@ fn a_link_while_waiting_with_no_caller_id_keeps_the_task_in_review() {
 }
 
 #[test]
-fn a_card_without_a_repository_is_accepted_as_today() {
+fn a_card_without_a_repository_uses_the_linker_and_the_other_pull_requests() {
     let (s, _d) = open_store();
     filed(&s, "t", "");
     with_follower(&s, "t");
@@ -558,8 +560,26 @@ fn a_card_without_a_repository_is_accepted_as_today() {
     let attempt = claim_as(&s, "ada", "uid-a", 2000);
     mark_merged(&s, "t", "o/engine", 7, PrSource::Person, 2500);
     hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
-    let pr = PrRef { repo: "o/engine".into(), number: 7 };
-    expect_close(&s, "t", &pr, true);
+    expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, false);
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, true);
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    s.work_card_pr_link("t", "o/app", 12, PrSource::Event, 2600).unwrap();
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &PrRef { repo: "o/engine".into(), number: 7 }, false);
 }
 
 #[test]
@@ -613,6 +633,7 @@ fn a_merge_written_with_an_older_time_does_not_hide_the_task_from_a_delta() {
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
     s.work_queue_enqueue(&item("t")).unwrap();
     s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("o/r"), None, 1000).unwrap();
     let pr = PrRef { repo: "o/r".into(), number: 12 };
     let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
     let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
