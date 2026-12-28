@@ -48,6 +48,14 @@ impl SubprocessController {
         (cli_command, args)
     }
 
+    /// Argv for the binary that starts, and the suggestion variable when the pane is off screen.
+    fn launch_cli(&self, config: &mut SubprocessSpawnConfig, args: Vec<String>) -> (String, Vec<String>) {
+        let shown = self.pane_on_screen();
+        let started = self.started_cli(&config.cli_command, args, shown);
+        crate::backend::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
+        started
+    }
+
     /// Whether the pane this controller belongs to is on screen.
     pub(crate) fn pane_on_screen(&self) -> bool {
         crate::backend::prompt_suggestions::pane_shown(self.mstore.as_deref(), &self.block_id)
@@ -137,8 +145,7 @@ impl SubprocessController {
         };
 
         // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
-        let shown = self.pane_on_screen();
-        let (cli_command, args) = self.started_cli(&config.cli_command, args, shown);
+        let (cli_command, args) = self.launch_cli(&mut config, args);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {
@@ -181,7 +188,6 @@ impl SubprocessController {
         {
             cmd.no_window();
         }
-        crate::backend::prompt_suggestions::apply_start_env(&mut config.env_vars, shown);
         core::apply_working_dir(&mut cmd, &self.block_id, &config.working_dir, &config.env_vars);
         codex_mcp::apply_env(&mut cmd, &mcp_env);
         // Identity M4a: record what this process is actually given.

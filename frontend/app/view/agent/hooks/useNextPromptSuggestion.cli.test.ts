@@ -215,4 +215,24 @@ describe("useNextPromptSuggestion — a suggestion from the CLI", () => {
         expect(shown.some((text) => text)).toBe(false);
         dispose();
     });
+
+    it("takes a CLI line from a turn that starts streaming, without a composer submit", async () => {
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        await finishTurn(setPhase, bumpTurnEnded);
+        hub.nextPromptSuggestion.mockClear();
+        hub.args = ["--prompt-suggestions"];
+        hub.env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" };
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        await Promise.resolve();
+        noteCliPromptSuggestion(BLOCK_ID, "from outside the composer");
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 3 });
+        bumpTurnEnded();
+        for (let i = 0; i < 8; i++) await Promise.resolve();
+
+        expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
+        expect(hub.nextPromptSuggestion.mock.calls[0][1]).toEqual(
+            expect.objectContaining({ candidate: "from outside the composer" }),
+        );
+        dispose();
+    });
 });

@@ -9,8 +9,9 @@
 //! preset (on). An explicit value is left alone by `with_prompt_suggestions`.
 //! `for_started_cli` keeps an explicit off on a new enough pin and drops the
 //! flag from an older one, when the pane is on screen. A start with no pane
-//! forces the flag and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` off. A version
-//! that is missing, short, or below 2.1.354 does not get the flag.
+//! forces the flag and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` off. Only the
+//! first word of a version is read, so a name after the number still counts.
+//! A version that is missing, short, or below 2.1.354 does not get the flag.
 
 use std::collections::HashMap;
 
@@ -25,7 +26,8 @@ pub const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 const PARKED_META_KEY: &str = "agent:parked";
 
 fn version_triple(version: &str) -> Option<(u64, u64, u64)> {
-    let core = version.trim().split(['-', '+']).next().unwrap_or("");
+    let token = version.trim().split_whitespace().next().unwrap_or("");
+    let core = token.split(['-', '+']).next().unwrap_or("");
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
     let minor = parts.next()?.parse::<u64>().ok()?;
@@ -264,6 +266,8 @@ mod tests {
         let once = with_prompt_suggestions(print_args(), Some("2.1.354"));
         assert_eq!(once.last().map(String::as_str), Some(FLAG));
         assert_eq!(with_prompt_suggestions(once.clone(), Some("2.1.400")), once);
+        let named = with_prompt_suggestions(print_args(), Some("2.1.354 (Claude Code)"));
+        assert_eq!(named.last().map(String::as_str), Some(FLAG));
     }
 
     #[test]

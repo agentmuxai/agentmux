@@ -87,7 +87,8 @@ interface LaunchPlan {
     runtimeConfig: ReturnType<typeof resolveLaunchRuntime>["runtimeConfig"];
     cliArgs: string[];
     forkSessionArgs: ReturnType<typeof resolveForkSessionArgs>;
-    envVars: Awaited<ReturnType<typeof buildLaunchEnv>>;
+    envVars: Record<string, string>;
+    promptSuggestionHeld?: { value: string | null };
 }
 
 
@@ -413,8 +414,8 @@ export class AgentViewModel {
         if (forkSessionArgs.appendForkFlag) {
             cliArgs.push("--fork-session");
         }
-        const envVars = await buildLaunchEnv({ agent, provider, slug, instanceSlug, instanceName, contentMap, isPersistent });
-        return { contentMap, instanceName, agentMode, workDir, paneFlags, runtimeConfig, cliArgs, forkSessionArgs, envVars };
+        const { envVars, promptSuggestionHeld } = await buildLaunchEnv({ agent, provider, slug, instanceSlug, instanceName, contentMap, isPersistent });
+        return { contentMap, instanceName, agentMode, workDir, paneFlags, runtimeConfig, cliArgs, forkSessionArgs, envVars, promptSuggestionHeld };
     }
 
     /**
@@ -430,7 +431,7 @@ export class AgentViewModel {
         targetTabId: string | undefined,
     ): Promise<boolean> {
         const { effectiveProvider, provider, cliBin, cliVersion } = target;
-        const { contentMap, instanceName, agentMode, workDir, paneFlags, runtimeConfig, cliArgs, forkSessionArgs, envVars } = plan;
+        const { contentMap, instanceName, agentMode, workDir, paneFlags, runtimeConfig, cliArgs, forkSessionArgs, envVars, promptSuggestionHeld } = plan;
         const blockId = targetBlockId ?? this.blockId;
         const oref = MOS.makeORef("block", blockId);
         try {
@@ -459,6 +460,7 @@ export class AgentViewModel {
                 cliArgs,
                 finalWorkDir,
                 envVars,
+                promptSuggestionHeld,
                 runtimeConfig,
                 harnessChoice,
                 continueSid: forkSessionArgs.continueSessionId,

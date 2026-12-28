@@ -47,7 +47,8 @@ export function promptSuggestionsWanted(): boolean {
 }
 
 function versionTriple(version: string): [number, number, number] | null {
-    const core = version.trim().split(/[-+]/)[0] ?? "";
+    const token = version.trim().split(/\s+/)[0] ?? "";
+    const core = token.split(/[-+]/)[0] ?? "";
     const parts = core.split(".");
     if (parts.length < 3) return null;
     const nums = parts.slice(0, 3).map((part) => (/^\d+$/.test(part) ? Number(part) : Number.NaN));
@@ -155,6 +156,21 @@ export function applyPromptSuggestionEnv(env: Record<string, string>, wanted: bo
         return;
     }
     if (!Object.hasOwn(env, PROMPT_SUGGESTION_ENV)) env[PROMPT_SUGGESTION_ENV] = "true";
+}
+
+/**
+ * What a Claude launch records beside the environment while suggestions are off:
+ * the person's own value, or `{ value: null }` when they had not set it.
+ * Undefined when suggestions are on, so no marker is written.
+ */
+export function launchPromptSuggestionHeld(env: Record<string, string>): SuggestionHeld | undefined {
+    if (!promptSuggestionsWanted()) {
+        const held = captureHeld(env);
+        applyPromptSuggestionEnv(env, false);
+        return held;
+    }
+    applyPromptSuggestionEnv(env, true);
+    return undefined;
 }
 
 /** True when the recorded env asks the CLI to emit. Absent or off does not. */

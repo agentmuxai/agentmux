@@ -23,7 +23,7 @@ import { parseSeedZoom } from "./agent-zoom-seed";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH } from "./leave-pane-agent";
 import { HARNESS_CHOICE_META_KEY, isHarnessProvider } from "./harness-options";
 import { launchController, PROVIDER_FLAGS_META_KEY, TERMINAL_PANE_META } from "./launch-args";
-import { applyPromptSuggestionEnv, CLI_VERSION_META, promptSuggestionsWanted } from "./prompt-suggestions";
+import { CLI_VERSION_META, launchPromptSuggestionHeld, PROMPT_SUGGESTION_HELD } from "./prompt-suggestions";
 import { realAccountIdOrEmpty } from "./identity-carry-over";
 import { shouldWriteThroughAccountLink } from "./identity-link-writethrough";
 import { canonicalProviderId, lastLinkedAccountId } from "./providers/provider-id-aliases";
@@ -74,7 +74,7 @@ export async function buildLaunchEnv(opts: {
     instanceName: string;
     contentMap: Record<string, string>;
     isPersistent: boolean;
-}): Promise<Record<string, string>> {
+}): Promise<{ envVars: Record<string, string>; promptSuggestionHeld?: { value: string | null } }> {
     const { agent, provider, slug, instanceSlug, instanceName, contentMap, isPersistent } = opts;
     const envVars: Record<string, string> = {};
     for (const key of provider.unsetEnv ?? []) {
@@ -116,8 +116,8 @@ export async function buildLaunchEnv(opts: {
     if (!isPersistent) {
         envVars["CLAUDE_CODE_EXIT_AFTER_STOP_DELAY"] = "30000";
     }
-    if (provider.id === "claude") applyPromptSuggestionEnv(envVars, promptSuggestionsWanted());
-    return envVars;
+    const promptSuggestionHeld = provider.id === "claude" ? launchPromptSuggestionHeld(envVars) : undefined;
+    return promptSuggestionHeld === undefined ? { envVars } : { envVars, promptSuggestionHeld };
 }
 
 /**
@@ -250,6 +250,8 @@ export function buildLaunchMeta(opts: {
     cliArgs: string[];
     finalWorkDir: string;
     envVars: Record<string, string>;
+    /** The person's own variable, kept when this launch forces suggestions off. `{ value: null }` means they had not set it. */
+    promptSuggestionHeld?: { value: string | null };
     runtimeConfig: AgentRuntimeConfig;
     /** The model and effort an ACP harness pane starts on (a fork's carried pick, else what the agent remembers). */
     harnessChoice?: Record<string, string>;
@@ -288,6 +290,7 @@ export function buildLaunchMeta(opts: {
         "cmd:args": opts.cliArgs,
         "cmd:cwd": opts.finalWorkDir,
         "cmd:env": opts.envVars,
+        ...(opts.promptSuggestionHeld !== undefined ? { [PROMPT_SUGGESTION_HELD]: opts.promptSuggestionHeld } : {}),
         "agent:resume_flag": provider.resumeFlag ?? "",
         "agent:resume_strategy": provider.resumeStrategy ?? (provider.resumeFlag ? "flag" : "none"),
         "agent:session_id_field": provider.sessionIdField,

@@ -89,6 +89,12 @@ describe("useNextPromptSuggestion — hidden-turn suppression (reagentx P0, PR #
         await Promise.resolve();
 
         expect(hub.nextPromptSuggestion).not.toHaveBeenCalled();
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+        await Promise.resolve();
+        bumpTurnEnded();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(hub.nextPromptSuggestion).not.toHaveBeenCalled();
         dispose();
     });
 

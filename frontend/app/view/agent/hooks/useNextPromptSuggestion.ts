@@ -68,8 +68,9 @@
  * Unlike the read-only activity summary (which persists across turns), a
  * stale suggestion here is a correctness bug, not a cosmetic one — it can
  * put words in the user's mouth. Four independent guards:
- *   1. Cleared the instant a new turn starts (`Submitting`) — a suggestion
- *      from turn N is meaningless (and misleading) once turn N+1 has begun.
+ *   1. Cleared the instant a new turn starts, including one that goes straight
+ *      to Streaming — a suggestion from turn N is meaningless (and misleading)
+ *      once turn N+1 has begun.
  *      `term:ambient_summary` deliberately persists across turns; this key
  *      deliberately does not. A hidden memory-reinjection turn is exempt: it is
  *      not the user's turn N+1, so the suggestion on screen is still the right
@@ -202,44 +203,62 @@ function waitForTurnToSettle(blockId: string, turnPhase: Accessor<TurnPhase>, is
     });
 }
 
+interface SuggestionTurn {
+    lastTurnWasHidden: boolean;
+    nextStreamIsNewTurn: boolean;
+    slotOpen: boolean;
+}
+
+/**
+ * A visible turn opens the suggestion slot once. Submitting always starts a
+ * new one. Streaming opens one only when this turn has not already, including
+ * a turn that never passed through Submitting. A hidden turn opens nothing.
+ * Done, Idle and Interrupting leave the hidden flag for the turn's end.
+ */
+function suggestionTurnAfter(phase: TurnPhase, turn: SuggestionTurn): SuggestionTurn & { open: boolean } {
+    if (phase.kind === "Submitting") {
+        const hidden = phase.hidden === true && phase.pendingContent !== CATCH_UP_TURN_PLACEHOLDER_CONTENT;
+        return { lastTurnWasHidden: hidden, nextStreamIsNewTurn: false, slotOpen: !hidden, open: !hidden };
+    }
+    if (phase.kind === "Streaming") {
+        if (turn.nextStreamIsNewTurn) {
+            return { lastTurnWasHidden: false, nextStreamIsNewTurn: false, slotOpen: true, open: true };
+        }
+        if (turn.lastTurnWasHidden || turn.slotOpen) return { ...turn, open: false };
+        return { ...turn, slotOpen: true, open: true };
+    }
+    if (phase.kind === "Done" || phase.kind === "Idle" || phase.kind === "Interrupting") {
+        return { ...turn, nextStreamIsNewTurn: true, slotOpen: false, open: false };
+    }
+    return { ...turn, open: false };
+}
+
 export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): void {
     const { blockId, turnPhase, turnJustEndedAtom, isComposerEmpty } = opts;
 
     // Scoped to this mount — see useAgentActivitySummary.ts's doc comment for
     // why the wire `generation` is Date.now() instead of this counter.
     let activeTurnId = 0;
-    // Remembers whether the MOST RECENT Submitting was a hidden turn
-    // (memory-reinjection-controller.ts), read by the turnJustEndedAtom effect
-    // below, which has no TurnPhase of its own to inspect. A hidden turn's end
-    // makes no call: there is no human turn to continue (#3502). Its content
-    // never reaches the activity this hook sends (the
-    // document leaves hidden turns out), and the server's fallback read of the
-    // output file refuses while a reinjection is in progress
-    // (`digest::is_hidden_reinjection_active`).
-    let lastTurnWasHidden = false;
+    // lastTurnWasHidden is read when the turn ends. Done does not clear it:
+    // a hidden reinjection asks for nothing (#3502).
+    const turn = { lastTurnWasHidden: false, nextStreamIsNewTurn: true, slotOpen: false };
 
     createEffect(on(turnPhase, (phase) => {
-        if (phase.kind === "Submitting") {
-            // A catch-up turn is hidden in its input only: its reply is shown, so
-            // the suggestion that follows it is wanted.
-            lastTurnWasHidden = phase.hidden === true && phase.pendingContent !== CATCH_UP_TURN_PLACEHOLDER_CONTENT;
-            // A hidden reinjection is not the user's turn: it asks for no
-            // suggestion at its end, so it must neither wipe the one on screen
-            // nor supersede a request still in flight for the turn before it (an
-            // automatic compaction's fallback starts right as that turn ends).
-            if (!lastTurnWasHidden) {
-                activeTurnId++;
-                noteSuggestionEnded(blockId); // taken with Tab, or dismissed: counted with the next request
-                clearSuggestion(blockId); // guard 1 — see module doc comment
-                beginCliSuggestionTurn(blockId);
-            }
-        }
+        const next = suggestionTurnAfter(phase, turn);
+        turn.lastTurnWasHidden = next.lastTurnWasHidden;
+        turn.nextStreamIsNewTurn = next.nextStreamIsNewTurn;
+        turn.slotOpen = next.slotOpen;
+        if (!next.open) return;
+        activeTurnId++;
+        noteSuggestionEnded(blockId); // taken with Tab, or dismissed: counted with the next request
+        clearSuggestion(blockId); // guard 1 — see module doc comment
+        beginCliSuggestionTurn(blockId);
     }));
 
     // `defer: true` — skip the run at mount, same reasoning as
     // useAgentActivitySummary.ts.
     createEffect(on(turnJustEndedAtom, () => {
-        if (lastTurnWasHidden) return; // see lastTurnWasHidden's own doc comment above
+        if (turn.lastTurnWasHidden) return; // a hidden reinjection is not a turn to continue
         if (!shouldRequestSuggestion(turnPhase(), isComposerEmpty())) return;
         const myTurnId = activeTurnId;
         const isCurrent = () => activeTurnId === myTurnId;

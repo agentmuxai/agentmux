@@ -21,6 +21,7 @@ describe("versionAtLeast", () => {
         expect(versionAtLeast("2.1.355", "2.1.354")).toBe(true);
         expect(versionAtLeast("2.2.0", "2.1.354")).toBe(true);
         expect(versionAtLeast("2.1.354-rc.1", "2.1.354")).toBe(true);
+        expect(versionAtLeast("2.1.354 (Claude Code)", "2.1.354")).toBe(true);
         expect(versionAtLeast("2.1.353", "2.1.354")).toBe(false);
         expect(versionAtLeast("2.1", "2.1.354")).toBe(false);
         expect(versionAtLeast("latest", "2.1.354")).toBe(false);
@@ -33,6 +34,7 @@ describe("withPromptSuggestions", () => {
 
     it("appends the flag once for a print or SDK launch at 2.1.354", () => {
         expect(withPromptSuggestions(PRINT, "2.1.354")).toEqual([...PRINT, "--prompt-suggestions"]);
+        expect(withPromptSuggestions(PRINT, "2.1.354 (Claude Code)")).toEqual([...PRINT, "--prompt-suggestions"]);
         expect(withPromptSuggestions(SDK, "2.1.354")).toEqual([...SDK, "--prompt-suggestions"]);
         expect(acceptsPromptSuggestions(PRINT)).toBe(true);
         expect(acceptsPromptSuggestions(SDK)).toBe(true);
@@ -135,6 +137,21 @@ describe("the prompt-suggestion environment variable", () => {
             });
         }
     });
+
+    it("a launch that starts off asks again when the setting is on, and keeps a person's own false", async () => {
+        const { launchPromptSuggestionHeld, suggestionLaunchMeta, PROMPT_SUGGESTION_HELD, PROMPT_SUGGESTION_ENV } = await import("./prompt-suggestions");
+        const run = (start: Record<string, string>) => {
+            setFullConfigAtom({ settings: { "agent:promptsuggestions": false } } as never);
+            const env = { ...start };
+            const held = launchPromptSuggestionHeld(env);
+            const stillOff = suggestionLaunchMeta(["-p"], env, "claude", held);
+            setFullConfigAtom(null);
+            const back = suggestionLaunchMeta(["-p"], stillOff["cmd:env"], "claude", stillOff[PROMPT_SUGGESTION_HELD]);
+            return back["cmd:env"]?.[PROMPT_SUGGESTION_ENV];
+        };
+        expect(run({})).toBe("true");
+        expect(run({ [PROMPT_SUGGESTION_ENV]: "false" })).toBe("false");
+    });
 });
 
 describe("buildPaneArgs and the CLI version", () => {
@@ -144,6 +161,9 @@ describe("buildPaneArgs and the CLI version", () => {
     it("adds the flag only when the caller passes a version that has it", () => {
         const host = buildPaneArgs(claude, "host", runtime, "", "2.1.354");
         expect(host.filter((arg) => arg === "--prompt-suggestions")).toEqual(["--prompt-suggestions"]);
+        expect(buildPaneArgs(claude, "host", runtime, "", "2.1.354 (Claude Code)").filter((arg) => arg === "--prompt-suggestions")).toEqual([
+            "--prompt-suggestions",
+        ]);
         expect(buildPaneArgs(claude, "host", runtime, "")).not.toContain("--prompt-suggestions");
         expect(buildPaneArgs(claude, "host", runtime, "", "2.1.353")).not.toContain("--prompt-suggestions");
         expect(buildPaneArgs(claude, "container", runtime, "", "2.1.354")).toContain("--prompt-suggestions");
