@@ -743,7 +743,7 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
 
 /// The one agent `target` names: by id, display or instance name, else as delivery reads a name nothing is registered
 /// under: its route form as an id, whatever its case ("Noa-2" for noa-2), else as the route form of a current display
-/// name ("Naki-2" for "Naki #2"). `None` when no agent answers, or two do.
+/// name ("Tavi-2" for "Tavi #2"). `None` when no agent answers, or two do.
 fn agent_named(mstore: &crate::backend::storage::store::Store, target: &str) -> Option<String> {
     let mut rows = mstore.agents_matching_name(target).ok()?;
     if rows.is_empty() {

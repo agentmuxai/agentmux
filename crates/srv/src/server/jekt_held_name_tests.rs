@@ -67,7 +67,7 @@ fn assert_held(state: &AppState, uid: &str, answer: &Value, reason: &str) {
 
 /// The names a message may use: a route form that is the agent's id in another case, and one that is only the route
 /// form of its name.
-const NAMES: [(&str, &str, &str); 2] = [("noa-2", "Noa #2", "Noa-2"), ("naki-naki-2", "Naki #2", "Naki-2")];
+const NAMES: [(&str, &str, &str); 2] = [("noa-2", "Noa #2", "Noa-2"), ("tavi-tavi-2", "Tavi #2", "Tavi-2")];
 
 #[tokio::test]
 async fn a_message_by_name_to_a_signed_out_agent_or_one_renewing_its_sign_in_is_held() {
