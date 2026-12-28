@@ -524,6 +524,60 @@ describe("resolveUnavailable: held messages after everything else heals", () => 
     });
 });
 
+describe("resolveUnavailable: busy provider retry vs unreachable API", () => {
+    it("says the provider is busy and when it tries again for both ACP and Claude retries", () => {
+        const agy = resolveUnavailable(
+            facts({
+                provider: "Antigravity",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
+            })
+        )!;
+        expect(agy.kind).toBe("api_offline");
+        expect(agy.title).toBe("Antigravity is busy");
+        expect(agy.sentence).toBe("Trying again in about 30 s.");
+        expect(agy.primary).toBe("stop_retrying");
+
+        const claude = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 120_000 },
+            })
+        )!;
+        expect(claude.kind).toBe("api_offline");
+        expect(claude.title).toBe("Claude is busy");
+        expect(claude.sentence).toBe("Trying again in about 2 min.");
+        expect(claude.primary).toBe("stop_retrying");
+
+        const soon = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true, retryBusy: true, retryInMs: 0 },
+            })
+        )!;
+        expect(soon.sentence).toBe("Trying again shortly.");
+    });
+
+    it("keeps Can't reach when the API is offline or not a busy refusal", () => {
+        const offline = resolveUnavailable(
+            facts({
+                provider: "Antigravity",
+                api: { offline: true, degraded: false, retrying: true, retryBusy: true, retryInMs: 30_000 },
+            })
+        )!;
+        expect(offline.title).toBe("Can't reach Antigravity");
+        expect(offline.sentence).toContain("isn't answering");
+
+        const plainRetry = resolveUnavailable(
+            facts({
+                provider: "Claude",
+                api: { offline: false, degraded: false, retrying: true },
+            })
+        )!;
+        expect(plainRetry.title).toBe("Can't reach Claude");
+        expect(plainRetry.sentence).toContain("isn't answering");
+    });
+});
+
 describe("the small pure pieces", () => {
     it("knows the classes the panel owns", () => {
         expect(isAbsorbedFailure("auth")).toBe(true);
