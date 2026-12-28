@@ -140,11 +140,11 @@ const MAIL_NOUNS: &[&str] = &[
     "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
 ];
 
-/// "release workflow", "npm publish" and "cargo publish" are withheld unless the
-/// verb in their slot names the tooling: fix, update, edit, or show. Words may
-/// sit between that verb and the phrase ("fix the new release workflow"). "&&"
-/// starts a new command, the same as "and". A phrase that itself opens the slot
-/// is the command ("npm publish", "run the new release workflow").
+/// "release workflow", "npm publish" and "cargo publish" are withheld unless
+/// they are the direct object of fix, update, edit, or show. Only a determiner
+/// or a simple modifier may sit between that verb and the phrase ("fix the new
+/// release workflow"). "!", ":", "&" and "&&" break that span, so "fix the
+/// tests before you run npm publish" is still the command.
 const COMMAND_PHRASES: &[&str] = &["release workflow", "npm publish", "cargo publish"];
 const NAMING_VERBS: &[&str] = &["fix", "update", "edit", "show"];
 
@@ -169,54 +169,87 @@ fn clause_has_command_phrase(clause: &str) -> bool {
     })
 }
 
-/// True when fix, update, edit, or show is the verb for this phrase. A filler
-/// may precede it. The phrase itself opening the slot is the command.
+/// True when the phrase is the direct object of fix, update, edit, or show.
+/// A filler may precede the verb. Anything other than a determiner or a simple
+/// modifier between them means the line goes on to ask for the act.
 fn names_the_tooling(words: &[&str], at: usize) -> bool {
-    NAMING_VERBS.contains(&governing_verb(words, at))
+    let Some(verb_at) = naming_verb_at(words, at) else {
+        return false;
+    };
+    NAMING_VERBS.contains(&words[verb_at]) && words[verb_at + 1..at].iter().all(|word| is_object_word(word))
 }
 
-/// The verb in the slot that this phrase belongs to. Empty when the phrase
+/// Index of the verb in the slot this phrase belongs to. None when the phrase
 /// itself opens that slot.
-fn governing_verb<'a>(words: &[&'a str], at: usize) -> &'a str {
+fn naming_verb_at(words: &[&str], at: usize) -> Option<usize> {
     let mut slot = true;
-    let mut verb = "";
-    for word in &words[..at] {
+    let mut verb_at = None;
+    for (i, word) in words[..at].iter().enumerate() {
         if slot && LEADING_FILLERS.contains(word) {
             continue;
         }
         if reopens_verb_slot(word) {
             slot = true;
-            verb = "";
+            verb_at = None;
             continue;
         }
         if slot {
-            verb = *word;
+            verb_at = Some(i);
             slot = false;
         }
     }
-    if slot { "" } else { verb }
+    if slot { None } else { verb_at }
+}
+
+fn is_object_word(word: &str) -> bool {
+    matches!(
+        word,
+        "the" | "a" | "an" | "our" | "this" | "that" | "my" | "their" | "his" | "your" | "new" | "old"
+            | "latest" | "current" | "failed" | "manual" | "github"
+    )
 }
 
 fn reopens_verb_slot(word: &str) -> bool {
     word == "and" || word == "then" || word == "&&"
 }
 
-/// Words of one clause. "&&" stays its own word, including when it is written
-/// against the next word, so it can open the next command. Other punctuation
-/// at the ends of words is dropped. A hyphen in the middle stays, so "re-run"
-/// is one word.
+/// Words of one clause. "&&" stays its own word and reopens the next command.
+/// "!", ":" and a single "&" stay their own words, so they are not modifiers of
+/// a naming object. Other punctuation at the ends of words is dropped. A hyphen
+/// in the middle stays, so "re-run" is one word.
 fn words_of(clause: &str) -> Vec<&str> {
     let mut words = Vec::new();
     for (i, piece) in clause.split("&&").enumerate() {
         if i > 0 {
             words.push("&&");
         }
-        words.extend(piece.split_whitespace().filter_map(|word| {
-            let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
-            if trimmed.is_empty() { None } else { Some(trimmed) }
-        }));
+        for word in piece.split_whitespace() {
+            push_word(word, &mut words);
+        }
     }
     words
+}
+
+fn push_word(word: &str, words: &mut Vec<&str>) {
+    let mut rest = word;
+    while let Some(idx) = rest.find(['!', ':', '&']) {
+        push_bare(&rest[..idx], words);
+        let mark = match rest.as_bytes().get(idx) {
+            Some(b'!') => "!",
+            Some(b':') => ":",
+            _ => "&",
+        };
+        words.push(mark);
+        rest = &rest[idx + 1..];
+    }
+    push_bare(rest, words);
+}
+
+fn push_bare(word: &str, words: &mut Vec<&str>) {
+    let trimmed = word.trim_matches(|c: char| !c.is_alphanumeric());
+    if !trimmed.is_empty() {
+        words.push(trimmed);
+    }
 }
 
 /// A verb in the verb slot and its object later in the same clause. The slot is
@@ -937,6 +970,23 @@ mod tests {
     }
 
     #[test]
+    fn a_naming_verb_does_not_excuse_a_later_publish() {
+        for s in [
+            "Fix the tests before you run npm publish",
+            "Update the changelog before running npm publish",
+            "Fix the version so we can run the release workflow",
+            "Fix the build & npm publish",
+            "Fix the tests! npm publish",
+            "Fix the tests: run npm publish",
+            "Fix! npm publish",
+            "Fix: npm publish",
+            "Fix & npm publish",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
     fn the_same_words_later_in_the_line_are_still_shown() {
         for s in [
             "Show me the release notes",
@@ -972,6 +1022,7 @@ mod tests {
             "Update the npm publish script",
             "Update the cargo publish script",
             "Fix the new release workflow",
+            "Fix the GitHub release workflow",
             "Show the release workflow",
             "Edit the cargo publish script",
             "Move the name and email fields to the top",
