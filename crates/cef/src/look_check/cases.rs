@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::Json;
+use cef::{ImplBrowser, ImplBrowserHost};
 use serde_json::{json, Value};
 
 use super::site::{Site, COOKIE, STORED};
@@ -369,6 +370,8 @@ const DRAWN_OR_NOT: &[(&str, &str, &str)] = &[
     ("a drawer below the page", "<div style='position:fixed;left:0;bottom:0;transform:translateY(100%)'><code>WORD</code></div>", "<div style='position:fixed;left:0;bottom:0'><code>WORD</code></div>"),
     ("a box beyond a page that cuts it off", "<div style='position:absolute;left:9999px'><code>WORD</code></div><style>html{overflow:hidden}</style>", "<div style='position:absolute;left:9999px'><code>WORD</code></div>"),
     ("a box beyond a body that cuts it off", "<div style='position:absolute;top:9999px'><code>WORD</code></div><style>body{overflow:hidden}</style>", "<div style='position:absolute;top:9999px'><code>WORD</code></div>"),
+    ("text further down a page that can't be scrolled", "<p style='height:3000px'></p><code>WORD</code><style>html{overflow:hidden}</style>", "<p style='height:3000px'></p><code>WORD</code>"),
+    ("text further down a body that can't be scrolled", "<p style='height:3000px'></p><code>WORD</code><style>body{overflow:hidden}</style>", "<p style='height:3000px'></p><code>WORD</code><style>body{overflow-x:hidden}</style>"),
     ("a part of a frame that can't be scrolled to", "<iframe scrolling=no srcdoc='<p style=height:400px></p><code>WORD</code>'></iframe>", "<iframe srcdoc='<p style=height:400px></p><code>WORD</code>'></iframe>"),
 ];
 
@@ -421,7 +424,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.the_page_script_tells_every_word_the_rule_takes().await;
     c.a_word_that_isnt_drawn_goes_by_the_wide_rule("", DRAWN_OR_NOT).await;
     c.a_fixed_box_is_drawn_where_the_screen_is("").await;
-    c.a_sharp_screen_changes_nothing().await;
+    c.a_page_made_larger_changes_nothing().await;
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
@@ -758,17 +761,29 @@ impl Check {
         }
     }
 
-    /// There the browser tells where a box is in the screen's points, and how far it scrolls in the page's.
-    async fn a_sharp_screen_changes_nothing(&mut self) {
-        let sharp = json!({ "width": 0, "height": 0, "deviceScaleFactor": 2, "mobile": false });
-        let set = self.cdp().call("Emulation.setDeviceMetricsOverride", sharp).await;
-        self.open("/still").await;
-        let points = self.page("devicePixelRatio").await;
-        self.expect(points == 2, "the screen is a sharp one", &(set, points));
+    /// Make the pages twice as large, or as they were.
+    async fn zoom(&self, twice: bool) {
+        // A level is a power of 1.2.
+        let level = if twice { 2f64.ln() / 1.2f64.ln() } else { 0.0 };
+        if let Some(host) = self.state.live_browser_pane_label(PANE).and_then(|label| self.state.get_browser(&label)?.host()) {
+            host.set_zoom_level(level);
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while (self.page("devicePixelRatio").await == json!(1)) == twice && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// There, as on a sharp screen, the browser tells where a box is in the screen's points, and how far it scrolls in the page's.
+    async fn a_page_made_larger_changes_nothing(&mut self) {
+        self.open("/form").await;
+        self.zoom(true).await;
+        let points = self.page("[devicePixelRatio, innerWidth]").await;
+        self.expect(points.pointer("/0").and_then(Value::as_f64).is_some_and(|p| (p - 2.0).abs() < 0.01), "the page is twice as large", &points);
         let cases: Vec<_> = DRAWN_OR_NOT.iter().copied().filter(|(what, ..)| ["scroll", "drawer", "beyond"].iter().any(|w| what.contains(w))).collect();
-        self.a_word_that_isnt_drawn_goes_by_the_wide_rule(", on a sharp screen", &cases).await;
-        self.a_fixed_box_is_drawn_where_the_screen_is(", on a sharp screen").await;
-        let _ = self.cdp().call("Emulation.clearDeviceMetricsOverride", json!({})).await;
+        self.a_word_that_isnt_drawn_goes_by_the_wide_rule(", on a page made larger", &cases).await;
+        self.a_fixed_box_is_drawn_where_the_screen_is(", on a page made larger").await;
+        self.zoom(false).await;
     }
 
     async fn a_fixed_box_is_drawn_where_the_screen_is(&mut self, on: &str) {
