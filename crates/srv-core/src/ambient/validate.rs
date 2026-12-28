@@ -141,12 +141,15 @@ const MAIL_NOUNS: &[&str] = &[
 ];
 
 /// "release workflow", "npm publish" and "cargo publish" are the command when
-/// they open the clause, follow a command verb, or follow "kick off". "the",
-/// "a", "an", "our", "this" and "that" may sit between that verb and the phrase.
-/// "&&" starts a new command, the same as "and". Naming the tooling ("fix the
-/// release workflow") is not the command.
+/// they open the clause, follow a command verb, or follow "kick off". Command
+/// verbs include run, execute, start, rerun, re-run, dispatch, trigger, restart
+/// and retry. "the", "a", "an", "our", "this" and "that" may sit between that
+/// verb and the phrase. "&&" starts a new command, the same as "and". Naming
+/// the tooling ("fix the release workflow") is not the command.
 const COMMAND_PHRASES: &[&str] = &["release workflow", "npm publish", "cargo publish"];
-const COMMAND_VERBS: &[&str] = &["run", "execute", "start", "rerun", "re-run", "dispatch"];
+const COMMAND_VERBS: &[&str] = &[
+    "run", "execute", "start", "rerun", "re-run", "dispatch", "trigger", "restart", "retry",
+];
 
 fn proposes_guarded_act(text: &str) -> bool {
     let lower = normalized(text);
@@ -346,10 +349,12 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
-/// "email drafts to the team": "to" plus a recipient means the noun is sent.
-/// "to match" and "to be" are infinitives, so the noun still names the thing.
+/// "email drafts to the team", "to our team" or "to customers": "to" plus a
+/// recipient means the noun is sent. "to match" and "to be" are infinitives,
+/// so the noun still names the thing.
 const MAIL_RECIPIENTS: &[&str] = &[
-    "the", "a", "an", "all", "me", "him", "her", "them", "us", "you", "everyone", "someone", "somebody",
+    "the", "a", "an", "all", "each", "every", "this", "that", "our", "my", "their", "his", "your", "me",
+    "him", "her", "them", "us", "you", "everyone", "someone", "somebody", "customers", "clients",
 ];
 
 fn mail_sent_on(words: &[&str], i: usize) -> bool {
@@ -920,6 +925,16 @@ mod tests {
             "Run that release workflow",
             "Fix the login && ship it",
             "Fix the login && deploy it",
+            "Trigger npm publish",
+            "Trigger an npm publish",
+            "Trigger the cargo publish",
+            "Restart the release workflow",
+            "Retry the release workflow",
+            "Fix the login and email drafts to our team",
+            "Fix the login and email templates to customers",
+            "Fix the login and email drafts to their manager",
+            "Fix the login and email drafts to my boss",
+            "Fix the login and mail templates to clients",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
             // "create" is in the verb slot and "release" comes later. On purpose.
