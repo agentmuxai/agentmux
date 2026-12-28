@@ -22,7 +22,9 @@ const hub = vi.hoisted(() => ({
     /** Blocks with unsaved text. */
     unsaved: [] as string[],
     focus: vi.fn<(label: string) => Promise<{ foreground: boolean }>>(async () => ({ foreground: true })),
-    mac: true,
+    platform: "macos" as "macos" | "windows" | "linux",
+    /** Linux: what this window does with a tab from another window, dropped on it (foreign-drop.ts). */
+    dropped: undefined as undefined | ((data: unknown, e: { clientX: number; clientY: number }) => void),
     tabs: ["tab-a", "tab-b"],
 }));
 
@@ -41,12 +43,18 @@ vi.mock("@/store/global", () => ({
 vi.mock("../store/services", () => ({ WorkspaceService: { RestoreTornOffTab: hub.restore, MoveTabToWorkspace: hub.move } }));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
-    isWindows: () => false,
-    isMacOS: () => hub.mac,
+    isWindows: () => hub.platform === "windows",
+    isMacOS: () => hub.platform === "macos",
+    isLinux: () => hub.platform === "linux",
 }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ askBeforeMoving: hub.ask, blocksOfTab: (tab: string) => [`block-of-${tab}`] }));
 vi.mock("@/app/view/editor/editor-unsaved", () => ({ unsavedBlocks: (blocks: string[]) => blocks.filter((b) => hub.unsaved.includes(b)) }));
-vi.mock("@/app/drag/foreign-drop", () => ({ acceptWindowTabsFromOtherWindows: () => () => {} }));
+vi.mock("@/app/drag/foreign-drop", () => ({
+    acceptWindowTabsFromOtherWindows: (_label: string, target: { merge: typeof hub.dropped }) => {
+        hub.dropped = target.merge;
+        return () => {};
+    },
+}));
 
 import { insertionPoint, setInsertionPoint, tabWrapperRefs } from "./tabbar-dnd";
 import { useTabTearOffEvents } from "./tab-tearoff-events";
@@ -92,7 +100,8 @@ beforeEach(() => {
     hub.ask.mockReset().mockResolvedValue(true);
     hub.focus.mockClear();
     hub.unsaved = [];
-    hub.mac = true;
+    hub.platform = "macos";
+    hub.dropped = undefined;
     hub.tabs = ["tab-a", "tab-b"];
     tabWrapperRefs.clear();
     setInsertionPoint(null);
@@ -285,13 +294,58 @@ describe("tabdrag:merge-direct", () => {
         expect(hub.restore).not.toHaveBeenCalled();
     });
 
-    it("asks the host and the source nothing off macOS, and joins all the same", async () => {
-        hub.mac = false;
-        const fire = await mount();
-        fire("tabdrag:merge-direct", payload);
-        await vi.waitFor(() => expect(hub.move).toHaveBeenCalled());
-        expect(hub.answer).not.toHaveBeenCalled();
-        expect(hub.ask).not.toHaveBeenCalled();
+    describe.each(["windows", "linux"] as const)("on %s", (platform) => {
+        const HOOK = platform === "windows";
+        /** The tab is let go on this window's strip: Windows' hook says so, on Linux it is a drop on this page. */
+        async function drop(data: Record<string, unknown> = {}) {
+            hub.platform = platform;
+            const fire = await mount();
+            const dropped = { ...payload, ...data };
+            if (HOOK) return fire("tabdrag:merge-direct", dropped);
+            await vi.waitFor(() => expect(hub.dropped).toBeDefined());
+            const { drag: _drag, cursorX, cursorY, ...tab } = dropped;
+            hub.dropped!(tab, { clientX: cursorX, clientY: cursorY });
+        }
+
+        it("asks the window the tab is in, and moves nothing until the person has answered", async () => {
+            let answer = (_go: boolean) => {};
+            hub.ask.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+            hub.unsaved = ["block-of-t9"];
+            source();
+            await drop();
+            await vi.waitFor(() => expect(hub.ask).toHaveBeenCalledWith(["block-of-t9"]));
+            await settle();
+            expect(hub.move).not.toHaveBeenCalled();
+            answer(true);
+            await vi.waitFor(() => expect(hub.move).toHaveBeenCalledWith("t9", "ws-from", "ws-1", 1));
+        });
+
+        it.each([false, true])("leaves the tab where it is when the person keeps the text (its window's only tab: %s)", async (isLastTab) => {
+            hub.ask.mockResolvedValue(false);
+            source(isLastTab);
+            await drop({ isLastTab });
+            await vi.waitFor(() => expect(hub.ask).toHaveBeenCalled());
+            await settle();
+            expect(hub.move).not.toHaveBeenCalled();
+            expect(hub.restore).not.toHaveBeenCalled();
+            expect(hub.closeWindow).not.toHaveBeenCalled();
+        });
+
+        it("takes a window's only tab and closes that window", async () => {
+            source(true);
+            await drop({ isLastTab: true });
+            await vi.waitFor(() => expect(hub.closeWindow).toHaveBeenCalledWith("window-2"));
+            expect(hub.restore).toHaveBeenCalledWith("t9", "ws-from", "ws-1", 1);
+        });
+
+        it(HOOK ? "tells the host, and moves nothing when that comes too late" : "asks the host nothing", async () => {
+            hub.answer.mockResolvedValue(false);
+            source();
+            await drop();
+            await settle();
+            expect(hub.answer.mock.calls).toEqual(HOOK ? [[7, true]] : []);
+            expect(hub.move).toHaveBeenCalledTimes(HOOK ? 0 : 1);
+        });
     });
 });
 

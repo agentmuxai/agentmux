@@ -20,13 +20,14 @@
  * was over any native app — even during an active hover with no drop intended.
  */
 
-import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
 import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
+import { takenByAnotherWindow } from "./tab-handover";
+import { mayTearOff } from "./tab-leaving";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { isTabHeldInWindow, takeTabBarTearOff } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
@@ -299,6 +300,10 @@ async function handleCrossWindowDragEnd(
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
+        if (await takenByAnotherWindow(payload.tabId)) {
+            endLiveFollow(api);
+            return;
+        }
         dragPayloadForApi = { tabId: payload.tabId };
         dragType = "tab";
     }
@@ -391,7 +396,7 @@ async function performTearOff(
                 }).catch(() => {}),
         });
     } else if (dragType === "tab" && payload.tabId) {
-        if (!(await askBeforeMoving(blocksOfTab(payload.tabId)))) return;
+        if (!(await mayTearOff(payload.tabId))) return;
         // The window's picture, taken before the drag; any wait overlaps
         // TearOffTab. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
         const snapshotTaken = takeWindowTabSnapshot(payload.tabId);
