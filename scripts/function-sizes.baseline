@@ -215,7 +215,7 @@
 210 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance
 189 frontend/app/block/widget-bridge.ts::answer
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
-119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
+111 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
 110 frontend/app/element/ProviderLogo.tsx::ProviderLogo
 110 frontend/app/element/anchored-popover.tsx::AnchoredPopover
