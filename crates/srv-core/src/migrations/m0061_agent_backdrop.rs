@@ -160,7 +160,8 @@ fn common_pick(panes: &[Block]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::backend::agent_backdrop::NONE;
+    use crate::backend::agent_backdrop::{for_new_pane, NONE};
+    use crate::backend::storage::skills::AgentSkill;
     use crate::backend::obj::MetaMapType;
     use crate::backend::storage::agents::test_agent_def;
     use serde_json::json;
@@ -342,5 +343,143 @@ mod tests {
             channel_store_path: path,
         };
         M0061AgentBackdrop.up(&ctx).unwrap();
+    }
+
+    /// A definition as one data folder has it, at the version of the app that last wrote it.
+    fn copy_of_agent(store: &Store, version: &str, provider: &str, color: &str) -> String {
+        let mut def = test_agent_def("shared-agent", &format!("{version} name"), provider, "host", 1, "");
+        def.slug = String::new();
+        def.working_directory = format!("/{version}");
+        def.environment = format!("X={version}");
+        store.agent_def_insert(&mut def).unwrap();
+        set(store, &def.id, "ui:color", &hex(color));
+        set(store, &def.id, "agentmd", &format!("{version} instructions"));
+        store
+            .agent_skill_insert(&AgentSkill {
+                id: format!("{version}-skill"),
+                agent_id: def.id.clone(),
+                name: version.to_string(),
+                trigger: String::new(),
+                skill_type: "prompt".to_string(),
+                description: String::new(),
+                content: format!("{version} skill"),
+                created_at: 1,
+            })
+            .unwrap();
+        def.id
+    }
+
+    fn definitions(dir: &std::path::Path) -> Arc<DefinitionStore> {
+        Arc::new(DefinitionStore::open(dir.to_path_buf()).unwrap())
+    }
+
+    /// Two data folders sharing one definitions folder: the first published the agent, the second has an older copy of it.
+    fn two_folders(dir: &std::path::Path) -> (Store, Store, String) {
+        let first = Store::open_in_memory().unwrap();
+        first.set_def_registry(definitions(dir));
+        let id = copy_of_agent(&first, "new", "codex", "teal");
+        let second = Store::open_in_memory().unwrap();
+        copy_of_agent(&second, "old", "claude", "rose");
+        second.set_def_registry(definitions(dir));
+        (first, second, id)
+    }
+
+    fn record_bytes(dir: &std::path::Path, id: &str) -> Vec<u8> {
+        std::fs::read(dir.join(format!("{id}.json"))).unwrap()
+    }
+
+    fn record(dir: &std::path::Path, id: &str) -> Value {
+        serde_json::from_slice(&record_bytes(dir, id)).unwrap()
+    }
+
+    /// `record` with the backdrop taken out, and the backdrop it had.
+    fn split_backdrop(mut record: Value) -> (Value, Option<String>) {
+        fn take(value: &mut Value, found: &mut Option<String>) {
+            let Some(map) = value.as_object_mut() else { return };
+            for (key, inner) in map.iter_mut() {
+                match inner.as_array_mut().filter(|_| key == "content") {
+                    Some(blobs) => blobs.retain(|blob| {
+                        let ours = blob["content_type"] == CONTENT_TYPE;
+                        if ours {
+                            *found = blob["content"].as_str().map(str::to_string);
+                        }
+                        !ours
+                    }),
+                    None => take(inner, found),
+                }
+            }
+        }
+        let mut found = None;
+        take(&mut record, &mut found);
+        (record, found)
+    }
+
+    #[test]
+    fn an_older_data_folder_adds_only_the_backdrop_to_the_shared_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, second, id) = two_folders(dir.path());
+        let before = record(dir.path(), &id);
+
+        run(&second);
+
+        let (rest, added) = split_backdrop(record(dir.path(), &id));
+        assert_eq!(rest, before);
+        assert_eq!(added.as_deref(), Some(FOLLOW_BORDER));
+        assert_eq!(saved(&second, &id).as_deref(), Some(FOLLOW_BORDER));
+    }
+
+    #[test]
+    fn a_backdrop_chosen_in_one_data_folder_is_kept_and_used_in_the_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, second, id) = two_folders(dir.path());
+        set(&first, &id, CONTENT_TYPE, &hue("amber").to_string());
+        agent_pane(&second, "p1", &id, json!({}));
+        let before = record_bytes(dir.path(), &id);
+
+        run(&second);
+
+        assert_eq!(record_bytes(dir.path(), &id), before);
+        assert_eq!(saved(&second, &id), Some(hue("amber").to_string()));
+        assert_eq!(backdrop(&second, "p1"), Some(hue("amber")));
+    }
+
+    #[test]
+    fn an_agent_known_only_by_its_shared_record_gets_only_the_backdrop() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, _second, id) = two_folders(dir.path());
+        let elsewhere = Store::open_in_memory().unwrap();
+        elsewhere.set_def_registry(definitions(dir.path()));
+        let before = record(dir.path(), &id);
+
+        run(&elsewhere);
+
+        let (rest, added) = split_backdrop(record(dir.path(), &id));
+        assert_eq!(rest, before);
+        assert_eq!(added.as_deref(), Some(FOLLOW_BORDER));
+    }
+
+    #[test]
+    fn a_shared_record_that_cannot_be_read_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, second, id) = two_folders(dir.path());
+        std::fs::write(dir.path().join(format!("{id}.json")), b"{").unwrap();
+
+        run(&second);
+
+        assert_eq!(record_bytes(dir.path(), &id), b"{");
+        assert_eq!(saved(&second, &id), None);
+    }
+
+    #[test]
+    fn opening_an_agent_writes_no_more_of_the_shared_record_than_the_migration() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_first, second, id) = two_folders(dir.path());
+        let before = record(dir.path(), &id);
+
+        assert_eq!(for_new_pane(&second, &id, false, &hex("teal")), Some(hue("teal")));
+
+        let (rest, added) = split_backdrop(record(dir.path(), &id));
+        assert_eq!(rest, before);
+        assert_eq!(added.as_deref(), Some(FOLLOW_BORDER));
     }
 }
