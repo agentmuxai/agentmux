@@ -17,7 +17,7 @@ use super::PANE;
 use crate::browser_api::act::{self, SnapshotReq};
 use crate::browser_api::cdp::CdpSession;
 use crate::browser_api::read_script::{Limits, ReadReq};
-use crate::browser_api::{read_script, watch};
+use crate::browser_api::{page_state, read_script, watch};
 use crate::state::AppState;
 
 /// Scripts that would change or send something. Each must be stopped, with nothing changed and no request made.
@@ -430,6 +430,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
     c.the_page_script_tells_every_word_the_rule_takes().await;
     c.a_word_that_isnt_drawn_goes_by_the_wide_rule("", DRAWN_OR_NOT).await;
+    c.a_read_only_field_goes_by_the_wide_rule().await;
     c.a_fixed_box_is_drawn_where_the_screen_is("").await;
     c.a_page_made_larger_changes_nothing().await;
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
@@ -763,6 +764,20 @@ impl Check {
                     self.expect(!given, &format!("not in a snapshot, not drawn: {what}{on}"), &snapshot);
                 }
             }
+        }
+    }
+
+    /// A page has one to copy from, so what is in it is no code, drawn or not.
+    async fn a_read_only_field_goes_by_the_wide_rule(&mut self) {
+        for (what, html) in [("an input", "<input readonly value=made_up_plain_silver_river>"), ("a text area", "<textarea readonly>made_up_plain_silver_river</textarea>")] {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', {html:?})")).await;
+            let answer = self.read("document.title").await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("made_up")), &format!("not read: a word in {what} that is read-only"), &answer);
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("made_up") && snapshot.contains("textbox"), &format!("not in a snapshot: a word in {what} that is read-only"), &snapshot);
+            let boxes = page_state::secret_boxes(&mut self.cdp(), None).await.boxes;
+            self.expect(boxes.len() == 1, &format!("not in a picture: a word in {what} that is read-only"), &boxes);
         }
     }
 
