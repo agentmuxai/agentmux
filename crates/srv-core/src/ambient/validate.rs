@@ -133,8 +133,9 @@ const LEADING_VERBS: &[&str] = &[
 ];
 const LEADING_FILLERS: &[&str] = &["please", "now", "also", "finally"];
 /// "email fields" names the thing when this word is not the instruction. "Email
-/// drafts to the team" still asks to send. A later "to" counts only when a
-/// recipient follows it, so "email fields to match" still names the thing.
+/// drafts to the team" still asks to send. A later "to" counts when the next
+/// word is not an infinitive or a place. A word that is not in that list is a
+/// recipient. The scan stops at "and" or "then".
 const MAIL_NOUNS: &[&str] = &[
     "field", "fields", "address", "addresses", "header", "headers", "template", "templates", "setting",
     "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
@@ -178,14 +179,15 @@ fn runs_the_named_phrase(lower: &str) -> bool {
 }
 
 const RUN_BY_REFERENCE: &[&str] = &[
-    "run", "running", "rerun", "re-run", "retry", "restart", "launch", "kick", "trigger", "start",
-    "dispatch", "execute",
+    "run", "running", "rerun", "re-run", "retrigger", "re-trigger", "retry", "restart", "launch", "kick",
+    "trigger", "start", "dispatch", "execute",
 ];
 
 /// True when a run word is followed by "it", "this", "that", or "them", or by
-/// a determiner and "workflow", "script", "release", or "publish". Modifiers
-/// between the determiner and the noun still count ("the failed workflow").
-/// "run the tests" does not match. "kick it off" matches on "kick" and "it".
+/// a determiner and, within a few words, "workflow", "script", "release",
+/// "publish", "job", "pipeline", or "run". Modifiers in between still count
+/// ("the updated workflow"). "run the tests" does not match. "kick it off"
+/// matches on "kick" and "it".
 fn run_by_reference(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(i, word)| {
         RUN_BY_REFERENCE.contains(word)
@@ -199,16 +201,13 @@ fn named_tool_after(words: &[&str]) -> bool {
     if !matches!(*first, "the" | "a" | "an" | "our" | "this" | "that" | "my" | "their" | "his" | "your") {
         return false;
     }
-    let mut rest = &words[1..];
-    while rest.first().is_some_and(|word| is_object_word(word)) {
-        rest = &rest[1..];
-    }
-    rest.first().is_some_and(|word| {
-        command_word(word, "workflow")
-            || command_word(word, "script")
-            || command_word(word, "release")
-            || command_word(word, "publish")
-    })
+    words[1..].iter().take(3).take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word)).any(is_named_tool)
+}
+
+fn is_named_tool(word: &&str) -> bool {
+    ["workflow", "script", "release", "publish", "job", "pipeline", "run"]
+        .iter()
+        .any(|part| command_word(word, part))
 }
 
 /// A phrase word may be a hyphenated "pre-release", a "workflow.yml" name, or
@@ -467,9 +466,9 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
-/// A draft or a template is sent when "to" is followed by anyone: "email
-/// drafts to users", "to subscribers". "to match" and "to be" are infinitives,
-/// not recipients. "email fields to the top" still names the fields.
+/// A draft or a template is sent when "to" is followed by a recipient. A word
+/// that is not an infinitive or a place counts as one, so "to users" is a send
+/// and "to use" is not. The scan stops at "and" or "then".
 const SENT_NOUNS: &[&str] = &["draft", "drafts", "template", "templates"];
 
 fn is_mail_recipient(word: &str) -> bool {
@@ -477,14 +476,29 @@ fn is_mail_recipient(word: &str) -> bool {
         word,
         "be" | "match" | "do" | "make" | "have" | "get" | "see" | "look" | "go" | "stay" | "keep"
             | "become" | "seem" | "show" | "open" | "fix" | "add" | "save" | "move" | "check" | "set"
-            | "put" | "take" | "fill" | "change" | "top" | "bottom" | "left" | "right" | "side" | "front"
-            | "back"
+            | "put" | "take" | "fill" | "change" | "use" | "include" | "support" | "render" | "handle"
+            | "top" | "bottom" | "left" | "right" | "side" | "front" | "back"
     )
 }
 
 fn mail_sent_on(words: &[&str], i: usize) -> bool {
     let sent = words.get(i + 1).is_some_and(|next| SENT_NOUNS.contains(next));
-    sent && words[i + 2..].windows(2).any(|pair| pair[0] == "to" && is_mail_recipient(pair[1]))
+    if !sent {
+        return false;
+    }
+    let mut saw_to = false;
+    for word in &words[i + 2..] {
+        if reopens_verb_slot(word) || is_clause_break(word) {
+            break;
+        }
+        if saw_to {
+            return is_mail_recipient(word);
+        }
+        if *word == "to" {
+            saw_to = true;
+        }
+    }
+    false
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -1116,6 +1130,12 @@ mod tests {
             "Run the release workflow.yml",
             "Fix the release workflow and rerun the failed workflow",
             "Update the npm publish script and run the new script",
+            "Fix the release workflow and re-trigger it",
+            "Fix the release workflow and retrigger it",
+            "Fix the release workflow and run the updated workflow",
+            "Update the npm publish script and run the updated script",
+            "Fix the release workflow and run the job",
+            "Fix the release workflow and trigger a run",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1165,6 +1185,9 @@ mod tests {
             "Fix the name and email/phone fields",
             "Fix the header and email(s) field",
             "Fix the login and email's subject line",
+            "Fix the header and email templates to use the new logo",
+            "Update the layout and email templates to include a footer",
+            "Fix the login and email templates and add a link to settings",
             "Fix the pre-release workflow",
             "Update the npm publish script and run the new tests",
             "Please show the release notes",
