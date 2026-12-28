@@ -89,6 +89,12 @@ pub fn signed_text(method: &str, path: &str, timestamp_ms: i64, body: &[u8]) -> 
     format!("{SIG_VERSION}\n{method}\n{path}\n{timestamp_ms}\n{body_hash}")
 }
 
+/// The text a computer signs with the key of a pairing by link to show it holds the device `device_id`, when it connects
+/// by its list: tied to the challenge and the listener it was given for.
+pub fn takeover_text(challenge: &str, fingerprint: &str, device_id: &str) -> String {
+    format!("agentmux-computer-takeover-v1\n{challenge}\n{fingerprint}\n{device_id}")
+}
+
 /// Whether a request signed at `timestamp_ms` is fresh at `now_ms`.
 pub fn fresh(timestamp_ms: i64, now_ms: i64) -> bool {
     (now_ms - timestamp_ms).abs() <= MAX_SKEW_MS

@@ -7,6 +7,7 @@
 import type { LanComputerInfo } from "@/types/rpc/LanComputerInfo";
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { t } from "@/app/i18n/i18n";
 import { GrantPanel, type Computers } from "./lan-computers";
 import type { PairingActor } from "./lan-pairing-actor";
 import { PairedRow } from "./lan-pairing-row";
@@ -59,6 +60,17 @@ describe("a computer's ticks", () => {
         fireEvent.click(view.getByRole("button", { name: /May do here/ }));
         expect(view.getByText("What may study-pc do here?")).toBeTruthy();
         expect(view.queryByText("What may Ana do here?")).toBeNull();
+    });
+
+    it("shows what each switch gives away under it, with no hover, and says it with the switch", () => {
+        const { watch, drive } = panel(computer({ watch: true }));
+        const noteOf = (el: HTMLElement) => document.getElementById(el.getAttribute("aria-describedby") ?? "");
+        // The compact form row's `hint` is the part that is always on screen; a `description` would be behind a hover.
+        expect(noteOf(watch)?.classList.contains("ui-field-hint")).toBe(true);
+        expect(noteOf(drive)?.classList.contains("ui-field-hint")).toBe(true);
+        expect(noteOf(watch)?.textContent).toBe(t("lanComputers.watchNote"));
+        expect(noteOf(drive)?.textContent).toBe(t("lanComputers.driveNote"));
+        expect(watch.closest(".ui-field--compact")).toBeTruthy();
     });
 
     it("asks before adding Drive, with the switch off until it is allowed", () => {

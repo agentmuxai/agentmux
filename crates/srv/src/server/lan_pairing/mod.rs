@@ -30,6 +30,7 @@ use crate::backend::storage::error::StoreError;
 use crate::backend::storage::muxbus::{MuxBusCredentials, KEYRING_BUSY};
 use crate::backend::storage::muxbus_lock::is_busy as is_keyring_busy;
 use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::lan_retry::{reach_of_error, reach_of_status, to_computer, Reach};
 use crate::server::AppState;
 
 pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
@@ -45,6 +46,8 @@ pub(crate) mod presence;
 mod tests;
 #[cfg(test)]
 mod legacy_tests;
+#[cfg(test)]
+mod restart_tests;
 
 /// The route the other machines post to; one segment per message.
 pub(crate) const PEER_ROUTE: &str = "/agentmux/lan/pair";
@@ -154,31 +157,36 @@ pub(crate) async fn me(state: &AppState) -> Result<Me, String> {
 
 /// The LAN peer that announces `install_id`, if one is on the network now.
 pub(crate) fn peer_on_network(state: &AppState, install_id: &str) -> Option<LanInstance> {
-    state.lan_discovery.get_all_instances().into_iter().find(|p| !install_id.is_empty() && p.install_id == install_id && !p.address.is_empty())
+    state.lan_discovery.entry_of_install(install_id)
 }
 
 pub(crate) fn ip_of(peer: &LanInstance) -> Option<IpAddr> {
     peer.address.parse().ok()
 }
 
-/// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused.
+/// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused. A message that
+/// met no connection or a 401 was not taken: the list is looked at once more, for the entry of a computer that restarted.
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), String> {
     post_for_answer(state, peer, route, msg).await.map(|_| ())
 }
 
 /// [`post`], with what the peer answered.
 async fn post_for_answer(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<serde_json::Value, String> {
-    let address = crate::backend::lan::discovery::reach::address_to_call(peer).await;
+    to_computer(state, peer, |peer| post_once(state, peer, route, msg)).await
+}
+
+async fn post_once(state: &AppState, peer: LanInstance, route: &str, msg: &Signed) -> Result<serde_json::Value, (String, Reach)> {
+    let address = crate::backend::lan::discovery::reach::address_to_call(&peer).await;
     let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&address, peer.port));
     let response = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
-    let response = response.map_err(|e| format!("{UNREACHED} {e}"))?;
+    let response = response.map_err(|e| (format!("{UNREACHED} {e}"), reach_of_error(&e)))?;
     if response.status().is_success() {
         let body = response.json::<serde_json::Value>().await.ok();
         return Ok(body.and_then(|mut v| v.get_mut("data").map(serde_json::Value::take)).unwrap_or_default());
     }
     let status = response.status();
     let said = response.json::<serde_json::Value>().await.ok().and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string));
-    Err(said.unwrap_or_else(|| format!("that machine answered {status}")))
+    Err((said.unwrap_or_else(|| format!("that machine answered {status}")), reach_of_status(status)))
 }
 
 /// How often a pairing in progress is looked at.
