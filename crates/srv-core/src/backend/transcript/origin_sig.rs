@@ -287,6 +287,17 @@ fn is_restricted(amx: &Value) -> bool {
     amx.get("restricted") == Some(&Value::Bool(true))
 }
 
+/// Whether an `amx` that does not verify still confines: it is a restriction, or there is no key to check it with and it
+/// says a container wrote the words or another agent sent them. Either can only tighten.
+fn still_confines(amx: &Value) -> bool {
+    if is_restricted(amx) {
+        return true;
+    }
+    let by_a_container = amx.pointer("/writer/runtime").and_then(Value::as_str) == Some(WriterRuntime::Container.as_str());
+    let from_an_agent = amx.pointer("/origin/kind").and_then(Value::as_str) == Some("agent");
+    (by_a_container || from_an_agent) && key_out_of_reach()
+}
+
 /// What a viewer is shown for a restriction: the same as for words attributed to a container (`attribution`).
 fn shown_restriction() -> Value {
     serde_json::json!({ "v": 1, "writer": { "runtime": WriterRuntime::Container.as_str(), "attributed": true } })
@@ -484,7 +495,7 @@ pub fn vet_line<'a>(owner: &str, line: &'a [u8]) -> Cow<'a, [u8]> {
     let user = is_user_record(&whole);
     let signed = (user || writer_stamped(&whole)) && is_signed(owner, &whole);
     let amx = map.remove("amx");
-    let restricted = !signed && amx.as_ref().is_some_and(is_restricted);
+    let restricted = !signed && amx.as_ref().is_some_and(still_confines);
     if restricted {
         map.insert("amx".to_string(), shown_restriction());
     }
@@ -561,7 +572,7 @@ fn signed_or_without_amx(owner: &str, line: &[u8]) -> bool {
 /// stays through a later read. `None` for a line that carries none.
 fn restriction_only(line: &[u8]) -> Option<Vec<u8>> {
     let record: Value = serde_json::from_slice(line.strip_suffix(b"\n").unwrap_or(line)).ok()?;
-    if !record.get("amx").is_some_and(is_restricted) {
+    if !record.get("amx").is_some_and(still_confines) {
         return None;
     }
     Some(rewrite(line, |record| {
@@ -746,6 +757,31 @@ mod tests {
         assert_eq!(shown(&from_agent)["amx"], json!({ "v": 1, "restricted": true }));
         assert_eq!(shown(&vet_line("agent-1", &from_agent))["amx"], confined());
         assert!(shown(&vet_line("agent-1", &from_person)).get("amx").is_none(), "no key, no mark of the person");
+    }
+
+    #[test]
+    fn a_signed_line_that_confines_still_does_while_there_is_no_key_to_check_it() {
+        use crate::identity::linux_keyring::fake;
+        let said = r#"{"type":"assistant","message":{"content":"see /etc/x"}}"#;
+        let by_a_container = stamp_writer("agent-1", said, WriterRuntime::Container, 1).expect("signed");
+        let by_the_host = stamp_writer("agent-1", said, WriterRuntime::Host, 1).expect("signed");
+        let from_agent = sign_line("agent-1", &line(json!({ "v": 1, "origin": { "kind": "agent", "from": "boxed" } }), "hi"), 1);
+        let from_person = sign_line("agent-1", &line(user_amx(), "hi"), 1);
+
+        fake::set_locked(true);
+        for held in [by_a_container.as_bytes(), &from_agent[..]] {
+            assert_eq!(shown(&vet_line("agent-1", held))["amx"], confined());
+            assert_eq!(shown(&drop_unsigned_amx("agent-1", held))["amx"], json!({ "v": 1, "restricted": true }));
+        }
+        for loose in [by_the_host.as_bytes(), &from_person[..]] {
+            assert!(shown(&vet_line("agent-1", loose)).get("amx").is_none(), "nothing else is passed on unchecked");
+        }
+        fake::set_locked(false);
+
+        // With the key again it is what was signed, and a claim nothing signed is nothing.
+        assert_eq!(shown(&vet_line("agent-1", &from_agent))["amx"]["verified"], true);
+        let forged = line(json!({ "v": 1, "writer": { "runtime": "container" } }), "x");
+        assert!(shown(&vet_line("agent-1", &forged)).get("amx").is_none());
     }
 
     #[test]
