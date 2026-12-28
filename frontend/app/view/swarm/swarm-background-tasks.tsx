@@ -8,12 +8,15 @@
  * SPEC_BACKGROUND_TASK_STRUCTURED_FEED_AND_SWARM_OWNERSHIP_2026_09_27.md §4.
  */
 
-import { createMemo, For, Show, type JSX } from "solid-js";
-import type { BackgroundTaskView } from "@/app/store/rpc-api";
+import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { Button } from "@/app/element/ui";
+import { RpcApi, type BackgroundTaskView } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
+import type { AgentLeftRunning } from "@/types/rpc/AgentLeftRunning";
 import { showCopyContextMenu } from "@/app/store/contextmenu";
 import { useTick } from "@/app/hook/useTick";
 import { formatElapsedClock } from "@/util/format-time";
-import { isBackgroundTaskVisible } from "./swarm-background";
+import { canStopLeftovers, isBackgroundTaskVisible } from "./swarm-background";
 import "./swarm-background-tasks.scss";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
@@ -36,18 +39,67 @@ export function visibleBackgroundTasks(tasks: readonly BackgroundTaskView[], now
     return tasks.filter((t) => isBackgroundTaskVisible(t, now));
 }
 
-/** The agent's own background tasks (and any whose subagent has no row). */
-export function BackgroundTaskBucket(props: { tasks: BackgroundTaskView[] }): JSX.Element {
+/** The agent's own background tasks (and any whose subagent has no row), and what else it left running. A stopped
+ *  agent has one Stop for all of it. */
+export function BackgroundTaskBucket(props: {
+    blockId: string | null;
+    tasks: BackgroundTaskView[];
+    left?: AgentLeftRunning;
+    /** How many `Shell()` sessions of the agent run: they have a list of their own, and end with the rest. */
+    shells?: number;
+}): JSX.Element {
+    const count = () => props.tasks.length + (props.left?.programs.length ?? 0) + (props.left?.container ? 1 : 0);
+    const stoppable = () => canStopLeftovers(props.left, props.tasks, props.shells ?? 0);
     return (
-        <Show when={props.tasks.length > 0}>
+        <Show when={count() > 0 || stoppable()}>
             <div class="swarm-bucket swarm-bucket--background">
                 <div class="swarm-bucket-header">
                     <span class="swarm-bucket-label">{t("swarm.background.label")}</span>
-                    <span class="swarm-bucket-count">{props.tasks.length}</span>
+                    <Show when={count() > 0}>
+                        <span class="swarm-bucket-count">{count()}</span>
+                    </Show>
+                    <Show when={stoppable() ? props.blockId : null}>{(blockId) => <StopLeftovers blockId={blockId()} />}</Show>
                 </div>
                 <For each={props.tasks}>{(task) => <BackgroundTaskRow task={task} />}</For>
+                <Show when={props.left?.programs.length}>
+                    <div class="swarm-background-row swarm-background-row--other" {...tip(props.left?.programs.join("\n"))}>
+                        <span class="swarm-background-sigil">$</span>
+                        <span class="swarm-background-title">{t("swarm.background.others", { count: props.left?.programs.length ?? 0 })}</span>
+                    </div>
+                </Show>
+                <Show when={props.left?.container}>
+                    <div class="swarm-background-row swarm-background-row--other">
+                        <span class="swarm-background-sigil">$</span>
+                        <span class="swarm-background-title">{t("swarm.background.container")}</span>
+                    </div>
+                </Show>
             </div>
         </Show>
+    );
+}
+
+/** Ends everything a stopped agent left running. */
+function StopLeftovers(props: { blockId: string }): JSX.Element {
+    const [error, setError] = createSignal("");
+    const stop = async () => {
+        setError("");
+        try {
+            await RpcApi.AgentStopApiCommand(TabRpcClient, { block_id: props.blockId, stop_background: true }, { timeout: 60_000 });
+        } catch (e) {
+            setError(t("swarm.background.stopFailed", { error: e instanceof Error ? e.message : String(e) }));
+        }
+    };
+    return (
+        <>
+            <Button density="compact" class="swarm-background-stop" onClick={stop} {...tip(t("swarm.background.stopTip"))}>
+                {t("swarm.background.stop")}
+            </Button>
+            <Show when={error()}>
+                <span class="swarm-background-stop-error" role="alert">
+                    {error()}
+                </span>
+            </Show>
+        </>
     );
 }
 

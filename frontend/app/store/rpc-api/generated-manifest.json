@@ -343,6 +343,10 @@
             "opts": "{ timeout: 300000, ...opts }"
         },
         {
+            "command": "agent.stop",
+            "method": "AgentStopApiCommand"
+        },
+        {
             "command": "agent.tracked-blocks",
             "method": "AgentTrackedBlocksCommand",
             "dataType": "Record<string, never>"

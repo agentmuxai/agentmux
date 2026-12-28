@@ -11,8 +11,9 @@
 import { cleanup, render } from "@solidjs/testing-library";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const agentStop = vi.hoisted(() => vi.fn());
 vi.mock("@/app/store/rpc-api", () => ({
-    RpcApi: { DockNodeStatusCommand: () => Promise.resolve() },
+    RpcApi: { DockNodeStatusCommand: () => Promise.resolve(), AgentStopApiCommand: agentStop },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/util/focus-block", () => ({ focusBlock: () => {} }));
@@ -159,5 +160,41 @@ describe("Swarm background tasks", () => {
         const { container } = renderRow(treeNode([task({ id: "toolu_task" })]));
         expect(container.querySelector(".swarm-bucket--longrunning")).toBeNull();
         expect(container.querySelectorAll(".swarm-background-row")).toHaveLength(1);
+    });
+});
+
+describe("what a stopped agent left running", () => {
+    const stopped = (over = {}) => ({ ...treeNode([]), leftRunning: { block_id: BLOCK, stopped: true, programs: ["vite", "node server.js"], container: false, ...over } });
+    const stopButton = (el: Element) => el.querySelector<HTMLButtonElement>(".swarm-background-stop");
+
+    it("lists programs that are no background call, by number, with their names on hover, and one Stop", () => {
+        const { container } = renderRow(stopped());
+        const row = container.querySelector(".swarm-background-row--other");
+        expect(row?.textContent).toContain("2 other programs");
+        expect(row?.getAttribute("data-hover-tip")).toBe("vite\nnode server.js");
+        expect(container.querySelector(".swarm-bucket--background .swarm-bucket-count")?.textContent).toBe("2");
+        expect(stopButton(container)?.getAttribute("data-hover-tip")).toBe("Stop its background programs");
+    });
+
+    it("lists the container of a stopped agent", () => {
+        const { container } = renderRow(stopped({ programs: [], container: true }));
+        expect(container.querySelector(".swarm-background-row--other")?.textContent).toContain("Its container is running");
+        expect(stopButton(container)).not.toBeNull();
+    });
+
+    it("has no Stop for an agent that isn't stopped", () => {
+        const { container } = renderRow(stopped({ stopped: false }));
+        expect(container.querySelector(".swarm-background-row--other")).not.toBeNull();
+        expect(stopButton(container)).toBeNull();
+        cleanup();
+        expect(stopButton(renderRow(treeNode([task()])).container)).toBeNull();
+    });
+
+    it("Stop ends all of it, and says so when it can't", async () => {
+        agentStop.mockRejectedValue(new Error("no answer"));
+        const { container } = renderRow(stopped());
+        stopButton(container)!.click();
+        expect(agentStop.mock.calls[0][1]).toEqual({ block_id: BLOCK, stop_background: true });
+        await vi.waitFor(() => expect(container.querySelector(".swarm-background-stop-error")?.textContent).toBe("Couldn't stop them: no answer"));
     });
 });

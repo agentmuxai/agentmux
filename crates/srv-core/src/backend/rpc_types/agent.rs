@@ -323,6 +323,21 @@ pub struct AgentProcessListResult {
 #[serde(rename_all = "snake_case")]
 pub struct AgentTrackedBlocksResult {
     pub block_ids: Vec<String>,
+    /// Of those, the agents that are stopped, and those without a pane that left something running.
+    pub left_running: Vec<AgentLeftRunning>,
+}
+
+/// What runs of an agent that is stopped or has no pane, and is in no other list of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct AgentLeftRunning {
+    pub block_id: String,
+    /// The agent was stopped: what runs is only what it left.
+    pub stopped: bool,
+    /// The programs it left running that are no background call of its own, by name.
+    pub programs: Vec<String>,
+    /// It is stopped and its container runs.
+    pub container: bool,
 }
 
 /// One agent pane open anywhere in this instance — any tab, any window,

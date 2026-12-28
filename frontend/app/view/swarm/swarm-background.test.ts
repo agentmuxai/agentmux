@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { BackgroundTaskView } from "@/app/store/rpc-api";
-import { groupBackgroundTasks, isBackgroundTaskVisible, NO_BACKGROUND_TASKS } from "./swarm-background";
+import { canStopLeftovers, groupBackgroundTasks, isBackgroundTaskVisible, NO_BACKGROUND_TASKS, otherLines } from "./swarm-background";
 
 function task(overrides: Partial<BackgroundTaskView> = {}): BackgroundTaskView {
     return {
@@ -71,5 +71,27 @@ describe("isBackgroundTaskVisible", () => {
         const t = task({ status: "stopped", ended_at_ms: null, last_seen_ms: 5_000 });
         expect(isBackgroundTaskVisible(t, 7_000)).toBe(true);
         expect(isBackgroundTaskVisible(t, 9_000)).toBe(false);
+    });
+});
+
+describe("what a stopped agent left running", () => {
+    const left = (over = {}) => ({ block_id: "b", stopped: true, programs: [], container: false, ...over });
+    const own = (status: "running" | "done") => [{ ...task(), status }];
+
+    it("has one line for other programs and one for the container", () => {
+        expect(otherLines(undefined)).toBe(0);
+        expect(otherLines(left())).toBe(0);
+        expect(otherLines(left({ programs: ["vite", "node"], container: true }))).toBe(2);
+    });
+
+    it("can be stopped while any of it runs, and only when the agent is stopped", () => {
+        expect(canStopLeftovers(left(), [], 0)).toBe(false);
+        expect(canStopLeftovers(left(), own("done"), 0)).toBe(false);
+        expect(canStopLeftovers(left(), own("running"), 0)).toBe(true);
+        expect(canStopLeftovers(left(), [], 1)).toBe(true);
+        expect(canStopLeftovers(left({ programs: ["vite"] }), [], 0)).toBe(true);
+        expect(canStopLeftovers(left({ container: true }), [], 0)).toBe(true);
+        expect(canStopLeftovers(left({ programs: ["vite"], stopped: false }), own("running"), 1)).toBe(false);
+        expect(canStopLeftovers(undefined, own("running"), 1)).toBe(false);
     });
 });

@@ -33,6 +33,17 @@
     }
 }
 
+.swarm-background-stop {
+    margin-left: auto;
+}
+
+.swarm-background-stop-error {
+    min-width: 0;
+    font-size: var(--text-2xs);
+    @include mixins.truncate;
+    color: var(--error-text-color);
+}
+
 .swarm-background-sigil {
     flex-shrink: 0;
     font-size: var(--text-xs);

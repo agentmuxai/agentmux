@@ -1,0 +1,228 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! Shut down with the person's answer to "stop its background tasks too?", with real programs: a stand-in for the agent's
+//! CLI leaves one running and waits for another.
+
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use super::park_agents_tests::{in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
+use super::self_quit::{preview, run_shutdown, QuitOrigin, QuitSummary};
+use crate::backend::blockcontroller::{self, BlockControllerRuntimeStatus, BlockInputUnion};
+use crate::backend::obj::{Block, MetaMapType};
+use crate::server::agent_resources::{kill_tree_if_same_process, start_times};
+use crate::server::left_running::unlisted;
+use crate::server::tests::test_state;
+use crate::server::AppState;
+
+/// An agent's CLI in a pane. A stop ends it with what it waits for, as `agentmux-bashwrap` does with a real one's.
+struct Cli {
+    block_id: String,
+    child: Mutex<Child>,
+}
+
+impl blockcontroller::Controller for Cli {
+    fn start(&self, _: MetaMapType, _: Option<Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        let mut child = self.child.lock().unwrap();
+        if child.try_wait().unwrap().is_none() {
+            kill_tree_if_same_process(child.id(), 0);
+            child.wait().unwrap();
+        }
+        Ok(())
+    }
+    fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
+        BlockControllerRuntimeStatus { blockid: self.block_id.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "shut-down-test"
+    }
+    fn block_id(&self) -> &str {
+        &self.block_id
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// The agent of a test, taken down with whatever it runs when the test is over, also when it fails.
+struct Agent {
+    state: AppState,
+    block_id: String,
+    program: Option<u32>,
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if let Some(ctrl) = blockcontroller::take_controller(&self.block_id) {
+            let _ = ctrl.stop(true, blockcontroller::STATUS_DONE);
+        }
+        if let Some(pid) = self.program {
+            kill_tree_if_same_process(pid, 0);
+        }
+        self.state.process_tracker.remove(&self.block_id);
+    }
+}
+
+impl Agent {
+    /// Runs a CLI in `block_id`. With `leaves_a_program` it has left one running, whose starter is gone, and waits for
+    /// another; without, it waits for its input.
+    async fn start(state: &AppState, block_id: &str, leaves_a_program: bool) -> Agent {
+        #[cfg(windows)]
+        let mut cmd = {
+            use std::os::windows::process::CommandExt as _;
+            let mut cmd = Command::new("cmd");
+            cmd.raw_arg(if leaves_a_program {
+                "/C (cmd /C start /b ping -n 90 127.0.0.71 > nul) & ping -n 90 127.0.0.72 > nul"
+            } else {
+                "/C set /p x="
+            });
+            cmd
+        };
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut cmd = Command::new("bash");
+            // In a process group of its own, as a background call's program is.
+            cmd.args(["-c", if leaves_a_program { "(set -m; sleep 4781 &); sleep 4782; true" } else { "read x; true" }]);
+            cmd
+        };
+        let child = cmd.env("AGENTMUX_BLOCKID", block_id).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        state.process_tracker.assign_kind(block_id, child.id(), true).unwrap();
+        blockcontroller::register_controller(block_id, std::sync::Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
+        let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None };
+        if leaves_a_program {
+            let until = Instant::now() + Duration::from_secs(15);
+            while preview(state, block_id).await.programs.len() != 1 {
+                assert!(Instant::now() < until, "the CLI has left no program: {:?}", preview(state, block_id).await);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            agent.program = agent.left().first().copied();
+        }
+        agent
+    }
+
+    /// The program whose starter is gone.
+    fn left(&self) -> Vec<u32> {
+        let listed = self.state.process_tracker.list_block_now(&self.block_id);
+        let there = |parent: u32| listed.iter().any(|p| p.pid == parent) || self.state.process_tracker.roots(&self.block_id).contains(&parent);
+        listed.iter().filter(|p| !p.parent_pid.is_some_and(there)).map(|p| p.pid).collect()
+    }
+
+    /// Whether its program runs, asked again for a moment when it should not.
+    fn program_runs(&self, expected: bool) -> bool {
+        let pid = self.program.unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            let runs = start_times(&[pid]).contains_key(&pid);
+            if runs == expected || Instant::now() >= until {
+                return runs;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    async fn shut_down(&self, stop_background: Option<bool>) -> QuitSummary {
+        run_shutdown(&self.state, &self.block_id, QuitOrigin::UserMenu, stop_background).await.expect("shut down")
+    }
+}
+
+fn block_of(state: &AppState, block_id: &str) -> Option<Block> {
+    state.mstore.get::<Block>(block_id).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shut_down_without_the_box_ends_the_agent_and_its_program_goes_on_where_fleet_lists_it() {
+    // The person's choice counts, not the setting for closed panes.
+    for always_available in [true, false] {
+        let state = test_state();
+        set_always_available(&state, always_available);
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        let block = seed_agent_block(&state, &tabs[0], "ag-keeps").await;
+        let agent = Agent::start(&state, &block, true).await;
+
+        let summary = agent.shut_down(Some(false)).await;
+
+        assert_eq!((summary.status, summary.kept_programs.len()), ("quit", 1), "{summary:?}");
+        assert!(agent.program_runs(true), "the person kept it");
+        assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "the agent's block stays, without a pane");
+        let row = &unlisted(&state, std::slice::from_ref(&block))[0];
+        assert!(row.stopped, "{row:?}");
+        assert_eq!(row.programs, summary.kept_programs);
+
+        // Fleet's Stop.
+        super::agent_teardown::stop(&state, &block, true, Some(true)).await.unwrap();
+        assert!(!agent.program_runs(false), "it went on after Fleet's Stop");
+        assert!(unlisted(&state, std::slice::from_ref(&block))[0].programs.is_empty());
+        assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "the agent is still there");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shut_down_with_the_box_ends_its_programs_and_leaves_no_row() {
+    let state = test_state();
+    set_always_available(&state, true);
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-ends").await;
+    let agent = Agent::start(&state, &block, true).await;
+    let now = agentmux_common::time::now_ms();
+    state.mstore.background_task_observe("task-ends", &block, "a dev server", now, now).unwrap();
+    crate::backend::background_task_pid::file_pid(&state.mstore, None, &block, "task-ends", agent.program.unwrap() as i64, now);
+
+    let asked = preview(&state, &block).await;
+    assert_eq!(asked.programs, ["a dev server"], "one program, by what the agent called it");
+    let summary = agent.shut_down(Some(true)).await;
+
+    assert!(summary.kept_programs.is_empty(), "{summary:?}");
+    assert!(!agent.program_runs(false), "it went on");
+    assert!(block_of(&state, &block).is_none(), "nothing of it is left to list");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_left_nothing_running_is_shut_down_as_before() {
+    let state = test_state();
+    set_always_available(&state, true);
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-idle").await;
+    let agent = Agent::start(&state, &block, false).await;
+    // A task that is recorded as running and has ended is not there to be kept.
+    let now = agentmux_common::time::now_ms();
+    state.mstore.background_task_observe("task-over", &block, "over", now, now).unwrap();
+    if state.process_tracker.confidence_of(&block) != crate::backend::process_tracker::TrackingConfidence::None {
+        assert!(preview(&state, &block).await.programs.is_empty(), "nothing to ask about");
+        assert!(agent.shut_down(Some(false)).await.kept_programs.is_empty());
+        assert!(block_of(&state, &block).is_none());
+    }
+}
+
+/// Without an answer nothing is kept: the question named no program, or it was never asked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn programs_the_person_was_not_asked_about_are_not_kept() {
+    let state = test_state();
+    set_always_available(&state, true);
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_agent_block(&state, &tabs[0], "ag-unasked").await;
+    let agent = Agent::start(&state, &block, true).await;
+    assert!(agent.shut_down(None).await.kept_programs.is_empty());
+    assert!(block_of(&state, &block).is_none());
+}
+
+/// A block that can't stay without its pane can't keep programs either: nothing would list them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_pane_that_cannot_be_put_away_keeps_no_program() {
+    let state = test_state();
+    set_always_available(&state, true);
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let block = seed_block(&state, &tabs[0], serde_json::json!({ "view": "agent", "agentId": "deleted" })).await;
+    let agent = Agent::start(&state, &block, true).await;
+    assert!(agent.shut_down(Some(false)).await.kept_programs.is_empty());
+    assert!(block_of(&state, &block).is_none());
+}

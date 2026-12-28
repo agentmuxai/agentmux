@@ -546,6 +546,13 @@ impl AgentProcessRegistry {
         entry.started.iter().filter(|k| entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k)).copied().collect()
     }
 
+    /// What srv ran for the block's agent besides its own process ([`Self::adopt`]), if it still runs.
+    pub fn adopted_running(&self, block_id: &str) -> Vec<u32> {
+        let map = self.inner.lock();
+        let Some(entry) = map.get(block_id) else { return Vec::new() };
+        entry.started.iter().filter(|k| !entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k)).map(|k| k.pid).collect()
+    }
+
     /// The pid of every process that was ever the block's own ([`Self::roots_running`]), whether it still runs or not.
     pub fn roots(&self, block_id: &str) -> HashSet<u32> {
         self.inner.lock().get(block_id).map(|e| e.roots.clone()).unwrap_or_default()

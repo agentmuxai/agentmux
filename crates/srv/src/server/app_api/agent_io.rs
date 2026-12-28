@@ -43,10 +43,10 @@ fn register_agent_process_list(engine: &Arc<WshRpcEngine>, state: &AppState) {
 }
 
 fn register_agent_tracked_blocks(engine: &Arc<WshRpcEngine>, state: &AppState) {
-    let process_broker = state.process_broker.clone();
+    let state = state.clone();
     // No argument: `Value` takes whatever the caller sends.
     engine.register_typed(COMMAND_AGENT_TRACKED_BLOCKS, move |_data: serde_json::Value, _ctx| {
-        let process_broker = process_broker.clone();
+        let state = state.clone();
         async move {
                 // Was: `process_tracker.list_all_blocks()` unioned with
                 // `reactive::get_global_handler().list_active_blocks()` — two
@@ -61,12 +61,15 @@ fn register_agent_tracked_blocks(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 // for `shell`/`acp` blocks) filtered down to agent panes —
                 // `list()` alone would also include plain terminals, which
                 // this RPC's contract has never included (reagent/codex P1).
-                let block_ids: Vec<String> = process_broker
+                let block_ids: Vec<String> = state
+                    .process_broker
                     .list_agent_panes()
                     .into_iter()
                     .map(|status| status.block_id)
                     .collect();
-                Ok(AgentTrackedBlocksResult { block_ids })
+                let ids = block_ids.clone();
+                let left_running = tokio::task::spawn_blocking(move || crate::server::left_running::unlisted(&state, &ids)).await.unwrap_or_default();
+                Ok(AgentTrackedBlocksResult { block_ids, left_running })
         }
     });
 }
