@@ -327,6 +327,8 @@ async fn stopped_worker() -> StoppedWorker {
         .register_agent_full(&lead, &lead_pane, None, 0, Some(&lead), Some(&lead), "registration.start")
         .unwrap();
     set_desired(&state, &worker_pane, DESIRED_STOPPED);
+    // A lead's note that is sent arrives, whatever else in this process touched the global handler.
+    crate::backend::worker_notes::let_notes_reach(&lead_pane);
     StoppedWorker { state, lead, lead_pane, worker, worker_pane, _login: login }
 }
 
@@ -486,6 +488,59 @@ async fn a_failure_held_back_by_the_gap_is_told_on_a_later_try() {
     try_again(&w).await;
     try_again(&w).await;
     assert_eq!(notes_to(&w.lead_pane), 2, "once");
+}
+
+/// A note that could not be delivered told nobody: a later try tells the lead, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_note_that_could_not_be_delivered_is_told_on_a_later_try() {
+    let w = stopped_worker().await;
+    crate::backend::reactive::get_global_handler().unregister_block(&w.lead_pane);
+    held_ask(&w, "unheard").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 0, "nothing could reach the lead");
+    crate::backend::reactive::get_global_handler()
+        .register_agent_full(&w.lead, &w.lead_pane, None, 0, Some(&w.lead), Some(&w.lead), "registration.start")
+        .unwrap();
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the next try tells the lead of the failure");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "once");
+}
+
+/// Makes the lead's pane one nothing can be delivered to, then has a try fail: its note reaches nobody.
+async fn a_failed_try_nobody_hears_of(w: &StoppedWorker) {
+    crate::backend::reactive::get_global_handler().unregister_block(&w.lead_pane);
+    try_again(w).await;
+    assert_eq!(notes_to(&w.lead_pane), 0, "nothing could reach the lead");
+    crate::backend::reactive::get_global_handler()
+        .register_agent_full(&w.lead, &w.lead_pane, None, 0, Some(&w.lead), Some(&w.lead), "registration.start")
+        .unwrap();
+}
+
+/// No note about the failed try arrived and no other try came: the lead still hears that the message was dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_expires_after_an_undelivered_failure_note_says_it_was_dropped() {
+    let w = stopped_worker().await;
+    held_ask_until_in_an_hour(&w, "unheard-expires").await;
+    a_failed_try_nobody_hears_of(&w).await;
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 1, "told it was dropped");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "once");
+}
+
+/// It got through after all, and its lead never heard of a failure: there is nothing to follow up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_after_an_undelivered_failure_note_says_nothing() {
+    let w = stopped_worker().await;
+    held_ask(&w, "unheard-arrives").await;
+    a_failed_try_nobody_hears_of(&w).await;
+    let _cli = let_it_start(&w);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 0);
 }
 
 /// A held ask that gets through before its lead heard of any failed try: there is nothing to follow up.
