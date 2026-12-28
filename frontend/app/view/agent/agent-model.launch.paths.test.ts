@@ -45,6 +45,11 @@ vi.mock("@/app/store/rpc-api", () => ({
     ),
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+let keyring = { keyring_locked: false, vault_opens: false };
+vi.mock("@/app/view/vault/vault-store", async (original) => ({
+    ...(await original<typeof import("@/app/view/vault/vault-store")>()),
+    loadVaultKeyring: async () => keyring,
+}));
 vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ homeDir: "/srv/home" }), srvOnWindows: () => false }));
 vi.mock("@/app/store/global", () => ({
     atoms: { staticTabId: () => "tab-static" },
@@ -240,6 +245,18 @@ describe("whether it runs in a container", () => {
         for (const started of ["CreateAgentInstance", "SetMeta", "ControllerResync", "WriteAgentConfig"]) {
             expect(cmds(), started).not.toContain(started);
         }
+    });
+
+    it.each([
+        ["the keyring is locked and the key not read: unlock it", true, false, "unlock your keyring with Unlock in the Vault and open it again"],
+        ["the keyring is open, so the key is lost: restore it", false, false, "restore the Vault key and open it again"],
+        ["the key has been read, so the lock is not why: restore it", true, true, "restore the Vault key and open it again"],
+    ])("a sealed environment is answered with what to do: %s", async (_what, locked, opens, fix) => {
+        keyring = { keyring_locked: locked, vault_opens: opens };
+        answers.GetAllAgentContentCommand = [{ content_type: "env", content: SEALED_ENV_PLACEHOLDER }];
+        const { model } = await launch(def(), HOST);
+        keyring = { keyring_locked: false, vault_opens: false };
+        expect(model.launchError).toContain(`It is not started without it: ${fix}.`);
     });
 
     it("a readable environment, even one that is only comments, still launches", async () => {

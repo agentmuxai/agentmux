@@ -715,9 +715,10 @@ impl AgentMuxHandler {
     /// commit only fixed the redirect-timer and pane-close disarm gaps, not
     /// this one.
     /// A window's page begins loading (first load, reload, or the page after a renderer crash): it has no modal open yet,
-    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone.
-    fn page_starts_without_modal(&self, browser: &Browser) {
-        #[cfg(target_os = "windows")]
+    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone. Nor has it
+    /// said where its tabs are.
+    fn page_starts_anew(&self, browser: &Browser) {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         if !self.is_browser_pane {
             let id = browser.identifier();
             let label = self
@@ -729,10 +730,13 @@ impl AgentMuxHandler {
                 .find(|(_, h)| h.browser.identifier() == id)
                 .map(|(label, _)| label.clone());
             if let Some(label) = label {
+                #[cfg(target_os = "windows")]
                 crate::floating_pane::set_window_modal_open(&label, false);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(&label);
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         let _ = browser;
     }
 
@@ -746,7 +750,7 @@ impl AgentMuxHandler {
         if frame.as_deref().is_some_and(|f| f.is_main() == 1) {
             if let Some(b) = browser.as_deref() {
                 self.inject_ipc_credentials(b, true);
-                self.page_starts_without_modal(b);
+                self.page_starts_anew(b);
             }
         }
         if !self.is_browser_pane {

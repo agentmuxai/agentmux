@@ -110,6 +110,14 @@ describe("AgentUnavailablePanel", () => {
         expect(document.querySelector(".agent-unavailable-close")).toBeTruthy();
     });
 
+    it("says on a button that only the person can press it", () => {
+        const v = view();
+        const unlock = action("unlock_keyring", "Unlock", { operatorOnly: "Only the person unlocks the keyring." });
+        render(() => <AgentUnavailablePanel view={{ ...v, primary: unlock }} />);
+        expect(screen.getByRole("button", { name: "Unlock" }).getAttribute("data-operator-only")).toBe(unlock.operatorOnly);
+        expect(screen.getByRole("button", { name: "Details" }).hasAttribute("data-operator-only")).toBe(false);
+    });
+
     it("reads the title and the sentence as one block, with the close at its top right and the actions under it", () => {
         for (const width of [1400, 750, 400, 250]) {
             visualWidth = width;

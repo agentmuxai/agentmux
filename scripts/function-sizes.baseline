@@ -61,7 +61,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-832 crates/cef/src/ipc.rs::route_command
+833 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
@@ -73,7 +73,7 @@
 130 crates/cef/src/state/mod.rs::log_host_event
 467 crates/cef/src/ui_tasks/drag.rs::Win32BeginMoveTask::Task::execute
 124 crates/cef/src/ui_tasks/drag.rs::run_macos_native_drag_loop
-780 crates/cef/src/ui_tasks/pane_geometry.rs::SetPaneBoundsViewsTask::Task::execute
+716 crates/cef/src/ui_tasks/pane_geometry.rs::SetPaneBoundsViewsTask::Task::execute
 174 crates/cef/src/ui_tasks/pane_hole_mask.rs::apply_pane_overlay_hole_mask
 293 crates/cef/src/ui_tasks/platform_macos.rs::swizzled_nsapp_send_event
 368 crates/cef/src/ui_tasks/window.rs::CloseWindowTask::Task::execute
@@ -227,7 +227,6 @@
 109 frontend/app/element/ui/CardGrid.tsx::CardGrid
 116 frontend/app/hook/useVoiceInput.ts::createWebSpeechVoiceSession
 109 frontend/app/hook/useWindowDrag.win32.ts::installJsDragListener
-106 frontend/app/notification/notificationitem.tsx::NotificationItem
 108 frontend/app/platform/pane-overlay.ts::flushClip
 171 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
@@ -256,7 +255,7 @@
 141 frontend/app/view/agent/components/MyAgentsList.tsx::MyAgentsList
 128 frontend/app/view/agent/components/SeatRosterImport.tsx::SeatRosterImport
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
-206 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
+203 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
@@ -276,7 +275,7 @@
 173 frontend/app/view/agent/hooks/useSubagentBackfillGate.ts::useSubagentBackfillGate
 185 frontend/app/view/agent/offline/offline-input.ts::createOfflineInput
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
-176 frontend/app/view/agent/quick-fork.ts::quickForkAgent
+166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 138 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode

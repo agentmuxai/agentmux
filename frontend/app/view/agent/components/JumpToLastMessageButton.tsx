@@ -40,7 +40,8 @@ export function JumpToLastMessageButton(props: {
             tone={failed() ? "danger" : undefined}
             class="agent-jump-last-message"
             data-strip-button
-            disabled={ended()}
+            // Not `disabled`: such a button hears no mouse-down, and a click on it moved the focus to the pane.
+            aria-disabled={ended() ? "true" : undefined}
             data-jump-phase={props.phase?.()}
             aria-label={said() ?? t("agentJump.previous")}
             {...tip(

@@ -198,25 +198,25 @@ pub fn install(
             if matches!(ev, WorkerEvent::Exited { .. }) {
                 // Off the loop, so the wait delays no other worker's note.
                 tokio::spawn(note_exit(ev, mstore, work, filestore, config));
-            } else if send_note(ev, mstore, work, filestore, config).await {
-                // Only a note that got past the one-a-minute gap counts as told.
-                if let Some(id) = held {
-                    super::worker_failure_note::note_told(&id);
-                }
+            } else {
+                send_note(ev, held, mstore, work, filestore, config).await;
             }
         }
     });
 }
 
 /// The note for `ev`, queued for its watchers: it leaves at once when nothing else waits for that leader, else with
-/// the others in the leader's window (`note_outbox`). `false` when there was none to send.
-async fn send_note(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filestore: Arc<FileStore>, config: Arc<crate::backend::wconfig::ConfigState>) -> bool {
+/// the others in the leader's window (`note_outbox`). `held` is the held message whose failed try `ev` is, if it is one.
+async fn send_note(ev: WorkerEvent, held: Option<String>, mstore: Arc<Store>, work: Arc<Store>, filestore: Arc<FileStore>, config: Arc<crate::backend::wconfig::ConfigState>) {
     let store = mstore.clone();
     let note = tokio::task::spawn_blocking(move || note_line_for(&store, Some(&work), &filestore, &ev)).await;
-    let Ok(Some(n)) = note else { return false };
-    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key };
+    // Only a note that got past the one-a-minute gap is owed to the lead.
+    let Ok(Some(n)) = note else { return };
+    if let Some(id) = &held {
+        super::worker_failure_note::note_queued(id, n.watchers.len());
+    }
+    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key, about: held };
     let _ = tokio::task::spawn_blocking(move || super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())).await;
-    true
 }
 
 /// How a message held for a watched agent ended, after tries that failed.
@@ -258,7 +258,7 @@ pub fn tell_held_end(mstore: &Store, config: &crate::backend::wconfig::ConfigSta
         return;
     }
     let body = held_end_body(&watched.name, watched.is_worker, end);
-    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None };
+    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None, about: None };
     super::note_outbox::queue(mstore, config, &watched.watchers, &line, agentmux_common::time::now_ms_u64());
 }
 
@@ -271,7 +271,7 @@ async fn note_exit(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filest
     if FAILED_AT.lock().speaks_for_exit(&block_id, heard_at) {
         return;
     }
-    send_note(ev, mstore, work, filestore, config).await;
+    send_note(ev, None, mstore, work, filestore, config).await;
 }
 
 /// An agent the notes are about, and who is told.
@@ -640,6 +640,16 @@ pub fn forget_note_gap(def_id: &str) {
     GAPS.lock().by_worker.remove(def_id);
 }
 
+/// Panes a note arrives at although the global handler can't send to them, for the server's tests: that handler is one
+/// for every test in a process, and whether it has a sender at all depends on which tests ran before.
+#[cfg(any(test, feature = "test-support"))]
+static ARRIVES: LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn let_notes_reach(leader_block: &str) {
+    ARRIVES.lock().insert(leader_block.to_string());
+}
+
 /// What a note to the pane `block_id` is addressed to: its agent's uid, else its id.
 pub(crate) fn note_target(block_id: &str) -> Option<String> {
     crate::backend::reactive::get_global_handler()
@@ -692,6 +702,8 @@ pub(crate) fn deliver(mstore: &Store, config: &crate::backend::wconfig::ConfigSt
         Some(key) => crate::backend::cold_hold::note_or_wait_if_cold(mstore, &config.get_settings().extra, leader_block, &target, key, text),
         None => handler.deliver_system_note(&target, text),
     };
+    #[cfg(any(test, feature = "test-support"))]
+    let sent = sent.or_else(|e| if ARRIVES.lock().contains(leader_block) { Ok(()) } else { Err(e) });
     if let Err(e) = &sent {
         tracing::warn!(leader_block, error = %e, "worker note not delivered");
     }

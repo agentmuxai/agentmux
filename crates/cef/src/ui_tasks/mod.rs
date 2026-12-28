@@ -44,6 +44,8 @@ mod popup;
 mod pane_geometry;
 #[cfg(target_os = "windows")]
 mod snap_preview;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod first_press;
 #[cfg(target_os = "macos")]
 pub mod pane_hole_mask;
 #[cfg(target_os = "macos")]

@@ -19,6 +19,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
 use super::health::TurnActivityTracker;
+use super::waiting_prompt::WaitingPrompt;
 use super::msp_session::{CompactAnswer, Effects, MspSession, PromptOutcome};
 use super::{
     agent_runtime_status, core, BlockControllerRuntimeStatus, BlockInputUnion, Controller, BLOCK_CONTROLLER_MSP,
@@ -197,6 +198,7 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
         cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
         // An answered turn ends a stored sign-in refusal: the pane is no longer signed out.
         core::persist_last_failure(block_id, None, mstore, event_bus);
+        crate::backend::agent_state::clear_launch_mark(block_id, mstore, event_bus);
     }
     if let Some(said) = &fx.sign_in_refused {
         super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);
@@ -863,6 +865,16 @@ impl Controller for MspController {
             }
         }
         Ok(())
+    }
+
+    // A message sent while a turn runs joins it (`turn_start_params`), so only what waits for the session is here.
+    fn take_waiting_typed(&self) -> Vec<String> {
+        WaitingPrompt::take_typed(&mut self.inner.lock().unwrap().session.pending)
+    }
+
+    fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
+        // Its record is Muse's own echo of it, which has not come.
+        WaitingPrompt::take_others(&mut self.inner.lock().unwrap().session.pending, false)
     }
 
     fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {

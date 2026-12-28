@@ -498,6 +498,17 @@ impl WanIdentityStore {
         Self::instance_load(&conn)?.ok_or_else(|| StoreError::Other("wan_instance row missing after mint".into()))
     }
 
+    /// Opens the store as srv does when it starts, with this install's instance. `None` for the instance while the
+    /// keyring is locked: its key can't be read or made yet, and whoever needs it asks [`Self::instance_ensure`] again.
+    pub fn open_for_start(path: &std::path::Path, hostname: &str) -> Result<(Self, Option<WanInstance>), StoreError> {
+        let store = Self::open(path)?;
+        match store.instance_ensure(hostname) {
+            Ok(instance) => Ok((store, Some(instance))),
+            Err(_) if crate::identity::linux_keyring::is_locked() => Ok((store, None)),
+            Err(e) => Err(e),
+        }
+    }
+
     /// This install's instance if it has one, without minting it: for a reader that only asks who this install is.
     pub fn instance_get(&self) -> Result<Option<WanInstance>, StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
@@ -1234,4 +1245,28 @@ mod tests {
             assert!(agentmux_common::owner_only::others_who_can_open(&path).unwrap().is_empty(), "{sddl}");
         }
     }
+
+    /// The instance key is sealed with the Vault key. While the keyring is locked it can't be read, and that is not
+    /// "no instance": the store is still there for later callers, nothing is replaced, and the same instance is back
+    /// once it is unlocked.
+    #[test]
+    fn a_locked_keyring_at_start_keeps_the_store_and_the_same_instance_is_back_once_unlocked() {
+        use crate::backend::vault::seal;
+        use crate::identity::linux_keyring::fake;
+        seal::use_test_key();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wan.db");
+        let made = WanIdentityStore::open(&path).unwrap().instance_ensure("stockroom").unwrap();
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        seal::forget_cached();
+        fake::set_locked(true);
+
+        let (store, instance) = WanIdentityStore::open_for_start(&path, "stockroom").unwrap();
+        assert!(instance.is_none());
+        assert_eq!(fake::dialogs(), 0);
+
+        fake::set_locked(false);
+        assert_eq!(store.instance_ensure("stockroom").unwrap().instance_id, made.instance_id);
+    }
+
 }

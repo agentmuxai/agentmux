@@ -12,8 +12,9 @@
  * Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.5.
  */
 
-import { createSignal } from "solid-js";
+import { createSignal, untrack } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import { readSession, writeSession } from "../reload-persistence";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 
 interface RefusedSend {
@@ -37,12 +38,30 @@ type Send = (text: string, attachments: AttachmentRef[], system?: boolean) => Pr
 
 const [refused, setRefused] = createSignal<ReadonlyMap<string, Kept>>(new Map());
 
+/** The person's kept words are also in the session's storage, which a reload of the window does not empty. */
+const KEPT_KEY = "agentmux:refused-send:";
+
+function update(blockId: string, change: (prev: ReadonlyMap<string, Kept>) => ReadonlyMap<string, Kept>): void {
+    const before = untrack(refused);
+    const after = setRefused(change);
+    if (after !== before) writeSession(KEPT_KEY + blockId, after.get(blockId)?.own);
+}
+
+/** The person's message pane `blockId` had refused when its window was reloaded, taken once. A pane that is only mounted
+ *  again still has it with its row. */
+export function takeRefusedBeforeReload(blockId: string): RefusedSend | undefined {
+    if (untrack(refused).has(blockId)) return undefined;
+    const kept = readSession<RefusedSend>(KEPT_KEY + blockId);
+    if (kept) writeSession(KEPT_KEY + blockId, undefined);
+    return typeof kept?.text === "string" && Array.isArray(kept.attachments) ? kept : undefined;
+}
+
 const isSame = (kept: RefusedSend, text: string, attachments: AttachmentRef[]) =>
     kept.text === text && JSON.stringify(kept.attachments) === JSON.stringify(attachments);
 
 export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
     const slot = send.system ? "system" : "own";
-    setRefused((prev) => {
+    update(blockId, (prev) => {
         // A second refusal adds to the first, so neither message is dropped; the kept message
         // resent and refused again stays as it is.
         const kept = prev.get(blockId) ?? {};
@@ -64,7 +83,7 @@ export function refusedSendOf(blockId: string): RefusedSend | undefined {
 /** The kept message is on its way again, so it is not kept meanwhile: a new refusal keeps it anew. Another message
  *  leaves what is kept where it is. */
 export function takeKeptIfSending(blockId: string, text: string, attachments: AttachmentRef[]): void {
-    setRefused((prev) => {
+    update(blockId, (prev) => {
         const kept = prev.get(blockId);
         const slot = (["system", "own"] as const).find((s) => kept?.[s] && isSame(kept[s], text, attachments));
         if (!slot) return prev;
@@ -77,7 +96,7 @@ export function takeKeptIfSending(blockId: string, text: string, attachments: At
 }
 
 export function forgetRefusedSend(blockId: string): void {
-    setRefused((prev) => {
+    update(blockId, (prev) => {
         if (!prev.has(blockId)) return prev;
         const next = new Map(prev);
         next.delete(blockId);

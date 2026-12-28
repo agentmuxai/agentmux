@@ -65,7 +65,7 @@ export function failureVerdict(f: JudgedFailure, live: FailureLive, now: number)
     // A message that was not sent is still not sent when a turn completes around it: the next send or Dismiss ends it.
     if (saysNotSent(f.data)) return "active";
     // The agent's turns in the other pane complete in this one too, which reads the same conversation. srv takes the
-    // stored refusal back once the agent is no longer open there, and that ends the row (`watchHolderGone`).
+    // stored refusal back once the agent is no longer open there, and that ends the row (`watchElsewhere`).
     if (f.data.code === "open_in_other_pane") return "active";
     const completedSince = live.completedTurnAt != null && live.completedTurnAt > f.at;
     switch (f.data.code) {

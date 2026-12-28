@@ -390,6 +390,25 @@ fn a_refresh_of_the_sign_in_still_stored_is_saved() {
 }
 
 #[test]
+fn signing_out_is_refused_while_the_keyring_is_locked_and_the_sign_in_stays() {
+    use crate::identity::linux_keyring::fake;
+    if ran_in_own_process() {
+        return;
+    }
+    with_store(|store| {
+        store.muxbus_save(&creds("made-up-access-1")).unwrap();
+        fake::set_locked(true);
+        let said = store.muxbus_clear().unwrap_err().to_string();
+        assert!(said.contains("Unlock it first, then sign out."), "{said}");
+        assert_eq!(cred_rows(store, "%"), 1, "nothing of it is removed");
+        fake::set_locked(false);
+        assert_eq!(access_token_of(store).as_deref(), Some("made-up-access-1"));
+        store.muxbus_clear().unwrap();
+        assert_eq!(cred_rows(store, "%"), 0);
+    });
+}
+
+#[test]
 fn a_refresh_that_ends_after_a_sign_out_stores_nothing() {
     if ran_in_own_process() {
         return;

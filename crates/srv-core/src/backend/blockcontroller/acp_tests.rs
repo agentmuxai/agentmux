@@ -682,7 +682,7 @@ async fn a_message_after_two_silent_minutes_replaces_the_unanswered_prompt_inste
 #[tokio::test]
 async fn a_message_while_the_process_is_gone_is_refused_and_not_kept() {
     let c = controller();
-    c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string());
+    c.inner.lock().unwrap().pending_prompt = Some("earlier".to_string().into());
     let err = c.send_input(BlockInputUnion::data(b"later".to_vec()), None).unwrap_err();
     assert!(err.contains("not running"), "{err}");
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("earlier"));
@@ -764,7 +764,7 @@ async fn a_compact_command_is_sent_alone_and_what_waited_goes_after_it() {
     let c = controller();
     let (tx, mut rx) = mpsc::channel::<String>(8);
     c.set_session_for_test(tx, "s1");
-    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string());
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string().into());
     assert_eq!(c.submit_input(BlockInputUnion::data(b"/compact focus on the PR".to_vec())).unwrap(), SendOutcome::Sent);
     let sent: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
     assert_eq!(sent["params"]["prompt"][0]["text"], "/compact focus on the PR");
@@ -854,7 +854,7 @@ async fn spawn_process_runs_the_handshake_and_flushes_the_queued_prompt() {
     .concat()
         + "sleep 3";
     let c = controller();
-    c.inner.lock().unwrap().pending_prompt = Some("hello".to_string());
+    c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
     let dir = std::env::temp_dir().to_string_lossy().to_string();
     c.spawn_process("sh".to_string(), vec!["-c".to_string(), script], dir, HashMap::new()).expect("the stub starts");
     assert_eq!(c.inner.lock().unwrap().proc_status, STATUS_RUNNING);
@@ -950,7 +950,7 @@ async fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() 
         assert!(waiting.starts_with("[USER:FROM=user TS=") && waiting.contains(typed) && waiting.ends_with(jekt), "{waiting}");
     }
     // A bare /compact is refused during the turn, and what waits is left as it was.
-    c.inner.lock().unwrap().pending_prompt = Some(jekt.to_string());
+    c.inner.lock().unwrap().pending_prompt = Some(jekt.to_string().into());
     let err = deliver_agent_message_from(&block, "/compact", None, MessageOrigin::user(), &[], None).unwrap_err();
     assert!(err.contains(TURN_RUNNING), "{err}");
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some(jekt));
@@ -978,10 +978,10 @@ async fn a_compact_command_is_not_queued_for_the_next_start_or_behind_a_model_ch
 fn a_compact_command_is_refused_by_the_queue_itself() {
     let c = controller();
     let mut inner = c.inner.lock().unwrap();
-    let _ = inner.queue("/compact".to_string());
+    let _ = inner.queue("/compact".to_string().into());
     assert!(inner.pending_prompt.is_none(), "not queued for the next start");
     inner.pending_model_choice = Some(PendingModelChoice { asked: "local".to_string(), hosted: "hosted".to_string() });
-    let _ = inner.hold_for_model_choice("/compact keep the plan");
+    let _ = inner.hold_for_model_choice(&"/compact keep the plan".to_string().into());
     assert!(inner.pending_prompt.is_none(), "not held behind a choice");
 }
 

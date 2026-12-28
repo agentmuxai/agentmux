@@ -295,7 +295,7 @@ impl LanDiscovery {
         self.probe_state.answers.wake_if_twice(instances);
     }
 
-    /// The table's entries, as `(endpoint, key in the table)`, for a round of polls.
+    /// The table's entries, as `(key in the table, endpoint)`, for a round of polls.
     pub(super) fn poll_targets(&self) -> Vec<(String, Endpoint)> {
         self.instances.read().iter().map(|(key, e)| (key.clone(), endpoint(e))).collect()
     }
