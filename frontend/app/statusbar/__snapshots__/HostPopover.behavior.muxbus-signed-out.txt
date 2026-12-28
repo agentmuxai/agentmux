@@ -243,7 +243,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-popover-info-notice-icon" aria-hidden="true">
         "🔒"
       <span>
-        "Linux may ask for your keyring password after you sign in — that's AgentMux securely storing your session."
+        "AgentMux keeps your session in your keyring. If it is locked, unlock it before you sign in."
     <div class="status-bar-popover-row" style="justify-content:flex-end">
       <button data-testid="network-settings-link" type="button" class="ui-button ui-tone-quiet ui-button--link">
         "All network settings"
@@ -335,7 +335,7 @@ popover placement=top-end role=dialog aria-label="Host info" class="status-bar-p
       <span class="status-bar-popover-info-notice-icon" aria-hidden="true">
         "🔒"
       <span>
-        "Linux may ask for your keyring password after you sign in — that's AgentMux securely storing your session."
+        "AgentMux keeps your session in your keyring. If it is locked, unlock it before you sign in."
     <div class="status-bar-popover-row" style="justify-content:flex-end">
       <button data-testid="network-settings-link" type="button" class="ui-button ui-tone-quiet ui-button--link">
         "All network settings"

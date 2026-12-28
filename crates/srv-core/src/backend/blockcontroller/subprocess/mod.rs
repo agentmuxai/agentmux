@@ -694,6 +694,17 @@ impl Controller for SubprocessController {
         words
     }
 
+    fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut taken = Vec::new();
+        for queue in [&mut inner.held_after_stop, &mut inner.pending_messages, &mut inner.queued_for_replacement] {
+            super::waiting_typed::take_from(queue, &mut taken, |c| super::waiting_others::WaitingOther::of(&c.message, c.record.as_ref(), false));
+        }
+        inner.unsent_first &= !inner.pending_messages.is_empty();
+        taken
+    }
+
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {
         // SubprocessController doesn't accept raw PTY input — user messages
         // go through spawn_turn() (via AgentInputCommand RPC).

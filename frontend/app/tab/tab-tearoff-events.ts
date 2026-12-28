@@ -9,7 +9,7 @@
 import { onCleanup, onMount } from "solid-js";
 import { getApi } from "@/store/global";
 import { fireAndForget } from "@/util/util";
-import { isMacOS, isWindows } from "@/util/platformutil";
+import { isWindows } from "@/util/platformutil";
 import { WorkspaceService } from "../store/services";
 import {
     computeInsertionPoint,
@@ -250,7 +250,7 @@ export function useTabTearOffEvents(
             // from its own DOM drop on its strip (foreign-drop.ts).
             const ownLabel = await getApi().getWindowLabel();
             if (!mounted) return;
-            if (isMacOS()) trackOrDispose(letTabsLeave(ownLabel, (tabId) => leavingNow(tabId, ownLabel, tabIds())));
+            trackOrDispose(letTabsLeave(ownLabel, (tabId) => leavingNow(tabId, ownLabel, tabIds())));
             trackOrDispose(
                 acceptWindowTabsFromOtherWindows(ownLabel, {
                     accepts: (e) => overStrip(e.clientY),

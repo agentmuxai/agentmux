@@ -54,6 +54,16 @@ pub enum ForkHistory {
 /// conversation whatever the pane shows, so only the pane's history is cut.
 pub const FORK_COPY_MAX_BYTES: i64 = 64 << 20;
 
+/// A copy made with no key to sign it for the fork would lose the person's mark on those lines for good, so none is
+/// made until the keyring is unlocked. Checked before anything is written, and by a fork that is to carry history before
+/// it is made at all. The word in front is what the pane knows this refusal by.
+pub fn refuse_without_history_key() -> Result<(), String> {
+    if crate::backend::transcript::origin_sig::key_out_of_reach() {
+        return Err("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork.".to_string());
+    }
+    Ok(())
+}
+
 /// Copy the parent's transcript into the fork's zone in `gfs`, when the
 /// fork continues `session_id`, the session the parent's transcript ends in.
 /// `session_id_field` is the provider's session field in its stream events.
@@ -87,6 +97,7 @@ fn copy_parent_history_capped(
     if session_id.trim().is_empty() || session_id_field.is_empty() {
         return Err("copyforkhistory: no session to fork".to_string());
     }
+    refuse_without_history_key()?;
     let (parent, fork) = (agent_current_zone(parent_id), agent_current_zone(fork_id));
     let Some(last) = last_session(gfs, &parent, session_id_field)? else {
         return Ok(ForkHistory::NoParentHistory);
@@ -161,7 +172,10 @@ fn write_sealed_mark(gfs: &FileStore, fork_zone: &str, parent: &str, runtime: Wr
     mark["from"] = serde_json::json!(parent);
     mark["runtime"] = serde_json::json!(runtime_name);
     mark["upto"] = serde_json::json!(upto);
-    mark["sig"] = serde_json::json!(sign_fork_mark(fork, parent, runtime, upto));
+    // With no key yet (a locked keyring) the mark is left unsigned: the pass that seals older marks signs it after the unlock.
+    if let Some(sig) = sign_fork_mark(fork, parent, runtime, upto) {
+        mark["sig"] = serde_json::json!(sig);
+    }
     write_zone_file(gfs, fork_zone, FORK_MARK_FILE, mark.to_string().as_bytes())
 }
 
@@ -199,13 +213,23 @@ pub fn seal_existing_forks(gfs: &FileStore, mstore: &crate::backend::storage::st
 
 /// A fork made before its mark named where the copy came from: the mark gets it now, signed. The copied part isn't
 /// bounded here (the whole transcript is taken as the copy), so `runtime` must be the less trusted of the parent's and the
-/// fork's. `true` when the mark was written; `false` when it is already sealed or the zone is no fork's.
+/// fork's. `true` when the mark was written; `false` when it carries a signature, the zone is no fork's, or there is no
+/// key.
 pub fn seal_existing_fork(gfs: &FileStore, fork_id: &str, parent_id: &str, runtime: WriterRuntime) -> bool {
+    // With no key nothing can be signed, and writing would only replace one unsigned mark with another. The pass after
+    // the unlock comes back to it.
+    if crate::backend::transcript::origin_sig::key_out_of_reach() {
+        return false;
+    }
     if !is_valid_definition_id(parent_id) || !is_valid_definition_id(fork_id) || parent_id == fork_id {
         return false;
     }
     let zone = agent_current_zone(fork_id);
-    if gfs.read_file(&zone, FORK_MARK_FILE).ok().flatten().is_none() || fork_history_cover(gfs, &zone).is_some() {
+    let Some(mark) = gfs.read_file(&zone, FORK_MARK_FILE).ok().flatten() else { return false };
+    // A signed mark stays as it is, also when its signature doesn't hold here: the key is another run's or is gone (a
+    // file store, a key that was reset), and writing would replace what the mark records with what is true today. A
+    // mark that doesn't hold is read as a container's history, the least trusted.
+    if serde_json::from_slice::<serde_json::Value>(&mark).is_ok_and(|m| m.get("sig").is_some_and(|sig| sig.is_string())) {
         return false;
     }
     let Some(upto) = transcript_len(gfs, &zone) else { return false };
@@ -382,6 +406,7 @@ fn copy_older_session_history_capped(
     if session_id.trim().is_empty() || session_id_field.is_empty() || end <= 0 {
         return Err("copyforkhistory: no session to fork".to_string());
     }
+    refuse_without_history_key()?;
     let fork = agent_current_zone(fork_id);
     let Some(output) = gfs.stat(src_zone, OUTPUT_FILE).map_err(|e| format!("stat transcript: {e}"))? else {
         return Ok(ForkHistory::NoParentHistory);

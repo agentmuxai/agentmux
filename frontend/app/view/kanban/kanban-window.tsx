@@ -11,6 +11,8 @@ import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, t
 
 import { Key } from "@/util/keyed";
 
+import { dropWork, queueFirstView, queueRelayout, queueView, type KeptCard, type Relayout } from "./kanban-window-frame";
+
 /** A list this long or shorter is drawn whole. */
 export const WINDOW_MIN = 60;
 /** On a board with more tasks than this, a shorter list is windowed too (`LARGE_BOARD_WINDOW_MIN`): many short
@@ -188,53 +190,36 @@ function createPageSync(wrap: () => HTMLElement, layout: ReturnType<typeof creat
     let scroller: HTMLElement | null = null;
     // Screen pixels to a layout pixel, as the last update found them.
     let zoom = 1;
-    const update = () => {
+    // Reads now and writes after: every list's reads come before any list's writes (kanban-window-frame.ts).
+    const read = () => {
         const el = wrap();
         if (!el) return;
         scroller = scrollerOf(el);
         const w = el.getBoundingClientRect();
         zoom = zoomOf(el, w);
         const s = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-        layout.setGap(parseFloat(getComputedStyle(el).rowGap) || 0);
-        layout.setView({ top: (s.top - w.top) / zoom, bottom: (s.bottom - w.top) / zoom });
+        const gap = parseFloat(getComputedStyle(el).rowGap) || 0;
+        return () => {
+            layout.setGap(gap);
+            layout.setView({ top: (s.top - w.top) / zoom, bottom: (s.bottom - w.top) / zoom });
+        };
     };
-    let queued = false;
-    const later = () => {
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(() => {
-            queued = false;
-            update();
-        });
-    };
+    const later = () => queueView(read);
 
     // A card's height changed: lay the list out again, keeping the card at the top of the view where it was.
-    let remeasure = false;
-    const relayout = () => {
-        remeasure = false;
-        let anchor: HTMLElement | undefined;
-        let before = 0;
-        if (scroller) {
+    const relayout: Relayout = {
+        kept: (): KeptCard | undefined => {
+            if (!scroller) return;
             const edge = scroller.getBoundingClientRect().top;
             for (const el of wrap().querySelectorAll<HTMLElement>(":scope > .kanban-window__item")) {
                 const r = el.getBoundingClientRect();
-                if (r.bottom > edge) {
-                    anchor = el;
-                    before = r.top;
-                    break;
-                }
+                if (r.bottom > edge) return { scroller, el, top: r.top, zoom };
             }
-        }
-        layout.relayout();
-        if (anchor?.isConnected && scroller) {
-            const moved = (anchor.getBoundingClientRect().top - before) / zoom;
-            if (Math.abs(moved) >= 1) scroller.scrollTop += moved;
-        }
+        },
+        apply: () => layout.relayout(),
     };
     const note = (key: string, h: number) => {
-        if (!layout.measured(key, h) || remeasure) return;
-        remeasure = true;
-        requestAnimationFrame(relayout);
+        if (layout.measured(key, h)) queueRelayout(relayout);
     };
     const ro =
         typeof ResizeObserver === "function"
@@ -255,8 +240,9 @@ function createPageSync(wrap: () => HTMLElement, layout: ReturnType<typeof creat
         document.addEventListener("scroll", onScroll, { capture: true, passive: true });
         window.addEventListener("resize", later);
         ro?.observe(wrap());
-        update();
+        queueFirstView(read);
         onCleanup(() => {
+            dropWork(read, relayout);
             document.removeEventListener("scroll", onScroll, { capture: true });
             window.removeEventListener("resize", later);
             ro?.disconnect();

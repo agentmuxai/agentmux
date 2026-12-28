@@ -83,9 +83,9 @@ describe("a locked keyring", () => {
 });
 
 describe("muxbusSignOutWarning", () => {
-    it("asks while the keyring is locked: the sign-in is kept, and signing out deletes it", () => {
+    it("says while the keyring is locked that signing out waits for the unlock", () => {
         for (const state of ["keyring_locked", "connected"] as const) {
-            expect(muxbusSignOutWarning(at(state, { keyring_locked: true }))).toContain("unlocking the keyring");
+            expect(muxbusSignOutWarning(at(state, { keyring_locked: true }))).toContain("Unlock the keyring first, then sign out");
         }
     });
 

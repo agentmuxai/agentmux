@@ -3,7 +3,8 @@
 
 /**
  * One part's panel (docs/specs/SPEC_STATUS_BAR_SEPARATE_ITEMS_2026_12_17.md): the rows of that part only.
- * The ended panel is those rows and no button. The Vault panel is operator-only.
+ * The ended panel is those rows and no button. The Vault panel is operator-only. The tasks panel lists its tasks
+ * (TaskRows.tsx) once srv has sent them.
  */
 
 import { AnchoredPopover, type PopoverAnchor } from "@/app/element/anchored-popover";
@@ -11,10 +12,11 @@ import { Button } from "@/app/element/ui";
 import { useTick } from "@/app/hook/useTick";
 import { isParkedItem } from "@/app/notification/attention-go";
 import { attentionTint } from "@/app/notification/attention-list";
-import { createMemo, For, Show, type Accessor, type JSX } from "solid-js";
+import { createMemo, For, Match, Show, Switch, type Accessor, type JSX } from "solid-js";
 import type { Summary, SummaryRow } from "./summary";
 import type { PartId } from "./summary-kinds";
 import { endedLine, goesAheadText, rowButton, rowButtonLabel, SUMMARY_TEXT } from "./summary-text";
+import { TaskRows } from "./TaskRows";
 import { waitedFor } from "./waited-for";
 
 export type PanelPart = Exclude<PartId, "agents"> | "ended";
@@ -60,6 +62,14 @@ function RowView(props: { row: SummaryRow; now: number; go: (row: SummaryRow) =>
     );
 }
 
+function PartRows(props: { rows: SummaryRow[]; now: number; go: (row: SummaryRow) => void }): JSX.Element {
+    return (
+        <ul class="attention-list-rows">
+            <For each={props.rows}>{(row) => <RowView row={row} now={props.now} go={props.go} />}</For>
+        </ul>
+    );
+}
+
 function EndedRows(props: { summary: Accessor<Summary>; now: number }): JSX.Element {
     return (
         <ul class="attention-list-rows">
@@ -86,6 +96,8 @@ export const SummaryPopover = (props: SummaryPopoverProps): JSX.Element => {
     const now = createMemo(() => (tick(), Date.now()));
     const part = () => (props.part === "ended" ? undefined : props.summary().parts.find((item) => item.id === props.part));
     const title = () => (props.part === "ended" ? SUMMARY_TEXT.ended : SUMMARY_TEXT.section[props.part]);
+    // The tasks panel's list is headed by what its rows are, not by the panel's own name again.
+    const listTitle = () => (props.part === "tasks" ? SUMMARY_TEXT.needYou : title());
     const count = () => (props.part === "ended" ? props.summary().ended.length : (part()?.count ?? 0));
     const vault = () => props.part === "vault";
     const go = (row: SummaryRow) => {
@@ -110,11 +122,16 @@ export const SummaryPopover = (props: SummaryPopoverProps): JSX.Element => {
                 </span>
             </div>
             <div class="attention-list-sections">
-                <section class="attention-list-section" aria-label={title()} data-operator-only={vault() ? "" : undefined} data-operator-item={vault() ? "" : undefined}>
-                    <h3 class="attention-list-section-title">{title()}</h3>
-                    <Show when={props.part === "ended"} fallback={<ul class="attention-list-rows"><For each={part()?.rows ?? []}>{(row) => <RowView row={row} now={now()} go={go} />}</For></ul>}>
-                        <EndedRows summary={props.summary} now={now()} />
-                    </Show>
+                <section class="attention-list-section" aria-label={listTitle()} data-operator-only={vault() ? "" : undefined} data-operator-item={vault() ? "" : undefined}>
+                    <h3 class="attention-list-section-title">{listTitle()}</h3>
+                    <Switch fallback={<PartRows rows={part()?.rows ?? []} now={now()} go={go} />}>
+                        <Match when={props.part === "ended"}>
+                            <EndedRows summary={props.summary} now={now()} />
+                        </Match>
+                        <Match when={props.part === "tasks"}>
+                            <TaskRows now={now()} go={go} fallback={<PartRows rows={part()?.rows ?? []} now={now()} go={go} />} />
+                        </Match>
+                    </Switch>
                 </section>
             </div>
         </AnchoredPopover>

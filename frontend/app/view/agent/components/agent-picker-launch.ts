@@ -20,7 +20,7 @@ import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
-import { copyForkHistory } from "../quick-fork";
+import { copyForkHistory, forkCarriesHistory } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
 import type { SwitchToExistingResult } from "./MyAgentsList";
 import { switchToExistingAgent } from "./agent-switch";
@@ -78,6 +78,17 @@ function reattachFolder(row: RecentSessionRow, def: AgentDefinition): string | u
     const saved = row.working_directory?.trim();
     if (saved) return saved;
     return hasRun(row) ? `~/.agentmux/agents/${pathSlug(def.name)}` : undefined;
+}
+
+/** The fork of a row's agent. One that is to carry the row's conversation says so before anything is made: srv makes
+ *  nothing when a locked keyring would leave its history behind. */
+async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLabel: string) {
+    const providerId = row.session_id ? (getProvider(await resolveEffectiveLaunchProvider(def))?.id ?? "") : "";
+    return RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
+        source_id: row.definition_id,
+        branch_label: branchLabel,
+        ...(forkCarriesHistory(row.session_id ?? "", providerId) ? { carries_history: true } : {}),
+    });
 }
 
 /**
@@ -246,10 +257,7 @@ export function createPickerLaunch(
         if (!def) return;
         setLaunching(row.definition_id);
         try {
-            const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
-                source_id: row.definition_id,
-                branch_label: branchLabel,
-            });
+            const forkedDef = await forkFromRow(def, row, branchLabel);
             // refreshOpenDefinitions after fork so the new def won't
             // also show as "active" before it's actually launched.
             refreshOpenDefinitions();

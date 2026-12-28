@@ -228,6 +228,7 @@ function MuxBusRow(props: StateProps): JSX.Element {
                                 <Button
                                     density="compact"
                                     style={{ "margin-left": "6px" }}
+                                    data-operator-only="Only the person at this computer unlocks the keyring."
                                     onClick={() => unlockMuxBusKeyring().catch((e) => console.warn("muxbus: unlock was not asked", e))}
                                 >
                                     {tr("muxbusDelivery.unlock")}

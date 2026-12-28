@@ -92,10 +92,12 @@ describe("CrossWindowDropOverlay", () => {
         expect(moveTabToWorkspace).not.toHaveBeenCalled();
     });
 
-    it("in the source window, drops the layout of a tab that left", async () => {
+    // The other window claims the drop before the person is asked about unsaved text, and "Keep" leaves the tab here.
+    // A tab that does leave takes its layout with it (installLayoutModelEviction).
+    it("in the source window, leaves the layout of the tab alone: it may still stay", async () => {
         await mounted("win-source");
         listeners["cross-drag-end"](end({ dragType: "tab", payload: { tabId: "t1" } }));
-        expect(deleteLayoutModelForTab).toHaveBeenCalledWith("t1");
+        expect(deleteLayoutModelForTab).not.toHaveBeenCalled();
         expect(moveTabToWorkspace).not.toHaveBeenCalled();
     });
 });

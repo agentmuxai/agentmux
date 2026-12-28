@@ -107,6 +107,20 @@ pub(crate) fn listed_within_answer_ttl(id: &str, now: i64) -> bool {
     LIVE_ANSWERS.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|at| now - at <= ANSWER_TTL_SECS)
 }
 
+/// Whether an answer about `id` is still kept, so that classifying it again asks nobody.
+pub(crate) fn answer_kept(id: &str) -> bool {
+    cached(id, agentmux_common::time::now_secs()).is_some()
+}
+
+/// Whether this machine has its own record of `id`: the account listed it before, or it is paired, pinned or ticked
+/// here. Being announced on the network makes none of these.
+pub(crate) fn recorded(wan: &WanIdentityStore, pins: &[String], id: &str) -> bool {
+    wan.lan_live_at(id).ok().flatten().is_some()
+        || wan.lan_pairing_get(id).ok().flatten().is_some()
+        || wan.lan_grant_get(id).is_ok_and(|g| g.watch)
+        || pins.iter().any(|p| p == id)
+}
+
 /// From this age on, a listing that something open rests on is asked about again, so it does not run out between two
 /// answers.
 const RENEW_AFTER_SECS: i64 = 480;

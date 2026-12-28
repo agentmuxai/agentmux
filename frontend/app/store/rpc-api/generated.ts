@@ -532,6 +532,8 @@ import type { IdentityAccount } from "@/types/rpc/IdentityAccount";
 import type { IdentityAccountAvailabilityResult } from "@/types/rpc/IdentityAccountAvailabilityResult";
 import type { IdentityAccountMoveAgentsReq } from "@/types/rpc/IdentityAccountMoveAgentsReq";
 import type { IdentityAccountMoveAgentsResult } from "@/types/rpc/IdentityAccountMoveAgentsResult";
+import type { IdentityAccountSetAddressReq } from "@/types/rpc/IdentityAccountSetAddressReq";
+import type { IdentityAccountSetAddressResult } from "@/types/rpc/IdentityAccountSetAddressResult";
 import type { IdentityAccountSetFailoverReq } from "@/types/rpc/IdentityAccountSetFailoverReq";
 import type { IdentityAccountSetFailoverResult } from "@/types/rpc/IdentityAccountSetFailoverResult";
 import type { IdentityAccountSignedInReq } from "@/types/rpc/IdentityAccountSignedInReq";
@@ -2388,6 +2390,7 @@ export const GeneratedApi = {
       finished_limit?: number;
       boards_only?: boolean;
       counts_only?: boolean;
+      needs_tasks?: boolean;
       index_only?: boolean;
     },
     opts?: RpcOpts
@@ -4179,6 +4182,14 @@ export const GeneratedApi = {
     opts?: RpcOpts
   ): Promise<IdentityAccountSignedInResult> {
     return client.rpcCall("identity.account.signed_in", data, opts);
+  },
+  // command "identity.account.set_address"
+  IdentityAccountSetAddressCommand(
+    client: RpcClient,
+    data: IdentityAccountSetAddressReq,
+    opts?: RpcOpts
+  ): Promise<IdentityAccountSetAddressResult> {
+    return client.rpcCall("identity.account.set_address", data, opts);
   },
   // command "identity.account.set_failover"
   IdentityAccountSetFailoverCommand(

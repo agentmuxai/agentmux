@@ -39,6 +39,8 @@ import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { accountsCanAddAnother } from "../providers/add-another-account";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { waitsForKeyring } from "./keyring-wait";
 import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
 import type { LogFn } from "../../../agent-model/types";
 import type { UseAgentControllerStatus } from "../hooks/useAgentControllerStatus";
@@ -102,6 +104,8 @@ interface UseAgentUnavailableOptions {
         signInAnother: () => void;
         /** The address the agent is signed in with, when it is known. */
         authEmail: () => string | undefined;
+        /** Set when that address was typed by hand, so it says nothing about the kind of account. */
+        address?: () => { value: string } | undefined;
     };
     offline: ReturnType<typeof useOfflineInput>;
     /** The pane's daily-cap card, when it is at the cap. */
@@ -190,6 +194,7 @@ function readFacts(args: {
     const phase = opts.paneModel.state.turnPhase;
     return {
         now: args.now,
+        keyringLocked: waitsForKeyring(opts.blockId),
         provider: opts.provider()?.displayName ?? "the model",
         failure: data
             ? {
@@ -246,7 +251,7 @@ function readFacts(args: {
         workspaceAccount:
             opts.providerId() === "agy" &&
             !routeChosenByHand(meta?.["cmd:env"]) &&
-            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
+            (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.address?.()?.value ? undefined : opts.account.authEmail()) === "workspace"),
         turnRunning: workingFromPhase(phase) || (opts.offline.releasing?.() ?? false),
         heldAutoReleases: opts.offline.willAutoRelease(),
     };
@@ -381,7 +386,7 @@ async function startAgent(
     setBusy(true);
     setRefused(undefined);
     try {
-        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId });
+        await RpcApi.AgentStartCommand(TabRpcClient, { agent_id: opts.agentId, block_id: opts.blockId });
     } catch (e) {
         setRefused(e instanceof Error ? e.message : String(e));
     } finally {
@@ -489,6 +494,10 @@ function actOn(
     e?: MouseEvent
 ): void {
     switch (id) {
+        case "unlock_keyring":
+            // The system's own dialog. The pane starts on its own once the keyring is open.
+            void unlockMuxBusKeyring().catch((err) => acts.setRefused(reasonOf(err)));
+            return;
         case "start":
         case "try_again":
             acts.startAgent();
@@ -608,6 +617,7 @@ function buildView(
             label,
             title,
             ...(id === "dismiss" ? { close: true } : {}),
+            ...(id === "unlock_keyring" ? { operatorOnly: "Only the person at this computer unlocks the keyring." } : {}),
             ...(id === d.primary && (id === "start" || id === "try_again") ? { disabled: state.startBusy() } : {}),
             onClick: (e?: MouseEvent) => actOn(acts, opts, d, id, e),
         };

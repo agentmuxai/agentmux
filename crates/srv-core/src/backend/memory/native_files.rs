@@ -127,9 +127,14 @@ pub fn agent_claude_config_dir_checked(mstore: &crate::backend::storage::store::
 
 /// Why a write is refused for an agent whose environment can't be read.
 pub fn unreadable_env_write_refusal(agent_id: &str) -> String {
+    let (why, fix) = if crate::identity::linux_keyring::keeps_the_vault_key() {
+        ("the keyring is locked", "Unlock your keyring with Unlock in the Vault and try again")
+    } else {
+        ("it is sealed with a Vault key this AgentMux does not have", "Restore the Vault key and try again")
+    };
     format!(
-        "agent {agent_id}'s environment can't be read (it is sealed with a Vault key this AgentMux does not have), so its memory folder \
-         can't be told from another account's; nothing is written. Restore the Vault key and try again"
+        "agent {agent_id}'s environment can't be read ({why}), so its memory folder can't be told from another account's; nothing is \
+         written. {fix}"
     )
 }
 

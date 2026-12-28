@@ -327,7 +327,7 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
 /// person typed can go: `withdrawn: false` is "too late" or "not one you can take back", and nothing has changed.
 pub(crate) fn agent_withdraw(ctx: &RpcContext, cmd: &CommandAgentWithdrawData) -> Result<AgentWithdrawResult, String> {
     super::window_only(ctx)?;
-    Ok(AgentWithdrawResult { withdrawn: blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id) })
+    Ok(AgentWithdrawResult { withdrawn: crate::server::leaving_pane::withdraw(&cmd.blockid, &cmd.message_id) || blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id) })
 }
 
 /// `subprocessspawn`: run the CLI for one turn in the block's subprocess controller, creating it if needed.
@@ -418,6 +418,9 @@ pub(crate) async fn agent_input(deps: &AgentTurnDeps, ctx: &RpcContext, cmd: Com
         crate::server::app_api::person_activity::note(agentmux_common::time::now_ms());
     }
     tracing::info!(block_id = %cmd.blockid, "AgentInput");
+    if let Some(answer) = crate::server::leaving_pane::catch(deps, &cmd) {
+        return answer;
+    }
     // Authoritative hidden-window gate for ambient digest reads
     // (next_prompt_suggestion / activity_summary / activity_watcher)
     // — set here, not reconstructed from transcript bytes. See

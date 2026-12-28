@@ -14,7 +14,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 
 import type { AccountAvailability } from "@/types/rpc/AccountAvailability";
 
-import type { KanbanCountsAnswer, KanbanNeedsCounts } from "./kanban-types";
+import type { KanbanCountsAnswer, KanbanNeedsCounts, KanbanTask } from "./kanban-types";
 
 export const COUNTS_BURST_MS = 300;
 export const COUNTS_MIN_GAP_MS = 1_000;
@@ -68,9 +68,12 @@ export function needsCountFromCounts(
 }
 
 export interface CountsFollower {
-    onCounts: (counts: KanbanNeedsCounts) => void;
+    /** `tasks` are the counted ones, when a follower wants them and srv sends them; else null. */
+    onCounts: (counts: KanbanNeedsCounts, tasks: KanbanTask[] | null) => void;
     onError?: (err: unknown) => void;
     pollMs?: number;
+    /** Also wants the counted tasks (the status bar's open tasks panel): reads ask for them while one does. */
+    wantsTasks?: boolean;
 }
 
 const followers = new Set<CountsFollower>();
@@ -85,8 +88,13 @@ let lastDone = 0;
 let lastStart = 0;
 let burstStart = 0;
 let latest: KanbanNeedsCounts | null = null;
+let latestTasks: KanbanTask[] | null = null;
 let signature = "";
 let stale = false;
+
+function tasksWanted(): boolean {
+    return [...followers].some((f) => f.wantsTasks);
+}
 
 async function read(): Promise<void> {
     if (inflight) {
@@ -95,24 +103,35 @@ async function read(): Promise<void> {
     }
     inflight = true;
     lastStart = Date.now();
+    const withTasks = tasksWanted();
     try {
         const answer = (await RpcApi.KanbanListCommand(TabRpcClient, {
             board: "all",
             counts_only: true,
+            ...(withTasks ? { needs_tasks: true } : {}),
         })) as unknown as KanbanCountsAnswer;
         const counts = answer.counts ?? { needs_by_board: {}, unavailable: [] };
         latest = counts;
-        const next = JSON.stringify(counts);
+        // One answer carries the number and its tasks, so the two can't disagree.
+        latestTasks = (withTasks && answer.tasks) || null;
+        const next = JSON.stringify([counts, latestTasks?.map((t) => [t.id, t.v]) ?? null]);
         if (next !== signature) {
             signature = next;
-            for (const f of [...followers]) f.onCounts(counts);
+            for (const f of [...followers]) f.onCounts(counts, latestTasks);
         }
     } catch (err) {
+        // The next good answer is news again, whatever it says.
+        latestTasks = null;
+        signature = "";
         for (const f of [...followers]) f.onError?.(err);
     } finally {
         inflight = false;
         lastDone = Date.now();
-        if (again) {
+        if (!withTasks && tasksWanted()) {
+            // Somebody began to want the tasks while this read was out: they don't wait for the next change.
+            again = false;
+            void read();
+        } else if (again) {
             again = false;
             readAfterBurst();
         }
@@ -184,8 +203,11 @@ export function followCounts(follower: CountsFollower): () => void {
     if (!unsub) unsub = onMuxEvent(WpsEvent.WorkQueueChanged, readAfterBurst);
     if (!unwatch) unwatch = onAttention(onAttentionChange);
     setPoll();
-    if (latest) follower.onCounts(latest);
-    if (latest && attentionLevel() === "away") {
+    if (latest) follower.onCounts(latest, latestTasks);
+    if (follower.wantsTasks && !latestTasks) {
+        // The person opened the panel: read now, not after the gap between reads.
+        void read();
+    } else if (latest && attentionLevel() === "away") {
         stale = true;
     } else if (!inflight && (!latest || Date.now() - lastDone >= COUNTS_MIN_GAP_MS)) {
         void read();
@@ -193,6 +215,10 @@ export function followCounts(follower: CountsFollower): () => void {
     return () => {
         followers.delete(follower);
         setPoll();
+        if (follower.wantsTasks && !tasksWanted()) {
+            latestTasks = null;
+            signature = "";
+        }
         if (followers.size > 0) return;
         unsub?.();
         unsub = null;
@@ -221,5 +247,6 @@ export function resetCountsFollowing(): void {
     inflight = again = stale = false;
     lastDone = lastStart = burstStart = 0;
     latest = null;
+    latestTasks = null;
     signature = "";
 }

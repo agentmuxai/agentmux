@@ -28,7 +28,7 @@ fn elsewhere_refusal(state: &AppState, agent_ref: &str) -> Option<String> {
     let route = agentmux_common::slug::agent_route_name(wanted);
     let mut listed_as = None;
     let mut computers = std::collections::BTreeSet::new();
-    for peer in state.lan_discovery.get_all_instances() {
+    for peer in state.lan_discovery.listed_instances() {
         if let Some(name) = peer.agents.iter().find(|a| a.eq_ignore_ascii_case(wanted) || a.eq_ignore_ascii_case(&route)) {
             listed_as.get_or_insert_with(|| name.clone());
             computers.insert(peer.hostname.trim().to_string());
@@ -341,7 +341,7 @@ pub(super) fn launch_env(
     // An environment that can't be read (sealed with a Vault key this AgentMux does not have) stops the launch: an agent
     // started without it would run against the provider's defaults instead of the endpoint and keys it was given.
     let env_blob = mstore.agent_content_get(&agent.id, "env").map_err(|e| {
-        format!("{}'s environment can't be read: {e}. The agent is not started without it; restore the Vault key and open it again", agent.name)
+        format!("{}'s environment can't be read: {e}. The agent is not started without it; {}", agent.name, crate::identity::linux_keyring::vault_key_fix())
     })?;
     if let Some(env_blob) = env_blob {
         // Read the way the My Agents editor shows it (`backend::agent_env`): comments

@@ -140,6 +140,9 @@ pub(super) async fn gated_spawn_env(
 /// Show a refusal that happened before any process ran in the pane: the raw frame in the output log, plus the
 /// classified failure the recovery row reads.
 pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &str) {
+    if !crate::server::carried_messages::is_news(message) {
+        return;
+    }
     let AgentTurnDeps { mstore, broker, filestore_gate, event_bus_gate, .. } = deps.clone();
     let error_frame = serde_json::json!({
         "type": "result",
