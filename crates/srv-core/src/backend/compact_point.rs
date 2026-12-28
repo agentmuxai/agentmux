@@ -50,7 +50,7 @@ pub struct CompactPoint {
 
 /// Whether AgentMux compacts agents of `harness`.
 pub fn takes(harness: &str) -> bool {
-    providers::get_provider(providers::resolve_provider_alias(harness)).is_some_and(|p| p.controller_type == ControllerType::Acp)
+    providers::get_provider(harness).is_some_and(|p| p.controller_type == ControllerType::Acp)
 }
 
 /// Whether `value` can be a point.
@@ -90,7 +90,8 @@ fn resolve(own: Option<u64>, harness: Option<u64>, default: u64) -> CompactPoint
 
 /// The point now for the agent `uid` on `harness`.
 pub fn point(store: Option<&Store>, uid: Option<&str>, harness: &str) -> CompactPoint {
-    let key = format!("{}:{}", providers::SETTING_COMPACT_AT, providers::resolve_provider_alias(harness));
+    let id = providers::get_provider(harness).map_or(harness, |p| p.id);
+    let key = format!("{}:{id}", providers::SETTING_COMPACT_AT);
     let own = store.zip(uid).and_then(|(store, uid)| own(store, uid));
     resolve(own, providers::live_setting_u64(&key), providers::compact_at_setting())
 }

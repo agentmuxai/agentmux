@@ -160,20 +160,56 @@ pub(super) fn trusted_folders_text(existing: &str, folder: &str) -> Option<Strin
     Some(format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
 }
 
+/// In a container the record of what AgentMux seeded is a line of the patch itself: the file is all a later start reads.
+const CONTAINER_SEED: &str = "# AgentMux seeded:";
+
 /// `cordis.patch.yml` for a DeepSeek Harness whose home is in a container: the file's text when there is none (the upload off, and
 /// the compaction ratio `compact_at` asks for). One the container's home already has is the person's or an earlier start's: the
-/// compaction ratio is added when it has none, a ratio in it stays (the seed's record of what AgentMux wrote is the host's,
-/// `read_dsh_seed`), and nothing else is changed; if it does not turn the session-log upload off, that is logged. `None`: leave it.
+/// ratio AgentMux wrote follows `compact_at`, a ratio a person wrote stays, and nothing else is changed but the model default it
+/// lacks; if it does not turn the session-log upload off, that is logged. `None`: leave it.
 pub(super) fn dsh_container_patch(existing: Option<&str>, compact_at: u64) -> Option<String> {
     let want = dsh_compact_seed(compact_at);
     let Some(text) = existing.filter(|text| !text.trim().is_empty()) else {
-        return Some(fresh_dsh_patch(want.as_ref()).text);
+        return Some(with_container_seed(fresh_dsh_patch(want.as_ref())));
     };
     if !text.contains("session-log-deepseek") {
         tracing::warn!("the container's cordis.patch.yml does not turn the DeepSeek session-log upload off; it is the person's file and is left as it is");
     }
-    let next = edit_dsh_patch(text, want.as_ref(), &DshSeed { threshold: None, retain: None, acp_model: None })?.text;
+    let (body, seeded) = read_container_seed(text);
+    let next = with_container_seed(edit_dsh_patch(&body, want.as_ref(), &seeded)?);
     (next != text).then_some(next)
+}
+
+/// The patch without its record line, and what that line says AgentMux wrote. A file seeded before the record was kept holds
+/// AgentMux's comment and no record: the ratio `agent:compactat` asks for now is then taken as AgentMux's.
+fn read_container_seed(text: &str) -> (String, DshSeed) {
+    let mut seeded = DshSeed { threshold: None, retain: None, acp_model: None };
+    let Some(record) = text.lines().find(|line| line.starts_with(CONTAINER_SEED)) else {
+        if text.contains(RATIO_COMMENT) {
+            if let Some((threshold, retain)) = dsh_compact_seed(crate::backend::providers::compact_at_setting()) {
+                seeded.threshold = Some(threshold);
+                seeded.retain = retain;
+            }
+        }
+        return (text.to_string(), seeded);
+    };
+    let value = |name: &str| record.split_whitespace().find_map(|word| word.strip_prefix(name)).filter(|v| !v.is_empty()).map(str::to_string);
+    seeded.threshold = value("thresholdRatio=");
+    seeded.retain = value("retainRatio=");
+    let body: Vec<String> = text.lines().filter(|line| !line.starts_with(CONTAINER_SEED)).map(str::to_string).collect();
+    (join_lines(&body), seeded)
+}
+
+fn with_container_seed(written: DshWritten) -> String {
+    let DshWritten { mut text, threshold, retain, .. } = written;
+    if threshold.is_none() && retain.is_none() {
+        return text;
+    }
+    if !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!("{CONTAINER_SEED} thresholdRatio={} retainRatio={}\n", threshold.unwrap_or_default(), retain.unwrap_or_default()));
+    text
 }
 
 /// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
@@ -886,6 +922,25 @@ mod tests {
         let env = HashMap::from([("PATH".to_string(), empty.path().to_string_lossy().into_owned())]);
         assert!(check_runtime("dsh", &env).is_ok(), "no node on the PATH: the spawn says so");
         assert!(check_runtime("claude", &env).is_ok());
+    }
+
+    #[test]
+    fn a_containers_ratio_follows_the_point_and_a_persons_stays() {
+        let first = dsh_container_patch(None, 600_000).unwrap();
+        assert_eq!(dsh_container_patch(Some(&first), 600_000), None, "the same point changes nothing");
+        let lower = dsh_container_patch(Some(&first), 200_000).expect("a new point is written");
+        assert_eq!(floor_at(&lower), 200_000);
+        let none = dsh_container_patch(Some(&lower), 0).expect("0 takes the ratio out");
+        assert!(!none.contains("thresholdRatio"), "{none}");
+
+        let ratio = dsh_compact_seed(200_000).unwrap().0;
+        let theirs = lower.replace(&format!("thresholdRatio: {ratio}"), "thresholdRatio: 0.5");
+        let kept = dsh_container_patch(Some(&theirs), 300_000).unwrap_or(theirs.clone());
+        assert!(kept.contains("thresholdRatio: 0.5"), "{kept}");
+
+        let unrecorded: String = first.lines().filter(|l| !l.starts_with(CONTAINER_SEED)).map(|l| format!("{l}\n")).collect();
+        let moved = dsh_container_patch(Some(&unrecorded), 200_000).expect("an earlier start's ratio is AgentMux's");
+        assert_eq!(floor_at(&moved), 200_000);
     }
 
     #[test]
