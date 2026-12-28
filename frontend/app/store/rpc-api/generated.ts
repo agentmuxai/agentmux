@@ -290,6 +290,7 @@ import type { CommandInputHistorySearchData } from "@/types/rpc/CommandInputHist
 import type { CommandInputHistoryTrashData } from "@/types/rpc/CommandInputHistoryTrashData";
 import type { CommandInstallToolData } from "@/types/rpc/CommandInstallToolData";
 import type { CommandJektWaitingSyncData } from "@/types/rpc/CommandJektWaitingSyncData";
+import type { CommandLanComputersSetData } from "@/types/rpc/CommandLanComputersSetData";
 import type { CommandLanFirewallSetupData } from "@/types/rpc/CommandLanFirewallSetupData";
 import type { CommandLayoutIntentData } from "@/types/rpc/CommandLayoutIntentData";
 import type { CommandLayoutOpenData } from "@/types/rpc/CommandLayoutOpenData";
@@ -580,6 +581,8 @@ import type { JobsRunsResult } from "@/types/rpc/JobsRunsResult";
 import type { JobsSaveRequest } from "@/types/rpc/JobsSaveRequest";
 import type { JobsSaveResult } from "@/types/rpc/JobsSaveResult";
 import type { JobsUpdateDiffRequest } from "@/types/rpc/JobsUpdateDiffRequest";
+import type { LanComputersResult } from "@/types/rpc/LanComputersResult";
+import type { LanComputersSetResult } from "@/types/rpc/LanComputersSetResult";
 import type { LanFirewallSetupResult } from "@/types/rpc/LanFirewallSetupResult";
 import type { LaunchCost } from "@/types/rpc/LaunchCost";
 import type { LayoutIntentResult } from "@/types/rpc/LayoutIntentResult";
@@ -689,6 +692,8 @@ import type { ReactiveRegistrationsResult } from "@/types/rpc/ReactiveRegistrati
 import type { RecordPageReq } from "@/types/rpc/RecordPageReq";
 import type { RemoteComputerInfo } from "@/types/rpc/RemoteComputerInfo";
 import type { RemoteComputersResult } from "@/types/rpc/RemoteComputersResult";
+import type { RemotePaneAskReq } from "@/types/rpc/RemotePaneAskReq";
+import type { RemotePaneAskResult } from "@/types/rpc/RemotePaneAskResult";
 import type { RemotePaneCloseReq } from "@/types/rpc/RemotePaneCloseReq";
 import type { RemotePaneForgetReq } from "@/types/rpc/RemotePaneForgetReq";
 import type { RemotePaneLines } from "@/types/rpc/RemotePaneLines";
@@ -2087,6 +2092,10 @@ export const GeneratedApi = {
   // command "runs.list"
   RunsListCommand(client: RpcClient, data: RunsListRequest, opts?: RpcOpts): Promise<RunsListResult> {
     return client.rpcCall("runs.list", data, opts);
+  },
+  // command "remotepane.ask"
+  RemotePaneAskCommand(client: RpcClient, data: RemotePaneAskReq, opts?: RpcOpts): Promise<RemotePaneAskResult> {
+    return client.rpcCall("remotepane.ask", data, opts);
   },
   // command "remotepane.close"
   RemotePaneCloseCommand(client: RpcClient, data: RemotePaneCloseReq, opts?: RpcOpts): Promise<void> {
@@ -4182,6 +4191,18 @@ export const GeneratedApi = {
   // command "app.desktop"
   AppDesktopCommand(client: RpcClient, opts?: RpcOpts): Promise<DesktopEvent> {
     return client.rpcCall("app.desktop", {}, opts);
+  },
+  // command "lan.computers.list"
+  LanComputersListCommand(client: RpcClient, opts?: RpcOpts): Promise<LanComputersResult> {
+    return client.rpcCall("lan.computers.list", {}, opts);
+  },
+  // command "lan.computers.set"
+  LanComputersSetCommand(
+    client: RpcClient,
+    data: CommandLanComputersSetData,
+    opts?: RpcOpts
+  ): Promise<LanComputersSetResult> {
+    return client.rpcCall("lan.computers.set", data, opts);
   },
   // command "viewer.agent-hidden"
   ViewerAgentHiddenCommand(

@@ -12,6 +12,7 @@ import { lanInstancesAtom } from "@/app/store/global";
 import { formatRelativeTime } from "@/util/format-time";
 import { createMemo, For, Show, type JSX } from "solid-js";
 import type { LanInstance } from "@/types/rpc/LanInstance";
+import { AccountComputers, createComputers } from "./lan-computers";
 import { createActor, type PairingActor } from "./lan-pairing-actor";
 import { LegacyPanel } from "./lan-pairing-legacy";
 import { activeSessions, failedSessions, incomingRequests, refusalLines, withPeerHost } from "./lan-pairing-model";
@@ -45,6 +46,7 @@ export function LanPairingPanel(props: {
     const state = props.state ?? (pairingAvailable() ? createPairingState() : undefined);
     if (!state) return <></>;
     const actor = createActor(state);
+    const computers = createComputers(peers);
     const list = state.list;
     const requests = createMemo(() => incomingRequests(list()).map((s) => withPeerHost(s, peers())));
     const active = createMemo(() => activeSessions(list()).map((s) => withPeerHost(s, peers())));
@@ -52,19 +54,21 @@ export function LanPairingPanel(props: {
     const onNetwork = (installId: string) => peers().some((p) => p.install_id === installId);
     const anything = createMemo(
         () =>
-            requests().length + active().length + failed().length + list().pairings.length + list().refusals.length + list().legacy.length > 0
+            requests().length + active().length + failed().length + list().pairings.length + list().refusals.length + list().legacy.length > 0 ||
+            computers.all().length > 0
     );
     return (
         <Show when={state.loaded() && !state.error() && anything()}>
             <section class="lan-pair-section" aria-label={t("lanPairing.sectionAria")} data-testid="lan-pair-section" data-operator-only="">
                 <For each={requests()}>{(s) => <RequestPanel s={s} actor={actor} />}</For>
                 <For each={active()}>{(s) => <SessionPanel s={s} actor={actor} />}</For>
-                <For each={failed()}>{(s) => <FailedLine s={s} />}</For>
+                <For each={failed()}>{(s) => <FailedLine s={s} actor={actor} onNetwork={onNetwork(s.install_id)} />}</For>
                 <LegacyPanel peers={list().legacy} actor={actor} onNetwork={onNetwork} />
                 <Show when={list().pairings.length > 0}>
                     <div class="lan-pair-heading">{t("lanPairing.pairedHeading")}</div>
-                    <For each={list().pairings}>{(p) => <PairedRow p={p} actor={actor} agentNames={props.agentNames()} />}</For>
+                    <For each={list().pairings}>{(p) => <PairedRow p={p} actor={actor} agentNames={props.agentNames()} computers={computers} />}</For>
                 </Show>
+                <AccountComputers computers={computers} />
                 <Refusals state={state} peers={peers} />
             </section>
         </Show>
