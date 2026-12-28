@@ -168,7 +168,7 @@
     // nor has the name that a page's own tests know an element by, and a path is no key, unless a part of it looks random: a key can
     // have a / in it. `host`, when it is new, is the element whose shadow root the button is in: it is often the one that is given the
     // key. `done`: each box once, however many buttons are in it.
-    const FOR_TESTS = /^data-(test|cy|qa)/;
+    const FOR_TESTS = /^data-(test|cy|qa)(-?(id|selector))?$/;
     const NEVER_SHOWN = new Set(["style", "link", "script", "meta"]);
     const random = (part) => /^[A-Za-z0-9+=]{12,}$/.test(part) && [/[a-z]/, /[A-Z]/, /[0-9]/].every((kind) => kind.test(part));
     const isPath = (w) => /^\/[^/]+\//.test(w) && !w.split("/").some(random);
