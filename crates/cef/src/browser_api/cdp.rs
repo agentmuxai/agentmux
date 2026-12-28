@@ -537,6 +537,11 @@ impl CdpSession {
         }
     }
 
+    /// Whether the calls go to a frame that runs in its own process: what it answers says nothing of the page around it.
+    pub(super) fn is_in_frame(&self) -> bool {
+        self.session.is_some()
+    }
+
     pub(crate) fn browser_id(&self) -> Option<i32> {
         self.state.get_browser(&self.label).map(|b| b.identifier())
     }
