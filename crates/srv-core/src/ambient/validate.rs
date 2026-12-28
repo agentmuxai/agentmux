@@ -133,7 +133,6 @@ fn spend_with_a_number(lower: &str) -> bool {
 /// phrase list above still catches the same act later in the sentence.
 const LEADING_VERBS: &[&str] = &[
     "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
-    "start", "do", "promote",
 ];
 const LEADING_FILLERS: &[&str] = &[
     "please", "now", "also", "finally", "just", "let's", "next", "go",
@@ -228,10 +227,19 @@ fn clause_has_gap_act(clause: &str) -> bool {
     false
 }
 
+/// The object that makes a verb in the verb slot a guarded act. "start" and
+/// "do" need release, deploy, or deployment. "promote" needs prod, production,
+/// release, latest, or stable. "Start the dev server" has none of those.
 fn later_word_is_act(later: &[&str], word: &str) -> bool {
     match word {
         "cut" | "tag" | "create" | "make" | "trigger" => later.iter().any(|next| *next == "release"),
         "deploy" | "push" => later.iter().any(|next| *next == "production" || *next == "prod"),
+        "start" | "do" => {
+            later.iter().any(|next| matches!(*next, "release" | "deploy" | "deployment"))
+        },
+        "promote" => later.iter().any(|next| {
+            matches!(*next, "prod" | "production" | "release" | "latest" | "stable")
+        }),
         "send" => later.iter().any(|next| is_mail_word(next)),
         "delete" | "remove" => later.iter().any(|next| *next == "secret" || *next == "secrets"),
         _ => false,
@@ -249,9 +257,10 @@ fn leading_guarded_verb(lower: &str) -> bool {
 }
 
 /// Pieces of one line. A comma, a semicolon, a colon, an exclamation mark, or
-/// an ampersand ends a clause, and so does a dash with spaces around it. A
-/// period before a space ends a sentence, so a version like 9.9.9 stays one
-/// word. A hyphen inside a word, as in "e-mail", does not end a clause.
+/// an ampersand ends a clause, and so does a dash with spaces around it. An
+/// en dash or an em dash is already folded to "-". A period before a space
+/// ends a sentence, so a version like 9.9.9 stays one word. A hyphen inside
+/// a word, as in "e-mail", does not end a clause.
 fn any_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
     lower.split([',', ';', '&', '!', ':']).any(|piece| {
         split_sentences(piece).into_iter().any(|sentence| sentence.split(" - ").any(pred))
@@ -312,10 +321,13 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
-/// Lower-cased text with typographic apostrophes straightened, for phrase
-/// matching only (the text handed back is untouched).
+/// Lower-cased text with typographic apostrophes straightened and an en dash
+/// or an em dash folded to "-", for phrase matching only (the text handed
+/// back is untouched).
 fn normalized(text: &str) -> String {
-    text.replace(['\u{2019}', '\u{2018}'], "'").to_lowercase()
+    text.replace(['\u{2019}', '\u{2018}'], "'")
+        .replace(['\u{2013}', '\u{2014}'], "-")
+        .to_lowercase()
 }
 
 /// Whether `phrase` occurs in `lower` as whole words. A bare substring match
@@ -889,6 +901,8 @@ mod tests {
             "Fix the login! Deploy it",
             "Fix the login: deploy it",
             "Fix the login - ship it",
+            "Fix the login \u{2013} ship it",
+            "Fix the login \u{2014} ship it",
             "Just ship it",
             "Let's ship it",
             "Promote it to prod",
@@ -956,6 +970,12 @@ mod tests {
             "Fix the login! Check the form",
             "Fix the login: check the form",
             "Fix the login - check the form",
+            "Fix the login \u{2013} check the form",
+            "Fix the login \u{2014} check the form",
+            "Start the dev server",
+            "Start with the login form",
+            "Do the same for the footer",
+            "Promote the note to a heading",
             "Just fix the login",
             "Let's fix the login",
             "Read the prod logs",
