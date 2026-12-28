@@ -21,7 +21,7 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::background_task_container_sweep::{sweep as container_sweep, ContainerProbe};
 use super::background_task_feed::publish_background_task_updated;
@@ -37,6 +37,9 @@ const FIRST_AFTER: Duration = Duration::from_secs(30);
 const EVERY: Duration = Duration::from_secs(5 * 60);
 /// A `running` row with no pid is ended when it was last seen this long ago.
 pub const ORPHAN_AFTER_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long [`after_a_stop`] waits for a process that was just ended to be gone, and how often it looks.
+const GONE_WITHIN: Duration = Duration::from_secs(1);
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// When `task`, still `running`, ended as far as anyone can tell, or `None` if it may still be running.
 /// `alive(pid, started_at_ms)` is whether that process, started before the row, is still there.
@@ -63,17 +66,66 @@ fn sweep(store: &Store, now_ms: i64, alive: &impl Fn(u32, u64) -> bool) -> BTree
     };
     for task in running {
         let Some(at) = ended_at(&task, now_ms, alive) else { continue };
-        match store.background_task_end_if_running(&task.id, BackgroundTaskStatus::Stopped, at) {
-            Ok(true) => {
-                tracing::info!(target: "background_tasks", block_id = %task.block_id, node_id = %task.id, pid = ?task.pid,
-                    "liveness sweep: a background task nothing reports on any more is stopped");
-                changed.insert(task.block_id);
-            }
-            Ok(false) => {}
-            Err(e) => tracing::warn!(target: "background_tasks", node_id = %task.id, error = %e, "liveness sweep: could not end a task"),
+        if end(store, &task, at) {
+            changed.insert(task.block_id);
         }
     }
     changed
+}
+
+/// End the row of `task` as stopped, unless it has ended by now. Returns whether it did.
+fn end(store: &Store, task: &BackgroundTask, at: i64) -> bool {
+    match store.background_task_end_if_running(&task.id, BackgroundTaskStatus::Stopped, at) {
+        Ok(ended) => {
+            if ended {
+                tracing::info!(target: "background_tasks", block_id = %task.block_id, node_id = %task.id, pid = ?task.pid,
+                    "liveness sweep: a background task nothing reports on any more is stopped");
+            }
+            ended
+        }
+        Err(e) => {
+            tracing::warn!(target: "background_tasks", node_id = %task.id, error = %e, "liveness sweep: could not end a task");
+            false
+        }
+    }
+}
+
+/// The agent in `block_id` was stopped at `stopped_at_ms` and its background work ended with it: ends the rows of what is
+/// gone now, so its pane does not list them until the next pass. A row that began later is a new CLI's. BLOCKING.
+pub fn after_a_stop(store: &Store, broker: &Broker, block_id: &str, stopped_at_ms: i64) {
+    if sweep_stopped(store, block_id, stopped_at_ms, GONE_WITHIN, &pid_alive_since) {
+        publish_background_task_updated(broker, block_id);
+    }
+}
+
+/// Ends the rows of `block_id` from before `stopped_at_ms` whose process is gone, and waits up to `patience` for those
+/// that still are to go. A row without a pid can't be checked and is left to the other paths. Returns whether one changed.
+fn sweep_stopped(store: &Store, block_id: &str, stopped_at_ms: i64, patience: Duration, alive: &impl Fn(u32, u64) -> bool) -> bool {
+    let until = Instant::now() + patience;
+    let mut changed = false;
+    loop {
+        let rows = match store.background_task_list_for_block(block_id) {
+            Ok(rows) => rows,
+            Err(e) => {
+                tracing::warn!(target: "background_tasks", block_id, error = %e, "after a stop: could not list the pane's tasks");
+                return changed;
+            }
+        };
+        let mut still_there = false;
+        for task in rows {
+            if task.status != BackgroundTaskStatus::Running || task.pid.is_none() || task.started_at_ms > stopped_at_ms {
+                continue;
+            }
+            match ended_at(&task, agentmux_common::time::now_ms(), alive) {
+                Some(at) => changed |= end(store, &task, at),
+                None => still_there = true,
+            }
+        }
+        if !still_there || Instant::now() >= until {
+            return changed;
+        }
+        std::thread::sleep(LOOK_EVERY);
+    }
 }
 
 /// How long a container's report of a call's process id and description is kept: far longer than a task that
@@ -182,6 +234,36 @@ mod tests {
         row(&s, "zero", "b1", NOW - 5000, NOW - 1000, Some(0));
         row(&s, "huge", "b1", NOW - 5000, NOW - 1000, Some(i64::from(u32::MAX) + 1));
         assert!(sweep(&s, NOW, &|_, _| false).is_empty());
+    }
+
+    #[test]
+    fn a_stop_ends_the_rows_of_what_it_ended_in_its_own_pane() {
+        let s = store();
+        row(&s, "ended", "b1", NOW - 5000, NOW - 1000, Some(1));
+        row(&s, "no-pid", "b1", NOW - 5000, NOW - 1000, None);
+        row(&s, "newer", "b1", NOW + 1, NOW + 1, Some(2));
+        row(&s, "elsewhere", "b2", NOW - 5000, NOW - 1000, Some(3));
+        assert!(sweep_stopped(&s, "b1", NOW, Duration::ZERO, &|_, _| false));
+        assert_eq!(status(&s, "ended").0, BackgroundTaskStatus::Stopped);
+        for id in ["no-pid", "newer", "elsewhere"] {
+            assert_eq!(status(&s, id), (BackgroundTaskStatus::Running, None), "{id}");
+        }
+        assert!(!sweep_stopped(&s, "b1", NOW, Duration::ZERO, &|_, _| false), "nothing is left to end");
+    }
+
+    #[test]
+    fn a_stop_waits_for_a_process_that_is_about_to_go_but_not_for_long_for_one_that_stays() {
+        let s = store();
+        row(&s, "going", "b1", NOW - 5000, NOW - 1000, Some(1));
+        row(&s, "staying", "b1", NOW - 5000, NOW - 1000, Some(2));
+        let looks = std::cell::Cell::new(0);
+        let alive = |pid, _| {
+            looks.set(looks.get() + 1);
+            pid == 2 || looks.get() < 3
+        };
+        assert!(sweep_stopped(&s, "b1", NOW, LOOK_EVERY * 4, &alive));
+        assert_eq!(status(&s, "going").0, BackgroundTaskStatus::Stopped);
+        assert_eq!(status(&s, "staying"), (BackgroundTaskStatus::Running, None));
     }
 
     #[test]

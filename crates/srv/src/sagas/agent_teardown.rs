@@ -471,6 +471,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             return report;
         }
     }
+    let stopped_at_ms = agentmux_common::time::now_ms();
 
     // Step 3: non-process resources, so nothing new reaches a dying agent.
     if policy.release_claims {
@@ -497,6 +498,10 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         report.stopped_background = stop_background_tasks(&before).await;
         if let (CliStop::StopOnly { .. }, Some(cli)) = (policy.cli, cli) {
             report.stopped_background += super::end_leftovers::end_all(&state.process_tracker, block_id, cli).await;
+            // The CLI that would have said that its tasks ended is gone.
+            let (st, id) = (state.clone(), block_id.to_string());
+            let rows = move || crate::backend::background_task_sweep::after_a_stop(&st.mstore, &st.broker, &id, stopped_at_ms);
+            let _ = tokio::task::spawn_blocking(rows).await;
         }
     }
 

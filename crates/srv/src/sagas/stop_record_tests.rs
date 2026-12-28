@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a stop records about whether its agent is wanted running, when something else happens while it is at work.
+//! What a stop records: whether its agent is wanted running, when something else happens while it is at work, and that the
+//! background work it ended has ended.
 
 use std::time::Duration;
 
@@ -162,4 +163,38 @@ async fn a_stop_that_fails_leaves_the_agent_wanted_as_it_was() {
         stop_with(&state, &id, by_agentmux, start_then_fail).await.unwrap_err();
         assert_eq!((desired(&state, &id).as_deref(), stopped_this_run(&id)), (Some(DESIRED_RUNNING), false));
     }
+}
+
+/// The pane lists a background call from its row. The CLI, which says when one ended, is gone after a stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_background_calls_a_stop_ends_are_recorded_as_ended() {
+    use crate::backend::storage::background_tasks::BackgroundTaskStatus;
+    let state = test_state();
+    let id = new_block(&state);
+    let mut program = if cfg!(windows) { std::process::Command::new("ping") } else { std::process::Command::new("sleep") };
+    #[cfg(windows)]
+    program.args(["-n", "60", "127.0.0.1"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        program.arg("60").process_group(0);
+    }
+    let mut program = program.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let pid = program.id();
+    // An ended process stays in the table until its parent has asked how it ended.
+    let ended = std::thread::spawn(move || program.wait());
+    let now = agentmux_common::time::now_ms();
+    state.mstore.background_task_observe("call", &id, "a server", now, now).unwrap();
+    state.mstore.background_task_set_pid("call", i64::from(pid)).unwrap();
+    let recorded = || state.mstore.background_task_get("call").unwrap().unwrap().status;
+
+    for also_background in [false, true] {
+        blockcontroller::register_controller(&id, std::sync::Arc::new(Stopping { block_id: id.clone(), meanwhile: Box::new(|| Ok(())) }));
+        let stopped = stop(&state, &id, true, Some(also_background)).await;
+        blockcontroller::take_controller(&id);
+        stopped.unwrap();
+        let wanted = if also_background { BackgroundTaskStatus::Stopped } else { BackgroundTaskStatus::Running };
+        assert_eq!(recorded(), wanted, "also_background {also_background}");
+    }
+    assert!(!ended.join().unwrap().unwrap().success(), "the program was ended");
 }
