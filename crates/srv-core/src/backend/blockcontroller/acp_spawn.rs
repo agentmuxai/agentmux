@@ -412,8 +412,9 @@ impl AcpController {
                     let (reservations, vertex_usage) = take_open_vertex_prompts(&mut inner);
                     let refusal = super::refusal_check(&inner, reservations.len(), vertex_usage.as_ref());
                     AcpController::set_status(&mut inner, STATUS_DONE);
-                    // A stop takes the kill channel; the harness can still end by itself before the kill reaches it.
-                    let stop_asked = inner.kill_tx.is_none();
+                    // A stop is put on record before the harness is told, and only then takes the kill channel; the harness can
+                    // end by itself at any point after being told.
+                    let stop_asked = inner.stop_asked || inner.kill_tx.is_none();
                     let in_container = inner.in_container;
                     drop(inner);
                     settle_vertex_reservations(reservations, vertex_usage, super::stopped_unanswered(refusal));
