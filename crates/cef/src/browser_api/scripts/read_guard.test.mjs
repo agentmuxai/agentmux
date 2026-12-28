@@ -309,6 +309,17 @@ describe("read_guard: the words it answers that could be a key", () => {
         }
     });
 
+    it("are those in every data attribute but the names that tests know an element by", () => {
+        for (const name of ["data-testid", "data-test-id", "data-test", "data-test-selector", "data-cy", "data-qa"]) {
+            guard(`<div><i ${name}=made-up-name-of-a-button></i><button>Copy</button></div>`);
+            expect(told(), name).toEqual({});
+        }
+        for (const name of ["data-test-made-up", "data-testing", "data-cymade-up", "data-qa-made-up", "data-made-up-test"]) {
+            guard(`<div><i ${name}=${KEY}></i><button>Copy</button></div>`);
+            expect(told(), name).toEqual({ held: [KEY] });
+        }
+    });
+
     it("are those of a button alone in a shadow root or a template, and of what is beside it there", () => {
         for (const inside of [`<button data-k=${KEY}>Copy</button>`, `<p><button data-k=${KEY}>Show</button></p>`, `<i>${KEY}</i> <button>Copy</button>`]) {
             guard(`<template>${inside}</template>`);
