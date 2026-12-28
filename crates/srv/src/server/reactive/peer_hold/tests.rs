@@ -353,3 +353,33 @@ fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_
     assert_eq!(after_used_key(false, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
     assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
 }
+
+#[test]
+fn only_a_refusal_no_retry_changes_is_final() {
+    use crate::backend::agent_availability::WaitReason;
+    use crate::server::jekt_hold::with_refusal;
+    let plain = serde_json::json!({ "success": false, "error": "too many messages at once" });
+    for waits in [
+        with_refusal(plain.clone(), WaitReason::NeedsLogin, None),
+        with_refusal(plain.clone(), WaitReason::UsageLimit, Some(1)),
+        serde_json::json!({ "success": false, "refused_reason": "not_running_here" }),
+        plain,
+    ] {
+        assert!(!is_final(&waits), "{waits}");
+    }
+    for ends in [
+        serde_json::json!({ "success": false, "reason": "not_paired" }),
+        serde_json::json!({ "success": false, "refused_reason": "not_paired" }),
+        serde_json::json!({ "success": false, "refused_reason": "cannot_run", "retry_when": "never" }),
+    ] {
+        assert!(is_final(&ends), "{ends}");
+    }
+}
+
+#[test]
+fn a_try_that_got_no_answer_is_remembered_whatever_is_said_later() {
+    let may = remembered("", true, None);
+    let later = remembered(&may, false, Some("bo needs to sign in"));
+    assert!(later.starts_with(person_send::MAY_HAVE_ARRIVED) && later.ends_with("bo needs to sign in"), "{later}");
+    assert_eq!(remembered("old words", false, None), "old words");
+}

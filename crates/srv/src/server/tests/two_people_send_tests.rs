@@ -344,7 +344,8 @@ async fn an_answer_goes_to_the_person_it_answers_whatever_their_handle_is_now() 
     let c = computer();
     pair(&two.a, &c, "loc:cccccccccccccccccccccccccccccccc", "bea", Relation::Other);
 
-    let answer = send(&two.a, &ada, &format!("{}@bea", bo.name), "I am here, go ahead", Some(&msgid)).await;
+    // In whatever case the handle is typed.
+    let answer = send(&two.a, &ada, &format!("{}@Bea", bo.name), "I am here, go ahead", Some(&msgid)).await;
 
     assert_eq!(answer["success"], true, "{answer}");
     line(&mut two.bo, "I am here, go ahead").await;
@@ -564,10 +565,9 @@ async fn the_list_gives_the_handle_that_works_and_the_name_as_written_is_answere
     // A name with a space, and a name no handle may be, which gets a suffix.
     for (i, written) in ["Bea Smith", "user"].into_iter().enumerate() {
         let mut two = two_people(&format!("p2-handle-{i}")).await;
-        let mut pairing = two.a.wan.lan_pairing_get(&two.b.id).unwrap().unwrap();
-        pairing.nickname = String::new();
-        pairing.person_name = written.into();
-        two.a.wan.lan_pairing_put(&pairing).unwrap();
+        // Written to the store itself: saving a pairing again does not replace the name its person paired under.
+        let db = rusqlite::Connection::open(two.a._dir.path().join("wan.db")).unwrap();
+        db.execute("UPDATE lan_pairings SET person_name = ?1, nickname = '' WHERE install_id = ?2", [written, two.b.id.as_str()]).unwrap();
         let listed = crate::server::lan_pairing::person::pairings_listed(&two.a.state);
         let handle = listed[0]["handle"].as_str().unwrap().to_string();
         assert_ne!(handle, written, "{listed:?}");
@@ -600,6 +600,91 @@ async fn a_held_message_is_kept_while_what_allows_it_cannot_be_read() {
 
     assert_eq!(held(&two.a, &bo).len(), 1, "it is kept");
     assert!(two.reached_b.lock().unwrap().is_empty(), "and not sent");
+}
+
+/// An address for `there` that answers every message with `body`.
+async fn answering(there: &Computer, body: Value) -> LanInstance {
+    let door = axum::Router::new().route(
+        "/agentmux/reactive/inject",
+        axum::routing::post(move || {
+            let body = body.clone();
+            async move { axum::Json(body) }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, door).await.unwrap() });
+    entry(there, port)
+}
+
+/// An address for `there` that takes a connection and drops it unanswered.
+async fn hanging_up(there: &Computer) -> LanInstance {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let mut first = [0u8; 16];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut first).await;
+        }
+    });
+    entry(there, port)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_try_that_got_no_answer_is_held_as_one_that_may_have_arrived() {
+    let two = two_people("p2-hangup").await;
+    let at_b = hanging_up(&two.b).await;
+    two.a.state.lan_discovery.seed_peers_for_test(vec![at_b]);
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "did you get it", None).await;
+
+    assert_eq!(answer["held"].as_bool(), Some(true), "{answer}");
+    assert!(answer["route_note"].as_str().unwrap().contains("may have arrived"), "{answer}");
+    let kept = held(&two.a, &two.bo.name);
+    assert!(kept[0].last_error.starts_with("may have arrived"), "{}", kept[0].last_error);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_is_told_in_the_other_computers_words() {
+    let two = two_people("p2-words").await;
+    let busy = answering(&two.b, json!({ "success": false, "error": "too many messages at once" })).await;
+    two.a.state.lan_discovery.seed_peers_for_test(vec![busy]);
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "hello", None).await;
+
+    assert_eq!(answer["error"], "too many messages at once", "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_held_message_waits_out_what_may_pass_and_its_sender_is_told_how_it_ended() {
+    for end in ["refused for good", "out of time"] {
+        let two = two_people(&format!("p2-ends-{}", end.len())).await;
+        let (ada, bo) = (two.ada.by(), two.bo.name.clone());
+        two.a.state.lan_discovery.seed_peers_for_test(vec![entry(&two.a, 1)]);
+        let answer = send(&two.a, &ada, &format!("{bo}@bea"), "when you can", None).await;
+        assert_eq!(answer["held"].as_bool(), Some(true), "{end}: {answer}");
+        let note = format!("person-drop:{}", held(&two.a, &bo)[0].request_id);
+        // Their computer can't take it for now, pass after pass.
+        let signed_out = answering(&two.b, json!({ "success": false, "error": "it needs to sign in", "refused_reason": "needs_login", "retry_when": "sign_in" })).await;
+        two.a.state.lan_discovery.seed_peers_for_test(vec![signed_out]);
+        for _ in 0..25 {
+            crate::server::reactive::peer_hold::replay_pass(&two.a.state).await;
+        }
+        assert_eq!(held(&two.a, &bo).len(), 1, "{end}: it waits");
+        assert!(!two.a.state.reactive_handler.holds_system_note(&ada.name, &note), "{end}");
+
+        if end == "refused for good" {
+            let unshared = answering(&two.b, json!({ "success": false, "error": "that agent is not shared with you", "reason": "not_paired" })).await;
+            two.a.state.lan_discovery.seed_peers_for_test(vec![unshared]);
+            crate::server::reactive::peer_hold::replay_pass(&two.a.state).await;
+        } else {
+            crate::server::jekt_held::drop_expired(&two.a.state, agentmux_common::time::now_ms() + 25 * 3600 * 1000).await;
+        }
+
+        assert!(held(&two.a, &bo).is_empty(), "{end}");
+        assert!(two.a.state.reactive_handler.holds_system_note(&ada.name, &note), "{end}: the sender is told");
+    }
 }
 
 /// The person rows kept for `b`'s agent `bo`.

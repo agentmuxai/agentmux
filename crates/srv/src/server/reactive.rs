@@ -112,7 +112,8 @@ pub(super) async fn forward_inject_reporting(
                 *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
             };
-            if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["reason"] == "not_paired") {
+            // A `name@handle` message goes to one computer and no other, so whatever it answers is the sender's answer.
+            if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["success"] != true) {
                 return ForwardOutcome::Refused(body);
             }
             if body.get("success").and_then(|v| v.as_bool()) != Some(true) {

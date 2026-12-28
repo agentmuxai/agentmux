@@ -24,6 +24,9 @@ use crate::server::lan_gate::people::{shared_with, try_shared_with};
 /// key held for a peer, so no replay for agents of this machine reads it, and `|` is in no agent's name.
 pub(super) const KEY_PREFIX: &str = "peer:person|";
 
+/// What the last error of a held row starts with once a try of it got no answer: it may have reached them.
+pub(super) const MAY_HAVE_ARRIVED: &str = "may have arrived|";
+
 /// Where one message is to go, once worked out.
 struct To {
     agent: String,
@@ -199,28 +202,48 @@ async fn send(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller
     out.forward_hops = 1;
     // One id for this try and for a held copy of it, so the receiver takes it once.
     out.request_id = Some(req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| resp.request_id.clone()));
-    let Some(entry) = entry_to_send(state, &to.install_id) else { return hold(state, auth_via, req, resp, to).await };
+    let Some(entry) = entry_to_send(state, &to.install_id) else { return hold(state, auth_via, req, resp, to, false).await };
     match to_entry(state, caller_uid, req, &out, &entry, "lan-peer").await {
         (ForwardOutcome::Delivered(mut body) | ForwardOutcome::Refused(mut body), _) => {
             say_how_it_goes(req, to.note.as_deref(), &mut body);
             body
         }
-        (ForwardOutcome::Stale, Reach::Known) => not_sent(req, format!("{} did not take it: {} is not there. Nothing was delivered", to.computer, to.agent)),
-        (ForwardOutcome::Inconclusive, _) => not_sent(req, format!("{} did not take the message", to.computer)),
-        (ForwardOutcome::Stale | ForwardOutcome::NoAnswer, _) => hold(state, auth_via, req, resp, to).await,
+        (ForwardOutcome::Stale, Reach::Known) => not_sent(req, format!("{} did not take it for {}. Nothing was delivered", to.computer, to.agent)),
+        (ForwardOutcome::Inconclusive, Reach::MayHaveIt) => not_answering(req, &to.computer, true),
+        (ForwardOutcome::Inconclusive, _) => not_sent(req, format!("{} did not take the message: nothing was delivered", to.computer)),
+        (ForwardOutcome::Stale | ForwardOutcome::NoAnswer, reach) => hold(state, auth_via, req, resp, to, reach == Reach::MayHaveIt).await,
     }
 }
 
+/// The answer for a message that is not kept when `computer` did not answer. One it may have all the same (`may_have_it`)
+/// is not said to be unsent, or it would be sent twice.
+fn not_answering(req: &InjectionRequest, computer: &str, may_have_it: bool) -> serde_json::Value {
+    if !may_have_it {
+        return not_sent(req, format!("{computer} is not answering: nothing was sent"));
+    }
+    crate::server::jekt_files::settle(req, false);
+    let error = format!("no answer came from {computer}, and it may have arrived: check there before sending it again");
+    serde_json::json!({ "success": false, "request_id": req.request_id.clone().unwrap_or_default(), "error": error })
+}
+
 /// Keeps a message for a person's computer that is not answering. One for a computer of my own is not kept: the answer
-/// says it was not sent.
-async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &InjectionRequest, resp: &InjectionResponse, to: &To) -> serde_json::Value {
+/// says so.
+async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &InjectionRequest, resp: &InjectionResponse, to: &To, may_have_it: bool) -> serde_json::Value {
     let Some(person_id) = to.person_id.as_deref().filter(|_| hold_applies(state, auth_via, req, resp)) else {
-        return not_sent(req, format!("{} is not answering: nothing was sent", to.computer));
+        return not_answering(req, &to.computer, may_have_it);
     };
     let mut held = crate::server::jekt_hold::held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     held.target_uid = format!("{KEY_PREFIX}{person_id}|{}", to.agent);
     let mstore = state.mstore.clone();
-    let outcome = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await;
+    let outcome = tokio::task::spawn_blocking(move || {
+        let outcome = mstore.jekt_held_insert(&held);
+        // Kept with the row: whatever becomes of it later, it is not said to be unsent.
+        if may_have_it && matches!(outcome, Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld)) {
+            let _ = mstore.jekt_held_note_error(&held.request_id, MAY_HAVE_ARRIVED);
+        }
+        outcome
+    })
+    .await;
     match outcome {
         Ok(Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
             let mut body = serde_json::json!({
@@ -232,9 +255,13 @@ async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &
                 "request_id": resp.request_id,
                 "error": format!("{} is not answering: held on this AgentMux instance for up to 24 h, and sent when it is seen again if it may still go", to.computer),
             });
+            if may_have_it {
+                body["route_note"] = "No answer came to this try, so it may have arrived already; the held copy is still sent.".into();
+            }
             say_left_off(req, &mut body);
             body
         }
+        _ if may_have_it => not_answering(req, &to.computer, true),
         _ => not_sent(req, format!("{} is not answering, and the message could not be kept: nothing was sent", to.computer)),
     }
 }
@@ -277,6 +304,15 @@ mod tests {
             say_how_it_goes(&req, Some("for your own computer"), &mut body);
             assert_eq!((body["route_note"] == "for your own computer", body["act_on_left_off"] == true), (said, said), "{body}");
         }
+    }
+
+    #[test]
+    fn a_message_that_may_have_arrived_is_not_said_to_be_unsent() {
+        let req = InjectionRequest::default();
+        let maybe = not_answering(&req, "your own computer x", true);
+        assert!(!maybe["error"].as_str().unwrap().contains("nothing was sent") && maybe["refused"] != true, "{maybe}");
+        let gone = not_answering(&req, "your own computer x", false);
+        assert!(gone["error"].as_str().unwrap().contains("nothing was sent") && gone["refused"] == true, "{gone}");
     }
 
     #[test]

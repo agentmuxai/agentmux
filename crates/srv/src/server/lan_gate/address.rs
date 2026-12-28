@@ -162,6 +162,9 @@ pub(crate) async fn resolve(state: &AppState, target: &str, in_reply_to: Option<
 
 /// [`resolve`], or what could not be read.
 async fn read_address(state: &AppState, wan: &WanIdentityStore, name: &str, at: &str, in_reply_to: Option<&str>) -> Result<Address, (&'static str, StoreError)> {
+    // Handles are lower case: whatever case it was typed in, it is looked up as one.
+    let lowered = at.to_ascii_lowercase();
+    let at = lowered.as_str();
     let all = wan.lan_pairings_list().map_err(|e| ("your pairings", e))?;
     let others: Vec<Pairing> = all.iter().filter(|p| p.relation == Relation::Other).cloned().collect();
     // An answer goes to the person the message came from, not to whoever goes by the handle now.
