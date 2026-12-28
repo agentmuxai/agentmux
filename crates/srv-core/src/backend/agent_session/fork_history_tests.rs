@@ -642,6 +642,28 @@ fn the_pass_over_older_forks_leaves_a_sealed_mark_alone_while_the_history_key_is
 }
 
 #[test]
+fn the_pass_over_older_forks_writes_nothing_while_the_history_key_is_out_of_reach() {
+    use crate::identity::linux_keyring::fake;
+    let gfs = FileStore::open_in_memory().unwrap();
+    let data = parent_with(&gfs, "sess-b");
+    let zone = agent_current_zone(FORK);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::new(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &data).unwrap();
+    // A mark from before marks were signed.
+    let older: &[u8] = br#"{"from":"parent-def"}"#;
+    write_zone_file(&gfs, &zone, FORK_MARK_FILE, older).unwrap();
+
+    fake::set_locked(true);
+    let wrote_locked = seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host);
+    fake::set_locked(false);
+
+    assert!(!wrote_locked);
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap().as_deref(), Some(older), "as it was");
+    assert!(seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host), "signed after the unlock");
+    assert!(fork_history_cover(&gfs, &zone).is_some());
+}
+
+#[test]
 fn the_pass_over_older_forks_leaves_a_mark_signed_with_another_key_alone() {
     let gfs = FileStore::open_in_memory().unwrap();
     let data = parent_with(&gfs, "sess-b");

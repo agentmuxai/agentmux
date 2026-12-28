@@ -55,10 +55,11 @@ pub enum ForkHistory {
 pub const FORK_COPY_MAX_BYTES: i64 = 64 << 20;
 
 /// A copy made with no key to sign it for the fork would lose the person's mark on those lines for good, so none is
-/// made until the keyring is unlocked. Checked before anything is written.
-fn refuse_without_history_key() -> Result<(), String> {
+/// made until the keyring is unlocked. Checked before anything is written, and by a fork that is to carry history before
+/// it is made at all. The word in front is what the pane knows this refusal by.
+pub fn refuse_without_history_key() -> Result<(), String> {
     if crate::backend::transcript::origin_sig::key_out_of_reach() {
-        return Err("The keyring is locked. Unlock it first, then fork.".to_string());
+        return Err("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork.".to_string());
     }
     Ok(())
 }
@@ -215,8 +216,8 @@ pub fn seal_existing_forks(gfs: &FileStore, mstore: &crate::backend::storage::st
 /// fork's. `true` when the mark was written; `false` when it carries a signature, the zone is no fork's, or there is no
 /// key.
 pub fn seal_existing_fork(gfs: &FileStore, fork_id: &str, parent_id: &str, runtime: WriterRuntime) -> bool {
-    // With no key a sealed mark can't be told from an unsealed one, and writing would replace what it records. The
-    // pass after the unlock comes back to it.
+    // With no key nothing can be signed, and writing would only replace one unsigned mark with another. The pass after
+    // the unlock comes back to it.
     if crate::backend::transcript::origin_sig::key_out_of_reach() {
         return false;
     }

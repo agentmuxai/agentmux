@@ -1085,6 +1085,12 @@ pub struct CommandForkAgentDefinitionData {
     #[serde(default)]
     #[ts(optional)]
     pub provider: Option<String>,
+    /// Set when the fork is to carry its source's conversation, so its history is copied into it afterwards
+    /// (`copyforkhistory`). That copy needs the history key: while a locked keyring keeps it, the fork is refused
+    /// before anything is made.
+    #[serde(default)]
+    #[ts(optional)]
+    pub carries_history: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
