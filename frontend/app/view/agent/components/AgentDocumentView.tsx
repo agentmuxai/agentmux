@@ -107,6 +107,8 @@ interface AgentDocumentViewProps {
      * measurements through the slice (INV-3).
      */
     blockId?: string;
+    /** Forwarded to the list: the row the pane was scrolled to can be put back now. */
+    placeReady?: Accessor<boolean>;
     /** Derived layout view from the agent-pane-layout slice (Phase 3) —
      *  forwarded to the list, which renders rows from its prefix-sum positions. */
     layoutView?: Accessor<LayoutView | null>;
@@ -234,7 +236,7 @@ export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element =>
             awayArrivals={away}
             onReleaseNodeHold={releaseNodeHold}
             zoomFactor={props.zoomFactor}
-            blockId={props.blockId}
+            blockId={props.blockId} placeReady={props.placeReady}
             layoutView={props.layoutView}
             tailPolicy={props.tailPolicy ?? resolveTailPolicy(untrack(() => getSettingsKeyAtom("agent:turnscopedtail")()))}
             onOpenHistory={props.onOpenHistory}

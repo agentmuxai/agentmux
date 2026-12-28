@@ -19,9 +19,17 @@ export function joinDraft(current: string, restored: string): string {
 /** `returned`: words srv gave back while the person may be typing ({@link returnToComposer}). */
 type Write = (restored: string, returned?: boolean) => void;
 
+/** The agent's stored draft as srv had it, in Unix ms. */
+interface StoredDraft {
+    text: string;
+    savedAt: number;
+}
+
 const writers = new Map<string, Write>();
 /** The look a footer that just mounted takes at the agent's stored draft, until it has the answer. */
 const draftReads = new Map<string, Promise<unknown>>();
+/** The agent's stored draft that the composer of a pane took when it last opened with one. */
+const openedWith = new Map<string, StoredDraft>();
 
 /** The mounted footer's way to add `restored` to what it holds; returns what unregisters it. */
 export function registerComposerRestore(blockId: string, write: Write): () => void {
@@ -50,7 +58,6 @@ export function useComposerRestore(
                 el.focus();
                 return;
             }
-            if (endsWithWords(el.value, restored)) return;
             const { value, selectionStart, selectionEnd } = el;
             set(joinDraft(value, restored));
             if (value.trim()) el.setSelectionRange(selectionStart, selectionEnd);
@@ -65,9 +72,19 @@ export function restoreToComposer(blockId: string, restored: string): void {
     else setComposerDraft(blockId, joinDraft(getComposerDraft(blockId) ?? "", restored));
 }
 
-/** The draft a box read when it opened can have the words already: srv writes it before it says so. */
-function endsWithWords(text: string, words: string): boolean {
-    return text === words || text.endsWith(`\n\n${words}`);
+/** The composer of `blockId` opened with `draft`, the agent's stored one. */
+export function noteComposerOpenedWith(blockId: string, draft: StoredDraft): void {
+    openedWith.set(blockId, draft);
+}
+
+/**
+ * Whether the composer took `words` from the agent's stored draft when it opened: srv puts them there, at `savedAt`, before
+ * it says that they came back. The same words in the box without that are the person's own, and another message.
+ */
+function tookFromDraft(blockId: string, words: string, savedAt: number | undefined): boolean {
+    const draft = openedWith.get(blockId);
+    if (!draft || savedAt == null || draft.savedAt < savedAt) return false;
+    return `\n\n${draft.text}\n\n`.includes(`\n\n${words}\n\n`);
 }
 
 /** The footer of `blockId` reads the agent's stored draft. */
@@ -90,11 +107,12 @@ export function composerHoldsItsOwn(blockId: string): boolean {
 
 /**
  * Give back `words` srv took out of an agent's queue. The person did not ask for it at this moment and may be typing: the
- * words go behind what is there, the cursor and the keyboard stay where they are.
+ * words go behind what is there, the cursor and the keyboard stay where they are. `savedAt`: when srv put them in the
+ * agent's stored draft, which a composer that opened after that has read.
  */
-export function returnToComposer(blockId: string, words: string): void {
+export function returnToComposer(blockId: string, words: string, savedAt?: number): void {
+    if (tookFromDraft(blockId, words, savedAt)) return;
     const write = writers.get(blockId);
-    if (write) return write(words, true);
-    const kept = getComposerDraft(blockId) ?? "";
-    if (!endsWithWords(kept, words)) setComposerDraft(blockId, joinDraft(kept, words));
+    if (write) write(words, true);
+    else setComposerDraft(blockId, joinDraft(getComposerDraft(blockId) ?? "", words));
 }

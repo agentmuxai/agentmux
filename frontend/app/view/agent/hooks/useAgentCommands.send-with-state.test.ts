@@ -6,12 +6,13 @@
 
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
-import { __resetAllSlots as resetPaneStateSlots, snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
+import { __resetAllSlots as resetPaneStateSlots, addEventListener, snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { ProviderDefinition } from "../providers";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { raiseFailure } from "../failure/failure-writer";
+import { sendsHeld } from "../offline/held-sends";
 
 const hub = vi.hoisted(() => ({
     agentInput: vi.fn(),
@@ -105,6 +106,21 @@ describe("sendWithState", () => {
             await c.sendWithState("do the thing", [], false, true);
             expect(hub.agentInput.mock.calls[1][1]).toMatchObject({ message: "do the thing", resend: true });
         });
+    });
+
+    it("tells srv which held message a send is, and nothing for any other", async () => {
+        const model = ready();
+        const stop = addEventListener((_, e) => {
+            if (e.type === "pending-queued" && model.state.pending.at(-1)?.text === "held for an outage") sendsHeld(e.id, "held-1");
+        });
+        await withCommands(model, async (c) => {
+            await c.sendWithState("held for an outage");
+            model.dispatchPane({ type: "TurnReset" }, "system");
+            await c.sendWithState("typed now");
+            expect(hub.agentInput.mock.calls[0][1]).toMatchObject({ message: "held for an outage", held_id: "held-1" });
+            expect(hub.agentInput.mock.calls[1][1]).not.toHaveProperty("held_id");
+        });
+        stop();
     });
 
     it("holds a message sent while a turn runs, without starting another", async () => {

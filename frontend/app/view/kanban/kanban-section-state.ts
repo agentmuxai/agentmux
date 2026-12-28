@@ -26,6 +26,7 @@ import {
     reviewLimitOf,
     untrackedAgents,
 } from "./kanban-columns";
+import { useShownNow } from "./kanban-shown-clock";
 import { parseSort, sameSortStore, withSort, type SortChoice, type SortStore } from "./kanban-sort";
 import { parseCollapsedStages, stagesOfBoard, toggleCollapsedStage, type KanbanStage } from "./kanban-stages";
 import { sameStages } from "./kanban-stages-draft";
@@ -324,11 +325,11 @@ export function createKanbanSection(props: SectionProps) {
         return infoOf(boards, resolveBoard(boards, wanted(), defaultSlugOf(everything))) !== undefined;
     });
     // The shared 10 s tick stops while the window is hidden and keeps running while watched (attention's
-    // contract), and waits while the person types. The cards memoize their age text and make their tooltip again
-    // only when it changes, so an unchanged card costs next to nothing on a tick.
-    const tick = createAfterTypingPause(useTick(10_000));
+    // contract), waits while the person types, and is not read while the pane is hidden. The cards memoize their age
+    // text and make their tooltip again only when it changes, so an unchanged card costs next to nothing on a tick.
+    const visible = () => props.visible;
+    const now = useShownNow(createAfterTypingPause(useTick(10_000)), visible);
     const { bindContainer, narrow } = useNarrow();
-    const now = () => (tick(), Date.now());
     const [query, setQuery] = createSignal("");
     const [repo, setRepo] = createSignal("");
     const { waits, setWaits } = useWaitsFilter(props);
@@ -357,7 +358,7 @@ export function createKanbanSection(props: SectionProps) {
     const selectedSlug = createMemo(() => resolveBoard(boards(), wanted(), defaultSlug()));
     const selectedInfo = () => infoOf(boards(), selectedSlug());
     const { stageSorts, setSort } = useSorts(props, selectedSlug);
-    const stageCounts = useStageCounts(model, selectedSlug, () => props.visible);
+    const stageCounts = useStageCounts(model, selectedSlug, visible);
     const needsOn = useNeedsByBoard(model);
     // An archived board is read-only: no new tasks.
     const readOnly = () => selectedInfo()?.archived === true;
@@ -389,7 +390,7 @@ export function createKanbanSection(props: SectionProps) {
         props.onOpenAgent ? props.onOpenAgent(blockId) : void revealBlock(blockId, { source: "kanban" });
 
     return {
-        model, bindContainer, narrow, now,
+        model, bindContainer, narrow, now, visible,
         query, setQuery, repo, setRepo, waits, setWaits, lead, setLead, showUntracked, setShowUntracked,
         boards, defaultSlug, selectedSlug, selectedInfo, selectBoard: select, needsOn, readOnly, managing, setManaging,
         stages, adding, setAdding, openId, setOpenId, lanes, setLanes, collapsed, toggleColumn, stageSorts, setSort, folded, fold, reviewLimit, stageCounts,

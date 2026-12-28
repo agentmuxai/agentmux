@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocumentNode } from "../../../agent-model/types";
 import { messageJumpControlsFor, registerMessageJumpControls, type MessageJumpControls } from "../message-jump-bridge";
 import { AgentHistoryView } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 import { HISTORY_PAGE } from "./history-reader-state";
 import { makeHistoryAt } from "./history-start-at";
 import type { HistoryNavigatorProps } from "./HistoryNavigator";
@@ -100,6 +101,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     setHiddenTab(false);
     vi.useRealTimers();
 });
