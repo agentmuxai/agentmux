@@ -103,6 +103,11 @@ export function agentmuxHome(): string {
  * failed every spawn with "The system cannot find the path specified" (Agent3
  * on 0.57.0, 2026-09-24) while panes seeded by the backend kept working.
  */
+export interface ResolvedCli {
+    path: string;
+    version: string;
+}
+
 export async function resolveCliBin(
     provider: ProviderDefinition,
     blockId: string,
@@ -113,7 +118,7 @@ export async function resolveCliBin(
     // The agent being launched, for its last-run CLI version record: a new
     // pane resolves before its `agentId` meta is written (cli_notice.rs).
     agentId?: string,
-): Promise<string> {
+): Promise<ResolvedCli> {
     const result = await RpcApi.ResolveCliCommand(
         TabRpcClient,
         {
@@ -136,7 +141,7 @@ export async function resolveCliBin(
         throw new Error(`ResolveCli returned no CLI path for provider '${provider.id}'`);
     }
     markAgentOpen(traceBlockId, "cli", { cli_source: result.source });
-    return result.cli_path;
+    return { path: result.cli_path, version: result.version ?? "" };
 }
 
 /**

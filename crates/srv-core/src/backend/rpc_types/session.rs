@@ -108,6 +108,10 @@ pub struct CommandNextPromptSuggestionData {
     /// with Tab or Right Arrow) or `dismissed` (a new request was sent without it).
     #[ts(optional)]
     pub previous: Option<String>,
+    /// A suggestion the CLI already produced for this turn. When it is non-empty, it is checked
+    /// and returned in place of a new model call. A missing or blank value keeps that call.
+    #[ts(optional)]
+    pub candidate: Option<String>,
 }
 
 /// Response from session:next_prompt_suggestion. The FRONTEND writes
@@ -502,6 +506,15 @@ mod req_shape_tests {
             json!({"block_id": "b1", "generation": 1_789_000_000_000_i64}),
         )
         .expect("session:next_prompt_suggestion must accept block_id and generation");
+    }
+
+    #[test]
+    fn next_prompt_suggestion_accepts_a_cli_candidate() {
+        let parsed: CommandNextPromptSuggestionData = serde_json::from_value(
+            json!({"block_id": "b1", "generation": 1_i64, "candidate": "Show the diff"}),
+        )
+        .expect("candidate is optional on the wire");
+        assert_eq!(parsed.candidate.as_deref(), Some("Show the diff"));
     }
 
     // useResumePreflight.ts (`useResumePreflight`) and session-actions.ts

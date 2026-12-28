@@ -19,6 +19,8 @@ import {
     withProviderFlags,
     type LaunchArgsProvider,
 } from "./launch-args";
+import { recordedCliVersion, withPromptSuggestions } from "./prompt-suggestions";
+export { recordedCliVersion };
 
 /**
  * Permission mode → CLI flags mapping.
@@ -264,6 +266,7 @@ export function buildPaneArgs(
     agentMode: string | undefined,
     runtime: AgentRuntimeConfig | null | undefined,
     providerFlags: unknown,
+    cliVersion?: string | null,
 ): string[] {
     const model = effectiveModel((runtime ?? DEFAULT_RUNTIME_CONFIG).model, providerFlags);
     // An `--effort` among the agent's own flags would be appended after the
@@ -277,5 +280,6 @@ export function buildPaneArgs(
     const args = buildRuntimeArgs(selectLaunchArgs(provider, agentMode), runtime, provider.id, model);
     // Codex refuses this flag twice, and the agent's own flags may have it.
     const ownSkips = parseProviderFlags(flags).includes(SKIP_GIT_CHECK);
-    return withProviderFlags(ownSkips ? args.filter((a) => a !== SKIP_GIT_CHECK) : args, flags);
+    const composed = withProviderFlags(ownSkips ? args.filter((a) => a !== SKIP_GIT_CHECK) : args, flags);
+    return withPromptSuggestions(composed, cliVersion);
 }

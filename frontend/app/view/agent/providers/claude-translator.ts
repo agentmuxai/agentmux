@@ -214,6 +214,8 @@ export class ClaudeTranslator implements OutputTranslator {
     /** Text, or thinking, fragments arrived since the last complete line that ended a message's text or tool call. */
     private textPending = false;
     private thinkingPending = false;
+    /** The CLI's `prompt_suggestion` for this turn. Replay does not keep one. */
+    private offeredSuggestion: string | null = null;
     /** The words drawn from fragments since the message started, or since its last complete line of that kind. */
     private fragmentText = "";
     private fragmentThinking = "";
@@ -277,8 +279,28 @@ export class ClaudeTranslator implements OutputTranslator {
             return this.translateInnerEvent(rawEvent);
         }
 
+        // CLI 2.1.354: `{ type: "prompt_suggestion", suggestion }` after a turn.
+        // Not a transcript row. Replay keeps it out of the live slot.
+        if (rawEvent.type === "prompt_suggestion") {
+            this.rememberPromptSuggestion(rawEvent.suggestion);
+            return [];
+        }
+
         // Unknown format - discard
         return [];
+    }
+
+    /** The suggestion from the last `prompt_suggestion` line, once. */
+    takePromptSuggestion(): string | null {
+        const text = this.offeredSuggestion;
+        this.offeredSuggestion = null;
+        return text;
+    }
+
+    private rememberPromptSuggestion(suggestion: unknown): void {
+        if (this.opts.replay || typeof suggestion !== "string") return;
+        const text = suggestion.trim();
+        if (text) this.offeredSuggestion = text;
     }
 
     private handleResultEvent(rawEvent: any): StreamEvent[] {
@@ -368,6 +390,7 @@ export class ClaudeTranslator implements OutputTranslator {
         this.streamedThinking.clear();
         this.textPending = false;
         this.thinkingPending = false;
+        this.offeredSuggestion = null;
         this.forgetFragments();
         this.currentToolCallId = null;
         this.currentToolName = null;

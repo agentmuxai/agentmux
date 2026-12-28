@@ -126,9 +126,22 @@ confirming the `"non_interactive"` gate (§1.2) has no override; the env var
 only clears the *first* of four sequential checks, and non-interactive mode
 is checked independently and unconditionally.
 
-**Conclusion: there is no flag, env var, or setting combination that makes
+**Conclusion (July 2026): there is no flag, env var, or setting combination that makes
 Claude Code emit `prompt_suggestion` in `-p` mode.** AgentMux must generate
 this signal itself if it wants the UX.
+
+**Update, CLI 2.1.354.** That CLI's own help, and its reference, document
+`--prompt-suggestions` for print and SDK mode. With `-p` or `--input-format
+stream-json`, plus `--output-format stream-json` and `--verbose`, the CLI
+emits a `prompt_suggestion` message after a turn that generates one. The
+message is `{ "type": "prompt_suggestion", "suggestion": "...", "uuid": "...",
+"session_id": "..." }` (section 1.1). Some turns emit none, including a very
+short query. The July run above did not pass `--prompt-suggestions`, so it
+does not show what this CLI does. When the installed CLI is 2.1.354 or newer
+and sends a suggestion, that text is the composer's ghost text, after the
+same safety check as a suggestion AgentMux wrote itself. An older CLI, an
+unknown version, or a turn that emits none keeps AgentMux's own suggestion.
+Only one of the two is shown.
 
 ---
 

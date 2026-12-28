@@ -357,7 +357,7 @@ describe("resolveCliBin", () => {
 
     it("returns the path the backend resolved, not one built from the host's home dir", async () => {
         resolveCli.mockResolvedValue({ cli_path: channelCli, version: "2.1.280", source: "local_install" });
-        await expect(resolveCliBin(provider, "block-1")).resolves.toBe(channelCli);
+        await expect(resolveCliBin(provider, "block-1")).resolves.toEqual({ path: channelCli, version: "2.1.280" });
     });
 
     it("asks ResolveCli with the provider's install fields and the pane's block id", async () => {

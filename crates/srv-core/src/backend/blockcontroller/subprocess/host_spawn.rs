@@ -41,6 +41,13 @@ impl SubprocessController {
         crate::backend::cli_saved_path::cli_for_start(saved, pane)
     }
 
+    /// The pinned CLI, and argv that matches the binary which will actually start.
+    fn started_cli(&self, saved: &str, args: Vec<String>) -> (String, Vec<String>) {
+        let cli_command = self.cli_to_start(saved);
+        let args = crate::backend::prompt_suggestions::for_started_cli(&cli_command, args);
+        (cli_command, args)
+    }
+
     /// The argv of one turn, the same without anything not to be logged (the
     /// Codex MCP overrides, codex_mcp.rs, are in the first only), and the
     /// variables those overrides forward, which the process is launched with, and
@@ -125,7 +132,7 @@ impl SubprocessController {
         };
 
         // The pinned CLI, before the lease: an install can outlast the lease, which nothing renews until the child runs.
-        let cli_command = self.cli_to_start(&config.cli_command);
+        let (cli_command, args) = self.started_cli(&config.cli_command, args);
         // Claim the cross-process session-ownership lease BEFORE `emit_message_accepted` / flipping status
         // to running: a refusal must look like the turn never started at all (#2359).
         let claimed_lease = match self.claim_turn_lease(&config, session_id_hint.as_deref()) {

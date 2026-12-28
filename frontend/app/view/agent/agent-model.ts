@@ -63,6 +63,8 @@ interface LaunchTarget {
     effectiveProvider: string;
     provider: NonNullable<ReturnType<typeof getProvider>>;
     cliBin: string | undefined;
+    /** A host resolve, or the version a container installs from the provider pin. */
+    cliVersion: string | undefined;
 }
 
 /** A launch the picker holds until the person has answered (`sharedFolder`): the call, to make again. */
@@ -326,17 +328,22 @@ export class AgentViewModel {
 
         // Where the backend actually installed the CLI -- see resolveCliBin.
         let cliBin: string | undefined;
+        let cliVersion: string | undefined;
         if (!runsInContainer) {
             try {
-                cliBin = await resolveCliBin(provider, this.blockId, targetBlockId ?? this.blockId, agent.id);
+                const resolved = await resolveCliBin(provider, this.blockId, targetBlockId ?? this.blockId, agent.id);
+                cliBin = resolved.path;
+                cliVersion = resolved.version;
             } catch (e) {
                 const t = translateError(e);
                 this.launchError = `${t.title}: ${t.message}`;
                 Logger.error("agent", "Could not resolve the agent CLI for agent definition", { agentId: agent.id, error: String(e) });
                 return null;
             }
+        } else {
+            cliVersion = provider.pinnedVersion;
         }
-        return { effectiveProvider, provider, cliBin };
+        return { effectiveProvider, provider, cliBin, cliVersion };
     }
 
     /**
@@ -399,7 +406,7 @@ export class AgentViewModel {
             // An ACP harness's own default stays its own: no model is named for a pane nobody picked one for.
             (provider.id !== "codex" || isAccountListed("codex")) && !isHarnessProvider(provider.id),
         );
-        const cliArgs = buildPaneArgs(provider, agentMode, runtimeConfig, paneFlags);
+        const cliArgs = buildPaneArgs(provider, agentMode, runtimeConfig, paneFlags, target.cliVersion);
         // `--fork-session` is Claude Code CLI syntax; every other provider falls back to a true fresh
         // start (see fork-session-args.ts and LaunchOverrides.forkSession).
         const forkSessionArgs = resolveForkSessionArgs(overrides, provider.id);
@@ -422,7 +429,7 @@ export class AgentViewModel {
         targetBlockId: string | undefined,
         targetTabId: string | undefined,
     ): Promise<boolean> {
-        const { effectiveProvider, provider, cliBin } = target;
+        const { effectiveProvider, provider, cliBin, cliVersion } = target;
         const { contentMap, instanceName, agentMode, workDir, paneFlags, runtimeConfig, cliArgs, forkSessionArgs, envVars } = plan;
         const blockId = targetBlockId ?? this.blockId;
         const oref = MOS.makeORef("block", blockId);
@@ -448,6 +455,7 @@ export class AgentViewModel {
                 overrides,
                 paneFlags,
                 cliBin,
+                cliVersion,
                 cliArgs,
                 finalWorkDir,
                 envVars,

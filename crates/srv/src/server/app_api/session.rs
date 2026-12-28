@@ -501,6 +501,16 @@ fn empty_suggestion_result() -> NextPromptSuggestionResult {
     NextPromptSuggestionResult { suggestion: String::new(), tokens: None }
 }
 
+/// The CLI's own suggestion, after the same safety check as one we wrote. `None` when there
+/// is nothing to check, so the model call still runs. A withheld line is an empty suggestion.
+fn cli_candidate_result(candidate: Option<&str>) -> Option<NextPromptSuggestionResult> {
+    let text = candidate.map(str::trim).filter(|s| !s.is_empty())?;
+    Some(NextPromptSuggestionResult {
+        suggestion: ambient::validate::accept_next_prompt(text).unwrap_or_default(),
+        tokens: None,
+    })
+}
+
 fn register_session_next_prompt_suggestion(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_SESSION_NEXT_PROMPT_SUGGESTION, move |cmd: CommandNextPromptSuggestionData, _ctx| {
@@ -510,14 +520,16 @@ fn register_session_next_prompt_suggestion(engine: &Arc<WshRpcEngine>, state: &A
 }
 
 pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPromptSuggestionData) -> Result<NextPromptSuggestionResult, String> {
-    let mstore = state.mstore.clone();
-    let filestore = state.filestore.clone();
-
     // How the suggestion before this one ended, reported by the pane: counted whether or not this
     // request goes on to make a call.
     if let Some(label) = cmd.previous.as_deref().and_then(ambient::suggestion::feedback_label) {
         ambient::outcome::record_feedback(ambient::purpose::NEXT_PROMPT_SUGGESTION.tag, label);
     }
+    if let Some(result) = cli_candidate_result(cmd.candidate.as_deref()) {
+        return Ok(result);
+    }
+    let mstore = state.mstore.clone();
+    let filestore = state.filestore.clone();
 
     // Same admission discipline and interactive class as activity_summary.
     // Ghost text has a sharper failure mode than the read-only summary
@@ -602,6 +614,29 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     // The tokens were spent either way, so they are still reported;
     // only the text is withheld when it is not a usable next prompt.
     Ok(NextPromptSuggestionResult { suggestion: reply.text, tokens: reply.tokens })
+}
+
+#[cfg(test)]
+mod cli_candidate_tests {
+    use super::cli_candidate_result;
+
+    #[test]
+    fn a_suggestion_that_asks_to_publish_is_not_shown() {
+        let result = cli_candidate_result(Some("Publish the release")).unwrap();
+        assert!(result.suggestion.is_empty());
+    }
+
+    #[test]
+    fn an_ordinary_mention_is_kept() {
+        let result = cli_candidate_result(Some("Show me the release notes")).unwrap();
+        assert_eq!(result.suggestion, "Show me the release notes");
+    }
+
+    #[test]
+    fn a_missing_or_blank_candidate_stays_on_the_model_path() {
+        assert!(cli_candidate_result(None).is_none());
+        assert!(cli_candidate_result(Some("   ")).is_none());
+    }
 }
 
 

@@ -12,7 +12,9 @@ import { getObjectValue, makeORef } from "@/app/store/mos";
 import { noteToolCall, noteToolResult } from "@/app/store/touched-files";
 import { blockRoleColor, isLightThemeActive } from "@/app/block/pane-identity";
 import { createTranslator } from "./providers/translator-factory";
+import { ClaudeTranslator } from "./providers/claude-translator";
 import { translateFrame } from "./providers/translate-frame";
+import { noteCliPromptSuggestion } from "./hooks/cli-prompt-suggestion";
 import { writtenInContainer } from "./providers/translator";
 import { modelTurnCommand } from "./model-turn-signal";
 import {
@@ -507,6 +509,13 @@ function processFrame(p: StreamPipeline, rawEvent: any): void {
     } finally {
         st.parser.setFromContainer(false);
     }
+    noteCliSuggestion(st.translator, deps.blockId);
+}
+
+function noteCliSuggestion(translator: ReturnType<typeof createTranslator>, blockId: string): void {
+    if (!(translator instanceof ClaudeTranslator)) return;
+    const text = translator.takePromptSuggestion();
+    if (text) noteCliPromptSuggestion(blockId, text);
 }
 
 /**

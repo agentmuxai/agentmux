@@ -31,4 +31,9 @@ requests?: Array<string>,
  * How the suggestion before this one ended, counted beside the call outcomes: `tab` (taken
  * with Tab or Right Arrow) or `dismissed` (a new request was sent without it).
  */
-previous?: string, };
+previous?: string, 
+/**
+ * A suggestion the CLI already produced for this turn. When it is non-empty, it is checked
+ * and returned in place of a new model call. A missing or blank value keeps that call.
+ */
+candidate?: string, };

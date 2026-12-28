@@ -23,6 +23,7 @@ import { parseSeedZoom } from "./agent-zoom-seed";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH } from "./leave-pane-agent";
 import { HARNESS_CHOICE_META_KEY, isHarnessProvider } from "./harness-options";
 import { launchController, PROVIDER_FLAGS_META_KEY, TERMINAL_PANE_META } from "./launch-args";
+import { CLI_VERSION_META } from "./prompt-suggestions";
 import { realAccountIdOrEmpty } from "./identity-carry-over";
 import { shouldWriteThroughAccountLink } from "./identity-link-writethrough";
 import { canonicalProviderId, lastLinkedAccountId } from "./providers/provider-id-aliases";
@@ -243,6 +244,8 @@ export function buildLaunchMeta(opts: {
     overrides: LaunchOverrides | undefined;
     paneFlags: string;
     cliBin: string | undefined;
+    /** The CLI version this launch resolved, stored so a later rebuild can pass the flag. */
+    cliVersion?: string;
     cliArgs: string[];
     finalWorkDir: string;
     envVars: Record<string, string>;
@@ -280,6 +283,7 @@ export function buildLaunchMeta(opts: {
         controller: launchController(provider, agentMode),
         // No host CLI path for a container agent: its CLI is in the container.
         ...(opts.cliBin ? { cmd: opts.cliBin } : {}),
+        ...(opts.cliVersion ? { [CLI_VERSION_META]: opts.cliVersion } : {}),
         "cmd:args": opts.cliArgs,
         "cmd:cwd": opts.finalWorkDir,
         "cmd:env": opts.envVars,

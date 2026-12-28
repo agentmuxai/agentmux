@@ -147,6 +147,7 @@ pub mod cli_download;
 pub mod cli_uv;
 pub mod cli_install;
 pub mod cli_saved_path;
+pub mod prompt_suggestions;
 pub mod claude_native_bin;
 pub mod cli_prune;
 pub mod cli_uninstall;

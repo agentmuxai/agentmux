@@ -5,12 +5,12 @@
  * useNextPromptSuggestion — ghost-text "predicted next user message" in the
  * agent pane composer.
  *
- * Mirrors Claude Code CLI's own interactive-mode feature (a dimmed
- * suggestion shown in the empty input box after a turn finishes, Tab
- * accepts it): that native mechanism is unreachable from AgentMux because
- * it's unconditionally suppressed in non-interactive (`-p`) mode, which is
- * how AgentMux always drives the CLI. This reimplements the same UX as a
- * second Ambient Model Call gateway purpose. See
+ * Mirrors Claude Code CLI's own feature (a dimmed suggestion in the empty
+ * input, Tab accepts it). From CLI 2.1.354, print and SDK mode emit that
+ * suggestion when launched with `--prompt-suggestions` (`--output-format
+ * stream-json` and `--verbose`). When that line arrives, it is the ghost
+ * text and this hook does not also ask the ambient model. An older CLI, or
+ * a turn that emits none, still uses the ambient call. See
  * docs/specs/SPEC_AMBIENT_GHOST_TEXT_NEXT_PROMPT_2026_07_03.md.
  *
  * Fires exactly once per genuine, backend-confirmed turn completion — see
@@ -114,6 +114,7 @@ import { CATCH_UP_TURN_PLACEHOLDER_CONTENT } from "../memory-reinjection-control
 import type { DocumentNode } from "../../../agent-model/types";
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
 import { META_SUGGESTION, META_SUGGESTION_GEN } from "@/app/store/meta-keys";
+import { beginCliSuggestionTurn, cliCandidateForTurn, cliSuggestionsArmed, closeCliPromptSuggestion, takeCliPromptSuggestion } from "./cli-prompt-suggestion";
 
 interface UseNextPromptSuggestionOptions {
     blockId: string;
@@ -226,6 +227,7 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
                 activeTurnId++;
                 noteSuggestionEnded(blockId); // taken with Tab, or dismissed: counted with the next request
                 clearSuggestion(blockId); // guard 1 — see module doc comment
+                beginCliSuggestionTurn(blockId);
             }
         }
     }));
@@ -241,11 +243,22 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
         void waitForTurnToSettle(blockId, turnPhase, isCurrent).then(() => {
             // Checked again now that the outcome and the composer have had time to change.
             if (!isCurrent() || !shouldRequestSuggestion(turnPhase(), isComposerEmpty())) return;
-            requestSuggestion(myTurnId);
+            const noted = takeCliPromptSuggestion(blockId);
+            // No CLI line, and this launch did not ask for one: ours, with no extra wait.
+            if (noted || !cliSuggestionsArmed(blockId)) {
+                closeCliPromptSuggestion(blockId);
+                requestSuggestion(myTurnId, noted);
+                return;
+            }
+            void cliCandidateForTurn(blockId, isCurrent).then((candidate) => {
+                if (!isCurrent() || !shouldRequestSuggestion(turnPhase(), isComposerEmpty())) return;
+                closeCliPromptSuggestion(blockId);
+                requestSuggestion(myTurnId, candidate);
+            });
         });
     }, { defer: true }));
 
-    function requestSuggestion(myTurnId: number): void {
+    function requestSuggestion(myTurnId: number, candidate: string | null): void {
         RpcApi.NextPromptSuggestionCommand(
             TabRpcClient,
             {
@@ -256,6 +269,7 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
                 activity: opts.document && recentActivityEntries(opts.document()),
                 requests: opts.document && personRequests(opts.document()),
                 previous: takeUnreportedEnding(blockId),
+                ...(candidate ? { candidate } : {}),
             },
             { timeout: AMBIENT_PULL_TIMEOUT_MS },
         ).then((result) => {
