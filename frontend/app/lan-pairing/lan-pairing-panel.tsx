@@ -10,9 +10,10 @@ import "./lan-pairing.scss";
 import { t } from "@/app/i18n/i18n";
 import { lanInstancesAtom } from "@/app/store/global";
 import { formatRelativeTime } from "@/util/format-time";
-import { createMemo, For, Show, type JSX } from "solid-js";
+import { createMemo, For, Show, type JSX, createEffect, on } from "solid-js";
 import type { LanInstance } from "@/types/rpc/LanInstance";
-import { AccountComputers, createComputers } from "./lan-computers";
+import { useTick } from "@/app/hook/useTick";
+import { AccountComputers, createComputers, REREAD_MS } from "./lan-computers";
 import { createActor, type PairingActor } from "./lan-pairing-actor";
 import { LegacyPanel } from "./lan-pairing-legacy";
 import { activeSessions, failedSessions, incomingRequests, refusalLines, withPeerHost } from "./lan-pairing-model";
@@ -47,6 +48,9 @@ export function LanPairingPanel(props: {
     if (!state) return <></>;
     const actor = createActor(state);
     const computers = createComputers(peers);
+    // When a computer was last seen is as true as the last read.
+    const tick = useTick(REREAD_MS);
+    createEffect(on(tick, () => void state.refresh(), { defer: true }));
     const list = state.list;
     const requests = createMemo(() => incomingRequests(list()).map((s) => withPeerHost(s, peers())));
     const active = createMemo(() => activeSessions(list()).map((s) => withPeerHost(s, peers())));

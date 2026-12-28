@@ -28,6 +28,18 @@ const BETWEEN: Duration = Duration::from_secs(5);
 /// How long a send that met nothing puts its entry behind the others, unless a send, a poll or an announcement answers first.
 const SEND_MARK: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(60) };
 
+/// Three rounds of polls: after that long with no answer, a computer that answered before is not reached.
+const SILENT_AFTER_SECS: u64 = 90;
+
+impl LanInstance {
+    /// Whether this entry answered a poll before and has answered none since for [`SILENT_AFTER_SECS`], at `now` (seconds).
+    /// The entry stays listed until its record expires, so being listed alone says nothing of a computer that has quit.
+    /// An entry never polled says nothing either way.
+    pub fn stopped_answering(&self, now: u64) -> bool {
+        self.last_polled_ok > 0 && now.saturating_sub(self.last_polled_ok) > SILENT_AFTER_SECS
+    }
+}
+
 /// What one start of a computer's AgentMux is reached by: address, port and LAN key. A count of unanswered rounds belongs
 /// to it, so a new start begins with none.
 pub(super) type Endpoint = (String, u16, String);

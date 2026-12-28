@@ -36,16 +36,19 @@ pub(crate) async fn list_impl(state: &AppState) -> Result<LanComputersResult, St
         }
     }
     let own = crate::server::lan_gate::origin::own_install_id(state);
+    let now = agentmux_common::time::now_secs_u64();
     for found in state.lan_discovery.get_all_instances() {
         if found.install_id.is_empty() || own.as_deref() == Some(found.install_id.as_str()) {
             continue;
         }
+        // One that has quit is still announced for a while: it is shown as not there.
+        let here = !found.stopped_answering(now);
         if let Some(row) = rows.get_mut(&found.install_id) {
-            row.on_network = true;
+            row.on_network |= here;
             continue;
         }
         if crate::server::lan_gate::classify::classify(state, &found.install_id).await.state == PeerState::Account {
-            rows.insert(found.install_id.clone(), Row { name: found.hostname.clone(), paired: false, on_network: true });
+            rows.insert(found.install_id.clone(), Row { name: found.hostname.clone(), paired: false, on_network: here });
         }
     }
     // One with a list that is not here now is still shown, so it can be unticked.

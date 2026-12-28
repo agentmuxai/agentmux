@@ -14,7 +14,8 @@ import { Pill } from "@/app/element/ui/Pill";
 import { t } from "@/app/i18n/i18n";
 import { formatRelativeTime } from "@/util/format-time";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
-import { GrantPanel, type Computers } from "./lan-computers";
+import { useTick } from "@/app/hook/useTick";
+import { GrantPanel, REREAD_MS, type Computers } from "./lan-computers";
 import type { PairingActor } from "./lan-pairing-actor";
 import { pairingLabel } from "./lan-pairing-model";
 import type { Pairing } from "./lan-pairing-state";
@@ -129,7 +130,8 @@ export function PairedRow(props: {
     const [notShared, setNotShared] = createSignal<string[]>([]);
     const shared = () => props.p.shared.map((entry) => nameOf(props.agents ?? [], entry));
     const own = () => props.p.relation === "own";
-    const seen = () => formatRelativeTime(props.p.last_seen_at * 1000, Date.now());
+    const tick = useTick(REREAD_MS);
+    const seen = () => (tick(), formatRelativeTime(props.p.last_seen_at * 1000, Date.now()));
     return (
         <div class="lan-pair-row" data-testid="lan-pair-row">
             <div class="lan-pair-line">

@@ -124,3 +124,12 @@ fn looking_again_gives_another_entry_and_never_the_one_tried() {
     controller.seed_peers_for_test(vec![old.clone()]);
     assert_eq!(controller.entry_of_install_besides(&old).map(|e| e.port), None);
 }
+
+#[test]
+fn an_entry_that_answered_and_no_longer_does_has_stopped_answering() {
+    let never = entry("192.0.2.1", 29700, "k", 1, 0);
+    assert!(!never.stopped_answering(10_000), "never polled: nothing is known either way");
+    let answered = entry("192.0.2.1", 29700, "k", 1, 1_000);
+    assert!(!answered.stopped_answering(1_090));
+    assert!(answered.stopped_answering(1_091));
+}

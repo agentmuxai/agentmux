@@ -323,6 +323,20 @@ describe("a paired machine", () => {
         await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["clare", "masty", "gone"]));
     });
 
+    it("reads the list again while it is open, so when a computer was last seen stays true", async () => {
+        vi.useFakeTimers();
+        try {
+            const { calls } = machine({ pairings: [pairing()] });
+            const reads = () => calls.filter((c) => c.action === "list").length;
+            await vi.advanceTimersByTimeAsync(0);
+            const before = reads();
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(reads()).toBeGreaterThan(before);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("asks for an agent by its id and shows it by its name", async () => {
         const { calls } = machine({ pairings: [pairing({ shared: ["demo-ada"] })] }, [], ["Demo Ada", "Demo Cat"]);
         expect((await screen.findByTestId("lan-pair-shared")).textContent).toContain("You share: Demo Ada");
