@@ -829,6 +829,13 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
         }
         return Err(format!("persist failed: {e}"));
     }
+    // Signed in again, and the provider did not say as whom: an address typed for the sign-in before may be someone
+    // else's. The save above keeps it, the keychain entry being the same one.
+    if existing.is_some() && email.is_none() {
+        if let Err(e) = ctx.mstore.identity_set_typed_address_with_mirror(&ctx.identity_store, &account_id, None) {
+            tracing::warn!(target: "identity", account_id = %account_id, error = %e, "reconnect: typed address not removed");
+        }
+    }
     // Windows show the account at once, whoever started the connect (the panel, an agent).
     crate::identity::accounts_changed::announce();
     Ok(OAuthStatus::Success { account_id, granted_scopes: granted, missing_scopes: missing, email })

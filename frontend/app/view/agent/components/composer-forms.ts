@@ -255,8 +255,39 @@ export function accountInitial(label: string): string {
  */
 export const ACCOUNT_BUDGETS = [18, 15, 12, 9, 7] as const;
 
+/**
+ * The account's forms wider than its full one, which cuts an address to 22 characters, widest first. The first is any
+ * address whole (none is longer). They are drawn only in room no other slot needs (`spareBudget`).
+ */
+export const ACCOUNT_SPARE_BUDGETS = [254, 72, 64, 56, 48, 40, 32, 26] as const;
+
+/**
+ * How far the ranked slot's full form can grow into room the chosen forms leave over: the widest of `spare` that costs
+ * the strip nothing (no line more, nothing run over, no pair split). The other slots keep the forms they have. None
+ * when the slot is compact, or nothing wider than its full form fits.
+ */
+export function spareBudget(
+    keys: ReadonlySet<string>,
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCount: (widths: Record<string, number>) => number,
+    ranked: RankedSlot,
+    spare: readonly number[]
+): number | undefined {
+    if (keys.has(ranked.key)) return undefined;
+    const widths = applied({ keys: new Set(keys), budget: undefined }, full, compact);
+    const cost = rowCount(widths);
+    return spare.find((budget) => {
+        const width = ranked.middle[budget];
+        return width !== undefined && width > (widths[ranked.key] ?? 0) && rowCount({ ...widths, [ranked.key]: width }) <= cost + 1e-9;
+    });
+}
+
 /** How much of the name a cut address shows before its domain is worth keeping. */
 const MIN_NAME_CHARS = 4;
+
+/** How long an address is in the account's full form (`shortenEmail`'s default). */
+const FULL_FORM_CHARS = 22;
 
 /**
  * An address cut to `budget` characters in the middle, the ellipsis counted: the start of the local part and the
@@ -266,13 +297,18 @@ const MIN_NAME_CHARS = 4;
  */
 export function middleTruncate(label: string, budget: number): string {
     if (label.length <= budget) return label;
-    // A key account's label ends in its mark ("Work key · API"): the name gives way, never the mark.
+    // A key account's label ends in its mark ("Work key · API"): the mark goes first, and the name is cut only when
+    // it does not fit on its own.
     const mark = ` · ${API_MARK}`;
     if (label.endsWith(mark)) {
         const name = label.slice(0, -mark.length);
-        const room = budget - mark.length;
-        if (room >= 2) return `${name.slice(0, room - 1).trimEnd()}…${mark}`;
-        return room === 1 ? `${name[0]}${mark}` : API_MARK;
+        return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
+    }
+    // Two accounts can share an address, and the organisation after it tells them apart. The forms wider than the full
+    // one keep it, as the full one does.
+    const shared = /^([^\s@]+@[^\s@]+)( \(.+\))$/.exec(label);
+    if (shared && budget > FULL_FORM_CHARS) {
+        return middleTruncate(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1)) + shared[2];
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";

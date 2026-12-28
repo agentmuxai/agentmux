@@ -2385,6 +2385,10 @@
             "method": "IdentityAccountSignedInCommand"
         },
         {
+            "command": "identity.account.set_address",
+            "method": "IdentityAccountSetAddressCommand"
+        },
+        {
             "command": "identity.account.set_failover",
             "method": "IdentityAccountSetFailoverCommand"
         },

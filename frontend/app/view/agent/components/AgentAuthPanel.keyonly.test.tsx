@@ -23,7 +23,7 @@ afterEach(() => {
 
 const mount = () =>
     render(() => (
-        <AgentAuthPanel authProviderId="pi" authUrl={() => null} blockId="blk-key" agentName="Pi test" onCancelLogin={() => {}} onUseTerminal={() => {}} />
+        <AgentAuthPanel authProviderId="pi" authUrl={() => null} blockId="blk-key" onCancelLogin={() => {}} onUseTerminal={() => {}} />
     ));
 
 describe("the agent's login panel for a provider with only a key", () => {

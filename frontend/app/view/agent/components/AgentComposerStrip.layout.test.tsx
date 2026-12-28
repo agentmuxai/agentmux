@@ -18,6 +18,8 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { shortenEmail } from "@/app/view/identity/identity-model";
+
 import { AgentComposerStrip } from "./AgentComposerStrip";
 import { createShownLines, SETTLE_MS } from "./composer-lines-view";
 
@@ -571,8 +573,39 @@ describe("AgentComposerStrip — compact forms", () => {
         expect(probes.getAttribute("aria-hidden")).toBe("true");
         expect(probes.hasAttribute("inert")).toBe(true);
         expect(probes.closest(".agent-composer-strip-rows")).toBeNull();
-        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts ACCOUNT_BUDGETS).
+        // Three slots and the tag in two forms each, and the account's five middle forms (composer-forms.ts
+        // ACCOUNT_BUDGETS).
         expect(probes.querySelectorAll("[data-probe]").length).toBe(8 + 5);
+    });
+
+    it("measures the account's eight wider forms only while the chip cuts its address", () => {
+        withProbes();
+        const [email, setEmail] = createSignal("a@up.example");
+        const { container } = render(() => <AgentComposerStrip {...baseProps} authEmail={email()} />);
+        resizeTo(container, 400);
+        const count = () => container.querySelectorAll(".agent-composer-strip-probes [data-probe]").length;
+        expect(count()).toBe(8 + 5);
+        setEmail("sa-with-a-long-name@project-one.iam.example.com");
+        expect(count()).toBe(8 + 5 + 8);
+        setEmail("a@up.example");
+        expect(count()).toBe(8 + 5);
+    });
+
+    it("shows an address whole when the strip has room to spare, and never takes another slot's word for it", () => {
+        // Whole, the address is 100 px wider than its 22-character form.
+        Object.assign(probeWidths, PROBES, { "auth:b254": PROBES["auth:full"] + 100 });
+        const email = "sa-with-a-long-name@project-one.iam.example.com";
+        const { container } = renderStrip({ authEmail: email });
+        const chip = () => real(container, ".agent-composer-strip-auth").textContent;
+        const words = () => [".agent-composer-strip-compact-btn", ".agent-composer-strip-log-btn"].map((s) => real(container, s).textContent);
+        resizeTo(container, 1000);
+        expect(chip()).toBe(email);
+        resizeTo(container, 614); // 120 + 200 + 160 + 110 + 3 x 8
+        expect(chip()).toBe(email);
+        resizeTo(container, 613);
+        expect(chip()).toBe(shortenEmail(email));
+        expect(words()).toEqual(["Compact", "Shell"]);
+        expect(layout(container)).toEqual(ONE_ROW);
     });
 });
 
