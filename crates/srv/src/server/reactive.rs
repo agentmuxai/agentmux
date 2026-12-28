@@ -113,11 +113,7 @@ pub(super) async fn forward_inject_reporting(
                 *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
             };
-            // Another person's computer, named by `theirs`: only what this build knows of its answer goes on.
-            let body = match theirs {
-                Some(computer) => person_send::their_answer(&body, &forwarded_req.target_agent, computer, forwarded_req.request_id.as_deref()),
-                None => body,
-            };
+            let body = person_send::as_read(body, theirs, forwarded_req);
             // A `name@handle` message goes to one computer and no other, so whatever it answers is the sender's answer.
             if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["success"] != true) {
                 return ForwardOutcome::Refused(body);

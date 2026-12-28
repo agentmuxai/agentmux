@@ -64,7 +64,7 @@ fn refusal_words(code: &str, agent: &str, computer: &str) -> String {
 /// Another person's computer chooses every word of its answer, and the answer reaches the sending agent, its pane and, for
 /// a held message, a note of AgentMux's own. So only what this build knows is read from it: its yes and no, its numbers,
 /// its codes, and for a refusal with none of the codes above its words as a quote. The id is the sender's.
-pub(super) fn their_answer(body: &serde_json::Value, agent: &str, computer: &str, request_id: Option<&str>) -> serde_json::Value {
+fn their_answer(body: &serde_json::Value, agent: &str, computer: &str, request_id: Option<&str>) -> serde_json::Value {
     let yes = |key: &str| body[key].as_bool() == Some(true);
     let one_of = |key: &str, known: &[&'static str]| body[key].as_str().and_then(|v| known.iter().find(|k| **k == v).copied());
     let mut out = serde_json::json!({ "success": yes("success"), "request_id": request_id.unwrap_or_default() });
@@ -110,6 +110,15 @@ pub(super) fn their_answer(body: &serde_json::Value, agent: &str, computer: &str
         .into();
     }
     out
+}
+
+/// The answer to `sent` as this computer passes it on: from another person's computer, named by `theirs`, only what
+/// [`their_answer`] reads of it.
+pub(super) fn as_read(body: serde_json::Value, theirs: Option<&str>, sent: &InjectionRequest) -> serde_json::Value {
+    match theirs {
+        Some(computer) => their_answer(&body, &sent.target_agent, computer, sent.request_id.as_deref()),
+        None => body,
+    }
 }
 
 /// Where one message is to go, once worked out.
