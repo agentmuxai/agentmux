@@ -13,7 +13,8 @@
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
 //!   repository merged, or of a card that names none. One of another repository counts when
 //!   no other linked pull request is still open or was closed unmerged, and the agent who
-//!   handed the task in linked it. Off with the setting `kanban:closeonmerge`.
+//!   handed the task in linked it. Those other rows are read from GitHub before that check.
+//!   Off with the setting `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
 //!   the board can show the task in Merged even while its agent still holds
@@ -349,10 +350,10 @@ fn note_who_linked_this_one(
 }
 
 /// Whether this merge accepts the task. Its own repository does, and so does a card that names none, even
-/// while another linked pull request is still open or was closed unmerged: the merge loop asks GitHub only
-/// about the card's one address, so an earlier one can stay open in the list after it merged. Another
-/// repository counts when no other linked pull request is unfinished, and the agent who handed the task in
-/// linked it, or the row has no id and its source is the holder or a hand-in.
+/// while another linked pull request is still open or was closed unmerged. Another repository counts when
+/// no other linked pull request is unfinished, and the agent who handed the task in linked it, or the row
+/// has no id and its source is the holder or a hand-in. The merge loop reads those other rows from GitHub
+/// before this check, so one left `open` after it merged does not keep the task in Review.
 fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
     let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
     if of_the_tasks_repo(&task.card.repo, &pr.repo) {
@@ -367,10 +368,30 @@ fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
 }
 
 fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef) -> bool {
-    prs.iter().any(|row| {
-        let same = row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number;
-        !same && matches!(row.state.as_str(), "open" | "closed")
-    })
+    !siblings_to_refresh(prs, pr).is_empty()
+}
+
+/// Rows the merge loop has not asked GitHub about. It asks about the card's one address, so another
+/// linked pull request can stay `open` or `closed` after it merged. A row already `merged` is finished,
+/// and so is the pull request this check is about.
+fn siblings_to_refresh(prs: &[WorkCardPr], merging: &PrRef) -> Vec<PrRef> {
+    prs.iter()
+        .filter(|row| {
+            let same = row.repo.eq_ignore_ascii_case(&merging.repo) && row.number == merging.number;
+            !same && matches!(row.state.as_str(), "open" | "closed")
+        })
+        .map(|row| PrRef { repo: row.repo.clone(), number: row.number })
+        .collect()
+}
+
+/// The unfinished rows of a merge in another repository. A merge of the task's own repository, or of a
+/// card that names none, does not wait on them.
+fn unfinished_siblings_of(identity: &Store, work_id: &str, merging: &PrRef) -> Vec<PrRef> {
+    let Ok(Some(task)) = identity.work_board_get(work_id) else { return Vec::new() };
+    if of_the_tasks_repo(&task.card.repo, &merging.repo) {
+        return Vec::new();
+    }
+    identity.work_card_prs(work_id).map(|prs| siblings_to_refresh(&prs, merging)).unwrap_or_default()
 }
 
 /// A card that names no repository takes any pull request as its own. A named repository that is not
@@ -514,6 +535,53 @@ fn watch_list(identity: &Store, now_ms: i64) -> Result<Vec<BoardTask>, crate::ba
     identity.work_board_list(now_ms - super::FINISHED_WINDOW_MS, 500, now_ms)
 }
 
+/// Ask GitHub about the unfinished rows of a merge in another repository, and write what comes back,
+/// before that merge is allowed to accept the task. A call the hour's budget will not allow stops the rest.
+async fn refresh_unfinished_siblings(client: &reqwest::Client, identity: &Store, work_id: &str, merging: &PrRef) {
+    let pending = {
+        let identity = identity.clone();
+        let work_id = work_id.to_string();
+        let merging = merging.clone();
+        tokio::task::spawn_blocking(move || unfinished_siblings_of(&identity, &work_id, &merging)).await.unwrap_or_default()
+    };
+    let now = agentmux_common::time::now_ms();
+    for sibling in pending {
+        match get(client, &format!("/repos/{}/pulls/{}", sibling.repo, sibling.number), now).await {
+            Ok(v) => {
+                let Some(report) = report_of(&sibling, &v, now) else { continue };
+                let identity = identity.clone();
+                let work_id = work_id.to_string();
+                let _ = tokio::task::spawn_blocking(move || {
+                    identity.work_card_pr_apply(&work_id, &report, PrSource::Read, agentmux_common::time::now_ms())
+                })
+                .await;
+            }
+            Err(Miss::Limited) => break,
+            Err(_) => {}
+        }
+    }
+}
+
+/// Record a merge, after the other linked rows have been read, and accept the task when this merge closes it.
+async fn note_merged_pr(
+    client: &reqwest::Client,
+    identity: &Store,
+    mstore: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    merged_ms: i64,
+    close: bool,
+) -> bool {
+    refresh_unfinished_siblings(client, identity, work_id, pr).await;
+    let (identity, mstore) = (identity.clone(), mstore.clone());
+    let (work_id, pr) = (work_id.to_string(), pr.clone());
+    tokio::task::spawn_blocking(move || {
+        take_merge(&identity, &mstore, &work_id, &pr, merged_ms, close, agentmux_common::time::now_ms())
+    })
+    .await
+    .unwrap_or(false)
+}
+
 /// The merge loop: every minute, ask GitHub about the PRs of the tasks
 /// that are due a look; record merges and releases, and accept a task in
 /// Review whose PR merged. Started once, after [`super::install`].
@@ -578,15 +646,9 @@ pub async fn run_merge_loop() {
                         .unwrap_or(false);
                     }
                     if state == Some(PrState::Merged) {
-                        let (identity, mstore) = (ctx.identity.clone(), ctx.mstore.clone());
-                        let (id, pr) = (id.clone(), pr.clone());
-                        let when = merged_at(&v).unwrap_or_else(agentmux_common::time::now_ms);
-                        changed |= tokio::task::spawn_blocking(move || {
-                            let at = agentmux_common::time::now_ms();
-                            take_merge(&identity, &mstore, &id, &pr, when, close_on_merge, at)
-                        })
-                        .await
-                        .unwrap_or(false);
+                        let when = merged_at(&v).unwrap_or(now);
+                        changed |=
+                            note_merged_pr(&ctx.http, &ctx.identity, &ctx.mstore, &id, &pr, when, close_on_merge).await;
                     }
                 }
                 // A missing PR, or a repository GitHub doesn't show without a
