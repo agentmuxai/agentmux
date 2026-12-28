@@ -43,11 +43,14 @@ describe("MuxBusIndicator", () => {
         const item = screen.getByRole("button");
         expect(item.textContent).toContain("keyring locked");
         expect(item.classList.contains("status-muxbus--error")).toBe(true);
+        // An agent's UI click and key presses refuse it: only a person unlocks the keyring.
+        expect(item.closest("[data-operator-only]")).not.toBeNull();
         fireEvent.click(item);
         expect(unlock).toHaveBeenCalledTimes(1);
         expect(connect).not.toHaveBeenCalled();
         acceptMuxbusDelivery({ state: "connected", since_ms: Date.now(), keyring_locked: true });
         expect(screen.getByRole("button").classList.contains("status-muxbus--warn")).toBe(true);
+        expect(screen.getByRole("button").closest("[data-operator-only]")).not.toBeNull();
         expect(screen.getByRole("button").getAttribute("data-tip")).toContain("will stop");
     });
 

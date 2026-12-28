@@ -218,6 +218,41 @@ async fn an_agent_that_runs_in_one_pane_is_not_started_in_a_second() {
     }
 }
 
+/// A pane was stopped, and the agent runs in another one since. Start and a message in the stopped pane start nothing: it says
+/// where the agent is, as any second pane does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_in_a_stopped_pane_says_that_the_agent_runs_in_another_one() {
+    use crate::server::app_api::agent_attach;
+    let state = test_state();
+    for kind in NO_LEASE {
+        let Some(agent) = Agent::new(kind) else { return };
+        let (runs, by_start, by_message) = (agent.pane(&state, None), agent.pane(&state, None), agent.pane(&state, None));
+        // The agent ran in the pane that will send, and was stopped there.
+        assert_eq!(show(&state, &by_message), "running", "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
+        blockcontroller::get_controller(&by_message).unwrap().stop(false, "done").unwrap();
+        until_status(&by_message, "done").await;
+        blockcontroller::one_live_pane::until_ended_elsewhere(&state.mstore, &runs, &state.mstore.must_get::<Block>(&runs).unwrap().meta).await;
+        assert_eq!(show(&state, &runs), "running", "{kind}");
+        for stopped in [&by_start, &by_message] {
+            agent_attach::set_desired(&state, stopped, "stopped");
+            assert!(!says_open_elsewhere(&state, stopped), "{kind}");
+        }
+        let started = agent_attach::start_agent_from(&state, &agent.uid, Some(&by_start)).await;
+        let told = state.broker.read_event_history(<crate::backend::mps_events::AgentFailed as crate::backend::mps_events::Event>::NAME, &format!("block:{by_start}"), 1);
+        assert_eq!(told.len(), 1, "{kind}: the window hears it");
+        assert_eq!(started.as_deref(), Ok(runs.as_str()), "{kind}");
+        let refused = message(&state, &by_message).await.unwrap_err();
+        assert!(refused.contains("already open in another pane"), "{kind}: {refused}");
+        for stopped in [&by_start, &by_message] {
+            let meta = state.mstore.must_get::<Block>(stopped).unwrap().meta;
+            assert_eq!(blockcontroller::one_live_pane::named_holder(&meta).as_deref(), Some(runs.as_str()), "{kind}");
+        }
+        assert_eq!((status(&runs), agent.starts(2).await), ("running".to_string(), 2), "{kind}: the same process");
+        end(&[&runs, &by_start, &by_message]);
+    }
+}
+
 /// Two windows, or two clicks, ask for the agent in two panes at the same moment.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_panes_that_start_an_agent_at_the_same_moment_run_it_once() {
@@ -511,6 +546,126 @@ async fn the_agent_is_not_started_here_before_its_process_there_has_ended() {
     }
 }
 
+/// A message typed behind a turn waits in srv for these two kinds. Move here brings it along: it is in the agent's draft and
+/// told to the window, once, and not left in a pane that runs nothing more. The same when the pane was closed with the agent
+/// kept, and the agent comes to the pane that is shown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_that_waits_behind_a_turn_comes_along_to_the_pane_the_agent_goes_to() {
+    let state = test_state();
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, Vec<String>)>::new()));
+    let sink = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+            let e: crate::backend::mps_events::WordsReturnedEvent = serde_json::from_value(e.data.clone().unwrap()).unwrap();
+            sink.lock().unwrap().push((e.to_block, e.messages.into_iter().map(|m| m.text).collect()));
+        }
+    }));
+    for kind in ["subprocess", "app-server"] {
+        for asked in ["Move here", "shown"] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let holder = agent.pane(&state, None);
+            show(&state, &holder);
+            if kind == "subprocess" {
+                message(&state, &holder).await.unwrap();
+            }
+            assert_eq!(agent.starts(1).await, 1, "{kind}");
+            message(&state, &holder).await.unwrap();
+            // A draft is kept for an agent with a row. With one, a turn asks for an account, which the stand-in has none of.
+            named(&state, &agent);
+            let here = agent.pane(&state, Some(&holder));
+
+            in_a_turn(&holder, false);
+            if asked == "Move here" {
+                crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+            } else {
+                change(&state, &holder, serde_json::json!({ "agent:parked": true }));
+                show_pane(&state, &RpcContext::default(), serde_json::json!({ "blockid": here, "tabid": "t", "forcerestart": false })).await.unwrap();
+            }
+            assert_eq!(state.mstore.input_draft_get(&agent.uid).unwrap().as_deref(), Some("hello"), "{kind}, {asked}");
+            assert_eq!(std::mem::take(&mut *told.lock().unwrap()), [(here.clone(), vec!["hello".to_string()])], "{kind}, {asked}");
+            assert!(blockcontroller::get_controller(&holder).unwrap().take_waiting_typed().is_empty(), "{kind}, {asked}");
+            end(&[&here, &holder]);
+        }
+    }
+}
+
+/// A message from another agent for pane `id`, the whole way one goes to an agent that is not in a turn it can join.
+async fn from_agent(state: &AppState, id: &str, text: &str) {
+    use crate::server::agent_handlers::{run_agent_turn, AgentTurnDeps, TurnRegistration};
+    let from = crate::backend::message_origin::MessageOrigin::from_sender("agent1");
+    run_agent_turn(&AgentTurnDeps::from_state(state), id.to_string(), text.to_string(), None, TurnRegistration::Skip, from, Vec::new()).await.unwrap();
+}
+
+/// Two messages from another agent and one the person typed wait in the pane the agent leaves. The typed one goes to the
+/// message box. The other two go to the agent in its new pane, in order, each once and with the marker they came with; one it
+/// can't take there waits for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn messages_from_other_agents_that_wait_go_to_the_agent_in_its_new_pane() {
+    use blockcontroller::waiting_others;
+    let state = test_state();
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let sink = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+            let e: crate::backend::mps_events::WordsReturnedEvent = serde_json::from_value(e.data.clone().unwrap()).unwrap();
+            sink.lock().unwrap().extend(e.messages.into_iter().map(|m| m.text));
+        }
+    }));
+    let sent = ["[JEKT:FROM=agent1 TO=me MSGID=m1]\nfirst", "[JEKT:FROM=agent1 TO=me MSGID=m2]\nsecond"];
+    for kind in ["acp", "msp", "app-server", "subprocess"] {
+        for signed_out in [false, true] {
+            let case = format!("{kind}, signed out: {signed_out}");
+            let Some(agent) = Agent::new(kind) else { return };
+            let holder = agent.pane(&state, None);
+            show(&state, &holder);
+            if kind == "subprocess" {
+                message(&state, &holder).await.unwrap();
+            }
+            assert_eq!(agent.starts(1).await, 1, "{case}");
+            from_agent(&state, &holder, sent[0]).await;
+            message(&state, &holder).await.unwrap();
+            from_agent(&state, &holder, sent[1]).await;
+            // With a row, a turn asks for an account, which the stand-in has none of.
+            if signed_out {
+                named(&state, &agent);
+            }
+            let here = agent.pane(&state, Some(&holder));
+            show(&state, &here);
+
+            in_a_turn(&holder, false);
+            crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+            assert_eq!(std::mem::take(&mut *told.lock().unwrap()), ["hello"], "{case}: what the person typed, and nothing else");
+            let left = blockcontroller::get_controller(&holder).unwrap().take_waiting_others();
+            assert!(left.is_empty(), "{case}: {left:?}");
+
+            // The first starts a process of its own where each turn is one, and the others wait there for theirs.
+            let waits_there = if signed_out { 0 } else if kind == "subprocess" { 1 } else { 2 };
+            let mut there = Vec::new();
+            for _ in 0..200 {
+                there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default());
+                if there.len() >= waits_there && (signed_out || waiting_others::next_for(&agent.uid, 0).is_none()) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default());
+            let texts: Vec<&str> = there.iter().map(|m| m.text.as_str()).collect();
+            assert_eq!(texts, sent[2 - waits_there..], "{case}");
+            if signed_out {
+                for text in sent {
+                    let next = waiting_others::next_for(&agent.uid, 0).unwrap_or_else(|| panic!("{case}: {text} is gone"));
+                    assert_eq!(next.text, text, "{case}: it waits for the agent");
+                    waiting_others::given(&agent.uid, &next);
+                }
+            }
+            assert_eq!(waiting_others::next_for(&agent.uid, 0), None, "{case}: each once");
+            assert_eq!(told.lock().unwrap().len(), 0, "{case}");
+            end(&[&here, &holder]);
+        }
+    }
+}
+
 /// Codex app-server's stand-in: it answers everything it is asked, and refuses every turn.
 const REFUSES_TURNS: &str = r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n");
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
@@ -690,3 +845,9 @@ async fn move_here_of_an_agent_that_runs_nowhere_makes_it_this_panes() {
         end(&[&here, &holder]);
     }
 }
+
+#[path = "carried_messages_tests.rs"]
+mod carried_messages;
+
+#[path = "leaving_pane_tests.rs"]
+mod leaving_pane;

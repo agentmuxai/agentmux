@@ -341,7 +341,7 @@ pub(super) fn launch_env(
     // An environment that can't be read (sealed with a Vault key this AgentMux does not have) stops the launch: an agent
     // started without it would run against the provider's defaults instead of the endpoint and keys it was given.
     let env_blob = mstore.agent_content_get(&agent.id, "env").map_err(|e| {
-        format!("{}'s environment can't be read: {e}. The agent is not started without it; restore the Vault key and open it again", agent.name)
+        format!("{}'s environment can't be read: {e}. The agent is not started without it; {}", agent.name, crate::identity::linux_keyring::vault_key_fix())
     })?;
     if let Some(env_blob) = env_blob {
         // Read the way the My Agents editor shows it (`backend::agent_env`): comments

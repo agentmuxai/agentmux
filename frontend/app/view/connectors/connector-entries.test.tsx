@@ -292,3 +292,15 @@ describe("the filter", () => {
         expect(connectorMatches(byKey(entries, "slack"), "")).toBe(true);
     });
 });
+
+describe("AgentMux Cloud while the keyring is locked", () => {
+    it("stays among the connected ones and says why, though its sign-in can't be read", () => {
+        const cloud: CloudSession = { connected: false, valid: false, keyringLocked: true, email: "cloud@example.com" };
+        const entry = byKey(connectorEntries([], cloud), "agentmux");
+        expect(entry.connected).toBe(true);
+        expect(entry.control).toBe("unlock");
+        expect(entry.tone).toBe("warn");
+        expect(entry.state).toContain("Keyring locked");
+        expect(entry.state).toContain("cloud@example.com");
+    });
+});

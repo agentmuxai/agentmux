@@ -338,7 +338,7 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
         Some(ERR_SEC_INTERACTION_NOT_ALLOWED) => format!("keychain {op} failed: the keychain is locked ({e})"),
         // Linux's Secret Service answers `IsLocked` (rather than showing a
         // prompt) when the keyring is locked: name the person's fix.
-        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring and try again ({e})"),
+        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring with Unlock in the Vault ({e})"),
         _ => format!("keychain {op} failed: {e}"),
     }
 }
@@ -350,6 +350,12 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
 fn is_locked_keyring(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
     ["is locked", "locked keyring", "islocked", "not unlocked", "object locked", "prompt dismissed"].iter().any(|words| message.contains(words))
+}
+
+/// Whether an error's words say a Linux keyring is locked, so there is an unlock to wait for. Never on another system,
+/// and never the words for a locked macOS keychain ("the keychain is locked").
+pub(crate) fn says_a_linux_keyring_is_locked(message: &str) -> bool {
+    cfg!(target_os = "linux") && !message.contains("keychain is locked") && is_locked_keyring(message)
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.
@@ -616,6 +622,9 @@ pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
     if let Some(dir) = FILE_STORE.get() {
         return file::put(dir, &account_key(account_id), secret);
     }
+    // No call is made to a locked keyring: it can answer one by opening the system's dialog, which only the person's
+    // Unlock may do. It also keeps a provider that hides locked items from being read as one that has none.
+    super::linux_keyring::refuse_call_while_locked("write")?;
     shared_reads().after_write(account_id, writes::put(account_id, secret))
 }
 
@@ -650,6 +659,7 @@ fn read_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, String> 
     if let Some(dir) = FILE_STORE.get() {
         return file::get_optional(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_while_locked()?;
     let id = account_id.to_string();
     match shared_reads().read(account_id, TIMEOUT, move || get_optional_now(&id)) {
         Ok(result) => result,
@@ -689,6 +699,7 @@ pub fn delete(account_id: &str) -> Result<(), String> {
     if let Some(dir) = FILE_STORE.get() {
         return file::delete(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_call_while_locked("delete")?;
     shared_reads().after_write(account_id, writes::delete(account_id))
 }
 
@@ -988,6 +999,22 @@ mod shared_reads_tests;
 mod tests {
     use super::*;
     use crate::identity::{secret_dpapi, secret_sealing};
+
+    /// A locked keyring is not called at all: a call can open the system's dialog, and only the person's Unlock may.
+    #[test]
+    fn no_keychain_call_is_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        let id = "locked-keyring-call";
+        put(id, "kept").unwrap();
+        fake::set_locked(true);
+        for refused in [get_optional(id).map(|_| ()), put(id, "new"), delete(id)] {
+            let refused = refused.expect_err("refused while locked");
+            assert!(refused.contains("the keyring is locked") && refused.contains("Unlock in the Vault"), "{refused}");
+        }
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        assert_eq!(get_optional(id).unwrap().as_deref().map(String::as_str), Some("kept"), "nothing was written or deleted");
+    }
 
     #[test]
     fn a_write_over_an_entry_that_does_not_trust_this_build_replaces_it() {
