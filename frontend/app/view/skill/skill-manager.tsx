@@ -107,6 +107,9 @@ interface ManagerState {
     appHere: Accessor<Record<string, AppSkillHere>>;
     /** The skills learned from finished tasks; empty until srv answers. */
     learned: Accessor<LearnedSkillItem[]>;
+    /** A learned skill opened directly when it is not in the global catalog list. */
+    selectedLearnedId: Accessor<string | null>;
+    setSelectedLearnedId: Setter<string | null>;
 }
 
 function createManagerState(): ManagerState {
@@ -119,6 +122,7 @@ function createManagerState(): ManagerState {
     const [showMatrix, setShowMatrix] = createSignal(false);
     const [showBrowse, setShowBrowse] = createSignal(false);
     const [filter, setFilter] = createSignal<AppFilter>("all");
+    const [selectedLearnedId, setSelectedLearnedId] = createSignal<string | null>(null);
     // Read again when the catalog changes (an install, an edit, a delete); a lookup that fails leaves the cards as they were.
     const [here] = createResource(
         () => model.revisionAtom(),
@@ -131,14 +135,39 @@ function createManagerState(): ManagerState {
         async () => (await RpcApi.SkillLearnedListCommand(TabRpcClient, {})) ?? [],
     );
     const learned = () => (learnedList.error ? [] : (learnedList.latest ?? []));
-    return { model, importing, setImporting, showMatrix, setShowMatrix, showBrowse, setShowBrowse, filter, setFilter, appHere, learned };
+    return {
+        model,
+        importing,
+        setImporting,
+        showMatrix,
+        setShowMatrix,
+        showBrowse,
+        setShowBrowse,
+        filter,
+        setFilter,
+        appHere,
+        learned,
+        selectedLearnedId,
+        setSelectedLearnedId,
+    };
 }
 
+const selectedLearned = (m: ManagerState): LearnedSkillItem | null => {
+    const id = m.selectedLearnedId();
+    return id ? (m.learned().find((item) => item.id === id) ?? null) : null;
+};
+
 const inDetail = (m: ManagerState) =>
-    m.model.selectedIdAtom() !== null || m.model.draftAtom() !== null || m.importing() !== null || m.showMatrix() || m.showBrowse();
+    m.model.selectedIdAtom() !== null ||
+    m.model.draftAtom() !== null ||
+    selectedLearned(m) !== null ||
+    m.importing() !== null ||
+    m.showMatrix() ||
+    m.showBrowse();
 
 function importedSkills(m: ManagerState, ids: string[]): void {
     m.setImporting(null);
+    m.setSelectedLearnedId(null);
     void m.model.refresh();
     if (ids[0]) m.model.setSelectedId(ids[0]);
 }
@@ -146,6 +175,7 @@ function importedSkills(m: ManagerState, ids: string[]): void {
 function startImport(m: ManagerState): void {
     m.setShowMatrix(false);
     m.setShowBrowse(false);
+    m.setSelectedLearnedId(null);
     m.model.setSelectedId(null);
     m.model.setDraft(null);
     m.setImporting({ model: new SkillImportModel((ids) => importedSkills(m, ids)) });
@@ -153,6 +183,7 @@ function startImport(m: ManagerState): void {
 
 function startCheck(m: ManagerState, skill: SkillCatalogItem): void {
     m.setShowBrowse(false);
+    m.setSelectedLearnedId(null);
     const check = new SkillImportModel((ids) => importedSkills(m, ids));
     m.setImporting({ model: check, updateOf: skill });
     void check.check(skill.id);
@@ -162,6 +193,7 @@ function goBack(m: ManagerState): void {
     m.setShowMatrix(false);
     m.setShowBrowse(false);
     m.setImporting(null);
+    m.setSelectedLearnedId(null);
     m.model.setError(null);
     m.model.setSelectedId(null);
     m.model.setDraft(null);
@@ -201,6 +233,7 @@ function SkillCard(p: { m: ManagerState; skill: SkillCatalogItem }): JSX.Element
                 p.m.setImporting(null);
                 p.m.setShowMatrix(false);
                 p.m.setShowBrowse(false);
+                p.m.setSelectedLearnedId(null);
                 p.m.model.handleSelect(p.skill);
             }}
         />
@@ -214,17 +247,29 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
     const shown = () => filterSkills(model.skillsAtom(), p.m.filter()).filter((skill) => !learnedIds().has(skill.id));
     const learned = () => (p.m.filter() === "app" ? [] : p.m.learned());
     const openLearned = (id: string) => {
-        const skill = model.skillsAtom().find((s) => s.id === id);
-        if (!skill) return;
         p.m.setImporting(null);
         p.m.setShowMatrix(false);
         p.m.setShowBrowse(false);
-        model.handleSelect(skill);
+        const skill = model.skillsAtom().find((s) => s.id === id);
+        if (skill) {
+            p.m.setSelectedLearnedId(null);
+            model.handleSelect(skill);
+            return;
+        }
+        model.setSelectedId(null);
+        model.setDraft(null);
+        p.m.setSelectedLearnedId(id);
     };
     return (
         <div class="agent-primitive-modal-list ui-density-compact">
             <div class="primitive-card-actions">
-                <Button density="compact" onClick={() => model.startNew()}>
+                <Button
+                    density="compact"
+                    onClick={() => {
+                        p.m.setSelectedLearnedId(null);
+                        model.startNew();
+                    }}
+                >
                     {t("skill.manager.newSkill")}
                 </Button>
                 <Button density="compact" onClick={() => startImport(p.m)}>
@@ -233,6 +278,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                 <Button
                     density="compact"
                     onClick={() => {
+                        p.m.setSelectedLearnedId(null);
                         model.setSelectedId(null);
                         model.setDraft(null);
                         p.m.setImporting(null);
@@ -245,6 +291,7 @@ function SkillList(p: { m: ManagerState }): JSX.Element {
                 <Button
                     density="compact"
                     onClick={() => {
+                        p.m.setSelectedLearnedId(null);
                         model.setSelectedId(null);
                         model.setDraft(null);
                         p.m.setImporting(null);
@@ -514,6 +561,20 @@ function SkillForm(p: { model: SkillCatalogModel; draft: Accessor<SkillDraft> })
     );
 }
 
+/** Details for a learned skill that is not in the global catalog list (e.g. agent-private). */
+function SkillLearnedReadOnly(p: { model: SkillCatalogModel; item: LearnedSkillItem }): JSX.Element {
+    return (
+        <div class="agent-primitive-modal-readonly">
+            <h3 class="agent-primitive-modal-name">{p.item.name}</h3>
+            <SkillLearnedDetail model={p.model} item={p.item} />
+            <Show when={p.item.description}>
+                <span class="agent-primitive-modal-field-label">{t("skill.manager.description")}</span>
+                <pre class="agent-primitive-modal-field-value">{p.item.description}</pre>
+            </Show>
+        </div>
+    );
+}
+
 function SkillDetail(p: { m: ManagerState }): JSX.Element {
     const model = p.m.model;
     return (
@@ -536,6 +597,7 @@ function SkillDetail(p: { m: ManagerState }): JSX.Element {
                     catalog={model}
                     onOpen={(skillId) => {
                         p.m.setShowBrowse(false);
+                        p.m.setSelectedLearnedId(null);
                         model.setSelectedId(skillId);
                     }}
                 />
@@ -546,7 +608,18 @@ function SkillDetail(p: { m: ManagerState }): JSX.Element {
                 </Show>
                 <Show
                     when={model.draftAtom()}
-                    fallback={<Show when={model.selectedAtom()}>{(skill) => <SkillReadOnly m={p.m} skill={skill} />}</Show>}
+                    fallback={
+                        <Show
+                            when={model.selectedAtom()}
+                            fallback={
+                                <Show when={selectedLearned(p.m)}>
+                                    {(item) => <SkillLearnedReadOnly model={model} item={item()} />}
+                                </Show>
+                            }
+                        >
+                            {(skill) => <SkillReadOnly m={p.m} skill={skill} />}
+                        </Show>
+                    }
                 >
                     {(draft) => <SkillForm model={model} draft={draft} />}
                 </Show>
