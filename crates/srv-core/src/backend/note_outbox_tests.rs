@@ -101,15 +101,18 @@ fn a_line_replaced_before_it_left_is_reported_as_read_by_nobody() {
 
 #[test]
 fn a_held_message_counts_as_told_while_a_copy_is_on_its_way_or_arrived() {
-    use crate::backend::worker_failure_note::{note_queued, note_sent, told_of};
+    use crate::backend::worker_failure_note::{note_queued, note_sent, take_failed_note, told_of};
     note_queued("one-of-two", 2);
     assert!(told_of("one-of-two"), "on its way");
     note_sent("one-of-two", true);
     note_sent("one-of-two", false);
     assert!(told_of("one-of-two"), "one watcher has it");
+    assert_eq!(take_failed_note("one-of-two"), Some(true));
     note_queued("none-of-two", 2);
     note_sent("none-of-two", false);
     assert!(told_of("none-of-two"), "the other copy is still on its way");
     note_sent("none-of-two", false);
     assert!(!told_of("none-of-two"), "nobody was told");
+    assert_eq!(take_failed_note("none-of-two"), Some(false), "a note was due all the same");
+    assert_eq!(take_failed_note("none-of-two"), None);
 }

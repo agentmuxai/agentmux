@@ -501,8 +501,8 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     ReplayOutcome::Failed
 }
 
-/// Tells whoever watches the row's target how it ended: that it was given up, or, when they were told of a failed try,
-/// that it arrived, expired or was refused. A digest is many messages in one turn, and says nothing.
+/// Tells whoever watches the row's target how it ended: that it was given up; that it arrived, when they were told of
+/// a failed try; that it expired or was refused, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
 async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
     tell_end(state, &row.request_id, &row.target_uid, row.is_digest(), end).await;
 }
@@ -510,10 +510,12 @@ async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
 /// [`tell_how_it_ended`], by the message's id and its target: the sweep has no more of a row it dropped.
 async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
     // Taken for every end, so no id stays behind for a message that is gone.
-    let told = crate::backend::worker_failure_note::take_told(request_id);
+    let note = crate::backend::worker_failure_note::take_failed_note(request_id);
     let nothing_to_follow_up = match end {
-        HeldEnd::Delivered { failed_tries } => failed_tries == 0 || !told,
-        HeldEnd::Expired | HeldEnd::Refused => !told,
+        // A message that got through needs no word unless the lead heard it had failed.
+        HeldEnd::Delivered { failed_tries } => failed_tries == 0 || note != Some(true),
+        // A dropped one does, also when that first word never arrived: no later try will make up for it.
+        HeldEnd::Expired | HeldEnd::Refused => note.is_none(),
         HeldEnd::GivenUp { .. } => false,
     };
     if digest || nothing_to_follow_up {

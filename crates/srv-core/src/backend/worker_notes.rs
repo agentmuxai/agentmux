@@ -640,6 +640,16 @@ pub fn forget_note_gap(def_id: &str) {
     GAPS.lock().by_worker.remove(def_id);
 }
 
+/// Panes a note arrives at although the global handler can't send to them, for the server's tests: that handler is one
+/// for every test in a process, and whether it has a sender at all depends on which tests ran before.
+#[cfg(any(test, feature = "test-support"))]
+static ARRIVES: LazyLock<parking_lot::Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn let_notes_reach(leader_block: &str) {
+    ARRIVES.lock().insert(leader_block.to_string());
+}
+
 /// What a note to the pane `block_id` is addressed to: its agent's uid, else its id.
 pub(crate) fn note_target(block_id: &str) -> Option<String> {
     crate::backend::reactive::get_global_handler()
@@ -692,6 +702,8 @@ pub(crate) fn deliver(mstore: &Store, config: &crate::backend::wconfig::ConfigSt
         Some(key) => crate::backend::cold_hold::note_or_wait_if_cold(mstore, &config.get_settings().extra, leader_block, &target, key, text),
         None => handler.deliver_system_note(&target, text),
     };
+    #[cfg(any(test, feature = "test-support"))]
+    let sent = sent.or_else(|e| if ARRIVES.lock().contains(leader_block) { Ok(()) } else { Err(e) });
     if let Err(e) = &sent {
         tracing::warn!(leader_block, error = %e, "worker note not delivered");
     }
