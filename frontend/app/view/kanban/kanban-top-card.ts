@@ -17,6 +17,9 @@ const STILL_FRAMES = 12;
 const MOST_FRAMES = 40;
 /** The top card is looked for once the scrolling has been still this long: it is wanted only at a resize. */
 const IDLE_MS = 100;
+/** A scroll waiting to be looked at is the person's if their wheel, pointer, touch or key was on it this lately. */
+const HAND_MS = 500;
+const HAND_EVENTS = ["wheel", "pointerdown", "touchstart", "keydown"] as const;
 
 /** Screen pixels to a layout pixel: a pane zoomed with CSS `zoom` reports rectangles in screen pixels. */
 function zoomOf(el: HTMLElement): number {
@@ -145,13 +148,20 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
     /** What has scrolled and not been looked at, the last scrolled last. */
     const scrolled = new Set<HTMLElement>();
     let idle: ReturnType<typeof setTimeout> | undefined;
-    // Set while a resize is being put right: the scrolls then are the page's own, not the person's.
+    // Set while a resize is being put right: the scrolls then are the page's own, until the person's hand is on the board.
     let stop: (() => void) | undefined;
+    /** The stages being put back after a width change; none named: all of them, after a switch of layouts. */
+    let putting: ReadonlySet<string> | undefined;
+    let hand: { at: number; on: Node } | undefined;
     const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
 
     const forget = () => {
         clearTimeout(idle);
         scrolled.clear();
+    };
+    const watched = (scroller: HTMLElement) => {
+        if (!widths.has(scroller)) watch?.observe(scroller);
+        widths.set(scroller, scroller.clientWidth);
     };
     const look = () => {
         const el = board();
@@ -166,8 +176,7 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
             tops.delete(stage);
             tops.set(stage, id);
             spots.set(stage, scroller.scrollTop < 1 ? null : spotOf(card, scroller, el!));
-            if (!widths.has(scroller)) watch?.observe(scroller);
-            widths.set(scroller, scroller.clientWidth);
+            watched(scroller);
         }
         scrolled.clear();
     };
@@ -188,46 +197,88 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         stop?.();
         stop = undefined;
     };
-    /** `resized`: the layout is the same one, so each card goes back to its spot; else to the top. */
-    const restore = (stacked: boolean, resized = false) => {
+    /** The person takes over: what is being put back is left where it is now, and their scrolls count again. */
+    const onHand = (e: Event) => {
+        const el = board();
+        if (!el || !(e.target instanceof Node) || !el.contains(e.target)) return;
+        hand = { at: Date.now(), on: e.target };
+        if (!stop) return;
+        stop();
+        stop = undefined;
+        setKept(new Map());
+    };
+    /** `only`: the layout is the same one and these stages' cards go back to their spots; else all go to the top. */
+    const restore = (stacked: boolean, only?: ReadonlySet<string>) => {
         const el = board();
         // `narrow` follows the layout, so the old one is gone: a look not yet taken is dropped, the last one stands.
         halt();
         if (!el || tops.size === 0) return;
-        if (!resized) spots.clear();
-        const wanted = new Map(tops);
+        if (!only) spots.clear();
+        const wanted = new Map([...tops].filter(([stage]) => !only || only.has(stage)));
+        if (wanted.size === 0) return;
+        putting = only;
         setKept(wanted);
         const put = () => place(el, stacked, wanted, spots);
-        stop = settle(el, put, resized, () => {
+        stop = settle(el, put, !!only, () => {
             stop = undefined;
             setKept(new Map());
+            // What was put back is watched from now on, as what was looked at is: a later width puts it back too.
+            for (const stage of wanted.keys()) {
+                const list = el.querySelector<HTMLElement>(`section[data-stage-id="${CSS.escape(stage)}"] .kanban-column__list`);
+                const scroller = stacked ? el : list;
+                if (scroller) watched(scroller);
+            }
         });
     };
 
     const widthChanged = () => {
-        let changed = false;
+        const el = board();
+        const moved: HTMLElement[] = [];
         for (const [scroller, width] of widths) {
             if (!scroller.isConnected) {
                 widths.delete(scroller);
                 watch?.unobserve(scroller);
             } else if (scroller.clientWidth > 0 && scroller.clientWidth !== width) {
                 // No width: not laid out, so there is nothing to put back.
-                widths.set(scroller, scroller.clientWidth);
-                changed = true;
+                const theirs = scrolled.has(scroller) && !!hand && Date.now() - hand.at < HAND_MS && scroller.contains(hand.on);
+                // Their scroll under way is where they want to be: noted as it stands, and not put back.
+                if (theirs) widths.set(scroller, scroller.clientWidth);
+                else moved.push(scroller);
             }
         }
-        // While one is being put right it already follows the width, frame by frame.
-        if (changed && !stop) restore(narrow(), true);
+        if (!el || moved.length === 0) return;
+        // Scrolls still waiting on columns that have not changed are noted first: putting back drops what waits.
+        look();
+        const stages = new Set<string>();
+        for (const scroller of moved) {
+            widths.set(scroller, scroller.clientWidth);
+            // Stacked, the board is the one view of every stage; side by side it only scrolls sideways.
+            if (scroller === el) {
+                if (narrow()) for (const stage of tops.keys()) stages.add(stage);
+            } else {
+                const stage = scroller.closest<HTMLElement>("section[data-stage-id]")?.dataset.stageId;
+                if (stage) stages.add(stage);
+            }
+        }
+        if (stages.size === 0) return;
+        if (stop) {
+            // What is being put back already follows the width, frame by frame; only a stage it lacks starts it again.
+            if (!putting || [...stages].every((stage) => putting!.has(stage))) return;
+            for (const stage of putting) stages.add(stage);
+        }
+        restore(narrow(), stages);
     };
 
     createEffect(on(narrow, (stacked) => restore(stacked), { defer: true }));
     onMount(() => {
         // A scroll event does not bubble, so the capture phase sees the scroll of whatever holds the cards.
         document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+        for (const type of HAND_EVENTS) document.addEventListener(type, onHand, { capture: true, passive: true });
         watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(widthChanged);
         onCleanup(() => {
             watch?.disconnect();
             document.removeEventListener("scroll", onScroll, { capture: true });
+            for (const type of HAND_EVENTS) document.removeEventListener(type, onHand, { capture: true });
             halt();
         });
     });

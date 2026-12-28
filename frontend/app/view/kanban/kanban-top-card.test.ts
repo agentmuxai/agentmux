@@ -66,8 +66,14 @@ describe("the board's place across the switch of layouts", () => {
     beforeEach(() => {
         vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         frames = [];
-        vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
-        vi.stubGlobal("cancelAnimationFrame", () => {});
+        const cancelled = new Set<number>();
+        let asked = 0;
+        vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => {
+            const id = ++asked;
+            frames.push((at) => void (cancelled.has(id) || f(at)));
+            return id;
+        });
+        vi.stubGlobal("cancelAnimationFrame", (id: number) => cancelled.add(id));
         vi.stubGlobal("CSS", { escape: (s: string) => s });
         observers = new Set();
         vi.stubGlobal(
@@ -344,6 +350,82 @@ describe("the board's place across the switch of layouts", () => {
         observers.forEach((told) => told());
         flush();
         expect(lists[0].scrollTop).toBe(4 * CARD);
+        dispose();
+    });
+
+    const wheel = (el: HTMLElement) => el.dispatchEvent(new Event("wheel", { bubbles: true }));
+
+    it("puts back only the column whose width changed, and keeps a scroll under way in another", () => {
+        const { lists, grow, dispose } = mount();
+        const resize = sized(lists[0]);
+        sized(lists[1]);
+        scrolled(lists[0], 3 * CARD);
+        scrolled(lists[1], 5 * CARD);
+        flush();
+        // Still wheeling the second column, not yet looked at, when the first one gets wider.
+        wheel(lists[1]);
+        scrolled(lists[1], 7 * CARD);
+        grow(-25);
+        resize(400);
+        flush();
+        expect(lists.map((l) => l.scrollTop)).toEqual([3 * CARD - 25, 7 * CARD]);
+        dispose();
+    });
+
+    it("stops putting the card back as soon as the person's hand is on it, and their scroll counts", () => {
+        const { lists, grow, dispose } = mount();
+        const resize = sized(lists[0]);
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        resize(400);
+        wheel(lists[0]);
+        scrolled(lists[0], 6 * CARD);
+        flush();
+        expect(lists[0].scrollTop).toBe(6 * CARD);
+        grow(-25);
+        resize(500);
+        flush();
+        expect(lists[0].scrollTop).toBe(6 * CARD - 25);
+        dispose();
+    });
+
+    it("does not put back the column their hand is scrolling", () => {
+        const { lists, dispose } = mount();
+        const resize = sized(lists[0]);
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        wheel(lists[0]);
+        scrolled(lists[0], 6 * CARD);
+        resize(400);
+        flush();
+        expect(lists[0].scrollTop).toBe(6 * CARD);
+        dispose();
+    });
+
+    it("lets their hand take over after a switch of layouts too", () => {
+        const { board, lists, dispose, to } = mount();
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        to(true);
+        wheel(board);
+        scrolled(board, 9 * CARD);
+        flush();
+        expect(board.scrollTop).toBe(9 * CARD);
+        dispose();
+    });
+
+    it("keeps a column it put back after a switch, at a later width too", () => {
+        const { board, lists, grow, dispose, to } = mount();
+        const resize = sized(lists[0]);
+        to(true);
+        scrolled(board, 4 * CARD);
+        flush();
+        to(false);
+        flush();
+        grow(-25);
+        resize(400);
+        flush();
+        expect(lists[0].scrollTop).toBe(4 * CARD - 25);
         dispose();
     });
 
