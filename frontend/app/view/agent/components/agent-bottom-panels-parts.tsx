@@ -239,6 +239,7 @@ function WorkingRowAnchor(part: Part): JSX.Element {
                     <AgentWorkingRow
                         loading={p.workingRowLoading()}
                         stopping={isStopping(p.paneModel.state.turnPhase)}
+                        failed={p.paneModel.state.turnPhase.kind === "Done" && p.paneModel.state.turnPhase.outcome === "errored"}
                         activitySummary={(minute(), readPaneSummary(p.block()?.meta))}
                         turnTokens={p.paneModel.state.turnTokens}
                         turnLedger={p.paneModel.state.turnLedger}

@@ -21,6 +21,7 @@ import type { AgentEditResult } from "@/app/store/keybinding-agent-edit";
 import { atoms, getApi, setControlShiftDelayAtom } from "@/app/store/global";
 import { getBlockComponentModel } from "@/app/store/block-component-registry";
 import { pinnedBlockInFocus } from "@/app/store/pin-focus";
+import { keysBlockOf } from "@/app/store/tab-kept-in-front";
 import { getLayoutModelForStaticTab } from "@/layout/index";
 import { isFailure, type SelectionResult } from "@/app/selection/selection-machine";
 import { agentMessageJumpFlags } from "@/app/agent-model/jump-to-message";
@@ -143,7 +144,7 @@ function workedBlockId(): string | undefined {
 
 function focusedViewType(): string {
     const blockId = workedBlockId();
-    return (blockId && getBlockComponentModel(blockId)?.viewModel?.viewType) || "";
+    return (blockId && getBlockComponentModel(keysBlockOf(blockId))?.viewModel?.viewType) || "";
 }
 
 setKeyContextProvider(() => currentKeyContext());

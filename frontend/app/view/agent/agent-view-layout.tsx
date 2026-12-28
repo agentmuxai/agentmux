@@ -248,7 +248,12 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 newActivityRef={(a) => setNewActivitySource(() => a)}
                 scrollCommand={input.scroll.command}
                 scrollToBottomRef={(fn) => {
-                    late.scrollToBottom = fn;
+                    // Typing, sending, the New activity pill: the person is at the latest again. A queued message that is
+                    // picked up ("accepted") moves nobody who reads further up.
+                    late.scrollToBottom = (reason) => {
+                        fn(reason);
+                        if (reason !== "accepted") input.messageJump.rest();
+                    };
                 }}
                 pageOlderRef={(fn) => {
                     late.pageOlder = fn;
@@ -363,6 +368,8 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             jumpAtOldest={props.v.input.messageJump.atOldest}
             jumpPhase={props.v.input.messageJump.phase}
             onJumpPrevious={props.v.input.messageJump.previous}
+            showJumpNext={props.v.input.messageJump.away}
+            onJumpNext={props.v.input.messageJump.next}
         />
     );
 }

@@ -354,6 +354,22 @@ export function AccountDetailPanel(props: { model: IdentityViewModel; account: A
     );
 }
 
+/** An account's technical fields, for a line that folds them under Details (the Google tile). */
+export function AccountTechnicalFields(props: { model: IdentityViewModel; account: Account }): JSX.Element {
+    const s = createPanelState(props);
+    return (
+        <>
+            <PanelMeta s={s} />
+            <ProviderFields s={s} />
+            <SecretFields s={s} />
+            <ContextFields s={s} />
+            <AccountUsageField accountId={props.account.id} />
+            <UsedBy s={s} />
+            <DetailField label={t("accountsTab.field.created")} value={new Date(props.account.created_at).toLocaleString()} />
+        </>
+    );
+}
+
 function PanelMeta({ s }: { s: PanelState }) {
     const account = () => s.account;
     return (
@@ -388,7 +404,7 @@ function ProviderFields({ s }: { s: PanelState }) {
                     isCliOAuthProvider(account().provider) && brandForProvider(account().provider) !== "anthropic"
                         ? t("accountsTab.providerViaCli", {
                               provider: PROVIDER_LABELS[brandForProvider(account().provider)] ?? account().provider,
-                              cli: account().provider,
+                              cli: String(account().provider) === "agy" ? "Antigravity" : account().provider,
                           })
                         : (PROVIDER_LABELS[brandForProvider(account().provider)] ?? account().provider)
                 }

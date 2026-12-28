@@ -1,10 +1,28 @@
 <div class="swarm-agent-group" data-swarm-key="mk-row">
-<div role="button" tabindex="0" class="swarm-agent-card swarm-agent-card--running swarm-agent-card--active" data-block-id="mk1" data-hover-tip="Korp" aria-description="Korp">
+<div role="button" tabindex="0" aria-labelledby="cl-1-name cl-1-status" class="swarm-agent-card swarm-agent-card--running swarm-agent-card--active" data-block-id="mk1" aria-describedby="cl-1-icon cl-1-marks cl-1-summary cl-1-task cl-1-tool" data-hover-tip="Korp" aria-description="Korp">
 <div class="swarm-agent-row">
+<span class="swarm-row-lead">
+<span class="swarm-row-lead__select">
 <input type="checkbox" class="swarm-agent-select-checkbox" title="Select for a fleet action (broadcast/stop)">
+</span>
+<span class="swarm-row-lead__supervisor">
+</span>
+<span class="swarm-row-lead__chevron">
 <i class="fa-solid fa-chevron-down swarm-agent-expand-icon">
 </i>
-<span class="swarm-agent-icon">
+</span>
+</span>
+<div class="swarm-row-line">
+<span class="swarm-row-status" id="cl-1-status">
+<span class="swarm-status-chip swarm-status-chip--working">
+<span class="swarm-status-word">
+<span aria-hidden="true" class="swarm-status-spinner">|</span>
+<span class="swarm-status-label">working</span>
+</span>
+</span>
+</span>
+<span class="swarm-row-identity">
+<span class="swarm-agent-icon" id="cl-1-icon">
 <span class="dual-provider-logo" style="position: relative; align-items: center; justify-content: center; width: 16px; height: 16px;" data-hover-tip="Claude Code harness running on Anthropic" aria-description="Claude Code harness running on Anthropic" aria-label="Claude Code harness running on Anthropic">
 <span aria-hidden="true" style="line-height: 0; display: inline-flex; font-size: 16px;" class="provider-logo">
 <svg height="1em" style="flex:none;line-height:1" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg">
@@ -24,18 +42,15 @@
 </span>
 </span>
 </span>
-<span class="swarm-row-chips">
-<span class="swarm-agent-label">Korp</span>
+<span class="swarm-agent-label" id="cl-1-name">Korp</span>
 </span>
-<span class="swarm-ctx-size">123k</span>
-<span class="swarm-last-active" data-hover-tip="Last active <time>" aria-description="Last active <time>">7m ago</span>
-<span class="swarm-status-chip swarm-status-chip--working">
-<span aria-hidden="true" class="swarm-status-spinner">|</span>
-<span class="swarm-status-label">working</span>
+<span class="swarm-row-marks" id="cl-1-marks">
+<span class="swarm-ctx-size">123k context</span>
 </span>
 </div>
-<div class="swarm-activity-summary">Reworking the parser</div>
-<div class="swarm-current-tool">
+</div>
+<div id="cl-1-summary" class="swarm-activity-summary">Reworking the parser</div>
+<div class="swarm-current-tool" id="cl-1-tool">
 <i class="fa-solid fa-bolt swarm-current-tool-icon">
 </i>
 <span class="swarm-current-tool-name">Bash: npm test</span>
@@ -67,8 +82,10 @@
 </i>
 <span class="swarm-subagent-slug">Explore · a1b2c3d</span>
 <span class="swarm-status-chip swarm-status-chip--working">
+<span class="swarm-status-word">
 <span aria-hidden="true" class="swarm-status-spinner">|</span>
 <span class="swarm-status-label">working</span>
+</span>
 </span>
 </div>
 </div>

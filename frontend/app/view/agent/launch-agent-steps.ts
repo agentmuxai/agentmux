@@ -15,6 +15,9 @@ import { Logger } from "@/util/logger";
 import type { AgentRuntimeConfig } from "../../agent-model/types";
 import { ENV_CONTENT_TYPE, parseEnvText } from "./agent-env";
 import { isValidAgentColor, pickAgentColor } from "./agent-color";
+import { AGENT_BACKDROP_CONTENT, agentBackdrop, FOLLOW_BORDER } from "@/app/backdrop/agent-backdrop";
+import type { BackdropMeta } from "@/app/backdrop/meta";
+import { slotOf } from "@/app/theme/palette";
 import { agentmuxHome, ensureProviderAuthDir } from "./agent-launch-env";
 import { parseSeedZoom } from "./agent-zoom-seed";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH } from "./leave-pane-agent";
@@ -172,6 +175,36 @@ export function launchAgentColor(agent: AgentDefinition, contentMap: Record<stri
 }
 
 /**
+ * The backdrop the pane is born with: the agent's saved one, else one that follows the border, saved
+ * (assign-if-missing). Templates get none. Undefined leaves the pane as it is: this agent's own pane, launched
+ * again, keeps the backdrop it has, or its None. A pane only named for the agent (a quick fork, an open by
+ * link) has had no launch yet: a launch is what writes `controller`.
+ */
+export function launchAgentBackdrop(
+    agent: AgentDefinition,
+    contentMap: Record<string, string>,
+    agentColor: string,
+    paneMeta: MetaType | undefined,
+): BackdropMeta | null | undefined {
+    if (agent.is_seeded === 1) return null;
+    if (paneMeta?.agentId === agent.id && paneMeta.controller) return undefined;
+    let stored = contentMap[AGENT_BACKDROP_CONTENT]?.trim();
+    if (!stored) {
+        stored = FOLLOW_BORDER;
+        RpcApi.SetAgentContentCommand(TabRpcClient, {
+            agent_id: agent.id,
+            content_type: AGENT_BACKDROP_CONTENT,
+            content: stored,
+        }).catch((e: any) => {
+            Logger.warn("agent", "Failed to persist the agent's backdrop", { error: String(e) });
+        });
+    }
+    // The hue of the border the pane shows: its own pick, which a launch leaves in place, else the agent's color.
+    const picked = slotOf((paneMeta?.["frame:color"] ?? paneMeta?.["frame:hue"]) as string | number | undefined);
+    return agentBackdrop(stored, picked?.hex ?? agentColor);
+}
+
+/**
  * The `AgentInstance` row of this launch: which pane runs which definition. `identity_id` and
  * `memory_id` are legacy column names for the caller's account and bundle picks; the instance name
  * and final folder let `listnamedagents` surface the instance later, and `parent_instance_id`
@@ -219,6 +252,8 @@ export function buildLaunchMeta(opts: {
     continueSid: string;
     contentMap: Record<string, string>;
     agentColor: string;
+    /** From `launchAgentBackdrop`: undefined leaves the pane's own alone. */
+    backdrop?: BackdropMeta | null;
 }): Record<string, unknown> {
     const { agent, provider, overrides, agentMode, instanceName } = opts;
     return {
@@ -260,8 +295,10 @@ export function buildLaunchMeta(opts: {
         // Seeded from the agent's saved zoom, unconditionally (parseSeedZoom's null, not an omitted key).
         "term:zoom": parseSeedZoom(opts.contentMap["ui:zoom"]),
         "frame:activebordercolor": opts.agentColor,
+        ...(opts.backdrop === undefined ? {} : { backdrop: opts.backdrop }),
         // A terminal-tier harness: this pane becomes a terminal running the CLI's own UI, in the agent's folder.
-        ...(provider.controllerType === "terminal" ? { ...TERMINAL_PANE_META, "frame:title": instanceName } : {}),
+        // A terminal takes no backdrop.
+        ...(provider.controllerType === "terminal" ? { ...TERMINAL_PANE_META, "frame:title": instanceName, backdrop: null } : {}),
     };
 }
 

@@ -14,6 +14,7 @@ import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { IdentityViewModel } from "@/app/view/identity/identity-model";
 import { connectorEntries, connectorMatches, type ConnectorEntry } from "./connector-entries";
+import type { GoogleRow } from "./google-tile";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
 export const CONNECTED_FLASH_MS = 2800;
@@ -37,6 +38,10 @@ export interface ConnectorsState {
     /** The open connected card's Connect section, to add another account, is showing (§4.10). */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
+    /** The rows open inside the open tile (Google's services). */
+    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    openRow: (row: GoogleRow) => void;
+    toggleRow: (row: GoogleRow) => void;
     close: () => void;
     toggle: (e: ConnectorEntry) => void;
     /** Connect: opens the card's Connect section, or closes it when it is already showing. */
@@ -120,6 +125,7 @@ export function useConnectorsState(): ConnectorsState {
     const [filter, setFilter] = createSignal("");
     const [openKey, setOpenKey] = createSignal<string | null>(null);
     const [adding, setAdding] = createSignal(false);
+    const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
 
     const entries = createMemo(() => connectorEntries(model.accountsAtom(), muxbus.status()));
     const shown = createMemo(() => entries().filter((e) => connectorMatches(e, filter(), muxbus.status()?.email)));
@@ -130,16 +136,19 @@ export function useConnectorsState(): ConnectorsState {
         flashes.parked(untrack(openKey));
         setOpenKey(null);
         setAdding(false);
+        setOpenRows(new Set<GoogleRow>());
         model.setSelectedAccount(null);
     };
     const flashes = useConnectFlash(entries, openKey, () => close());
     const open = (e: ConnectorEntry, withAdd = false) => {
         if (!e.connected || withAdd) flashes.waiting(e);
         model.setSelectedAccount(null);
+        setOpenRows(new Set<GoogleRow>());
         setAdding(withAdd);
         setOpenKey(e.key);
-        // One account: its details show at once, not behind a second click, unless Connect opened the card.
-        if (e.connected && e.accounts.length === 1 && !withAdd) model.setSelectedAccount(e.accounts[0]);
+        // One account: its details show at once, not behind a second click, unless Connect opened the card. Not
+        // Google's: its account lines keep Details closed.
+        if (e.connected && e.accounts.length === 1 && !withAdd && e.key !== "google") model.setSelectedAccount(e.accounts[0]);
     };
     const setAddingOpen = (v: boolean) => {
         if (!v) flashes.parked(untrack(openKey));
@@ -159,6 +168,14 @@ export function useConnectorsState(): ConnectorsState {
         flash: flashes.flash,
         adding,
         setAdding: setAddingOpen,
+        openRows,
+        openRow: (row) => setOpenRows((s) => new Set(s).add(row)),
+        toggleRow: (row) =>
+            setOpenRows((s) => {
+                const n = new Set(s);
+                if (!n.delete(row)) n.add(row);
+                return n;
+            }),
         close,
         toggle: (e) => (openKey() === e.key ? close() : open(e)),
         // A card that is not connected opens its Connect section as its details; a connected one, under its accounts.

@@ -579,7 +579,9 @@ fn copy_content_and_skills(mstore: &Store, source: &AgentDefinition, fork: &Agen
         .agent_content_get_all(&source.id)
         .map_err(|e| format!("forkagentdefinition content: {e}"))?;
     // A fork of a worker isn't its leader's worker (`agent_spawn::WORKER_OF_CONTENT`), nor made by the agent that made the source.
-    for c in source_contents.into_iter().filter(|c| !crate::server::app_api::agent_spawn::written_only_by_srv(&c.content_type)) {
+    // A template has no backdrop to hand down: the new agent follows its own border.
+    let kept = |content_type: &str| source.is_seeded == 0 || content_type != crate::backend::agent_backdrop::CONTENT_TYPE;
+    for c in source_contents.into_iter().filter(|c| !crate::server::app_api::agent_spawn::written_only_by_srv(&c.content_type) && kept(&c.content_type)) {
         let new_content = AgentContent {
             agent_id: fork.id.clone(),
             content_type: c.content_type,

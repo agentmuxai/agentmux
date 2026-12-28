@@ -36,7 +36,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"null","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"null","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -78,7 +78,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your answer\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your answer\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -120,7 +120,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Listing the files\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Listing the files\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -162,7 +162,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Reading a file\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Reading a file\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -204,7 +204,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Using Tasks\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Using Tasks\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>

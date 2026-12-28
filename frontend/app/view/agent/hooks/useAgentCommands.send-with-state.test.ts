@@ -41,7 +41,12 @@ function ready(): AgentPaneModel {
     return model;
 }
 
-function withCommands(model: AgentPaneModel, run: (c: UseAgentCommands) => Promise<void>, providerId?: string): Promise<void> {
+function withCommands(
+    model: AgentPaneModel,
+    run: (c: UseAgentCommands) => Promise<void>,
+    providerId?: string,
+    extra: { retrying?: () => boolean } = {},
+): Promise<void> {
     return createRoot(async (dispose) => {
         const commands = useAgentCommands({
             blockId: BLOCK_ID,
@@ -63,6 +68,7 @@ function withCommands(model: AgentPaneModel, run: (c: UseAgentCommands) => Promi
             isBackendTurnActive: () => false,
             isBackendTurnConfirmedIdle: () => true,
             backToPicker: async () => {},
+            ...extra,
         });
         await run(commands);
         dispose();
@@ -199,5 +205,19 @@ describe("escapeOnEmptyComposer", () => {
             expect(c.escapeOnEmptyComposer()).toBe(false);
             expect(hub.controllerInput).not.toHaveBeenCalled();
         });
+    });
+
+    it("stops a busy-retry wait on an idle pane, like Stop retrying", async () => {
+        const model = ready();
+        await withCommands(
+            model,
+            async (c) => {
+                expect(c.escapeOnEmptyComposer()).toBe(true);
+                expect(hub.controllerInput).toHaveBeenCalledTimes(1);
+                expect(hub.controllerInput.mock.calls[0][1]).toMatchObject({ blockid: BLOCK_ID, signame: "SIGINT" });
+            },
+            undefined,
+            { retrying: () => true },
+        );
     });
 });

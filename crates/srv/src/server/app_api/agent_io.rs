@@ -92,6 +92,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
     let lan_discovery = state.lan_discovery.clone();
     let http = state.local_http_client.clone();
     let id_store = state.id_store.clone();
+    let gate = state.clone();
     // The response stays `Value`: the frontend models the snapshot with its own
     // types (swarm-remote.ts), which the stub keeps (generated-manifest.json `returns`).
     engine.register_typed(COMMAND_SWARM_OTHER_INSTANCES, move |_data: serde_json::Value, _ctx| {
@@ -100,6 +101,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
         let lan_peers = lan_discovery.get_instances();
         let http = http.clone();
         let id_store = id_store.clone();
+        let gate = gate.clone();
         async move {
                 // Directory, file and store reads; off the async runtime's worker
                 // threads. The definitions give an older channel's agents their
@@ -133,6 +135,9 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 );
                 crate::backend::swarm_remote::fill_defined_providers(&mut snapshot, &entries, &defined);
                 crate::backend::swarm_remote::fill_account_labels(&mut snapshot, &account_labels);
+                crate::backend::swarm_remote::mark_mine(&mut snapshot, &lan_peers, |id| crate::server::lan_computers::is_mine_now(&gate, id));
+                // Not waited for: what it learns shows at the next read.
+                crate::server::lan_computers::ask_about(&gate, lan_peers.iter().map(|p| p.install_id.clone()).collect());
                 let cloud = crate::muxbus::cloud_installs::view().await;
                 crate::backend::swarm_cloud::add_cloud(&mut snapshot, cloud.as_ref(), own_wan_id.as_deref(), &lan_peers, now_ms);
                 serde_json::to_value(&snapshot).map_err(|e| format!("swarm.other-instances: {e}"))
@@ -418,9 +423,8 @@ fn show_refused_spawn(state: &AppState, block_id: &str, reason: &str) {
     // PR #2164 round 2). And to the agent's global zone,
     // which is what a pane with an agentId reloads from
     // (Phase 5a-3c).
-    // Not for the refusal a pane bound with Open here expects and answers with Move here: it reaches
-    // the recovery row below, and stays out of the history (open_here_mark.rs).
-    if !crate::backend::open_here_mark::expected_for_block(&state.mstore, block_id, reason) {
+    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
+    if !blockcontroller::one_live_pane::only_in_the_notice(reason) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(state.mstore.clone()),
             block_id,
@@ -651,6 +655,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         .as_any()
         .downcast_ref::<blockcontroller::app_server_controller::AppServerController>()
     {
+        blockcontroller::Controller::start(app_server_ctrl, block.meta.clone(), None, false)?;
         app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&record))?;
     } else if let Some(persistent_ctrl) = ctrl
         .as_any()

@@ -400,7 +400,7 @@ pub fn on_new_prs(prs: &[NewPr]) {
         if ctx.identity.work_card_update(&task.id, &CardUpdate { branch: Some(head.clone()), ..Default::default() }, now).is_ok() {
             record(&ctx.identity, &task.id, &pr.agent_id, "linked", &format!("opened a PR from {head}"));
             changed = true;
-            prs::find_opened(task.id.clone(), repo, owner, head, now);
+            prs::find_opened(task.id.clone(), repo, owner, head, uid, now);
         }
     }
     if changed {

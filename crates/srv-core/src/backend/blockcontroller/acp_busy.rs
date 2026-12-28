@@ -145,7 +145,7 @@ struct Switch {
 }
 
 /// What became of a busy answer.
-enum Busy {
+pub(super) enum Busy {
     /// The same prompt is sent again after the wait.
     Retrying,
     /// Every wait was spent: the pane shows the refusal.
@@ -156,30 +156,27 @@ enum Busy {
 
 impl AcpStdoutReader {
     /// The turn ended on a JSON-RPC `error` (`json`): when that is the provider being busy, send it again after the wait the error
-    /// asks for (or srv's own); `false` when it is some other error, or the turn is the person's to continue.
-    pub(super) fn answer_busy_error(&self, json: &Value) -> bool {
-        let Some(error) = json.get("error").filter(|e| busy_error(e)) else { return false };
-        self.answer_busy(&json.to_string(), retry_after_secs(error))
+    /// asks for (or srv's own) and report what became of it; `None` when it is some other error.
+    pub(super) fn answer_busy_error(&self, json: &Value) -> Option<Busy> {
+        let error = json.get("error").filter(|e| busy_error(e))?;
+        Some(self.answer_busy_outcome(&json.to_string(), retry_after_secs(error)))
     }
 
     /// The turn ended on a busy answer (`said`): send it again after a wait, or show it as rate-limited once the ladder is
-    /// spent. `false` when the turn is the person's to continue (they sent something since), so it ends as it would have.
-    pub(super) fn answer_busy(&self, said: &str, retry_after: Option<u64>) -> bool {
-        match self.retry_busy_turn(said, retry_after) {
-            Busy::Retrying => true,
-            Busy::Superseded => false,
-            Busy::Spent => {
-                let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
-                crate::backend::blockcontroller::persistent::surface_failure(
-                    &self.block_id_stdout,
-                    &failure,
-                    self.broker_clone.as_deref(),
-                    &self.mstore_clone,
-                    &self.event_bus_clone,
-                );
-                true
-            }
+    /// spent.
+    pub(super) fn answer_busy_outcome(&self, said: &str, retry_after: Option<u64>) -> Busy {
+        let outcome = self.retry_busy_turn(said, retry_after);
+        if matches!(outcome, Busy::Spent) {
+            let failure = spent_failure(said, agentmux_common::time::now_ms_u64());
+            crate::backend::blockcontroller::persistent::surface_failure(
+                &self.block_id_stdout,
+                &failure,
+                self.broker_clone.as_deref(),
+                &self.mstore_clone,
+                &self.event_bus_clone,
+            );
         }
+        outcome
     }
 
     /// Ask the harness to move the running session to the fallback model of its current one ([`fallback_for`]): the switch
@@ -305,11 +302,18 @@ impl BusyWait {
             }
             inner.busy_retry = None;
         }
-        crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
         match wait {
-            Some(_) => self.send_again(),
+            Some(_) => {
+                // Publish the resent turn as active before clearing the retry banner: otherwise the pane sees the retry
+                // clear while still idle and releases a message typed during the wait ahead of the resent turn's answer.
+                self.send_again();
+                crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+            }
             // The switch was refused with every wait already spent.
-            None => self.give_up(),
+            None => {
+                crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id);
+                self.give_up();
+            }
         }
     }
 
@@ -366,7 +370,7 @@ impl BusyWait {
     }
 
     /// Send the same prompt again, when the turn is still the one that was busy.
-    fn send_again(self) {
+    fn send_again(&self) {
         let mut inner = self.inner.lock().unwrap();
         // No prompt in flight, nothing queued, and the last thing sent is the one waiting (a newer message the person sent
         // in the wait changed it), on a process that is still there.

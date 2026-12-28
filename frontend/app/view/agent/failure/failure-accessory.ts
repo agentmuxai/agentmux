@@ -18,7 +18,7 @@
 import type { PaneRowAction } from "../components/PaneRow";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { FailureVerdict } from "./failure-verdict";
-import { NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
+import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE } from "@/app/store/agent-unavailable";
 import { t } from "@/app/i18n/i18n";
 import { isRefusedMessage, type RefusedMessageFailure } from "./refused-message";
 
@@ -229,13 +229,13 @@ function rowTitle(f: AgentFailure, view: FailureViewState): string {
     return t("failureRow.tried", { title, count: view.tries ?? 0, seconds: String(view.autoRetryIn) });
 }
 
-/** The title srv gives a turn refused because the agent has no sign-in at all (failure_rules.rs `no_model_provider`). */
-export { NOT_SIGNED_IN_TITLE };
+/** Srv's titles for failures where no sign-in was attempted: Hermes with no provider, or an agent with no account linked at spawn. */
+export { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE };
 
 /** Whether a sign-in was tried before this failure: not when it is the pane's own pre-launch row, nor a turn refused for lack of any
- *  sign-in (srv's "Not signed in", Hermes with no provider), which is a first sign-in too: "Log in", not "Login Again". */
+ *  sign-in (srv's "Not signed in" or "No account linked"), which is a first sign-in too: "Log in", not "Login Again". */
 function signInTried(f: AgentFailure, view: FailureViewState): boolean {
-    return (view.turnAttempted ?? true) && !(f.code === "auth" && f.title === NOT_SIGNED_IN_TITLE);
+    return (view.turnAttempted ?? true) && !(f.code === "auth" && (f.title === NOT_SIGNED_IN_TITLE || f.title === NO_ACCOUNT_LINKED_TITLE));
 }
 
 /** Whether a row of this class has a button that sends a refused message again (`failureToRow`'s actions). A message

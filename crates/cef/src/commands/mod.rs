@@ -21,6 +21,8 @@ pub mod drag;
 pub mod file_drag;
 pub mod tear_off_hook;
 pub mod window_pool;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod tear_monitors;
 mod promote_front;
 pub mod live_follow;
 #[cfg(any(target_os = "windows", test))]

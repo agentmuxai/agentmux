@@ -1,11 +1,25 @@
 <div class="swarm-agent-group">
-<div role="button" tabindex="0" class="swarm-agent-card swarm-agent-card--running swarm-agent-card--active" data-hover-tip="Korp" aria-description="Korp">
+<div role="button" tabindex="0" aria-labelledby="cl-5-name cl-5-status" class="swarm-agent-card swarm-agent-card--running swarm-agent-card--active" aria-describedby="cl-5-icon cl-5-marks cl-5-summary cl-5-task cl-5-tool" data-hover-tip="Korp" aria-description="Korp">
 <div class="swarm-agent-row">
-<span class="swarm-agent-select-spacer">
+<span class="swarm-row-lead">
+<span class="swarm-row-lead__select">
 </span>
-<span class="swarm-agent-expand-spacer">
+<span class="swarm-row-lead__supervisor">
 </span>
-<span class="swarm-agent-icon">
+<span class="swarm-row-lead__chevron">
+</span>
+</span>
+<div class="swarm-row-line">
+<span class="swarm-row-status" id="cl-5-status">
+<span class="swarm-status-chip swarm-status-chip--working">
+<span class="swarm-status-word">
+<span aria-hidden="true" class="swarm-status-spinner">|</span>
+<span class="swarm-status-label">working</span>
+</span>
+</span>
+</span>
+<span class="swarm-row-identity">
+<span class="swarm-agent-icon" id="cl-5-icon">
 <span class="dual-provider-logo" style="position: relative; align-items: center; justify-content: center; width: 16px; height: 16px;" data-hover-tip="Claude Code harness running on Anthropic" aria-description="Claude Code harness running on Anthropic" aria-label="Claude Code harness running on Anthropic">
 <span aria-hidden="true" style="line-height: 0; display: inline-flex; font-size: 16px;" class="provider-logo">
 <svg height="1em" style="flex:none;line-height:1" viewBox="0 0 24 24" width="1em" xmlns="http://www.w3.org/2000/svg">
@@ -25,15 +39,13 @@
 </span>
 </span>
 </span>
-<span class="swarm-row-chips">
-<span class="swarm-agent-label">Korp</span>
+<span class="swarm-agent-label" id="cl-5-name">Korp</span>
 </span>
-<span class="swarm-status-chip swarm-status-chip--working">
-<span aria-hidden="true" class="swarm-status-spinner">|</span>
-<span class="swarm-status-label">working</span>
+<span class="swarm-row-marks" id="cl-5-marks">
 </span>
 </div>
-<div class="swarm-activity-summary swarm-activity-summary--fallback" data-hover-tip="Shown until a summary is ready" aria-description="Shown until a summary is ready">No activity yet</div>
+</div>
+<div id="cl-5-summary" class="swarm-activity-summary swarm-activity-summary--fallback" data-hover-tip="Shown until a summary is ready" aria-description="Shown until a summary is ready">No activity yet</div>
 </div>
 <div class="swarm-children">
 </div>

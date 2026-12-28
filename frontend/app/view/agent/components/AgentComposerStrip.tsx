@@ -25,7 +25,7 @@ import type { ContextCompactedNode } from "../../../agent-model/types";
 import { compactionOnlyTitle, readAgentCompactAt, selfCompactAt, type CompactionHistory } from "./compaction-hover";
 import { formatCompactNumber } from "@/util/format-count";
 import clsx from "clsx";
-import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type Accessor, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui/Button";
 import { AgentSessionStats } from "./AgentSessionStats";
 import type { SessionStats } from "../../../agent-model/types";
@@ -41,7 +41,8 @@ import { BlockStatsBadge } from "@/element/blockstats";
 import { FIGURE_CH, figureBox, formatTokenFigure, onlyFiguresChanged } from "@/util/figures";
 import { ACCOUNT_BUDGETS, ACCOUNT_SPARE_BUDGETS, LABEL_KEY, SEAT_KEY, accountInitial, foldLabelWidth, shortContextText } from "./composer-forms";
 import type { JumpPhase } from "../hooks/walk-back";
-import { JumpToLastMessageButton } from "./JumpToLastMessageButton";
+import { noteStripArranged, registerJumpArrow } from "../jump-place";
+import { MessageJumpButtons } from "./MessageJumpButtons";
 import { useSlotForms } from "./composer-forms-probes";
 import { useHeldAccount } from "./composer-first-draw";
 import { isContainerAgentMode, runtimeKindOfAgentMode } from "@/util/runtime-kind";
@@ -184,6 +185,10 @@ interface AgentComposerStripProps {
     jumpPhase?: Accessor<JumpPhase>;
     /** Jump to the person message before the one marked: the same action as Alt+Up. */
     onJumpPrevious?: () => void;
+    /** The person stands on an older message, so Next is there too. */
+    showJumpNext?: Accessor<boolean>;
+    /** Go to the message after the one marked: the same action as Alt+Down. */
+    onJumpNext?: () => void;
 }
 
 /** `compact`: the slot has a compact form, which `render` draws while its first argument says so (composer-forms.ts). */
@@ -562,11 +567,24 @@ function viewEye(props: AgentComposerStripProps): JSX.Element {
     );
 }
 
-/** The jump arrow, drawn in Shell and left of the eye, at every width: it has no form that leaves it out. */
-function jumpInStrip(props: AgentComposerStripProps): JSX.Element {
+/**
+ * The jump arrows, drawn in Shell and left of the eye, at every width: they have no form that leaves them out. Next comes
+ * and goes, so a probe always draws it: Shell is given its room at all times, and no item changes line or form with it.
+ */
+function jumpInStrip(props: AgentComposerStripProps, forProbe: boolean): JSX.Element {
+    const upRef = (el: HTMLElement) => {
+        if (!forProbe && props.blockId) onCleanup(registerJumpArrow(props.blockId, el));
+    };
     return (
         <Show when={props.onJumpPrevious && props.showJumpPrevious?.()}>
-            <JumpToLastMessageButton atOldest={props.jumpAtOldest} phase={props.jumpPhase} onClick={() => props.onJumpPrevious?.()} />
+            <MessageJumpButtons
+                atOldest={props.jumpAtOldest}
+                phase={props.jumpPhase}
+                onPrevious={() => props.onJumpPrevious?.()}
+                onNext={props.onJumpNext && (() => props.onJumpNext?.())}
+                showNext={() => forProbe || !!props.showJumpNext?.()}
+                upRef={upRef}
+            />
         </Show>
     );
 }
@@ -616,7 +634,7 @@ function hostShellSlot(props: AgentComposerStripProps, labelShort: Accessor<bool
             return (
                 <>
                     {hostBadge()}
-                    {jumpInStrip(props)}
+                    {jumpInStrip(props, !!forProbe)}
                     {viewEye(props)}
                     {shellBtn()}
                 </>
@@ -927,6 +945,8 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
         pointed,
         strip: () => refs.stripRef,
     });
+    // Agent History shows its arrows where these are (jump-place.ts).
+    createEffect(on([lines, forms.layoutWidths, stripWidth], noteStripArranged));
     const nodes = createSlotNodes(
         keys,
         (key) => slotByKey().get(key)?.render(() => forms.compactKeys().has(key), () => forms.budgets()[key]),

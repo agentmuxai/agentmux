@@ -136,6 +136,14 @@ impl Pane {
         (last.shellprocstatus, last.turn_active)
     }
 
+    /// The state the server gives the pane's agent.
+    fn state(&self) -> Option<crate::backend::agent_state::AgentState> {
+        crate::backend::blockcontroller::register_controller(&self.block_id, self.c.clone());
+        let state = crate::backend::agent_state::current_state(&self.mstore, &self.block_id);
+        crate::backend::blockcontroller::delete_controller(&self.block_id);
+        state
+    }
+
     fn end(&self) -> Option<TurnEnd> {
         self.c.health_monitor.last_end()
     }
@@ -220,4 +228,20 @@ async fn a_stop_between_turns_tells_the_pane_nothing_runs() {
     pane.gone().await;
     // At once: the ended turn's heartbeat may still wake once, up to 20 seconds later, and would say it too.
     assert_eq!(pane.status(), (STATUS_DONE.to_string(), false));
+}
+
+/// A Stop that was asked for leaves the agent stopped; a process killed from outside leaves it in error.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_agent_is_stopped_and_a_killed_one_is_in_error() {
+    use crate::backend::agent_state::AgentState;
+    let Some(stopped) = Pane::told("work") else { return };
+    stopped.working().await;
+    Controller::stop(stopped.c.as_ref(), true, STATUS_DONE).unwrap();
+    stopped.gone().await;
+    assert_eq!(stopped.state(), Some(AgentState::Stopped), "stopped on request");
+
+    let Some(killed) = Pane::told("work") else { return };
+    agentmux_common::process::force_kill_tree(killed.working().await).unwrap();
+    killed.gone().await;
+    assert_eq!(killed.state(), Some(AgentState::Error), "killed from outside");
 }

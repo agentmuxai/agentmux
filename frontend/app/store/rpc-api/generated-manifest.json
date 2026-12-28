@@ -931,6 +931,10 @@
             "method": "RunsListCommand"
         },
         {
+            "command": "remotepane.ask",
+            "method": "RemotePaneAskCommand"
+        },
+        {
             "command": "remotepane.close",
             "method": "RemotePaneCloseCommand"
         },
@@ -2391,6 +2395,14 @@
         {
             "command": "app.desktop",
             "method": "AppDesktopCommand"
+        },
+        {
+            "command": "lan.computers.list",
+            "method": "LanComputersListCommand"
+        },
+        {
+            "command": "lan.computers.set",
+            "method": "LanComputersSetCommand"
         },
         {
             "command": "viewer.agent-hidden",

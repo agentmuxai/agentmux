@@ -77,7 +77,7 @@ function DeviceRow(props: { s: DevicesState; device: ViewerDeviceInfo }): JSX.El
                         }
                     >
                         <Switch
-                            checked={device.can_send || s.confirmingDrive() === device.device_id}
+                            checked={device.can_send}
                             disabled={s.granting() === device.device_id}
                             ariaLabel={
                                 computer

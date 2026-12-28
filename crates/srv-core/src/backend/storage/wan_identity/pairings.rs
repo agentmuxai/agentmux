@@ -240,6 +240,7 @@ impl WanIdentityStore {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let was_paired = tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])? > 0;
         tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
+        tx.execute("DELETE FROM lan_computer_grants WHERE install_id = ?1", params![install_id])?;
         // An unpair of mine is owed to the other machine until it has been told, however late (`lan_unpair_owed`); one the peer ended already knows.
         if was_paired && by == "me" {
             tx.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![owed_key(install_id), now])?;
