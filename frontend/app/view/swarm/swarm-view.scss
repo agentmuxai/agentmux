@@ -1866,6 +1866,20 @@
     margin: 4px 6px;
 }
 
+// The folding heading is a button, which the kit keeps on one line: in a thin list its words wrap instead of making
+// the list scroll sideways. Two classes, to outrank `.ui-button`.
+.swarm-stopped__heading.ui-button {
+    max-width: calc(100% - 12px);
+    min-width: 0;
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
+
+    > i {
+        flex: none;
+    }
+}
+
 .swarm-stopped__count {
     font-weight: 400;
 }
@@ -1953,6 +1967,12 @@
     &:first-child {
         padding-top: 0;
     }
+}
+
+// A computer's name with no place to break (or a long one) wraps inside the heading.
+.swarm-origin-heading__label {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .swarm-origin-heading__count {
