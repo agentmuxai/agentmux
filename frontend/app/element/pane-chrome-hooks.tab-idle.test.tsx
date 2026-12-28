@@ -41,6 +41,12 @@ describe("tabIdleOf", () => {
         expect(tabIdleOf("blk")).toBe(false);
     });
 
+    it("is not idle at a launch that stopped at sign-in with nothing running, which srv calls stopped", () => {
+        h.meta = { view: "agent", "agent:launch_blocked": "sign_in" };
+        h.state = "stopped";
+        expect(tabIdleOf("blk")).toBe(false);
+    });
+
     it("is not idle when srv says out of quota", () => {
         h.state = "limited";
         expect(tabIdleOf("blk")).toBe(false);

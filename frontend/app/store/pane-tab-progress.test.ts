@@ -124,6 +124,14 @@ describe("an agent srv says is signed out, with nothing stored on its block", ()
         expect(progressOf({ ...base, runtimeState: "idle" })).toBeNull();
     });
 
+    it("is signed out at a launch that stopped at sign-in with nothing running, which srv calls stopped", () => {
+        const meta = { "agent:launch_blocked": "sign_in" };
+        expect(progressOf({ ...base, isAgentPane: false, meta, runtimeState: "stopped" })?.state).toBe("signed_out");
+        expect(progressOf({ ...base, isAgentPane: false, meta: {}, runtimeState: "stopped" })).toBeNull();
+        expect(progressOf({ ...base, meta, runtimeState: "idle" })).toBeNull();
+        expect(progressOf({ ...base, meta })).toBeNull();
+    });
+
     it("is working once a turn runs, whatever the row still says", () => {
         expect(progressOf({ ...base, turnActive: true, runtimeState: "signed_out" })?.state).toBe("working");
     });
@@ -233,7 +241,7 @@ describe("the per-block subscription", () => {
         });
         await vi.advanceTimersByTimeAsync(0);
         expect(progress()).toBeNull(); // the mark alone is not trusted: it can outlive the sign-in
-        h.rowSignal![1]("signed_out");
+        h.rowSignal![1]("stopped"); // nothing registered, no controller
         expect(progress()?.text).toBe("Signed out");
         h.rowSignal![1]("idle");
         expect(progress()).toBeNull();
