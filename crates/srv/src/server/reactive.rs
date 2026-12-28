@@ -595,7 +595,7 @@ async fn deliver_settled(
         return not_running_here(&resp.request_id, &req.target_agent);
     }
 
-    if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, &req, &resp, is_not_found)).await { return answer; }
+    if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, &req, &resp)).await { return answer; }
     if is_not_found && req.chat.is_some() {
         // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
         if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {

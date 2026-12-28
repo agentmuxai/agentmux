@@ -36,18 +36,20 @@ struct To {
     note: Option<String>,
 }
 
-/// The answer to a message to `name@handle` that no agent here is called (`not_found`), or `None` when the target is no
-/// other person's address and the usual routes take it. Only an agent of this machine can write to one.
+/// The answer to a message to `name@handle`, or `None` when the target is no other person's address and the usual
+/// routes take it. Only an agent of this machine can write to one.
 pub(super) async fn route(
     state: &AppState,
     auth_via: crate::server::ReactiveAuthVia,
     caller_uid: &str,
     req: &InjectionRequest,
     resp: &InjectionResponse,
-    not_found: bool,
 ) -> Option<serde_json::Value> {
+    // No agent id has an "@", so delivery here refuses such a target as an invalid id before it looks for an agent.
+    // Any other refusal (too many at once, a message no agent is given) stands.
+    let nobody_here = resp.error.as_deref().is_some_and(|e| e.starts_with("invalid agent ID"));
     let mine = auth_via == crate::server::ReactiveAuthVia::FullAuthKey && req.delivery_tier.as_deref() == Some("host") && req.forward_hops == 0;
-    if !not_found || !mine || req.chat.is_some() || !req.target_agent.contains('@') {
+    if !nobody_here || !mine || req.chat.is_some() || !req.target_agent.contains('@') {
         return None;
     }
     let to = match address::resolve(state, &req.target_agent, req.in_reply_to.as_deref()).await {
