@@ -922,10 +922,10 @@ export const AgentComposerStrip = (props: AgentComposerStripProps): JSX.Element 
         slots,
         stripWidth,
         slotWidths,
-        (widths) => {
+        (widths, width = stripWidth()) => {
             const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, stripGap(refs));
             const items = layoutSlots().map((s) => ({ key: s.key, width: folded[s.key] ?? 0 }));
-            return lineCost(items.filter((i) => i.width > 0 || i.key === "hostShell"), stripWidth(), stripGap(refs));
+            return lineCost(items.filter((i) => i.width > 0 || i.key === "hostShell"), width, stripGap(refs));
         },
         () => stripGap(refs),
     );

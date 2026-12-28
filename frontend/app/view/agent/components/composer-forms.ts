@@ -175,6 +175,38 @@ export function chooseForms(
 
 type Forms = { keys: Set<string>; budget: number | undefined };
 
+/** How far under the strip's width a narrower one that shows the ranked slot whole is looked for, and in what steps. */
+const NARROWER_REACH = 240;
+const NARROWER_STEP = 4;
+
+/**
+ * `chooseForms` at `width`, where a wider strip never cuts the ranked slot that a narrower one of as many lines shows
+ * whole. Lines are packed, so shortening another slot can be enough at one width and, a little wider, the ranked
+ * slot alone is enough too and goes first. The narrower strip's forms fit the wider one, which takes them.
+ */
+export function chooseFormsAt(
+    order: readonly string[],
+    full: Record<string, number>,
+    compact: Record<string, number>,
+    rowCountAt: (widths: Record<string, number>, width: number) => number,
+    width: number,
+    ranked?: RankedSlot
+): Forms {
+    const at = (w: number) => {
+        const rowCount = (widths: Record<string, number>) => rowCountAt(widths, w);
+        const forms = chooseForms(order, full, compact, rowCount, ranked);
+        return { forms, lines: Math.ceil(rowCount(applied(forms, full, compact, ranked)) - 1e-9) };
+    };
+    const here = at(width);
+    if (!ranked || !here.forms.keys.has(ranked.key)) return here.forms;
+    for (let w = width - NARROWER_STEP; w > Math.max(0, width - NARROWER_REACH); w -= NARROWER_STEP) {
+        const there = at(w);
+        if (there.lines > here.lines) break;
+        if (!there.forms.keys.has(ranked.key)) return there.forms;
+    }
+    return here.forms;
+}
+
 /** The widths the slots have in these forms. */
 function applied(forms: Forms, full: Record<string, number>, compact: Record<string, number>, ranked?: RankedSlot): Record<string, number> {
     const widths = { ...full };
@@ -315,14 +347,11 @@ export function middleTruncate(label: string, budget: number): string {
         const name = label.slice(0, -mark.length);
         return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
     }
-    // Two accounts can share an address, and the organisation after it tells them apart: the address is cut and the
-    // organisation kept. Where both can't fit, the full form and anything wider still keep it.
+    // Two accounts can share an address, and the organisation after it tells them apart: from the shortest name up,
+    // the address is cut and the organisation kept, past the budget where the two don't fit in it.
     const shared = /^([^\s@]+@[^\s@]+)( \(.+\))$/.exec(label);
-    if (shared) {
-        const room = budget - shared[2].length;
-        if (room > MIN_NAME_CHARS || budget >= ACCOUNT_FULL_BUDGET) {
-            return middleTruncate(shared[1], Math.max(room, MIN_NAME_CHARS + 1)) + shared[2];
-        }
+    if (shared && budget >= ACCOUNT_NAME_BUDGET) {
+        return middleTruncate(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1)) + shared[2];
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";

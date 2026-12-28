@@ -10,7 +10,7 @@
 
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type Accessor, type JSX } from "solid-js";
 
-import { COMPACT_ORDER, LABEL_KEY, chooseForms, foldLabelWidth, spareBudget, type RankedSlot } from "./composer-forms";
+import { COMPACT_ORDER, LABEL_KEY, chooseFormsAt, foldLabelWidth, spareBudget, type RankedSlot } from "./composer-forms";
 
 /** The part of a strip slot the forms need. */
 interface FormSlot {
@@ -104,7 +104,7 @@ export function useSlotForms(
     slots: Accessor<FormSlot[]>,
     stripWidth: Accessor<number>,
     slotWidths: Accessor<Record<string, number>>,
-    rowCount: (widths: Record<string, number>) => number,
+    rowCount: (widths: Record<string, number>, width?: number) => number,
     labelGap: () => number = () => 0
 ): SlotForms {
     let root: HTMLElement | undefined;
@@ -138,7 +138,7 @@ export function useSlotForms(
         if (!w) return { keys: new Set(), budgets: {} };
         const slot = slots().find((s) => s.compact && s.budgets && w.order.includes(s.key));
         const ranked: RankedSlot | undefined = slot && { key: slot.key, budgets: slot.budgets!, middle: measured().middle[slot.key] ?? {} };
-        const chosen = chooseForms(w.order, w.full, w.compact, rowCount, ranked);
+        const chosen = chooseFormsAt(w.order, w.full, w.compact, rowCount, stripWidth(), ranked);
         const roomy = ranked && slot?.spare ? spareBudget(chosen.keys, w.full, w.compact, rowCount, ranked, slot.spare) : undefined;
         const budget = chosen.budget ?? roomy;
         return { keys: chosen.keys, budgets: slot && budget !== undefined ? { [slot.key]: budget } : {} };

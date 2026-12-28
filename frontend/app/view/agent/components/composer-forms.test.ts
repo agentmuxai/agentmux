@@ -12,6 +12,7 @@ import {
     accountInitial,
     chooseCompactKeys,
     chooseForms,
+    chooseFormsAt,
     chooseMiddleBudget,
     foldLabelWidth,
     middleTruncate,
@@ -593,5 +594,46 @@ describe("chooseForms: the account is not cut where a narrower strip shows it wh
             });
             if (long.keys.has("ctx")) expect(long.keys.has("auth"), `at ${width} px`).toBe(true);
         }
+    });
+});
+
+describe("chooseFormsAt: a wider strip does not cut what a narrower one shows whole", () => {
+    // Lines as packed: under 360 px only the context reading's short form saves one; from 360 to 399 the account's
+    // does as well, and it comes first in the order.
+    const full = { auth: 150, ctx: 100 };
+    const compact = { auth: 20, ctx: 60 };
+    const middle = Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 20 + b]));
+    const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle };
+    const rowsFor = (widths: Record<string, number>, width: number) => {
+        if (width >= 400) return 2;
+        return widths.ctx <= 60 || (width >= 360 && widths.auth <= 100) ? 2 : 3;
+    };
+
+    it("keeps the account whole from 350 to 390 px", () => {
+        expect(chooseForms(COMPACT_ORDER, full, compact, (w) => rowsFor(w, 360), ranked).keys.has("auth")).toBe(true);
+        for (const width of [350, 360, 370, 380, 390]) {
+            const { keys } = chooseFormsAt(COMPACT_ORDER, full, compact, rowsFor, width, ranked);
+            expect([...keys], `at ${width} px`).toEqual(["ctx"]);
+        }
+    });
+
+    it("still cuts it where no narrower strip of as many lines shows it whole", () => {
+        const tight = (widths: Record<string, number>, width: number) => (width >= 400 || widths.auth <= 100 ? 2 : 3);
+        expect(chooseFormsAt(COMPACT_ORDER, full, compact, tight, 390, ranked).keys.has("auth")).toBe(true);
+    });
+});
+
+describe("middleTruncate: the organisation from the shortest name up", () => {
+    const at = (budget: number, organisation: string) => middleTruncate(`robin.asher@example.com (${organisation})`, budget);
+
+    it("tells two organisations of one address apart at every width a name is shown", () => {
+        for (const budget of [ACCOUNT_NAME_BUDGET, 12, 15, 18, ACCOUNT_FULL_BUDGET]) {
+            expect(at(budget, "Acme Team"), `at ${budget}`).toMatch(/\(Acme Team\)$/);
+            expect(at(budget, "Personal"), `at ${budget}`).toMatch(/\(Personal\)$/);
+        }
+    });
+
+    it("may drop it under the shortest name", () => {
+        expect(at(7, "Acme Team")).toBe("robin.…");
     });
 });
