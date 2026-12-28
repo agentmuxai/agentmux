@@ -32,12 +32,18 @@ fn documents(docs: &[&[Node]], shadow: &[usize], frames: &[(usize, usize)]) -> V
         .map(|(d, nodes)| {
             let text = |n: &Node| n.1.strip_prefix("#text ").map(str::to_string);
             let (mut at, mut styles, mut bounds) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut own_size, mut scroll) = (Vec::new(), Vec::new());
             for (i, (_, _, layout)) in nodes.iter().enumerate() {
                 let Some((b, own)) = layout else { continue };
                 at.push(i);
                 bounds.push(b.to_vec());
+                own_size.push(vec![0.0, 0.0, b[2], b[3]]);
+                // `scroll`: how far it is scrolled and how much there is, not a style.
+                let far = own.iter().find(|(n, _)| *n == "scroll").map_or("0,0,900,900", |(_, v)| v);
+                scroll.push(far.split(',').map(|n| n.parse::<f64>().unwrap()).collect::<Vec<_>>());
                 let usual = |name: &str| match name {
                     "opacity" => "1",
+                    "position" => "static",
                     "overflow-x" | "overflow-y" | "visibility" | "content-visibility" => "visible",
                     "color" | "-webkit-text-fill-color" => "rgb(0, 0, 0)",
                     "background-color" => "rgba(0, 0, 0, 0)",
@@ -64,7 +70,8 @@ fn documents(docs: &[&[Node]], shadow: &[usize], frames: &[(usize, usize)]) -> V
                         "value": if first { frames.iter().map(|f| f.1).collect() } else { Vec::new() },
                     },
                 },
-                "layout": { "nodeIndex": at, "styles": styles, "bounds": bounds },
+                "layout": { "nodeIndex": at, "styles": styles, "bounds": bounds, "offsetRects": own_size, "clientRects": own_size, "scrollRects": scroll },
+                "scrollOffsetX": 0, "scrollOffsetY": 0, "contentWidth": 1000, "contentHeight": 5000,
             })
         })
         .collect();
@@ -106,6 +113,41 @@ fn a_word_isnt_drawn_when_its_text_or_a_box_around_it_isnt_shown() {
     assert!(in_box([8.0, 20.0, 200.0, 27.0], scrolls) && !in_box(small, scrolls), "a person can scroll to the rest");
     assert!(!drawn(&page(&[(-1, TEXT, Some(([-9999.0, 20.0, 400.0, 27.0], &[])))])) && !drawn(&page(&[(-1, TEXT, Some(([8.0, 20.0, 0.0, 27.0], &[])))])));
     assert!(!drawn(&page(&[(-1, TEXT, None)])), "no layout");
+}
+
+#[test]
+fn text_is_drawn_where_a_person_can_scroll_to_each_way_on_its_own() {
+    const LOW: [f64; 4] = [8.0, 300.0, 400.0, 27.0];
+    let auto = [("overflow-x", "auto"), ("overflow-y", "auto")];
+    let cut = [("overflow-x", "hidden"), ("overflow-y", "hidden")];
+    let two = |outer: [f64; 4], inner: [f64; 4], style: &[(&str, &str)]| drawn(&page(&[(-1, "DIV", Some((outer, &cut))), (0, "PRE", Some((inner, style))), (1, TEXT, Some((LOW, &[])))]));
+    assert!(!two([0.0, 0.0, 500.0, 90.0], [0.0, 0.0, 500.0, 400.0], &auto), "the box that scrolls is itself cut off, and has nothing to scroll");
+    assert!(two([0.0, 0.0, 500.0, 90.0], [0.0, 0.0, 500.0, 60.0], &auto) && two([0.0, 0.0, 500.0, 500.0], [0.0, 0.0, 500.0, 400.0], &auto));
+    let one = |b: [f64; 4], style: &[(&str, &str)]| drawn(&page(&[(-1, "PRE", Some((b, style))), (0, TEXT, Some((LOW, &[])))]));
+    assert!(!one([0.0, 280.0, 100.0, 27.0], &[("overflow-x", "auto"), ("overflow-y", "hidden")]), "cut below");
+    assert!(one([0.0, 280.0, 100.0, 60.0], &[("overflow-x", "auto"), ("overflow-y", "hidden")]));
+    assert!(!one([0.0, 280.0, 100.0, 60.0], &[("overflow-x", "clip"), ("overflow-y", "auto")]), "cut sideways");
+    assert!(!one([500.0, 280.0, 100.0, 60.0], &auto), "before its start");
+    assert!(one([100.0, 280.0, 100.0, 60.0], &[("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", "95,0,900,900")]), "scrolled past it");
+    assert!(!one([100.0, 280.0, 100.0, 60.0], &[("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", "95,0,300,900")]), "more than there is to scroll");
+}
+
+#[test]
+fn text_outside_of_what_the_page_shows_isnt_drawn() {
+    let on = |at: [f64; 4], html: &[(&str, &str)], body: &[(&str, &str)], own: &[(&str, &str)]| {
+        const SCREEN: [f64; 4] = [0.0, 0.0, 1000.0, 700.0];
+        drawn(&page(&[(-1, "#document", Some((SCREEN, &[]))), (0, "HTML", Some((SCREEN, html))), (1, "BODY", Some((SCREEN, body))), (2, "DIV", Some((at, own))), (3, TEXT, Some((at, &[])))]))
+    };
+    let (below, beside) = ([8.0, 2000.0, 400.0, 27.0], [1200.0, 20.0, 400.0, 27.0]);
+    assert!(on(below, &[], &[], &[]) && !on(beside, &[], &[], &[]) && !on([8.0, 6000.0, 400.0, 27.0], &[], &[], &[]));
+    for cut in ["hidden", "clip"] {
+        assert!(!on(below, &[("overflow-y", cut)], &[], &[]) && !on(below, &[], &[("overflow-y", cut)], &[]) && on(BOX, &[("overflow-y", cut)], &[], &[]));
+    }
+    assert!(on(below, &[], &[("overflow-x", "hidden"), ("overflow-y", "auto")], &[]), "only the other way");
+    assert!(!on(below, &[], &[], &[("position", "fixed")]) && on(BOX, &[], &[], &[("position", "fixed")]), "it doesn't move with the page");
+    // With a page that cuts, the body scrolls on its own.
+    let own = [("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", "0,0,1000,3000")];
+    assert!(on(below, &[("overflow-x", "hidden"), ("overflow-y", "hidden")], &own, &[]));
 }
 
 #[test]

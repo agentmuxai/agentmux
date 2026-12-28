@@ -8,7 +8,8 @@
 //! that the browser laid out and shows, whole, and in no text of the page that it doesn't show. In doubt it isn't drawn: the layout
 //! couldn't be read, the word is in an attribute or a template, or in a frame that isn't known or is another site's.
 //!
-//! Read from `DOMSnapshot.captureSnapshot`, asked for [`STYLES`]. Not told: text that lies under another element of the page.
+//! Read from `DOMSnapshot.captureSnapshot`, asked for [`STYLES`]. Not told: text that lies under another element of the page, text in
+//! nearly the colour of its box, and the back of a turned card (`backface-visibility`).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -17,15 +18,15 @@ use agentmux_common::shown_once::{looks_shown_once, may_be_shown_once};
 use serde_json::Value;
 
 /// The styles asked for, in the order `layout.styles` returns them. The first three are `visibility`'s.
-pub(super) const STYLES: [&str; 15] = [
+pub(super) const STYLES: [&str; 16] = [
     "opacity", "overflow-x", "overflow-y", "visibility", "content-visibility", "color", "-webkit-text-fill-color", "-webkit-text-security", "background-color",
-    "filter", "clip-path", "clip", "-webkit-mask-image", "display", "mask-image",
+    "filter", "clip-path", "clip", "-webkit-mask-image", "display", "mask-image", "position",
 ];
 
 /// Less than this of something is as good as nothing: how opaque a text or a box is, and how many points of it there are.
 const FAINT: f64 = 0.1;
 const TINY: f64 = 4.0;
-/// How far text can stick out of the box that clips it and still be whole.
+/// How far text can stick out of where it can be seen and still be whole.
 const OVER: f64 = 2.0;
 
 /// The page's text: what is drawn, and what isn't. Between the two, and between documents, is a line break.
@@ -88,14 +89,14 @@ impl Drawn {
         let strings = result.get("strings").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         // The page is the first; a frame's document is reached from the element that shows it. One that isn't reached isn't drawn.
         let mut left: Vec<Option<Document>> = documents.iter().map(|d| Some(Document::new(strings, d))).collect();
-        let mut next = vec![(0, false)];
-        while let Some((i, gone)) = next.pop() {
-            if let Some(document) = left.get_mut(i).and_then(Option::take) {
-                next.extend(document.read(gone, &mut me));
+        let mut next = vec![Frame { document: 0, gone: false, still: false }];
+        while let Some(frame) = next.pop() {
+            if let Some(document) = left.get_mut(frame.document).and_then(Option::take) {
+                next.extend(document.read(&frame, &mut me));
             }
         }
         for document in left.into_iter().flatten() {
-            document.read(true, &mut me);
+            document.read(&Frame { document: 0, gone: true, still: true }, &mut me);
         }
         me.words = me.drawn.split_whitespace().map(str::to_string).collect();
         me
@@ -117,12 +118,23 @@ impl Drawn {
 
 type Rect = [f64; 4];
 
+/// Where something can be seen or scrolled to: from and to, sideways and down. Each way on its own, as a box can cut one and scroll
+/// the other.
+type Area = [(f64, f64); 2];
+
+/// A document that an element shows, and what that does to it: it isn't drawn, or can't be scrolled.
+struct Frame {
+    document: usize,
+    gone: bool,
+    still: bool,
+}
+
 /// What an element does to what is in it.
 #[derive(Clone)]
 struct Within {
     gone: bool,
     opacity: f64,
-    clips: Vec<Rect>,
+    area: Area,
     /// The colour behind it, when it is one colour.
     behind: String,
 }
@@ -136,10 +148,20 @@ struct Document<'a> {
     roots: Vec<usize>,
     shadow: HashSet<usize>,
     open: HashSet<usize>,
+    /// Frames with `scrolling=no`.
+    still: HashSet<usize>,
     frames: HashMap<usize, usize>,
     layout: HashMap<usize, usize>,
     styles: Vec<&'a Value>,
     bounds: Vec<Option<Rect>>,
+    /// Of each box, in its own measure: its place and size, those of what is within its borders, and how far it is scrolled and how
+    /// much there is to scroll.
+    offset: Vec<Option<Rect>>,
+    client: Vec<Option<Rect>>,
+    scroll: Vec<Option<Rect>>,
+    /// How far the document is scrolled, and how large it is.
+    scrolled: [f64; 2],
+    size: [f64; 2],
 }
 
 impl<'a> Document<'a> {
@@ -156,7 +178,13 @@ impl<'a> Document<'a> {
             }
         }
         let attributes = doc.pointer("/nodes/attributes").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        let has_open = |a: &Value| a.as_array().is_some_and(|a| a.iter().step_by(2).any(|n| text(strings, n.as_i64().unwrap_or(-1)) == "open"));
+        let with = |is: &dyn Fn(&str, &str) -> bool| -> HashSet<usize> {
+            let word = |v: &Value| text(strings, v.as_i64().unwrap_or(-1));
+            let has = |a: &Value| a.as_array().is_some_and(|a| a.chunks_exact(2).any(|a| is(word(&a[0]), word(&a[1]))));
+            attributes.iter().enumerate().filter(|(_, a)| has(a)).map(|(i, _)| i).collect()
+        };
+        let rects = |p: &str| -> Vec<Option<Rect>> { doc.pointer(p).and_then(Value::as_array).map(|a| a.iter().map(rect).collect()).unwrap_or_default() };
+        let number = |key: &str| doc.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         Self {
             strings,
             kinds: ints("/nodes/nodeType"),
@@ -165,11 +193,17 @@ impl<'a> Document<'a> {
             children,
             roots,
             shadow: at("/nodes/shadowRootType/index").into_iter().collect(),
-            open: attributes.iter().enumerate().filter(|(_, a)| has_open(a)).map(|(i, _)| i).collect(),
+            open: with(&|name, _| name == "open"),
+            still: with(&|name, value| name == "scrolling" && !matches!(value.to_ascii_lowercase().as_str(), "" | "yes" | "auto")),
             frames: at("/nodes/contentDocumentIndex/index").into_iter().zip(at("/nodes/contentDocumentIndex/value")).collect(),
             layout: at("/layout/nodeIndex").into_iter().enumerate().map(|(l, n)| (n, l)).collect(),
             styles: doc.pointer("/layout/styles").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default(),
-            bounds: doc.pointer("/layout/bounds").and_then(Value::as_array).map(|a| a.iter().map(rect).collect()).unwrap_or_default(),
+            bounds: rects("/layout/bounds"),
+            offset: rects("/layout/offsetRects"),
+            client: rects("/layout/clientRects"),
+            scroll: rects("/layout/scrollRects"),
+            scrolled: [number("scrollOffsetX"), number("scrollOffsetY")],
+            size: [number("contentWidth"), number("contentHeight")],
         }
     }
 
@@ -178,12 +212,64 @@ impl<'a> Document<'a> {
         k.and_then(|k| self.styles.get(layout)?.get(k)?.as_i64()).map_or("", |i| text(self.strings, i))
     }
 
-    /// Adds the document's text to `out`; and the frames in it, with whether they are gone.
-    fn read(&self, gone: bool, out: &mut Drawn) -> Vec<(usize, bool)> {
+    fn name(&self, i: usize) -> String {
+        text(self.strings, self.names.get(i).copied().unwrap_or(-1)).to_ascii_uppercase()
+    }
+
+    fn bounds_of(&self, i: usize) -> Option<Rect> {
+        self.layout.get(&i).and_then(|l| self.bounds.get(*l).copied().flatten())
+    }
+
+    fn cuts(&self, i: usize, way: usize) -> &'a str {
+        self.layout.get(&i).map_or("", |l| self.style(*l, ["overflow-x", "overflow-y"][way]))
+    }
+
+    /// Whether element `i` cuts off or scrolls what sticks out of it.
+    fn holds(&self, i: usize) -> bool {
+        (0..2).any(|way| !matches!(self.cuts(i, way), "visible" | ""))
+    }
+
+    /// The part of the document that is on the screen. None of it when that isn't known.
+    fn screen(&self) -> Area {
+        let size = self.roots.iter().find(|i| self.name(**i) == "#DOCUMENT").and_then(|i| self.bounds_of(*i)).unwrap_or([0.0; 4]);
+        [0, 1].map(|way| (self.scrolled[way], self.scrolled[way] + size[way + 2]))
+    }
+
+    /// The element whose `overflow` is the page's: `<html>`, or `<body>` when that one has none.
+    fn page_element(&self) -> Option<usize> {
+        let child = |of: usize, name: &str| self.children.get(of)?.iter().copied().find(|i| self.name(*i) == name);
+        let html = self.roots.iter().find_map(|root| child(*root, "HTML"))?;
+        if self.holds(html) { Some(html) } else { child(html, "BODY") }
+    }
+
+    /// Where the document can be scrolled to: all of it, but only the screen where it is cut off, or the frame around it doesn't scroll.
+    fn page_area(&self, still: bool) -> Area {
+        let (screen, element) = (self.screen(), self.page_element());
+        [0, 1].map(|way| {
+            let cut = still || element.is_some_and(|i| matches!(self.cuts(i, way), "hidden" | "clip"));
+            if cut { screen[way] } else { (0.0, self.size[way].max(screen[way].1)) }
+        })
+    }
+
+    /// Where what is in box `l` can be scrolled to, one way. The box itself when that isn't certain: it is scaled, or starts at its end.
+    fn scroll_area(&self, l: usize, b: Rect, way: usize) -> (f64, f64) {
+        let of = |rects: &[Option<Rect>]| rects.get(l).copied().flatten();
+        match (of(&self.offset), of(&self.client), of(&self.scroll)) {
+            (Some(offset), Some(client), Some(scroll)) if (offset[way + 2] - b[way + 2]).abs() <= 1.0 && scroll[way] >= 0.0 => {
+                let from = b[way] + client[way] - scroll[way];
+                (from, from + scroll[way + 2])
+            }
+            _ => (b[way], b[way] + b[way + 2]),
+        }
+    }
+
+    /// Adds the document's text to `out`; and the frames in it.
+    fn read(&self, shown: &Frame, out: &mut Drawn) -> Vec<Frame> {
+        let area = self.page_area(shown.still);
         let mut frames = Vec::new();
         let mut pieces = Vec::new();
         for root in &self.roots {
-            self.visit(*root, Within { gone, opacity: 1.0, clips: Vec::new(), behind: "rgb(255, 255, 255)".to_string() }, 0, &mut pieces, &mut frames);
+            self.visit(*root, Within { gone: shown.gone, opacity: 1.0, area, behind: "rgb(255, 255, 255)".to_string() }, 0, &mut pieces, &mut frames);
         }
         // In the order of the page: a component's own parts are visited before what it is given.
         pieces.sort_by_key(|(i, _)| *i);
@@ -207,7 +293,7 @@ impl<'a> Document<'a> {
     }
 
     /// Adds the text under `i` to `pieces` and the frames in it to `frames`. Returns what the slots in it do to what they are given.
-    fn visit(&self, i: usize, outside: Within, depth: usize, pieces: &mut Vec<(usize, bool)>, frames: &mut Vec<(usize, bool)>) -> Vec<Within> {
+    fn visit(&self, i: usize, outside: Within, depth: usize, pieces: &mut Vec<(usize, bool)>, frames: &mut Vec<Frame>) -> Vec<Within> {
         // Deeper than any page is written.
         const DEEPEST: usize = 400;
         if depth > DEEPEST {
@@ -218,7 +304,7 @@ impl<'a> Document<'a> {
             pieces.push((i, !outside.gone && self.shows(i, &outside)));
             return Vec::new();
         }
-        let name = text(self.strings, self.names.get(i).copied().unwrap_or(-1)).to_ascii_uppercase();
+        let name = self.name(i);
         // Not text of the page, for `eval` neither: inline scripts are read as they are.
         if matches!(name.as_str(), "SCRIPT" | "STYLE" | "NOSCRIPT") {
             return Vec::new();
@@ -226,8 +312,8 @@ impl<'a> Document<'a> {
         // The browser gives the document itself a box, but no styles.
         let inside = if name == "#DOCUMENT" { outside } else { self.inside(i, &name, outside) };
         if let Some(document) = self.frames.get(&i) {
-            let seen = self.layout.get(&i).and_then(|l| self.bounds.get(*l).copied().flatten()).is_some_and(|b| b[2] >= TINY && b[3] >= TINY && whole(b, &inside.clips));
-            frames.push((*document, inside.gone || inside.opacity < FAINT || !seen));
+            let seen = self.bounds_of(i).is_some_and(|b| b[2] >= TINY && b[3] >= TINY && whole(b, &inside.area));
+            frames.push(Frame { document: *document, gone: inside.gone || inside.opacity < FAINT || !seen, still: self.still.contains(&i) });
         }
         let kids = self.children.get(i).map(Vec::as_slice).unwrap_or_default();
         let (roots, light): (Vec<usize>, Vec<usize>) = kids.iter().partition(|k| self.shadow.contains(k));
@@ -243,7 +329,7 @@ impl<'a> Document<'a> {
             for slot in &slots[1..] {
                 all.gone |= slot.gone;
                 all.opacity = all.opacity.min(slot.opacity);
-                all.clips.extend(slot.clips.iter().copied());
+                all.area = [0, 1].map(|way| both(all.area[way], slot.area[way]));
             }
             all
         };
@@ -252,7 +338,7 @@ impl<'a> Document<'a> {
         let mut found = if name == "SLOT" { vec![inside.clone()] } else { Vec::new() };
         let mut summary = false;
         for kid in light {
-            let is_summary = !summary && text(self.strings, self.names.get(kid).copied().unwrap_or(-1)).eq_ignore_ascii_case("summary");
+            let is_summary = !summary && self.name(kid) == "SUMMARY";
             summary |= is_summary;
             let mut to = if is_summary { inside.clone() } else { given.clone() };
             to.gone |= fold && !is_summary;
@@ -278,23 +364,26 @@ impl<'a> Document<'a> {
             Some(a) if a > 0.0 => now.behind.clear(),
             _ => {}
         }
-        let clips = |way: &str| !matches!(style(way), "visible" | "");
-        // What the page itself cuts off, a person scrolls to.
-        let is_page = matches!(name, "HTML" | "BODY");
-        if !is_page && (clips("overflow-x") || clips("overflow-y")) {
-            let Some(b) = self.bounds.get(l).copied().flatten() else {
+        // It stays where it is on the screen, however far the page is scrolled.
+        if style("position") == "fixed" {
+            let screen = self.screen();
+            now.area = [0, 1].map(|way| both(now.area[way], screen[way]));
+        }
+        // `page_area` has what the page itself cuts off.
+        if self.holds(i) && !(matches!(name, "HTML" | "BODY") && self.page_element() == Some(i)) {
+            let Some(b) = self.bounds.get(l).copied().flatten().filter(|b| b[2] >= TINY && b[3] >= TINY) else {
                 now.gone = true;
                 return now;
             };
-            let scrolls = |way: &str| matches!(style(way), "auto" | "scroll");
-            if b[2] < TINY || b[3] < TINY {
-                now.gone = true;
-            } else if scrolls("overflow-x") || scrolls("overflow-y") {
-                // A person can scroll to what is in it: only the box itself must be seen.
-                now.gone |= !some(b, &now.clips);
-                now.clips.clear();
-            } else {
-                now.clips.push(b);
+            for way in 0..2 {
+                let own = (b[way], b[way] + b[way + 2]);
+                now.area[way] = match self.cuts(i, way) {
+                    "visible" | "" => now.area[way],
+                    // A person can scroll to what is in it, and sees it there when the whole box is seen.
+                    "auto" | "scroll" if lies_in(own, now.area[way]) => self.scroll_area(l, b, way),
+                    "auto" | "scroll" => both(now.area[way], self.scroll_area(l, b, way)),
+                    _ => both(now.area[way], own),
+                };
             }
         }
         now
@@ -313,9 +402,7 @@ impl<'a> Document<'a> {
             && ink("-webkit-text-fill-color")
             && b[2] >= TINY
             && b[3] >= TINY
-            && b[0] >= -OVER
-            && b[1] >= -OVER
-            && whole(b, &within.clips)
+            && whole(b, &within.area)
     }
 }
 
@@ -332,14 +419,18 @@ fn rect(v: &Value) -> Option<Rect> {
     a.try_into().ok()
 }
 
-/// Whether `b` lies in each of `clips`.
-fn whole(b: Rect, clips: &[Rect]) -> bool {
-    clips.iter().all(|c| b[0] >= c[0] - OVER && b[1] >= c[1] - OVER && b[0] + b[2] <= c[0] + c[2] + OVER && b[1] + b[3] <= c[1] + c[3] + OVER)
+fn lies_in(b: (f64, f64), area: (f64, f64)) -> bool {
+    b.0 >= area.0 - OVER && b.1 <= area.1 + OVER
 }
 
-/// Whether some of `b` lies in each of `clips`.
-fn some(b: Rect, clips: &[Rect]) -> bool {
-    clips.iter().all(|c| (b[0] + b[2]).min(c[0] + c[2]) - b[0].max(c[0]) >= TINY && (b[1] + b[3]).min(c[1] + c[3]) - b[1].max(c[1]) >= TINY)
+/// Whether all of `b` is in `area`.
+fn whole(b: Rect, area: &Area) -> bool {
+    (0..2).all(|way| lies_in((b[way], b[way] + b[way + 2]), area[way]))
+}
+
+/// What two stretches have in common. One that ends before it starts holds nothing.
+fn both(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    (a.0.max(b.0), a.1.min(b.1))
 }
 
 /// How opaque a colour is, as the browser writes one: `rgb(1, 2, 3)`, `rgba(1, 2, 3, 0.5)`, `oklch(0.5 0.1 20 / 0.5)`.

@@ -21,7 +21,7 @@ use super::cdp::CdpSession;
 use super::drawn::Drawn;
 
 /// The styles asked for: the first three are read here, and all of them by [`Drawn`].
-const STYLES: [&str; 15] = super::drawn::STYLES;
+const STYLES: [&str; 16] = super::drawn::STYLES;
 
 /// A page with more nodes than this is not read: the answer would cost more than it saves.
 const MAX_NODES: usize = 60_000;
@@ -138,7 +138,7 @@ pub(super) struct Layout {
 /// The layout, or an empty one when it can't be read (then nothing is left out and nothing is
 /// added: showing the accessibility tree as it is, is the safe answer).
 pub(super) async fn capture(cdp: &mut CdpSession) -> Layout {
-    match cdp.call("DOMSnapshot.captureSnapshot", json!({ "computedStyles": STYLES, "includeDOMRects": false })).await {
+    match cdp.call("DOMSnapshot.captureSnapshot", json!({ "computedStyles": STYLES, "includeDOMRects": true })).await {
         Ok(r) => {
             let hidden = hidden_ids(&r);
             Layout {
