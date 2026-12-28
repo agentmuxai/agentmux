@@ -21,7 +21,21 @@ pub(in crate::server) enum Waiting {
     Extra { uid: String },
 }
 
+impl Waiting {
+    /// Which agent (or, in a tab, which pane) this is: it waits once, however many start-up paths came to it.
+    fn whose(&self) -> &str {
+        match self {
+            Waiting::Parked { uid, .. } | Waiting::Extra { uid } => uid,
+            Waiting::InTab { block_id } => block_id,
+        }
+    }
+}
+
 static WAITING: Mutex<Vec<Waiting>> = Mutex::new(Vec::new());
+
+/// One unlock's starts at a time: one unlock can be told twice (the pane's button and the status tick), and the list is
+/// started one agent after the other.
+static ONE_PASS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn waiting() -> MutexGuard<'static, Vec<Waiting>> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
@@ -35,7 +49,7 @@ pub(in crate::server) fn note_if_locked(left: Waiting) {
     }
     crate::muxbus::delivery_status::keyring_refused_a_call();
     let mut list = waiting();
-    if !list.contains(&left) {
+    if !list.iter().any(|w| w.whose() == left.whose()) {
         list.push(left);
     }
 }
@@ -63,7 +77,8 @@ pub(super) fn install(state: &AppState) {
 
 /// Starts what is waiting, each once, in the order start-up came to them.
 pub(super) async fn start_waiting(state: &AppState) {
-    let all = std::mem::take(&mut *waiting());
+    let _one_pass = ONE_PASS.lock().await;
+    let all = waiting().clone();
     let in_tabs: HashSet<String> = all
         .iter()
         .filter_map(|w| match w {
@@ -73,14 +88,16 @@ pub(super) async fn start_waiting(state: &AppState) {
         .collect();
     let mut first = true;
     for left in all {
-        let (uid, block_id, was_running) = match left {
+        let (uid, block_id, was_running) = match &left {
             Waiting::InTab { .. } => continue,
-            Waiting::Parked { uid, block_id, was_running } => (uid, Some(block_id), was_running),
-            Waiting::Extra { uid } => (uid, None, false),
+            Waiting::Parked { uid, block_id, was_running } => (uid.clone(), Some(block_id.clone()), *was_running),
+            Waiting::Extra { uid } => (uid.clone(), None, false),
         };
         if !std::mem::take(&mut first) {
             tokio::time::sleep(super::GAP).await;
         }
+        // Off the list only at its turn: until then an exit still carries it to the next start.
+        waiting().retain(|w| *w != left);
         match block_id {
             Some(block_id) if crate::sagas::park_agents::enabled(state) => super::resume_one(state, &uid, &block_id, was_running, "the keyring was unlocked").await,
             Some(_) => {}
@@ -88,6 +105,7 @@ pub(super) async fn start_waiting(state: &AppState) {
         }
     }
     if !in_tabs.is_empty() {
+        waiting().retain(|w| !matches!(w, Waiting::InTab { block_id } if in_tabs.contains(block_id)));
         let n = crate::server::controller_backstop::run_for(state, &in_tabs).await;
         tracing::info!(registered = n, "the keyring was unlocked: registered the controllers the lock held back");
     }

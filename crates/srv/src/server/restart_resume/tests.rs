@@ -726,9 +726,20 @@ fn unlock_the_keyring() {
     assert!(crate::backend::vault::seal::stored_key().unwrap().is_some(), "the key is read once the keyring is open");
 }
 
+/// The list of what waits for an unlock is the process's, so the tests that fill it run one at a time.
+async fn alone_with_the_list() -> tokio::sync::MutexGuard<'static, ()> {
+    static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    ALONE.lock().await
+}
+
+fn controller_at(block_id: &str) -> *const () {
+    std::sync::Arc::as_ptr(&blockcontroller::get_controller(block_id).expect("it has a controller")) as *const ()
+}
+
 // The stand-in lock is the test thread's own, so these run on one thread.
 #[tokio::test]
 async fn a_parked_agent_the_locked_keyring_kept_stopped_is_started_once_it_is_open() {
+    let _alone = alone_with_the_list().await;
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -752,6 +763,7 @@ async fn a_parked_agent_the_locked_keyring_kept_stopped_is_started_once_it_is_op
 
 #[tokio::test]
 async fn an_agent_in_a_tab_no_window_shows_is_started_too_when_the_keyring_is_open() {
+    let _alone = alone_with_the_list().await;
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     let block = seed_agent_block(&state, &tabs[0], "ag-locked-tab").await;
@@ -767,6 +779,7 @@ async fn an_agent_in_a_tab_no_window_shows_is_started_too_when_the_keyring_is_op
 
 #[tokio::test]
 async fn the_unlock_starts_no_agent_that_was_stopped_while_the_keyring_was_locked() {
+    let _alone = alone_with_the_list().await;
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -790,6 +803,7 @@ async fn the_unlock_starts_no_agent_that_was_stopped_while_the_keyring_was_locke
 /// A value that stays sealed with the keyring open (the Vault key was lost) is not the lock's doing.
 #[tokio::test]
 async fn an_agent_refused_with_the_keyring_open_does_not_wait_for_an_unlock() {
+    let _alone = alone_with_the_list().await;
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -804,6 +818,7 @@ async fn an_agent_refused_with_the_keyring_open_does_not_wait_for_an_unlock() {
 
 #[tokio::test]
 async fn the_status_saying_the_keyring_is_open_again_starts_the_waiting_agent() {
+    let _alone = alone_with_the_list().await;
     let state = test_state();
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
@@ -823,4 +838,96 @@ async fn the_status_saying_the_keyring_is_open_again_starts_the_waiting_agent() 
     }
     assert!(blockcontroller::get_controller(&block).is_some());
     blockcontroller::delete_controller(&block);
+}
+
+#[tokio::test]
+async fn two_unlocks_start_the_waiting_agents_in_turn_and_an_exit_between_two_keeps_the_rest() {
+    let _alone = alone_with_the_list().await;
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let first = resumable(&state, &tabs[0], "ag-twice-a").await;
+    let second = resumable(&state, &tabs[0], "ag-twice-b").await;
+    sealed_pane(&state, &first);
+    sealed_pane(&state, &second);
+    start_with_the_keyring_locked();
+    assert_eq!(run_once(&state).await, 0);
+    assert_eq!(lock_wait::parked_uids().len(), 2);
+
+    unlock_the_keyring();
+    tokio::join!(lock_wait::start_waiting(&state), lock_wait::start_waiting(&state), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(lock_wait::parked_uids().len(), 1, "the one not started yet is still on the list an exit keeps");
+    });
+
+    assert!(blockcontroller::get_controller(&first).is_some());
+    assert!(blockcontroller::get_controller(&second).is_some());
+    assert!(lock_wait::parked_uids().is_empty());
+    blockcontroller::delete_controller(&first);
+    blockcontroller::delete_controller(&second);
+}
+
+#[tokio::test]
+async fn an_agent_two_start_up_paths_came_to_waits_once() {
+    let _alone = alone_with_the_list().await;
+    let state = test_state();
+    start_with_the_keyring_locked();
+
+    lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: "ag-both".into(), block_id: "no-such-block".into(), was_running: true });
+    lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: "ag-both".into() });
+
+    assert_eq!(lock_wait::parked_uids(), vec!["ag-both".to_string()]);
+    unlock_the_keyring();
+    lock_wait::start_waiting(&state).await;
+}
+
+#[tokio::test]
+async fn an_agent_stopped_before_the_restart_stays_stopped_after_the_unlock() {
+    let _alone = alone_with_the_list().await;
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let parked = resumable(&state, &tabs[0], "ag-stopped-earlier").await;
+    sealed_pane(&state, &parked);
+    let shown = seed_agent_block(&state, &tabs[0], "ag-stopped-earlier-tab").await;
+    sealed_pane(&state, &shown);
+    // As an earlier run recorded it: the stop is on the block, and nothing was stopped in this run.
+    set_meta(&state, &parked, serde_json::json!({ "agent:desired": "stopped" }));
+    set_meta(&state, &shown, serde_json::json!({ "agent:desired": "stopped" }));
+    start_with_the_keyring_locked();
+    assert_eq!(run_once(&state).await, 0);
+    assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0);
+
+    unlock_the_keyring();
+    lock_wait::start_waiting(&state).await;
+
+    assert!(blockcontroller::get_controller(&parked).is_none());
+    assert!(blockcontroller::get_controller(&shown).is_none());
+}
+
+#[tokio::test]
+async fn an_agent_something_else_started_before_the_unlock_reached_it_is_left_as_it_is() {
+    let _alone = alone_with_the_list().await;
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    set_always_available(&state, true);
+    let parked = resumable(&state, &tabs[0], "ag-elsewhere").await;
+    sealed_pane(&state, &parked);
+    let shown = seed_agent_block(&state, &tabs[0], "ag-elsewhere-tab").await;
+    sealed_pane(&state, &shown);
+    start_with_the_keyring_locked();
+    assert_eq!(run_once(&state).await, 0);
+    assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0);
+
+    // A start somebody asked for, and a window showing the tab, both ahead of the unlock's own starts.
+    unlock_the_keyring();
+    crate::server::app_api::agent_attach::start_agent_without_eviction(&state, "ag-elsewhere").await.unwrap();
+    assert_eq!(crate::server::controller_backstop::run_once(&state).await, 1);
+    let before = (controller_at(&parked), controller_at(&shown));
+    lock_wait::start_waiting(&state).await;
+
+    assert_eq!((controller_at(&parked), controller_at(&shown)), before);
+    assert!(lock_wait::parked_uids().is_empty());
+    blockcontroller::delete_controller(&parked);
+    blockcontroller::delete_controller(&shown);
 }
