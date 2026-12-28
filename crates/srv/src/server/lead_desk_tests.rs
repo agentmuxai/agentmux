@@ -61,13 +61,14 @@ async fn a_lead_out_of_quota_cannot_work_and_the_reason_says_so() {
     assert_eq!(Desk(state).cannot_work(&block.oid), None);
 }
 
-/// What the desk says of a lead whose last turn failed with `failure`; `in_a_turn` is its controller's, and `None` is no controller.
-fn says_after(state: &AppState, failure: serde_json::Value, in_a_turn: Option<bool>) -> Option<String> {
+/// What the desk says of a lead whose last turn failed with `failure`; `controller` is its process status and whether it is in a turn,
+/// and `None` is no controller.
+fn says_after(state: &AppState, failure: serde_json::Value, controller: Option<(&str, bool)>) -> Option<String> {
     let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     block.meta.insert(META_LAST_FAILURE.to_string(), failure);
     state.mstore.insert(&mut block).unwrap();
-    if let Some(in_a_turn) = in_a_turn {
-        crate::backend::agent_state::test_support::register_stub(&block.oid, "persistent", "running", in_a_turn);
+    if let Some((process, in_a_turn)) = controller {
+        crate::backend::agent_state::test_support::register_stub(&block.oid, "persistent", process, in_a_turn);
     }
     let says = Desk(state.clone()).cannot_work(&block.oid);
     crate::backend::blockcontroller::delete_controller(&block.oid);
@@ -79,18 +80,21 @@ fn says_after(state: &AppState, failure: serde_json::Value, in_a_turn: Option<bo
 async fn a_lead_with_no_controller_that_is_out_of_quota_cannot_work() {
     let (state, now) = (test_state(), agentmux_common::time::now_ms_u64());
     let limit = serde_json::json!({"code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false, "resetsAtMs": now + 3_600_000});
-    let why = says_after(&state, limit, None).expect("it can't work now");
-    assert!(why.starts_with("Out of quota until "), "{why}");
+    for controller in [None, Some(("done", false))] {
+        let why = says_after(&state, limit.clone(), controller).expect("it can't work now");
+        assert!(why.starts_with("Out of quota until "), "{why}");
+    }
 }
 
 /// Its account may have been changed, or signed in again, since: nothing clears these on every such path while no process runs.
 #[tokio::test]
-async fn a_lead_with_no_controller_is_started_to_find_out_whether_a_refusal_still_holds() {
+async fn a_lead_with_no_process_is_started_to_find_out_whether_a_refusal_still_holds() {
     let state = test_state();
     for code in ["auth", "account_refused"] {
         let refused = serde_json::json!({"code": code, "title": "Refused", "detail": "", "retryable": false});
         assert_eq!(says_after(&state, refused.clone(), None), None, "{code}");
-        assert!(says_after(&state, refused, Some(false)).is_some(), "{code}: one that runs is asked");
+        assert_eq!(says_after(&state, refused.clone(), Some(("done", false))), None, "{code}: its process ended and its controller is left");
+        assert!(says_after(&state, refused, Some(("running", false))).is_some(), "{code}: one that runs is asked");
     }
 }
 
@@ -108,7 +112,7 @@ async fn a_stored_failure_that_no_longer_holds_leaves_the_lead_able_to_work() {
     assert_eq!(says_after(&state, limit(None), None), None, "with no known reset, a turn is how it finds out");
     let transient = serde_json::json!({"code": "rate_limited", "title": "x", "detail": "", "retryable": true});
     assert_eq!(says_after(&state, transient, None), None);
-    assert_eq!(says_after(&state, limit(Some(now + 3_600_000)), Some(true)), None, "one in a turn is working, whatever is stored");
+    assert_eq!(says_after(&state, limit(Some(now + 3_600_000)), Some(("running", true))), None, "one in a turn is working, whatever is stored");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
