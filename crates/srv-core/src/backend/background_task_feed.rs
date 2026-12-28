@@ -184,9 +184,16 @@ const MAX_UNCLAIMED_OWNERS: usize = 4096;
 pub(crate) struct TaskFeed {
     pending: HashMap<String, Pending>,
     owners: HashMap<String, String>,
+    /// When its CLI started.
+    cli_started_at_ms: i64,
 }
 
 impl TaskFeed {
+    /// The feed of a CLI that has just been started.
+    pub(crate) fn of_a_cli_started_at(cli_started_at_ms: i64) -> Self {
+        Self { cli_started_at_ms, ..Self::default() }
+    }
+
     /// Apply one parsed stdout line. Returns true when the registry changed,
     /// in which case `background-task-updated` has been published.
     pub(crate) fn apply(
@@ -270,24 +277,40 @@ impl TaskFeed {
                 // Settle what already vanished in an earlier snapshot and is
                 // still missing, before marking what vanished in this one.
                 let changed = self.settle_vanished(store, block_id, Some(live.as_slice()));
-                for (task_id, p) in self.pending.iter_mut() {
-                    if live.contains(task_id) {
-                        p.in_snapshot = true;
-                        p.vanished_at_ms = None;
-                    } else if p.in_snapshot && p.vanished_at_ms.is_none() {
-                        p.vanished_at_ms = Some(now_ms);
-                    }
-                }
+                self.mark_vanished(&live, now_ms);
                 changed
             }
             TaskFeedEvent::Boundary => self.settle_vanished(store, block_id, None),
         };
         if changed {
+            self.end_what_ended_with_the_cli(store, block_id, now_ms);
             if let Some(broker) = broker {
                 publish_background_task_updated(broker, block_id);
             }
         }
         changed
+    }
+
+    /// Notes which tasks the snapshot `live` lists, and which it no longer does.
+    fn mark_vanished(&mut self, live: &[String], now_ms: i64) {
+        for (task_id, p) in self.pending.iter_mut() {
+            if live.contains(task_id) {
+                p.in_snapshot = true;
+                p.vanished_at_ms = None;
+            } else if p.in_snapshot && p.vanished_at_ms.is_none() {
+                p.vanished_at_ms = Some(now_ms);
+            }
+        }
+    }
+
+    /// The agent was stopped and its background work ended with it, but the CLI had said this before: what it reported as
+    /// running is over. After the row is made, so that either this or the stop's own look at the rows finds it.
+    fn end_what_ended_with_the_cli(&self, store: &Store, block_id: &str, now_ms: i64) {
+        if super::background_task_sweep::ended_with_its_cli(block_id, self.cli_started_at_ms) {
+            for p in self.pending.values().filter(|p| p.backgrounded) {
+                complete_if_running(store, block_id, &p.tool_use_id, BackgroundTaskStatus::Stopped, now_ms);
+            }
+        }
     }
 
     /// End every task that left the snapshot and got no end event since: the
@@ -537,6 +560,25 @@ mod tests {
             (row.status, row.ended_at_ms),
             (BackgroundTaskStatus::Done, Some(181_000))
         );
+    }
+
+    /// The stop comes while the CLI's report of a call it has just started is still on its way here.
+    #[test]
+    fn a_call_reported_before_a_stop_and_read_after_it_has_ended_and_a_new_clis_call_runs() {
+        let store = store();
+        let block = "read-after-the-stop";
+        let (mut old, mut new) = (TaskFeed::of_a_cli_started_at(1_000), TaskFeed::of_a_cli_started_at(2_010));
+        assert!(old.apply(&store, None, block, &started("t1", "before", true, false), 1_900));
+        crate::backend::background_task_sweep::background_work_ended(block, 2_000);
+        assert!(old.apply(&store, None, block, &started("t2", "read-late", true, false), 2_020));
+        assert!(!old.apply(&store, None, block, &started("t3", "moved-late", false, false), 2_020));
+        assert!(old.apply(&store, None, block, &updated("t3", json!({"is_backgrounded": true})), 2_021));
+        assert!(new.apply(&store, None, block, &started("t4", "new", true, false), 2_030));
+        let status = |id: &str| store.background_task_get(id).unwrap().unwrap().status;
+        for id in ["read-late", "moved-late"] {
+            assert_eq!(status(id), BackgroundTaskStatus::Stopped, "{id}");
+        }
+        assert_eq!(status("new"), BackgroundTaskStatus::Running);
     }
 
     #[test]

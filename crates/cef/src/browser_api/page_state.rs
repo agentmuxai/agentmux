@@ -339,7 +339,7 @@ async fn secret_boxes_in(cdp: &mut CdpSession, frame_id: Option<&str>, typed: Op
     Some((boxes, result.get("width").and_then(|w| w.as_f64()), vault_values))
 }
 
-/// Whether a `DOM.getDocument { depth: -1, pierce: true }` tree has a text
+/// Whether a `DOM.describeNode { depth: -1, pierce: true }` tree has a text
 /// field inside a closed shadow root, which the page script can't see (so
 /// it can't be checked for being a secret field).
 fn closed_shadow_has_fields(node: &Value, inside_closed: bool) -> bool {
@@ -369,8 +369,15 @@ fn closed_shadow_has_fields(node: &Value, inside_closed: bool) -> bool {
 /// Whether the documents reached through `cdp` hold a field the scan can't
 /// see (in a closed shadow root); `None` when the tree couldn't be read.
 async fn has_unseen_fields(cdp: &mut CdpSession) -> Option<bool> {
-    let doc = cdp.call("DOM.getDocument", json!({ "depth": -1, "pierce": true })).await.ok()?;
-    Some(closed_shadow_has_fields(doc.get("root")?, false))
+    // Not `DOM.getDocument`: that makes the browser send every later change of the page here, for as long as the page stays, and a
+    // page that changes all the time then holds up the app's main thread.
+    const GROUP: &str = "agentmux-unseen-fields";
+    let ctx = isolated_context(cdp, None).await.ok()?;
+    let document = cdp.call("Runtime.evaluate", json!({ "expression": "document", "contextId": ctx, "objectGroup": GROUP })).await.ok()?;
+    let id = document.pointer("/result/objectId")?;
+    let tree = cdp.call("DOM.describeNode", json!({ "objectId": id, "depth": -1, "pierce": true })).await;
+    let _ = cdp.call("Runtime.releaseObjectGroup", json!({ "objectGroup": GROUP })).await;
+    Some(closed_shadow_has_fields(tree.ok()?.get("node")?, false))
 }
 
 /// [`SecretBoxes`] for the whole pane: the top frame and every iframe.
@@ -554,6 +561,25 @@ mod tests {
         assert!(closed_shadow_has_fields(&editable, false));
         let framed = json!({ "nodeName": "IFRAME", "contentDocument": closed });
         assert!(closed_shadow_has_fields(&framed, false), "a same-process frame's document is searched too");
+    }
+
+    #[tokio::test]
+    async fn a_page_that_cant_be_read_for_unseen_fields_is_not_taken_for_one_without() {
+        let page = |fails: &'static str| {
+            CdpSession::scripted(move |method, _| match method {
+                m if m == fails => Err("gone".to_string()),
+                "Page.getFrameTree" => Ok(json!({ "frameTree": { "frame": { "id": "f" } } })),
+                "Page.createIsolatedWorld" => Ok(json!({ "executionContextId": 1 })),
+                "Runtime.evaluate" => Ok(json!({ "result": { "objectId": "1.1.1" } })),
+                "DOM.describeNode" => Ok(json!({ "node": { "nodeName": "#document", "children": [] } })),
+                "Runtime.releaseObjectGroup" => Ok(json!({})),
+                other => panic!("{other}"),
+            })
+        };
+        assert_eq!(has_unseen_fields(&mut page("")).await, Some(false));
+        for fails in ["Page.getFrameTree", "Page.createIsolatedWorld", "Runtime.evaluate", "DOM.describeNode"] {
+            assert_eq!(has_unseen_fields(&mut page(fails)).await, None, "{fails}");
+        }
     }
 
     #[test]

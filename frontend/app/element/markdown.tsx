@@ -157,6 +157,7 @@ import { onLinkAuxClick, onLinkClick } from "./link-open";
 import { classifyHref } from "./link-target";
 import { PlaceLink } from "./PlaceLink";
 import { deadReason, isPlain, requestFileCheck } from "@/app/links/file-check-store";
+import { followHarnessOf, linkHarness } from "@/app/links/agent-harness";
 import { linkIconClass } from "@/app/links/link-icon";
 import { getSettingsKeyAtom } from "../store/global";
 import { rehypeLinkifyWith } from "./rehype-linkify";
@@ -275,11 +276,13 @@ const Link = ({
     // A link `rehypeEntities` made carries its class and what a click does (its accessible name, and the hover).
     const p = props as any;
     const name: string | undefined = p["aria-label"] ?? p.ariaLabel;
+    if (icons) followHarnessOf(p.href);
     return (
         <a
             href={p.href}
             class={[p.class ?? p.className, icons && linkIconClass(p.href)].filter(Boolean).join(" ") || undefined}
             classList={{ "entity-link--dead": Boolean(dead()), "entity-link--plain": plain() }}
+            data-harness={icons ? linkHarness(p.href) : undefined}
             aria-label={plain() ? undefined : (dead() ?? name)}
             {...tip(plain() ? undefined : (dead() ?? name))}
             onClick={onClick}

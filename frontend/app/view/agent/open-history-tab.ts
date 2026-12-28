@@ -120,11 +120,17 @@ export async function openOrFocusHistoryTab(opts: HistoryTabTarget): Promise<voi
     return open.done;
 }
 
+/** Whether the conversation's tab is in the pane the history reader is in. */
+export function conversationIsBeside(historyBlockId: string, conversationBlockId: string | undefined): boolean {
+    const stack = getLayoutModelForStaticTab().getNodeByBlockId(historyBlockId)?.data?.blockStack;
+    return !!conversationBlockId && !!stack?.includes(conversationBlockId);
+}
+
 /** Back from a history reader to the conversation's own tab in the same pane, when it is still there. */
 export function returnToConversation(historyBlockId: string, conversationBlockId: string): void {
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(historyBlockId);
-    if (!node?.data?.blockStack?.includes(conversationBlockId)) return;
+    if (!node || !conversationIsBeside(historyBlockId, conversationBlockId)) return;
     // No reveal gate: a pane's tabs stay laid out, so there is nothing to hide, and the gate would show an empty pane.
     const arrow = focusedArrow();
     setActiveBlockInStack(layoutModel, node.id, conversationBlockId);

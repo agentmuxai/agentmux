@@ -15,12 +15,14 @@ import { shortcutFor } from "@/app/keybindings";
 import type { JumpPhase } from "../hooks/walk-back";
 import { JumpToLastMessageButton, keepFocusOnMouseDown } from "./JumpToLastMessageButton";
 
-function NextMessageButton(props: { onClick: () => void; up: () => HTMLElement | null | undefined }) {
+function NextMessageButton(props: { onClick: () => void; toEnd?: Accessor<boolean>; up: () => HTMLElement | null | undefined }) {
     let el: HTMLButtonElement | undefined;
     // It goes when the person is back at the latest message. Focus on it goes to Up, never nowhere.
     onCleanup(() => {
         if (el && document.activeElement === el) props.up()?.focus({ preventScroll: true });
     });
+    const toEnd = () => props.toEnd?.() ?? false;
+    const key = () => shortcutFor("agent:message:next");
     return (
         <Button
             ref={(b: HTMLButtonElement) => (el = b)}
@@ -28,8 +30,8 @@ function NextMessageButton(props: { onClick: () => void; up: () => HTMLElement |
             icon="arrow-down"
             class="agent-jump-next-message"
             data-strip-button
-            aria-label={t("agentJump.next")}
-            {...tip(t("agentJump.nextTip", { key: shortcutFor("agent:message:next") }), { instant: true })}
+            aria-label={toEnd() ? t("agentJump.toEnd") : t("agentJump.next")}
+            {...tip(toEnd() ? t("agentJump.toEndTip", { key: key() }) : t("agentJump.nextTip", { key: key() }), { instant: true })}
             onMouseDown={keepFocusOnMouseDown}
             onClick={() => props.onClick()}
         />
@@ -41,6 +43,8 @@ export function MessageJumpButtons(props: {
     onNext?: () => void;
     /** The person stands on an older message. */
     showNext?: Accessor<boolean>;
+    /** That message is their latest, with more after it than the view shows: Next goes to the end. */
+    nextIsEnd?: Accessor<boolean>;
     atOldest?: Accessor<boolean>;
     phase?: Accessor<JumpPhase>;
     /** The Up button, for who has to know where it is (jump-place.ts). */
@@ -50,7 +54,7 @@ export function MessageJumpButtons(props: {
     return (
         <>
             <Show when={props.onNext && props.showNext?.()}>
-                <NextMessageButton onClick={() => props.onNext?.()} up={() => up} />
+                <NextMessageButton onClick={() => props.onNext?.()} toEnd={props.nextIsEnd} up={() => up} />
             </Show>
             <JumpToLastMessageButton
                 ref={(el) => {

@@ -369,6 +369,7 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             jumpPhase={props.v.input.messageJump.phase}
             onJumpPrevious={props.v.input.messageJump.previous}
             showJumpNext={props.v.input.messageJump.away}
+            jumpNextIsEnd={props.v.input.messageJump.nextIsEnd}
             onJumpNext={props.v.input.messageJump.next}
         />
     );
