@@ -14,9 +14,12 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
 use crate::backend::lan::discovery::LanInstance;
 use crate::backend::lan::envelope;
-use crate::backend::reactive::types::InjectionRequest;
+use crate::backend::message_origin::MessageOrigin;
+use crate::backend::reactive::handler::ReactiveHandler;
+use crate::backend::reactive::types::{InjectionRequest, SenderDelivery};
 use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::people::SHARE_AGENT;
@@ -33,8 +36,24 @@ struct Computer {
     _dir: tempfile::TempDir,
 }
 
+/// A computer's own message handler, so that two computers share neither names nor the limit on how many at once,
+/// wired to its agents' processes as this AgentMux wires its own.
+fn handler() -> &'static ReactiveHandler {
+    let handler: &'static ReactiveHandler = Box::leak(Box::new(ReactiveHandler::new()));
+    handler.set_message_sender(Arc::new(|block_id: &str, message: &str, inline: &[Value], from: &MessageOrigin, expires_at_ms: Option<i64>| {
+        match blockcontroller::deliver_agent_message_from(block_id, message, None, from.clone(), inline, expires_at_ms) {
+            Ok(blockcontroller::AgentDelivery::Structured) => Ok(SenderDelivery::Delivered),
+            Ok(blockcontroller::AgentDelivery::StructuredDeferred) => Ok(SenderDelivery::Deferred),
+            Ok(blockcontroller::AgentDelivery::Pty) => Ok(SenderDelivery::Pty),
+            Err(e) => Err(e),
+        }
+    }));
+    handler
+}
+
 fn computer() -> Computer {
-    let state = test_state();
+    let mut state = test_state();
+    state.reactive_handler = handler();
     let dir = tempfile::tempdir().unwrap();
     let wan = Arc::new(WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
     let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).unwrap();
@@ -88,7 +107,6 @@ fn agent(here: &Computer, prefix: &str, running: bool) -> Agent {
     here.state.mstore.insert(&mut block).unwrap();
     here.state.reactive_handler.register_agent(&name, &block_id, None).unwrap();
     let lines = running.then(|| {
-        use crate::backend::blockcontroller::{self, persistent::PersistentSubprocessController};
         let pane = Arc::new(PersistentSubprocessController::new("tab".to_string(), block_id.clone(), Some(here.state.broker.clone()), None, Some(here.state.mstore.clone()), Some(here.state.filestore.clone())));
         let stdin = pane.take_stdin_for_test();
         blockcontroller::register_controller(&block_id, pane);
