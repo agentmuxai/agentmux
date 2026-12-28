@@ -50,10 +50,6 @@ describe("accountLabel", () => {
     });
 });
 
-// The agent composer's "Logged in" chip shows the account email instead, in
-// at most 22 characters by default (full address in the tooltip). The part
-// before the @ shortens first, in the middle, down to its first character +
-// its last two; only then does the domain shorten the same way, keeping its TLD.
 describe("boundAccountEmail", () => {
     const accounts = [
         { id: "a1", name: "claude-oauth", context: { email: "alice@example.com" } },
