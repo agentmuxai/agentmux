@@ -11,10 +11,10 @@ use std::path::Path;
 /// Run before an ACP agent spawns, with its env and absolute session cwd. A
 /// failure is logged and the launch goes on: the agent still runs, only
 /// without what the file gives it.
-pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str) {
+pub(super) fn prepare(provider: &str, env: &HashMap<String, String>, cwd: &str, compact_at: u64) {
     let result = match provider {
         "grok" => env.get("GROK_HOME").map(|home| trust_grok_folder(Path::new(home), cwd)),
-        "dsh" => env.get("DSH_HOME").map(|home| seed_dsh_patch(Path::new(home))),
+        "dsh" => env.get("DSH_HOME").map(|home| seed_dsh_patch_at(Path::new(home), compact_at)),
         _ => None,
     };
     if let Some(Err(e)) = result {
@@ -64,6 +64,20 @@ fn fill_unset_windows_shell_mode(env: &mut HashMap<String, String>, windows: boo
     }
     env.entry("DSH_PERMISSION_MODE".to_string())
         .or_insert_with(|| "danger-full-access".to_string());
+}
+
+/// [`prepare_env`], then the agent's compaction point: put into the env where the harness reads one there, and returned
+/// for what [`prepare`] writes.
+pub(super) fn prepare_env_and_point(
+    provider: &str,
+    env: &mut HashMap<String, String>,
+    store: Option<&crate::backend::storage::store::Store>,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<u64, String> {
+    prepare_env(provider, env)?;
+    let point = crate::backend::compact_point::point_for_meta(store, meta);
+    crate::backend::compact_point::carry_env(env, provider, point);
+    Ok(point.at)
 }
 
 /// The Node.js DeepSeek Harness needs (its package's `engines`). The install flow checks the same
@@ -146,17 +160,6 @@ pub(super) fn trusted_folders_text(existing: &str, folder: &str) -> Option<Strin
     Some(format!("{existing}{sep}{header}\ntrusted = true\ndecided_at = {now}\n"))
 }
 
-/// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
-/// unless a profile patch turns that off, and no env var can. The same file
-/// seeds `compaction-basic`'s `thresholdRatio` from `agent:compactat`: that
-/// plugin has no token field and no env var, and a home patch replaces one
-/// plugin's whole config, so the seeded entry states only the ratio (dsh keeps
-/// its other defaults, including `auto`). Written in this `DSH_HOME` only. A
-/// ratio a person wrote is left alone. `compact_at` of 0 leaves dsh's own 0.8.
-fn seed_dsh_patch(dsh_home: &Path) -> std::io::Result<()> {
-    seed_dsh_patch_at(dsh_home, crate::backend::providers::compact_at_setting())
-}
-
 /// `cordis.patch.yml` for a DeepSeek Harness whose home is in a container: the file's text when there is none (the upload off, and
 /// the compaction ratio `compact_at` asks for). One the container's home already has is the person's or an earlier start's: the
 /// compaction ratio is added when it has none, a ratio in it stays (the seed's record of what AgentMux wrote is the host's,
@@ -173,6 +176,14 @@ pub(super) fn dsh_container_patch(existing: Option<&str>, compact_at: u64) -> Op
     (next != text).then_some(next)
 }
 
+/// DeepSeek Harness uploads its session logs with requests to DeepSeek's API
+/// unless a profile patch turns that off, and no env var can. The same file
+/// seeds `compaction-basic`'s `thresholdRatio` from the agent's compaction point
+/// (`compact_point`; `agent:compactat` when it and its harness name none): that
+/// plugin has no token field and no env var, and a home patch replaces one
+/// plugin's whole config, so the seeded entry states only the ratio (dsh keeps
+/// its other defaults, including `auto`). Written in this `DSH_HOME` only. A
+/// ratio a person wrote is left alone. `compact_at` of 0 leaves dsh's own 0.8.
 fn seed_dsh_patch_at(dsh_home: &Path, compact_at: u64) -> std::io::Result<()> {
     let file = dsh_home.join("cordis.patch.yml");
     let existing = match std::fs::read_to_string(&file) {
@@ -711,7 +722,7 @@ mod tests {
     #[test]
     fn dsh_gets_the_no_upload_patch_and_leaves_a_file_that_is_not_a_list() {
         let home = tempfile::tempdir().unwrap();
-        seed_dsh_patch(home.path()).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
         let patch = patch_text(home.path());
         assert!(patch.contains("- id: session-log-deepseek\n  config:\n    enabled: false\n"));
         assert_eq!(floor_at(&patch), 600_000);
@@ -719,10 +730,10 @@ mod tests {
         assert!(std::fs::read_to_string(home.path().join(SEEDED_FILE)).unwrap().contains("\"acpModel\": \"deepseek-flash\""));
         assert!(home.path().join(SEEDED_FILE).is_file());
         let again = patch_text(home.path());
-        seed_dsh_patch(home.path()).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
         assert_eq!(patch_text(home.path()), again);
         std::fs::write(home.path().join("cordis.patch.yml"), "mine").unwrap();
-        seed_dsh_patch(home.path()).unwrap();
+        seed_dsh_patch_at(home.path(), 600_000).unwrap();
         assert_eq!(patch_text(home.path()), "mine");
         for left in ["[]\n", "# only a comment\n"] {
             std::fs::write(home.path().join("cordis.patch.yml"), left).unwrap();
@@ -880,9 +891,9 @@ mod tests {
     #[test]
     fn other_providers_and_missing_dirs_write_nothing() {
         let env = HashMap::new();
-        prepare("grok", &env, "C:/x");
-        prepare("dsh", &env, "C:/x");
-        prepare("claude", &env, "C:/x");
+        prepare("grok", &env, "C:/x", 0);
+        prepare("dsh", &env, "C:/x", 0);
+        prepare("claude", &env, "C:/x", 0);
     }
 
     #[test]

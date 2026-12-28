@@ -2417,6 +2417,13 @@
           "description": "container_caches: remove the caches (and the container, which starts again at the agent's next message) instead of only reading their sizes; not for a container agent",
           "type": "boolean"
         },
+        "compact_at": {
+          "description": "update: the context size, in tokens, at which AgentMux compacts it (ACP harnesses, not Claude Code): at least 50000; 0: the harness's own point; \"default\": drop the agent's own value. Its leader or the agent itself sets it",
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
         "container_agent": {
           "description": "ask_go_ahead: the container agent (its id or slug) whose folder it shares",
           "type": "string"
