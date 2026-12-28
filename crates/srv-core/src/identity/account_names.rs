@@ -8,7 +8,7 @@
 //! provider (a personal and a Team one); a bare email then names neither, and the caller lists
 //! the candidates by stable id instead.
 
-use crate::backend::storage::identities::{shown_address, IdentityAccount, SecretRef};
+use crate::backend::storage::identities::{is_api_key, key_name, shown_address, IdentityAccount, SecretRef};
 
 /// The provider and (case-folded) email two accounts must share to be told apart by more than
 /// their email. `None` without an email.
@@ -57,9 +57,9 @@ pub fn same_email(a: &str, b: &str) -> bool {
     a.trim().to_lowercase() == b.trim().to_lowercase()
 }
 
-/// Whether `wanted` (an id, name, display name or email) names `a`.
+/// Whether `wanted` (an id, name, display name or email, or what a key with no name is called) names `a`.
 /// A bare email that more than one account in `all` carries names none of them, and so does a
-/// display name two accounts carry: the caller reports the candidates instead of taking the first.
+/// display name or a key's label two accounts carry: the caller reports the candidates instead of taking the first.
 pub fn names(a: &IdentityAccount, wanted: &str, all: &[IdentityAccount]) -> bool {
     let wanted = wanted.trim();
     let email = a.context.get("email").and_then(|e| e.as_str()).unwrap_or("");
@@ -68,6 +68,11 @@ pub fn names(a: &IdentityAccount, wanted: &str, all: &[IdentityAccount]) -> bool
     // The label a person is shown while two accounts share the email: `a@x.com (Acme Team)`.
     if !email.is_empty() && label_in(a, email.trim(), all).eq_ignore_ascii_case(wanted) && label_in(a, email.trim(), all) != email.trim() {
         return true;
+    }
+    // A key saved without a name is shown by its provider and the end of the key ([`key_name`]).
+    let shown_as_key = |o: &IdentityAccount| is_api_key(o) && key_name(o).eq_ignore_ascii_case(wanted);
+    if a.name.trim().is_empty() && a.display_name.trim().is_empty() && shown_as_key(a) {
+        return all.iter().filter(|o| shown_as_key(o)).count() == 1;
     }
     // A typed address names its account only while no other account is shown by it: whoever types an address must
     // not take the name of the account whose provider reports it.
@@ -135,6 +140,25 @@ mod tests {
         let all = [typed("k", "me@example.com"), typed("m", "me@example.com")];
         assert!(!names(&all[0], "me@example.com", &all));
         assert!(!names(&all[1], "me@example.com", &all));
+    }
+
+    #[test]
+    fn a_key_with_no_name_is_named_by_what_it_is_shown_as() {
+        let key = |id: &str, tail: &str| {
+            let mut a = acct(id, "");
+            a.name = String::new();
+            a.provider = "anthropic".into();
+            a.kind = "api_key".into();
+            a.secret_ref = SecretRef::Env { env_var: "K".into() };
+            a.context = serde_json::json!({ "masked_tail": tail });
+            a
+        };
+        let all = [key("a", "\u{2026}wxyz"), key("b", "\u{2026}abcd")];
+        assert!(names(&all[0], "anthropic \u{2026}WXYZ", &all));
+        assert!(!names(&all[1], "Anthropic \u{2026}wxyz", &all));
+        let all = [key("a", "\u{2026}wxyz"), key("b", "\u{2026}wxyz")];
+        assert!(!names(&all[0], "Anthropic \u{2026}wxyz", &all), "two shown alike: neither is named");
+        assert!(names(&all[0], "a", &all));
     }
 
     #[test]

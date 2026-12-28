@@ -180,16 +180,18 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
     for _ in 0..2 {
         hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", take_queued(&from));
     }
-    let message = |text: &str, files: Vec<AttachmentRef>| ReturnedMessage { text: text.into(), files };
+    let message = |text: &str, files: Vec<AttachmentRef>, held: bool| ReturnedMessage { text: text.into(), files, held };
+    let (stored, saved_at) = state.mstore.input_draft_saved("uid-r").unwrap().unwrap();
     let event = WordsReturnedEvent {
         from_block: from.clone(),
         to_block: "pane-to".into(),
         agent_id: "uid-r".into(),
-        messages: vec![message("first", vec![]), message("look", vec![a.clone()]), message("held", vec![b.clone()])],
+        messages: vec![message("first", vec![], false), message("look", vec![a.clone()], false), message("held", vec![b.clone()], true)],
         in_draft: true,
+        draft_saved_at: Some(saved_at),
     };
     assert_eq!(*told.lock().unwrap(), [(event, vec![format!("block:{from}"), "block:pane-to".to_string()])]);
-    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("half typed\n\nfirst\n\nlook\n\nheld"));
+    assert_eq!(stored, "half typed\n\nfirst\n\nlook\n\nheld");
     assert_eq!(state.mstore.input_draft_files_take("uid-r").unwrap(), [a, b]);
 }
 
@@ -232,6 +234,21 @@ async fn a_held_message_the_draft_cannot_take_stays_held_and_is_not_told() {
     assert_eq!(told.iter().map(|(e, _)| (e.in_draft, e.messages[0].text.as_str(), e.messages.len())).collect::<Vec<_>>(), [(true, "short", 1)]);
 }
 
+/// A queued message and one held for an outage say the same, and the draft has no room for the held one.
+#[tokio::test]
+async fn a_held_message_that_stays_is_not_told_as_the_queued_one_with_its_words() {
+    let state = test_state();
+    define_agent(&state);
+    let words = "x".repeat(INPUT_HISTORY_MAX_TEXT / 2 + 1);
+    let from = block_holding(&state, serde_json::json!([{ "id": "m1", "text": words, "heldAt": 1 }]));
+    let told = told(&state);
+    let queued = Typed { text: words.clone(), ..Default::default() };
+    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", vec![queued]);
+    assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len(), 1);
+    let told = told.lock().unwrap();
+    assert_eq!(told.iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.held)).collect::<Vec<_>>(), [false]);
+}
+
 #[tokio::test]
 async fn held_messages_of_an_agent_without_a_draft_stay_held() {
     let state = test_state();
@@ -240,4 +257,53 @@ async fn held_messages_of_an_agent_without_a_draft_stay_held() {
     hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", Vec::new());
     assert!(told.lock().unwrap().is_empty());
     assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len(), 1);
+}
+
+/// The agent leaves while its pane is sending the message it held: the queue has that send, and the list still has the row. It is
+/// one message, also beside a queued one with the same words, and when the move failed. When the draft has no room for it, it
+/// stays held, where it is stored, and no box is told of it.
+#[tokio::test]
+async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
+    let words = |long: bool| if long { "x".repeat(INPUT_HISTORY_MAX_TEXT / 2 + 1) } else { "same".to_string() };
+    let sent = |text: &str, id: &str| Typed { text: text.into(), held_id: Some(id.into()), ..Default::default() };
+    for (long, queued_too, moved) in [(false, false, true), (false, true, true), (true, true, true), (false, true, false)] {
+        let (state, text) = (test_state(), words(long));
+        define_agent(&state);
+        let row = serde_json::json!({ "id": "held-1", "text": text, "heldAt": 1, "unconfirmed": true, "attempt": "1_0" });
+        let from = block_holding(&state, serde_json::json!([row]));
+        let told = told(&state);
+        let mut queued = vec![sent(&text, "held-1")];
+        if queued_too {
+            queued.insert(0, Typed { text: text.clone(), ..Default::default() });
+        }
+        let count = queued.len();
+        let to = if moved { "pane-to" } else { from.as_str() };
+        let went = hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, to, queued);
+        let case = format!("long {long}, queued too {queued_too}, moved {moved}");
+        let still_held = held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len();
+        assert_eq!((went, still_held), (!long, usize::from(long)), "{case}");
+        let flags: Vec<bool> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.held)).collect();
+        let wanted = [(queued_too, false), (!long, true)].into_iter().filter(|(told, _)| *told).map(|(_, held)| held);
+        assert_eq!(flags, wanted.collect::<Vec<_>>(), "{case}");
+        let draft = state.mstore.input_draft_get("uid-r").unwrap().unwrap();
+        assert_eq!(draft.matches(text.as_str()).count(), if long { 1 } else { count }, "{case}");
+    }
+}
+
+/// The same, but the send comes only after the row went, when the pane had not even stored that it was sending it: it is known,
+/// once, also when it was kept while the row went.
+#[tokio::test]
+async fn a_send_that_comes_after_its_held_message_went_is_known() {
+    let state = test_state();
+    define_agent(&state);
+    let from = block_holding(&state, serde_json::json!([{ "id": "h1", "text": "one", "heldAt": 1 }, { "id": "h2", "text": "two", "heldAt": 1 }]));
+    let told = told(&state);
+    let give = |queued| hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", queued);
+    assert!(!went_before_it_came(&from, "h1"));
+    give(Vec::new());
+    assert!(!went_before_it_came("another pane", "h1"));
+    assert_eq!((went_before_it_came(&from, "h1"), went_before_it_came(&from, "h1")), (true, false));
+    give(vec![Typed { text: "two".into(), held_id: Some("h2".into()), ..Default::default() }]);
+    let texts: Vec<String> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.text.clone())).collect();
+    assert_eq!(texts, ["one", "two"]);
 }

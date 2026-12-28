@@ -18,6 +18,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { LanComputerInfo } from "@/types/rpc/LanComputerInfo";
 import type { LanComputersResult } from "@/types/rpc/LanComputersResult";
+import { useTick } from "@/app/hook/useTick";
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 
 const store = createDomainStore<LanComputersResult | null>({
@@ -25,6 +26,9 @@ const store = createDomainStore<LanComputersResult | null>({
     events: ["ViewerDevicesChanged", "LanPairing"],
     load: () => RpcApi.LanComputersListCommand(TabRpcClient),
 });
+
+/** How often an open panel reads again what changes with no event: which computers still answer, and when. */
+export const REREAD_MS = 15_000;
 
 export interface Computers {
     all: () => LanComputerInfo[];
@@ -44,6 +48,9 @@ export function createComputers(peers: () => readonly { install_id?: string }[] 
             .join(" ")
     );
     createEffect(on(installs, () => void store.refresh(), { defer: true }));
+    // A computer that quits says nothing: whether it still answers is read again while the panel is open.
+    const tick = useTick(REREAD_MS);
+    createEffect(on(tick, () => void store.refresh(), { defer: true }));
     const all = () => store.data()?.computers ?? [];
     return {
         all,

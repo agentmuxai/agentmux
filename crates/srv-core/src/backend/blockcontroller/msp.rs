@@ -198,6 +198,7 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
         cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
         // An answered turn ends a stored sign-in refusal: the pane is no longer signed out.
         core::persist_last_failure(block_id, None, mstore, event_bus);
+        crate::backend::agent_state::clear_launch_mark(block_id, mstore, event_bus);
     }
     if let Some(said) = &fx.sign_in_refused {
         super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);

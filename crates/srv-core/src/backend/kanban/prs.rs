@@ -9,12 +9,17 @@
 //!   the same at hand-in, when that PR is from the branch the agent is on. A
 //!   result that only mentions someone else's PR links nothing, so that PR's
 //!   merge can't close the task. Naming the pull request already on the card
-//!   records who handed the task in and leaves the address as it is.
+//!   records who handed the task in and leaves the address as it is. A card
+//!   that names no repository keeps that address and adds the next pull
+//!   request the holder opens.
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
-//!   repository merged, or of a card that names none. One of another repository counts when
-//!   no other linked pull request is still open or was closed unmerged, and the agent who
-//!   handed the task in linked it. While closing on merge is on and the task is in Review, those
-//!   other rows are read from GitHub before that check, each on its own wait. Off with the setting
+//!   repository merged. A GitHub address on the card is that repository. A card that names no
+//!   repository is judged like one of another
+//!   repository: no other linked pull request is still open or was closed unmerged, and the
+//!   agent who handed the task in linked it. While closing on merge is on, the task is in Review, and this
+//!   merge can still accept the task, those other rows are read from GitHub before that check, each on its
+//!   own wait. A pull request GitHub does not show does not keep the task in Review. One in a private
+//!   repository does, until an event says it merged or someone accepts by hand. Off with the setting
 //!   `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
@@ -302,7 +307,8 @@ fn history(identity: &Store, work_id: &str, kind: &str, from: &str, to: &str, bo
 
 /// Link a task to its PR, unless it has one already; `source` says whose finding it is (the holder's own
 /// `gh pr create`, or a hand-in's text). A link that names another repository than the task's gives way to a pull
-/// request of the task's own. Returns whether it did.
+/// request of the task's own. A card that names no repository keeps its address and adds the holder's next
+/// pull request to the list. Returns whether it did.
 pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_ms: i64) -> bool {
     link_as(identity, work_id, pr, source, None, now_ms)
 }
@@ -310,11 +316,12 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
 /// As [`link`], and `by` is the caller who linked it. `None` leaves an id already stored. An empty one is
 /// stored as a value no agent has, so the row cannot pass for one from before the column. When the card
 /// already names this pull request and the address does not give way, `by` is still recorded on that row.
-/// The address stays, and no new history line is written. One that is not already there is not added.
+/// The address stays, and no new history line is written. One that is not already there is not added, except
+/// the holder's next pull request on a card that names no repository.
 fn link_as(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, by: Option<&str>, now_ms: i64) -> bool {
     let Ok(Some(t)) = identity.work_board_get(work_id) else { return false };
     if !t.card.pr_url.is_empty() && !crate::backend::storage::work_prs::gives_way(&t.card.repo, &t.card.pr_url, &pr.repo) {
-        return note_who_linked_this_one(identity, work_id, pr, source, by, now_ms, &t);
+        return keep_the_address(identity, work_id, pr, source, by, now_ms, &t);
     }
     let url = pr.url();
     let update = CardUpdate {
@@ -328,6 +335,26 @@ fn link_as(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, by: Op
     }
     history(identity, work_id, "linked", &t.item.state, &t.item.state, &url, now_ms);
     true
+}
+
+/// The address does not give way. Record who linked a pull request already there. On a card that names
+/// no repository, add the holder's next one to the list and leave the address as it is.
+fn keep_the_address(
+    identity: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    source: PrSource,
+    by: Option<&str>,
+    now_ms: i64,
+    task: &BoardTask,
+) -> bool {
+    if note_who_linked_this_one(identity, work_id, pr, source, by, now_ms, task) {
+        return true;
+    }
+    if source != PrSource::Holder || !task.card.repo.trim().is_empty() {
+        return false;
+    }
+    identity.work_card_pr_link_by(work_id, &pr.repo, pr.number, source, by, false, now_ms).unwrap_or(false)
 }
 
 /// The address does not give way. Record `by` only when this pull request is already on the card.
@@ -350,27 +377,65 @@ fn note_who_linked_this_one(
         .unwrap_or(false)
 }
 
-/// Whether this merge accepts the task. Its own repository does, and so does a card that names none, even
-/// while another linked pull request is still open or was closed unmerged. Another repository counts when
-/// no other linked pull request is unfinished, and the agent who handed the task in linked it, or the row
-/// has no id and its source is the holder or a hand-in. While the task is in Review and closing on merge
-/// is on, the merge loop reads those other rows from GitHub before this check, so one left `open` after
-/// it merged does not keep the task in Review. A row already read waits its own interval.
-fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
+/// Whether this merge accepts the task. Its own repository does, even while another linked pull request
+/// is still open or was closed unmerged. A card that names no repository does not: it counts when no other
+/// linked pull request is unfinished, and the agent who handed the task in linked it, or the row has no id
+/// and its source is the holder or a hand-in. Another repository counts on those same terms. A pull request
+/// GitHub last called missing is not unfinished for this check. One in a private repository is. While the
+/// task is in Review and closing on merge is on, the merge loop reads those other rows from GitHub before
+/// this check, so one left `open` after it merged does not keep the task in Review. A row already read waits
+/// its own interval.
+fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef, unseen: &Unseen) -> bool {
     let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
     if of_the_tasks_repo(&task.card.repo, &pr.repo) {
         return true;
     }
-    if another_unfinished(&prs, pr) {
+    if another_unfinished(&prs, pr, unseen) {
         return false;
     }
     prs.iter()
         .find(|row| row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number)
-        .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
+        .is_some_and(|row| linked_by_the_hand_in(row, task))
 }
 
-fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef) -> bool {
-    !siblings_to_refresh(prs, pr).is_empty()
+/// An unfinished row this look has not set aside. A pull request GitHub called missing does not count.
+/// An open row in a private repository does. It stays on the read list.
+fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef, unseen: &Unseen) -> bool {
+    siblings_to_refresh(prs, pr).iter().any(|row| !unseen.skips(&row.repo, row.number))
+}
+
+/// What this look learned about the other linked pull requests. `missing` is `repo#number`, already lower
+/// case. A failed look is not in it, so it still blocks. An open row in a private repository is not missing.
+#[derive(Default)]
+struct Unseen {
+    missing: HashSet<String>,
+}
+
+impl Unseen {
+    fn none() -> Self {
+        Self::default()
+    }
+
+    fn from_checked(checked: &Checked, work_id: &str) -> Self {
+        let prefix = format!("{work_id}\n");
+        let mut unseen = Self::none();
+        for (key, (_, state)) in &checked.siblings {
+            let Some(rest) = key.strip_prefix(&prefix) else { continue };
+            if matches!(state, Some(PrState::Missing)) {
+                unseen.missing.insert(rest.to_string());
+            }
+        }
+        unseen
+    }
+
+    /// Whether this row does not block the merge. Only a pull request GitHub called missing does.
+    fn skips(&self, repo: &str, number: u64) -> bool {
+        self.missing.contains(&Self::key(repo, number))
+    }
+
+    fn key(repo: &str, number: u64) -> String {
+        format!("{}#{number}", repo.to_ascii_lowercase())
+    }
 }
 
 /// Rows the merge loop has not asked GitHub about. It asks about the card's one address, so another
@@ -386,8 +451,8 @@ fn siblings_to_refresh(prs: &[WorkCardPr], merging: &PrRef) -> Vec<PrRef> {
         .collect()
 }
 
-/// The unfinished rows of a merge in another repository. A merge of the task's own repository, or of a
-/// card that names none, does not wait on them.
+/// The unfinished rows of a merge that is not in the repository the card names. A card that names none
+/// waits on them too. A merge of the task's own repository does not.
 fn unfinished_siblings_of(identity: &Store, work_id: &str, merging: &PrRef) -> Vec<PrRef> {
     let Ok(Some(task)) = identity.work_board_get(work_id) else { return Vec::new() };
     if of_the_tasks_repo(&task.card.repo, &merging.repo) {
@@ -397,8 +462,17 @@ fn unfinished_siblings_of(identity: &Store, work_id: &str, merging: &PrRef) -> V
 }
 
 /// The rows to read before a merge can accept the task. Closing on merge has to be on, and the task
-/// has to be in Review: anywhere else the read cannot accept it.
-fn siblings_to_read(identity: &Store, work_id: &str, merging: &PrRef, close: bool) -> Vec<PrRef> {
+/// has to be in Review. The cheap checks [`close_merged`] makes before it looks at the other rows
+/// come first: a reopened task, one brought back since the merge, done criteria a merge does not
+/// meet, or a merging row someone else linked, cannot accept the task, so the read would only spend
+/// the hourly budget.
+fn siblings_to_read(
+    identity: &Store,
+    work_id: &str,
+    merging: &PrRef,
+    close: bool,
+    merged_ms: i64,
+) -> Vec<PrRef> {
     if !close {
         return Vec::new();
     }
@@ -406,43 +480,93 @@ fn siblings_to_read(identity: &Store, work_id: &str, merging: &PrRef, close: boo
     if task.item.state != work_state::REVIEW {
         return Vec::new();
     }
+    if !merge_can_still_accept(identity, work_id, merging, &task, merged_ms) {
+        return Vec::new();
+    }
     unfinished_siblings_of(identity, work_id, merging)
 }
 
-/// A card that names no repository takes any pull request as its own. A named repository that is not
-/// this pull request's does not.
-fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
-    if card_repo.trim().is_empty() {
+/// Whether [`close_merged`] could still accept this merge without reading the other rows. The task's
+/// own repository does not need the linker. Another repository, and a card that names none, does.
+fn merge_can_still_accept(
+    identity: &Store,
+    work_id: &str,
+    merging: &PrRef,
+    task: &BoardTask,
+    merged_ms: i64,
+) -> bool {
+    if identity.work_reopened(work_id).unwrap_or(true) || brought_back(identity, work_id, merged_ms) {
+        return false;
+    }
+    if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
+        return false;
+    }
+    if of_the_tasks_repo(&task.card.repo, &merging.repo) {
         return true;
     }
-    match (github_repo(card_repo), github_repo(pr_repo)) {
+    let Ok(prs) = identity.work_card_prs(work_id) else { return false };
+    prs.iter()
+        .find(|row| row.repo.eq_ignore_ascii_case(&merging.repo) && row.number == merging.number)
+        .is_some_and(|row| linked_by_the_hand_in(row, task))
+}
+
+/// Reopened or sent back at or after the merge: newer word on the task than the merge is.
+fn brought_back(identity: &Store, work_id: &str, merged_ms: i64) -> bool {
+    identity
+        .work_events(work_id, 200)
+        .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms))
+}
+
+/// Whether this pull request is in the repository the card names. A github.com address is that
+/// repository. A card that names none is not its own: the linker and the other linked pull requests
+/// still decide. A named repository that is not this pull request's does not count as its own either.
+fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
+    match (work_card_prs::owner_and_repo(card_repo), work_card_prs::owner_and_repo(pr_repo)) {
         (Some(card), Some(pr)) => card == pr,
         _ => false,
     }
 }
 
 /// An id matches the agent who handed the task in. A row from before the id was stored still counts when
-/// its source word is the holder or a hand-in, and does not when it is anything else.
-fn linked_by_the_hand_in(row: &WorkCardPr, handed_in_by: &str) -> bool {
-    if !row.linked_by.is_empty() {
-        return row.linked_by == handed_in_by;
+/// its source word is the holder or a hand-in, and does not when it is anything else. No token on both
+/// sides counts. The row stores no name, so two agents with none are not told apart. A hand-in with no
+/// token also matches a row whose id is that agent's name.
+fn linked_by_the_hand_in(row: &WorkCardPr, task: &BoardTask) -> bool {
+    let uid = task.item.claimed_by_uid.as_str();
+    if row.linked_by.is_empty() {
+        return matches!(row.source.as_str(), "holder" | "hand_in");
     }
-    matches!(row.source.as_str(), "holder" | "hand_in")
+    if row.linked_by == uid && !uid.is_empty() && uid != work_card_prs::NO_AGENT {
+        return true;
+    }
+    let no_token = uid.is_empty() || uid == work_card_prs::NO_AGENT;
+    if row.linked_by == work_card_prs::NO_AGENT && no_token {
+        return true;
+    }
+    uid.is_empty() && row.linked_by.eq_ignore_ascii_case(&task.item.claimed_by)
 }
 
 /// A task's PR merged at `merged_ms`: accept it, if it is still in Review, nobody has brought it back since
 /// that merge, and [`merge_counts`] says this merge closes it. Returns whether it moved (another srv on this
-/// computer may have got there first).
+/// computer may have got there first). A caller without the merge loop's look treats every unfinished row
+/// as still in the way.
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
+    close_merged_unseen(identity, work_id, pr, merged_ms, now_ms, &Unseen::none())
+}
+
+fn close_merged_unseen(
+    identity: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    merged_ms: i64,
+    now_ms: i64,
+    unseen: &Unseen,
+) -> bool {
     // A reopened task waits for someone's accept, whatever its pull request does.
     if identity.work_reopened(work_id).unwrap_or(true) {
         return false;
     }
-    // Reopened or sent back after the merge: that is newer word on the task than the merge is.
-    let brought_back = identity
-        .work_events(work_id, 200)
-        .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms));
-    if brought_back {
+    if brought_back(identity, work_id, merged_ms) {
         return false;
     }
     let Some(task) = identity.work_board_get(work_id).ok().flatten() else { return false };
@@ -450,7 +574,7 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
     if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
         return false;
     }
-    if !merge_counts(identity, &task, pr) {
+    if !merge_counts(identity, &task, pr, unseen) {
         return false;
     }
     match identity.work_accept(work_id, now_ms) {
@@ -463,10 +587,20 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
 }
 
 /// A merge srv has seen: noted on the task, and the task accepted when closing on merge is on, which frees what waited
-/// on it like an accept by hand. Whether the board changed.
-fn take_merge(identity: &Store, mstore: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, close: bool, now_ms: i64) -> bool {
+/// on it like an accept by hand. Whether the board changed. `unseen` is what this look learned about the other rows.
+#[allow(clippy::too_many_arguments)]
+fn take_merge(
+    identity: &Store,
+    mstore: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    merged_ms: i64,
+    close: bool,
+    now_ms: i64,
+    unseen: &Unseen,
+) -> bool {
     let noted = identity.work_pr_merged(work_id, merged_ms, now_ms).unwrap_or(false);
-    let closed = close && close_merged(identity, work_id, pr, merged_ms, now_ms);
+    let closed = close && close_merged_unseen(identity, work_id, pr, merged_ms, now_ms, unseen);
     if closed {
         crate::backend::kanban::notify_unlocked(identity, mstore, work_id);
     }
@@ -595,6 +729,7 @@ async fn refresh_unfinished_siblings(
     work_id: &str,
     merging: &PrRef,
     close: bool,
+    merged_ms: i64,
 ) -> bool {
     if !close {
         return false;
@@ -603,7 +738,7 @@ async fn refresh_unfinished_siblings(
         let identity = Arc::clone(identity);
         let work_id = work_id.to_string();
         let merging = merging.clone();
-        tokio::task::spawn_blocking(move || siblings_to_read(&identity, &work_id, &merging, true))
+        tokio::task::spawn_blocking(move || siblings_to_read(&identity, &work_id, &merging, true, merged_ms))
             .await
             .unwrap_or_default()
     };
@@ -703,13 +838,15 @@ async fn note_merged_pr(
     merged_ms: i64,
     close: bool,
 ) -> bool {
-    let refreshed = refresh_unfinished_siblings(client, identity, checked, work_id, pr, close).await;
+    let refreshed = refresh_unfinished_siblings(client, identity, checked, work_id, pr, close, merged_ms).await;
+    let unseen = Unseen::from_checked(checked, work_id);
     let identity = Arc::clone(identity);
     let mstore = Arc::clone(mstore);
     let work_id = work_id.to_string();
     let pr = pr.clone();
     let noted = tokio::task::spawn_blocking(move || {
-        take_merge(&identity, &mstore, &work_id, &pr, merged_ms, close, agentmux_common::time::now_ms())
+        let now = agentmux_common::time::now_ms();
+        take_merge(&identity, &mstore, &work_id, &pr, merged_ms, close, now, &unseen)
     })
     .await
     .unwrap_or(false);
