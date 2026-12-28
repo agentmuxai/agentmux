@@ -106,7 +106,9 @@ interface WindowTabDropTarget {
  */
 export function acceptWindowTabsFromOtherWindows(windowLabel: string, target: WindowTabDropTarget): () => void {
     if (!isLinux()) return () => {};
-    const onDragOver = (e: DragEvent) => {
+    // Both events: as the pointer comes onto another element Chromium asks with `dragenter` alone, and a release goes by
+    // the last answer, so a tab let go on the border between two tabs was refused.
+    const onDragEnterOrOver = (e: DragEvent) => {
         if (!isWindowTabFromElsewhere(e) || !target.accepts(e)) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
@@ -127,10 +129,12 @@ export function acceptWindowTabsFromOtherWindows(windowLabel: string, target: Wi
         }
         target.merge(data, e);
     };
-    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragenter", onDragEnterOrOver);
+    window.addEventListener("dragover", onDragEnterOrOver);
     window.addEventListener("drop", onDrop);
     return () => {
-        window.removeEventListener("dragover", onDragOver);
+        window.removeEventListener("dragenter", onDragEnterOrOver);
+        window.removeEventListener("dragover", onDragEnterOrOver);
         window.removeEventListener("drop", onDrop);
     };
 }
