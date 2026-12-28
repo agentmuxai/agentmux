@@ -17,7 +17,7 @@ const PROMPT: &str = "ACP Request received: session/prompt";
 /// Where the harness launched with `args` writes its logs.
 pub fn log_dir(args: &[String]) -> Option<PathBuf> {
     let home = args.iter().find_map(|a| a.strip_prefix("--gemini-dir=")).map(PathBuf::from);
-    let home = home.or_else(|| dirs::home_dir().map(|h| h.join(".gemini")))?;
+    let home = home.or_else(|| agentmux_common::home::dir().map(|h| h.join(".gemini")))?;
     Some(home.join("antigravity-cli").join("log"))
 }
 
