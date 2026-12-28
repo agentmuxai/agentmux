@@ -33,6 +33,10 @@ const LINES: Record<string, string> = {
     meta: `<div class="kanban-card__meta"><span class="kanban-card__repo">${PATH}</span></div>`,
 };
 
+/** The foot of a card with a long requester, beside the short age label. */
+const foot = (w: number) =>
+    `<div style="width:${w}px"><div class="kanban-card"><div class="kanban-card__foot"><span>from a requester with a rather long name, via another one</span><span class="kanban-card__age" id="age${w}">12m</span></div></div></div>`;
+
 const card = (w: number, line: string) =>
     `<div style="width:${w}px"><div class="kanban-card" id="${line}${w}">${LINES[line]}</div></div>`;
 
@@ -48,12 +52,16 @@ for (const w of ${JSON.stringify(WIDTHS)}) {
     };
   }
 }
+for (const w of ${JSON.stringify(WIDTHS)}) {
+  const range = document.createRange(); range.selectNodeContents(document.getElementById('age' + w));
+  result['age' + w] = { right: 0, textRight: new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size };
+}
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 let m: Record<string, { right: number; textRight: number }> = {};
 
 if (BROWSER) beforeAll(async () => {
-    const cards = WIDTHS.flatMap((w) => Object.keys(LINES).map((line) => card(w, line))).join("");
+    const cards = WIDTHS.flatMap((w) => [...Object.keys(LINES).map((line) => card(w, line)), foot(w)]).join("");
     m = await measureInBrowser<typeof m>(
         BROWSER,
         `<!doctype html><meta charset="utf-8"><style>${TOKENS}\n${css}</style>${cards}<script>window.addEventListener("load",()=>{${MEASURE}})</script>`,
@@ -64,5 +72,10 @@ if (BROWSER) beforeAll(async () => {
 describe.skipIf(!BROWSER)("A card's text lines", () => {
     it.each(Object.keys(LINES))("keeps a long word in the %s line inside the card", (line) => {
         for (const w of WIDTHS) expect(m[`${line}${w}`].textRight, `${w}px`).toBeLessThanOrEqual(m[`${line}${w}`].right + 1);
+    });
+
+    // The rule that lets a long word break reaches every line, so a short label beside one must say it stays whole.
+    it("keeps the age on one line beside a long requester", () => {
+        for (const w of WIDTHS) expect(m[`age${w}`].textRight, `${w}px: lines of the age`).toBe(1);
     });
 });

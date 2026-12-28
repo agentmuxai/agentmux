@@ -751,6 +751,8 @@ $kanban-narrow: 760px;
 
 // The age's hover target is larger than its text, without moving the foot: the padding is taken back by the margin.
 .kanban-card__age {
+    // A short label stays whole: the card's rule for long words would let it split beside a long requester.
+    white-space: nowrap;
     padding: var(--space-1) 0 var(--space-1) var(--space-2);
     margin: calc(-1 * var(--space-1)) 0;
 }
