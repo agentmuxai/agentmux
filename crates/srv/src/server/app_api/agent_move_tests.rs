@@ -555,3 +555,6 @@ async fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on()
     let route = route.expect("the picked route is offered");
     assert_eq!((route.harness, route.route, route.model), ("claude".to_string(), saved.route, saved.model));
 }
+
+#[path = "agent_move_two_computers_tests.rs"]
+mod two_computers;

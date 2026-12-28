@@ -1889,6 +1889,13 @@ impl LanDiscoveryController {
     /// Read the current peer list. Returns empty when the daemon is not
     /// running (discovery disabled or start failed).
     pub fn get_instances(&self) -> Vec<LanInstance> {
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let seeded = self.peers_for_test.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if !seeded.is_empty() {
+                return one_per_instance(seeded);
+            }
+        }
         self.slot
             .read()
             .as_ref()
