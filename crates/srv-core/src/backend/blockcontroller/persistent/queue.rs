@@ -192,10 +192,12 @@ impl PersistentSubprocessController {
         taken
     }
 
-    /// Drop what another person under one of `person_ids` sent that the process has not been written yet.
+    /// Drop what another person under one of `person_ids` sent that the process has not been written yet. What it was written
+    /// and has not begun with (not counted) can't be taken from it, and is not given again when it ends first.
     pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;
+        inner.sent.forget(|r| r.from_other_person_in(person_ids));
         let before = inner.deferred_deliveries.len() + inner.pending_send_messages.len();
         inner.deferred_deliveries.retain(|d| {
             let theirs = d.record.from_other_person_in(person_ids);

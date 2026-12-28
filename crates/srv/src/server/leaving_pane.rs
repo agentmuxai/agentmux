@@ -131,6 +131,21 @@ pub(crate) fn keep(block_id: &str, message: &str, from: &MessageOrigin, files: &
     true
 }
 
+/// Drop what another person under one of `person_ids` sent that no agent here has been given yet, also to a pane its agent is
+/// leaving. That first: what is kept here goes on to what `blockcontroller::drop_queued_from` looks through, and never back.
+pub(crate) fn drop_queued_from(person_ids: &[String]) -> usize {
+    let mut dropped = 0;
+    for going in leaving().values_mut() {
+        let before = going.others.len();
+        going.others.retain(|m| !m.from_person_in(person_ids));
+        dropped += before - going.others.len();
+    }
+    if dropped > 0 {
+        tracing::info!(dropped, "messages of a removed person do not go with the agent that is leaving its pane");
+    }
+    dropped + blockcontroller::drop_queued_from(person_ids)
+}
+
 /// A message for pane `cmd.blockid`, before anything runs for it. `None`: the pane has its agent, and the message is an
 /// ordinary one. Otherwise nothing is to start there: srv has the message (`Ok`), or it was not the person's (`Err`).
 pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option<Result<(), String>> {

@@ -51,7 +51,8 @@ impl WaitingOther {
         Some(Self { text, origin: record.origin.clone(), files: Vec::new(), notes, recorded: recorded || record.resend, expires_at_ms: None })
     }
 
-    fn from_person_in(&self, person_ids: &[String]) -> bool {
+    /// Whether another person under one of `person_ids` sent it.
+    pub fn from_person_in(&self, person_ids: &[String]) -> bool {
         RecordOrigin::new(self.origin.clone()).from_other_person_in(person_ids)
     }
 }

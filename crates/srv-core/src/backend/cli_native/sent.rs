@@ -94,6 +94,11 @@ impl SentPrompts {
         }
     }
 
+    /// The turns `theirs` answers for are not to be given again, whatever becomes of the process that has them.
+    pub fn forget(&self, theirs: impl Fn(&RecordOrigin) -> bool) {
+        self.sent().unread.retain(|u| !theirs(&u.record));
+    }
+
     /// The CLI says that the turn `uuid` is in the conversation, or that it threw it away.
     pub fn done_with(&self, uuid: &str) {
         self.read(uuid);
