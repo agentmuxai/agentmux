@@ -7,7 +7,24 @@
 //! A test of the real keychain is `#[ignore]`d, uses names of its own, and is run by hand with
 //! `AGENTMUX_SECRET_STORE=keychain`, as an isolated instance is.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::Once;
+
+#[cfg(test)]
+thread_local!(static KEYCHAIN_HERE: Cell<bool> = const { Cell::new(false) });
+
+/// For a test of what only the keychain does (the lock). In a process where an earlier test chose the file store, this
+/// thread's entries are kept in the stand-in keychain all the same.
+#[cfg(test)]
+pub(crate) fn keep_to_the_keychain() {
+    KEYCHAIN_HERE.with(|k| k.set(true));
+}
+
+#[cfg(test)]
+pub(super) fn keychain_here() -> bool {
+    KEYCHAIN_HERE.with(Cell::get)
+}
 
 /// Was this test program started to test the real keychain?
 pub(crate) fn real_is_asked_for() -> bool {
