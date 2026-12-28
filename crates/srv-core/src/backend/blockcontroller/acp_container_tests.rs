@@ -226,7 +226,7 @@ fn a_harness_that_ends_says_why_and_a_clean_exit_says_nothing() {
 fn deepseek_in_a_container_has_a_home_of_its_own_and_the_vaults_key_in_its_credential_file() {
     use zeroize::Zeroizing;
     let mut e = env(&[("DSH_HOME", "C:/Users/u/.dsh")]);
-    let files = dsh_container_env(&mut e, Some(Zeroizing::new("sk-deepseek-test-0123456789".to_string())));
+    let files = dsh_container_env(&mut e, Some(Zeroizing::new("sk-deepseek-test-0123456789".to_string())), 600_000);
     assert_eq!(e["DSH_HOME"], "/home/agent/.claude/dsh", "the host's folder means nothing in the container");
     assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml", "cordis.patch.yml"]);
     // The key is the file's own line, the other lines kept, and it is in no environment variable.
@@ -235,14 +235,14 @@ fn deepseek_in_a_container_has_a_home_of_its_own_and_the_vaults_key_in_its_crede
     assert!(!e.values().any(|v| v.contains("sk-deepseek")), "{e:?}");
     // No key in the Vault: the file is left as it is.
     let mut e = env(&[]);
-    let none = dsh_container_env(&mut e, None);
+    let none = dsh_container_env(&mut e, None, 600_000);
     assert_eq!((none[0].edit)(Some("DEEPSEEK_API_KEY: from-dsh-web\n"), &[]), None);
 }
 
 #[test]
 fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
     let mut e = env(&[]);
-    let files = dsh_container_env(&mut e, None);
+    let files = dsh_container_env(&mut e, None, 600_000);
     assert_eq!(files.iter().map(|f| f.file.as_str()).collect::<Vec<_>>(), [".credentials.yaml", "cordis.patch.yml"]);
     let text = (files[1].edit)(None, &[]).expect("written when there is none");
     assert!(text.contains("session-log-deepseek") && text.contains("enabled: false"), "{text}");
@@ -263,7 +263,7 @@ fn deepseek_in_a_container_has_the_session_log_upload_turned_off() {
 #[test]
 fn deepseek_in_a_container_gets_its_git_settings_as_parameters_not_as_key_variables() {
     let mut e = env(&[("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "credential.helper"), ("GIT_CONFIG_VALUE_0", "!agentmux-git-credential")]);
-    dsh_container_env(&mut e, None);
+    dsh_container_env(&mut e, None, 600_000);
     assert!(!e.keys().any(|k| k.starts_with("GIT_CONFIG_KEY_") || k.starts_with("GIT_CONFIG_VALUE_")), "{e:?}");
     assert_eq!(e["GIT_CONFIG_COUNT"], "0");
     assert!(e["GIT_CONFIG_PARAMETERS"].contains("credential.helper"), "{e:?}");

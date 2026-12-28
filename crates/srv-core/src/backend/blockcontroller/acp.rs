@@ -1245,7 +1245,7 @@ impl Controller for AcpController {
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
-        super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
+        let compact_at = super::acp_prelaunch::prepare_env_and_point(&provider, &mut env_vars, self.mstore.as_deref(), &block_meta)?;
         // A Hermes agent signed in to the Nous Portal, with no model picked, is given Hermes's own default (it sends an empty one).
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
@@ -1256,7 +1256,7 @@ impl Controller for AcpController {
         crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, signs_in_with.as_ref());
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
-        super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
+        super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd), compact_at);
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
         // store before it starts, so it runs signed in without the key in the agent's environment or definition.

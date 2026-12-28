@@ -550,3 +550,38 @@ mod fresh_on_a_model_change {
         assert_eq!(model_of(&state, &target), before);
     }
 }
+
+#[tokio::test]
+async fn compact_at_is_set_by_an_acp_agent_itself_and_is_refused_where_it_does_nothing() {
+    let state = test_state();
+    let other = agent(&state, "Bystander");
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, "Compactor", "agy", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let target = state.mstore.agent_def_get(&id).unwrap().unwrap();
+    let own = || crate::backend::compact_point::own(&state.mstore, &target.id);
+    let set = |by: &AgentDefinition, agent: &AgentDefinition, value: Value| {
+        let (state, by, req) = (state.clone(), by.clone(), json!({ "agent": agent.slug, "compact_at": value }));
+        async move { update_call(&state, Some(&by), req).await }
+    };
+
+    let (status, body) = set(&target, &target, json!(150_000)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], json!(["compact_at"]));
+    assert!(body["note"].as_str().unwrap().contains("/compact"), "{body}");
+    assert_eq!(own(), Some(150_000));
+
+    for bad in [json!(20_000), json!("150K"), json!(-1)] {
+        let (status, body) = set(&target, &target, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    let (status, body) = set(&other, &target, json!(200_000)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not its leader: {body}");
+    let (status, body) = set(&other, &other, json!(200_000)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a Claude agent: {body}");
+    assert_eq!(own(), Some(150_000), "a refusal changes nothing");
+
+    let (status, body) = set(&target, &target, json!("default")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(own(), None);
+}

@@ -205,6 +205,8 @@ pub(crate) fn install(state: &AppState) {
             tokio::time::sleep(SWEEP_EVERY).await;
         }
     });
+    // Before the first pass, which may end a message.
+    restore_failed_notes(state);
     let state = state.clone();
     tokio::spawn(async move {
         loop {
@@ -215,6 +217,14 @@ pub(crate) fn install(state: &AppState) {
             }
         }
     });
+}
+
+/// What was noted of failed tries before this start, read back from the held rows.
+pub(crate) fn restore_failed_notes(state: &AppState) {
+    match state.mstore.jekt_held_failed_notes() {
+        Ok(rows) => rows.iter().for_each(|(id, heard)| crate::backend::worker_failure_note::restore_note(id, *heard)),
+        Err(e) => tracing::warn!(error = %e, "durable jekt: could not read what was noted of failed tries"),
+    }
 }
 
 /// How one replay attempt ended.
@@ -510,8 +520,9 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     ReplayOutcome::Failed
 }
 
-/// Tells whoever watches the row's target how it ended: that it was given up; that it arrived, when they were told of
-/// a failed try; that it expired or was refused, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
+/// Tells whoever watches the row's target how it ended: that it was given up or refused; that it arrived (read in the inbox
+/// included), when they
+/// were told of a failed try; that it expired, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
 async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
     tell_end(state, &row.request_id, &row.target_uid, row.is_digest(), end).await;
 }
@@ -522,17 +533,19 @@ pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &st
     let note = crate::backend::worker_failure_note::take_failed_note(request_id);
     let nothing_to_follow_up = match end {
         // A message that got through needs no word unless the lead heard it had failed.
-        HeldEnd::Delivered { failed_tries } => failed_tries == 0 || note != Some(true),
+        // By what the watchers heard, not the count of tries: one the spawn gate refused is not counted.
+        HeldEnd::Delivered { .. } => note != Some(true),
         // A dropped one does, also when that first word never arrived: no later try will make up for it.
-        HeldEnd::Expired | HeldEnd::Refused => note.is_none(),
+        HeldEnd::Expired => note.is_none(),
+        // A refusal can be the very first try, whose own note is not queued yet: it is said whatever was.
+        HeldEnd::Refused => false,
         HeldEnd::GivenUp { .. } => false,
     };
     if digest || nothing_to_follow_up {
         return;
     }
-    let Some(block_id) = state.reactive_handler.block_for_uid(target_uid) else { return };
-    let (mstore, config) = (state.mstore.clone(), state.config_watcher.clone());
-    let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &block_id, end)).await;
+    let (mstore, config, uid) = (state.mstore.clone(), state.config_watcher.clone(), target_uid.to_string());
+    let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &uid, end)).await;
 }
 
 /// The name the delivered digest rows are recorded under, apart from every sender's: no agent name starts with `!`.
