@@ -34,15 +34,25 @@ import { GoogleServicesSection } from "./GoogleServicesSection";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 import { t } from "@/app/i18n/i18n";
 
-export function OAuthAccountSection(props: { account: Account }): JSX.Element {
+export function OAuthAccountSection(props: {
+    account: Account;
+    /** False where the Google services have their own rows (the Google tile). */
+    services?: boolean;
+    /** Called as its Reconnect starts running, and as it stops. */
+    onRunning?: (running: boolean) => void;
+}): JSX.Element {
     return (
         <Show when={isServiceOAuthAccount(props.account)}>
-            <SignInDetails account={props.account} />
+            <SignInDetails account={props.account} services={props.services} onRunning={props.onRunning} />
         </Show>
     );
 }
 
-function SignInDetails(props: { account: Account }): JSX.Element {
+function SignInDetails(props: {
+    account: Account;
+    services?: boolean;
+    onRunning?: (running: boolean) => void;
+}): JSX.Element {
     const a = () => props.account;
     const provider = () => PROVIDER_LABELS[a().provider] ?? a().provider;
     const [reconnecting, setReconnecting] = createSignal(false);
@@ -116,11 +126,12 @@ function SignInDetails(props: { account: Account }): JSX.Element {
                     clientIdHint={a().context.oauth_client?.client_id}
                     useBuiltinClient={isBrokeredGithub(a())}
                     autoStart
+                    onRunning={(running) => props.onRunning?.(running)}
                     onConnected={() => setReconnecting(false)}
                     onCancel={() => setReconnecting(false)}
                 />
             </Show>
-            <Show when={a().provider === "google"}>
+            <Show when={a().provider === "google" && props.services !== false}>
                 <GoogleServicesSection account={a()} />
             </Show>
             <Show when={isBrokeredGithub(a()) && a().status !== "needs_reauth"}>

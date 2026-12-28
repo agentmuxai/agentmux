@@ -26,6 +26,7 @@ const CLI_PROVIDER_TO_BRAND: Record<string, AccountProvider> = {
     claude: "anthropic",
     codex: "openai",
     gemini: "google",
+    agy: "google",
     copilot: "github",
     grok: "xai",
 };

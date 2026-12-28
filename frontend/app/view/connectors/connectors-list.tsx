@@ -26,6 +26,7 @@ import { ConnectorCard } from "./connector-card";
 import { ConnectorDetails } from "./connector-details";
 import type { ConnectorEntry } from "./connector-entries";
 import { useConnectorsState, type ConnectorsState } from "./connectors-state";
+import { linkTarget } from "./google-tile";
 import "@/app/view/identity/identity-view.scss";
 
 /** At most this many columns, each at most this wide, however wide the pane is (§4.7). */
@@ -97,14 +98,16 @@ function showLinkedCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSec
 
 /** The card `key` shown as a link's place, once the list reflects the accounts (see showLinkedCard). */
 function showCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSection>, key: string, person: boolean): void {
-    const entry = s.entryOf(key);
+    const target = linkTarget(key);
+    const entry = s.entryOf(target.key);
     if (!entry) return releasePaneFocus(pane.blockId);
     s.setFilter("");
-    if (person && s.openKey() !== key) s.toggle(entry);
+    if (person && s.openKey() !== target.key) s.toggle(entry);
+    if (person && target.row) s.openRow(target.row);
     // After the grid has laid the card out and, for a person's open, focused its details.
     afterTwoFrames(() => {
         const root = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(pane.blockId)}"]`);
-        const card = root?.querySelector<HTMLElement>(`[data-connector="${CSS.escape(key)}"]`);
+        const card = root?.querySelector<HTMLElement>(`[data-connector="${CSS.escape(target.key)}"]`);
         if (!card) return releasePaneFocus(pane.blockId);
         markPlace(card);
         const details = person ? card.closest(".ui-card-grid")?.querySelector<HTMLElement>(".ui-card-detail") : null;
@@ -121,7 +124,7 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
     const withConnect = () => s.available().filter((e) => e.control !== "howto");
     const ownPane = () => s.available().filter((e) => e.control === "howto");
     const renderAdd = (e: ConnectorEntry) => (
-        <AddAccountSection tile={e.tile} name={e.name} service={e.service} model={s.model} muxbus={s.muxbus} onClose={s.close} />
+        <AddAccountSection tile={e.tile} name={e.name} model={s.model} muxbus={s.muxbus} onClose={s.close} />
     );
     return (
         <div class="identity-view accounts-manager">
@@ -151,6 +154,9 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
                                 usedBy={s.usedBy}
                                 adding={s.adding}
                                 setAdding={s.setAdding}
+                                openRows={s.openRows}
+                                openRow={s.openRow}
+                                toggleRow={s.toggleRow}
                             />
                         )}
                     />

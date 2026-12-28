@@ -173,6 +173,34 @@ describe("the pairing section", () => {
         );
     });
 
+    it("ends the wait when the other computer could not connect back, names this computer's port and offers to try again", async () => {
+        const failed = "couldn't connect back: couldn't reach that machine: error sending request for url (http://192.0.2.7:29701/agentmux/lan/pair/accept)";
+        const { calls } = machine({ sessions: [session({ role: "asking", phase: "failed", failed })] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }]);
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe(
+            "pats-laptop couldn't connect back to this computer, so the pairing didn't finish. A firewall here is the likely cause: allow AgentMux on port 29701 on this computer.Try again"
+        );
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-pat" }));
+    });
+
+    it("says nobody answered in time, with no Try again while the other computer is not on the network", async () => {
+        machine({ sessions: [session({ role: "asking", phase: "failed", failed: "no answer within two minutes" })] });
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe(
+            "pats-laptop didn't answer within two minutes, so the pairing didn't finish. If Pair was pressed there, a firewall on this computer may be blocking AgentMux."
+        );
+    });
+
+    it.each(["asking", "asked"] as const)("takes a code that ran out off the screen and offers to try again (%s side)", async (role) => {
+        const { calls } = machine({ sessions: [session({ role, phase: "failed", failed: "the code ran out before it was entered", code: null })] }, [{ install_id: "amx-pat", hostname: "pats-laptop", address: "192.0.2.5" }]);
+        const line = await screen.findByTestId("lan-pair-failed");
+        expect(line.textContent).toBe("The code with pats-laptop ran out, so the pairing didn't finish.Try again");
+        expect(screen.queryByTestId("lan-pair-code")).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        await waitFor(() => expect(did(calls, "ask")).toMatchObject({ install_id: "amx-pat" }));
+    });
+
     it("says a firewall is the likely cause when the reason names no port", async () => {
         machine({ sessions: [session({ phase: "failed", failed: "couldn't reach that machine: operation was canceled" })] });
         const line = await screen.findByTestId("lan-pair-failed");

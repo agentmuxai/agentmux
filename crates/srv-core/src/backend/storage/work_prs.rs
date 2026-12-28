@@ -70,6 +70,14 @@ pub fn gives_way(card_repo: &str, pr_url: &str, repo: &str) -> bool {
     linked_elsewhere(card_repo, pr_url) && github_repo(card_repo).is_some_and(|own| own.eq_ignore_ascii_case(repo))
 }
 
+/// Whether this pull request is already on the card: a list row, or the card's own address.
+pub fn already_linked(task: &BoardTask, repo: &str, number: u64) -> bool {
+    let on_the_list = task.card.prs.iter().any(|row| row.repo.eq_ignore_ascii_case(repo) && row.number == number);
+    let on_the_address = parse_pr_ref(&task.card.pr_url, &task.card.repo)
+        .is_some_and(|(have, n)| have.eq_ignore_ascii_case(repo) && n == number);
+    on_the_list || on_the_address
+}
+
 /// Fill each task's `card.pr` and `card.doc`.
 pub(crate) fn attach_prs(conn: &Connection, tasks: &mut [BoardTask]) -> Result<(), StoreError> {
     let ids: Vec<String> = tasks.iter().map(|t| t.item.id.clone()).collect();

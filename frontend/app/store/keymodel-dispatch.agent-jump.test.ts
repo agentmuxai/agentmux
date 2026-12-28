@@ -10,7 +10,8 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const state = vi.hoisted(() => ({ viewType: "" }));
+// `blockId`: the active tab of the focused pane. Only "b1" is a view the app knows.
+const state = vi.hoisted(() => ({ viewType: "", blockId: "b1" }));
 
 vi.mock("@/app/store/global", () => ({
     atoms: { modalOpen: () => false },
@@ -22,19 +23,21 @@ vi.mock("@/app/store/global", () => ({
 }));
 vi.mock("@/layout/index", () => ({
     getLayoutModelForStaticTab: () => ({
-        focusedNode: () => (state.viewType ? { data: { blockId: "b1" } } : null),
+        focusedNode: () => (state.viewType ? { data: { blockId: state.blockId } } : null),
     }),
 }));
 vi.mock("@/app/store/block-component-registry", () => ({
     getBlockComponentModel: (id: string) => (state.viewType && id === "b1" ? { viewModel: { viewType: state.viewType } } : null),
-    getFocusedBlockId: () => "b1",
+    getFocusedBlockId: () => state.blockId,
 }));
 vi.mock("@/app/store/command-registry", () => ({
     commandRegistry: { run: vi.fn(() => false), register: vi.fn(() => () => {}) },
 }));
 
 import { appHandleKeyDown, keyCommands } from "./keymodel-dispatch";
+import { registerMessageJumpControls, type MessageJumpControls } from "@/app/view/agent/message-jump-bridge";
 import { registerMessageJumpCommands } from "@/app/view/agent/message-jump-commands";
+import { keepKeysAt } from "./tab-kept-in-front";
 import { adaptFromReactOrNativeKeyEvent, setKeyUtilPlatform } from "@/util/keyutil";
 import { setPlatform } from "@/util/platformutil";
 
@@ -65,6 +68,7 @@ function mountComposer(value = "", start = 0, end = start): void {
 
 beforeEach(() => {
     state.viewType = "";
+    state.blockId = "b1";
     setKeyUtilPlatform("win32");
     setPlatform("win32");
     keyCommands.clear();
@@ -163,5 +167,31 @@ describe("agent person-message shortcuts in the dispatcher", () => {
         press("ArrowDown");
         expect(prev).not.toHaveBeenCalled();
         expect(next).not.toHaveBeenCalled();
+    });
+});
+
+describe("while Agent History gets ready to take the conversation's place", () => {
+    it.each([
+        ["from the message box", true],
+        ["from the transcript", false],
+    ])("%s, every press goes to the conversation, and to History once that has the keys", (_where, box) => {
+        const conversation = { previous: vi.fn(), next: vi.fn(), canJump: () => true };
+        const history = { previous: vi.fn(), next: vi.fn(), canJump: () => true };
+        const offs = [registerMessageJumpCommands(), registerMessageJumpControls("b1", conversation as unknown as MessageJumpControls)];
+        state.viewType = "agent";
+        if (box) mountComposer();
+        press("ArrowUp");
+        // History's tab is the active one now, and nothing of it is there yet: no view, no jump.
+        state.blockId = "h1";
+        const giveKeys = keepKeysAt("b1", "h1");
+        expect([press("ArrowUp"), press("ArrowUp", { repeat: true }), press("ArrowDown")]).toEqual([true, true, true]);
+        offs.push(registerMessageJumpControls("h1", history as unknown as MessageJumpControls));
+        press("ArrowUp");
+        expect([conversation.previous.mock.calls.length, conversation.next.mock.calls.length, history.previous.mock.calls.length]).toEqual([4, 1, 0]);
+        giveKeys();
+        state.blockId = "b1";
+        press("ArrowUp");
+        expect(conversation.previous).toHaveBeenCalledTimes(5);
+        offs.forEach((off) => off());
     });
 });

@@ -29,6 +29,14 @@
       }
     },
     {
+      "cmd": "SetAgentContent",
+      "data": {
+        "agent_id": "agent-1",
+        "content_type": "ui:backdrop",
+        "content": "border"
+      }
+    },
+    {
       "cmd": "CreateAgentInstance",
       "data": {
         "definition_id": "agent-1",
@@ -93,6 +101,12 @@
           },
           "term:zoom": 1.25,
           "frame:activebordercolor": "#336699",
+          "backdrop": {
+            "kind": "builtin",
+            "id": "blue",
+            "polarity": "follow",
+            "version": 1
+          },
           "agentInstanceId": "inst-1"
         }
       }

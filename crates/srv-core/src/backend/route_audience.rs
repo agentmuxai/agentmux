@@ -152,6 +152,8 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     (Match::Prefix("/agentmux/viewer/"), Audience::AppOnly(INSTANCE_ONLY)),
     (Match::Prefix("/agentmux/lan/pair/"), Audience::AppOnly(INSTANCE_ONLY)),
     (Match::Exact("/agentmux/chat/lan"), Audience::AppOnly(INSTANCE_ONLY)),
+    (Match::Exact("/agentmux/lan/viewer-offer"), Audience::AppOnly(INSTANCE_ONLY)),
+    (Match::Exact("/agentmux/lan/viewer-offer/ask"), Audience::AppOnly(INSTANCE_ONLY)),
     (Match::Prefix("/.well-known/"), Audience::AppOnly(INSTANCE_ONLY)),
     // A job's local hook
     (Match::Route("/agentmux/hook/:job"), Audience::AppOnly(LOCAL_SCRIPTS)),

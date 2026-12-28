@@ -29,6 +29,7 @@ const ALLOWED: Record<string, string> = {
     "agentBundlesTab.memoryBundles": "the label of a button that opens the place itself",
     "missingWidget.openSettings": "the label of a button that opens the place itself",
     "unavailable.action.openAccounts": "the label of a button that opens the place itself",
+    "remoteDrive.off": "names a place on the other computer: a link here would open this computer's own",
 };
 
 /** Code that names a place by a path in a string literal today, by file: the count may come down, never go up. */

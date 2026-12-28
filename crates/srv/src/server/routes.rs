@@ -270,10 +270,16 @@ declared_routes! {
     POST "/agentmux/lan/pair/answer", Handler => super::lan_pairing::peer::handle_answer;
     POST "/agentmux/lan/pair/seal", Handler => super::lan_pairing::peer::handle_seal;
     POST "/agentmux/lan/pair/abort", Handler => super::lan_pairing::peer::handle_abort;
+    POST "/agentmux/lan/pair/status", Handler => super::lan_pairing::peer::handle_status;
     POST "/agentmux/lan/pair/unpair", Handler => super::lan_pairing::peer::handle_unpair;
     POST "/agentmux/lan/pair/share", Handler => super::lan_pairing::peer::handle_share;
     // A conversation shared with a person of another machine (SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md 3.4.4): one sealed message from a paired machine.
     POST "/agentmux/chat/lan", Handler => super::chat_lan::handle_chat_lan;
+    // One of my computers offers to be watched, or withdraws it (SPEC_ONE_LAN_PAIRING_WITH_A_FEATURE_LIST_2026_12_26.md section 5),
+    // signed by its install key.
+    POST "/agentmux/lan/viewer-offer", Handler => super::lan_viewer_offer::handle_viewer_offer;
+    // A computer of mine asks for that offer again; it is given only what this computer's list already says.
+    POST "/agentmux/lan/viewer-offer/ask", Handler => super::lan_viewer_offer::handle_viewer_ask;
 }
 
 /// The routes an LAN peer actually calls when forwarding a jekt or

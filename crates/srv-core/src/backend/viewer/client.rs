@@ -69,6 +69,15 @@ pub fn pinned_client(fingerprint: &str, timeout: Duration) -> Result<reqwest::Cl
     pinned_builder(fingerprint)?.timeout(timeout).build().map_err(|e| e.to_string())
 }
 
+/// How long an address of a computer has to answer before the next one is tried.
+pub const ADDRESS_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// [`pinned_client`] that gives up on an address which does not answer after `connect`, whatever `timeout` allows the
+/// request.
+pub fn pinned_client_connecting(fingerprint: &str, connect: Duration, timeout: Duration) -> Result<reqwest::Client, String> {
+    pinned_builder(fingerprint)?.connect_timeout(connect).timeout(timeout).build().map_err(|e| e.to_string())
+}
+
 /// The same, for a stream that stays open (a conversation feed): no limit on the whole request, but on connecting
 /// and on each wait for more of the stream (`read`, longer than the host's heartbeat).
 pub fn pinned_stream_client(fingerprint: &str, connect: Duration, read: Duration) -> Result<reqwest::Client, String> {
@@ -88,4 +97,18 @@ fn pinned_builder(fingerprint: &str) -> Result<reqwest::ClientBuilder, String> {
         // Only ever a LAN address: straight there, never through a configured
         // proxy (which usually can't reach it).
         .no_proxy())
+}
+
+#[cfg(test)]
+mod address_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_address_that_does_not_answer_is_given_up_after_the_connect_time() {
+        let client = pinned_client_connecting(&"0".repeat(64), Duration::from_secs(1), Duration::from_secs(60)).unwrap();
+        let started = std::time::Instant::now();
+        // Reserved for documentation: nothing answers there.
+        assert!(client.get("https://192.0.2.1:9/").send().await.is_err());
+        assert!(started.elapsed() < Duration::from_secs(10), "{:?}", started.elapsed());
+    }
 }

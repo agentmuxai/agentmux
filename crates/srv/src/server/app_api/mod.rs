@@ -126,6 +126,8 @@ pub(crate) mod blockfile;
 mod open_tail;
 pub(crate) mod session;
 mod identity;
+#[cfg(test)]
+pub(crate) use identity::link_account;
 pub(crate) mod bundle;
 mod memory;
 pub(crate) mod dream_exec;
@@ -203,6 +205,7 @@ pub(crate) mod app_update;
 mod host_facts;
 pub(crate) mod desktop;
 pub(crate) mod desktop_group;
+pub(crate) mod lan_computers;
 pub(crate) mod viewer;
 pub(crate) mod away;
 pub(crate) mod away_session;
@@ -283,6 +286,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     fleet::register(engine, state);
     supervisor::register(engine, state);
     attachments::register(engine, state);
+    lan_computers::register(engine, state);
     sent_files::register(engine, state);
     connections::register(engine, state);
     crate::server::tmux_mirrors::register(engine, state);
