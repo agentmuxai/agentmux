@@ -248,8 +248,12 @@ impl TrackerHandle for ScanTracker {
         self.inner.members(false)
     }
 
+    fn list_members_since(&self, asked: std::time::Instant) -> Vec<TrackedProcess> {
+        self.inner.members_after(Some(asked))
+    }
+
     fn member_pids_since(&self, asked: std::time::Instant) -> Vec<u32> {
-        self.inner.members_after(Some(asked)).into_iter().map(|p| p.pid).collect()
+        self.list_members_since(asked).into_iter().map(|p| p.pid).collect()
     }
 
     fn kill_tree(&self) {
