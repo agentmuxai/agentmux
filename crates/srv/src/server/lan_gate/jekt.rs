@@ -55,6 +55,18 @@ pub(crate) fn still_stands(state: &AppState, req: &InjectionRequest) -> Result<(
     if stands { Ok(()) } else { Err(refusal("", NOT_PAIRED)) }
 }
 
+/// Another person's message goes to the very agent the share covers. Delivery reads a name from the running panes, where it
+/// can mean another agent than the share's, so once there is one definition the message is addressed by its id, and the name
+/// the sender wrote is kept for the marker. An agent that is not running under that id is not running.
+pub(crate) fn address_shared(state: &AppState, req: &mut InjectionRequest) {
+    if !req.person_other() {
+        return;
+    }
+    if let super::people::Meant::One(def) = super::people::meant(state, &req.target_agent) {
+        *req = req.addressed_by_uid(&def.id);
+    }
+}
+
 /// Which surface a jekt is, from what it is.
 fn surface_of(req: &InjectionRequest) -> Surface {
     let sender = req.source_agent.as_deref().unwrap_or("");

@@ -595,7 +595,7 @@ async fn deliver_settled(
     // A message from another person's computer is answered here, never passed on: a forwarded copy would arrive without the fact of
     // whose it is (`PERSON`, the cap on its tier), and weaker for it.
     if is_not_found && req.person_other() {
-        return not_running_here(&resp.request_id, &req.target_agent);
+        return not_running_here(&resp.request_id, req.marker_target.as_deref().unwrap_or(&req.target_agent));
     }
 
     if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, req, &resp)).await { return answer; }
@@ -664,6 +664,7 @@ async fn admit(
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
+    super::lan_gate::jekt::address_shared(state, req); // another person's message goes to the agent its share covers
     let mut replay = replay::reserve(req, now_unix_secs());
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered

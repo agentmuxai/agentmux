@@ -408,14 +408,20 @@ pub(crate) async fn replay_pass(state: &AppState) {
 /// refused for good, or out of time, and is never removed undelivered without a word to its sender.
 async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
     let Some((person_id, agent)) = key.strip_prefix(person_send::KEY_PREFIX).and_then(|rest| rest.rsplit_once('|')) else { return };
+    // The senders to be told come first: a notice does not wait behind a message that waits.
+    let now_ms = agentmux_common::time::now_ms();
+    let ended = |row: &HeldJekt| row.last_error.starts_with(TO_TELL) || spent(row, now_ms);
+    for row in rows.iter().filter(|row| ended(row)) {
+        end_held(state, row, now_ms).await;
+    }
     let mut sent = 0;
-    for row in rows {
+    for row in rows.iter().filter(|row| !ended(row)) {
         let now_ms = agentmux_common::time::now_ms();
-        if row.last_error.starts_with(TO_TELL) || spent(row, now_ms) {
+        if spent(row, now_ms) {
             end_held(state, row, now_ms).await;
             continue;
         }
-        let pairing = match person_send::standing(state, person_id, agent, &row.source_agent) {
+        let pairing = match person_send::standing(state, person_id, agent, &row.audit_source_uid, &row.source_agent) {
             // It stays for a pass that can read what allowed it.
             None => break,
             Some(Ok(pairing)) => pairing,
@@ -548,23 +554,37 @@ async fn give_up(state: &AppState, row: &HeldJekt, why: &str) {
     tell_and_remove(state, row, &last_word(row, why), false).await;
 }
 
-/// Gives the sender `note` at its next turn and removes the row. A sender with no pane here to take it keeps the row,
-/// which is not sent, for one day more; `last` says that day is over.
+/// The notices handed to a sender's process that it has not taken yet (it is starting, or it takes one message at a time
+/// and is in a turn). The process holds them in memory, so this is memory too: after a restart such a notice is sent again.
+fn handed_over() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static HANDED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    HANDED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Tells the sender `note` and then removes the row. Until the sender has been told the row stays, for one day, and is not
+/// sent; `last` says that day is over.
 async fn tell_and_remove(state: &AppState, row: &HeldJekt, note: &str, last: bool) {
-    match state.reactive_handler.hold_system_note(&row.source_agent, &format!("person-drop:{}", row.request_id), note) {
-        Ok(()) => settle(state, row, Sent::Gone).await,
-        // Already kept to be told: its day is not started again.
-        Err(_) if !last && row.last_error.starts_with(TO_TELL) => {}
-        Err(_) if !last => {
-            let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
-            let until = agentmux_common::time::now_ms() + agentmux_common::jekt_windows::HELD_TTL_MS;
-            let kept = format!("{TO_TELL}{note}");
-            let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_keep_to_tell(&id, until, &kept)).await;
+    // Claimed before it is told, so that two passes do not both tell it.
+    let mine = handed_over().insert(row.request_id.clone());
+    if mine {
+        match state.reactive_handler.tell_system_note(&row.source_agent, note) {
+            Ok(true) => return settle(state, row, Sent::Gone).await,
+            Ok(false) => {}
+            Err(_) => {
+                handed_over().remove(&row.request_id);
+            }
         }
-        Err(e) => {
-            tracing::info!(agent = %row.source_agent, reason = %e, "a held message to another person was dropped and its sender is not here to be told");
-            settle(state, row, Sent::Gone).await;
-        }
+    }
+    if last {
+        tracing::info!(agent = %row.source_agent, "a held message to another person was dropped, and its sender is not known to have been told");
+        return settle(state, row, Sent::Gone).await;
+    }
+    // Kept once, for a day: a row already waiting for its sender is not pushed on again.
+    if !row.last_error.starts_with(TO_TELL) {
+        let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
+        let until = agentmux_common::time::now_ms() + agentmux_common::jekt_windows::HELD_TTL_MS;
+        let kept = format!("{TO_TELL}{note}");
+        let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_keep_to_tell(&id, until, &kept)).await;
     }
 }
 
