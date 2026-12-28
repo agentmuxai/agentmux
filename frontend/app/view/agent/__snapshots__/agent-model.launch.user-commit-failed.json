@@ -117,8 +117,10 @@
             "GIT_AUTHOR_EMAIL": "korp@agents.local",
             "GIT_COMMITTER_NAME": "Korp",
             "GIT_COMMITTER_EMAIL": "korp@agents.local",
-            "CLAUDE_CONFIG_DIR": "/shared/providers/claude"
+            "CLAUDE_CONFIG_DIR": "/shared/providers/claude",
+            "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "true"
           },
+          "agent:prompt_suggestion_held": null,
           "agent:resume_flag": "--resume",
           "agent:resume_strategy": "flag",
           "agent:session_id_field": "session_id",

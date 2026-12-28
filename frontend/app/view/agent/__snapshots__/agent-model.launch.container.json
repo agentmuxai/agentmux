@@ -53,6 +53,7 @@
           "agent:provider_flags": "",
           "agent:container_image": "img:2",
           "controller": "subprocess",
+          "agent:cli_version": "2.1.354",
           "cmd:args": [
             "-p",
             "--output-format",
@@ -64,7 +65,8 @@
             "--model",
             "sonnet",
             "--effort",
-            "high"
+            "high",
+            "--prompt-suggestions"
           ],
           "cmd:cwd": "/srv/home/agents/korp-c-1103c",
           "cmd:env": {
@@ -79,8 +81,10 @@
             "GIT_COMMITTER_NAME": "Korp c",
             "GIT_COMMITTER_EMAIL": "korp@agents.local",
             "CLAUDE_CONFIG_DIR": "/shared/providers/claude",
-            "CLAUDE_CODE_EXIT_AFTER_STOP_DELAY": "30000"
+            "CLAUDE_CODE_EXIT_AFTER_STOP_DELAY": "30000",
+            "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "true"
           },
+          "agent:prompt_suggestion_held": null,
           "agent:resume_flag": "--resume",
           "agent:resume_strategy": "flag",
           "agent:session_id_field": "session_id",

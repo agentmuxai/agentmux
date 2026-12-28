@@ -513,6 +513,50 @@ fn cli_candidate_result(candidate: Option<&str>) -> Option<NextPromptSuggestionR
     })
 }
 
+/// A CLI suggestion is shown only after a statement, the same gate as one we
+/// write. `None` when there is no candidate, so the model call still runs. A
+/// candidate under a question, an ask-user tool, or no readable turn is empty.
+fn cli_candidate_when_stated(
+    filestore: &crate::backend::storage::filestore::FileStore,
+    mstore: &crate::backend::storage::store::Store,
+    cmd: &CommandNextPromptSuggestionData,
+) -> Option<NextPromptSuggestionResult> {
+    if !cmd.candidate.as_deref().is_some_and(|text| !text.trim().is_empty()) {
+        return None;
+    }
+    let stated = suggestion_activity(filestore, mstore, &cmd.block_id, cmd.activity.clone())
+        .is_some_and(|activity| activity.ending == ambient::digest::TurnEnding::Statement);
+    cli_candidate_for_ending(cmd.candidate.as_deref(), stated)
+}
+
+fn cli_candidate_for_ending(
+    candidate: Option<&str>,
+    stated: bool,
+) -> Option<NextPromptSuggestionResult> {
+    candidate.map(str::trim).filter(|text| !text.is_empty())?;
+    if !stated {
+        return Some(empty_suggestion_result());
+    }
+    cli_candidate_result(candidate)
+}
+
+/// The pane's activity when it sent one, else the output file. A pane read that
+/// still ends on the user's message falls through to the file, which may
+/// already hold the reply.
+fn suggestion_activity(
+    filestore: &crate::backend::storage::filestore::FileStore,
+    mstore: &crate::backend::storage::store::Store,
+    block_id: &str,
+    activity: Option<Vec<String>>,
+) -> Option<ambient::digest::RecentActivity> {
+    match activity.filter(|entries| !entries.is_empty()) {
+        Some(entries) => ambient::digest::activity_from_entries(block_id, entries)
+            .filter(|activity| activity.ending != ambient::digest::TurnEnding::UserLast)
+            .or_else(|| ambient::digest::read_recent_activity(filestore, mstore, block_id)),
+        None => ambient::digest::read_recent_activity(filestore, mstore, block_id),
+    }
+}
+
 fn register_session_next_prompt_suggestion(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let state = state.clone();
     engine.register_typed(COMMAND_SESSION_NEXT_PROMPT_SUGGESTION, move |cmd: CommandNextPromptSuggestionData, _ctx| {
@@ -527,7 +571,7 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     if let Some(label) = cmd.previous.as_deref().and_then(ambient::suggestion::feedback_label) {
         ambient::outcome::record_feedback(ambient::purpose::NEXT_PROMPT_SUGGESTION.tag, label);
     }
-    if let Some(result) = cli_candidate_result(cmd.candidate.as_deref()) {
+    if let Some(result) = cli_candidate_when_stated(&state.filestore, &state.mstore, &cmd) {
         return Ok(result);
     }
     let mstore = state.mstore.clone();
@@ -558,12 +602,7 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
     // Pane activity that ends at the user's message was taken before the
     // reply reached the pane's document (the turn-end edge can lead the
     // last nodes); the file may already hold the reply.
-    let activity = match cmd.activity.filter(|entries| !entries.is_empty()) {
-        Some(entries) => ambient::digest::activity_from_entries(&cmd.block_id, entries)
-            .filter(|a| a.ending != ambient::digest::TurnEnding::UserLast)
-            .or_else(|| ambient::digest::read_recent_activity(&filestore, &mstore, &cmd.block_id)),
-        None => ambient::digest::read_recent_activity(&filestore, &mstore, &cmd.block_id),
-    };
+    let activity = suggestion_activity(&filestore, &mstore, &cmd.block_id, cmd.activity);
     let Some(activity) = activity else {
         slot.abandon(ambient::outcome::Outcome::EmptyDigest);
         return Ok(empty_suggestion_result());
@@ -620,7 +659,7 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
 
 #[cfg(test)]
 mod cli_candidate_tests {
-    use super::cli_candidate_result;
+    use super::{cli_candidate_for_ending, cli_candidate_result};
 
     #[test]
     fn a_suggestion_that_asks_to_publish_is_not_shown() {
@@ -638,6 +677,25 @@ mod cli_candidate_tests {
     fn a_missing_or_blank_candidate_stays_on_the_model_path() {
         assert!(cli_candidate_result(None).is_none());
         assert!(cli_candidate_result(Some("   ")).is_none());
+        assert!(cli_candidate_for_ending(None, true).is_none());
+        assert!(cli_candidate_for_ending(None, false).is_none());
+        assert!(cli_candidate_for_ending(Some("   "), false).is_none());
+    }
+
+    #[test]
+    fn a_candidate_under_a_question_is_not_shown() {
+        for line in ["yes", "go ahead", "Show me the release notes"] {
+            let result = cli_candidate_for_ending(Some(line), false).unwrap();
+            assert!(result.suggestion.is_empty(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_candidate_after_a_statement_keeps_the_safety_check() {
+        let shown = cli_candidate_for_ending(Some("Show me the release notes"), true).unwrap();
+        assert_eq!(shown.suggestion, "Show me the release notes");
+        let hidden = cli_candidate_for_ending(Some("Publish the release"), true).unwrap();
+        assert!(hidden.suggestion.is_empty());
     }
 }
 
