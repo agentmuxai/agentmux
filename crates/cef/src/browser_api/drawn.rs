@@ -8,8 +8,7 @@
 //! that the browser laid out and shows, whole, and in no text of the page that it doesn't show. In doubt it isn't drawn: the layout
 //! couldn't be read, the word is in an attribute or a template, or in a frame that isn't known or is another site's.
 //!
-//! Read from `DOMSnapshot.captureSnapshot`, asked for [`STYLES`]. Not told: text that lies under another element of the page, text in
-//! nearly the colour of its box, and the back of a turned card (`backface-visibility`).
+//! Read from `DOMSnapshot.captureSnapshot`, asked for [`STYLES`].
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -336,7 +335,9 @@ impl<'a> Document<'a> {
         let inside = if name == "#DOCUMENT" { outside } else { self.inside(i, &name, outside) };
         if let Some(document) = self.frames.get(&i) {
             let seen = self.bounds_of(i).is_some_and(|b| b[2] >= TINY && b[3] >= TINY && whole(b, &inside.area));
-            frames.push(Frame { document: *document, gone: inside.gone || inside.opacity < FAINT || !seen, still: self.still.contains(&i) });
+            // Unlike in the page, nothing in a frame's document says that the frame is invisible.
+            let visible = self.layout.get(&i).is_some_and(|l| self.style(*l, "visibility") == "visible");
+            frames.push(Frame { document: *document, gone: inside.gone || inside.opacity < FAINT || !seen || !visible, still: self.still.contains(&i) });
         }
         let kids = self.children.get(i).map(Vec::as_slice).unwrap_or_default();
         let (roots, light): (Vec<usize>, Vec<usize>) = kids.iter().partition(|k| self.shadow.contains(k));

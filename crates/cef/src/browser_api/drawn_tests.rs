@@ -221,6 +221,7 @@ fn a_frames_text_is_drawn_when_the_frame_is() {
     };
     assert!(shown(Some(BOX), &[], true));
     assert!(!shown(None, &[], true) && !shown(Some([0.0; 4]), &[], true) && !shown(Some(BOX), &[("opacity", "0")], true));
+    assert!(!shown(Some(BOX), &[("visibility", "hidden")], true) && !shown(Some(BOX), &[("visibility", "collapse")], true));
     assert!(!shown(Some(BOX), &[], false), "a frame that nothing of the page shows");
 }
 
