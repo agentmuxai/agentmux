@@ -114,6 +114,8 @@ interface ScrubOptions {
      * `ScrubOrphanedInProgress` command's doc comment.
      */
     toolsOnly?: boolean;
+    /** Of the running tools, only those with these ids. */
+    only?: readonly string[];
 }
 
 interface ScrubResult {
@@ -271,7 +273,7 @@ function scrubOrphanedInProgress(nodes: DocumentNode[], at: number, opts?: Scrub
             continue;
         }
         if (n.type === "tool" && n.status === "running") {
-            cancelRunningTool(pass, i, n);
+            if (opts?.only == null || opts.only.includes(n.id)) cancelRunningTool(pass, i, n);
             continue;
         }
         // AskUserQuestion the agent went on from (or in an older page, with
@@ -908,7 +910,7 @@ function onScrubOrphanedInProgress(
     const scrub = scrubOrphanedInProgress(
         state.nodes,
         command.at,
-        command.scope === "tools-only" ? { toolsOnly: true } : undefined,
+        command.scope === "tools-only" ? { toolsOnly: true, only: command.only } : undefined,
     );
     if (!scrub) return { state, events: [] };
     return {

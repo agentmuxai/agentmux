@@ -174,6 +174,13 @@ describe("several nodes scrubbed in one pass", () => {
         });
     });
 
+    it("cancels only the running tools it is given, when it is given some", () => {
+        const s0 = seed([tool("t1"), tool("t2"), tool("t3")]);
+        const r = update(s0, { type: "ScrubOrphanedInProgress", at: 9999, scope: "tools-only", only: ["t2", "gone"] });
+        expect(r.state.nodes.map((n) => (n as ToolNode).status)).toEqual(["running", "canceled", "running"]);
+        expect(r.events).toEqual([expect.objectContaining({ type: "orphans-scrubbed", toolsCanceled: 1 })]);
+    });
+
     it("keeps a canceled tool canceled when an answered question is resolved after it", () => {
         const r = scrub([tool("t1"), question("q1"), md("after")]);
 

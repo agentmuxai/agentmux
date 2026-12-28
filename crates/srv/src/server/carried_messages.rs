@@ -169,7 +169,11 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     if jekt_held::no_try_changes(&error) || error == NO_LONGER_WANTED {
         tracing::warn!(uid, block_id, error, "a message that went with the agent is refused for good; dropped");
         waiting_others::given(uid, message);
-        jekt_held::tell_end(state, &id, uid, false, HeldEnd::Refused).await;
+        match end_of_refusal(&error) {
+            Some(end) => jekt_held::tell_end(state, &id, uid, false, end).await,
+            // Nothing to say, and no id stays behind for a message that is gone.
+            None => drop(crate::backend::worker_failure_note::take_failed_note(&id)),
+        }
         return true;
     }
     let refusal = lock(&said).take().map(|why| (block_id.to_string(), why));
@@ -182,6 +186,12 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
         tracing::info!(uid, block_id, error, "a message that went with the agent waits: it can't take it now");
     }
     given_up
+}
+
+/// What whoever watches the agent is told when a message is dropped unsent: a refusal only for a set-up no try changes. A
+/// continuation the Supervisor no longer wants is not one: the agent can run.
+fn end_of_refusal(error: &str) -> Option<HeldEnd> {
+    jekt_held::no_try_changes(error).then_some(HeldEnd::Refused)
 }
 
 /// The pane agent `uid` is in, when it can be given a message there now.
@@ -214,6 +224,13 @@ pub(crate) fn install(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_setup_no_try_changes_is_told_as_a_refusal() {
+        let cannot_run = crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE;
+        assert!(matches!(end_of_refusal(cannot_run), Some(HeldEnd::Refused)));
+        assert!(end_of_refusal(NO_LONGER_WANTED).is_none(), "a dropped continuation: the agent can run");
+    }
 
     #[tokio::test]
     async fn a_message_does_not_run_out_of_time_while_it_is_given() {

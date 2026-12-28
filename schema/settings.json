@@ -2549,6 +2549,13 @@
           "x-section": "Agents"
         }
       },
+      "patternProperties": {
+        "^agent:compactat:(agy|copilot|dsh|grok|hermes|opencode|pi|custom-.+)$": {
+          "type": "integer",
+          "anyOf": [{ "const": 0 }, { "minimum": 50000 }],
+          "description": "The point, in tokens, at which AgentMux compacts agents on this ACP harness, in place of agent:compactat; an agent's own compact_at (Agents update) comes first. Antigravity is also given it as its own compaction point. 0 leaves the harness's own."
+        }
+      },
       "additionalProperties": false,
       "type": "object"
     }

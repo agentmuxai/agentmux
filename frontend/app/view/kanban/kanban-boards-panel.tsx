@@ -17,6 +17,7 @@ import { Key } from "@/util/keyed";
 
 import { secondsLeft, tierOf } from "./kanban-boards";
 import type { KanbanSectionState } from "./kanban-section-state";
+import { useShownNow } from "./kanban-shown-clock";
 import type { KanbanAgent, KanbanBoardInfo } from "./kanban-types";
 
 /** An agent a board can be limited to: what the list stores for it, what it reads as, and its name while it runs. */
@@ -182,8 +183,7 @@ function NewBoard(props: { s: KanbanSectionState }): JSX.Element {
 
 export function KanbanBoardsPanel(props: { s: KanbanSectionState }): JSX.Element {
     const s = props.s;
-    const tick = useTick(1000);
-    const now = createMemo(() => (tick(), Date.now()));
+    const now = createMemo(useShownNow(useTick(1000), s.visible));
     return (
         <section class="kanban-boards" aria-label={t("kanbanBoard.picker.boards")}>
             <div class="kanban-boards__head">
