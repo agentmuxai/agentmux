@@ -106,7 +106,14 @@ enum Command {
     /// Run a bash command inside an owned PTY, stream its stdout/stderr
     /// to the AgentMux sidecar's MPS broker, and print the aggregated
     /// output on this process's stdout for Claude to capture.
-    Exec(bash_wrap::Args),
+    Exec {
+        #[command(flatten)]
+        args: bash_wrap::Args,
+        /// How long the agent waits for the call, in milliseconds; the CLI then moves it to the background. Left out when
+        /// that isn't known.
+        #[arg(long)]
+        waited_for_ms: Option<u64>,
+    },
     /// Windows, started by this program itself: owns the terminal of one command, and keeps it open while something the
     /// command started is still running (hold.rs).
     #[cfg(windows)]
@@ -240,7 +247,8 @@ fn main() -> Result<()> {
     }
     let rt = tokio::runtime::Runtime::new()?;
     match cli.command {
-        Command::Exec(args) => {
+        Command::Exec { args, waited_for_ms } => {
+            hold::agent_waits_for(waited_for_ms);
             // Propagate the inner command's exit code as our own
             // process exit. Without this the wrapper always exited 0
             // and Claude's native Bash tool saw success for every

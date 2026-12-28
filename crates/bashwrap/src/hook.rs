@@ -120,10 +120,14 @@ pub fn build_response(stdin_payload: &str) -> Value {
         .filter(|a| !a.is_empty())
         .map(|a| format!(" --agent={}", shell_quote(a)))
         .unwrap_or_default();
+    let waited_for = crate::bash_timeout::waited_for_as_made(&input.tool_input, crate::bash_timeout::default_from_env())
+        .map(|ms| format!(" --waited-for-ms={ms}"))
+        .unwrap_or_default();
     let wrapped = format!(
-        "{} exec --tool-id={} --b64-cmd={}{}{}",
+        "{} exec --tool-id={}{} --b64-cmd={}{}{}",
         WRAPPER_BINARY,
         shell_quote(&input.tool_use_id),
+        waited_for,
         b64,
         if declared_background { " --declared-background" } else { "" },
         agent
@@ -736,6 +740,21 @@ line' && cat $HOME/.env"#;
             cmd.ends_with(" --declared-background"),
             "expected the wrapped command to carry --declared-background, got: {cmd}"
         );
+    }
+
+    #[test]
+    fn says_how_long_the_agent_waits() {
+        let payload = json!({
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_wait",
+            "tool_input": { "command": "cargo build", "timeout": 90_000 }
+        })
+        .to_string();
+        let resp = build_response(&payload);
+        let updated = &resp["hookSpecificOutput"]["updatedInput"];
+        let cmd = updated["command"].as_str().unwrap();
+        assert!(cmd.contains(" --waited-for-ms=90000 "), "{cmd}");
+        assert_eq!(updated["timeout"], 90_000, "the call's own timeout stands");
     }
 
     #[test]

@@ -31,7 +31,8 @@ pub(super) struct StoppedCli {
 
 impl StoppedCli {
     pub(super) fn of(registry: &AgentProcessRegistry, block_id: &str) -> Self {
-        Self { running: registry.roots_running(block_id), all: registry.roots(block_id) }
+        let (running, all) = registry.roots(block_id);
+        Self { running, all }
     }
 }
 
@@ -75,8 +76,9 @@ fn look_for_newer(registry: &AgentProcessRegistry, block_id: &str, cli: &Stopped
     if since.is_some() {
         return;
     }
-    let running: Vec<ProcKey> = registry.roots_running(block_id).into_iter().filter(|k| !cli.running.contains(k)).collect();
-    let gone = registry.roots(block_id).into_iter().any(|pid| !cli.all.contains(&pid) && !running.iter().any(|k| k.pid == pid));
+    let (mut running, all) = registry.roots(block_id);
+    running.retain(|k| !cli.running.contains(k));
+    let gone = all.into_iter().any(|pid| !cli.all.contains(&pid) && !running.iter().any(|k| k.pid == pid));
     if gone {
         *since = Some(0);
     } else if !running.is_empty() {

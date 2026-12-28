@@ -22,6 +22,9 @@ use serde_json::{json, Value};
 /// The timeout a call the CLI would stop gets when the model set none: long enough for a push or a clone.
 pub const LONG_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
+/// The CLI waits no longer than this for a call, whatever `timeout` it sets.
+const MAX_TIMEOUT_MS: u64 = 10 * 60 * 1000;
+
 /// The CLI's default Bash timeout, which AgentMux sets at launch (`backend/bash_background.rs` in srv).
 const DEFAULT_ENV: &str = "BASH_DEFAULT_TIMEOUT_MS";
 
@@ -79,8 +82,13 @@ pub fn timeout_for(fields: &serde_json::Map<String, Value>, default_ms: Option<u
 /// The timeout the call runs with, [`timeout_for`] applied. Once it is over, the CLI has stopped the call or moved it to the
 /// background: one that still runs no longer has the agent waiting for it.
 pub fn waited_for(tool_input: &Value, default_ms: Option<u64>) -> Option<u64> {
-    let fields = tool_input.as_object()?;
-    timeout_for(fields, default_ms).or(timeout_of(fields).ok()?).or(default_ms)
+    timeout_for(tool_input.as_object()?, default_ms).or_else(|| waited_for_as_made(tool_input, default_ms))
+}
+
+/// The same for a call whose timeout the hook leaves as the model made it.
+pub fn waited_for_as_made(tool_input: &Value, default_ms: Option<u64>) -> Option<u64> {
+    let set = timeout_of(tool_input.as_object()?).ok()?;
+    set.or(default_ms).map(|t| t.min(MAX_TIMEOUT_MS))
 }
 
 /// The hook's `updatedInput` answer for this Bash call, or `None` to leave it alone. Every other field the

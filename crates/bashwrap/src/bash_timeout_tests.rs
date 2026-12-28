@@ -30,6 +30,19 @@ fn the_agent_waits_for_the_timeout_the_call_ends_up_with() {
     assert_eq!(waits(json!({ "command": "git push", "timeout": 90_000 }), DEFAULT), Some(90_000));
     assert_eq!(waits(json!({ "command": "cargo build", "timeout": 90_000 }), None), Some(90_000), "no default");
     assert_eq!(waits(json!({ "command": "cargo build" }), None), None, "not known");
+    assert_eq!(waits(json!({ "command": "git push", "timeout": 3_600_000 }), DEFAULT), Some(600_000), "the CLI's longest");
+}
+
+/// Where the hook rewrites the command, it leaves the timeout alone.
+#[test]
+fn the_agent_waits_for_the_models_own_timeout_when_that_is_left_alone() {
+    let waits = |input: Value, default_ms| waited_for_as_made(&input, default_ms);
+    assert_eq!(waits(json!({ "command": "cargo build" }), DEFAULT), Some(30_000), "the default");
+    assert_eq!(waits(json!({ "command": "cargo build", "timeout": 90_000 }), DEFAULT), Some(90_000));
+    assert_eq!(waits(json!({ "command": "git push" }), DEFAULT), Some(30_000));
+    assert_eq!(waits(json!({ "command": "cargo build", "timeout": 3_600_000 }), DEFAULT), Some(600_000), "the CLI's longest");
+    assert_eq!(waits(json!({ "command": "cargo build" }), None), None, "not known");
+    assert_eq!(waits(json!({ "command": "cargo build", "timeout": "soon" }), DEFAULT), None, "not one we can read");
 }
 
 /// The measured table (Claude Code 2.1.218): what the CLI stops at the timeout and what it moves.

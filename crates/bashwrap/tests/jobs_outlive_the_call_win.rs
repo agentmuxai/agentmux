@@ -349,6 +349,19 @@ fn a_call_moved_to_the_background_goes_on_when_the_agent_is_stopped() {
     assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
 }
 
+/// Also where the CLI has no shell prefix, and the hook puts the wrapper into the command.
+#[test]
+fn a_moved_call_goes_on_when_the_hook_rewrote_its_command() {
+    let job = Job::new("rewritten");
+    let (mut cmd, _) = wrapper("rewritten", &job.command("bash {d}/job.sh"));
+    cmd.arg("--waited-for-ms=500");
+    let child = started(cmd, &job);
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(is_marked(child.id()), "a stop of the agent can't tell that the call is in the background");
+    stop_the_agent("rewritten", child);
+    assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
+}
+
 /// But not one the agent still waits for: that one is stopped with it.
 #[test]
 fn a_call_the_agent_still_waits_for_ends_when_it_is_stopped() {
