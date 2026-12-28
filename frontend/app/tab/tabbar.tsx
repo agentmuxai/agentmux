@@ -19,6 +19,7 @@ import {
     useTabLists,
     useTabSelection,
 } from "./tabbar-state";
+import { useFirstPressOnTabs } from "./tab-first-press";
 import "./tabbar.scss";
 
 interface TabBarProps {
@@ -77,6 +78,8 @@ function TabBar(props: TabBarProps): JSX.Element {
         () => tabBarScrollRef,
         allTabIds
     );
+
+    useFirstPressOnTabs(() => tabBarScrollRef, tabIds);
 
     if (!props.workspace) return null;
 
