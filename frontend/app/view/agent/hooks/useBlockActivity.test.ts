@@ -85,6 +85,28 @@ describe("useBlockActivity at session end", () => {
         expect(hub.updates[0]).toMatchObject({ [META_LAST_PROMPT]: null, [META_LAST_PROMPT_AT]: null, [META_AWAITING_USER]: null });
     });
 
+    it("preserves the last message as the restored summary when the session ended before a title was generated", () => {
+        hub.blockMeta = {
+            [META_LAST_PROMPT]: "Please fix the login redirect",
+        };
+        endSession();
+        expect(hub.updates).toHaveLength(1);
+        expect(hub.updates[0]).toMatchObject({
+            [META_LAST_PROMPT]: null,
+            [META_LAST_PROMPT_AT]: null,
+            [META_RESTORED]: "Fix the login redirect",
+        });
+    });
+
+    it("does not overwrite the restored title when the last message is only a nudge", () => {
+        hub.blockMeta = {
+            [META_LAST_PROMPT]: "u there",
+            [META_RESTORED]: "Older real title",
+        };
+        endSession();
+        expect(META_RESTORED in hub.updates[0]).toBe(false);
+    });
+
     it("does not overwrite the restored title with a placeholder or nothing", () => {
         for (const ended of ["(none yet)", "", undefined]) {
             hub.updates.length = 0;

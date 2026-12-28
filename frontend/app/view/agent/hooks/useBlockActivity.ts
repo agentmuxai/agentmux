@@ -39,7 +39,7 @@ import { ObjectService } from "@/app/store/services";
 import { fireAndForget } from "@/util/util";
 import { MOS } from "@/app/store/global";
 import { isUsableTitle } from "@/app/store/ambient-title";
-import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
+import { heuristicTitle, META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
 import { META_HUMAN_TURNS, resetHumanTurns } from "@/app/store/title-schedule";
 import { META_OSC_TITLE, META_SUGGESTION, META_TITLE, META_TITLE_AT, META_TITLE_TURN } from "@/app/store/meta-keys";
 import { clearSessionActivityState } from "./useAgentActivitySummary";
@@ -55,8 +55,15 @@ function clearActivity(blockId: string): void {
     // a fresh title exists. Without this a restart opened onto a blank row.
     // Block meta persists across a restart, so this needs no new store.
     // docs/specs/SPEC_AMBIENT_SWARM_SUMMARY_HARDENING_2026_10_02.md section 5.5.
-    const ended = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta?.[META_TITLE];
-    const restored = typeof ended === "string" && isUsableTitle(ended) ? ended.trim() : null;
+    const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
+    const ended = meta?.[META_TITLE];
+    const lastPrompt = meta?.[META_LAST_PROMPT];
+    const restored =
+        typeof ended === "string" && isUsableTitle(ended)
+            ? ended.trim()
+            : typeof lastPrompt === "string"
+                ? heuristicTitle(lastPrompt)
+                : null;
     resetHumanTurns(blockId);
     clearSessionActivityState(blockId);
     fireAndForget(() =>
