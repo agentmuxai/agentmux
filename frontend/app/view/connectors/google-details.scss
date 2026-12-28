@@ -16,7 +16,7 @@
     font-size: inherit;
     font-weight: inherit;
     line-height: inherit;
-    flex: 1;
+    flex: 1 1 24ch;
     min-width: 0;
     display: flex;
     align-items: center;
@@ -66,8 +66,14 @@
     color: var(--secondary-text-color);
 }
 
+// In a very thin pane the button goes under the row's words, so an address is not broken to make room for it.
+.google-row-line {
+    flex-wrap: wrap;
+}
+
 .google-row-line .google-row-action {
     flex: none;
+    margin-left: auto;
 }
 
 .google-row-body {
@@ -142,6 +148,11 @@
     font-weight: normal;
     color: var(--secondary-text-color);
     text-decoration: none;
+}
+
+// A sign-in that needs attention but has nothing to offer here (an agent's own CLI login) draws no empty box.
+.google-account-details:empty {
+    display: none;
 }
 
 .google-account-actions {
