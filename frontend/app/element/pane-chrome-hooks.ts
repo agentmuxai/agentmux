@@ -29,6 +29,8 @@ import { t } from "@/app/i18n/i18n";
 import { remoteDisplay } from "@/app/store/remote-display";
 import { isContainerRuntime, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { heldTaskOf } from "@/app/store/held-tasks";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
@@ -421,11 +423,15 @@ export function tabTaskOf(id: string): string | undefined {
 
 /**
  * Whether an agent tab's agent can start a turn now, so its card may call it idle. An agent with a usage limit that has not
- * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle.
+ * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle. srv's runtime row is asked
+ * too: a launch that stopped at sign-in stores no failure on the block.
  */
 export function tabIdleOf(id: string): boolean {
     const meta = blockMeta(id);
-    return meta?.view === "agent" && unavailableOfMeta(meta, false, Date.now()) === null;
+    if (meta?.view !== "agent") return false;
+    const state = sharedAgentRuntime().rowOfBlock(id)?.state;
+    if (waitsForSignIn(meta, state) || state === "limited") return false;
+    return unavailableOfMeta(meta, false, Date.now()) === null;
 }
 
 /** How full an agent tab's context window is, for its hover card ("41% of context"); undefined when the window is not known. */
