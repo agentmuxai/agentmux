@@ -375,7 +375,7 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
         return sent_text(to, result, &id).map(|text| kept(text) + &reminder_line(result));
     }
     if result.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return held_text(to, result, &id).map(|text| kept(text) + &reminder_line(result));
+        return held_text(to, result, &id).map(|text| kept(text) + quote_note(result) + act_on_note(result) + &reminder_line(result));
     }
     delivery_failure(to, result)
 }
@@ -390,6 +390,15 @@ pub(crate) fn reminder_line(result: &Value) -> String {
 fn quote_note(result: &Value) -> &'static str {
     if result.get("quote_left_off").and_then(|v| v.as_bool()) == Some(true) {
         " Your quote_of did NOT travel: the message went on as version 1, so the words reach the agent only as your own claim (QUOTE=unattested), never as your person's."
+    } else {
+        ""
+    }
+}
+
+/// What to add when srv left the `act_on` off a message to another person.
+fn act_on_note(result: &Value) -> &'static str {
+    if result.get("act_on_left_off").and_then(|v| v.as_bool()) == Some(true) {
+        " Your act_on was left off: a message to another person carries no link to the one you act on."
     } else {
         ""
     }
@@ -417,9 +426,9 @@ fn sent_text(to: &str, result: &Value, id: &str) -> Result<String> {
         // up, restarting or stopping (SPEC_JEKT_IMMEDIATE_DELIVERY_2026_09_28.md
         // §2.1) and says so with `deferred`; "injected" would be untrue.
         if result.get("deferred").and_then(|v| v.as_bool()) == Some(true) {
-            return Ok(format!("{}{id}", deferred_delivery_text(to)));
+            return Ok(format!("{}{}{}{id}", deferred_delivery_text(to), quote_note(result), act_on_note(result)));
         }
-        return Ok(format!("Delivered to {to} — injected into their running conversation.{}{id}", quote_note(result)));
+        return Ok(format!("Delivered to {to} — injected into their running conversation.{}{}{id}", quote_note(result), act_on_note(result)));
     }
     // The relay accepts any name; it says when the target is not one of
     // the sender's own account's agents. An agent

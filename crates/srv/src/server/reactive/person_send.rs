@@ -116,6 +116,26 @@ pub(super) fn entry_to_send(state: &AppState, install_id: &str) -> Option<LanIns
     state.lan_discovery.entry_of_install(install_id).filter(|entry| !entry.stopped_answering(now))
 }
 
+/// Takes out what only means something between the sender's own machines: the person's words quoted and the message
+/// acted on.
+fn leave_off_for_a_person(words: &mut InjectionRequest) {
+    if let Some(terms) = words.terms.as_mut() {
+        terms.quote_of = None;
+        terms.act_on = None;
+    }
+}
+
+/// Says on the answer what of the sender's does not go with the words.
+fn say_left_off(req: &InjectionRequest, body: &mut serde_json::Value) {
+    let terms = crate::backend::jekt_v2::Terms::of(req);
+    if terms.quote_of.is_some() {
+        body["quote_left_off"] = true.into();
+    }
+    if terms.act_on.is_some() {
+        body["act_on_left_off"] = true.into();
+    }
+}
+
 /// Sends `out` to the computer of `entry`, and to no other: `req` is the message as its sender wrote it.
 pub(super) async fn to_entry(
     state: &AppState,
@@ -124,12 +144,16 @@ pub(super) async fn to_entry(
     out: &InjectionRequest,
     entry: &LanInstance,
     kind: &'static str,
+    to_a_person: bool,
 ) -> (ForwardOutcome, Reach) {
     // The sender's own process signed the name as it wrote it: what goes is signed again, over the name it goes to.
     let mut words = out.clone();
     words.lan_sig = None;
     words.lan_sig_v2 = None;
     words.source_uid = None;
+    if to_a_person {
+        leave_off_for_a_person(&mut words);
+    }
     let words = &words;
     let sent = lan_retry::to_computer(state, entry, |at: LanInstance| async move {
         let url = peer_base_url(&at.address, at.port);
@@ -158,14 +182,12 @@ async fn send(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller
     // One id for this try and for a held copy of it, so the receiver takes it once.
     out.request_id = Some(req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| resp.request_id.clone()));
     let Some(entry) = entry_to_send(state, &to.install_id) else { return hold(state, auth_via, req, resp, to).await };
-    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer").await {
+    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer", to.person_id.is_some()).await {
         (ForwardOutcome::Delivered(mut body), _) => {
             if let Some(note) = &to.note {
                 body["route_note"] = note.clone().into();
             }
-            if crate::backend::jekt_v2::Terms::of(req).quote_of.is_some() {
-                body["quote_left_off"] = true.into();
-            }
+            say_left_off(req, &mut body);
             body
         }
         (ForwardOutcome::Refused(body), _) => body,
@@ -186,15 +208,19 @@ async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &
     let mstore = state.mstore.clone();
     let outcome = tokio::task::spawn_blocking(move || mstore.jekt_held_insert(&held)).await;
     match outcome {
-        Ok(Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => serde_json::json!({
-            "success": false,
-            "held": true,
-            "held_reason": HoldReason::PeerOffline.as_str(),
-            "retry_when": "peer_online",
-            "held_host": to.computer,
-            "request_id": resp.request_id,
-            "error": format!("{} is not answering: held on this AgentMux instance for up to 24 h, and sent when it is seen again if it may still go", to.computer),
-        }),
+        Ok(Ok(HoldOutcome::Held | HoldOutcome::AlreadyHeld)) => {
+            let mut body = serde_json::json!({
+                "success": false,
+                "held": true,
+                "held_reason": HoldReason::PeerOffline.as_str(),
+                "retry_when": "peer_online",
+                "held_host": to.computer,
+                "request_id": resp.request_id,
+                "error": format!("{} is not answering: held on this AgentMux instance for up to 24 h, and sent when it is seen again if it may still go", to.computer),
+            });
+            say_left_off(req, &mut body);
+            body
+        }
         _ => not_sent(req, format!("{} is not answering, and the message could not be kept: nothing was sent", to.computer)),
     }
 }
@@ -203,4 +229,25 @@ async fn hold(state: &AppState, auth_via: crate::server::ReactiveAuthVia, req: &
 fn not_sent(req: &InjectionRequest, why: String) -> serde_json::Value {
     crate::server::jekt_files::settle(req, false); // files made ready for it count against nobody
     serde_json::json!({ "success": false, "refused": true, "request_id": req.request_id.clone().unwrap_or_default(), "error": why })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_is_sent_neither_the_quote_nor_what_was_acted_on_and_the_sender_is_told() {
+        let terms = agentmux_common::message_terms::MessageTerms { quote_of: Some("1796030203".into()), act_on: Some("m-1-1".into()), task: Some("#7".into()), ..Default::default() };
+        let req = InjectionRequest { terms: Some(Box::new(terms)), ..Default::default() };
+        let mut words = req.clone();
+        leave_off_for_a_person(&mut words);
+        let left = words.terms.unwrap();
+        assert_eq!((left.quote_of, left.act_on, left.task.as_deref()), (None, None, Some("#7")));
+        let mut body = serde_json::json!({});
+        say_left_off(&req, &mut body);
+        assert_eq!(body, serde_json::json!({ "quote_left_off": true, "act_on_left_off": true }));
+        let mut body = serde_json::json!({});
+        say_left_off(&InjectionRequest::default(), &mut body);
+        assert_eq!(body, serde_json::json!({}));
+    }
 }

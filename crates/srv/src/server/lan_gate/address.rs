@@ -4,13 +4,14 @@
 //! What a message written to `name@handle` means on this machine, for the one who sends it
 //! (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` sections 5.2 and 6).
 //!
-//! Everything is answered from what this machine holds: its pairings, and the list of agents each paired person shared
-//! with it. Nothing is asked of any computer to work out where a message goes. A name with no `@` never goes to
-//! another person.
+//! Everything is answered from what this machine holds: its pairings, the names its own computers last had, and the
+//! list of agents each paired person shared with it. Nothing is asked of any computer to work out where a message goes.
+//! A name with no `@` never goes to another person, and nothing is sent when any of that cannot be read.
 
 use super::classify::classify;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::backend::storage::StoreError;
 use crate::server::AppState;
 
 /// What a target means.
@@ -44,22 +45,28 @@ fn split(target: &str) -> Option<(&str, &str)> {
     (!name.is_empty() && !at.is_empty()).then_some((name, at))
 }
 
-/// Keeps that the message `msgid` came from the person `person_id`, so an answer to it goes to that person whatever their
-/// handle is by then.
-pub(crate) fn note_from_person(state: &AppState, person_id: &str, msgid: &str) {
+/// `who`'s message as it was shown under `handle`.
+fn shown_as(who: &str, handle: &str) -> String {
+    format!("{who}|{handle}")
+}
+
+/// Keeps that the message `msgid` came from the person `person_id` and was shown under `handle`, so an answer to it goes
+/// to that person whatever their handle is by then. The id is the sender's word, so it alone decides nothing: the answer
+/// must be addressed to the handle shown, or to the one they go by now.
+pub(crate) fn note_from_person(state: &AppState, person_id: &str, handle: &str, msgid: &str) {
     if msgid.is_empty() || person_id.is_empty() {
         return;
     }
     let now = agentmux_common::time::now_secs();
-    for who in [person_id, ANYONE] {
-        if let Err(e) = state.mstore.jekt_seen_record(FROM_PERSON, who, msgid, now + REMEMBER_SECS, now) {
+    for who in [person_id.to_string(), shown_as(person_id, handle), shown_as(ANYONE, handle)] {
+        if let Err(e) = state.mstore.jekt_seen_record(FROM_PERSON, &who, msgid, now + REMEMBER_SECS, now) {
             tracing::warn!(error = %e, "lan pairing: who a message came from could not be kept");
         }
     }
 }
 
-fn came_from(state: &AppState, who: &str, msgid: &str) -> bool {
-    state.mstore.jekt_seen_contains(FROM_PERSON, who, msgid, agentmux_common::time::now_secs()).unwrap_or(false)
+fn came_from(state: &AppState, who: &str, msgid: &str) -> Result<bool, StoreError> {
+    state.mstore.jekt_seen_contains(FROM_PERSON, who, msgid, agentmux_common::time::now_secs())
 }
 
 /// Keeps that the pairing that went by `handle` ended, so a later message to it says so.
@@ -99,18 +106,39 @@ fn label(host: &str) -> &str {
     host.trim().split('.').next().unwrap_or("")
 }
 
-/// The computer of my own that goes by `at`, if one does: its install id and name.
-async fn my_computer(state: &AppState, all: &[Pairing], at: &str) -> Option<(String, String)> {
+/// The computer of my own that goes by `at`, if one does: its install id and name. One that is off is still mine.
+async fn my_computer(state: &AppState, wan: &WanIdentityStore, all: &[Pairing], at: &str) -> Result<Option<(String, String)>, StoreError> {
     let paired = all.iter().filter(|p| p.relation == Relation::Own).find(|p| label(&p.host_hint).eq_ignore_ascii_case(at) || p.nickname.trim().eq_ignore_ascii_case(at));
     if let Some(p) = paired {
-        return Some((p.install_id.clone(), p.host_hint.clone()));
+        return Ok(Some((p.install_id.clone(), p.host_hint.clone())));
     }
     for peer in state.lan_discovery.get_all_instances() {
         if !peer.install_id.is_empty() && label(&peer.hostname).eq_ignore_ascii_case(at) && classify(state, &peer.install_id).await.state.is_own_fleet() {
-            return Some((peer.install_id, peer.hostname));
+            return Ok(Some((peer.install_id, peer.hostname)));
         }
     }
-    None
+    was_my_computer(state, wan, all, at)
+}
+
+/// [`my_computer`] for one that is not on the network now: the name it last had as a computer of mine, else the name a
+/// pin of this machine has for an install my account has listed. One revoked, or paired as another person's since, is
+/// no longer mine.
+fn was_my_computer(state: &AppState, wan: &WanIdentityStore, all: &[Pairing], at: &str) -> Result<Option<(String, String)>, StoreError> {
+    let mut known = wan.lan_own_names_list()?;
+    for pin in state.mstore.lan_pin_installs_list()? {
+        if wan.lan_live_at(&pin.instance_id)?.is_some() {
+            known.push((pin.instance_id, pin.host_hint));
+        }
+    }
+    for (install_id, host) in known {
+        if !label(&host).eq_ignore_ascii_case(at) || all.iter().any(|p| p.relation == Relation::Other && p.install_id == install_id) {
+            continue;
+        }
+        if !wan.known_instance_get(&install_id)?.is_some_and(|k| k.revoked_at.is_some()) {
+            return Ok(Some((install_id, host)));
+        }
+    }
+    Ok(None)
 }
 
 /// `name` among the agents the pairing's computer shared with me.
@@ -126,31 +154,55 @@ fn their_agent(state: &AppState, wan: &WanIdentityStore, pairing: &Pairing, all:
 pub(crate) async fn resolve(state: &AppState, target: &str, in_reply_to: Option<&str>) -> Address {
     let Some((name, at)) = split(target) else { return Address::Usual };
     let Some(wan) = store(state) else { return Address::Usual };
-    let all = wan.lan_pairings_list().unwrap_or_default();
+    read_address(state, &wan, name, at, in_reply_to).await.unwrap_or_else(|(what, e)| {
+        tracing::warn!(error = %e, "lan pairing: {what} could not be read to work out where a message goes");
+        Address::Refused(format!("{what} cannot be read, so it is not known who {name}@{at} is: nothing was sent"))
+    })
+}
+
+/// [`resolve`], or what could not be read.
+async fn read_address(state: &AppState, wan: &WanIdentityStore, name: &str, at: &str, in_reply_to: Option<&str>) -> Result<Address, (&'static str, StoreError)> {
+    let all = wan.lan_pairings_list().map_err(|e| ("your pairings", e))?;
     let others: Vec<Pairing> = all.iter().filter(|p| p.relation == Relation::Other).cloned().collect();
     // An answer goes to the person the message came from, not to whoever goes by the handle now.
-    if let Some(msg) = in_reply_to.map(str::trim).filter(|m| !m.is_empty() && came_from(state, ANYONE, m)) {
-        let from: Vec<&Pairing> = others.iter().filter(|p| came_from(state, &p.person_id, msg)).collect();
-        return match from.as_slice() {
-            [pairing] => their_agent(state, &wan, pairing, &all, name),
-            _ => Address::Refused("the message you are answering came from someone you are no longer paired with: nothing was sent".to_string()),
-        };
+    if let Some(msg) = in_reply_to.map(str::trim).filter(|m| !m.is_empty()) {
+        if let Some(address) = answer_to_person(state, wan, &others, &all, name, at, msg).map_err(|e| ("who you are answering", e))? {
+            return Ok(address);
+        }
     }
     let found = named(state, &others, &all, at);
     let Some(first) = found.first() else {
-        if state.mstore.jekt_seen_contains(UNPAIRED_HANDLE, at, "unpaired", agentmux_common::time::now_secs()).unwrap_or(false) {
-            return Address::Refused(format!("you are no longer paired with {at}: nothing was sent"));
-        }
-        return Address::Usual;
+        let unpaired = state.mstore.jekt_seen_contains(UNPAIRED_HANDLE, at, "unpaired", agentmux_common::time::now_secs()).map_err(|e| ("your pairings", e))?;
+        return Ok(if unpaired { Address::Refused(format!("you are no longer paired with {at}: nothing was sent")) } else { Address::Usual });
     };
-    if let Some((install_id, computer)) = my_computer(state, &all, at).await {
-        return Address::MyComputer { agent: name.to_string(), install_id, computer, person: first.person_name.clone() };
+    if label(&state.hostname).eq_ignore_ascii_case(at) {
+        return Ok(Address::Refused(format!("{at} is the name of this computer: write to {name} without it. Nothing was sent")));
     }
-    match found.as_slice() {
-        [pairing] => their_agent(state, &wan, pairing, &all, name),
+    if let Some((install_id, computer)) = my_computer(state, wan, &all, at).await.map_err(|e| ("your computers", e))? {
+        return Ok(Address::MyComputer { agent: name.to_string(), install_id, computer, person: first.person_name.clone() });
+    }
+    Ok(match found.as_slice() {
+        [pairing] => their_agent(state, wan, pairing, &all, name),
         several => {
             let which: Vec<String> = several.iter().map(|p| shown(state, p, &all)).collect();
             Address::Refused(format!("more than one person you paired with goes by {at}: {}. Use one of those handles, or give one a nickname. Nothing was sent", which.join(" and ")))
         }
+    })
+}
+
+/// Where an answer to the message `msg` goes, when `at` is the handle a person's message of that id was shown under, or
+/// the one they go by now. `None` when it is no such answer: the address is then read as any other.
+fn answer_to_person(state: &AppState, wan: &WanIdentityStore, others: &[Pairing], all: &[Pairing], name: &str, at: &str, msg: &str) -> Result<Option<Address>, StoreError> {
+    let mut from = Vec::new();
+    for p in others {
+        if came_from(state, &p.person_id, msg)? && (super::people::handle_for(state, p, all).eq_ignore_ascii_case(at) || came_from(state, &shown_as(&p.person_id, at), msg)?) {
+            from.push(p);
+        }
     }
+    Ok(match from.as_slice() {
+        [pairing] => Some(their_agent(state, wan, pairing, all, name)),
+        [] if came_from(state, &shown_as(ANYONE, at), msg)? => Some(Address::Refused("the message you are answering came from someone you are no longer paired with: nothing was sent".to_string())),
+        [] => None,
+        _ => Some(Address::Refused("more than one person sent a message under the id you are answering: nothing was sent".to_string())),
+    })
 }

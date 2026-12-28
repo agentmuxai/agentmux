@@ -22,6 +22,7 @@ use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::{InjectionRequest, SenderDelivery};
 use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::lan_gate::classify::{classify, seed_directory_for_test, Dir};
 use crate::server::lan_gate::people::SHARE_AGENT;
 use crate::server::tests::test_state;
 use crate::server::{AppState, ReactiveAuthVia};
@@ -210,6 +211,7 @@ fn nothing_came(agent: &mut Agent) -> bool {
 
 const ANA: &str = "loc:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BEA: &str = "loc:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const CAL: &str = "loc:cccccccccccccccccccccccccccccccc";
 
 /// Two people's computers, paired with each other, each able to reach the other, each with one agent it shares.
 struct Two {
@@ -369,6 +371,123 @@ async fn a_computer_of_my_own_comes_before_a_person_of_its_name_and_the_answer_s
     assert!(answer["route_note"].as_str().unwrap().contains("your own computer bea"), "{answer}");
     assert_eq!(reached.lock().unwrap().len(), 1);
     assert!(two.reached_b.lock().unwrap().is_empty(), "the person was sent nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_of_my_own_that_is_off_keeps_its_name_from_a_person() {
+    let mut two = two_people("p2-off").await;
+    // A computer on my account, never paired by code, that goes by the person's handle.
+    let studio = computer();
+    let (mut at_studio, reached) = address_of(&studio, &two.a).await;
+    at_studio.hostname = "bea".into();
+    seed_directory_for_test(&studio.id, Dir::Live);
+    let without = two.a.state.lan_discovery.get_all_instances();
+    let mut with = without.clone();
+    with.push(at_studio);
+    two.a.state.lan_discovery.seed_peers_for_test(with);
+    // Seen while it was on: the gate was asked what it is.
+    classify(&two.a.state, &studio.id).await;
+    // Now it is off.
+    two.a.state.lan_discovery.seed_peers_for_test(without);
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "for my studio", None).await;
+
+    assert_eq!(answer["success"], false, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("your own computer bea is not answering"), "{answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty(), "the person was sent nothing");
+    assert!(nothing_came(&mut two.bo));
+    assert!(reached.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn this_computers_name_is_never_a_persons_address() {
+    let two = two_people("p2-here").await;
+    let here = two.a.state.hostname.clone();
+    let mut pairing = two.a.wan.lan_pairing_get(&two.b.id).unwrap().unwrap();
+    pairing.nickname = here.clone();
+    two.a.wan.lan_pairing_put(&pairing).unwrap();
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@{here}", two.bo.name), "hello", None).await;
+
+    assert_eq!(answer["success"], false, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("this computer"), "{answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_id_a_person_reused_does_not_take_an_answer_from_my_own_computer() {
+    let mut two = two_people("p2-reuse").await;
+    let studio = computer();
+    pair(&two.a, &studio, ANA, "me", Relation::Own);
+    pair(&studio, &two.a, ANA, "me", Relation::Own);
+    let kit = agent(&studio, "p2-reuse-kit", true);
+    // A second person, who shares an agent under the same name as mine.
+    let cal = computer();
+    pair(&two.a, &cal, CAL, "cal", Relation::Other);
+    pair(&cal, &two.a, ANA, "ana", Relation::Other);
+    let caller = agent(&cal, "p2-reuse-cal", false);
+    share(&two.a, CAL, &cal, &[&two.ada.name]);
+    share(&cal, ANA, &two.a, &[&caller.name, &kit.name]);
+    let (at_studio, reached_studio) = address_of(&studio, &two.a).await;
+    let (at_cal, reached_cal) = address_of(&cal, &two.a).await;
+    let (at_a, _) = address_of(&two.a, &cal).await;
+    cal.state.lan_discovery.seed_peers_for_test(vec![at_a]);
+    two.a.state.lan_discovery.seed_peers_for_test(vec![at_studio, at_cal]);
+    // My other computer goes by the first person's handle.
+    let mut own = two.a.wan.lan_pairing_get(&studio.id).unwrap().unwrap();
+    own.host_hint = "bea".into();
+    own.nickname = String::new();
+    two.a.wan.lan_pairing_put(&own).unwrap();
+    // The second person's message, whose id is theirs to choose.
+    let sent = send(&cal, &caller.by(), &format!("{}@ana", two.ada.name), "hello from cal", None).await;
+    assert_eq!(sent["success"], true, "{sent}");
+    line(&mut two.ada, "hello from cal").await;
+    let msgid = sent["request_id"].as_str().unwrap().to_string();
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", kit.name), "for my own computer", Some(&msgid)).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    assert!(answer["route_note"].as_str().unwrap().contains("your own computer bea"), "{answer}");
+    assert_eq!(reached_studio.lock().unwrap().len(), 1);
+    assert!(reached_cal.lock().unwrap().is_empty(), "the second person was sent nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_sent_while_the_pairings_cannot_be_read() {
+    let two = two_people("p2-unread").await;
+    let db = rusqlite::Connection::open(two.a._dir.path().join("wan.db")).unwrap();
+    db.execute("DROP TABLE lan_pairings", []).unwrap();
+
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "hello", None).await;
+
+    assert_eq!(answer["success"], false, "{answer}");
+    assert!(answer["error"].as_str().unwrap().contains("your pairings cannot be read"), "{answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn my_persons_words_are_not_sent_with_a_message_to_another_person() {
+    let mut two = two_people("p2-terms").await;
+    // What my person typed to the sending agent, which the message asks to quote.
+    let typed_at = now() - 30;
+    crate::backend::jekt_quotes::record(&two.ada.name, "person", "tell them", typed_at);
+    let terms = agentmux_common::message_terms::MessageTerms { quote_of: Some(typed_at.to_string()), task: Some("#7".into()), ..Default::default() };
+    let req = InjectionRequest {
+        target_agent: format!("{}@bea", two.bo.name),
+        source_agent: Some(two.ada.name.clone()),
+        message: "with terms".into(),
+        request_id: Some(uuid::Uuid::new_v4().to_string()),
+        terms: Some(Box::new(terms)),
+        ..Default::default()
+    };
+
+    let answer = crate::server::reactive::deliver(&two.a.state, ReactiveAuthVia::FullAuthKey, &two.ada.uid, req).await;
+
+    assert_eq!((answer["success"].as_bool(), answer["quote_left_off"].as_bool()), (Some(true), Some(true)), "{answer}");
+    line(&mut two.bo, "with terms").await;
+    let sent = two.reached_b.lock().unwrap()[0].clone();
+    assert!(sent["terms"]["quote_of"].is_null(), "{sent}");
+    assert_eq!(sent["terms"]["task"], "#7", "the rest of what was asked goes: {sent}");
 }
 
 /// The person rows kept for `b`'s agent `bo`.
