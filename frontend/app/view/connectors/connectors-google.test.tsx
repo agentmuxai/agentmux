@@ -123,6 +123,9 @@ describe("the open Google tile", () => {
         // Drive still works with one of three.
         expect(rowState("drive")).toBe("On for ok@example.com, Needs sign-in again · me@example.com, Couldn't connect · work@example.com");
         expect(rowState("calendar")).toBe("Off");
+        // Each address is its own shortenable piece, in the order the words name them.
+        const named = [...row("drive").querySelectorAll(".google-row-who")].map((n) => n.textContent);
+        expect(named).toEqual(["ok@example.com", "me@example.com", "work@example.com"]);
         // It is still the service it was granted: the row manages it, and does not offer to turn it on.
         expect(within(region).getByRole("button", { name: "Manage Gmail" })).toBeTruthy();
     });

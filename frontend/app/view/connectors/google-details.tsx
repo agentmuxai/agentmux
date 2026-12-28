@@ -337,6 +337,9 @@ function answerDeleteWithItsLine(model: IdentityViewModel, accounts: Accessor<Ac
 /** A sign-in that has run out or failed: agents can use nothing through it. */
 const lost = (a: Account) => ["warn", "error"].includes(accountState(a).tone);
 
+/** The sign-ins that work, then the lapsed ones: the order a service row names them in, in its words and its pieces. */
+const workingFirst = (list: Account[]) => [...list.filter((a) => !lost(a)), ...list.filter(lost)];
+
 export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const accounts = () => props.entry().accounts;
     const signIns = () => accounts().filter((a) => !isGeminiAccount(a));
@@ -376,7 +379,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     };
     const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && onFor(row).length === 0;
     const namedIn = (row: GoogleRow) =>
-        (row === "gemini" ? gemini() : row === "vertex" ? [] : onFor(row)).map((a) => accountLabel(a, accounts()));
+        (row === "gemini" ? gemini() : row === "vertex" ? [] : workingFirst(onFor(row))).map((a) => accountLabel(a, accounts()));
     const press = (row: GoogleRow, element: Element) => {
         // Set up and Manage open the row.
         if (!turnsOn(row)) return props.toggleRow(row);
