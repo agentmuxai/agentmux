@@ -196,6 +196,7 @@ function desktopOnlyApi() {
                 "toggleFloatingMaximize",
                 "setFloatingAlwaysOnTop",
                 "setModalOpen",
+                "setTabAreas",
                 "getFloatingRedockTarget",
                 "updateFloatingRedockHover",
                 "clearFloatingRedockHover",
