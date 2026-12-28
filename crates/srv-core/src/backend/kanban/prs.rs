@@ -13,8 +13,9 @@
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
 //!   repository merged. A card that names no repository is judged like one of another
 //!   repository: no other linked pull request is still open or was closed unmerged, and the
-//!   agent who handed the task in linked it. While closing on merge is on and the task is in Review, those
-//!   other rows are read from GitHub before that check, each on its own wait. Off with the setting
+//!   agent who handed the task in linked it. While closing on merge is on, the task is in Review, and this
+//!   merge can still accept the task, those other rows are read from GitHub before that check, each on its
+//!   own wait. Off with the setting
 //!   `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
@@ -398,8 +399,17 @@ fn unfinished_siblings_of(identity: &Store, work_id: &str, merging: &PrRef) -> V
 }
 
 /// The rows to read before a merge can accept the task. Closing on merge has to be on, and the task
-/// has to be in Review: anywhere else the read cannot accept it.
-fn siblings_to_read(identity: &Store, work_id: &str, merging: &PrRef, close: bool) -> Vec<PrRef> {
+/// has to be in Review. The cheap checks [`close_merged`] makes before it looks at the other rows
+/// come first: a reopened task, one brought back since the merge, done criteria a merge does not
+/// meet, or a merging row someone else linked, cannot accept the task, so the read would only spend
+/// the hourly budget.
+fn siblings_to_read(
+    identity: &Store,
+    work_id: &str,
+    merging: &PrRef,
+    close: bool,
+    merged_ms: i64,
+) -> Vec<PrRef> {
     if !close {
         return Vec::new();
     }
@@ -407,7 +417,41 @@ fn siblings_to_read(identity: &Store, work_id: &str, merging: &PrRef, close: boo
     if task.item.state != work_state::REVIEW {
         return Vec::new();
     }
+    if !merge_can_still_accept(identity, work_id, merging, &task, merged_ms) {
+        return Vec::new();
+    }
     unfinished_siblings_of(identity, work_id, merging)
+}
+
+/// Whether [`close_merged`] could still accept this merge without reading the other rows. The task's
+/// own repository does not need the linker. Another repository, and a card that names none, does.
+fn merge_can_still_accept(
+    identity: &Store,
+    work_id: &str,
+    merging: &PrRef,
+    task: &BoardTask,
+    merged_ms: i64,
+) -> bool {
+    if identity.work_reopened(work_id).unwrap_or(true) || brought_back(identity, work_id, merged_ms) {
+        return false;
+    }
+    if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
+        return false;
+    }
+    if of_the_tasks_repo(&task.card.repo, &merging.repo) {
+        return true;
+    }
+    let Ok(prs) = identity.work_card_prs(work_id) else { return false };
+    prs.iter()
+        .find(|row| row.repo.eq_ignore_ascii_case(&merging.repo) && row.number == merging.number)
+        .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
+}
+
+/// Reopened or sent back at or after the merge: newer word on the task than the merge is.
+fn brought_back(identity: &Store, work_id: &str, merged_ms: i64) -> bool {
+    identity
+        .work_events(work_id, 200)
+        .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms))
 }
 
 /// Whether this pull request is in the repository the card names. A card that names none is not its
@@ -440,11 +484,7 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
     if identity.work_reopened(work_id).unwrap_or(true) {
         return false;
     }
-    // Reopened or sent back after the merge: that is newer word on the task than the merge is.
-    let brought_back = identity
-        .work_events(work_id, 200)
-        .is_ok_and(|all| all.iter().any(|e| matches!(e.kind.as_str(), "reopened" | "sent_back") && e.at >= merged_ms));
-    if brought_back {
+    if brought_back(identity, work_id, merged_ms) {
         return false;
     }
     let Some(task) = identity.work_board_get(work_id).ok().flatten() else { return false };
@@ -597,6 +637,7 @@ async fn refresh_unfinished_siblings(
     work_id: &str,
     merging: &PrRef,
     close: bool,
+    merged_ms: i64,
 ) -> bool {
     if !close {
         return false;
@@ -605,7 +646,7 @@ async fn refresh_unfinished_siblings(
         let identity = Arc::clone(identity);
         let work_id = work_id.to_string();
         let merging = merging.clone();
-        tokio::task::spawn_blocking(move || siblings_to_read(&identity, &work_id, &merging, true))
+        tokio::task::spawn_blocking(move || siblings_to_read(&identity, &work_id, &merging, true, merged_ms))
             .await
             .unwrap_or_default()
     };
@@ -705,7 +746,7 @@ async fn note_merged_pr(
     merged_ms: i64,
     close: bool,
 ) -> bool {
-    let refreshed = refresh_unfinished_siblings(client, identity, checked, work_id, pr, close).await;
+    let refreshed = refresh_unfinished_siblings(client, identity, checked, work_id, pr, close, merged_ms).await;
     let identity = Arc::clone(identity);
     let mstore = Arc::clone(mstore);
     let work_id = work_id.to_string();

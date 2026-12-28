@@ -797,11 +797,56 @@ fn a_sibling_is_read_only_when_the_merge_can_accept_the_task() {
     s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
     let merging = PrRef { repo: "o/engine".into(), number: 7 };
     assert_eq!(unfinished_siblings_of(&s, "t", &merging).len(), 1, "the row is still unfinished");
-    assert!(siblings_to_read(&s, "t", &merging, true).is_empty(), "the task is not in Review");
+    assert!(siblings_to_read(&s, "t", &merging, true, 8000).is_empty(), "the task is not in Review");
     let attempt = claim_as(&s, "ada", "uid-a", 2700);
     hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
-    assert!(siblings_to_read(&s, "t", &merging, false).is_empty(), "closing on merge is off");
-    assert_eq!(siblings_to_read(&s, "t", &merging, true).len(), 1);
+    assert!(siblings_to_read(&s, "t", &merging, false, 8000).is_empty(), "closing on merge is off");
+    assert_eq!(siblings_to_read(&s, "t", &merging, true, 8000).len(), 1);
+}
+
+#[test]
+fn a_sibling_is_not_read_when_the_merge_cannot_accept_the_task() {
+    use crate::backend::storage::work_done_rules::PointKind;
+    let merging = PrRef { repo: "o/engine".into(), number: 7 };
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-b", 2500);
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    let attempt = claim_as(&s, "ada", "uid-a", 2700);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    assert!(siblings_to_read(&s, "t", &merging, true, 8000).is_empty(), "someone else linked it");
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    let attempt = claim_as(&s, "ada", "uid-a", 2700);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    s.work_done_set("t", &[(PointKind::Evidence, "the notes".into())], false).unwrap();
+    assert!(siblings_to_read(&s, "t", &merging, true, 8000).is_empty(), "a point is still unmet");
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    let attempt = claim_as(&s, "ada", "uid-a", 2700);
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    assert!(s.work_accept("t", 4000).unwrap().is_some());
+    assert!(s.work_reopen("t", 5000).unwrap().is_some());
+    history(&s, "t", "reopened", "done", "review", "", 5000);
+    assert!(siblings_to_read(&s, "t", &merging, true, 8000).is_empty(), "a reopened task waits for a person");
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "uid-a", 2500);
+    s.work_card_pr_link("t", "o/app", 3, PrSource::Event, 2600).unwrap();
+    let first = claim_as(&s, "ada", "uid-a", 2700);
+    hand_in(&s, "t", "ada", "uid-a", first, 3000);
+    send_back(&s, "t", 5000);
+    let second = claim_as(&s, "ada", "uid-a", 6000);
+    hand_in(&s, "t", "ada", "uid-a", second, 6500);
+    assert!(siblings_to_read(&s, "t", &merging, true, 4500).is_empty(), "sent back after the merge");
+    assert_eq!(siblings_to_read(&s, "t", &merging, true, 7000).len(), 1, "a later merge is still this holder's");
 }
 
 #[test]
