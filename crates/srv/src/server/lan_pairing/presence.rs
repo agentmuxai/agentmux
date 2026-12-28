@@ -56,7 +56,7 @@ pub(crate) fn changes(known: &mut HashMap<String, bool>, seen: &[Seen], now: i64
 
 /// The installs on the network now: announced with an address, and not stopped answering.
 pub(crate) fn on_network(state: &AppState) -> Vec<String> {
-    let polled = agentmux_common::time::now_secs_u64();
+    let polled = state.lan_discovery.polled_at();
     state.lan_discovery.get_all_instances().into_iter().filter(|p| !p.address.is_empty() && !p.stopped_answering(polled)).map(|p| p.install_id).collect()
 }
 

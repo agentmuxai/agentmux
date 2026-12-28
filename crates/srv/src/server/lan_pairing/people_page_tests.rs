@@ -281,3 +281,24 @@ async fn what_cannot_be_shared_is_named_and_two_agents_of_one_name_are_shared_by
     assert_eq!(done, ops::Shares { shared: vec![first_slug, second_slug], not_shared: vec![] });
     assert_eq!(wan.lan_shares_get(PAT, "agent").unwrap().len(), 2, "one share for each agent, however it was asked for");
 }
+
+#[tokio::test]
+async fn an_agent_of_another_channel_is_shared_and_what_was_shared_stays() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let (id, _) = make_pairing(&state, Relation::Other, 195, PAT).await;
+    let dir = tempfile::tempdir().unwrap();
+    let registry = crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap();
+    let data = crate::registry::DefinitionRecordV1 { id: "uid-elsewhere".into(), name: "Elsewhere".into(), provider: "claude".into(), ..Default::default() };
+    registry.upsert(&crate::registry::DefinitionRecord { schema_version: crate::registry::DEF_MAX_SUPPORTED_SCHEMA, data }).unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(registry));
+    wan.lan_shares_set(PAT, "agent", &["gone-agent".to_string()], 1).unwrap();
+    let me = crate::server::lan_pairing::me(&state).await.unwrap();
+
+    let asked = ["Elsewhere".to_string(), "gone-agent".to_string()];
+    let done = ops::share(&state, &me, &id, &asked).await.unwrap();
+
+    assert!(done.not_shared.is_empty(), "{done:?}");
+    assert_eq!(done.shared.len(), 2, "{done:?}");
+    assert_eq!(wan.lan_shares_get(PAT, "agent").unwrap().len(), 2);
+}

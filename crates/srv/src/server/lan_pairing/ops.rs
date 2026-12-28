@@ -269,6 +269,9 @@ fn shared_agent(state: &AppState, asked: &str) -> Option<SharedAgent> {
     }
     match defs.as_slice() {
         [def] => {
+            // An agent made in another channel has no row here until it first runs: it gets one now, as that run would.
+            let _ = state.mstore.agent_row_ensure_local(&def.id);
+            let def = state.mstore.agent_def_get(&def.id).ok().flatten().unwrap_or_else(|| def.clone());
             let slug = def.slug.trim();
             if slug.is_empty() || !crate::server::actor::uid_owns_name(&state.mstore, &def.id, slug) {
                 return None;
@@ -303,6 +306,7 @@ pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[
     }
     let mut agents: Vec<SharedAgent> = Vec::new();
     let mut out = Shares::default();
+    let before = wan.lan_shares_get(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT).unwrap_or_default();
     for asked in names.iter().take(MAX_SHARED).map(|n| n.trim()).filter(|n| !n.is_empty()) {
         match shared_agent(state, asked) {
             Some(agent) if out.shared.iter().any(|n| n.eq_ignore_ascii_case(&agent.name)) => {}
@@ -310,7 +314,15 @@ pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[
                 out.shared.push(agent.name.clone());
                 agents.push(agent);
             }
-            None => out.not_shared.push(asked.to_string()),
+            // Save replaces the whole list, so one shared already and not found now stays shared until it is unticked.
+            None => match before.iter().find(|n| n.eq_ignore_ascii_case(asked)) {
+                Some(name) => {
+                    let key = state.mstore.agent_lan_public_key_load(name).ok().flatten();
+                    agents.extend(key.map(|key| SharedAgent { name: name.clone(), key }));
+                    out.shared.push(name.clone());
+                }
+                None => out.not_shared.push(asked.to_string()),
+            },
         }
     }
     wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &out.shared, now()).map_err(|e| e.to_string())?;

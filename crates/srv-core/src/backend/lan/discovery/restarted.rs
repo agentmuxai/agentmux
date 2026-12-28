@@ -10,6 +10,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -80,6 +81,8 @@ pub(super) struct Answers {
     two_addresses: Mutex<HashSet<String>>,
     /// Wakes the poll before its time.
     again: Notify,
+    /// When the last round of polls ended (seconds), 0 before any.
+    round_at: AtomicU64,
 }
 
 /// Whether `e` has answered and has not stopped.
@@ -160,6 +163,7 @@ impl Answers {
                 Some(Silent::Other | Silent::NotAsked) => {}
             }
         }
+        self.note_round(agentmux_common::time::now_secs_u64(), instances);
         let mut unanswered = self.unanswered.lock();
         let all: Vec<LanInstance> = instances.values().cloned().collect();
         let mut gone = Vec::new();
@@ -179,6 +183,16 @@ impl Answers {
         // Still asked for a sender's key, and probed, for a while.
         recent_peers::remember(gone, agentmux_common::time::now_secs_u64());
         dropped
+    }
+
+    /// A round of polls ends at `now`. After a stretch with none (this computer was asleep), each entry that answered
+    /// at the round before gets its three rounds again.
+    fn note_round(&self, now: u64, instances: &mut HashMap<String, LanInstance>) {
+        let before = self.round_at.swap(now, Ordering::Relaxed);
+        if before > 0 && now.saturating_sub(before) > SILENT_AFTER_SECS {
+            let answering = |e: &&mut LanInstance| e.last_polled_ok > 0 && !e.stopped_answering(before);
+            instances.values_mut().filter(answering).for_each(|e| e.last_polled_ok = now);
+        }
     }
 
     fn note_addresses(&self, instances: &HashMap<String, LanInstance>, unanswered: &HashMap<Endpoint, u32>) {
@@ -206,6 +220,13 @@ impl Answers {
 }
 
 impl LanDiscoveryController {
+    /// The time silence is counted to ([`LanInstance::stopped_answering`]): when the last round of polls ended, so that
+    /// a stretch with none counts against nobody; now before any round.
+    pub fn polled_at(&self) -> u64 {
+        let last = self.slot.read().as_ref().map_or(0, |d| d.probe_state.answers.round_at.load(Ordering::Relaxed));
+        if last > 0 { last } else { agentmux_common::time::now_secs_u64() }
+    }
+
     /// The entries that are listed or chosen as a target: all of them but those a later start has replaced. A check of
     /// who a request goes to or comes from reads [`Self::get_all_instances`].
     pub fn listed_instances(&self) -> Vec<LanInstance> {

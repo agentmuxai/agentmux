@@ -36,7 +36,7 @@ pub(crate) async fn list_impl(state: &AppState) -> Result<LanComputersResult, St
         }
     }
     let own = crate::server::lan_gate::origin::own_install_id(state);
-    let now = agentmux_common::time::now_secs_u64();
+    let now = state.lan_discovery.polled_at();
     for found in state.lan_discovery.get_all_instances() {
         if found.install_id.is_empty() || own.as_deref() == Some(found.install_id.as_str()) {
             continue;

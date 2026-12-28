@@ -1160,3 +1160,25 @@ async fn a_send_refused_for_an_agent_that_is_gone_leaves_the_view_waiting_withou
     host.state.reactive_handler.register_agent(&agent.name, &agent.block_id, None).unwrap();
     until_connection(&pane, |c| *c == Connection::Live).await;
 }
+
+/// Which row is which does not go by when each was made: the list's own row unticks the computer though it reads as the
+/// older of the two.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_lists_own_row_unticks_the_computer_whatever_its_age_reads() {
+    let (host, own, mine) = host_with_my_computer();
+    host.allow_computers(true);
+    let dir = tempfile::tempdir().unwrap();
+    let (peers, _tokens) = peers_in(dir.path());
+    let linked = pair_by_link(peers, &link_to(&host), "laptop").await.unwrap();
+    tick(&host, &mine, true, true).await;
+    connect(peers, &host, &own, &SEED).await.unwrap();
+    let store = &host.state.mstore;
+    let row = store.viewer_device_list().unwrap().into_iter().find(|d| d.device_id != linked.device_id).unwrap();
+    store.viewer_device_delete(&row.device_id).unwrap();
+    store.viewer_device_insert_kind(&row.device_id, "hash", &row.device_name, &row.device_key, 1, row.kind).unwrap();
+
+    let (_, told) = crate::server::app_api::viewer::remove_impl(&host.state, &row.device_id).unwrap();
+
+    assert_eq!(told.as_deref(), Some(mine.as_str()));
+    assert!(!crate::server::lan_computers::identity(&host.state).unwrap().lan_grant_get(&mine).unwrap().watch);
+}

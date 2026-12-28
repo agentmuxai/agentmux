@@ -323,6 +323,20 @@ describe("a paired machine", () => {
         await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["clare", "masty", "gone"]));
     });
 
+    it("keeps the list it read when a later read fails", async () => {
+        let reads = 0;
+        const act = vi.fn(async () => {
+            if (reads++ > 0) throw new Error("no answer");
+            return { pairings: [pairing()] };
+        });
+        const state = createPairingState(act, false);
+        await waitFor(() => expect(state.loaded()).toBe(true));
+        await state.refresh();
+        expect(reads).toBe(2);
+        expect(state.error()).toBe("");
+        expect(state.list().pairings).toHaveLength(1);
+    });
+
     it("reads the list again while it is open, so when a computer was last seen stays true", async () => {
         vi.useFakeTimers();
         try {

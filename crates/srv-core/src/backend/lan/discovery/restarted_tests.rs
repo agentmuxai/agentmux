@@ -142,3 +142,19 @@ fn an_entry_that_is_no_longer_asked_has_not_stopped_answering() {
     assert!(apply_poll(&mut silent, Err(Silent::NotAsked), 1_100), "it changed");
     assert!(!silent.stopped_answering(1_100), "not asked: nothing is known either way");
 }
+
+#[test]
+fn a_stretch_with_no_rounds_is_not_counted_as_silence() {
+    let answers = Answers::default();
+    let asleep = agentmux_common::time::now_secs_u64() - 600;
+    let answering = entry("192.0.2.1", 29700, "k", 1, asleep);
+    let quit = entry("192.0.2.2", 29700, "j", 1, asleep - 600);
+    let mut instances = table(&[("one", &answering), ("two", &quit)]);
+    answers.round_at.store(asleep, Ordering::Relaxed);
+
+    answers.round(&[], &mut instances);
+
+    let now = agentmux_common::time::now_secs_u64();
+    assert!(!instances["one"].stopped_answering(now), "it gets its three rounds");
+    assert!(instances["two"].stopped_answering(now), "it had stopped before");
+}

@@ -8,6 +8,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createPairingState, type PairingAction, type PairingList } from "@/app/lan-pairing/lan-pairing-state";
 import { PairedMachines } from "./paired-machines";
 
+vi.mock("@/app/store/agent-names", () => ({
+    followAgentNames: () => {},
+    agentRoster: () => [{ id: "uid-ada", slug: "demo-ada", name: "Demo Ada" }],
+}));
+
 afterEach(cleanup);
 
 const pat = { install_id: "amx-pat", host: "pats-laptop", person_id: "loc:2", name: "Pat", nickname: "", relation: "other" as const, made: "code" as const, paired_at: 1, last_seen_at: 1, shared: [], shared_with_me: [] };
@@ -62,6 +67,11 @@ describe("Paired machines", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it("says what is shared by the agent's name", async () => {
+        open({ pairings: [{ ...pat, shared: ["demo-ada"] }] as PairingList["pairings"] });
+        expect((await screen.findByTestId("lan-pair-shared")).textContent).toContain("Demo Ada");
     });
 
     it("offers no Share here: sharing is chosen where the agents are", async () => {

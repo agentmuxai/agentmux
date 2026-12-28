@@ -4,6 +4,7 @@
 // A machine this one is paired with: what it is called here, whose it is, what is shared with it, and Unpair as a panel inside the row, never
 // a modal (docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 6.2 and 8).
 
+import { agentRoster } from "@/app/store/agent-names";
 import "./lan-pairing.scss";
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
@@ -32,6 +33,9 @@ function agentFor(agents: ShareAgent[], entry: string): ShareAgent | undefined {
 }
 
 const nameOf = (agents: ShareAgent[], entry: string) => agentFor(agents, entry)?.name ?? entry;
+
+/** This machine's agents as the window knows them: what Share offers, and what a share's entry is called. */
+export const rosterAgents = (): ShareAgent[] => agentRoster().map((a) => ({ id: a.slug || a.id, name: a.name?.trim() || a.slug || a.id }));
 
 /** The agents of this machine to choose from, and Save: what this person's machine may reach. The whole list is sent, so it can also be emptied. */
 function SharePanel(props: { p: Pairing; agents: ShareAgent[]; actor: PairingActor; onDone: (notShared: string[]) => void }): JSX.Element {
@@ -122,13 +126,15 @@ export function PairedRow(props: {
     actor: PairingActor;
     /** This machine's agents, for Share; without them there is no Share. */
     agents?: ShareAgent[];
+    /** To say what is shared by name where there is no Share. */
+    names?: ShareAgent[];
     /** What my computers may do here; a row of my own computer opens its ticks. */
     computers?: Computers;
 }): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
     const [notShared, setNotShared] = createSignal<string[]>([]);
-    const shared = () => props.p.shared.map((entry) => nameOf(props.agents ?? [], entry));
+    const shared = () => props.p.shared.map((entry) => nameOf(props.agents ?? props.names ?? [], entry));
     const own = () => props.p.relation === "own";
     const tick = useTick(REREAD_MS);
     const seen = () => (tick(), formatRelativeTime(props.p.last_seen_at * 1000, Date.now()));

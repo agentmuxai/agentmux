@@ -8,7 +8,8 @@
  * Spec: docs/specs/SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE_2026_12_07.md sections 4 and 8.
  */
 
-import { followAgentNames, agentRoster } from "@/app/store/agent-names";
+import { rosterAgents } from "@/app/lan-pairing/lan-pairing-row";
+import { followAgentNames } from "@/app/store/agent-names";
 import { LanPairingPanel } from "@/app/lan-pairing/lan-pairing-panel";
 import { attentionCount, incomingRequests } from "@/app/lan-pairing/lan-pairing-model";
 import { createPairingState, pairingAvailable, type PairingState } from "@/app/lan-pairing/lan-pairing-state";
@@ -61,13 +62,12 @@ export function PairingBadge(props: { count: Accessor<number> }): JSX.Element {
 
 /** The popover's pairing block. */
 export function PairingRows(props: { p: HostPopoverPanelProps }): JSX.Element {
-    const agents = () => agentRoster().map((a) => ({ id: a.slug || a.id, name: a.name?.trim() || a.slug || a.id }));
     return (
         <Show when={props.p.pairing}>
             {(state) => {
                 // The agents to choose from for Share: only a window that can pair needs them.
                 followAgentNames();
-                return <LanPairingPanel state={state()} peers={props.p.lanInstances} agents={agents} />;
+                return <LanPairingPanel state={state()} peers={props.p.lanInstances} agents={rosterAgents} />;
             }}
         </Show>
     );

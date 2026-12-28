@@ -11,8 +11,9 @@ import { useTick } from "@/app/hook/useTick";
 import { t } from "@/app/i18n/i18n";
 import { REREAD_MS } from "@/app/lan-pairing/lan-computers";
 import { createActor } from "@/app/lan-pairing/lan-pairing-actor";
-import { PairedRow } from "@/app/lan-pairing/lan-pairing-row";
+import { PairedRow, rosterAgents } from "@/app/lan-pairing/lan-pairing-row";
 import { createPairingState, pairingAvailable, type PairingState } from "@/app/lan-pairing/lan-pairing-state";
+import { followAgentNames } from "@/app/store/agent-names";
 import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { settingEntry } from "../settings-model";
 
@@ -55,6 +56,7 @@ export function PairedMachines(props: { state?: PairingState }): JSX.Element {
     const state = props.state ?? (pairingAvailable() ? createPairingState() : undefined);
     if (!state) return <></>;
     const actor = createActor(state);
+    followAgentNames();
     // When a computer was last seen is as true as the last read.
     const tick = useTick(REREAD_MS);
     createEffect(on(tick, () => void state.refresh(), { defer: true }));
@@ -74,7 +76,7 @@ export function PairedMachines(props: { state?: PairingState }): JSX.Element {
                     </Notice>
                 </Show>
                 <Show when={state.list().pairings.length > 0} fallback={<div class="setting-devices-empty">{t("settings.devices.pairedMachines.none")}</div>}>
-                    <For each={state.list().pairings}>{(p) => <PairedRow p={p} actor={actor} />}</For>
+                    <For each={state.list().pairings}>{(p) => <PairedRow p={p} actor={actor} names={rosterAgents()} />}</For>
                 </Show>
             </Show>
         </div>
