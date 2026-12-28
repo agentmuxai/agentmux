@@ -68,6 +68,23 @@ a.link-icon {
         --link-glyph: "\f08e"; // arrow-up-right-from-square
     }
 
+    // An agent whose harness is known wears its logo instead of the robot (agent-marks.ts draws it, filling this box).
+    // Like the glyphs, the box is set on the text's baseline in the icon font's own metrics, so it sits the same beside
+    // every font, and it takes no width of its own.
+    &--agent[data-harness] {
+        padding-inline-start: 1.25em;
+
+        &::before {
+            content: "\2060" / "";
+            padding-inline-start: 1em;
+            margin-inline-end: -1em;
+            inset-inline-start: -1.25em;
+            top: 0.08em;
+            font-size: 1em;
+            letter-spacing: normal;
+        }
+    }
+
     // A name that does not resolve is text; a picture or a button to load one is its own sign; and a card's chip
     // already has its status dot before the name.
     &.entity-link--dead,

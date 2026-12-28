@@ -34,6 +34,7 @@ const HTML = `<!doctype html><meta charset="utf-8"><style>body{font:14px/20px mo
 <div id="bare">some words before <a href="x">a link of several words</a> after</div>
 <div id="with">${WORDS}</div>
 <div id="kinds">${KINDS.map((k) => `<div><a class="link-icon link-icon--${k}" href="x">name</a></div>`).join("")}</div>
+<div id="logo"><a class="link-icon link-icon--agent" data-harness="claude" href="x">name</a></div>
 <script>
 document.fonts.load('14px "Font Awesome 6 Free"', "\\uf544").then(() => document.fonts.load('14px "Font Awesome 6 Brands"', "\\uf09b")).then(() => {
 const firstWord = (a) => { const r = document.createRange(); r.setStart(a.firstChild, 0); r.setEnd(a.firstChild, 1); return r.getBoundingClientRect(); };
@@ -53,7 +54,19 @@ const shown = document.querySelector("#with a");
 // How far past the link's padding its first letter starts: the icon's own width, which should be none.
 const widths = {};
 for (const a of document.querySelectorAll("#kinds a")) widths[a.classList[1]] = Math.round((firstWord(a).left - a.getBoundingClientRect().left - parseFloat(getComputedStyle(a).paddingLeft)) * 10) / 10;
+const logo = document.querySelector("#logo a");
+const box = getComputedStyle(logo, "::before");
+const em = parseFloat(getComputedStyle(logo).fontSize);
 const result = {
+  logo: {
+    content: box.content,
+    position: box.position,
+    align: box.verticalAlign,
+    // In the link's ems: the box's width, what it takes of the line, and the room the link leaves for it.
+    width: parseFloat(box.paddingLeft) / em,
+    advance: (parseFloat(box.paddingLeft) + parseFloat(box.marginLeft) + parseFloat(box.marginRight)) / em,
+    room: parseFloat(getComputedStyle(logo).paddingLeft) / em,
+  },
   split,
   hidden,
   copied: selection.toString(),
@@ -76,6 +89,7 @@ interface Measured {
     align: string;
     widths: Record<string, number>;
     heights: [number, number];
+    logo: { content: string; position: string; align: string; width: number; advance: number; room: number };
 }
 
 describe.skipIf(!BROWSER)("the icon before a link", () => {
@@ -100,6 +114,11 @@ describe.skipIf(!BROWSER)("the icon before a link", () => {
         expect(measured.align).toBe("baseline");
         expect(measured.content).not.toBe("none");
         expect(measured.heights[1]).toBe(measured.heights[0]);
+    });
+
+    it("is a box for a harness's logo where the harness is known, set the same way", () => {
+        expect(measured.logo.content).not.toContain("\uf544");
+        expect(measured.logo).toMatchObject({ position: "relative", align: "baseline", width: 1, advance: 0, room: 1.25 });
     });
 
     it("is not part of the copied text", () => {
