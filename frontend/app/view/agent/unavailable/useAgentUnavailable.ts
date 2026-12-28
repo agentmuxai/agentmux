@@ -249,7 +249,7 @@ function readFacts(args: {
             opts.providerId() === "agy" &&
             !routeChosenByHand(meta?.["cmd:env"]) &&
             (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.address?.()?.value ? undefined : opts.account.authEmail()) === "workspace"),
-        turnRunning: workingFromPhase(phase),
+        turnRunning: workingFromPhase(phase) || (opts.offline.releasing?.() ?? false),
         heldAutoReleases: opts.offline.willAutoRelease(),
     };
 }
