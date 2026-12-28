@@ -473,6 +473,24 @@ fn deliver_by_uid(state: &AppState, req: &InjectionRequest, uid: &str, replay: &
     }
 }
 
+/// The UID of the agent whose pane a delivery to `target` reaches, when one answers here.
+pub(super) fn pane_uid(state: &AppState, target: &str) -> Option<String> {
+    use crate::backend::reactive::handler::LookupOutcome;
+    let route = crate::backend::reactive::sanitize::route_name(target)?;
+    match state.reactive_handler.lookup_delivery_target(&route) {
+        LookupOutcome::One(reg) => reg.uid,
+        _ => None,
+    }
+}
+
+/// The UID and slug of the agent a message to `target` is for: the one whose pane a delivery would reach (`pane_uid`),
+/// else the one defined here that the name means. The two can differ: "Noa-2" reaches the pane of the agent now named
+/// "Noa 2", while one renamed from it still has the id `noa-2`. So whatever holds, starts or refuses by a name asks this,
+/// where a pane may answer to it. BLOCKING.
+pub(super) fn meant_here(mstore: &crate::backend::storage::store::Store, pane_uid: Option<&str>, target: &str) -> Option<(String, String)> {
+    pane_uid.and_then(|uid| defined_here(mstore, uid)).or_else(|| defined_here(mstore, target))
+}
+
 /// [`hold_for_absent_target`], with the reset time of a usage limit for the
 /// answer (`held_until_ms`).
 async fn hold_with_reason(
@@ -490,9 +508,9 @@ async fn hold_with_reason(
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     let mstore = state.mstore.clone();
+    let pane = pane_uid(state, &req.target_agent);
     let outcome = tokio::task::spawn_blocking(move || {
-        let (uid, _slug) = defined_here(&mstore, &held.target_agent)?;
-        held.target_uid = uid;
+        held.target_uid = meant_here(&mstore, pane.as_deref(), &held.target_agent)?.0;
         Some(held)
     })
     .await
@@ -790,7 +808,7 @@ pub(crate) fn hold_wan_for_unavailable(
     if holding_unavailable(mstore, &reg.block_id).is_none() && !super::jekt_start::waits_for_a_start(mstore, req, &reg.block_id, uid) {
         return false;
     }
-    let Some((uid, _slug)) = defined_here(mstore, &req.target_agent) else {
+    let Some((uid, _slug)) = meant_here(mstore, reg.uid.as_deref(), &req.target_agent) else {
         return false;
     };
     let mut held = held_row(req, id.to_string(), agentmux_common::time::now_ms());

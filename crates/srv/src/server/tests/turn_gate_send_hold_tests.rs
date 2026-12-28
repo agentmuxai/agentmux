@@ -130,3 +130,25 @@ async fn a_message_that_does_not_come_from_an_agent_here_is_not_decided() {
     let hopped = InjectionRequest { forward_hops: 1, ..req };
     assert!(hold_send_in(GateMode::Enforce, &state, "send-hold-uid-6", &hopped).is_none(), "a copy another instance forwarded");
 }
+
+/// The same lookup wherever a pane may answer to the name.
+#[tokio::test]
+async fn a_name_a_pane_answers_to_is_that_panes_agent() {
+    use crate::registry::{AgentSeat, DefinitionStore};
+    let state = test_state();
+    let defs = tempfile::tempdir().unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(DefinitionStore::open(defs.path().join("definitions")).unwrap()));
+    for (id, name) in [("seat-sender", "Seat Sender"), ("seat-noa-2", "Old Seat"), ("seat-noa-2-2", "Seat Noa 2")] {
+        let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+    let seat = |lead: &str| AgentSeat { role: "worker".to_string(), lead: Some(lead.to_string()), ..Default::default() };
+    state.mstore.agent_seat_set("seat-sender", Some(&seat("seat-noa-2"))).unwrap();
+    assert!(is_lead_of(&state, "seat-sender", "Seat-Noa-2"), "no pane answers: the agent the name means");
+
+    state.reactive_handler.register_agent_full("Seat Noa 2", "seat-noa-block", None, 0, Some("seat-noa-2-2"), Some("seat-noa-2-2"), "test").unwrap();
+    assert!(!is_lead_of(&state, "seat-sender", "Seat-Noa-2"));
+    assert!(!is_lead_of(&state, "seat-sender", "seat-noa-2"));
+    state.mstore.agent_seat_set("seat-sender", Some(&seat("seat-noa-2-2"))).unwrap();
+    assert!(is_lead_of(&state, "seat-sender", "Seat-Noa-2"));
+}
