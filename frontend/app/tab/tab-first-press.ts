@@ -1,0 +1,71 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * macOS: the first press on a window that is not in front only brings it forward, so that a click meant for the window
+ * presses nothing in it. A tab is the exception, as in Chrome: it is picked, and dragged, with that same press. The
+ * host answers macOS for the page before the page hears of the press (`ui_tasks/first_press.rs`), so it has to know
+ * beforehand where the tabs are. It takes what it was told only for a page of the same size.
+ */
+
+import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js";
+import { MEASURE_REVEAL, measureTask } from "@/app/element/measure-scheduler";
+import { getApi, modalOpen } from "@/store/global";
+import { isMacOS } from "@/util/platformutil";
+import { tabWrapperRefs } from "./tabbar-dnd";
+
+type Area = [left: number, top: number, width: number, height: number];
+
+/** Where the tabs `tabIds` are on the page, as far as `strip` shows them. */
+function shownTabs(strip: HTMLElement, tabIds: string[]): Area[] {
+    const box = strip.getBoundingClientRect();
+    return tabIds.flatMap((id): Area[] => {
+        const tab = tabWrapperRefs.get(id)?.getBoundingClientRect();
+        if (!tab) return [];
+        const left = Math.max(tab.left, box.left);
+        const width = Math.min(tab.right, box.right) - left;
+        return width > 0 && tab.height > 0 ? [[left, tab.top, width, tab.height]] : [];
+    });
+}
+
+/** Keeps the host told where the tabs of this window's strip are. Call during the strip's setup. */
+export function useFirstPressOnTabs(strip: () => HTMLElement | undefined, tabIds: Accessor<string[]>): void {
+    if (!isMacOS()) return;
+    const windowLabel = new URLSearchParams(window.location.search).get("windowLabel") || "main";
+    let told = "";
+
+    const tell = (tabs: Area[]) => {
+        const areas = { width: window.innerWidth, height: window.innerHeight, tabs };
+        const now = JSON.stringify(areas);
+        if (now === told) return;
+        told = now;
+        getApi()
+            .windows.setTabAreas(windowLabel, areas)
+            .catch((e) => {
+                if (told === now) told = "";
+                console.warn("[tab-first-press] the host doesn't know where the tabs are", e);
+            });
+    };
+
+    onMount(() => {
+        const box = strip();
+        if (!box) return;
+        const look = measureTask(MEASURE_REVEAL, () => tell(modalOpen() ? [] : shownTabs(box, tabIds())));
+        createEffect(on([tabIds, modalOpen], () => look.request()));
+        // The strip's own size also changes with the window's zoom. Tabs that slide or grow are looked at when they are
+        // there. And once more as the window goes to the back, which is when it matters.
+        const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => look.request());
+        sizes?.observe(box);
+        const onStrip = ["scroll", "transitionend"];
+        const onWindow = ["resize", "blur"];
+        for (const event of onStrip) box.addEventListener(event, look.request, { passive: true });
+        for (const event of onWindow) window.addEventListener(event, look.request);
+        onCleanup(() => {
+            look.cancel();
+            sizes?.disconnect();
+            for (const event of onStrip) box.removeEventListener(event, look.request);
+            for (const event of onWindow) window.removeEventListener(event, look.request);
+            tell([]);
+        });
+    });
+}
