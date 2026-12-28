@@ -8,7 +8,10 @@
 
 import { tip } from "@/app/element/tip";
 import { Button, TextInput } from "@/app/element/ui";
+import { createPendingPress } from "@/app/element/ui/pending-press";
+import { UiIcon } from "@/app/element/ui/shared";
 import { t } from "@/app/i18n/i18n";
+import clsx from "clsx";
 import { createSignal, Show, type Accessor, type JSX } from "solid-js";
 import type { RemoteRow } from "./swarm-remote";
 import { isOpenable, openRemoteComputer, openRemoteRow, pairRemoteRow, realOpenDeps, type RemoteOpenDeps } from "./swarm-remote-open";
@@ -66,20 +69,52 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
     };
 }
 
-/** The agent's name on its row: a button (so Enter works) when the row can be opened, plain text when it can't. */
+/**
+ * The agent's name on its row: a button (Enter and Space work) when the row can be opened, plain text when it can't.
+ * An inline element with the button role and the kit's link look, not a `<button>`: a button is one box that cannot
+ * break across lines, and a long name has to wrap like a local one.
+ */
 export function RemoteOpenName(props: { row: RemoteRow; open: RemoteOpenState; children: JSX.Element }): JSX.Element {
+    // What the kit's button does while its action runs, without its element: locked at once, a spinner when the open
+    // is slow, and a word for a screen reader when it is slower still.
+    const press = createPendingPress(
+        () => () => (props.open.busy() ? undefined : props.open.activate()),
+        () => undefined,
+        () => false
+    );
+    const activate = (e: Event) => press.click(e as unknown as Parameters<typeof press.click>[0]);
     return (
         <Show when={props.open.openable()} fallback={props.children}>
-            <Button
-                variant="link"
-                opens
-                class="swarm-remote-agent-open"
+            <span
+                role="button"
+                tabIndex={0}
+                class={clsx(
+                    "ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open",
+                    press.spinning() && "ui-button--spin-over"
+                )}
                 {...tip(t("swarm.remote.open", { agent: props.row.agent.name, host: props.row.section.host }))}
-                disabled={props.open.busy()}
-                onClick={() => props.open.activate()}
+                aria-disabled={props.open.busy() ? "true" : undefined}
+                aria-busy={props.open.busy() || press.pending() ? "true" : undefined}
+                onClick={activate}
+                onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat) activate(e);
+                }}
             >
+                <Show when={press.spinning()}>
+                    <span class="ui-button-spinner" aria-hidden="true">
+                        <UiIcon name="spinner" spin />
+                    </span>
+                </Show>
                 {props.children}
-            </Button>
+                <Show when={press.slow()}>
+                    <span class="ui-button-working" role="status">
+                        {t("ui.button.working")}
+                    </span>
+                </Show>
+            </span>
         </Show>
     );
 }

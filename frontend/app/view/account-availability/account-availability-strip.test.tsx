@@ -130,6 +130,9 @@ describe("AccountAvailabilityStrip", () => {
         move.mockResolvedValue({ moved: [{ block_id: "b1", agent_id: "d1", agent_name: "Naki-2" }], busy: [{ block_id: "b2", agent_id: "d2", agent_name: "Loap-3" }], failed: [] });
         render(() => <AccountAvailabilityStrip />);
         expect(await screen.findByText(/Account Work: out of quota/)).toBeTruthy();
+        // Its words wrap in a narrow pane, and its tooltip says them whole.
+        const words = "Move these agents to another signed-in account";
+        expect(screen.getByRole("button", { name: words }).getAttribute("data-hover-tip")).toBe(words);
         fireEvent.click(screen.getByRole("button", { name: /Move these agents to another signed-in account/ }));
         const picker = screen.getByRole("combobox", { name: "Account to move the agents to" }) as HTMLSelectElement;
         expect(picker.value).toBe("home");

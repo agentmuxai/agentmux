@@ -89,7 +89,7 @@ The row's card is labelled with the name and then the status, and described by t
 | 128 px at 200% zoom (56 px of list) | The row gives up most of its side margin, the checkbox and the Supervisor button may stack, the status takes a line of its own, and tags take one line each. |
 | Wide | Most rows are one line plus the lines under it. |
 | Zoom | Zoom narrows the pane in CSS px, so the width rule applies. |
-| Long status against a long name | The status takes at most 60% and is cut; the full words are in its tooltip and the activity line. "Check now" is its icon alone below 620 px. |
+| Long status against a long name | An unavailable state (out of quota, signed out, route out of credits, provider busy) takes at most 60% and is cut; the full words are in its tooltip and the activity line. "Check now" is its icon alone below 620 px. |
 | A state with something after its word (the age, a question's countdown, "paused") in a narrow pane | It stays on one line wherever a line holds it. Below 160 px a status that does not fit beside the leading controls goes under them. From 160 px it stays at the top right, and what follows the word takes the line under it. Nothing is cut and nothing reaches the leading controls. |
 | Status changes width | It keeps at least 9ch, so "working" and "idle" do not move tags. A longer status ("question 23s", "question · paused") can move the last tag of the first line. |
 | Tags that come and go, or count each second | Numbers are tabular and changing items come last. A row still gains or loses a line when a note appears or leaves; space is not reserved for absent notes. |
