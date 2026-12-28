@@ -47,7 +47,9 @@ pub(crate) async fn resume_preflight(
         &identity_store,
         &cmd.block_id,
     );
-    let mut input = preflight_input_from_meta(&block.meta, bound_config_dir);
+    // An agent with its own model server runs in its private dir, whatever account is bound.
+    let own_dir = crate::backend::spawn_env::endpoint::private_config_dir_of_block(&mstore, &cmd.block_id, &block.meta);
+    let mut input = preflight_input_from_meta(&block.meta, own_dir.or(bound_config_dir));
     let session_id_field = obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
     let block_id = cmd.block_id.clone();
 

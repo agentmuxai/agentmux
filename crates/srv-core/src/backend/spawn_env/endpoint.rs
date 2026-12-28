@@ -97,6 +97,24 @@ pub fn private_config_dir(shared_auth_dir: &str, agent_slug: &str, base_url: &st
     base.join("claude-endpoint").join(format!("{name}-{}", address_key(base_url))).to_string_lossy().into_owned()
 }
 
+/// [`private_config_dir`] beside this computer's shared Claude directory, for the agent `who`.
+fn private_dir_for(who: Option<&Who>, base_url: &str) -> String {
+    let shared = crate::backend::providers::get_provider("claude").and_then(|p| crate::backend::providers::default_auth_dir(p).ok());
+    private_config_dir(&shared.unwrap_or_default(), who.map(|w| w.slug.as_str()).unwrap_or_default(), base_url)
+}
+
+/// The private config directory of the pane `block_id`, when its agent has its own model server: its spawn points the
+/// CLI there ([`guard`]) whatever account is bound, so that is where its session files are. `None` for any other pane.
+pub fn private_config_dir_of_block(
+    mstore: &crate::backend::storage::store::Store,
+    block_id: &str,
+    block_meta: &crate::backend::obj::MetaMapType,
+) -> Option<std::path::PathBuf> {
+    let own = crate::backend::blockcontroller::cmd_env_of(block_meta);
+    let endpoint = requested(&own).filter(|_| is_claude(block_meta))?;
+    Some(private_dir_for(who_of(mstore, block_id, &own).as_ref(), &endpoint.base_url).into())
+}
+
 /// A short, stable key for a server address: the same server written with a different case or a trailing
 /// slash is the same key.
 fn address_key(base_url: &str) -> String {
@@ -261,9 +279,7 @@ pub(crate) async fn guard(
     let done = tokio::task::spawn_blocking(move || {
         let mut env = spawn_env;
         let who = who_of(&mstore, &block, &env);
-        let slug = who.as_ref().map(|w| w.slug.clone()).unwrap_or_default();
-        let shared = crate::backend::providers::default_auth_dir(provider).unwrap_or_default();
-        let dir = private_config_dir(&shared, &slug, &endpoint.base_url);
+        let dir = private_dir_for(who.as_ref(), &endpoint.base_url);
         if let Err(e) = crate::backend::providers::prepare_provider_auth_dir(provider, &dir) {
             tracing::warn!(block_id = %block, dir = %dir, error = %e, "endpoint: could not prepare the agent's private config directory");
         }
