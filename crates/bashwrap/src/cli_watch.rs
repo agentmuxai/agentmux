@@ -41,6 +41,9 @@ static ROOTS_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock
 /// The shell the command runs in. It leads a session of its own.
 #[cfg(unix)]
 static SHELL: std::sync::Mutex<Option<Root>> = std::sync::Mutex::new(None);
+/// What came of looking for the CLI ([`look_for_the_cli`]).
+#[cfg(unix)]
+static FOUND: std::sync::Mutex<Option<tokio::task::JoinHandle<Option<Watch>>>> = std::sync::Mutex::new(None);
 
 /// The CLI among the processes above `own`, and the process it started for this call: `own`, or a shell above it.
 fn cli_above(own: u32, all: &[ProcInfo], is_cli: impl Fn(u32) -> Option<Root>) -> Option<(Root, &ProcInfo)> {
@@ -121,14 +124,25 @@ fn is_gone(process: &Root) -> bool {
     unsafe { libc::kill(pid, 0) == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
 }
 
-/// Comes back once the CLI is gone although the agent still waited for this call, and never otherwise.
-/// `waited_for`: how long the agent waits, `None` for a call to be left alone.
+/// Looks for the CLI, for [`agent_went`]. To be called before anything that takes time: a CLI that is gone by then can't be
+/// told any more, and its command would go on. `waited_for`: how long the agent waits.
 #[cfg(unix)]
-pub(crate) async fn agent_went(waited_for: Option<Duration>) {
-    if let Some(waited_for) = waited_for {
-        let watch = tokio::task::spawn_blocking(move || Watch::start(waited_for)).await.ok().flatten();
-        if let Some(watch) = watch {
-            tracing::info!(target: "bashwrap", cli = watch.cli.pid, "the command ends if the agent goes while it waits for it");
+pub(crate) fn look_for_the_cli(waited_for: Duration) {
+    let found = tokio::task::spawn_blocking(move || {
+        let watch = Watch::start(waited_for)?;
+        tracing::info!(target: "bashwrap", cli = watch.cli.pid, "the command ends if the agent goes while it waits for it");
+        Some(watch)
+    });
+    *FOUND.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+}
+
+/// Comes back once the CLI is gone although the agent still waited for this call, and never otherwise. Never either when
+/// nobody looked for the CLI: the call is to be left alone.
+#[cfg(unix)]
+pub(crate) async fn agent_went() {
+    let found = FOUND.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(found) = found {
+        if let Ok(Some(watch)) = found.await {
             if watch.cli_went().await {
                 return;
             }
@@ -151,14 +165,28 @@ fn in_session(pid: libc::pid_t, shell: libc::pid_t) -> bool {
     unsafe { libc::getsid(pid) == shell }
 }
 
-/// What the command started: all of its shell's session but the shell, also what has a process group of its own, as the
-/// program of `timeout` has. Each one's pid, and whether it still runs. `None` when that can't be told.
+/// A process the command started.
 #[cfg(unix)]
-fn others(shell: libc::pid_t) -> Option<Vec<(libc::pid_t, bool)>> {
+struct Other {
+    pid: libc::pid_t,
+    runs: bool,
+    /// Whether it is a `tee` that the shell itself started, as this wrapper's own is (`hook::tee_redirect_rewrite`).
+    is_tee: bool,
+}
+
+/// Whether `p` is a `tee` that `shell` itself started.
+fn is_tee_of(p: &ProcInfo, shell: u32) -> bool {
+    p.name == "tee" && p.ppid == Some(shell)
+}
+
+/// What the command started: all of its shell's session but the shell, also what has a process group of its own, as the
+/// program of `timeout` has. `None` when that can't be told.
+#[cfg(unix)]
+fn others(shell: libc::pid_t) -> Option<Vec<Other>> {
     let of_the_command = |p: ProcInfo| {
         let pid = libc::pid_t::try_from(p.pid).ok().filter(|pid| *pid >= 2 && *pid != shell)?;
         // One without memory has ended, and stays in the list until the shell asks how.
-        in_session(pid, shell).then_some((pid, p.mem_resident.is_some()))
+        in_session(pid, shell).then(|| Other { pid, runs: p.mem_resident.is_some(), is_tee: is_tee_of(&p, shell.unsigned_abs()) })
     };
     Some(agentmux_procstats::snapshot().ok()?.into_iter().filter_map(of_the_command).collect())
 }
@@ -166,14 +194,20 @@ fn others(shell: libc::pid_t) -> Option<Vec<(libc::pid_t, bool)>> {
 /// Whether any of the [`others`] still runs. Yes when that can't be told.
 #[cfg(unix)]
 fn others_run(shell: libc::pid_t) -> bool {
-    others(shell).is_none_or(|others| others.iter().any(|(_, runs)| *runs))
+    others(shell).is_none_or(|others| others.iter().any(|other| other.runs))
 }
 
 /// Sends `signal` to each of the [`others`] by itself. `false` when nobody knows which they are.
+///
+/// The shell's `tee` is not asked to end: it does once nobody writes to it any more, and without it a program that says
+/// something while it cleans up would end there, at a pipe that nobody reads.
 #[cfg(unix)]
 fn signal_others(shell: libc::pid_t, signal: libc::c_int) -> bool {
     let Some(others) = others(shell) else { return false };
-    for (pid, _) in others {
+    for Other { pid, is_tee, .. } in others {
+        if is_tee && signal == libc::SIGTERM {
+            continue;
+        }
         // Asked again: the one that was listed may be gone, and its pid another program's.
         if in_session(pid, shell) {
             // SAFETY: `pid` is one process of the command's, never a group or everybody.
@@ -328,6 +362,14 @@ mod tests {
         assert_eq!(found(&all, 20), None);
         // A list that goes round in a circle.
         assert_eq!(found(&[process(40, 30, 1), process(30, 40, 1)], 20), None);
+    }
+
+    #[test]
+    fn only_a_tee_the_shell_itself_started_is_its_tee() {
+        let named = |name: &str| ProcInfo { name: name.to_string(), ..process(50, 30, 500) };
+        assert!(is_tee_of(&named("tee"), 30));
+        assert!(!is_tee_of(&named("tee"), 20), "one that a program of the command's started");
+        assert!(!is_tee_of(&named("sleep"), 30));
     }
 
     /// The shell can't ask how a program ended while it is held, so an ended one stays listed on Linux.

@@ -208,6 +208,42 @@ fn a_program_the_shell_started_can_clean_up_too() {
     assert!(!call.dir.join("went-on").exists(), "the command went on to its next step");
 }
 
+/// What such a command prints goes through a `tee` of the wrapper's. Were that asked to end too, the trap would end at its
+/// first word, though not every time.
+#[test]
+fn a_command_that_prints_to_a_file_can_clean_up_too() {
+    let command = format!("sh -c 'trap \"echo bye; touch cleaned-up; exit\" TERM; {BEATS}' > printed");
+    let names = ["to-a-file-1", "to-a-file-2", "to-a-file-3", "to-a-file-4", "to-a-file-5", "to-a-file-6"];
+    let mut calls = names.map(|name| Call::start(name, WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli));
+    for call in &mut calls {
+        call.runs(true);
+        assert!(within(PATIENCE, || has(&call.dir.join("printed"), "line 0")), "nothing was printed: {}", call.log());
+        call.stop_the_cli();
+    }
+    for call in &calls {
+        call.command_ends();
+        assert!(within(ENDED_BY_THEN, || call.dir.join("cleaned-up").exists()), "the clean-up was cut off: {}", call.log());
+        assert!(within(ENDED_BY_THEN, || has(&call.dir.join("printed"), "bye")), "its last words are lost: {}", call.log());
+        assert!(within(PATIENCE, || has(&call.dir.join("out"), "bye")), "the agent isn't told of them: {}", call.log());
+    }
+}
+
+/// The wrapper tells srv of the call before it starts the command, and here srv doesn't answer. Who looked for the CLI only
+/// then would not find it.
+#[test]
+fn a_command_ends_too_when_its_agent_went_before_it_began() {
+    let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let how = format!("AGENTMUX_AUTH_KEY=made-up AGENTMUX_LOCAL_URL=http://{} {DIRECTLY}", srv.local_addr().unwrap());
+    let mut call = Call::start("went-early", WAITED_FOR, BEATS, &how, "wait", |cli| cli);
+    let _asked = srv.accept().unwrap();
+    within(Duration::from_secs(2), || call.log().contains("the command ends if the agent goes"));
+    assert_eq!(call.beats(), 0, "the command began before srv was told");
+    call.stop_the_cli();
+    let ended = || call.log().contains("the agent went while it waited");
+    assert!(within(PATIENCE, ended), "the command goes on without its agent: {}", call.log());
+    call.command_ends();
+}
+
 /// `timeout` gives its program a process group of its own. So does a shell's job control, which every system has.
 #[test]
 fn a_program_in_a_process_group_of_its_own_can_clean_up_and_ends() {

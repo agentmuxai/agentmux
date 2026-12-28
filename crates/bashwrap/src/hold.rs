@@ -70,23 +70,26 @@ pub(crate) fn jobs_end_with_the_call() -> bool {
 }
 
 /// The agent waits this long for the call to be run. Then the CLI stops it or moves it to the background.
-pub(crate) fn agent_waits_for(milliseconds: Option<u64>) {
+///
+/// Looks for that agent from here on, for [`agent_went`]. Not on Windows, where the owner ends a stopped call, and not for
+/// one that `goes_on` without its agent: it was made in the background, or can't be told from another agent's, which may wait
+/// for another time.
+pub(crate) fn agent_waits_for(milliseconds: Option<u64>, goes_on: bool) {
     WAITED_FOR.store(milliseconds.unwrap_or(0), SeqCst);
+    #[cfg(unix)]
+    if let Some(waited_for) = milliseconds.filter(|ms| *ms > 0 && !goes_on) {
+        crate::cli_watch::look_for_the_cli(Duration::from_millis(waited_for));
+    }
+    #[cfg(not(unix))]
+    let _ = goes_on;
 }
 
-/// Comes back when the agent is gone while it still waited for this call, whose command then has to end. Never on Windows,
-/// where the owner ends a stopped call, and never for one that `goes_on` without its agent: it was made in the background,
-/// or can't be told from another agent's, which may wait for another time.
-pub(crate) async fn agent_went(goes_on: bool) {
-    let waited_for = WAITED_FOR.load(SeqCst);
-    let waited_for = (!goes_on && waited_for > 0).then(|| Duration::from_millis(waited_for));
+/// Comes back when the agent is gone while it still waited for this call, whose command then has to end.
+pub(crate) async fn agent_went() {
     #[cfg(unix)]
-    crate::cli_watch::agent_went(waited_for).await;
+    crate::cli_watch::agent_went().await;
     #[cfg(not(unix))]
-    {
-        let _ = waited_for;
-        std::future::pending().await
-    }
+    std::future::pending().await
 }
 
 /// The process the CLI started for this call. It ends with the call, which this one may not.
