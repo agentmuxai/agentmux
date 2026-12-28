@@ -43,8 +43,8 @@
 213 crates/cef/src/commands/floating_pane.rs::open_floating_pane_window
 195 crates/cef/src/commands/orphan_reconcile.rs::ui_thread_reconcile
 162 crates/cef/src/commands/pane_pool.rs::promote_pane_pool_window
-159 crates/cef/src/commands/tear_off_hook/macos.rs::install_tab_drag_tap
-135 crates/cef/src/commands/tear_off_hook/windows.rs::handle_button_up
+159 crates/cef/src/commands/tear_off_hook/macos.rs::install_tab_drag_hook
+112 crates/cef/src/commands/tear_off_hook/windows.rs::handle_button_up
 134 crates/cef/src/commands/tear_off_hook/windows.rs::start_hook_session
 166 crates/cef/src/commands/window/chrome.rs::toggle_floating_maximize
 103 crates/cef/src/commands/window/creation.rs::open_new_window
@@ -215,7 +215,7 @@
 210 frontend/app/block/sandboxed-widget-host.tsx::createSandboxedInstance
 189 frontend/app/block/widget-bridge.ts::answer
 144 frontend/app/drag/CrossWindowDragMonitor.win32.tsx::CrossWindowDragMonitor
-119 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
+111 frontend/app/drag/CrossWindowDropOverlay.tsx::CrossWindowDropOverlay
 132 frontend/app/element/ModalLayer.tsx::ModalLayer
 110 frontend/app/element/ProviderLogo.tsx::ProviderLogo
 110 frontend/app/element/anchored-popover.tsx::AnchoredPopover
@@ -227,7 +227,6 @@
 109 frontend/app/element/ui/CardGrid.tsx::CardGrid
 116 frontend/app/hook/useVoiceInput.ts::createWebSpeechVoiceSession
 109 frontend/app/hook/useWindowDrag.win32.ts::installJsDragListener
-106 frontend/app/notification/notificationitem.tsx::NotificationItem
 108 frontend/app/platform/pane-overlay.ts::flushClip
 171 frontend/app/selection/selection-effects.ts::createSelectionRunner
 104 frontend/app/selection/selection-machine.ts::transition
@@ -256,12 +255,12 @@
 141 frontend/app/view/agent/components/MyAgentsList.tsx::MyAgentsList
 128 frontend/app/view/agent/components/SeatRosterImport.tsx::SeatRosterImport
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
-206 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
+203 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
 173 frontend/app/view/agent/failure/failure-accessory.ts::failureToRow
-147 frontend/app/view/agent/failure/useAccountBinding.ts::useAccountBinding
+146 frontend/app/view/agent/failure/useAccountBinding.ts::useAccountBinding
 200 frontend/app/view/agent/flows/launch-flow.ts::runLaunchFlow
 167 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
 132 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
@@ -276,7 +275,7 @@
 173 frontend/app/view/agent/hooks/useSubagentBackfillGate.ts::useSubagentBackfillGate
 185 frontend/app/view/agent/offline/offline-input.ts::createOfflineInput
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
-176 frontend/app/view/agent/quick-fork.ts::quickForkAgent
+166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 138 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode

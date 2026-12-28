@@ -55,6 +55,11 @@ export interface AccountContext {
      */
     email?: string;
     /**
+     * An address typed for an account whose sign-in reports none, with the agent that added it (null: the person).
+     * Nothing checked it. Set with `identity.account.set_address`; a reported `email` replaces it.
+     */
+    typed_email?: { address: string; by?: string | null } | null;
+    /**
      * The organisation this login belongs to, filled in by srv only while two accounts of one provider
      * share the email (a personal and a Team sign-in): shown as `email (Organisation)`. There is one
      * login per email otherwise, so an account is just its email.
@@ -417,6 +422,11 @@ function accountToBackend(a: Account): Partial<IdentityAccount> {
     };
 }
 
+/** Store the address typed for an account; "" takes it off. */
+export async function saveTypedAddress(accountId: string, email: string): Promise<void> {
+    await RpcApi.IdentityAccountSetAddressCommand(TabRpcClient, { account_id: accountId, email: email.trim() });
+}
+
 /** Pull the latest account list from the DB and update the cache.
  *
  * Latest-call-wins: two rapid `identityaccounts:changed` broadcasts (or a
@@ -474,16 +484,41 @@ export function primeAccountCache(): void {
 // ── ViewModel ────────────────────────────────────────────────────────────────
 
 /**
- * What an account is called in Connectors: its login email when the provider
- * recorded one, else its generic name (`claude-oauth`) — the email is what
- * tells two accounts on one provider apart
+ * The address an account is known by: the one its provider reports, else the one typed for it (`typed`, with the
+ * agent that added it, or null for the person). A user name standing in `email` (Copilot's) is not an address.
+ */
+export function accountAddress(a: Pick<Account, "context">): { email: string; typed: boolean; by?: string | null } | undefined {
+    const reported = a.context?.email?.trim();
+    if (reported?.includes("@")) return { email: reported, typed: false };
+    const typed = a.context?.typed_email;
+    return typed?.address ? { email: typed.address, typed: true, by: typed.by ?? null } : undefined;
+}
+
+/** An API key: called by the name the person gave it, never by an address. A GitHub token is shown as its account. */
+export function isApiKey(a: Partial<Pick<Account, "kind" | "provider">>): boolean {
+    return a.kind === "api_key" && a.provider !== "github";
+}
+
+/** A key's name; one saved before names were required goes by its provider and the masked end of the key. */
+export function keyName(a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider" | "display_name">>): string {
+    const given = a.display_name?.trim() || a.name?.trim();
+    if (given) return given;
+    const provider = a.provider ? (PROVIDER_LABELS[a.provider] ?? a.provider) : "";
+    return `${provider} ${a.context?.masked_tail ?? ""}`.trim();
+}
+
+/**
+ * What an account is called in Connectors: its address (`accountAddress`), else
+ * the user name its provider reports, else its generic name (`claude-oauth`) — the
+ * address is what tells two accounts on one provider apart
  * (SPEC_ACCOUNT_EMAIL_IN_ARMORY_2026_09_23.md §3).
  */
 export function accountLabel(
-    a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider">>,
+    a: Pick<Account, "name" | "context"> & Partial<Pick<Account, "provider" | "kind" | "display_name">>,
     all?: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
-    const base = a.context?.email || a.name;
+    if (isApiKey(a)) return keyName(a);
+    const base = accountAddress(a)?.email || a.context?.email || a.name;
     return all ? sharedEmailLabel(a, base, all) : base;
 }
 
@@ -493,11 +528,11 @@ export function sharedEmailLabel(
     label: string,
     all: readonly (Pick<Account, "context"> & Partial<Pick<Account, "provider">>)[]
 ): string {
-    const email = a.context?.email?.trim().toLowerCase();
+    const email = accountAddress(a)?.email.toLowerCase();
     const organization = a.context?.organization?.trim();
     if (!email || !organization) return label;
     const shared = all.filter(
-        (o) => o.context?.email?.trim().toLowerCase() === email && (!a.provider || !o.provider || o.provider === a.provider)
+        (o) => accountAddress(o)?.email.toLowerCase() === email && (!a.provider || !o.provider || o.provider === a.provider)
     );
     return shared.length >= 2 ? `${label} (${organization})` : label;
 }
@@ -510,7 +545,7 @@ export function boundAccountEmail(
 ): string | undefined {
     if (!linkedAccountId) return undefined;
     const a = accounts.find((x) => x.id === linkedAccountId);
-    if (!a?.context?.email) return undefined;
+    if (!a || !accountAddress(a)) return undefined;
     return accountLabel(a, accounts);
 }
 

@@ -578,6 +578,8 @@ $kanban-narrow: 760px;
     cursor: pointer;
     font-size: var(--text-sm);
     transition: border-color var(--duration-fast);
+    // A word with nowhere to break (a file's path in a question) wraps in the card, on any of its lines.
+    overflow-wrap: anywhere;
 
     // Not the left edge: that is the agent's colour.
     &:hover {
@@ -616,7 +618,6 @@ $kanban-narrow: 760px;
 // a strip beside a column of its own.
 .kanban-card__title {
     line-height: 1.35;
-    overflow-wrap: anywhere;
 }
 
 .kanban-card__num {
@@ -750,6 +751,8 @@ $kanban-narrow: 760px;
 
 // The age's hover target is larger than its text, without moving the foot: the padding is taken back by the margin.
 .kanban-card__age {
+    // A short label stays whole: the card's rule for long words would let it split beside a long requester.
+    white-space: nowrap;
     padding: var(--space-1) 0 var(--space-1) var(--space-2);
     margin: calc(-1 * var(--space-1)) 0;
 }

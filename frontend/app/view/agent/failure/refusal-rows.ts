@@ -8,6 +8,7 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import { waitsForKeyring } from "../unavailable/keyring-wait";
 import { rowCanSendKept } from "./failure-accessory";
 import { clearFailure, raiseFailure } from "./failure-writer";
 import { isRefusedMessage, refersToEarlierFailure, refusedMessageFailure } from "./refused-message";
@@ -69,6 +70,11 @@ export function refusalUnsaid(blockId: string): boolean {
  *  row of an earlier refused message gives way. Any message no row can send goes back to the composer with its
  *  attachments (the start-up document goes ahead of the next message); otherwise it stays kept, and Dismiss gives it back. */
 function say(pane: Pane, { why, sentAt, before, stillShown }: Refusal): void {
+    // The pane waits for the keyring: its panel says why and offers Unlock, so the message only goes back to the box.
+    if (waitsForKeyring(pane.blockId)) {
+        if (!stillShown) void restoreRefusedSend(pane.blockId);
+        return;
+    }
     const row = paneSnapshot(pane.blockId)?.failure;
     const stays = !!row && (row.at >= sentAt || !isRefusedMessage(row.data));
     const earlier = !row && refersToEarlierFailure(why) && before && !isRefusedMessage(before.data) ? before : null;

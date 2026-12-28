@@ -20,10 +20,11 @@ import { agentsUsingAccount, linksRevision, type AccountAgent } from "./account-
 import { failoverToggle } from "./account-failover";
 import { buildAccountRowMenu } from "./bind-to-agent-menu";
 import { GoogleDeleteLosses } from "./delete-google-losses";
+import { typedNoteText } from "@/app/view/agent/components/typed-address";
 import { AccountUsageField } from "@/app/view/account-usage/account-usage";
 import type { Account, IdentityViewModel } from "./identity-model";
 import { keepsPastedKey } from "./pasted-key";
-import { accountLabel, KIND_LABELS, PROVIDER_LABELS, revokeFailureText, revokesOnDelete } from "./identity-model";
+import { accountAddress, accountLabel, KIND_LABELS, PROVIDER_LABELS, revokeFailureText, revokesOnDelete } from "./identity-model";
 import "./identity-view.scss";
 
 // CLI providers whose config dir holds conversation history that a delete
@@ -453,10 +454,25 @@ function SecretFields({ s }: { s: PanelState }) {
     );
 }
 
+/** An address somebody typed for the account, said to be that: the status beside it vouches for the key, not for this. */
+function TypedAddressField({ s }: { s: PanelState }) {
+    const typed = () => {
+        const address = accountAddress(s.account);
+        return address?.typed ? address : undefined;
+    };
+    return (
+        <Show when={typed()}>
+            <DetailField label={t("composerStrip.addressLabel")} value={typed()!.email} />
+            <span class="identity-detail-empty">{typedNoteText(typed()!.by)}</span>
+        </Show>
+    );
+}
+
 function ContextFields({ s }: { s: PanelState }) {
     const account = () => s.account;
     return (
         <>
+            <TypedAddressField s={s} />
             <Show when={account().context.github_username}>
                 <div class="identity-detail-section">{PROVIDER_LABELS.github}</div>
                 <DetailField label={t("accountsTab.field.username")} value={account().context.github_username!} />

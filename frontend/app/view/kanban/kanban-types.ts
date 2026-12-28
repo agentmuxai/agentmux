@@ -398,6 +398,8 @@ export interface KanbanNeedsCounts {
 /** Answer of `kanban.list` with `counts_only: true`. */
 export interface KanbanCountsAnswer {
     counts?: KanbanNeedsCounts;
+    /** The counted tasks, when asked for with `needs_tasks`; absent from an older srv. */
+    tasks?: KanbanTask[];
     now?: number;
 }
 

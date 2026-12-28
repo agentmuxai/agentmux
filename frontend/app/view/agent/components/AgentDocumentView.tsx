@@ -274,8 +274,6 @@ interface AgentAuthPanelProps {
     onUseTerminal?: () => void;
     /** The pane: names who the sign-in is for and where an API key in place of it is saved. */
     blockId?: string;
-    /** The agent's display name, for the account its key is kept under. */
-    agentName?: string;
     /** A key was saved or chosen: the login in the panel is over and the agent starts on it. */
     onKeyChosen?: () => void;
 }
@@ -295,7 +293,7 @@ interface AgentAuthPanelProps {
  */
 export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
     const subject = () => (props.blockId ? loginSubjectOf(props.blockId)() : null);
-    const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.agentName, () => props.onKeyChosen?.());
+    const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.onKeyChosen?.());
     return (
         <>
             {/* A provider with only a key (OpenRouter) has no sign-in link to wait for: its key box is the panel. */}

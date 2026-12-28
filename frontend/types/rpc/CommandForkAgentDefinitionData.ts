@@ -10,4 +10,10 @@ branch_label: string,
  * Set only for an agent on a removed harness: the copy is made on this harness, which AgentMux offers, and is
  * named `Name (harness)`. Omitted for every other fork, which keeps its source's provider.
  */
-provider?: string, };
+provider?: string, 
+/**
+ * Set when the fork is to carry its source's conversation, so its history is copied into it afterwards
+ * (`copyforkhistory`). That copy needs the history key: while a locked keyring keeps it, the fork is refused
+ * before anything is made.
+ */
+carries_history?: boolean, };

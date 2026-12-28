@@ -534,7 +534,7 @@ pub(crate) fn create_job(state: &AppState, caller: Option<&Caller>, body: Value,
         return stop.answer();
     }
     if let Who::Agent { uid, slug, .. } = &who {
-        if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def, false) {
+        if let Err(why) = check_agent_drone_job(state, (uid.as_str(), slug.as_str()), &def, false, false) {
             return bad_request(why);
         }
     }

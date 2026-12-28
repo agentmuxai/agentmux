@@ -1147,7 +1147,7 @@
         {
             "command": "kanban.list",
             "method": "KanbanListCommand",
-            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; index_only?: boolean }",
+            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; needs_tasks?: boolean; index_only?: boolean }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
         },
         {
@@ -2383,6 +2383,10 @@
         {
             "command": "identity.account.signed_in",
             "method": "IdentityAccountSignedInCommand"
+        },
+        {
+            "command": "identity.account.set_address",
+            "method": "IdentityAccountSetAddressCommand"
         },
         {
             "command": "identity.account.set_failover",

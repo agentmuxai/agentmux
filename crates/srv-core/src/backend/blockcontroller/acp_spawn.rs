@@ -1272,7 +1272,7 @@ fn flush_held_prompt(
             return;
         }
     };
-    inner.last_prompt = Some(prompt.clone());
+    inner.last_prompt = Some(prompt.to_string());
     let id = next_id.fetch_add(1, Ordering::Relaxed);
     if let Some(reservation) = reservation {
         super::register_vertex_reservation(inner, id, reservation);
@@ -1300,7 +1300,7 @@ fn flush_held_prompt(
             // The text goes back to the head of the queue: the sender was told it would be sent, and the next turn end
             // or the next start sends it.
             inner.pending_prompt = Some(match inner.pending_prompt.take() {
-                Some(later) => format!("{prompt}\n\n{later}"),
+                Some(later) => later.behind(Some(prompt)),
                 None => prompt,
             });
             // Mirror send_input's enqueue-failure rollback: this prompt was never really sent, so it must not be left

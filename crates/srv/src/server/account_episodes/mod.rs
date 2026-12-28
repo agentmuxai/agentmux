@@ -835,6 +835,17 @@ pub(crate) fn restart_panes_of(state: &AppState, def_id: &str) -> (u32, u32, Vec
     (restarted, next_turn, failed)
 }
 
+/// Signed in again, maybe as someone else: no address from before stays, typed or reported. The window is told after
+/// the clearing, and the account list reads the new address from the login's folder, where it names one.
+fn forget_address(state: &AppState, account_id: &str) {
+    for store in [&state.id_store, &state.identity_store] {
+        if let Err(e) = store.identity_forget_address(account_id) {
+            tracing::warn!(target: "identity", account_id, error = %e, "identity.account.signed_in: old address not removed");
+        }
+    }
+    state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
+}
+
 /// The panes (open, or parked) an agent's definition has: what a change to the agent's runtime is written to.
 pub(crate) fn panes_of(state: &AppState, def_id: &str) -> Vec<Block> {
     switch::open_panes(state, def_id)
@@ -858,6 +869,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             // The agents of the account's provider that have no account are linked to it first, so the clearing reaches them (#50889).
             let cleared = tokio::task::spawn_blocking(move || {
                 link_unlinked::link(&s, &req.account_id);
+                forget_address(&s, &req.account_id);
                 clear_signed_out_panes(&s.mstore, &s.identity_store, &s.event_bus, &req.account_id)
             })
             .await

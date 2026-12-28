@@ -33,6 +33,7 @@ export function useAgentAccountBinding(opts: {
         agentDefinitionId: meta("agentId"),
         providerId: opts.providerId,
         bindExistingAccount: opts.bindExistingAccount,
+        runIdentity,
         pendingAccountId: meta("agent:pending_account"),
         prep: () => getBlockMetaKeyAtom(opts.blockId, "agent:prep")() as PrepMeta | undefined,
         agentName: meta("agentName"),

@@ -53,6 +53,11 @@ pub(super) fn waits_for_the_gate(error: &str) -> bool {
     is_spawn_gate_refusal(error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
 }
 
+/// A refusal that no retry changes: the agent is set up in a way that can't run.
+pub(super) fn no_try_changes(error: &str) -> bool {
+    error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE)
+}
+
 /// What the replay should do about a target's sign-in, given when its gate was
 /// last checked (`None`: never refused).
 #[derive(Debug, PartialEq, Eq)]
@@ -191,6 +196,8 @@ pub(crate) fn install(state: &AppState) {
     crate::backend::old_versions_service::expect_attachments();
     // A person's own words kept for an agent are a held message too: take them up again.
     super::person_hold::install(state);
+    // And so is what another agent sent that goes with an agent to another pane.
+    super::carried_messages::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
@@ -466,7 +473,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     }
     // A refusal that no retry changes (the agent is set up in a way that can't run): the sender hears `refused` now, not after
     // twenty tries and a log line.
-    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) {
+    if no_try_changes(&error) {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         if let Some(owed) = row.owed() {
             owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);
@@ -501,19 +508,21 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     ReplayOutcome::Failed
 }
 
-/// Tells whoever watches the row's target how it ended: that it was given up, or, when they were told of a failed try,
-/// that it arrived, expired or was refused. A digest is many messages in one turn, and says nothing.
+/// Tells whoever watches the row's target how it ended: that it was given up; that it arrived, when they were told of
+/// a failed try; that it expired or was refused, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
 async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
     tell_end(state, &row.request_id, &row.target_uid, row.is_digest(), end).await;
 }
 
 /// [`tell_how_it_ended`], by the message's id and its target: the sweep has no more of a row it dropped.
-async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
+pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
     // Taken for every end, so no id stays behind for a message that is gone.
-    let told = crate::backend::worker_failure_note::take_told(request_id);
+    let note = crate::backend::worker_failure_note::take_failed_note(request_id);
     let nothing_to_follow_up = match end {
-        HeldEnd::Delivered { failed_tries } => failed_tries == 0 || !told,
-        HeldEnd::Expired | HeldEnd::Refused => !told,
+        // A message that got through needs no word unless the lead heard it had failed.
+        HeldEnd::Delivered { failed_tries } => failed_tries == 0 || note != Some(true),
+        // A dropped one does, also when that first word never arrived: no later try will make up for it.
+        HeldEnd::Expired | HeldEnd::Refused => note.is_none(),
         HeldEnd::GivenUp { .. } => false,
     };
     if digest || nothing_to_follow_up {

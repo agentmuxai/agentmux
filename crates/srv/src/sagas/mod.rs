@@ -75,7 +75,7 @@ pub mod promote_block_to_tab;
 pub mod recovery;
 pub mod pending_shutdown;
 pub mod redock_floating_pane;
-mod return_typed;
+pub(crate) mod return_typed;
 pub mod self_quit;
 pub mod sensitive_fallback;
 pub mod sensitive_runners;
