@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use agentmux_common::background_call::is_marked;
 use agentmux_common::win32::NoWindow;
 
 /// How long a test waits for something that should come at once. A busy machine starts programs late.
@@ -297,7 +298,9 @@ fn a_background_call_goes_on_when_the_agent_is_stopped() {
     let job = Job::new("background");
     let (mut cmd, _) = wrapper("background", &job.command("bash {d}/job.sh"));
     cmd.arg("--declared-background");
-    stop_the_agent("background", started(cmd, &job));
+    let child = started(cmd, &job);
+    assert!(is_marked(child.id()), "a stop of the agent can't tell that the call is in the background");
+    stop_the_agent("background", child);
     assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
 }
 
@@ -341,6 +344,7 @@ fn a_call_moved_to_the_background_goes_on_when_the_agent_is_stopped() {
     let job = Job::new("moved");
     let child = started(wrapper_with_a_record("moved", &job.command("bash {d}/job.sh"), 500), &job);
     std::thread::sleep(Duration::from_secs(2));
+    assert!(is_marked(child.id()), "a stop of the agent can't tell that the call is in the background");
     stop_the_agent("moved", child);
     assert!(job.goes_on(), "the script ended with the agent, after {} beats", job.beats());
 }
@@ -351,6 +355,7 @@ fn a_call_the_agent_still_waits_for_ends_when_it_is_stopped() {
     let job = Job::new("waited-for");
     let child = started(wrapper_with_a_record("waited-for", &job.command("bash {d}/job.sh"), 60_000), &job);
     std::thread::sleep(Duration::from_secs(2));
+    assert!(!is_marked(child.id()), "a stop of the agent would leave the call running");
     stop_the_agent("waited-for", child);
     assert!(job.is_over(), "the command went on after its call was stopped");
 }

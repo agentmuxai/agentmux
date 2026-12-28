@@ -40,9 +40,10 @@ const ACTIONS: Record<string, string> = {
     picker: `<span class="account-strip__picker"><select class="ui-input ui-density-compact"><option>spare.account@example.invalid (not checked yet)</option></select>${button("Move", false)}${button("Cancel", false)}</span>`,
 };
 
-/** A list width: 64 is a 128 px pane at 200% zoom. */
-const WIDTHS = [64, 128, 150, 200, 280, 300, 340, 520];
-const FONTS = ["Arial, sans-serif", "Menlo, monospace"];
+/** A list width: 64 is a 128 px pane at 200% zoom, and 56 the same where a scrollbar takes room (Linux). */
+const WIDTHS = [56, 64, 128, 150, 200, 280, 300, 340, 520];
+// Verdana is as wide as the widest a Linux machine draws the words.
+const FONTS = ["Arial, sans-serif", "Menlo, monospace", "Verdana, sans-serif"];
 
 const row = (id: string, width: number, font: string, action: string) =>
     `<div class="pane" style="width:${width}px;font-family:${font}"><div class="account-strip" id="${id}"><div class="account-strip__row">
@@ -70,6 +71,8 @@ for (const strip of document.querySelectorAll('.account-strip')) {
     cut: controls.filter((c) => c.tagName === 'BUTTON' && c.scrollWidth > c.clientWidth + 0.5).map((c) => c.textContent),
     broken,
     height: first ? +R(first).height.toFixed(1) : 0,
+    // How the picker's chosen account ends where it doesn't fit.
+    pickerEnd: strip.querySelector('select') ? getComputedStyle(strip.querySelector('select')).textOverflow : null,
   };
 }
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
@@ -79,6 +82,7 @@ interface Measured {
     cut: string[];
     broken: string[];
     height: number;
+    pickerEnd: string | null;
 }
 
 let measured: Record<string, Measured> = {};
@@ -102,6 +106,10 @@ describe.skipIf(!BROWSER)("The account notice", () => {
 
     it("wraps a button's words between words, never inside one, down to a 128 px pane at 200% zoom", () => {
         each((m, where) => expect(m.broken, where).toEqual([]));
+    });
+
+    it("ends a picked account that doesn't fit in an ellipsis", () => {
+        each((m, where) => expect(m.pickerEnd ?? "ellipsis", where).toBe("ellipsis"));
     });
 
     it("keeps a button on one line where the notice is wide enough", () => {

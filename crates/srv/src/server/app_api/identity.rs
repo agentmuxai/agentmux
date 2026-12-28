@@ -311,8 +311,16 @@ pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, va
         return Err(format!("identity.account.upsert: link: {e}"));
     }
     crate::backend::model_gateway::pending_route::forget_for_account(&state.mstore, def_id, provider);
-    // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
-    crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+    let is_bad = state
+        .identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
+    if !is_bad {
+        // An agent whose last turn failed on the old login is told it is signed in only if this key passed its check.
+        crate::server::account_episodes::after_rebind_telling(&state.mstore, &state.event_bus, failed, account_id, valid);
+    }
     crate::server::account_episodes::refresh_linked_auth_env(&state.mstore, &state.event_bus, &state.identity_store, def_id, account_id, provider);
     Ok(())
 }
@@ -321,9 +329,19 @@ pub(crate) async fn link_account(state: &AppState, def_id: &str, (account_id, va
 fn announce_account(state: &AppState, agent_id: &str, account_id: &str, valid: bool) {
     state.broker.publish_event::<crate::backend::mps_events::IdentityAccountsChanged>(&(), vec![], 0);
     state.broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(agent_id, &(), vec![], 0);
+    let is_bad = state
+        .identity_store
+        .identity_get(account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
     // A new key the provider accepted proves the account works (#2237).
     if valid {
         crate::server::account_episodes::after_sign_in(account_id);
+    } else if !is_bad {
+        // Saving a new key value on an account lifts the refused sign-in of the panes on that account,
+        // without telling them they are signed in until a check or turn proves it.
+        crate::server::account_episodes::clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, account_id);
     }
 
     // The subagent watcher can have resolved this agent's config dir before this binding landed and keep

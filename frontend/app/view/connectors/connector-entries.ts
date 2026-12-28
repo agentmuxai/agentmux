@@ -10,6 +10,7 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { accountSearchText, accountStatus, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
 import { SERVICE_CATALOG, type ServiceTile } from "@/app/view/accounts/accounts-catalog";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
+import { googleAddress } from "@/app/view/accounts/google-services";
 import { canReconnect } from "@/app/view/accounts/oauth-account-state";
 import { brandForProvider } from "@/app/view/accounts/provider-brand";
 import { accountLabel, type Account } from "@/app/view/identity/identity-model";
@@ -147,9 +148,6 @@ function accountsState(
     const state = extra.length > 0 ? `${many} · ${extra.join(" · ")}` : many;
     return { tone, state, parts: { lead: state } };
 }
-
-/** A Google address is one account, signed in for a service, for Antigravity or both. */
-const googleAddress = (a: Account) => (a.context.email || a.name).toLowerCase();
 
 function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn: boolean } {
     if (isMuxBusSessionOk(s)) {

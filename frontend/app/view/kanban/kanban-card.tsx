@@ -26,6 +26,7 @@ import {
     columnOf,
     isResearchKind,
     needsReason,
+    stayReason,
     prLabel,
     requestedBy,
     stageWord,
@@ -169,7 +170,7 @@ interface CardState {
 function createCardState(props: KanbanCardProps): CardState {
     const t = () => props.task;
     const column = createMemo(() => columnOf(t()));
-    const reason = createMemo(() => needsReason(t()));
+    const reason = createMemo(() => needsReason(t()) ?? stayReason(t()));
     // Equal by what it says: a new list of agents in which this card's agent is unchanged redraws nothing here.
     const who = createMemo(
         () => {

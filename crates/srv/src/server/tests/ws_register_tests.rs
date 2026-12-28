@@ -137,8 +137,8 @@ fn change_meta(state: &AppState, id: &str, change: serde_json::Value) {
 }
 
 /// What a pane closed because its agent is open in another one carries.
-fn closed_for_another_pane() -> serde_json::Value {
-    serde_json::json!({ "agent:last_failure": { "code": "open_in_other_pane", "holderBlockId": "the-other-pane" } })
+fn closed_for_another_pane(state: &AppState) -> serde_json::Value {
+    serde_json::json!({ "agent:last_failure": { "code": "open_in_other_pane", "holderBlockId": insert_block(state) } })
 }
 
 /// AgentMux stopped the agent by itself (idle with no view) and its pane is shown again, as when a closed window is reopened:
@@ -164,15 +164,15 @@ async fn showing_the_pane_of_an_agent_agentmux_stopped_runs_it_and_records_it_as
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn showing_the_pane_of_an_agent_agentmux_stopped_that_does_not_start_leaves_it_stopped() {
     let state = test_state();
-    for (case, change) in [
-        ("no session to resume", serde_json::json!({ "agent:sessionid": null })),
-        ("nothing says how to run it", serde_json::json!({ "cmd:args": null })),
-        ("closed for another pane", closed_for_another_pane()),
+    for (case, change, shown) in [
+        ("no session to resume", serde_json::json!({ "agent:sessionid": null }), "init"),
+        ("nothing says how to run it", serde_json::json!({ "cmd:args": null }), "init"),
+        ("closed for another pane", closed_for_another_pane(&state), "done"),
     ] {
         let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
         change_meta(&state, &id, change);
         let (status, told) = stop_by_agentmux_then_show(&state, &id, "idle with no view").await;
-        assert_eq!(status, "init", "{case}: a controller and no process");
+        assert_eq!(status, shown, "{case}: a controller and no process");
         assert_eq!(desired(&state, &id).as_deref(), Some("stopped"), "{case}");
         assert_eq!(told, None, "{case}: the open windows are not told");
         blockcontroller::delete_controller(&id);
@@ -187,13 +187,13 @@ async fn showing_the_pane_of_a_per_turn_agent_agentmux_stopped_records_it_as_run
     let per_turn = serde_json::json!({ "controller": "subprocess", "agentMode": "container" });
     for (why, change, wanted) in [
         ("idle with no view", serde_json::json!({}), "running"),
-        ("duplicate pane", closed_for_another_pane(), "stopped"),
+        ("duplicate pane", closed_for_another_pane(&state), "stopped"),
     ] {
         let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
         change_meta(&state, &id, per_turn.clone());
         change_meta(&state, &id, change);
         let (status, told) = stop_by_agentmux_then_show(&state, &id, why).await;
-        assert_eq!(status, "init", "{why}: no process until a message");
+        assert_eq!(status, if wanted == "running" { "init" } else { "done" }, "{why}: no process until a message");
         assert_eq!(desired(&state, &id).as_deref(), Some(wanted), "{why}");
         assert_eq!(told.as_deref(), (wanted == "running").then_some("running"), "{why}: what the open windows are told");
         blockcontroller::delete_controller(&id);

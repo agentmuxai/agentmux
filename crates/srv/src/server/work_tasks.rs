@@ -25,7 +25,7 @@ use serde_json::{json, Value};
 use agentmux_common::time::now_ms;
 
 use crate::backend::kanban::prs::{link_if_from, pr_in_text};
-use crate::backend::storage::work_prs::gives_way;
+use crate::backend::storage::work_prs::{already_linked, gives_way};
 use crate::backend::reactive::types::AgentRegistration;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_done::{Answer, Judged};
@@ -526,6 +526,8 @@ fn card_update(req: &UpdateRequest) -> CardUpdate {
         branch: one(&req.branch),
         pr_url: one(&req.pr_url),
         pr_source: None,
+        pr_by: None,
+        pr_by_keep: false,
         doc: one(&req.doc),
     }
 }
@@ -646,6 +648,10 @@ pub(super) async fn handle_work_update(
     if let Err(refused) = rewrite_pr(&state, caller, &id, &mut u).await {
         return refused;
     }
+    if u.pr_url.is_some() {
+        u.pr_by = Some(holder_uid(caller).to_string());
+        u.pr_by_keep = false;
+    }
     let unpr = match req.unpr.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         None => None,
         Some(addr) => match resolve_unpr(&state, caller, &id, addr).await {
@@ -746,6 +752,10 @@ async fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &Upd
     }
     if let Err(refused) = rewrite_pr(state, caller, id, &mut u).await {
         return refused;
+    }
+    if u.pr_url.is_some() {
+        u.pr_by = Some(holder_uid(caller).to_string());
+        u.pr_by_keep = true;
     }
     let now = now_ms();
     let _ = state.work_store.work_card_ensure(id, now);
@@ -1230,6 +1240,13 @@ async fn finish_task(
 ) -> (StatusCode, Json<Value>) {
     let now = now_ms();
     let uid = holder_uid(caller);
+    let mut update = update;
+    if let Some(u) = update.as_mut() {
+        if u.pr_url.is_some() {
+            u.pr_by = Some(uid.to_string());
+            u.pr_by_keep = false;
+        }
+    }
     // A UI task that waits for the operator is handed in with media (submit and complete alike); the
     // holder's own call only, so a stale or foreign one still gets the usual conflict.
     if let Ok(Some(item)) = state.work_store.work_queue_get(id) {
@@ -1304,6 +1321,7 @@ async fn finish_task(
 /// A result naming one pull request links it, once GitHub says it is from the branch the agent is on.
 /// A bare number is read against the card's repository, or the filer's checkout when the card names none.
 /// The checkout is not written onto the card. A link already there stays unless the new one is the task's own.
+/// Naming the one already there still records who handed the task in, after that same branch check.
 async fn link_named_pr(state: &AppState, caller: Option<&Caller>, id: &str, result: &str) {
     let Ok(Some(t)) = state.work_store.work_board_get(id) else { return };
     let own = if t.card.repo.is_empty() {
@@ -1312,26 +1330,31 @@ async fn link_named_pr(state: &AppState, caller: Option<&Caller>, id: &str, resu
         None
     };
     let against = own.as_ref().map(|(repo, _)| repo.as_str()).unwrap_or(t.card.repo.as_str());
-    let Some(pr) = pr_in_text(result, against)
-        .filter(|pr| t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo))
-    else {
+    let Some(pr) = pr_in_text(result, against) else { return };
+    let replaces = t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo);
+    if !replaces && !already_linked(&t, &pr.repo, pr.number) {
         return;
-    };
+    }
     let (repo, branch) = match own {
         Some(pair) => pair,
         None => repo_of(state, caller_reg(state, caller).as_ref()).await,
     };
-    link_if_from(id.to_string(), pr, repo, branch);
+    link_if_from(id.to_string(), pr, repo, branch, holder_uid(caller).to_string());
 }
 
 /// A pull request named in the hand-in's own links counts for its points.
 fn link_handed_in_pr(state: &AppState, id: &str, update: Option<&CardUpdate>, now: i64) {
-    let Some(pr_url) = update.and_then(|u| u.pr_url.clone()) else { return };
+    let Some(u) = update else { return };
+    let Some(pr_url) = u.pr_url.clone() else { return };
     if !state.work_store.work_done_points(id).is_ok_and(|p| !p.is_empty()) {
         return;
     }
     let _ = state.work_store.work_card_ensure(id, now);
-    let _ = state.work_store.work_card_update(id, &CardUpdate { pr_url: Some(pr_url), ..Default::default() }, now);
+    let _ = state.work_store.work_card_update(
+        id,
+        &CardUpdate { pr_url: Some(pr_url), pr_by: u.pr_by.clone(), pr_by_keep: u.pr_by_keep, ..Default::default() },
+        now,
+    );
 }
 
 #[cfg(test)]

@@ -25,6 +25,7 @@ import {
     partlyGrantedLine,
     pendingReconnectRequest,
     reconnectScopes,
+    refusedSignIn,
     scopeLabel,
     takeReconnectRequest,
 } from "./oauth-account-state";
@@ -102,7 +103,7 @@ function SignInDetails(props: {
                     </div>
                 )}
             </Show>
-            <Show when={a().status === "needs_reauth" && !note()?.blocked}>
+            <Show when={refusedSignIn(a().status) && !note()?.blocked}>
                 <div class="identity-form-warning">
                     {t("oauthAccount.reconnectNeeded", { provider: provider() })}
                 </div>

@@ -51,6 +51,7 @@ import { createKeyringGate, waitsForKeyring } from "../unavailable/keyring-wait"
 import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import type { LoginChoice, ProviderDefinition } from "../providers";
+import { usesOwnModelServer } from "../providers/vendor-env";
 import { choiceTarget } from "../flows/login-choice";
 import { setLoginSubject, subjectOfChoice } from "../flows/login-subject";
 import { ContextMenuModel } from "@/app/store/contextmenu";
@@ -777,6 +778,8 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     if (agentDefinitionId) {
         const bound = await boundAccountDir(agentDefinitionId, prov.id);
         if (bound.key) {
+            // An agent on its own model server does not use the key, bad or not (as at launch).
+            if (bound.keyValid === false && !usesOwnModelServer(prov.baseUrlEnvVar, env)) return false;
             notifyControllerHealthy(c);
             return true;
         }

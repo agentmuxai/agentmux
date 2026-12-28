@@ -5,6 +5,29 @@ import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
 import { createWalkBack, type EarlierMessages, type JumpPhase, type Reach } from "./walk-back";
 
+describe("presses made while the step goes on elsewhere", () => {
+    it("are told to who opens it: all but the one that opened it, and none once the person moved on", async () => {
+        await createRoot(async (dispose) => {
+            let further: () => number = () => -1;
+            const walk = createWalkBack({
+                earlier: { may: () => true, reading: () => false, reach: (_tries, _stopped, more) => ((further = more), new Promise<Reach>(() => {})) },
+                messages: () => [{ id: "m1" }],
+                land: () => {},
+                phase: () => {},
+            });
+            walk.press("m1");
+            await Promise.resolve();
+            expect(further()).toBe(0);
+            walk.press("m1");
+            walk.press("m1");
+            expect(further()).toBe(2);
+            walk.stop();
+            expect(further()).toBe(0);
+            dispose();
+        });
+    });
+});
+
 describe("a step back that breaks", () => {
     it("counts as a read that failed, and the next press tries again", async () => {
         await createRoot(async (dispose) => {

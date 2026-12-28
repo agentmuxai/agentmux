@@ -1,0 +1,165 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a stop records about whether its agent is wanted running, when something else happens while it is at work.
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::agent_teardown::{stop, stop_by_agentmux};
+use crate::backend::blockcontroller::{self, BlockControllerRuntimeStatus, BlockInputUnion};
+use crate::backend::mps::{MuxEvent, EVENT_AGENT_TURN};
+use crate::backend::obj::{Block, MetaMapType};
+use crate::server::app_api::agent_attach::{desired_of, set_desired, set_stopped_by_agentmux, stopped_on_purpose, stopped_this_run, DESIRED_RUNNING, DESIRED_STOPPED};
+use crate::server::tests::test_state;
+use crate::server::AppState;
+
+type Meanwhile = Box<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// A controller whose stop is what `meanwhile` does.
+struct Stopping {
+    block_id: String,
+    meanwhile: Meanwhile,
+}
+
+impl blockcontroller::Controller for Stopping {
+    fn start(&self, _: MetaMapType, _: Option<Value>, _: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        (self.meanwhile)()
+    }
+    fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
+        BlockControllerRuntimeStatus { blockid: self.block_id.clone(), ..Default::default() }
+    }
+    fn send_input(&self, _: BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+        Ok(())
+    }
+    fn controller_type(&self) -> &str {
+        "stopping-test"
+    }
+    fn block_id(&self) -> &str {
+        &self.block_id
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+fn new_block(state: &AppState) -> String {
+    let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    state.mstore.insert(&mut block).unwrap();
+    block.oid
+}
+
+fn block_of(state: &AppState, id: &str) -> Block {
+    state.mstore.get::<Block>(id).unwrap().unwrap()
+}
+
+fn desired(state: &AppState, id: &str) -> Option<String> {
+    desired_of(&block_of(state, id))
+}
+
+/// Stop the agent on `id`, asked for or by AgentMux itself, with `meanwhile` as what happens while its CLI is stopped.
+async fn stop_with(state: &AppState, id: &str, by_agentmux: bool, meanwhile: Meanwhile) -> Result<(), String> {
+    blockcontroller::register_controller(id, std::sync::Arc::new(Stopping { block_id: id.to_string(), meanwhile }));
+    let stopped = if by_agentmux { stop_by_agentmux(state, id, "idle").await } else { stop(state, id, true, Some(false)).await };
+    // Taken out, not deleted: a delete stops it once more.
+    blockcontroller::take_controller(id);
+    stopped.map(|_| ())
+}
+
+fn turn_begins(state: &AppState, block_id: &str, turn_id: u64, started_at_ms: u64) {
+    state.broker.publish(MuxEvent {
+        event: EVENT_AGENT_TURN.to_string(),
+        scopes: vec![format!("block:{block_id}")],
+        sender: String::new(),
+        persist: 0,
+        data: Some(json!({ "block_id": block_id, "turn_id": turn_id, "started_at_ms": started_at_ms, "active": true })),
+    });
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_a_message_starts_during_its_stop_is_wanted_running() {
+    let state = test_state();
+    crate::server::agent_wanted_running::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
+    for by_agentmux in [false, true] {
+        let id = new_block(&state);
+        set_desired(&state, &id, DESIRED_RUNNING);
+        let (st, block) = (state.clone(), id.clone());
+        let message: Meanwhile = Box::new(move || {
+            std::thread::sleep(Duration::from_millis(5));
+            turn_begins(&st, &block, 1, agentmux_common::time::now_ms_u64());
+            // The listener has it before the stop goes on.
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(())
+        });
+        stop_with(&state, &id, by_agentmux, message).await.unwrap();
+
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while desired(&state, &id).as_deref() != Some(DESIRED_RUNNING) && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(desired(&state, &id).as_deref(), Some(DESIRED_RUNNING), "by_agentmux {by_agentmux}");
+        assert!(!stopped_this_run(&id), "a restart would not resume it");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_during_a_stop_is_kept_and_the_turn_the_stop_ends_is_not_one() {
+    let state = test_state();
+    crate::server::agent_wanted_running::install(state.broker.clone(), state.mstore.clone(), state.event_bus.clone());
+    for by_agentmux in [false, true] {
+        let id = new_block(&state);
+        let (st, block) = (state.clone(), id.clone());
+        let start: Meanwhile = Box::new(move || {
+            set_desired(&st, &block, DESIRED_RUNNING);
+            Ok(())
+        });
+        stop_with(&state, &id, by_agentmux, start).await.unwrap();
+        assert_eq!(desired(&state, &id).as_deref(), Some(DESIRED_RUNNING), "by_agentmux {by_agentmux}");
+
+        let (st, block) = (state.clone(), id.clone());
+        let old_turn: Meanwhile = Box::new(move || {
+            turn_begins(&st, &block, 1, agentmux_common::time::now_ms_u64() - 1000);
+            std::thread::sleep(Duration::from_millis(200));
+            Ok(())
+        });
+        stop_with(&state, &id, by_agentmux, old_turn).await.unwrap();
+        assert_eq!(desired(&state, &id).as_deref(), Some(DESIRED_STOPPED), "by_agentmux {by_agentmux}");
+        assert_eq!(stopped_on_purpose(&block_of(&state, &id)), !by_agentmux);
+        assert!(stopped_this_run(&id));
+    }
+}
+
+#[tokio::test]
+async fn a_stop_that_fails_leaves_the_agent_wanted_as_it_was() {
+    let state = test_state();
+    for by_agentmux in [false, true] {
+        let fails = || -> Meanwhile { Box::new(|| Err("no such process".to_string())) };
+
+        let id = new_block(&state);
+        stop_with(&state, &id, by_agentmux, fails()).await.unwrap_err();
+        assert_eq!((desired(&state, &id), stopped_this_run(&id)), (None, false), "nothing was recorded");
+
+        set_desired(&state, &id, DESIRED_RUNNING);
+        stop_with(&state, &id, by_agentmux, fails()).await.unwrap_err();
+        assert_eq!((desired(&state, &id).as_deref(), stopped_this_run(&id)), (Some(DESIRED_RUNNING), false));
+
+        set_stopped_by_agentmux(&state, &id, "to make room");
+        stop_with(&state, &id, by_agentmux, fails()).await.unwrap_err();
+        let block = block_of(&state, &id);
+        assert_eq!((desired_of(&block).as_deref(), stopped_this_run(&id)), (Some(DESIRED_STOPPED), true));
+        assert_eq!(block.meta.get("agent:stopped_by_agentmux"), Some(&json!("to make room")));
+
+        // Started while the stop was failing: not put back to stopped.
+        let (st, started) = (state.clone(), id.clone());
+        let start_then_fail: Meanwhile = Box::new(move || {
+            set_desired(&st, &started, DESIRED_RUNNING);
+            Err("no such process".to_string())
+        });
+        stop_with(&state, &id, by_agentmux, start_then_fail).await.unwrap_err();
+        assert_eq!((desired(&state, &id).as_deref(), stopped_this_run(&id)), (Some(DESIRED_RUNNING), false));
+    }
+}
