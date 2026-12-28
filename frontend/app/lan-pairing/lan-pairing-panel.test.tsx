@@ -269,7 +269,8 @@ describe("a paired machine", () => {
     it("says a share that covers no one agent has to be chosen again, and does not call it shared", async () => {
         machine({ pairings: [pairing({ shared: ["Clare"], choose_again: ["Clare"] })] });
         const row = await screen.findByTestId("lan-pair-row");
-        expect(row.textContent).toContain("Choose again what to share: Clare");
+        expect(row.textContent).toContain("Choose again what to share");
+        expect(row.textContent).toContain("Clare. More than one of your agents has that name");
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share no agents");
         fireEvent.click(screen.getByRole("button", { name: "Share" }));
         const boxes = await screen.findAllByRole("checkbox");
@@ -379,7 +380,15 @@ describe("a paired machine", () => {
         act.mockImplementation(async (args: PairingAction) => (args.action === "share" ? { shared: [], not_shared: ["demo-ada"] } : answer(args)));
         fireEvent.click(screen.getByRole("checkbox"));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
-        expect(await screen.findByText("Couldn't share: Demo Ada")).toBeTruthy();
+        const notice = (await screen.findByText("Couldn't share")).closest(".ui-notice");
+        expect(notice?.textContent).toContain("Demo Ada");
+        expect(notice?.textContent).not.toContain("Blocked");
+    });
+
+    it("tells two shared agents of one name apart by their ids on the row", async () => {
+        machine({ pairings: [pairing({ shared: ["demo-cat", "demo cat"] })] }, [], ["Demo Cat"]);
+        const line = await screen.findByTestId("lan-pair-shared");
+        expect(line.textContent).toContain("Demo Cat (demo-cat), Demo Cat (demo cat)");
     });
 
     it("offers no Save when this machine has no agents to share and none is shared", async () => {

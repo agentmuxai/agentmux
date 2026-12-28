@@ -126,7 +126,11 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
 
 /** What is shared with another person and by them, and which of my shares have to be chosen again. */
 function SharedLines(props: { p: Pairing; agents: ShareAgent[] }): JSX.Element {
-    const mine = () => covering(props.p).map((entry) => nameOf(props.agents, entry));
+    /** Two shared agents of one name are told apart by their ids, as in the picker. */
+    const mine = () => {
+        const shared = covering(props.p).map((entry) => ({ entry, name: nameOf(props.agents, entry) }));
+        return shared.map((a) => (shared.filter((b) => b.name === a.name).length > 1 ? `${a.name} (${a.entry})` : a.name));
+    };
     const theirs = () => props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`);
     return (
         <>
@@ -135,7 +139,9 @@ function SharedLines(props: { p: Pairing; agents: ShareAgent[] }): JSX.Element {
                 {theirs().length > 0 ? ` · ${t("lanPairing.theyShare", { agents: theirs().join(", ") })}` : ""}
             </div>
             <Show when={props.p.choose_again?.length}>
-                <Notice tone="warning">{t("lanPairing.chooseAgain", { agents: (props.p.choose_again ?? []).join(", ") })}</Notice>
+                <Notice tone="warning" label={t("lanPairing.chooseAgainTitle")}>
+                    {t("lanPairing.chooseAgain", { agents: (props.p.choose_again ?? []).join(", ") })}
+                </Notice>
             </Show>
         </>
     );
@@ -212,8 +218,8 @@ export function PairedRow(props: PairedRowProps): JSX.Element {
                 />
             </Show>
             <Show when={notShared().length > 0}>
-                <Notice tone="danger" onDismiss={() => setNotShared([])}>
-                    {t("lanPairing.notShared", { agents: notShared().join(", ") })}
+                <Notice tone="danger" label={t("lanPairing.notShared")} onDismiss={() => setNotShared([])}>
+                    {notShared().join(", ")}
                 </Notice>
             </Show>
             <Show when={open() === "unpair"}>
