@@ -218,3 +218,103 @@ fn a_snapshot_scoped_by_a_bare_role_hides_what_a_whole_one_hides() {
         assert!(!scoped.text.contains(SECRET), "{role}: {}", scoped.text);
     }
 }
+
+/// `nodes` as every read prepares them, with a layout in which nothing is certainly drawn.
+fn guarded(mut nodes: Vec<Value>) -> Vec<Value> {
+    super::super::visibility::guard(&mut nodes, &super::super::visibility::Layout::default());
+    nodes
+}
+
+/// `<role>Run <code>word</code></role>`: the browser names such an element from what is in it.
+fn around(role: &str, name: &str, word: &str) -> Vec<Value> {
+    vec![
+        n("1", None, "RootWebArea", "", Some(1), &["2"]),
+        n("2", Some("1"), role, name, Some(2), &["3", "4"]),
+        n("3", Some("2"), "StaticText", "Run ", Some(3), &[]),
+        n("4", Some("2"), "code", "", Some(4), &["5"]),
+        n("5", Some("4"), "StaticText", word, Some(5), &[]),
+    ]
+}
+
+#[test]
+fn a_word_withheld_in_code_is_withheld_in_the_names_around_it() {
+    for role in ["heading", "link", "button", "LabelText"] {
+        for word in [SECRET, "made_up_plain_silver_river"] {
+            for name in [format!("Run {word}"), format!("Run:{word}."), word.to_string()] {
+                let nodes = guarded(around(role, &name, word));
+                let s = render(&nodes, &HashMap::new(), None, "");
+                assert!(!s.text.contains(&word[..12]), "{role} {name}: {}", s.text);
+                assert!(s.text.contains(SHOWN_ONCE) && s.text.contains(if name.starts_with("Run ") { "Run" } else { "[ref=" }), "{role} {name}: {}", s.text);
+                assert!(s.text.lines().any(|l| l.contains(SHOWN_ONCE) && l.contains("[ref=")), "it can be captured: {role} {name}: {}", s.text);
+                let piece = ElementQuery { role: Some(role.into()), name: word[..12].into(), ..Default::default() };
+                assert_eq!(find(&nodes, &HashMap::new(), &piece, "").total, 0, "{role} {name}");
+                assert!(s.queries.iter().filter(|(_, q)| q.role.as_deref() == Some(role)).all(|(_, q)| !q.name.contains(&word[..12])), "nor is it kept to find the element again: {role} {name}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_name_that_spaces_a_split_word_is_withheld_too() {
+    let (a, b, c) = (&SECRET[..10], &SECRET[10..25], &SECRET[25..]);
+    let mut nodes = highlighted();
+    nodes[0]["childIds"] = json!(["11", "9"]);
+    nodes[1]["parentId"] = json!("11");
+    nodes[2]["name"]["value"] = json!("run = ");
+    nodes.push(n("11", Some("1"), "heading", &format!("run = {a} {b} {c} now"), Some(11), &["2"]));
+    let s = render(&guarded(nodes), &HashMap::new(), None, "");
+    for piece in [a, b, c] {
+        assert!(!s.text.contains(piece), "{}", s.text);
+    }
+    assert!(s.text.contains(&format!("run = {SHOWN_ONCE} now")), "{}", s.text);
+}
+
+#[test]
+fn a_word_in_the_label_of_a_button_there_is_withheld_around_it_too() {
+    let mut nodes = around("heading", &format!("Run made-up {SECRET}"), "made-up");
+    nodes[3]["childIds"] = json!(["5", "6"]);
+    nodes.push(n("6", Some("4"), "button", SECRET, Some(6), &[]));
+    let s = render(&guarded(nodes), &HashMap::new(), None, "");
+    assert!(!s.text.contains(SECRET) && s.text.contains("heading \"Run made-up ["), "{}", s.text);
+}
+
+#[test]
+fn a_read_only_value_is_withheld_in_the_names_around_it() {
+    let mut nodes = vec![
+        n("1", None, "RootWebArea", "", Some(1), &["2"]),
+        n("2", Some("1"), "heading", &format!("Made up {SECRET}"), Some(2), &["3", "8"]),
+        n("3", Some("2"), "StaticText", "Made up", Some(3), &[]),
+        field("8", "2", 8, SECRET, true),
+    ];
+    nodes = guarded(nodes);
+    let s = render(&nodes, &text_input(&[8]), None, "");
+    assert!(!s.text.contains(SECRET), "{}", s.text);
+    assert_eq!(s.text.matches(SHOWN_ONCE).count(), 2, "in the name and as the value: {}", s.text);
+}
+
+#[test]
+fn names_around_ordinary_code_and_text_elsewhere_stay_as_they_are() {
+    let s = render(&guarded(around("heading", "Run made-up", "made-up")), &HashMap::new(), None, "");
+    assert!(s.text.contains("Run made-up") && !s.text.contains(SHOWN_ONCE), "{}", s.text);
+    let mut nodes = around("heading", &format!("Run {SECRET}"), SECRET);
+    nodes[0]["childIds"] = json!(["2", "6"]);
+    nodes.push(n("6", Some("1"), "StaticText", &format!("Order {CLIENT_ID} is ready"), Some(6), &[]));
+    let s = render(&guarded(nodes), &HashMap::new(), None, "");
+    assert!(s.text.contains(&format!("Order {CLIENT_ID} is ready")), "{}", s.text);
+}
+
+#[test]
+fn a_copy_button_is_one_whatever_is_masked_in_its_name() {
+    for name in [format!("Copy:{SECRET}"), "Copy:made_up_plain_silver_river".to_string(), format!("Copy {SECRET}"), "Copy".to_string()] {
+        let nodes = guarded(vec![
+            n("1", None, "RootWebArea", "", Some(1), &["2"]),
+            n("2", Some("1"), "row", "", Some(2), &["3", "4"]),
+            n("3", Some("2"), "StaticText", SECRET, Some(3), &[]),
+            n("4", Some("2"), "button", &name, Some(4), &[]),
+        ]);
+        let s = render(&nodes, &HashMap::new(), None, "");
+        assert!(!s.text.contains(SECRET) && s.text.contains(&format!("text \"{SHOWN_ONCE}\"")), "{name}: {}", s.text);
+        let piece = ElementQuery { role: Some("text".into()), name: SECRET[..8].into(), ..Default::default() };
+        assert_eq!(find(&nodes, &HashMap::new(), &piece, "").total, 0, "{name}");
+    }
+}
