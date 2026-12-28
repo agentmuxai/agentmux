@@ -94,6 +94,14 @@ describe("useBlockActivity at session end", () => {
             expect(META_RESTORED in hub.updates[0], `ended=${String(ended)}`).toBe(false);
         }
     });
+
+    it("clears session activity state on session end", async () => {
+        const activityMod = await import("./useAgentActivitySummary");
+        const spy = vi.spyOn(activityMod, "clearSessionActivityState");
+        endSession();
+        expect(spy).toHaveBeenCalledWith("b1");
+        spy.mockRestore();
+    });
 });
 
 describe("the title a continued session keeps", () => {
