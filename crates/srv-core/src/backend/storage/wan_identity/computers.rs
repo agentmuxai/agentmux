@@ -93,10 +93,29 @@ impl WanIdentityStore {
         Ok(rows)
     }
 
+    /// Note that a device under a computer's list was paired by link, before the list took it over.
+    pub fn lan_grant_device_mark_link(&self, device_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO lan_computer_link_devices (device_id) VALUES (?1)", params![device_id])?;
+        Ok(())
+    }
+
+    /// The devices of the computer `install_id` that were paired by link.
+    pub fn lan_grant_link_devices(&self, install_id: &str) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare(
+            "SELECT d.device_id FROM lan_computer_devices d JOIN lan_computer_link_devices l ON l.device_id = d.device_id \
+             WHERE d.install_id = ?1",
+        )?;
+        let rows = stmt.query_map(params![install_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(rows)
+    }
+
     /// Drop the mark of a device that is no longer paired.
     pub fn lan_grant_device_forget(&self, device_id: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         conn.execute("DELETE FROM lan_computer_devices WHERE device_id = ?1", params![device_id])?;
+        conn.execute("DELETE FROM lan_computer_link_devices WHERE device_id = ?1", params![device_id])?;
         Ok(())
     }
 

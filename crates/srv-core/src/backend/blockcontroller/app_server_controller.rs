@@ -313,6 +313,9 @@ impl AppServerController {
                                     }
                                     controller.health_monitor.end_pass(turn_usage.take());
                                     controller.set_status(STATUS_RUNNING);
+                                    if status == "completed" {
+                                        crate::backend::agent_state::clear_launch_mark(&controller.block_id, &controller.mstore, &controller.event_bus);
+                                    }
                                     // Send the next queued message (if any) now that
                                     // the turn it collided with has finished — one at
                                     // a time, since only one turn can be active. Any
