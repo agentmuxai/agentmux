@@ -74,16 +74,12 @@ pub(crate) fn agent_waits_for(milliseconds: Option<u64>) {
     WAITED_FOR.store(milliseconds.unwrap_or(0), SeqCst);
 }
 
-/// How long the agent waits for a call it did not make in the background, when that is known.
-fn waited_for(declared_background: bool) -> Option<Duration> {
-    let waited_for = WAITED_FOR.load(SeqCst);
-    (!declared_background && waited_for > 0).then(|| Duration::from_millis(waited_for))
-}
-
 /// Comes back when the agent is gone while it still waited for this call, whose command then has to end. Never on Windows,
-/// where the owner ends a stopped call.
-pub(crate) async fn agent_went(declared_background: bool) {
-    let waited_for = waited_for(declared_background);
+/// where the owner ends a stopped call, and never for one that `goes_on` without its agent: it was made in the background,
+/// or can't be told from another agent's, which may wait for another time.
+pub(crate) async fn agent_went(goes_on: bool) {
+    let waited_for = WAITED_FOR.load(SeqCst);
+    let waited_for = (!goes_on && waited_for > 0).then(|| Duration::from_millis(waited_for));
     #[cfg(unix)]
     crate::cli_watch::agent_went(waited_for).await;
     #[cfg(not(unix))]

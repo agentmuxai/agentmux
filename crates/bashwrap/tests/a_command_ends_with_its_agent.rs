@@ -48,9 +48,11 @@ struct Call {
 struct Made {
     in_background: bool,
     waited_for_ms: Option<u64>,
+    /// Each of these agents makes the call at once; `None` is the main conversation.
+    by: &'static [Option<&'static str>],
 }
 
-const WAITED_FOR: Made = Made { in_background: false, waited_for_ms: LONG };
+const WAITED_FOR: Made = Made { in_background: false, waited_for_ms: LONG, by: &[None] };
 
 impl Call {
     /// Starts a CLI that makes the call and then does `then`. `written_down` is what srv wrote down of the CLI.
@@ -59,14 +61,17 @@ impl Call {
         let _ = std::fs::remove_dir_all(&dir);
         let calls = dir.join("calls");
         std::fs::create_dir_all(calls.join(name)).unwrap();
-        let record = serde_json::json!({
-            "tool_use_id": format!("toolu_{name}"),
-            "command": command,
-            "run_in_background": made.in_background,
-            "waited_for_ms": made.waited_for_ms,
-            "created_ms": now_ms_u64(),
-        });
-        std::fs::write(calls.join(name).join("call.json"), record.to_string()).unwrap();
+        for (nth, agent) in made.by.iter().enumerate() {
+            let record = serde_json::json!({
+                "tool_use_id": format!("toolu_{nth}"),
+                "command": command,
+                "agent_id": agent,
+                "run_in_background": made.in_background,
+                "waited_for_ms": made.waited_for_ms,
+                "created_ms": now_ms_u64(),
+            });
+            std::fs::write(calls.join(name).join(format!("{nth}.json")), record.to_string()).unwrap();
+        }
         let cli = Command::new("sh")
             .arg("-c")
             .arg(format!("while [ ! -e \"$AGENTMUX_AGENT_ROOTS_FILE\" ]; do sleep 0.02; done; {how} > out 2>&1 < /dev/null & {then}"))
@@ -213,6 +218,16 @@ fn a_call_in_the_background_goes_on() {
 fn a_call_goes_on_when_nobody_knows_how_long_the_agent_waits() {
     let made = Made { waited_for_ms: None, ..WAITED_FOR };
     let mut call = Call::start("unknown-wait", made, BEATS, DIRECTLY, "wait", |cli| cli);
+    call.runs(false);
+    call.stop_the_cli();
+    call.command_goes_on();
+}
+
+/// Another agent runs the same command at that moment and may wait for another time.
+#[test]
+fn a_call_that_could_be_another_agents_goes_on() {
+    let made = Made { by: &[None, Some("another-agent")], ..WAITED_FOR };
+    let mut call = Call::start("whose", made, BEATS, DIRECTLY, "wait", |cli| cli);
     call.runs(false);
     call.stop_the_cli();
     call.command_goes_on();

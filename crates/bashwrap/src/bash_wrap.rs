@@ -950,7 +950,7 @@ pub(crate) async fn run_via_pty(
                 _ => 124, // matches the conventional `timeout` command's exit code
             }
         }
-        () = crate::hold::agent_went(args.declared_background) => crate::hold::end_without_its_agent(&args.tool_id, &mut wait_task).await,
+        () = crate::hold::agent_went(args.declared_background || args.agent_unknown) => crate::hold::end_without_its_agent(&args.tool_id, &mut wait_task).await,
     };
 
     // `buffered` (read by the caller for the model blob) is populated
