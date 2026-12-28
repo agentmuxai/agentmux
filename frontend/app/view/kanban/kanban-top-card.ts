@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The person's place on the board across the switch between columns side by side (each scrolls) and stacked (the
-// board scrolls): the card at the top of each stage's view is remembered as they scroll, and put back at the top
-// after the switch.
+// The person's place on the board when its columns change width: the card at the top of each stage's view is
+// remembered as they scroll. When a column only gets wider or narrower, the card goes back to where it stood in the
+// view. Across the switch between columns side by side (each scrolls) and stacked (the board scrolls), it goes to
+// the top.
 
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 
@@ -14,7 +15,7 @@ import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
  */
 const STILL_FRAMES = 12;
 const MOST_FRAMES = 40;
-/** The top card is looked for once the scrolling has been still this long: it is wanted only at a switch. */
+/** The top card is looked for once the scrolling has been still this long: it is wanted only at a resize. */
 const IDLE_MS = 100;
 
 /** Screen pixels to a layout pixel: a pane zoomed with CSS `zoom` reports rectangles in screen pixels. */
@@ -32,12 +33,24 @@ function viewTop(scroller: HTMLElement, section: Element, board: HTMLElement): n
     return top + bar * zoomOf(board) + head;
 }
 
+/** Where a card stood: its top against the top of its view, and its height, both in layout pixels. */
+type Spot = { off: number; height: number };
+/** By stage. `null`: the view was at its start, and stays there. No entry: the card goes to the top. */
+type Spots = ReadonlyMap<string, Spot | null>;
+
+function spotOf(card: HTMLElement, scroller: HTMLElement, board: HTMLElement): Spot {
+    const zoom = zoomOf(scroller);
+    const rect = card.getBoundingClientRect();
+    const top = viewTop(scroller, card.closest("section[data-stage-id]")!, board);
+    return { off: (rect.top - top) / zoom, height: rect.height / zoom };
+}
+
 /**
  * The card highest in `scroller`'s view, and the stage it is in. Highest as drawn, not first in the page: the
  * stacked board draws Needs you above stages that come before it.
  */
-function topCard(scroller: HTMLElement, board: HTMLElement): [stage: string, id: string] | undefined {
-    let found: [stage: string, id: string] | undefined;
+function topCard(scroller: HTMLElement, board: HTMLElement): [stage: string, id: string, card: HTMLElement] | undefined {
+    let found: [stage: string, id: string, card: HTMLElement] | undefined;
     let highest = Infinity;
     const viewTops = new Map<Element, number>();
     for (const card of scroller.querySelectorAll<HTMLElement>("[data-task]")) {
@@ -49,27 +62,34 @@ function topCard(scroller: HTMLElement, board: HTMLElement): [stage: string, id:
         if (top === undefined) viewTops.set(section, (top = viewTop(scroller, section, board)));
         if (rect.bottom <= top + 1) continue;
         highest = rect.top;
-        found = [section.dataset.stageId!, card.dataset.task!];
+        found = [section.dataset.stageId!, card.dataset.task!, card];
     }
     return found;
 }
 
 /**
- * Scrolls so that each card of `wanted` (by stage, the last scrolled last) is at the top of its view; true if anything
- * had to move. A stacked board has one view: it shows the last scrolled stage whose card is drawn, so a stage folded
- * there gives way to the one scrolled before it.
+ * Scrolls so that each card of `wanted` (by stage, the last scrolled last) stands at its spot in its view; true if
+ * anything had to move. A stacked board has one view: it shows the last scrolled stage whose card is drawn, so a stage
+ * folded there gives way to the one scrolled before it.
  */
-function place(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, string>): boolean {
+function place(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, string>, spots: Spots): boolean {
     let moved = false;
     for (const [stage, id] of narrow ? [...wanted].reverse() : wanted) {
         const section = board.querySelector(`section[data-stage-id="${CSS.escape(stage)}"]`);
         const card = section?.querySelector<HTMLElement>(`[data-task="${CSS.escape(id)}"]`);
         const scroller = narrow ? board : card?.closest<HTMLElement>(".kanban-column__list");
         if (!section || !card || !scroller) continue;
-        const off = (card.getBoundingClientRect().top - viewTop(scroller, section, board)) / zoomOf(scroller);
-        if (Math.abs(off) >= 1) {
-            scroller.scrollTop += off;
-            moved = true;
+        const spot = spots.get(stage);
+        if (spot !== null) {
+            const zoom = zoomOf(scroller);
+            const rect = card.getBoundingClientRect();
+            // A card partly above the view keeps the same part of it there, whatever height it is now.
+            const target = !spot ? 0 : spot.off < 0 ? (spot.off / spot.height) * (rect.height / zoom) : spot.off;
+            const off = (rect.top - viewTop(scroller, section, board)) / zoom - target;
+            if (Math.abs(off) >= 1) {
+                scroller.scrollTop += off;
+                moved = true;
+            }
         }
         if (narrow) break;
     }
@@ -77,18 +97,18 @@ function place(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, 
 }
 
 /**
- * Puts the `wanted` cards at the top: before the switched layout is first painted, then each frame until they stay.
- * Calls `done` then; returns a function that stops it.
+ * Runs `put` before the new layout is first painted, then each frame until it moves nothing. `laidOut` says the layout
+ * is already the new one (the caller is a resize observer). Calls `done` then; returns a function that stops it.
  */
-function settle(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, string>, done: () => void): () => void {
+function settle(board: HTMLElement, put: () => boolean, laidOut: boolean, done: () => void): () => void {
     // An observer made now is told of its target after the ones already watching have acted on this switch (the
     // section bar sets its height in one) and still before the paint.
-    const observer = new ResizeObserver(() => place(board, narrow, wanted));
+    const observer = laidOut ? undefined : new ResizeObserver(() => put());
     let width = board.clientWidth;
     let frames = 0;
     let still = 0;
     const step = () => {
-        const moved = place(board, narrow, wanted);
+        const moved = put();
         if (board.clientWidth !== width) {
             width = board.clientWidth;
             frames = still = 0;
@@ -98,29 +118,34 @@ function settle(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string,
         }
         if (still < STILL_FRAMES && frames < MOST_FRAMES) frame = requestAnimationFrame(step);
         else {
-            observer.disconnect();
+            observer?.disconnect();
             done();
         }
     };
-    observer.observe(board);
+    if (laidOut) put();
+    observer?.observe(board);
     let frame = requestAnimationFrame(step);
     return () => {
-        observer.disconnect();
+        observer?.disconnect();
         cancelAnimationFrame(frame);
     };
 }
 
 /**
- * Keeps the person's place on `board` when `narrow` changes. Returns, by stage, the card its lists must draw wherever
+ * Keeps the person's place on `board` when `narrow` changes, and when a column they scrolled changes width. Returns, by stage, the card its lists must draw wherever
  * the view is while it is being put back (a long list draws only the cards near the view).
  */
 export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () => boolean): (stage: string) => string | undefined {
     /** The top card of each stage the person has scrolled, the last scrolled last. */
     const tops = new Map<string, string>();
+    const spots = new Map<string, Spot | null>();
+    /** The width each looked-at scroller had. */
+    const widths = new Map<HTMLElement, number>();
+    let watch: ResizeObserver | undefined;
     /** What has scrolled and not been looked at, the last scrolled last. */
     const scrolled = new Set<HTMLElement>();
     let idle: ReturnType<typeof setTimeout> | undefined;
-    // Set while a switch is being put right: the scrolls then are the page's own, not the person's.
+    // Set while a resize is being put right: the scrolls then are the page's own, not the person's.
     let stop: (() => void) | undefined;
     const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
 
@@ -133,8 +158,12 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         for (const scroller of el ? scrolled : []) {
             const at = topCard(scroller, el!);
             if (!at) continue;
-            tops.delete(at[0]);
-            tops.set(...at);
+            const [stage, id, card] = at;
+            tops.delete(stage);
+            tops.set(stage, id);
+            spots.set(stage, scroller.scrollTop < 1 ? null : spotOf(card, scroller, el!));
+            if (!widths.has(scroller)) watch?.observe(scroller);
+            widths.set(scroller, scroller.clientWidth);
         }
         scrolled.clear();
     };
@@ -155,24 +184,45 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         stop?.();
         stop = undefined;
     };
-    const restore = (stacked: boolean) => {
+    /** `resized`: the layout is the same one, so each card goes back to its spot; else to the top. */
+    const restore = (stacked: boolean, resized = false) => {
         const el = board();
         // `narrow` follows the layout, so the old one is gone: a look not yet taken is dropped, the last one stands.
         halt();
         if (!el || tops.size === 0) return;
+        if (!resized) spots.clear();
         const wanted = new Map(tops);
         setKept(wanted);
-        stop = settle(el, stacked, wanted, () => {
+        const put = () => place(el, stacked, wanted, spots);
+        stop = settle(el, put, resized, () => {
             stop = undefined;
             setKept(new Map());
         });
     };
 
-    createEffect(on(narrow, restore, { defer: true }));
+    const widthChanged = () => {
+        let changed = false;
+        for (const [scroller, width] of widths) {
+            if (!scroller.isConnected) {
+                widths.delete(scroller);
+                watch?.unobserve(scroller);
+            } else if (scroller.clientWidth > 0 && scroller.clientWidth !== width) {
+                // No width: not laid out, so there is nothing to put back.
+                widths.set(scroller, scroller.clientWidth);
+                changed = true;
+            }
+        }
+        // While one is being put right it already follows the width, frame by frame.
+        if (changed && !stop) restore(narrow(), true);
+    };
+
+    createEffect(on(narrow, (stacked) => restore(stacked), { defer: true }));
     onMount(() => {
         // A scroll event does not bubble, so the capture phase sees the scroll of whatever holds the cards.
         document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+        watch = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(widthChanged);
         onCleanup(() => {
+            watch?.disconnect();
             document.removeEventListener("scroll", onScroll, { capture: true });
             halt();
         });

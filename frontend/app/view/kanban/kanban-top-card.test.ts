@@ -3,7 +3,7 @@
 
 // @vitest-environment jsdom
 
-/** The card at the top of a stage's view stays there when the board goes from side by side to stacked and back. */
+/** The card at the top of a stage's view stays there when its column changes width, and across the switch of layouts. */
 
 import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,7 +14,7 @@ const LIST = 200;
 
 /**
  * A board of two stages of ten cards, with a layout jsdom lacks: side by side each list scrolls by itself, stacked
- * the board does. Every card is CARD tall, a view LIST tall.
+ * the board does. Every card is CARD tall until `reflow` says otherwise, a view LIST tall.
  */
 function makeBoard() {
     const board = document.createElement("div");
@@ -29,6 +29,7 @@ function makeBoard() {
     const lists = [...board.querySelectorAll<HTMLElement>(".kanban-column__list")];
     // What the content above the cards has grown by (negative: shrunk), as a long list measures its cards.
     let shift = 0;
+    let tall = CARD;
     // Stacked, the page can draw a later stage first (Needs you, by CSS order).
     let drawn = lists;
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
@@ -36,10 +37,17 @@ function makeBoard() {
         const id = this.dataset.task;
         if (!id) return rect(0, LIST);
         const list = this.parentElement as HTMLElement;
-        const before = stacked ? drawn.indexOf(list) * 10 * CARD - board.scrollTop : -list.scrollTop;
-        return rect(before + shift + Number(id.slice(1)) * CARD, CARD);
+        const before = stacked ? drawn.indexOf(list) * 10 * tall - board.scrollTop : -list.scrollTop;
+        return rect(before + shift + Number(id.slice(1)) * tall, tall);
     });
-    return { board, lists, stack: (on: boolean) => (stacked = on), grow: (by: number) => (shift = by), reverse: () => (drawn = [...lists].reverse()) };
+    return {
+        board,
+        lists,
+        stack: (on: boolean) => (stacked = on),
+        grow: (by: number) => (shift = by),
+        reflow: (height: number) => (tall = height),
+        reverse: () => (drawn = [...lists].reverse()),
+    };
 }
 
 const scrolled = (el: HTMLElement, top: number) => {
@@ -67,6 +75,7 @@ describe("the board's place across the switch of layouts", () => {
             class {
                 constructor(private told: () => void) {}
                 observe = () => observers.add(this.told);
+                unobserve = () => {};
                 disconnect = () => observers.delete(this.told);
             }
         );
@@ -150,7 +159,8 @@ describe("the board's place across the switch of layouts", () => {
         observers.forEach((told) => told());
         expect(board.scrollTop).toBe(15 * CARD);
         flush();
-        expect(observers.size).toBe(0);
+        // Only the watch on the scrolled columns' width is left.
+        expect(observers.size).toBe(1);
         dispose();
     });
 
@@ -267,6 +277,80 @@ describe("the board's place across the switch of layouts", () => {
         to(false);
         flush();
         expect(lists.map((l) => l.scrollTop)).toEqual([0, 0]);
+        dispose();
+    });
+
+    /** Gives `el` a width, and returns a way to change it as a resize of the pane does, telling the observers. */
+    function sized(el: HTMLElement) {
+        let width = 300;
+        Object.defineProperty(el, "clientWidth", { configurable: true, get: () => width });
+        return (next: number) => {
+            width = next;
+            observers.forEach((told) => told());
+        };
+    }
+
+    it("keeps the same point of the same card in view when its column changes width", () => {
+        const { lists, grow, reflow, dispose } = mount();
+        const resize = sized(lists[0]);
+        // A third of the way into card a3.
+        scrolled(lists[0], 3 * CARD + 30);
+        flush();
+        // Wider: the cards are shorter and the content above has shrunk.
+        reflow(50);
+        grow(-20);
+        resize(400);
+        // Placed before anything is painted.
+        expect(lists[0].scrollTop).toBe(3 * 50 - 20 + 15);
+        flush();
+        reflow(CARD);
+        grow(0);
+        resize(300);
+        flush();
+        expect(lists[0].scrollTop).toBe(3 * CARD + 30);
+        dispose();
+    });
+
+    it("keeps it on the stacked board too", () => {
+        const { board, lists, grow, dispose, to } = mount();
+        const resize = sized(board);
+        scrolled(lists[0], 0);
+        flush();
+        to(true);
+        flush();
+        scrolled(board, 4 * CARD + 40);
+        flush();
+        grow(60);
+        resize(250);
+        flush();
+        expect(board.scrollTop).toBe(4 * CARD + 100);
+        dispose();
+    });
+
+    it("leaves a column that is at its start there", () => {
+        const { lists, grow, dispose } = mount();
+        const resize = sized(lists[0]);
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        scrolled(lists[0], 0);
+        flush();
+        // Something above the first card grew.
+        grow(20);
+        resize(200);
+        flush();
+        expect(lists[0].scrollTop).toBe(0);
+        dispose();
+    });
+
+    it("moves nothing when a column is resized without changing width", () => {
+        const { lists, grow, dispose } = mount();
+        const resize = sized(lists[0]);
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        grow(-25);
+        resize(300);
+        flush();
+        expect(lists[0].scrollTop).toBe(3 * CARD);
         dispose();
     });
 });
