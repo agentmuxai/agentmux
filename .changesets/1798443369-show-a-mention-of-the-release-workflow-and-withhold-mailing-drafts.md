@@ -2,4 +2,4 @@
 type: patch
 ---
 
-A suggested next message can name the release workflow or the publish script, and one that mails a draft or a template is still withheld.
+A suggested next message that mails a draft or a template is withheld, and naming the release workflow or a publish command stays withheld too.
