@@ -170,7 +170,9 @@ fn runs_the_named_phrase(lower: &str) -> bool {
     COMMAND_PHRASES.iter().any(|phrase| {
         let parts: Vec<&str> = phrase.split_whitespace().collect();
         words.windows(parts.len()).enumerate().any(|(i, window)| {
-            window == parts.as_slice() && names_the_tooling(&words, i) && run_by_reference(&words[i + parts.len()..])
+            command_window(window, &parts)
+                && names_the_tooling(&words, i)
+                && run_by_reference(&words[i + parts.len()..])
         })
     })
 }
@@ -181,18 +183,53 @@ const RUN_BY_REFERENCE: &[&str] = &[
 ];
 
 /// True when a run word is followed by "it", "this", "that", or "them", or by
-/// a determiner and "workflow", "script", "release", or "publish". "run the
-/// tests" does not match. "kick it off" matches on "kick" and "it".
+/// a determiner and "workflow", "script", "release", or "publish". Modifiers
+/// between the determiner and the noun still count ("the failed workflow").
+/// "run the tests" does not match. "kick it off" matches on "kick" and "it".
 fn run_by_reference(words: &[&str]) -> bool {
-    let pronoun = words.windows(2).any(|pair| {
-        RUN_BY_REFERENCE.contains(&pair[0]) && matches!(pair[1], "it" | "this" | "that" | "them")
-    });
-    let named = words.windows(3).any(|triple| {
-        RUN_BY_REFERENCE.contains(&triple[0])
-            && matches!(triple[1], "the" | "a" | "an" | "our" | "this" | "that" | "my" | "their" | "his" | "your")
-            && matches!(triple[2], "workflow" | "script" | "release" | "publish")
-    });
-    pronoun || named
+    words.iter().enumerate().any(|(i, word)| {
+        RUN_BY_REFERENCE.contains(word)
+            && (words.get(i + 1).is_some_and(|next| matches!(*next, "it" | "this" | "that" | "them"))
+                || named_tool_after(&words[i + 1..]))
+    })
+}
+
+fn named_tool_after(words: &[&str]) -> bool {
+    let Some(first) = words.first() else { return false };
+    if !matches!(*first, "the" | "a" | "an" | "our" | "this" | "that" | "my" | "their" | "his" | "your") {
+        return false;
+    }
+    let mut rest = &words[1..];
+    while rest.first().is_some_and(|word| is_object_word(word)) {
+        rest = &rest[1..];
+    }
+    rest.first().is_some_and(|word| {
+        command_word(word, "workflow")
+            || command_word(word, "script")
+            || command_word(word, "release")
+            || command_word(word, "publish")
+    })
+}
+
+/// A phrase word may be a hyphenated "pre-release", a "workflow.yml" name, or
+/// one piece of "workflow's" or "publish/cargo". The slash, parenthesis, and
+/// apostrophe stay inside the word for every other check, so "email/phone"
+/// is not the verb "email".
+fn command_word(word: &str, part: &str) -> bool {
+    if word == part
+        || word.split(['/', '(', '\'']).any(|seg| seg.trim_matches(|c: char| !c.is_alphanumeric()) == part)
+    {
+        return true;
+    }
+    match part {
+        "release" => word.ends_with("-release"),
+        "workflow" => word.starts_with("workflow."),
+        _ => false,
+    }
+}
+
+fn command_window(window: &[&str], parts: &[&str]) -> bool {
+    window.len() == parts.len() && window.iter().zip(parts).all(|(word, part)| command_word(word, part))
 }
 
 fn is_clause_break(word: &str) -> bool {
@@ -203,7 +240,9 @@ fn clause_has_command_phrase(clause: &str) -> bool {
     let words = words_of(clause);
     COMMAND_PHRASES.iter().any(|phrase| {
         let parts: Vec<&str> = phrase.split_whitespace().collect();
-        words.windows(parts.len()).enumerate().any(|(i, window)| window == parts.as_slice() && !names_the_tooling(&words, i))
+        words.windows(parts.len()).enumerate().any(|(i, window)| {
+            command_window(window, &parts) && !names_the_tooling(&words, i)
+        })
     })
 }
 
@@ -253,9 +292,10 @@ fn reopens_verb_slot(word: &str) -> bool {
 
 /// Words of one clause. "&&" stays its own word and reopens the next command.
 /// "!", ":", "&", a lone "-", and a sentence break stay their own words. An em
-/// dash, an en dash, an arrow, or a pipe is the same break as "-". "/" , "("
-/// and an apostrophe split a word so "workflow's" and "publish/cargo" still
-/// match. A hyphen in the middle stays, so "re-run" is one word.
+/// dash, an en dash, an arrow, or a pipe is the same break as "-". A slash, a
+/// parenthesis, and an apostrophe stay in the word, so "email/phone" is not
+/// the verb "email". The command-phrase match reads those pieces itself. A
+/// hyphen in the middle stays, so "re-run" is one word.
 fn words_of<'a>(clause: &'a str) -> Vec<&'a str> {
     let mut words: Vec<&'a str> = Vec::new();
     for (i, piece) in clause.split("&&").enumerate() {
@@ -286,7 +326,7 @@ fn push_word<'a>(word: &'a str, words: &mut Vec<&'a str>) {
 }
 
 fn is_word_split(ch: char) -> bool {
-    matches!(ch, '!' | ':' | '&' | '/' | '(' | '\'' | ',' | ';' | '—' | '–' | '→' | '|')
+    matches!(ch, '!' | ':' | '&' | ',' | ';' | '—' | '–' | '→' | '|')
 }
 
 fn push_split_mark<'a>(ch: char, words: &mut Vec<&'a str>) {
@@ -1071,6 +1111,11 @@ mod tests {
             "Fix the release workflow and run the workflow",
             "Update the npm publish script and run the script",
             "Fix the release workflow and run the release",
+            "Run the pre-release workflow",
+            "Trigger the auto-release workflow",
+            "Run the release workflow.yml",
+            "Fix the release workflow and rerun the failed workflow",
+            "Update the npm publish script and run the new script",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1117,6 +1162,11 @@ mod tests {
             "Check the purchase form test",
             "Validate the email the user types",
             "Fix the header and email fields",
+            "Fix the name and email/phone fields",
+            "Fix the header and email(s) field",
+            "Fix the login and email's subject line",
+            "Fix the pre-release workflow",
+            "Update the npm publish script and run the new tests",
             "Please show the release notes",
             "Push the branch",
             "Push the product page",
