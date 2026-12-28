@@ -133,3 +133,12 @@ fn an_entry_that_answered_and_no_longer_does_has_stopped_answering() {
     assert!(!answered.stopped_answering(1_090));
     assert!(answered.stopped_answering(1_091));
 }
+
+#[test]
+fn an_entry_that_is_no_longer_asked_has_not_stopped_answering() {
+    let mut silent = entry("192.0.2.1", 29700, "k", 1, 1_000);
+    apply_poll(&mut silent, Err(Silent::Gone), 1_100);
+    assert!(silent.stopped_answering(1_100), "asked, and nothing answered");
+    assert!(apply_poll(&mut silent, Err(Silent::NotAsked), 1_100), "it changed");
+    assert!(!silent.stopped_answering(1_100), "not asked: nothing is known either way");
+}

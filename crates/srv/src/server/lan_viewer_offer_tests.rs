@@ -409,4 +409,14 @@ async fn a_computer_that_has_quit_reads_as_not_there_while_it_is_still_announced
     assert_eq!(why_not(&host, &mine).await, None, "it answered a moment ago");
     announced(600);
     assert_eq!(why_not(&host, &mine).await.as_deref(), Some("away"));
+
+    // The people list says the same, once it was not seen for the away time either.
+    let wan = lan_computers::identity(&host.state).unwrap();
+    let mut pairing = wan.lan_pairings_list().unwrap().into_iter().find(|p| p.install_id == mine).unwrap();
+    pairing.last_seen_at = 1;
+    wan.lan_pairing_put(&pairing).unwrap();
+    let listed = || crate::server::lan_pairing::lists::people_now(&host.state)[0]["installs"][0]["state"].clone();
+    assert_eq!(listed(), "away");
+    announced(30);
+    assert_eq!(listed(), "online");
 }

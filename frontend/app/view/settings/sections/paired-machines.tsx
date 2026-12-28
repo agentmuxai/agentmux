@@ -7,11 +7,13 @@
 import { Button } from "@/app/element/ui";
 import { TextInput } from "@/app/element/ui/inputs";
 import { Notice } from "@/app/element/ui/Notice";
+import { useTick } from "@/app/hook/useTick";
 import { t } from "@/app/i18n/i18n";
+import { REREAD_MS } from "@/app/lan-pairing/lan-computers";
 import { createActor } from "@/app/lan-pairing/lan-pairing-actor";
 import { PairedRow } from "@/app/lan-pairing/lan-pairing-row";
 import { createPairingState, pairingAvailable, type PairingState } from "@/app/lan-pairing/lan-pairing-state";
-import { createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createSignal, For, on, Show, type JSX } from "solid-js";
 import { settingEntry } from "../settings-model";
 
 export const PAIRED_MACHINES_SETTING = settingEntry({
@@ -53,6 +55,9 @@ export function PairedMachines(props: { state?: PairingState }): JSX.Element {
     const state = props.state ?? (pairingAvailable() ? createPairingState() : undefined);
     if (!state) return <></>;
     const actor = createActor(state);
+    // When a computer was last seen is as true as the last read.
+    const tick = useTick(REREAD_MS);
+    createEffect(on(tick, () => void state.refresh(), { defer: true }));
     return (
         <div id={`setting-${PAIRED_MACHINES_SETTING.id}`} class="setting-row" data-operator-only="">
             <div class="setting-devices-description">{PAIRED_MACHINES_SETTING.description}</div>

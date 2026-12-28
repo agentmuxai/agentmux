@@ -50,6 +50,20 @@ describe("Paired machines", () => {
         await waitFor(() => expect(calls.find((c) => c.action === "unpair")).toMatchObject({ install_id: "amx-pat" }));
     });
 
+    it("reads the list again while it is open, so when a computer was last seen stays true", async () => {
+        vi.useFakeTimers();
+        try {
+            const calls = open({ pairings: [pat] });
+            const reads = () => calls.filter((c) => c.action === "list").length;
+            await vi.advanceTimersByTimeAsync(0);
+            const before = reads();
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(reads()).toBeGreaterThan(before);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("offers no Share here: sharing is chosen where the agents are", async () => {
         open({ pairings: [pat] });
         await screen.findByTestId("lan-pair-row");

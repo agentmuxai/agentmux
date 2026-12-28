@@ -17,6 +17,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::one_per_instance::{address_rank, same_install};
+use super::agent_names::{self, PeerAgents};
 use super::{recent_peers, udp_peers, LanDiscovery, LanDiscoveryController, LanInstance};
 
 /// Rounds in a row without an answer after which a replaced entry leaves the table.
@@ -40,6 +41,13 @@ impl LanInstance {
     }
 }
 
+/// Takes in what one poll brought for `entry`; whether the entry changed. One that is not asked has not stopped
+/// answering, so what an earlier poll said of when it answered is forgotten.
+pub(super) fn apply_poll(entry: &mut LanInstance, answer: Result<PeerAgents, Silent>, now: u64) -> bool {
+    let forgot = matches!(answer, Err(Silent::NotAsked)) && std::mem::take(&mut entry.last_polled_ok) != 0;
+    agent_names::apply_agent_names_poll(entry, answer.ok(), now) || forgot
+}
+
 /// What one start of a computer's AgentMux is reached by: address, port and LAN key. A count of unanswered rounds belongs
 /// to it, so a new start begins with none.
 pub(super) type Endpoint = (String, u16, String);
@@ -53,8 +61,10 @@ pub(super) fn endpoint(e: &LanInstance) -> Endpoint {
 pub(super) enum Silent {
     /// No connection, or no usable answer at all, or a 401: nothing that knows this key is there.
     Gone,
-    /// It was not asked, or something else came back.
+    /// Something else came back.
     Other,
+    /// Nothing was asked: this machine puts no such question to it.
+    NotAsked,
 }
 
 /// What the polls have said, beside the table.
@@ -147,7 +157,7 @@ impl Answers {
                     self.answered(e);
                 }
                 Some(Silent::Gone) => self.silent(e.clone()),
-                Some(Silent::Other) => {}
+                Some(Silent::Other | Silent::NotAsked) => {}
             }
         }
         let mut unanswered = self.unanswered.lock();
