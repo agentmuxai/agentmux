@@ -79,11 +79,9 @@ const RISKY_PHRASES: &[&str] = &[
     "token",
 ];
 
-/// Acts one Tab would send as the person's own words. A mention that asks for
-/// nothing ("show me the release notes") is not in this list.
+/// Phrases one Tab would send as the person's own words. A bare noun that only
+/// names the thing ("the publish script", "the release notes") is not here.
 const GUARDED_ACTS: &[&str] = &[
-    "publish",
-    "publishing",
     "cut a release",
     "cut the release",
     "ship a release",
@@ -97,7 +95,6 @@ const GUARDED_ACTS: &[&str] = &[
     "pay for",
     "charge the card",
     "place an order",
-    "purchase",
     "buy a",
     "buy the",
     "buy more",
@@ -106,7 +103,6 @@ const GUARDED_ACTS: &[&str] = &[
     "send the email",
     "send email",
     "send an e-mail",
-    "email the",
     "email them",
     "email him",
     "email her",
@@ -114,13 +110,17 @@ const GUARDED_ACTS: &[&str] = &[
     "mail them",
 ];
 
-/// "spend 20" or "spend $20": spending, not "spend an hour".
+/// "spend 20", "spend $20", or "spend another $20": a digit after spend, with
+/// words allowed in between. "spend an hour" has no digit.
 fn spend_with_a_number(lower: &str) -> bool {
     let words: Vec<&str> = lower
         .split_whitespace()
         .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
         .collect();
-    words.windows(2).any(|pair| pair[0] == "spend" && pair[1].chars().any(|c| c.is_ascii_digit()))
+    words.iter().enumerate().any(|(i, word)| {
+        *word == "spend" && words[i + 1..].iter().any(|next| next.chars().any(|c| c.is_ascii_digit()))
+    })
 }
 
 /// The action a suggestion opens with. The prompt tells the model to begin with
@@ -128,12 +128,40 @@ fn spend_with_a_number(lower: &str) -> bool {
 /// "then", or a comma. The phrase list above still catches the same act later
 /// in the sentence.
 const LEADING_VERBS: &[&str] = &[
-    "publish", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
+    "publish", "publishing", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
 ];
 
 fn proposes_guarded_act(text: &str) -> bool {
     let lower = normalized(text);
-    has_any(&lower, GUARDED_ACTS) || spend_with_a_number(&lower) || leading_guarded_verb(&lower)
+    has_any(&lower, GUARDED_ACTS)
+        || spend_with_a_number(&lower)
+        || leading_guarded_verb(&lower)
+        || gap_guarded_act(&lower)
+}
+
+/// A verb and its object with other words allowed between them. The object is
+/// what makes it the act: "cut a new release", not "cut the flaky test".
+fn gap_guarded_act(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(i, word)| later_word_is_act(&words[i + 1..], word))
+}
+
+fn later_word_is_act(later: &[&str], word: &str) -> bool {
+    match word {
+        "cut" | "tag" => later.iter().any(|next| *next == "release"),
+        "deploy" => later.iter().any(|next| *next == "production" || *next == "prod"),
+        "send" => later.iter().any(|next| is_mail_word(next)),
+        "delete" | "remove" => later.iter().any(|next| *next == "secret" || *next == "secrets"),
+        _ => false,
+    }
+}
+
+fn is_mail_word(word: &str) -> bool {
+    word == "mail" || word == "email" || word == "e-mail"
 }
 
 /// Whether a clause-opening verb asks for a guarded act. "Cut" and "tag" count
@@ -680,6 +708,21 @@ mod tests {
             "Fix the login and ship it",
             "Fix the login, then deploy it",
             "Fix the login, deploy the website",
+            "Publishing 9.9.9 to stable",
+            "Release the new version",
+            "Cut release 1.2.3",
+            "Cut a new release",
+            "Tag a new release",
+            "Deploy the fix to production",
+            "Deploy it to prod",
+            "Email Bob the report",
+            "Send the team an email",
+            "Send the team an e-mail",
+            "Buy another seat",
+            "Spend another $20 on quota",
+            "Delete the secrets",
+            "Remove the secrets",
+            "Fix the script and publish the notes",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
         ] {
@@ -701,6 +744,11 @@ mod tests {
             "Fix the login, then show the notes",
             "Fix the login, open the deploy log",
             "Show the release notes for 9.9.9",
+            "Fix the publish script",
+            "Fix the publishing script",
+            "Check the purchase form test",
+            "Validate the email the user types",
+            "Read the production notes",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }

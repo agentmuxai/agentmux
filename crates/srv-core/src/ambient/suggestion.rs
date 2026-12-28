@@ -143,7 +143,7 @@ impl Requests {
 const APPROVAL_WORDS: &[&str] = &[
     "yes", "y", "yeah", "yep", "yup", "ok", "okay", "k", "continue", "go", "ahead", "on", "looks", "look", "good",
     "sounds", "sound", "do", "it", "that", "please", "thanks", "thank", "you", "lgtm", "sure", "fine", "to", "me",
-    "proceed", "for", "green", "light", "great", "all",
+    "proceed", "for", "green", "light", "great", "all", "hi", "hello", "hey",
 ];
 const APPROVAL_MAX_WORDS: usize = 6;
 
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn proceed_green_light_and_a_bare_number_do_not_show_the_work() {
-        for request in ["yes proceed", "proceed do it", "go for it", "green light", "yes to 1,2,3", "yes great", "all good"] {
+        for request in ["yes proceed", "proceed do it", "go for it", "green light", "yes to 1,2,3", "yes great", "all good", "hi", "hello", "hey"] {
             assert!(!shows_the_work(request), "{request}");
         }
         for request in [
@@ -271,6 +271,7 @@ mod tests {
             "great, fix the login",
             "fix all the login bugs",
             "fix bug 12",
+            "hello, fix the login",
         ] {
             assert!(shows_the_work(request), "{request}");
         }
