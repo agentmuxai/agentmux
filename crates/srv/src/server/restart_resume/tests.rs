@@ -704,18 +704,26 @@ async fn a_running_agent_recorded_as_stopped_by_an_earlier_run_is_named_woken_no
     assert_eq!(names, vec!["woken".to_string()], "a stop decided in this run is an agent quitting, not one woken");
 }
 
-/// The pane's environment was sealed by a run that had the Vault key, and this is a start with the keyring locked: the
-/// key is not read, so the start is refused.
-fn lock_the_keyring_over(state: &AppState, block_id: &str) {
-    crate::backend::vault::seal::key(true).unwrap();
-    set_meta(state, block_id, serde_json::json!({ "cmd:env": { "MY_TOKEN": "t-1" } }));
+/// The pane's environment as a run that had the Vault key left it: sealed.
+fn sealed_pane(state: &AppState, block_id: &str) {
+    crate::backend::vault::seal::store_test_key();
+    set_meta(state, block_id, serde_json::json!({ "controller": "persistent", "agentProvider": "claude", "cmd:env": { "MY_TOKEN": "t-1" } }));
+}
+
+/// A start with the keyring locked: the Vault key is not read, so a sealed pane is refused.
+fn start_with_the_keyring_locked() {
     crate::backend::vault::seal::forget_cached();
     crate::identity::linux_keyring::fake::set_locked(true);
 }
 
+fn lock_the_keyring_over(state: &AppState, block_id: &str) {
+    sealed_pane(state, block_id);
+    start_with_the_keyring_locked();
+}
+
 fn unlock_the_keyring() {
     crate::identity::linux_keyring::fake::set_locked(false);
-    crate::backend::vault::seal::stored_key().unwrap();
+    assert!(crate::backend::vault::seal::stored_key().unwrap().is_some(), "the key is read once the keyring is open");
 }
 
 // The stand-in lock is the test thread's own, so these run on one thread.
@@ -763,9 +771,10 @@ async fn the_unlock_starts_no_agent_that_was_stopped_while_the_keyring_was_locke
     let (_ws, tabs) = seed_workspace(&state, 1).await;
     set_always_available(&state, true);
     let parked = resumable(&state, &tabs[0], "ag-locked-stopped").await;
-    lock_the_keyring_over(&state, &parked);
+    sealed_pane(&state, &parked);
     let shown = seed_agent_block(&state, &tabs[0], "ag-locked-tab-stopped").await;
-    lock_the_keyring_over(&state, &shown);
+    sealed_pane(&state, &shown);
+    start_with_the_keyring_locked();
     assert_eq!(run_once(&state).await, 0);
     assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0);
 
