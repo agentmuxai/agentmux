@@ -163,6 +163,23 @@ export function dropReturnedHeld(blockId: string, storage: OfflineStorage, sendI
     );
 }
 
+/** This block's held list for one mounted pane: what goes with the agent leaves it, and it is forgotten once no pane uses it. */
+function useHeldStorage(blockId: string, paneModel: AgentPaneModel, agentId: () => string | undefined): OfflineStorage {
+    const storage = blockMetaStorage(blockId, agentId);
+    onCleanup(
+        dropReturnedHeld(blockId, storage, (id) => {
+            paneModel.dispatchPane({ type: "PendingMessageRejected", id });
+            if (paneModel.state.turnPhase.kind === "Submitting") paneModel.dispatchPane({ type: "TurnStartFailed" }, "system");
+        })
+    );
+    bump(mounts, blockId, 1);
+    onCleanup(() => {
+        bump(mounts, blockId, -1);
+        evictHeldWhenUnused(blockId);
+    });
+    return storage;
+}
+
 /**
  * The failed turn's latest retry, stored with its agent like held input.
  * Read from the meta, one stored as on its way is from an earlier load,
@@ -206,19 +223,7 @@ export function useOfflineInput(opts: {
 }): OfflineInput & { apiRetry: ReturnType<typeof useApiRetryState>; recovery: FailedTurnRecovery } {
     const apiRetry = useApiRetryState(opts.blockId);
     if (connectivity() === null) void loadConnectivity();
-    const storage = blockMetaStorage(opts.blockId, opts.agentId);
-    const { paneModel } = opts;
-    onCleanup(
-        dropReturnedHeld(opts.blockId, storage, (id) => {
-            paneModel.dispatchPane({ type: "PendingMessageRejected", id });
-            if (paneModel.state.turnPhase.kind === "Submitting") paneModel.dispatchPane({ type: "TurnStartFailed" }, "system");
-        })
-    );
-    bump(mounts, opts.blockId, 1);
-    onCleanup(() => {
-        bump(mounts, opts.blockId, -1);
-        evictHeldWhenUnused(opts.blockId);
-    });
+    const storage = useHeldStorage(opts.blockId, opts.paneModel, opts.agentId);
     const state = opts.paneModel.state;
     const endpoint = getBlockMetaKeyAtom(opts.blockId, API_ENDPOINT_META_KEY);
     const service = () => paneModelApiService(opts.provider()?.supportedVendors, endpoint());

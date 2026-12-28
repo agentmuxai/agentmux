@@ -287,6 +287,26 @@ const STOP_POLL_MS = 100;
 
 let nextHeldSeq = 0;
 
+/**
+ * Send a held message. `mark` stores it as possibly gone, with the id it goes by, before it goes: a reload
+ * before srv's answer must not send it again.
+ */
+function deliverMarked(
+    deps: OfflineInputDeps,
+    item: HeldInput,
+    mark: (sentAs?: string) => void,
+    onLate: (accepted: boolean) => void
+): Promise<DeliveryOutcome> {
+    let marked = false;
+    const answer = deps.deliver(item.text, item.attachments, onLate, (sentAs) => {
+        marked = true;
+        sendsHeld(sentAs, item.id);
+        mark(sentAs);
+    });
+    if (!marked) mark();
+    return answer;
+}
+
 export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     const now = deps.now ?? Date.now;
     const held = () => deps.storage.held();
@@ -376,18 +396,9 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
             if (disposed || !item || !untrack(canReleaseNow) || untrack(deps.working) || !untrack(deps.ready)) return;
             const wasUnconfirmed = !!item.unconfirmed;
             setInFlight(item.id);
-            // Stored as possibly gone before it goes: a reload before srv's
-            // answer must not send it again.
             const attempt = `${now()}_${nextAttempt++}`;
-            let marked = false;
-            const mark = (sentAs?: string) => {
-                marked = true;
-                if (sentAs) sendsHeld(sentAs, item.id);
-                markHeld(item.id, { unconfirmed: true, attempt, sentAs });
-            };
-            const answer = deps.deliver(item.text, item.attachments, (ok) => settleLate(item.id, attempt, ok), mark);
-            if (!marked) mark();
-            const outcome = await answer;
+            const mark = (sentAs?: string) => markHeld(item.id, { unconfirmed: true, attempt, sentAs });
+            const outcome = await deliverMarked(deps, item, mark, (ok) => settleLate(item.id, attempt, ok));
             setInFlight(null);
             // The agent left the pane meanwhile and the message went with it (`dropReturnedHeld`).
             if (outcome !== "accepted" && !untrack(held).some((m) => m.id === item.id)) return void setForced(false);
