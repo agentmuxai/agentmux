@@ -609,11 +609,22 @@ impl AgentProcessRegistry {
     /// confirmation. Excludes the CLI itself, conhost and MCP servers;
     /// `kill_tree` still takes all of them.
     pub fn list_block(&self, block_id: &str) -> Vec<TrackedProcess> {
+        self.listed(block_id, |tracker| tracker.list_members())
+    }
+
+    /// [`list_block`](Self::list_block) from a read made for this call, for what ends the processes it lists: the list the
+    /// panes share may be a moment old, and a program that started since is not in it.
+    pub fn list_block_now(&self, block_id: &str) -> Vec<TrackedProcess> {
+        let asked = std::time::Instant::now();
+        self.listed(block_id, |tracker| tracker.list_members_since(asked))
+    }
+
+    fn listed(&self, block_id: &str, read: impl FnOnce(&dyn TrackerHandle) -> Vec<TrackedProcess>) -> Vec<TrackedProcess> {
         let (tracker, roots) = match self.inner.lock().get(block_id) {
             Some(e) => (e.tracker.clone(), e.roots.clone()),
             None => return Vec::new(),
         };
-        agent_started(tracker.list_members(), &roots)
+        agent_started(read(tracker.as_ref()), &roots)
     }
 
     /// Everything in `block_id`'s tree that descends from `root_pid`, MCP servers and shells included: what a stopped agent
