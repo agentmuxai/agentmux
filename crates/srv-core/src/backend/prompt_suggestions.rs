@@ -82,8 +82,17 @@ pub fn apply_recorded(meta: &MetaMapType, args: Vec<String>) -> Vec<String> {
     with_prompt_suggestions(args, Some(&version))
 }
 
+/// One list, case ignored, matching the window. `Some(false)` is an off word.
+fn suggestion_word(word: &str) -> Option<bool> {
+    match word.to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
+    }
+}
+
 fn is_bool_word(word: &str) -> bool {
-    matches!(word, "true" | "false" | "1" | "0" | "yes" | "no" | "on" | "off")
+    suggestion_word(word).is_some()
 }
 
 fn strip_flag(args: Vec<String>) -> Vec<String> {
@@ -125,7 +134,7 @@ fn managed_pin_version(cmd: &str) -> Option<String> {
 }
 
 fn is_off_value(word: &str) -> bool {
-    matches!(word.to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off")
+    matches!(suggestion_word(word), Some(false))
 }
 
 /// An explicit off (`false`, `0`, `no`, `off`, or `--prompt-suggestions=off`).
@@ -282,6 +291,21 @@ mod tests {
         assert_eq!(for_started_cli(system, kept.clone(), true), kept);
         let channel = r"C:\Users\u\.agentmux\channels\local-main-x\cli\claude\node_modules\.bin\claude.cmd";
         assert_eq!(for_started_cli(channel, kept.clone(), true), kept);
+    }
+
+    #[test]
+    fn a_capitalized_false_is_removed_with_the_flag() {
+        let mut args = print_args();
+        args.push(FLAG.to_string());
+        args.push("False".to_string());
+        let new = "/data/cli/claude/2.1.354/node_modules/.bin/claude";
+        let kept = for_started_cli(new, args.clone(), true);
+        assert!(!kept.iter().any(|arg| arg == "False"));
+        assert_eq!(kept[kept.len() - 2], FLAG);
+        assert_eq!(kept.last().map(String::as_str), Some("false"));
+        let old = r"C:\data\cli\claude\2.1.353\node_modules\.bin\claude.cmd";
+        let dropped = for_started_cli(old, args, true);
+        assert!(!dropped.iter().any(|arg| arg == "False" || arg == FLAG || arg.starts_with(&format!("{FLAG}="))));
     }
 
     #[test]

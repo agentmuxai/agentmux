@@ -1750,7 +1750,7 @@
         "agent:promptsuggestions": {
           "type": "boolean",
           "default": true,
-          "description": "Show a suggested next message in the composer after a turn. On by default. Turn this off and that suggestion is not shown: Claude is not asked for one, and AgentMux does not write one.",
+          "description": "Show a suggested next message in the composer after a turn. On by default. Turn this off and that suggestion is not shown: Claude is not asked for one from the agent's next start, and AgentMux does not write one.",
           "x-section": "Agents"
         },
         "agent:floatbrowsers": {

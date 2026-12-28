@@ -38,7 +38,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import * as MOS from "@/app/store/mos";
 import { staticTabId } from "@/app/store/global";
 import { buildPaneArgs, getRuntimeConfig } from "./buildRuntimeArgs";
-import { recordedCliVersion, suggestionLaunchMeta } from "./prompt-suggestions";
+import { PROMPT_SUGGESTION_HELD, recordedCliVersion, suggestionLaunchMeta } from "./prompt-suggestions";
 import { modelTakesEffort } from "./runtime-capabilities";
 import { isPersistentLaunch, parseProviderFlags, PROVIDER_FLAGS_META_KEY, withoutOverriddenFlags } from "./launch-args";
 import { rememberRuntime } from "./remembered-runtime";
@@ -98,7 +98,7 @@ async function applyRuntimeChange(
         const updatedArgs = buildPaneArgs(provider, agentMode, updated, blockMeta?.[PROVIDER_FLAGS_META_KEY], recordedCliVersion(blockMeta));
         await RpcApi.SetMetaCommand(TabRpcClient, {
             oref,
-            meta: suggestionLaunchMeta(updatedArgs, blockMeta?.["cmd:env"], provider.id),
+            meta: suggestionLaunchMeta(updatedArgs, blockMeta?.["cmd:env"], provider.id, blockMeta?.[PROMPT_SUGGESTION_HELD]),
         });
         if (opts.restart !== false) {
             await RpcApi.ControllerResyncCommand(TabRpcClient, {

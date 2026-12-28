@@ -1919,7 +1919,7 @@
     "settings.agents.group.startingAgents": "Starting agents",
     "settings.agents.group.suggestions": "Suggestions",
     "settings.agents.promptSuggestions.label": "Suggest the next message",
-    "settings.agents.promptSuggestions.description": "On by default. The composer shows a suggested next message after a turn. Turn this off and that suggestion is not shown: Claude is not asked for one, and AgentMux does not write one.",
+    "settings.agents.promptSuggestions.description": "On by default. The composer shows a suggested next message after a turn. Turn this off and that suggestion is not shown: Claude is not asked for one from the agent's next start, and AgentMux does not write one.",
     "settings.agents.floatBrowsers.label": "Agent browsers float",
     "settings.agents.floatBrowsers.description": "Off by default: an agent's first browser opens in a pane below its own, and later ones are tabs of it. Turn this on to open every browser an agent opens in a floating window of its own instead, up to 4 at a time. An agent that asks for a split or a docked browser keeps its choice.",
     "settings.agents.group.browserWindows": "Browser windows",

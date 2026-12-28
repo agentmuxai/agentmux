@@ -19,8 +19,8 @@ import {
     withProviderFlags,
     type LaunchArgsProvider,
 } from "./launch-args";
-import { promptSuggestionsWanted, recordedCliVersion, suggestionLaunchMeta, withPromptSuggestions } from "./prompt-suggestions";
-export { recordedCliVersion, suggestionLaunchMeta };
+import { PROMPT_SUGGESTION_HELD, promptSuggestionsWanted, recordedCliVersion, suggestionLaunchMeta, withPromptSuggestions } from "./prompt-suggestions";
+export { PROMPT_SUGGESTION_HELD, recordedCliVersion, suggestionLaunchMeta };
 
 /**
  * Permission mode → CLI flags mapping.

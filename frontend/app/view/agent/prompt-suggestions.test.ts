@@ -15,6 +15,7 @@ const SDK = ["--input-format", "stream-json", "--output-format", "stream-json", 
 const runtime: AgentRuntimeConfig = { permissionMode: "bypass", model: "sonnet", effort: "medium" };
 
 describe("versionAtLeast", () => {
+
     it("accepts 2.1.354 and newer, and rejects an older, short, or unknown version", () => {
         expect(versionAtLeast("2.1.354", "2.1.354")).toBe(true);
         expect(versionAtLeast("2.1.355", "2.1.354")).toBe(true);
@@ -29,6 +30,7 @@ describe("versionAtLeast", () => {
 });
 
 describe("withPromptSuggestions", () => {
+
     it("appends the flag once for a print or SDK launch at 2.1.354", () => {
         expect(withPromptSuggestions(PRINT, "2.1.354")).toEqual([...PRINT, "--prompt-suggestions"]);
         expect(withPromptSuggestions(SDK, "2.1.354")).toEqual([...SDK, "--prompt-suggestions"]);
@@ -67,6 +69,7 @@ describe("withPromptSuggestions", () => {
 });
 
 describe("the prompt-suggestion environment variable", () => {
+
     it("sets it true unless the person already set it, and forces false when suggestions are off", async () => {
         const mod = await import("./prompt-suggestions");
         const apply = mod.applyPromptSuggestionEnv;
@@ -101,9 +104,41 @@ describe("the prompt-suggestion environment variable", () => {
         expect(suggestionLaunchMeta(["-p"], { KEEP: "1" }, "codex")).toEqual({ "cmd:args": ["-p"] });
         expect(suggestionLaunchMeta(["-p"], undefined, "claude")).toEqual({ "cmd:args": ["-p"] });
     });
+
+    it("asks Claude again after the setting goes off and on, and keeps a value the person set", async () => {
+        const { suggestionLaunchMeta: launch, PROMPT_SUGGESTION_HELD: heldKey } = await import("./prompt-suggestions");
+        const round = (start: Record<string, string>) => {
+            setFullConfigAtom(null);
+            let env: unknown = start;
+            let held: unknown;
+            const step = () => {
+                const out = launch(["-p"], env, "claude", held);
+                env = out["cmd:env"];
+                held = out[heldKey];
+                return out["cmd:env"]?.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION;
+            };
+            const on = step();
+            setFullConfigAtom({ settings: { "agent:promptsuggestions": false } } as never);
+            const off = step();
+            const offAgain = step();
+            setFullConfigAtom(null);
+            const back = step();
+            return { on, off, offAgain, back };
+        };
+        expect(round({ KEEP: "1" })).toEqual({ on: "true", off: "false", offAgain: "false", back: "true" });
+        for (const own of ["true", "false", ""]) {
+            expect(round({ KEEP: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: own })).toEqual({
+                on: own,
+                off: "false",
+                offAgain: "false",
+                back: own,
+            });
+        }
+    });
 });
 
 describe("buildPaneArgs and the CLI version", () => {
+
     const claude = getProvider("claude")!;
 
     it("adds the flag only when the caller passes a version that has it", () => {

@@ -12,7 +12,8 @@
  * that variable. The first turn emits none. An older or unknown binary must
  * not be given the flag: it rejects an argument it does not know. When
  * suggestions are off, a new enough CLI gets `--prompt-suggestions false` and
- * the variable forced to false. The same flag rules live in
+ * the variable forced to false. Turning them back on restores a value the
+ * person set, and otherwise asks again. The same flag rules live in
  * `crates/srv-core/src/backend/prompt_suggestions.rs`.
  */
 
@@ -22,6 +23,16 @@ export const PROMPT_SUGGESTIONS_SINCE = "2.1.354";
 export const PROMPT_SUGGESTIONS_FLAG = "--prompt-suggestions";
 export const PROMPT_SUGGESTION_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 export const CLI_VERSION_META = "agent:cli_version";
+/** The person's own value, kept while the setting forces the variable off. `value: null` means they had not set it. */
+export const PROMPT_SUGGESTION_HELD = "agent:prompt_suggestion_held" as const;
+
+type SuggestionHeld = { value: string | null };
+
+type SuggestionLaunch = {
+    "cmd:args": string[];
+    "cmd:env"?: Record<string, string>;
+    "agent:prompt_suggestion_held"?: SuggestionHeld | null;
+};
 
 const OFF_WORDS = new Set(["false", "0", "no", "off"]);
 const ON_WORDS = new Set(["true", "1", "yes", "on"]);
@@ -162,20 +173,52 @@ function copyStringEnv(env: unknown): Record<string, string> | null {
     return copy;
 }
 
+function readHeld(held: unknown): SuggestionHeld | undefined {
+    if (!held || typeof held !== "object" || Array.isArray(held)) return undefined;
+    const value = (held as { value?: unknown }).value;
+    if (value === null) return { value: null };
+    if (typeof value === "string") return { value };
+    return undefined;
+}
+
+function captureHeld(env: Record<string, string>): SuggestionHeld {
+    if (!Object.hasOwn(env, PROMPT_SUGGESTION_ENV)) return { value: null };
+    return { value: env[PROMPT_SUGGESTION_ENV] };
+}
+
+function restoreHeld(env: Record<string, string>, held: SuggestionHeld): void {
+    if (held.value === null) {
+        delete env[PROMPT_SUGGESTION_ENV];
+        return;
+    }
+    env[PROMPT_SUGGESTION_ENV] = held.value;
+}
+
+function withHeld(args: string[], env: Record<string, string>, held: SuggestionHeld | null | undefined): SuggestionLaunch {
+    if (held === undefined) return { "cmd:args": args, "cmd:env": env };
+    return { "cmd:args": args, "cmd:env": env, [PROMPT_SUGGESTION_HELD]: held };
+}
+
 /**
  * Args for this turn, and for a Claude pane the env the next spawn should
  * use. A missing env map is left untouched so a partial write cannot wipe it.
+ * `held` is the person's own value, kept while the setting forces the variable
+ * off, so the next time the setting is on that value comes back.
  */
-export function suggestionLaunchMeta(
-    args: string[],
-    env: unknown,
-    providerId: string,
-): { "cmd:args": string[]; "cmd:env"?: Record<string, string> } {
+export function suggestionLaunchMeta(args: string[], env: unknown, providerId: string, held?: unknown): SuggestionLaunch {
     if (providerId !== "claude") return { "cmd:args": args };
     const copy = copyStringEnv(env);
     if (!copy) return { "cmd:args": args };
-    applyPromptSuggestionEnv(copy, promptSuggestionsWanted());
-    return { "cmd:args": args, "cmd:env": copy };
+    const wanted = promptSuggestionsWanted();
+    const remembered = readHeld(held);
+    if (!wanted) {
+        const saved = remembered ?? captureHeld(copy);
+        applyPromptSuggestionEnv(copy, false);
+        return withHeld(args, copy, saved);
+    }
+    if (remembered) restoreHeld(copy, remembered);
+    applyPromptSuggestionEnv(copy, true);
+    return withHeld(args, copy, remembered ? null : undefined);
 }
 
 export function recordedCliVersion(meta: Record<string, unknown> | undefined): string | undefined {
