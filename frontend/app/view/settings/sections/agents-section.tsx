@@ -16,6 +16,7 @@ import { FLOAT_BROWSERS_SETTING, FloatBrowsers } from "./float-browsers";
 import { FORK_SLUG_SETTING, ForkSlugMigration } from "./fork-slug-migration";
 import { INSTRUCTION_SETS_SETTING, InstructionSets } from "./instruction-sets";
 import { SIGN_IN_TEST_DRIVERS_SETTING, SIGN_IN_TEST_MODE_SETTING, SignInTestMode } from "./sign-in-test-mode";
+import { PROMPT_SUGGESTIONS_SETTING, PromptSuggestions } from "./prompt-suggestions-setting";
 import { START_AGENTS_SETTING, StartAgents } from "./start-agents";
 
 // ── Search index — see appearance-section.tsx's header comment for the pattern. ──
@@ -24,6 +25,7 @@ export const AGENTS_SETTINGS = {
     desktopDriving: DESKTOP_DRIVING_SETTING,
     debugAttach: DEBUG_ATTACH_SETTING,
     startAgents: START_AGENTS_SETTING,
+    promptSuggestions: PROMPT_SUGGESTIONS_SETTING,
     floatBrowsers: FLOAT_BROWSERS_SETTING,
     signInTestMode: SIGN_IN_TEST_MODE_SETTING,
     signInTestDrivers: SIGN_IN_TEST_DRIVERS_SETTING,
@@ -41,6 +43,8 @@ export function AgentsSection(): JSX.Element {
             <DebugAttach />
             <SectionHeader label={t("settings.agents.group.startingAgents")} />
             <StartAgents />
+            <SectionHeader label={t("settings.agents.group.suggestions")} />
+            <PromptSuggestions />
             <SectionHeader label={t("settings.agents.group.browserWindows")} />
             <FloatBrowsers />
             <SectionHeader label={t("settings.agents.group.signInTestMode")} />

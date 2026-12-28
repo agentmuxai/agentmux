@@ -6,14 +6,34 @@
  *
  * The CLI's own help and its reference say the flag emits a `prompt_suggestion`
  * message after a turn in print or SDK mode (`--output-format stream-json` and
- * `--verbose`, plus `-p`/`--print` or `--input-format stream-json`). An older
- * or unknown binary must not be given the flag: it rejects an argument it does
- * not know. The same rules live in `crates/srv-core/src/backend/prompt_suggestions.rs`.
+ * `--verbose`, plus `-p`/`--print` or `--input-format stream-json`). The flag
+ * alone does not emit one: the process also needs
+ * `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true`, unless the person already set
+ * that variable. The first turn emits none. An older or unknown binary must
+ * not be given the flag: it rejects an argument it does not know. When
+ * suggestions are off, a new enough CLI gets `--prompt-suggestions false` and
+ * the variable forced to false. The same flag rules live in
+ * `crates/srv-core/src/backend/prompt_suggestions.rs`.
  */
+
+import { settingsAtom } from "@/app/store/config-signals";
 
 export const PROMPT_SUGGESTIONS_SINCE = "2.1.354";
 export const PROMPT_SUGGESTIONS_FLAG = "--prompt-suggestions";
+export const PROMPT_SUGGESTION_ENV = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 export const CLI_VERSION_META = "agent:cli_version";
+
+const OFF_WORDS = new Set(["false", "0", "no", "off"]);
+const ON_WORDS = new Set(["true", "1", "yes", "on"]);
+
+/** Absent, or anything but an explicit false, means the composer may suggest a next message. */
+export function promptSuggestionsWanted(): boolean {
+    try {
+        return settingsAtom()?.["agent:promptsuggestions"] !== false;
+    } catch {
+        return true;
+    }
+}
 
 function versionTriple(version: string): [number, number, number] | null {
     const core = version.trim().split(/[-+]/)[0] ?? "";
@@ -58,15 +78,104 @@ export function acceptsPromptSuggestions(args: readonly string[]): boolean {
     return verbose && format === "stream-json" && (print || input === "stream-json");
 }
 
+function isOffWord(value: string | undefined): boolean {
+    return value !== undefined && OFF_WORDS.has(value.toLowerCase());
+}
+
+function isOnWord(value: string): boolean {
+    return ON_WORDS.has(value.toLowerCase());
+}
+
+function stripPromptSuggestionsFlag(args: readonly string[]): string[] {
+    const out: string[] = [];
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === PROMPT_SUGGESTIONS_FLAG) {
+            if (isOffWord(args[i + 1]) || isOnWord(args[i + 1] ?? "")) i += 1;
+            continue;
+        }
+        if (arg.startsWith(`${PROMPT_SUGGESTIONS_FLAG}=`)) continue;
+        out.push(arg);
+    }
+    return out;
+}
+
+/** The bare flag, or an explicit on. An explicit false, or no flag, is not asking. */
+export function flagAsksForSuggestion(args: readonly string[]): boolean {
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === PROMPT_SUGGESTIONS_FLAG) {
+            const next = args[i + 1];
+            if (next === undefined || next.startsWith("-")) return true;
+            return isOnWord(next);
+        }
+        if (arg.startsWith(`${PROMPT_SUGGESTIONS_FLAG}=`)) return isOnWord(arg.slice(PROMPT_SUGGESTIONS_FLAG.length + 1));
+    }
+    return false;
+}
+
 /**
  * Append the bare flag when this launch can emit a suggestion. A flag already
- * present, including an explicit `false`, is left as it is.
+ * present, including an explicit `false`, is left as it is. When suggestions
+ * are off, a new enough print or SDK launch gets `false` instead, and an
+ * older CLI loses the flag so an unknown argument cannot fail the start.
  */
-export function withPromptSuggestions(args: readonly string[], version: string | null | undefined): string[] {
+export function withPromptSuggestions(args: readonly string[], version: string | null | undefined, wanted = true): string[] {
+    if (!wanted) {
+        const stripped = stripPromptSuggestionsFlag(args);
+        if (!acceptsPromptSuggestions(stripped) || !versionAtLeast(version, PROMPT_SUGGESTIONS_SINCE)) return stripped;
+        stripped.push(PROMPT_SUGGESTIONS_FLAG, "false");
+        return stripped;
+    }
     const copy = [...args];
     if (flagPresent(copy) || !acceptsPromptSuggestions(copy) || !versionAtLeast(version, PROMPT_SUGGESTIONS_SINCE)) return copy;
     copy.push(PROMPT_SUGGESTIONS_FLAG);
     return copy;
+}
+
+/**
+ * `true` when suggestions are on and the person has not set the variable
+ * (an empty value counts as set). `false` overwrites whatever they set when
+ * suggestions are off.
+ */
+export function applyPromptSuggestionEnv(env: Record<string, string>, wanted: boolean): void {
+    if (!wanted) {
+        env[PROMPT_SUGGESTION_ENV] = "false";
+        return;
+    }
+    if (!Object.hasOwn(env, PROMPT_SUGGESTION_ENV)) env[PROMPT_SUGGESTION_ENV] = "true";
+}
+
+/** True when the recorded env asks the CLI to emit. Absent or off does not. */
+export function envEnablesPromptSuggestion(env: unknown): boolean {
+    if (!env || typeof env !== "object" || Array.isArray(env)) return false;
+    const raw = (env as Record<string, unknown>)[PROMPT_SUGGESTION_ENV];
+    return typeof raw === "string" && isOnWord(raw);
+}
+
+function copyStringEnv(env: unknown): Record<string, string> | null {
+    if (!env || typeof env !== "object" || Array.isArray(env)) return null;
+    const copy: Record<string, string> = {};
+    for (const [key, value] of Object.entries(env as Record<string, unknown>)) {
+        if (typeof value === "string") copy[key] = value;
+    }
+    return copy;
+}
+
+/**
+ * Args for this turn, and for a Claude pane the env the next spawn should
+ * use. A missing env map is left untouched so a partial write cannot wipe it.
+ */
+export function suggestionLaunchMeta(
+    args: string[],
+    env: unknown,
+    providerId: string,
+): { "cmd:args": string[]; "cmd:env"?: Record<string, string> } {
+    if (providerId !== "claude") return { "cmd:args": args };
+    const copy = copyStringEnv(env);
+    if (!copy) return { "cmd:args": args };
+    applyPromptSuggestionEnv(copy, promptSuggestionsWanted());
+    return { "cmd:args": args, "cmd:env": copy };
 }
 
 export function recordedCliVersion(meta: Record<string, unknown> | undefined): string | undefined {

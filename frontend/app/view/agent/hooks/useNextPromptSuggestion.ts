@@ -6,11 +6,14 @@
  * agent pane composer.
  *
  * Mirrors Claude Code CLI's own feature (a dimmed suggestion in the empty
- * input, Tab accepts it). From CLI 2.1.354, print and SDK mode emit that
- * suggestion when launched with `--prompt-suggestions` (`--output-format
- * stream-json` and `--verbose`). When that line arrives, it is the ghost
- * text and this hook does not also ask the ambient model. An older CLI, or
- * a turn that emits none, still uses the ambient call. See
+ * input, Tab accepts it). From CLI 2.1.354, print and SDK mode can emit that
+ * suggestion when launched with `--prompt-suggestions` and
+ * `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true` (`--output-format stream-json`
+ * and `--verbose`). The first turn emits none. A later line can arrive after
+ * the result, so this hook waits five seconds before asking the ambient
+ * model, and drops a line that arrives after its own suggestion is shown.
+ * When suggestions are off, it does not ask. An older CLI, or a turn that
+ * emits none, still uses the ambient call. See
  * docs/specs/SPEC_AMBIENT_GHOST_TEXT_NEXT_PROMPT_2026_07_03.md.
  *
  * Fires exactly once per genuine, backend-confirmed turn completion — see
@@ -115,6 +118,7 @@ import type { DocumentNode } from "../../../agent-model/types";
 import type { TurnPhase } from "@/app/store/agent-pane-state/types";
 import { META_SUGGESTION, META_SUGGESTION_GEN } from "@/app/store/meta-keys";
 import { beginCliSuggestionTurn, cliCandidateForTurn, cliSuggestionsArmed, closeCliPromptSuggestion, takeCliPromptSuggestion } from "./cli-prompt-suggestion";
+import { promptSuggestionsWanted } from "../prompt-suggestions";
 
 interface UseNextPromptSuggestionOptions {
     blockId: string;
@@ -243,6 +247,11 @@ export function useNextPromptSuggestion(opts: UseNextPromptSuggestionOptions): v
         void waitForTurnToSettle(blockId, turnPhase, isCurrent).then(() => {
             // Checked again now that the outcome and the composer have had time to change.
             if (!isCurrent() || !shouldRequestSuggestion(turnPhase(), isComposerEmpty())) return;
+            // Off: drop a CLI line too, and do not ask for ours.
+            if (!promptSuggestionsWanted()) {
+                closeCliPromptSuggestion(blockId);
+                return;
+            }
             const noted = takeCliPromptSuggestion(blockId);
             // No CLI line, and this launch did not ask for one: ours, with no extra wait.
             if (noted || !cliSuggestionsArmed(blockId)) {

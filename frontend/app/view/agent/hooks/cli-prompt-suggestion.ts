@@ -4,16 +4,18 @@
 /**
  * One CLI `prompt_suggestion` per pane, for the turn that is open now.
  *
- * The line can arrive after the turn-end edge. When the launch asked for it
- * and none has arrived, the hook waits `CLI_SUGGESTION_WAIT_MS` and then uses
- * our own suggestion. The CLI's docs do not say how long the line takes, and
- * this wait was not measured.
+ * The line can arrive after the turn's result. When the launch asked for it
+ * (the flag on, and `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true`) and none has
+ * arrived, the hook waits five seconds and then uses our own suggestion. The
+ * first turn emits none, so that wait is how ours fills in. A line that
+ * arrives after the wait is dropped. An explicit off, or a variable the
+ * person set to false, is not a wait: ours is asked for at once.
  */
 
 import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
-import { PROMPT_SUGGESTIONS_FLAG } from "../prompt-suggestions";
+import { envEnablesPromptSuggestion, flagAsksForSuggestion } from "../prompt-suggestions";
 
-export const CLI_SUGGESTION_WAIT_MS = 1500;
+export const CLI_SUGGESTION_WAIT_MS = 5000;
 const CLI_POLL_MS = 50;
 
 interface Slot {
@@ -50,14 +52,14 @@ export function closeCliPromptSuggestion(blockId: string): void {
     slots.set(blockId, slot);
 }
 
-/** True when this pane's argv asked the CLI for a suggestion. A missing store read is not armed. */
+/** True when this pane's argv and env both ask the CLI for a suggestion. A missing store read is not armed. */
 export function cliSuggestionsArmed(blockId: string): boolean {
     // A test mock that omits this export throws on the read itself, which is "not armed".
     try {
         if (typeof getMuxObjectAtom !== "function") return false;
-        const obj = getMuxObjectAtom(makeORef("block", blockId))?.();
-        const args = obj?.meta?.["cmd:args"];
-        return Array.isArray(args) && args.includes(PROMPT_SUGGESTIONS_FLAG);
+        const meta = getMuxObjectAtom(makeORef("block", blockId))?.()?.meta;
+        const args = meta?.["cmd:args"];
+        return Array.isArray(args) && flagAsksForSuggestion(args) && envEnablesPromptSuggestion(meta?.["cmd:env"]);
     } catch {
         return false;
     }

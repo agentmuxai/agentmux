@@ -842,6 +842,11 @@
     // docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md.
     // "agent:maystartagents": false,
 
+    // Show a suggested next message in the composer after a turn. On by default. Turn this off
+    // and that suggestion is not shown: Claude is not asked for one, and AgentMux does not
+    // write one.
+    // "agent:promptsuggestions": true,
+
     // Open every browser an agent opens in a floating window of its own, when the agent does
     // not say where it goes. Off by default: an agent's first browser opens in a pane below its
     // own, and later ones are tabs of it. An agent that asks for floating: false, a split or a

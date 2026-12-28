@@ -1,11 +1,14 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setFullConfigAtom } from "@/app/store/config-signals";
 import { getProvider } from "./providers";
 import { buildPaneArgs } from "./buildRuntimeArgs";
 import { acceptsPromptSuggestions, versionAtLeast, withPromptSuggestions } from "./prompt-suggestions";
 import type { AgentRuntimeConfig } from "../../agent-model/types";
+
+afterEach(() => setFullConfigAtom(null));
 
 const PRINT = ["-p", "--output-format", "stream-json", "--verbose"];
 const SDK = ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"];
@@ -53,6 +56,51 @@ describe("withPromptSuggestions", () => {
         const glued = [...SDK, "--prompt-suggestions=off"];
         expect(withPromptSuggestions(glued, "2.1.354")).toEqual(glued);
     });
+
+    it("passes false, and strips the flag from an older CLI, when suggestions are off", () => {
+        expect(withPromptSuggestions(PRINT, "2.1.354", false)).toEqual([...PRINT, "--prompt-suggestions", "false"]);
+        expect(withPromptSuggestions(SDK, "2.1.354", false)).toEqual([...SDK, "--prompt-suggestions", "false"]);
+        expect(withPromptSuggestions([...PRINT, "--prompt-suggestions"], "2.1.353", false)).toEqual(PRINT);
+        expect(withPromptSuggestions(PRINT, "2.1.353", false)).toEqual(PRINT);
+        expect(withPromptSuggestions(PRINT, undefined, false)).toEqual(PRINT);
+    });
+});
+
+describe("the prompt-suggestion environment variable", () => {
+    it("sets it true unless the person already set it, and forces false when suggestions are off", async () => {
+        const mod = await import("./prompt-suggestions");
+        const apply = mod.applyPromptSuggestionEnv;
+        expect(typeof apply).toBe("function");
+        const env: Record<string, string> = { KEEP: "1" };
+        apply(env, true);
+        expect(env).toEqual({ KEEP: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" });
+        env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "false";
+        apply(env, true);
+        expect(env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION).toBe("false");
+        env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION = "";
+        apply(env, true);
+        expect(env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION).toBe("");
+        apply(env, false);
+        expect(env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION).toBe("false");
+        expect(env.KEEP).toBe("1");
+    });
+
+    it("copies a Claude pane's env onto the next spawn, and leaves another harness's env alone", async () => {
+        const { suggestionLaunchMeta } = await import("./prompt-suggestions");
+        const on = suggestionLaunchMeta(["-p"], { KEEP: "1" }, "claude");
+        expect(on).toEqual({
+            "cmd:args": ["-p"],
+            "cmd:env": { KEEP: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" },
+        });
+        const theirs = suggestionLaunchMeta(["-p"], { KEEP: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" }, "claude");
+        expect(theirs["cmd:env"]?.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION).toBe("false");
+        setFullConfigAtom({ settings: { "agent:promptsuggestions": false } } as never);
+        const off = suggestionLaunchMeta(["-p"], { KEEP: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" }, "claude");
+        expect(off["cmd:env"]?.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION).toBe("false");
+        expect(off["cmd:env"]?.KEEP).toBe("1");
+        expect(suggestionLaunchMeta(["-p"], { KEEP: "1" }, "codex")).toEqual({ "cmd:args": ["-p"] });
+        expect(suggestionLaunchMeta(["-p"], undefined, "claude")).toEqual({ "cmd:args": ["-p"] });
+    });
 });
 
 describe("buildPaneArgs and the CLI version", () => {
@@ -69,5 +117,13 @@ describe("buildPaneArgs and the CLI version", () => {
     it("does not add the flag to a harness whose launch is not Claude's print or SDK mode", () => {
         const codex = getProvider("codex")!;
         expect(buildPaneArgs(codex, "host", runtime, "", "2.1.354")).not.toContain("--prompt-suggestions");
+    });
+
+    it("passes the flag as false for a new enough Claude when suggestions are off", () => {
+        setFullConfigAtom({ settings: { "agent:promptsuggestions": false } } as never);
+        const host = buildPaneArgs(claude, "host", runtime, "", "2.1.354");
+        expect(host.slice(-2)).toEqual(["--prompt-suggestions", "false"]);
+        expect(buildPaneArgs(claude, "container", runtime, "", "2.1.354").slice(-2)).toEqual(["--prompt-suggestions", "false"]);
+        expect(buildPaneArgs(claude, "host", runtime, "", "2.1.353")).not.toContain("--prompt-suggestions");
     });
 });

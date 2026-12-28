@@ -19,8 +19,8 @@ import {
     withProviderFlags,
     type LaunchArgsProvider,
 } from "./launch-args";
-import { recordedCliVersion, withPromptSuggestions } from "./prompt-suggestions";
-export { recordedCliVersion };
+import { promptSuggestionsWanted, recordedCliVersion, suggestionLaunchMeta, withPromptSuggestions } from "./prompt-suggestions";
+export { recordedCliVersion, suggestionLaunchMeta };
 
 /**
  * Permission mode → CLI flags mapping.
@@ -281,5 +281,5 @@ export function buildPaneArgs(
     // Codex refuses this flag twice, and the agent's own flags may have it.
     const ownSkips = parseProviderFlags(flags).includes(SKIP_GIT_CHECK);
     const composed = withProviderFlags(ownSkips ? args.filter((a) => a !== SKIP_GIT_CHECK) : args, flags);
-    return withPromptSuggestions(composed, cliVersion);
+    return withPromptSuggestions(composed, cliVersion, promptSuggestionsWanted());
 }

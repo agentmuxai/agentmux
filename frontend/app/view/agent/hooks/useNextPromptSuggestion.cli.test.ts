@@ -9,6 +9,7 @@ const hub = vi.hoisted(() => ({
     nextPromptSuggestion: vi.fn(),
     updateMeta: vi.fn(),
     args: [] as string[],
+    env: {} as Record<string, string>,
 }));
 
 vi.mock("@/app/store/rpc-api", () => ({
@@ -19,14 +20,15 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mos", () => ({
     makeORef: (type: string, id: string) => `${type}:${id}`,
-    getMuxObjectAtom: () => () => ({ meta: { "cmd:args": hub.args } }),
+    getMuxObjectAtom: () => () => ({ meta: { "cmd:args": hub.args, "cmd:env": hub.env } }),
 }));
 vi.mock("@/app/store/services", () => ({
     ObjectService: { UpdateObjectMeta: (...args: unknown[]) => hub.updateMeta(...args) },
 }));
 vi.mock("@/app/store/token-usage", () => ({ recordTurn: vi.fn() }));
 
-import { CLI_SUGGESTION_WAIT_MS, noteCliPromptSuggestion } from "./cli-prompt-suggestion";
+import { setFullConfigAtom } from "@/app/store/config-signals";
+import { noteCliPromptSuggestion } from "./cli-prompt-suggestion";
 import { forgetSuggestionFeedback } from "./next-prompt-feedback";
 import { useNextPromptSuggestion } from "./useNextPromptSuggestion";
 
@@ -34,12 +36,15 @@ const BLOCK_ID = "cli-b";
 
 beforeEach(() => {
     hub.args = [];
+    hub.env = {};
+    setFullConfigAtom(null);
     hub.nextPromptSuggestion.mockReset().mockResolvedValue({ suggestion: "Show the diff", tokens: null });
     hub.updateMeta.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
     vi.useRealTimers();
     vi.clearAllMocks();
+    setFullConfigAtom(null);
     forgetSuggestionFeedback(BLOCK_ID);
 });
 
@@ -105,19 +110,92 @@ describe("useNextPromptSuggestion — a suggestion from the CLI", () => {
         dispose();
     });
 
-    it("asks us after a short wait when the launch asked the CLI and it sent none", async () => {
+    it("asks us five seconds after the turn settles when the first turn sends none", async () => {
         vi.useFakeTimers();
         hub.args = ["--prompt-suggestions"];
+        hub.env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" };
         hub.nextPromptSuggestion.mockResolvedValue({ suggestion: "next thing", tokens: null });
         const { setPhase, bumpTurnEnded, dispose } = setup();
         setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "look at the diff", hidden: false });
         await Promise.resolve();
         setPhase({ kind: "Done", outcome: "completed", finishedAt: 2 });
         bumpTurnEnded();
-        await vi.advanceTimersByTimeAsync(CLI_SUGGESTION_WAIT_MS);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(hub.nextPromptSuggestion).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(3500);
 
         expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
         expect(hub.nextPromptSuggestion.mock.calls[0][1]).not.toHaveProperty("candidate");
+        expect(hub.updateMeta).toHaveBeenCalledWith(
+            "block:cli-b",
+            expect.objectContaining({ "term:next_prompt_suggestion": "next thing" }),
+        );
+        noteCliPromptSuggestion(BLOCK_ID, "too late");
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
+        dispose();
+    });
+
+    it("uses a CLI line that arrives during the wait, and does not ask twice", async () => {
+        vi.useFakeTimers();
+        hub.args = ["--prompt-suggestions"];
+        hub.env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" };
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "look at the diff", hidden: false });
+        await Promise.resolve();
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 2 });
+        bumpTurnEnded();
+        await vi.advanceTimersByTimeAsync(1400);
+        expect(hub.nextPromptSuggestion).not.toHaveBeenCalled();
+        noteCliPromptSuggestion(BLOCK_ID, "apply this to my function");
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
+        expect(hub.nextPromptSuggestion.mock.calls[0][1]).toEqual(
+            expect.objectContaining({ candidate: "apply this to my function" }),
+        );
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
+        dispose();
+    });
+
+    it("asks us at once when the flag is explicitly false", async () => {
+        vi.useFakeTimers();
+        hub.args = ["--prompt-suggestions", "false"];
+        hub.env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" };
+        hub.nextPromptSuggestion.mockResolvedValue({ suggestion: "next thing", tokens: null });
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        await finishTurn(setPhase, bumpTurnEnded);
+        expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
+        expect(hub.nextPromptSuggestion.mock.calls[0][1]).not.toHaveProperty("candidate");
+        dispose();
+    });
+
+    it("asks us at once when the person set the variable false", async () => {
+        vi.useFakeTimers();
+        hub.args = ["--prompt-suggestions"];
+        hub.env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" };
+        hub.nextPromptSuggestion.mockResolvedValue({ suggestion: "next thing", tokens: null });
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        await finishTurn(setPhase, bumpTurnEnded);
+        expect(hub.nextPromptSuggestion).toHaveBeenCalledTimes(1);
+        expect(hub.nextPromptSuggestion.mock.calls[0][1]).not.toHaveProperty("candidate");
+        dispose();
+    });
+
+    it("does not ask us when suggestions are switched off", async () => {
+        vi.useFakeTimers();
+        setFullConfigAtom({ settings: { "agent:promptsuggestions": false } } as never);
+        hub.args = ["--prompt-suggestions"];
+        hub.env = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" };
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        setPhase({ kind: "Submitting", submittedAt: 1, pendingContent: "look at the diff", hidden: false });
+        await Promise.resolve();
+        noteCliPromptSuggestion(BLOCK_ID, "apply this to my function");
+        setPhase({ kind: "Done", outcome: "completed", finishedAt: 2 });
+        bumpTurnEnded();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(hub.nextPromptSuggestion).not.toHaveBeenCalled();
         dispose();
     });
 

@@ -131,17 +131,24 @@ Claude Code emit `prompt_suggestion` in `-p` mode.** AgentMux must generate
 this signal itself if it wants the UX.
 
 **Update, CLI 2.1.354.** That CLI's own help, and its reference, document
-`--prompt-suggestions` for print and SDK mode. With `-p` or `--input-format
-stream-json`, plus `--output-format stream-json` and `--verbose`, the CLI
-emits a `prompt_suggestion` message after a turn that generates one. The
-message is `{ "type": "prompt_suggestion", "suggestion": "...", "uuid": "...",
-"session_id": "..." }` (section 1.1). Some turns emit none, including a very
-short query. The July run above did not pass `--prompt-suggestions`, so it
-does not show what this CLI does. When the installed CLI is 2.1.354 or newer
-and sends a suggestion, that text is the composer's ghost text, after the
-same safety check as a suggestion AgentMux wrote itself. An older CLI, an
-unknown version, or a turn that emits none keeps AgentMux's own suggestion.
-Only one of the two is shown.
+`--prompt-suggestions` for print and SDK mode. The flag alone does not emit
+a suggestion. The process also needs `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION`
+set to `true`, unless the person already set that variable. With `-p` or
+`--input-format stream-json`, plus `--output-format stream-json` and
+`--verbose`, a later turn can emit
+`{ "type": "prompt_suggestion", "suggestion": "...", "uuid": "...", "session_id": "..." }`
+(section 1.1). The first turn emits none, and AgentMux's own suggestion fills
+in there. A later turn's line can arrive after the `result` line, so AgentMux
+waits five seconds after the turn settles before it asks for its own, and
+drops a line that arrives after its own is already shown. When suggestions
+are off, the launch passes `--prompt-suggestions false`, sets the variable to
+`false`, and does not ask for its own. The July run above did not pass
+`--prompt-suggestions`, and on that older CLI the variable was only an
+opt-out (section 1.2), so it does not show what 2.1.354 does. When the
+installed CLI is 2.1.354 or newer and sends a suggestion, that text is the
+composer's ghost text, after the same safety check as a suggestion AgentMux
+wrote itself. An older CLI, an unknown version, or a turn that emits none
+keeps AgentMux's own suggestion. Only one of the two is shown.
 
 ---
 

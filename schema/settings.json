@@ -1747,6 +1747,12 @@
           "description": "Let agents start other agents (workers, or a new agent in My Agents) without showing you a notice first. Off by default: the first time an agent starts one, its pane shows a card with a 30 second countdown that goes ahead on its own, with Stop it, Start now and Always allow this agent. Turn this on to skip the card for every agent. See docs/specs/SPEC_AGENT_SPAWN_NOTICE_IN_THE_PANE_2026_11_08.md.",
           "x-section": "Agents"
         },
+        "agent:promptsuggestions": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a suggested next message in the composer after a turn. On by default. Turn this off and that suggestion is not shown: Claude is not asked for one, and AgentMux does not write one.",
+          "x-section": "Agents"
+        },
         "agent:floatbrowsers": {
           "type": "boolean",
           "default": false,

@@ -23,7 +23,7 @@ import { parseSeedZoom } from "./agent-zoom-seed";
 import { CONTAINER_META_CLEARED_BY_A_HOST_LAUNCH } from "./leave-pane-agent";
 import { HARNESS_CHOICE_META_KEY, isHarnessProvider } from "./harness-options";
 import { launchController, PROVIDER_FLAGS_META_KEY, TERMINAL_PANE_META } from "./launch-args";
-import { CLI_VERSION_META } from "./prompt-suggestions";
+import { applyPromptSuggestionEnv, CLI_VERSION_META, promptSuggestionsWanted } from "./prompt-suggestions";
 import { realAccountIdOrEmpty } from "./identity-carry-over";
 import { shouldWriteThroughAccountLink } from "./identity-link-writethrough";
 import { canonicalProviderId, lastLinkedAccountId } from "./providers/provider-id-aliases";
@@ -116,6 +116,7 @@ export async function buildLaunchEnv(opts: {
     if (!isPersistent) {
         envVars["CLAUDE_CODE_EXIT_AFTER_STOP_DELAY"] = "30000";
     }
+    if (provider.id === "claude") applyPromptSuggestionEnv(envVars, promptSuggestionsWanted());
     return envVars;
 }
 

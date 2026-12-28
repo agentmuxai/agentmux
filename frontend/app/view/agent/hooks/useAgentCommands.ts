@@ -22,7 +22,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { isAuthFailure, workingFromPhase, type PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
-import { buildPaneArgs, getRuntimeConfig, recordedCliVersion } from "../buildRuntimeArgs";
+import { buildPaneArgs, getRuntimeConfig, recordedCliVersion, suggestionLaunchMeta } from "../buildRuntimeArgs";
 import { PROVIDER_FLAGS_META_KEY } from "../launch-args";
 import { busyInputFromState, paneBusyForInput } from "../working-indicator";
 import { dispatchSlashCommand } from "../commands/dispatch";
@@ -1098,7 +1098,7 @@ async function applyRuntimeArgs(opts: UseAgentCommandsOptions): Promise<void> {
         // Not `--fork-session`: one-shot, it would fork every turn.
         const updatedArgs = buildPaneArgs(prov, agentMode, runtimeConfig, meta?.[PROVIDER_FLAGS_META_KEY], recordedCliVersion(meta));
         try {
-            await setBlockMeta(opts.blockId, { "cmd:args": updatedArgs });
+            await setBlockMeta(opts.blockId, suggestionLaunchMeta(updatedArgs, meta?.["cmd:env"], prov.id));
         } catch (err) {
             opts.log("error", `Failed to update runtime args: ${err}`, "error");
         }

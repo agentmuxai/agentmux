@@ -1237,6 +1237,8 @@ declare global {
         "agent:mcpselfheal"?: boolean;
         "agent:outdatedidsnotice"?: boolean;
         "agent:maystartagents"?: boolean;
+        /** Composer ghost text after a turn. Absent or true shows it; false asks neither Claude nor AgentMux. */
+        "agent:promptsuggestions"?: boolean;
         "agent:floatbrowsers"?: boolean;
         "browser:signintestmode"?: boolean;
         "browser:signintestdrivers"?: string[];
