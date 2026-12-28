@@ -651,6 +651,82 @@ async fn a_held_ask_refused_for_good_with_no_failure_published_still_notes_the_l
     assert_eq!(notes_to(&w.lead_pane), 1);
 }
 
+/// The held row `id` of the worker, as the replay reads it.
+fn held_row(w: &StoppedWorker, id: &str) -> crate::backend::storage::jekt_held::HeldJekt {
+    w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().into_iter().find(|r| r.request_id == id).unwrap()
+}
+
+/// A try the sign-in or model route gate refuses is not counted, but its lead heard of it: they hear that the message
+/// arrived after all.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_after_a_try_the_gate_refused_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask(&w, "gated").await;
+    let refusal = crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK;
+    let (broker, pane) = (w.state.broker.clone(), w.worker_pane.clone());
+    w.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| {
+        crate::backend::worker_failure_note::note_turn_asked(&pane);
+        let failure = crate::agents::failure::classify(None, None, refusal, None);
+        broker.publish_event::<crate::backend::mps_events::AgentFailed>(&failure, vec![format!("block:{pane}")], 1);
+        Err(refusal.to_string())
+    }));
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    assert_eq!(held_row(&w, "gated").attempts, 0, "the gate's refusal is not counted");
+    w.state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
+    crate::server::jekt_held::replay_one(&w.state, held_row(&w, "gated")).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead hears that it arrived");
+}
+
+/// What AgentMux forgets when it restarts, and reads back from the held rows.
+fn restart(w: &StoppedWorker, id: &str) {
+    crate::backend::worker_failure_note::take_failed_note(id);
+    crate::server::jekt_held::restore_failed_notes(&w.state);
+}
+
+/// AgentMux restarts after a lead was told of a failed try: they are not told of it again, and hear how it ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lead_told_of_a_failed_try_before_a_restart_hears_the_end_and_no_second_failure() {
+    let w = stopped_worker().await;
+    held_ask_until_in_an_hour(&w, "across-restart").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    restart(&w, "across-restart");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "not told again");
+    restart(&w, "across-restart");
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "told it was dropped");
+}
+
+/// The worker's pane was closed meanwhile: its lead still hears how the message ended.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_expires_after_the_workers_pane_closed_still_notes_the_lead() {
+    let w = stopped_worker().await;
+    held_ask_until_in_an_hour(&w, "pane-closed").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    w.state.reactive_handler.unregister_block(&w.worker_pane);
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 2, "told it was dropped");
+}
+
+/// The worker read the message in its inbox: a lead told of a failed try hears that it got there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_read_in_the_inbox_after_a_failed_try_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask(&w, "read-there").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    let marked = crate::server::jekt_inbox::mark_read(&w.state, &w.worker, vec!["read-there".to_string()]).await;
+    assert_eq!(marked, Ok(1));
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead hears that it arrived");
+}
+
 /// A digest refused at once says nothing of its messages either.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_digest_refused_for_good_on_its_first_try_says_nothing_of_it() {

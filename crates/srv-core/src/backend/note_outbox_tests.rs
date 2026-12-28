@@ -125,7 +125,20 @@ fn a_failed_try_composed_after_the_end_does_not_replace_how_it_ended() {
     o.push("leader", held("b", "B is quiet."), 0);
     o.push("leader", Line { closing: true, ..urgent("a", "A's message was refused.") }, 1_000);
     o.push("leader", Line { about: Some("msg-1".into()), ..urgent("a", "A could not start.") }, 2_000);
-    assert_eq!(o.take_due(WINDOW_MS)[0].text, "[AgentMux] 3 of your agents need a look:\n- B is quiet.\n- A's message was refused.\n- A could not start.");
+    assert_eq!(o.take_due(WINDOW_MS)[0].text, "[AgentMux] 3 updates about your agents:\n- B is quiet.\n- A's message was refused.\n- A could not start.");
+}
+
+#[test]
+fn how_two_messages_for_one_agent_ended_are_both_said() {
+    let mut o = Outbox::default();
+    o.push("leader", held("b", "B is quiet."), 0);
+    o.push("leader", Line { closing: true, ..urgent("a", "One message for A expired.") }, 1_000);
+    o.push("leader", Line { closing: true, ..urgent("a", "Another message for A was refused.") }, 2_000);
+    o.push("leader", urgent("a", "A stopped."), 3_000);
+    assert_eq!(
+        o.take_due(WINDOW_MS)[0].text,
+        "[AgentMux] 4 updates about your agents:\n- B is quiet.\n- One message for A expired.\n- Another message for A was refused.\n- A stopped."
+    );
 }
 
 #[test]

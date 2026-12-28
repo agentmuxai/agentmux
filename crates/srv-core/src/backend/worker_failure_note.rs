@@ -155,6 +155,12 @@ pub(crate) fn told_of(id: &str) -> bool {
     TOLD_OF.lock().get(id).is_some_and(Told::heard)
 }
 
+/// A note about a failed try of the held message `id` was due before this start; `heard`, a watcher got it. A copy that
+/// was still on its way then is lost, so it counts as not heard.
+pub fn restore_note(id: &str, heard: bool) {
+    TOLD_OF.lock().entry(id.to_string()).or_insert(Told { due: true, owed: 0, reached: heard });
+}
+
 /// The held message `id` is over. `None` when no note about a failed try of it was due, else whether a copy arrived or
 /// is on its way.
 pub fn take_failed_note(id: &str) -> Option<bool> {
