@@ -377,3 +377,18 @@ async fn a_stop_tells_open_windows_the_agent_is_wanted_stopped() {
     crate::sagas::agent_teardown::stop_by_agentmux(&state, &block, "a test").await.unwrap();
     assert_eq!(desired_told(&mut rx, &block).pop(), stopped, "a stop AgentMux decided");
 }
+
+/// A pane's view registers its block with no spawn's number, so no process exit removes that registration.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_agentmux_decides_leaves_no_registration_behind() {
+    let state = crate::server::tests::test_state();
+    set_always_available(&state, true);
+    let (block, _tabs) = parked_agent(&state, "ag-idle").await;
+    agent_attach::start_agent(&state, "ag-idle").await.unwrap();
+    state.reactive_handler.register_agent_full("ag-idle", &block, None, 0, None, Some("ag-idle"), "test").unwrap();
+
+    crate::sagas::agent_teardown::stop_by_agentmux(&state, &block, "a test").await.unwrap();
+
+    assert!(!state.reactive_handler.has_uid_registration("ag-idle"), "nothing is left to deliver into");
+    assert!(crate::server::jekt_start::sleeping_agents(&state).contains(&"ag-idle".to_string()), "its names are still answered for");
+}

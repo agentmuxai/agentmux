@@ -261,7 +261,16 @@ pub async fn stop_by_agentmux(state: &AppState, block_id: &str, why: &str) -> Re
         }
     })?;
     crate::server::app_api::agent_attach::set_stopped_by_agentmux(state, block_id, why);
+    forget_registration(state, block_id);
     Ok(report)
+}
+
+/// An agent AgentMux stopped keeps no registration, so what is sent to it meets the rules for a stopped agent.
+fn forget_registration(state: &AppState, block_id: &str) {
+    state.reactive_handler.unregister_block(block_id);
+    let data_dir = crate::backend::base::get_mux_data_dir();
+    crate::backend::reactive::registry::remove_for_block(&data_dir, block_id, None);
+    crate::backend::reactive::registry::remove_shared_for_block_from_env(block_id, None);
 }
 
 /// The teardown half of a stop, before what it says about the agent is recorded.
