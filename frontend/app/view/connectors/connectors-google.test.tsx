@@ -319,14 +319,6 @@ describe("a sign-in starts only when it is asked for", () => {
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
     });
 
-    it("offers no second Gmail connection in the row once a sign-in has Gmail", async () => {
-        early();
-        rpc.ListIdentityAccountsCommand.mockResolvedValue([ME, WORK]);
-        await openGmail();
-        await within(row("gmail")).findByText("work@example.com");
-        await new Promise((r) => setTimeout(r, 50));
-        expect(within(row("gmail")).queryByRole("button", { name: "Connect Google" })).toBeNull();
-    });
 });
 
 // Whatever first acts on a press uses it up: nothing the tile mounts after may start a sign-in from it.
@@ -813,6 +805,69 @@ describe("a link to a Google card with nothing Google connected", () => {
         await new Promise((r) => setTimeout(r, 50));
         expect(panel.getAttribute("aria-label")).toBe("Connect Drive");
         expect(within(panel).queryByText(/Waiting for browser/)).toBeTruthy();
+        expect(rpc.AccountOAuthCancelCommand).not.toHaveBeenCalled();
+    });
+});
+
+describe("early-access Gmail with a second sign-in", () => {
+    beforeEach(() =>
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue({
+            saved: false,
+            hasSecret: false,
+            builtinAvailable: true,
+            offeredServices: ["gmail", "calendar", "drive"],
+            gmailEarly: { available: true, open: true, clientId: "early" },
+        })
+    );
+    const onEarly = (id: string, email: string) =>
+        account(id, "google", email, {
+            context: { email, granted_scopes: scopes(["gmail"]), oauth_client: { client_id: "early" } },
+        });
+
+    async function openGmail(accounts: unknown[]) {
+        rpc.ListIdentityAccountsCommand.mockResolvedValue(accounts);
+        const region = await openTile();
+        fireEvent.click(within(region).getByRole("button", { name: "Manage Gmail" }));
+        await waitFor(() => expect(row("gmail").querySelector(".google-row-account")).toBeTruthy());
+    }
+    const offer = async () => {
+        const connect = await within(row("gmail")).findByRole("button", { name: "Connect Google" });
+        await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
+        return connect;
+    };
+
+    it("offers the connection for an address that has none, and starts nothing by itself", async () => {
+        await openGmail([onEarly("g1", "me@example.com"), WORK]);
+        const connect = await offer();
+        expect(row("gmail").textContent).toContain("Gmail is its own connection");
+        expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
+        fireEvent.click(connect);
+        await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
+        expect(rpc.AccountOAuthStartCommand.mock.calls[0][1].accountId).toBeUndefined();
+    });
+
+    it("says where Gmail is for the other sign-in of an address that has it, with nothing to connect", async () => {
+        await openGmail([onEarly("g1", "me@example.com"), google("g2", "me@example.com", ["drive"])]);
+        await waitFor(() =>
+            expect(row("gmail").textContent).toContain("Gmail is on for this address through its other connection.")
+        );
+        await new Promise((r) => setTimeout(r, 50));
+        expect(within(row("gmail")).queryByRole("button", { name: "Connect Google" })).toBeNull();
+    });
+
+    it("keeps the offered sign-in until it is done, though its account appears first", async () => {
+        signInWaits();
+        await openGmail([onEarly("g1", "me@example.com"), WORK]);
+        fireEvent.click(await offer());
+        await within(row("gmail")).findByText(/Waiting for browser/);
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([
+            onEarly("g1", "me@example.com"),
+            WORK,
+            onEarly("g3", "work@example.com"),
+        ]);
+        await refreshAccountCache();
+        await new Promise((r) => setTimeout(r, 50));
+        expect(within(row("gmail")).queryByText(/Waiting for browser/)).toBeTruthy();
         expect(rpc.AccountOAuthCancelCommand).not.toHaveBeenCalled();
     });
 });

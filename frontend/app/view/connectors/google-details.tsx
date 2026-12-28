@@ -10,7 +10,7 @@ import { Button, openMenuAt, Pill, StatusDot } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { accountNote } from "@/app/view/accounts/account-card";
 import { CliSignInSection } from "@/app/view/accounts/CliSignInSection";
-import type { GoogleService } from "@/app/view/accounts/google-services";
+import { addressHas, type GoogleService } from "@/app/view/accounts/google-services";
 import { GoogleKeyHelp } from "@/app/view/accounts/GoogleKeyHelp";
 import { GoogleServiceConnect } from "@/app/view/accounts/GoogleServiceConnect";
 import { GmailOwnConnect, GoogleServicesSection, type TakePress } from "@/app/view/accounts/GoogleServicesSection";
@@ -216,6 +216,10 @@ function ServiceBody(props: {
                                 account={account()}
                                 service={props.service}
                                 start={ids().length === 1 ? (props.press ?? undefined) : undefined}
+                                gmailElsewhere={
+                                    props.service === "gmail" &&
+                                    addressHas(serviceInfo("gmail"), account(), props.signIns())
+                                }
                             />
                         </>
                     );

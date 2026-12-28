@@ -26,6 +26,7 @@ The top level of Connectors is one tile per vendor. What a vendor offers sits in
 | Vertex AI | "Billed to your Google Cloud project" | Set up | A service account key in the Vault or this computer's Google Cloud sign-in; Monthly cap |
 
 - **Several accounts:** a row names the accounts that have the service on ("On for me@example.com, work@example.com"). Turn on then opens the row to pick the account. With one account it goes straight to Google.
+- **Gmail as a connection of its own** (early access): the row offers Connect while some address's sign-ins don't have Gmail, and the other sign-in of an address that has it says so.
 - **Antigravity is in the Gemini row,** since Gemini is what it signs in for.
 - **Plain words.** No variable names or internal ids on screen. A Gemini key and a Vertex key are set up today by a line in an agent's Environment, so the opened row has Open Vault and "Copy the line for My Agents", which copies that line without showing it.
 
