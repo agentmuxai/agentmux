@@ -515,6 +515,13 @@ pub(super) fn pane_identity_meta(mstore: &Store, agent: &AgentDefinition, provid
             }
         };
         meta.insert("frame:activebordercolor".to_string(), json!(&color));
+        // The agent's backdrop, saved the first time it has none; a terminal takes none.
+        if provider.controller_type != providers::ControllerType::Terminal {
+            use crate::backend::agent_backdrop::{for_new_pane, META_KEY};
+            if let Some(record) = for_new_pane(mstore, &agent.id, agent.is_seeded != 0, &color) {
+                meta.insert(META_KEY.to_string(), record);
+            }
+        }
     }
     meta.insert("agentProvider".to_string(), json!(&agent.provider));
     meta.insert("agentName".to_string(), json!(&agent.name));
@@ -600,6 +607,10 @@ pub(super) async fn fill_existing_pane(state: &AppState, target: &str, meta_val:
     let target_block = empty_pane()?;
     let mut patch = meta_val.clone();
     if let Some(p) = patch.as_object_mut() {
+        // Meta is merged: a backdrop left by an agent that was here before has to be cleared by name.
+        p.entry(crate::backend::agent_backdrop::META_KEY).or_insert(serde_json::Value::Null);
+        // A border pick of the pane's own stays, and the backdrop goes with the border.
+        crate::backend::agent_backdrop::follow_own_pick(mstore, &target_block.meta, p);
         // The pane may hold the Supervisor's settings of an agent that left it: they are not another agent's.
         let arriving: MetaMapType = p.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         p.extend(crate::backend::supervisor::control::carried_settings(&target_block.meta, &arriving));

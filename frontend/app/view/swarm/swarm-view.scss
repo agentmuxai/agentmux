@@ -1739,8 +1739,11 @@
 
 // The name of an agent that can be opened is a link-style button: it opens a pane that watches it. It wraps with the
 // line like any name.
-.swarm-remote-agent-open {
+// Two classes, to outrank the kit's `.ui-button` whichever stylesheet comes last.
+.swarm-remote-agent-open.ui-button {
     display: inline;
+    // The kit's unseen line would make the name 2 px wider than a local one; the focus ring is an inset outline.
+    border: 0;
     max-width: 100%;
     white-space: normal;
     text-align: left;
@@ -1748,6 +1751,16 @@
 
     &:focus-visible {
         @include mixins.focus-ring-inset(2px);
+    }
+
+    // The kit lays its spinner over a button's whole box, which a name that wraps doesn't have. Here it is a box of no
+    // width where the name starts, its icon drawn in the hidden name's room, so nothing moves.
+    .ui-button-spinner {
+        position: static;
+        display: inline-block;
+        width: 0;
+        white-space: nowrap;
+        vertical-align: middle;
     }
 }
 

@@ -13,6 +13,7 @@ const api = {
     tearOffPoolPromote: vi.fn(),
     openWindowAtPosition: vi.fn(),
     tearOffSCMoveHandshake: vi.fn(),
+    tabDropTaken: vi.fn(),
 };
 vi.mock("@/store/global", () => ({ getApi: () => api }));
 
@@ -37,18 +38,18 @@ vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({
     setCurrentDragPayload: (...a: unknown[]) => setCurrentDragPayload(...a),
 }));
 vi.mock("./tab-grab-offset", () => ({ tabAnchorOffset: () => null }));
-vi.mock("@/util/platformutil", () => ({ isWindows: () => false }));
+vi.mock("@/util/platformutil", () => ({ isWindows: () => false, isMacOS: () => true }));
 vi.mock("@/app/drag/tearoff-snapshot", () => ({ takeWindowTabSnapshot: vi.fn() }));
 vi.mock("@/util/logger", () => ({ Logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
 const workspace = { oid: "ws-src", tabids: ["t0", "tab-1"], pinnedtabids: [] } as unknown as Workspace;
 
-async function tearOff(): Promise<void> {
+async function tearOff(tabId = "tab-1"): Promise<void> {
     const release = createTearOffTabAtRelease(
         () => workspace,
         () => null as unknown as HTMLDivElement
     );
-    release("tab-1", { clientX: 5, clientY: 6 });
+    release(tabId, { clientX: 5, clientY: 6 });
     await pending;
 }
 
@@ -59,6 +60,27 @@ describe("tab tear-off on release", () => {
         api.getWindowLabel.mockResolvedValue("src-win");
         tearOffTab.mockResolvedValue("ws-new");
         restoreTornOffTab.mockResolvedValue(undefined);
+        api.tabDropTaken.mockResolvedValue(false);
+    });
+
+    it("leaves the tab alone when another window takes it", async () => {
+        api.tabDropTaken.mockResolvedValue(true);
+        await tearOff();
+        expect(api.tabDropTaken).toHaveBeenCalledWith("tab-1");
+        expect(tearOffTab).not.toHaveBeenCalled();
+    });
+
+    it("leaves a tab alone that is not in this window any more, and asks the host nothing about it", async () => {
+        await tearOff("tab-gone");
+        expect(api.tabDropTaken).not.toHaveBeenCalled();
+        expect(tearOffTab).not.toHaveBeenCalled();
+    });
+
+    it("tears it off when the host can't say", async () => {
+        api.tabDropTaken.mockRejectedValue(new Error("no such command"));
+        api.tearOffPoolPromote.mockResolvedValue("pool-win");
+        await tearOff();
+        expect(tearOffTab).toHaveBeenCalledWith("tab-1", "ws-src");
     });
 
     it("opens the destination from the warm pool and keeps the tab in the new workspace", async () => {

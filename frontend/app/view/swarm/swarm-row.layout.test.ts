@@ -20,7 +20,7 @@ const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const UI = join(__dirname, "../../element/ui");
-const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.scss"), join(__dirname, "swarm-tags.scss"), join(UI, "tag.scss"), join(UI, "pill.scss")]
+const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.scss"), join(__dirname, "swarm-tags.scss"), join(UI, "tag.scss"), join(UI, "pill.scss"), join(UI, "ui.scss")]
     .map((f) => sass.compile(f).css)
     .join("\n");
 
@@ -93,15 +93,22 @@ interface Row {
     stopped?: boolean;
     /** The status box's own markup, instead of `state`'s. */
     chip?: string;
+    /** Another computer's agent that can be opened: its name is `RemoteOpenName`'s control. */
+    opens?: boolean;
+    spinning?: boolean;
 }
 
+/** As `RemoteOpenName` draws it (swarm-remote-open-ui.tsx); `spinning` while a slow open runs. */
+const openName = (name: string, spinning = false) =>
+    `<span role="button" tabindex="0" class="ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open${spinning ? " ui-button--spin-over" : ""}">${spinning ? `<span class="ui-button-spinner">${box(10)}</span>` : ""}${name}</span>`;
+
 /** A row as `RowHead` lays it out. */
-function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false, chip: own }: Row = {}, zoom = 1): string {
+function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false, chip: own, opens = false, spinning = false }: Row = {}, zoom = 1): string {
     const remoteStatus = remote ? `<span class="swarm-remote-agent-status"><span class="swarm-unavailable-chip">${box(10)}<span class="swarm-unavailable-label">${remote}</span></span></span>` : "";
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
     return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="${stopped ? "swarm-stopped" : "swarm-agent-group"}"><div class="${stopped ? "swarm-stopped__row" : ""}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || own || status(state)}</span><span class="swarm-row-identity"><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span></span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
+<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || own || status(state)}</span><span class="swarm-row-identity"><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${opens ? openName(name, spinning) : name}</span></span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div></div>`;
 }
@@ -145,6 +152,18 @@ const chipRows = FONTS.flatMap((font, f) => CHIPS.flatMap(([, markup], c) => CHI
 const chips = (check: (m: Measured, where: string) => void, from = 101) => {
     FONTS.forEach((font, f) => CHIPS.forEach(([name], c) => CHIP_WIDTHS.filter((w) => w >= from).forEach((w) => check(measured[`chip-${f}-${c}-${w}`], `${name} at ${w}px, ${font}`))));
 };
+
+// Another computer's long name, at the widths where the line still flows round the status (above 280 px).
+const FAR_NAME = "Rowan-Kensington-Assistant";
+const FAR_WIDTHS = [281, 290, 300, 310, 320, 330, 340, 350, 360, 370, 380, 390, 400];
+const FAR_STATES: readonly State[] = ["idle", "question", "signed_out", "quota"];
+const farRows = FONTS.flatMap((font, f) => FAR_STATES.flatMap((state) => FAR_WIDTHS.flatMap((w) => [false, true].map((opens) => {
+    const remote = `<span class="swarm-remote-agent-status">${status(state)}</span>`;
+    return `<div style="font-family:${font}">${row(`far-${f}-${state}-${w}-${opens}`, w, { name: FAR_NAME, chip: remote, opens })}</div>`;
+}))));
+
+const spinRows = FONTS.flatMap((font, f) => FAR_WIDTHS.flatMap((w) => [false, true].map((spinning) =>
+    `<div style="font-family:${font}">${row(`spin-${f}-${w}-${spinning}`, w, { name: FAR_NAME, opens: true, spinning })}</div>`)));
 
 const MEASURE = `
 // Tags that share a line must share its top and bottom.
@@ -195,6 +214,12 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const room = line.getBoundingClientRect().width - (treeWidth >= 160 && treeWidth <= 280 && !tree.querySelector('.swarm-stopped') ? 47 : 0);
   const oneLine = said.reduce((sum, el) => sum + R(el).width, 0) + 4 * Math.max(0, said.length - 1) + 2;
   result[tree.id] = {
+    // Where the name starts, against its icon: 0 on the same line.
+    nameStart: +(nameRects[0].top - R(icon).top).toFixed(1),
+    nameRows: new Set([...nameRects].map((x) => Math.round(x.top))).size,
+    nameBoxes: [...nameRects].map((x) => [x.left - rr.left, x.top - rr.top, x.width, x.height].map(Math.round).join(' ')).join(', '),
+    // A spinning name's spinner: within the name's first line across, and centred on it.
+    spinnerIn: q('.ui-button-spinner > i') ? ((s) => s.left >= nameRects[0].left - 0.5 && s.right <= nameRects[0].right + 0.5 && Math.abs((s.top + s.bottom) - (nameRects[0].top + nameRects[0].bottom)) <= 3)(R(q('.ui-button-spinner > i'))) : null,
     // The name below its icon although the line could hold the two side by side.
     iconApart: nameRects[0].top - R(icon).top >= 8 && R(icon).width + 5 + nameRects[0].width + 5 <= line.getBoundingClientRect().width,
     markApart: !!mark && !!status && Math.abs(mid(mark) - mid(status)) >= 7,
@@ -230,6 +255,10 @@ const out = document.createElement('pre'); out.id = 'result'; out.textContent = 
 interface Measured {
     markApart: boolean;
     iconApart: boolean;
+    nameStart: number;
+    nameRows: number;
+    nameBoxes: string;
+    spinnerIn: boolean | null;
     covers: boolean;
     wrapsWithRoom: boolean;
     height: number;
@@ -268,6 +297,8 @@ if (BROWSER) beforeAll(async () => {
         ...ZOOMED.map((w) => row(`zoomed-${w}`, w, { marks: EVERY_MARK }, 2)),
         ...SETS.flatMap(([set, options]) => NARROW.map((w) => row(`narrow-${set}-${w}`, w, options))),
         ...chipRows,
+        ...farRows,
+        ...spinRows,
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -400,6 +431,22 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
             for (const w of WIDTHS.filter((w) => w <= 280)) expect(measured[`${set}-${w}`].iconApart, `${set} at ${w}px`).toBe(false);
             for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].iconApart, `${set} at ${w}px`).toBe(false);
         }
+    });
+
+    it("wraps another computer's openable name like a local one, never leaving its icon on a line without it", () => {
+        FONTS.forEach((font, f) => FAR_STATES.forEach((state) => FAR_WIDTHS.forEach((w) => {
+            const local = measured[`far-${f}-${state}-${w}-false`];
+            const far = measured[`far-${f}-${state}-${w}-true`];
+            expect([far.nameStart < 8, far.nameRows, far.past <= 0.5], `${state} at ${w}px, ${font}`).toEqual([local.nameStart < 8, local.nameRows, true]);
+        })));
+    });
+
+    it("shows a slow open's spinner where that name starts, the name's own room unchanged", () => {
+        FONTS.forEach((font, f) => FAR_WIDTHS.forEach((w) => {
+            const still = measured[`spin-${f}-${w}-false`];
+            const spinning = measured[`spin-${f}-${w}-true`];
+            expect([spinning.nameBoxes, spinning.spinnerIn], `at ${w}px, ${font}`).toEqual([still.nameBoxes, true]);
+        }));
     });
 
     it("leaves no empty line at the top of a stopped agent's row", () => {

@@ -235,20 +235,15 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
     owed.iter().for_each(|o| o.send(crate::backend::jekt_receipts::State::Expired));
 }
 
-/// One pass: drop expired rows, then deliver to every target that is now
-/// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
-/// still absent costs a map lookup — no rate-limit token, no audit entry.
-pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)> {
-    replay_pass_while(state, crate::backend::old_versions_service::attachments_pending()).await
-}
-
-/// [`replay_pass`]; `files_pending` while older versions' attachments are still to be brought forward.
-async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String, ReplayOutcome)> {
+/// Drops the held messages whose time ran out, tells their senders and whoever watches their agents, and answers the
+/// targets that still have some.
+pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     let mstore = state.mstore.clone();
-    let now = agentmux_common::time::now_ms();
-    let targets = tokio::task::spawn_blocking(move || {
+    let (targets, expired) = tokio::task::spawn_blocking(move || {
+        let mut expired = Vec::new();
         match mstore.jekt_held_delete_expired_owed(now) {
-            Ok((n, owed)) if n > 0 => {
+            Ok((n, owed, unread)) if n > 0 => {
+                expired = unread;
                 for _ in 0..n {
                     crate::backend::agent_resolve::record_uid_fallback("jekt.held_expired");
                 }
@@ -258,10 +253,27 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "durable jekt: expiry failed"),
         }
-        mstore.jekt_held_targets().unwrap_or_default()
+        (mstore.jekt_held_targets().unwrap_or_default(), expired)
     })
     .await
     .unwrap_or_default();
+    for (request_id, target_uid, digest) in expired {
+        tell_end(state, &request_id, &target_uid, digest, HeldEnd::Expired).await;
+    }
+    targets
+}
+
+/// One pass: drop expired rows, then deliver to every target that is now
+/// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
+/// still absent costs a map lookup — no rate-limit token, no audit entry.
+pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)> {
+    replay_pass_while(state, crate::backend::old_versions_service::attachments_pending()).await
+}
+
+/// [`replay_pass`]; `files_pending` while older versions' attachments are still to be brought forward.
+async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String, ReplayOutcome)> {
+    let now = agentmux_common::time::now_ms();
+    let targets = drop_expired(state, now).await;
 
     // Rotate the starting target every pass, so targets that keep failing
     // cannot take the budget ahead of a healthy one forever (Codex P2).
@@ -395,6 +407,9 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
         if let Some(owed) = row.owed().filter(|_| removed) {
             owed.send(crate::backend::jekt_receipts::State::Expired);
         }
+        if removed {
+            tell_how_it_ended(state, &row, HeldEnd::Expired).await;
+        }
         tracing::info!(
             target_uid = %row.target_uid,
             source_agent = %row.source_agent,
@@ -457,6 +472,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
             owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);
         }
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: refused, the agent can't run as it is set up; dropped");
+        tell_how_it_ended(state, &row, HeldEnd::Refused).await;
         return ReplayOutcome::Dropped;
     }
     count_failed_try(state, &row, error).await
@@ -485,15 +501,25 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
     ReplayOutcome::Failed
 }
 
-/// Tells whoever watches the row's target how it ended: that it was given up, or that it arrived when they were told of a
-/// failed try. A digest is many messages in one turn, and says nothing.
+/// Tells whoever watches the row's target how it ended: that it was given up, or, when they were told of a failed try,
+/// that it arrived, expired or was refused. A digest is many messages in one turn, and says nothing.
 async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
-    let told = crate::backend::worker_failure_note::take_told(&row.request_id);
-    let nothing_to_follow_up = matches!(end, HeldEnd::Delivered { failed_tries } if failed_tries == 0 || !told);
-    if row.is_digest() || nothing_to_follow_up {
+    tell_end(state, &row.request_id, &row.target_uid, row.is_digest(), end).await;
+}
+
+/// [`tell_how_it_ended`], by the message's id and its target: the sweep has no more of a row it dropped.
+async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
+    // Taken for every end, so no id stays behind for a message that is gone.
+    let told = crate::backend::worker_failure_note::take_told(request_id);
+    let nothing_to_follow_up = match end {
+        HeldEnd::Delivered { failed_tries } => failed_tries == 0 || !told,
+        HeldEnd::Expired | HeldEnd::Refused => !told,
+        HeldEnd::GivenUp { .. } => false,
+    };
+    if digest || nothing_to_follow_up {
         return;
     }
-    let Some(block_id) = state.reactive_handler.block_for_uid(&row.target_uid) else { return };
+    let Some(block_id) = state.reactive_handler.block_for_uid(target_uid) else { return };
     let (mstore, config) = (state.mstore.clone(), state.config_watcher.clone());
     let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &block_id, end)).await;
 }
