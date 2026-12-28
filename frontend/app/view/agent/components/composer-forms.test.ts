@@ -8,7 +8,6 @@ import {
     ACCOUNT_FULL_BUDGET,
     ACCOUNT_SPARE_BUDGETS,
     ACCOUNT_NAME_BUDGET,
-    ACCOUNT_SPARE_BUDGETS,
     COMPACT_ORDER,
     accountInitial,
     chooseCompactKeys,
