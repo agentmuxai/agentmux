@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 use agentmux_common::shown_once;
 use serde_json::{json, Value};
 
+use super::drawn::Drawn;
+
 /// Roles whose text is shown as code.
 const CODE_ROLES: &[&str] = &["code", "pre"];
 /// How far up from a Copy button its container is looked for.
@@ -146,6 +148,63 @@ fn text_pieces<'a>(root: &'a Value, by_id: &HashMap<&str, &'a Value>) -> Vec<(&'
         }
     }
     out
+}
+
+/// Masks, where a page shows a secret once (in a zone, and the value of a read-only field), each word that isn't certainly drawn and
+/// could be one. What is drawn is left to [`mask_where`]. A masked node gets a reference, for `Browser` `capture`.
+pub(super) fn mask_not_drawn(nodes: &mut [Value], drawn: &Drawn) {
+    let only_undrawn = |w: &str| !shown_once::looks_shown_once(w) && drawn.is_secret(w);
+    let (in_zone, split) = {
+        let by_id: HashMap<&str, usize> = nodes.iter().enumerate().filter_map(|(i, n)| Some((n.get("nodeId")?.as_str()?, i))).collect();
+        let node_of: HashMap<&str, &Value> = by_id.iter().map(|(id, i)| (*id, &nodes[*i])).collect();
+        let zones = copy_zones(nodes);
+        let mut in_zone = vec![false; nodes.len()];
+        let mut split: Vec<(usize, String, Option<i64>, Vec<usize>)> = Vec::new();
+        for (r, root) in nodes.iter().enumerate().filter(|(_, n)| starts_zone(n, &zones)) {
+            let mut left = vec![r];
+            while let Some(i) = left.pop() {
+                if !std::mem::replace(&mut in_zone[i], true) {
+                    left.extend(nodes[i].get("childIds").and_then(Value::as_array).into_iter().flatten().filter_map(|k| by_id.get(k.as_str()?).copied()));
+                }
+            }
+            if under_zone(root, &node_of, &zones) {
+                continue;
+            }
+            // One that no piece of the text holds whole, as in `join_split`.
+            let pieces = text_pieces(root, &node_of);
+            let whole: String = pieces.iter().map(|(_, t)| *t).collect();
+            let over_pieces = |w: &str| only_undrawn(w) && !drawn.is_drawn_run(w) && !pieces.iter().any(|(_, t)| t.contains(w));
+            if pieces.len() > 1 && whole.split_whitespace().any(over_pieces) {
+                let at: Vec<usize> = pieces.iter().filter_map(|(id, _)| by_id.get(id).copied()).collect();
+                split.push((at[0], shown_once::mask_by(&whole, over_pieces), root.get("backendDOMNodeId").and_then(Value::as_i64), at[1..].to_vec()));
+            }
+        }
+        (in_zone, split)
+    };
+    for (first, text, backend, rest) in split {
+        nodes[first]["name"] = json!({ "type": "computedString", "value": text });
+        super::hidden_secrets::flag(&mut nodes[first]);
+        if let Some(b) = backend {
+            nodes[first]["backendDOMNodeId"] = json!(b);
+        }
+        for i in rest {
+            nodes[i]["name"] = json!({ "type": "computedString", "value": "" });
+        }
+    }
+    for (node, in_zone) in nodes.iter_mut().zip(in_zone) {
+        for (field, here) in [("name", in_zone), ("value", in_zone || is_read_only(node))] {
+            let text = node.pointer(&format!("/{field}/value")).and_then(Value::as_str).unwrap_or("");
+            if here && text.split_whitespace().any(only_undrawn) {
+                node[field]["value"] = json!(shown_once::mask_by(text, only_undrawn));
+                super::hidden_secrets::flag(node);
+            }
+        }
+    }
+}
+
+fn is_read_only(node: &Value) -> bool {
+    let properties = node.get("properties").and_then(Value::as_array);
+    properties.into_iter().flatten().any(|p| p.get("name").and_then(Value::as_str) == Some("readonly") && p.pointer("/value/value").is_some_and(|v| v == &json!(true) || v == "true"))
 }
 
 /// Whether a line masks a one-time secret: in its name, inside a zone, or in its

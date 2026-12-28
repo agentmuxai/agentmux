@@ -32,7 +32,7 @@ pub(super) fn what_changed(approved: &Value, now: &Value) -> String {
             if label(a) != label(b) {
                 return "the fields it sends changed".to_string();
             }
-            let masked = agentmux_common::shown_once::mask(&label(b));
+            let masked = agentmux_common::shown_once::mask_all(&label(b));
             let shown: String = masked.chars().take(60).collect();
             if a.get(1) != b.get(1) {
                 return format!("the value of \"{shown}\" changed");
