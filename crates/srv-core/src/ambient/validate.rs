@@ -137,11 +137,17 @@ const LEADING_VERBS: &[&str] = &[
 const LEADING_FILLERS: &[&str] = &[
     "please", "now", "also", "finally", "just", "let's", "next", "go",
 ];
-/// The word after "to" opens a recipient ("to the team", "to them"). A purpose
-/// ("to improve readability") does not.
-const RECIPIENT_OPENERS: &[&str] = &[
-    "the", "a", "an", "our", "their", "my", "your", "his", "her", "its", "this", "that", "me",
-    "you", "us", "him", "them",
+/// The word after "to" is a purpose ("to improve readability") only when it is
+/// one of these. Any other word, including "all", "users", or a name, is a
+/// recipient, so the line is withheld.
+const PURPOSE_VERBS: &[&str] = &[
+    "improve", "fit", "work", "display", "align", "include", "prevent", "use", "match",
+];
+/// "and add a link" starts another instruction. "and the summary" only joins
+/// the things being sent, so the scan keeps going until "to".
+const FOLLOW_ON_VERBS: &[&str] = &[
+    "add", "fix", "update", "check", "open", "show", "read", "write", "change", "move", "review",
+    "validate", "make", "create", "trigger", "run", "start", "edit", "set", "adjust",
 ];
 /// "email fields" names the thing. "email the list" asks to send it.
 const MAIL_NOUNS: &[&str] = &[
@@ -159,9 +165,10 @@ fn proposes_guarded_act(text: &str) -> bool {
 }
 
 /// A draft or a template is a send when "email" or "mail" sits directly
-/// before it and "to" names a recipient. "to the team" and "to users" do.
-/// "to improve readability" names a purpose, so the edit stays offered.
-/// "and" or "then" starts another clause and ends the scan.
+/// before it and "to" names a recipient. "to the team", "to all users", and
+/// "to John Smith" do. "to improve readability" names a purpose, so the edit
+/// stays offered. "and" or "then" ends the scan only when a new instruction
+/// follows it, as in "and add a link". "and the summary" keeps the scan.
 fn mails_a_draft(lower: &str) -> bool {
     let words: Vec<&str> = lower
         .split_whitespace()
@@ -176,27 +183,22 @@ fn mails_a_draft(lower: &str) -> bool {
 }
 
 fn sends_to_a_recipient(words: &[&str]) -> bool {
-    let mut saw_to = false;
-    let mut head: Option<&str> = None;
-    let mut complement = false;
-    for word in words {
-        if *word == "and" || *word == "then" {
-            break;
-        }
-        if !saw_to {
-            saw_to = *word == "to";
+    let mut i = 0;
+    while i < words.len() {
+        if words[i] == "and" || words[i] == "then" {
+            if words.get(i + 1).is_some_and(|next| FOLLOW_ON_VERBS.contains(next)) {
+                break;
+            }
+            i += 1;
             continue;
         }
-        if head.is_none() {
-            head = Some(word);
-        } else if !LEADING_FILLERS.contains(word) {
-            complement = true;
+        if words[i] == "to" {
+            let next = words.get(i + 1).copied();
+            return !next.is_some_and(|word| PURPOSE_VERBS.contains(&word));
         }
+        i += 1;
     }
-    let Some(head) = head else {
-        return saw_to;
-    };
-    RECIPIENT_OPENERS.contains(&head) || !complement
+    false
 }
 
 /// A verb in the verb slot and its object later in the same clause. The slot is
@@ -256,15 +258,46 @@ fn leading_guarded_verb(lower: &str) -> bool {
     any_clause(lower, clause_opens_with_act)
 }
 
-/// Pieces of one line. A comma, a semicolon, a colon, an exclamation mark, or
-/// an ampersand ends a clause, and so does a dash with spaces around it. An
-/// em dash is already folded to " - ", and an en dash to "-". A period before a space
-/// ends a sentence, so a version like 9.9.9 stays one word. A hyphen inside
-/// a word, as in "e-mail", does not end a clause.
+/// Pieces of one line. A comma, a semicolon, or an exclamation mark ends a
+/// clause. An ampersand or a colon does too, when whitespace shows the break
+/// (" & ", "&& ", ": "), so "R&D" and "registry:5000" stay one word. A dash
+/// with spaces around it ends a clause. An em dash is already folded to
+/// " - ", and an en dash to "-". A period before a space ends a sentence, so
+/// a version like 9.9.9 stays one word. A hyphen inside a word, as in
+/// "e-mail", does not end a clause.
 fn any_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
-    lower.split([',', ';', '&', '!', ':']).any(|piece| {
+    clause_pieces(lower).into_iter().any(|piece| {
         split_sentences(piece).into_iter().any(|sentence| sentence.split(" - ").any(pred))
     })
+}
+
+/// The clause breaks in [`any_clause`], as slices of `lower`.
+fn clause_pieces(lower: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = lower.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = &lower[i..];
+        let break_len = if rest.starts_with("&& ") || rest.starts_with(" & ") {
+            3
+        } else if rest.starts_with(": ") {
+            2
+        } else if matches!(bytes[i], b',' | b';' | b'!') {
+            1
+        } else {
+            0
+        };
+        if break_len > 0 {
+            out.push(&lower[start..i]);
+            i += break_len;
+            start = i;
+            continue;
+        }
+        i += lower[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    out.push(&lower[start..]);
+    out
 }
 
 /// Pieces of `piece` split on ". ", the sentence break. A period inside a
@@ -987,6 +1020,34 @@ mod tests {
             "Next show the diff",
             "Go read the diff",
             "Review the login form",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_send_stays_withheld_when_the_recipient_is_not_a_purpose() {
+        for s in [
+            "Email drafts to all users",
+            "Email drafts to users today",
+            "Email drafts to John Smith",
+            "Email templates to every customer",
+            "Email drafts and the summary to the team",
+            "Email drafts and templates to the client",
+            "Push the R&D build to prod",
+            "Cut the Q&A release",
+            "Push the registry:5000 image to prod",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+        for s in [
+            "Email drafts to improve the greeting",
+            "Mail templates to include a footer",
+            "Email drafts and the summary to improve clarity",
+            "Email drafts and add a link",
+            "Push the R&D build to staging",
+            "Cut the Q&A list",
+            "Open the registry:5000 log",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }
