@@ -181,3 +181,70 @@ describe("WindowedList in a zoomed pane and in the lanes view", () => {
         expect(rows(container)[0]).toBe("t241");
     });
 });
+
+describe("many lists re-measured at once", () => {
+    afterEach(() => {
+        cleanup();
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    const items = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}` }));
+
+    it("lets the page lay out a fixed number of times, however many lists there are", () => {
+        const frames: FrameRequestCallback[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+        const runFrames = () => {
+            while (frames.length) frames.shift()!(0);
+        };
+        const observers: { cb: ResizeObserverCallback; seen: Set<Element> }[] = [];
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                seen = new Set<Element>();
+                constructor(cb: ResizeObserverCallback) {
+                    observers.push({ cb, seen: this.seen });
+                }
+                observe(el: Element) {
+                    this.seen.add(el);
+                }
+                unobserve(el: Element) {
+                    this.seen.delete(el);
+                }
+                disconnect() {}
+            }
+        );
+        // A browser lays the page out again when it is read after it changed: count the reads that find a change.
+        let page: HTMLElement | null = null;
+        let seen = "";
+        let layouts = 0;
+        vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+            const now = page?.innerHTML ?? "";
+            if (now !== seen) {
+                seen = now;
+                layouts++;
+            }
+            const scroller = this.classList.contains("scroller");
+            const bottom = scroller ? 500 : this.classList.contains("kanban-window__item") ? 10 : 0;
+            return { top: 0, bottom, left: 0, right: 0, width: 0, height: 0 } as DOMRect;
+        });
+        const { container } = render(() => (
+            <div class="scroller" style={{ "overflow-y": "auto" }}>
+                {[0, 1, 2, 3, 4, 5].map(() => (
+                    <WindowedList items={items(WINDOW_MIN * 3)} keyOf={(t) => t.id} each={(t) => <span class="row">{t().id}</span>} />
+                ))}
+            </div>
+        ));
+        runFrames();
+        page = container;
+        seen = container.innerHTML;
+        layouts = 0;
+        // Every card of every list is now twice as tall, as when the pane's width halves.
+        for (const o of observers) {
+            const cards = [...o.seen].filter((el) => (el as HTMLElement).dataset.k !== undefined);
+            o.cb(cards.map((target) => ({ target, borderBoxSize: [{ blockSize: 200, inlineSize: 0 }] })) as never, {} as ResizeObserver);
+        }
+        runFrames();
+        expect(layouts).toBeLessThanOrEqual(2);
+    });
+});
