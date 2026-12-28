@@ -163,8 +163,8 @@ fn command_phrase(lower: &str) -> bool {
 }
 
 /// The phrase names the tooling, and a later word runs that thing: "run it",
-/// "running it", "kick it off". The run word need not be the verb of its
-/// clause, so "so we can run it" and "before running it" still count.
+/// "run this", "running it", "kick it off". The run word need not be the verb
+/// of its clause, so "so we can run it" and "before running it" still count.
 fn runs_the_named_phrase(lower: &str) -> bool {
     let words = words_of(lower);
     COMMAND_PHRASES.iter().any(|phrase| {
@@ -180,10 +180,12 @@ const RUN_BY_REFERENCE: &[&str] = &[
     "dispatch", "execute",
 ];
 
-/// True when a run word is followed by "it" or "that" anywhere after the
-/// phrase. "kick it off" matches on "kick" and "it".
+/// True when a run word is followed by "it", "this", or "that" anywhere after
+/// the phrase. "kick it off" matches on "kick" and "it".
 fn run_by_reference(words: &[&str]) -> bool {
-    words.windows(2).any(|pair| RUN_BY_REFERENCE.contains(&pair[0]) && (pair[1] == "it" || pair[1] == "that"))
+    words.windows(2).any(|pair| {
+        RUN_BY_REFERENCE.contains(&pair[0]) && matches!(pair[1], "it" | "this" | "that")
+    })
 }
 
 fn is_clause_break(word: &str) -> bool {
@@ -1029,6 +1031,7 @@ mod tests {
             "Fix the release workflow. Run it",
             "Show the release workflow and rerun it",
             "Fix the release workflow and run that",
+            "Fix the release workflow and run this",
             "Show the release workflow and re-run it",
             "Run the release workflow's publish job",
             "Run the release workflow(s)",
