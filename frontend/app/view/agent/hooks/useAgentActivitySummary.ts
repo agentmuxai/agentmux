@@ -92,6 +92,8 @@ interface BlockActivityState {
     capturedBaseline: BaselineMeta | null;
     writeInFlight: Promise<unknown>;
     rollbackInFlight: boolean;
+    acceptedMeta: BaselineMeta | null;
+    submittedMeta: BaselineMeta | null;
 }
 
 const blockStates = new Map<string, BlockActivityState>();
@@ -106,6 +108,8 @@ function getBlockState(blockId: string): BlockActivityState {
             capturedBaseline: null,
             writeInFlight: Promise.resolve(),
             rollbackInFlight: false,
+            acceptedMeta: null,
+            submittedMeta: null,
         };
         blockStates.set(blockId, s);
     }
@@ -114,6 +118,30 @@ function getBlockState(blockId: string): BlockActivityState {
 
 let moduleListenerAttached = false;
 
+/**
+ * Clears cross-session cached activity state (acceptedMeta, submittedMeta, capturedBaseline)
+ * on session end (ControllerStatus done / clearActivity).
+ * Leaves in-flight title timers and pending rollbacks intact so short turns under per-turn
+ * controllers (e.g. subprocess) or in-flight turn-start-failed rollbacks are not dropped.
+ */
+export function clearSessionActivityState(blockId: string): void {
+    const s = blockStates.get(blockId);
+    if (!s) return;
+    s.capturedBaseline = null;
+    s.submittedMeta = null;
+    s.acceptedMeta = null;
+}
+
+export function resetBlockActivityState(blockId: string): void {
+    const s = blockStates.get(blockId);
+    if (!s) return;
+    cancelPendingTitle(s);
+    s.pendingRollback = null;
+    s.capturedBaseline = null;
+    s.submittedMeta = null;
+    s.acceptedMeta = null;
+}
+
 function ensureModuleListener(): void {
     if (moduleListenerAttached) return;
     moduleListenerAttached = true;
@@ -121,10 +149,7 @@ function ensureModuleListener(): void {
         if (event.type === "turn-start-failed") {
             performRollback(evBlockId);
         } else if (event.type === "turn-reset") {
-            const s = getBlockState(evBlockId);
-            cancelPendingTitle(s);
-            s.pendingRollback = null;
-            s.capturedBaseline = null;
+            resetBlockActivityState(evBlockId);
         }
     });
 }
@@ -183,10 +208,18 @@ function sendPendingTitleRequest(blockId: string, req: PendingTitleRequest): voi
 
 function performRollback(blockId: string): void {
     const s = getBlockState(blockId);
-    cancelPendingTitle(s);
     if (!s.pendingRollback) return;
     const rollback = s.pendingRollback;
     s.pendingRollback = null;
+    s.submittedMeta = null;
+    s.acceptedMeta = rollback;
+    // Only cancel a pending title request if it was scheduled for the rolled-back turn
+    // (or a turn after the rollback baseline). A scheduled request from an earlier
+    // accepted turn that is still within its delay should be preserved.
+    const rolledBackTurns = typeof rollback.humanTurns === "number" ? rollback.humanTurns : null;
+    if (s.pendingTitleRequest && (rolledBackTurns == null || s.pendingTitleRequest.turn > rolledBackTurns)) {
+        cancelPendingTitle(s);
+    }
     rewindHumanTurns(blockId, rollback.humanTurns);
     s.rollbackInFlight = true;
     // Let the rollback wait for any in-flight write to land first so order is preserved.
@@ -216,14 +249,13 @@ function handleSubmit(
 ): void {
     // Hidden turns (memory reinjection, PR #3502) and startup messages must never
     // reach the ambient model or roll back human-visible pane metadata.
+    // They must not cancel a pending title request from an earlier accepted turn.
     if (phase.hidden || STARTUP_HEADING_RE.test(phase.pendingContent)) {
-        cancelPendingTitle(state);
         state.pendingRollback = null;
         state.capturedBaseline = null;
+        state.submittedMeta = null;
         return;
     }
-
-    cancelPendingTitle(state);
 
     const meta = MOS.getMuxObjectAtom<Block>(`block:${blockId}`)()?.meta;
 
@@ -235,12 +267,19 @@ function handleSubmit(
     // Capture previous values before updating. If two refused messages happen
     // in a row, preserve the existing baseline from before the first refusal
     // so block meta latency doesn't treat the first refused words as the baseline.
-    if (!state.capturedBaseline) {
-        state.capturedBaseline = {
-            lastPrompt: meta?.[META_LAST_PROMPT] ?? null,
-            lastPromptAt: meta?.[META_LAST_PROMPT_AT] ?? null,
-            humanTurns: meta?.[META_HUMAN_TURNS] ?? null,
-        };
+    // If a later message was accepted, advance baseline to the accepted message.
+    const fromMetaTurns = typeof meta?.[META_HUMAN_TURNS] === "number" ? meta[META_HUMAN_TURNS] : 0;
+    const fromAcceptedTurns = typeof state.acceptedMeta?.humanTurns === "number" ? state.acceptedMeta.humanTurns : 0;
+    const fromBaselineTurns = typeof state.capturedBaseline?.humanTurns === "number" ? state.capturedBaseline.humanTurns : 0;
+
+    if (!state.capturedBaseline || fromAcceptedTurns > fromBaselineTurns) {
+        state.capturedBaseline = (state.acceptedMeta && fromAcceptedTurns >= fromMetaTurns)
+            ? state.acceptedMeta
+            : {
+                lastPrompt: meta?.[META_LAST_PROMPT] ?? null,
+                lastPromptAt: meta?.[META_LAST_PROMPT_AT] ?? null,
+                humanTurns: meta?.[META_HUMAN_TURNS] ?? null,
+            };
     }
     state.pendingRollback = state.capturedBaseline;
 
@@ -253,10 +292,18 @@ function handleSubmit(
     // title is (re)computed: every message while there is no usable title, and
     // only turns 2, 5, 8, then every third once there is one
     // (store/title-schedule.ts). Read from block meta, not a local counter, so
-    // a remount (tab switch) does not restart the schedule.
-    const turn = nextHumanTurn(blockId, meta?.[META_HUMAN_TURNS]);
+    // a remount (tab switch) does not restart the schedule. Using the captured
+    // baseline count prevents an un-rolled-back optimistic count in block meta
+    // from inflating the turn count while a rollback is in flight.
+    const turn = nextHumanTurn(blockId, state.capturedBaseline.humanTurns);
     const currentTitle = meta?.[META_TITLE];
     const hasTitle = typeof currentTitle === "string" && isUsableTitle(currentTitle);
+
+    state.submittedMeta = {
+        lastPrompt: lastPrompt ?? state.capturedBaseline.lastPrompt,
+        lastPromptAt: lastPrompt ? Date.now() : state.capturedBaseline.lastPromptAt,
+        humanTurns: turn,
+    };
 
     // Serialize metadata updates: if a rollback is in flight, start write inside
     // writeInFlight.then(...) so a subsequent good message does not race with it.
@@ -276,9 +323,10 @@ function handleSubmit(
     // not the easy answer (title-schedule.ts `isTitleAged`).
     const request = titleRequest(hasTitle, turn, isTitleAged(meta, turn, Date.now()));
     if (request === "none") {
-        state.pendingTitleRequest = null;
         return;
     }
+
+    cancelPendingTitle(state);
     const rootWidth = getRootWidth() ?? 400;
     const textWidth = Math.max(0, rootWidth - 280);
     const wordTarget = Math.max(5, Math.min(12, Math.floor(textWidth / 48)));
@@ -322,6 +370,9 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
     // mid-turn) shouldn't immediately fire; the next genuine submission will.
     createEffect(on(turnPhase, (phase) => {
         if (phase.kind === "Idle") {
+            if (state.submittedMeta) {
+                state.acceptedMeta = state.submittedMeta;
+            }
             // Any transition to Idle that was NOT turn-start-failed (e.g. normal turn completion)
             // drops the kept baseline so the line stays unless a rollback was in flight.
             // Do NOT cancel pending title here: short turns can settle to Idle within the 2s delay.
@@ -349,6 +400,9 @@ export function useAgentActivitySummary(opts: UseAgentActivitySummaryOptions): v
         // the phase to Streaming/Done. Hold title request for a short cancellable delay (TITLE_REQUEST_DELAY_MS)
         // so TurnStartFailed arriving from an async send failure can cancel it.
         if (isStartedTurn(phase)) {
+            if (state.submittedMeta) {
+                state.acceptedMeta = state.submittedMeta;
+            }
             schedulePendingTitleRequest(blockId, state);
         }
     }, { defer: true }));

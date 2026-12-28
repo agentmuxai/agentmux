@@ -235,6 +235,18 @@ describe("AcpTranslator — standard session/update", () => {
         t.translate(update({ sessionUpdate: "tool_call", toolCallId: "c5", title: "x", status: "pending" }));
         expect(t.translate(update({ sessionUpdate: "tool_call_update", toolCallId: "c5", status: "completed" }))).toHaveLength(1);
     });
+
+    it("starts a JSON-RPC error on its own line when text already arrived in the turn", () => {
+        const t = new AcpTranslator();
+        const chunk = t.translate(update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Checking the pump." } }));
+        expect(chunk).toEqual([{ type: "text", content: "Checking the pump." }]);
+        const err = t.translate({ jsonrpc: "2.0", id: 2, error: { code: -32603, message: "429 Too Many Requests" } });
+        expect(err).toEqual([{ type: "text", content: "\n\n**Error:** 429 Too Many Requests" }]);
+        // After the turn ends, the next turn's error with no preceding text has no leading newlines.
+        t.translate({ jsonrpc: "2.0", id: 2, result: { stopReason: "retrying" } });
+        const fresh = t.translate({ jsonrpc: "2.0", id: 3, error: { code: -32603, message: "429 Too Many Requests" } });
+        expect(fresh).toEqual([{ type: "text", content: "**Error:** 429 Too Many Requests" }]);
+    });
 });
 
 describe("AcpTranslator — the earlier flat shape still works", () => {

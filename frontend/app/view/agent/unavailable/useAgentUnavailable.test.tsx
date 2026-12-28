@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createSignal } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render } from "@solidjs/testing-library";
 
@@ -102,6 +102,7 @@ vi.mock("../spend-stopped", async (importOriginal) => {
 });
 
 import { useAgentUnavailable } from "./useAgentUnavailable";
+import { createOfflineInput, keyedLock, type DeliveryOutcome, type HeldInput } from "../offline/offline-input";
 import { PANEL_DEBOUNCE_MS, UNAVAILABLE_DISMISSED_META_KEY } from "./agent-unavailable";
 import { refusedMessageFailure } from "../failure/refused-message";
 import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "../failure/refused-send";
@@ -114,12 +115,15 @@ function mount(over: Record<string, unknown> = {}) {
     const [verdict, setVerdict] = createSignal<"active" | "healed" | "lapsed" | null>(null);
     const [authUrl, setAuthUrl] = createSignal<string | null>(null);
     const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
+    const [turnPhase, setTurnPhase] = createSignal<{ kind: string }>({ kind: "Idle" });
     const paneModel = {
         state: {
             get failure() {
                 return failure();
             },
-            turnPhase: { kind: "Idle" },
+            get turnPhase() {
+                return turnPhase();
+            },
         },
         document: () => [],
         dispatchPane: () => {},
@@ -150,6 +154,7 @@ function mount(over: Record<string, unknown> = {}) {
         },
         offline: {
             held,
+            willAutoRelease: () => true,
             apiRetry: () => null,
             sendNow: () => Promise.resolve(),
             cancel: () => {},
@@ -174,6 +179,7 @@ function mount(over: Record<string, unknown> = {}) {
         setVerdict,
         setAuthUrl,
         setHeld,
+        setTurnPhase,
     };
 }
 
@@ -221,7 +227,7 @@ describe("useAgentUnavailable: the Google Cloud project", () => {
         const view = c.result().view()!;
         expect(view.descriptor.primary).toBe("use_cloud_project");
         expect(view.cloudProject?.open).toBe(false);
-        view.primary.onClick();
+        view.primary!.onClick();
         return c;
     }
 
@@ -366,7 +372,7 @@ describe("useAgentUnavailable", () => {
 
     it("counts the pane's held messages and the ones AgentMux holds for the agent", async () => {
         h.runtimeRow = { state: "idle", desired: "running", runtime: "host", held_for_you: 2 };
-        const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
+        const c = mount({ offline: { held: () => [{ id: "h1", text: "one", heldAt: 1 }], apiRetry: () => null, willAutoRelease: () => true, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] } });
         c.setFailure(quota(NOW - 1000, NOW + 86_400_000));
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(0);
@@ -406,7 +412,7 @@ describe("useAgentUnavailable", () => {
         expect(view.descriptor.kind).toBe("moved");
         expect(view.descriptor.sentence).toContain("Personal");
         // Undo picks the account the failover left, not just the first candidate.
-        view.primary.onClick();
+        view.primary!.onClick();
         expect(switchToAccount).toHaveBeenCalledWith(work);
 
         // srv clears the move on the pane's first completed turn on the new account
@@ -512,14 +518,14 @@ describe("useAgentUnavailable", () => {
         const sendNow = vi.fn(() => Promise.resolve());
         const retryLastTurn = vi.fn();
         h.setServices!([{ service: "model_api:claude", state: "offline" }]);
-        const offline = { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] };
+        const offline = { held: () => [], apiRetry: () => null, willAutoRelease: () => true, sendNow, cancel: () => {}, notices: () => [] };
         const c = mount({ offline, retryLastTurn });
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         const outage = c.result().view()!;
         expect(outage.descriptor.kind).toBe("api_offline");
-        expect(outage.primary.id).toBe("retry_now");
-        outage.primary.onClick();
+        expect(outage.primary!.id).toBe("retry_now");
+        outage.primary!.onClick();
         expect(sendNow).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
 
@@ -543,7 +549,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(failed.result().view()?.descriptor.kind).toBe("api_offline");
-        failed.result().view()!.primary.onClick();
+        failed.result().view()!.primary!.onClick();
         expect(retryLastTurn).toHaveBeenCalledTimes(1);
         expect(sendNow).toHaveBeenCalledTimes(1);
     });
@@ -554,7 +560,7 @@ describe("useAgentUnavailable", () => {
         const sendNow = vi.fn(() => Promise.resolve());
         const cancel = vi.fn();
         const [held, setHeld] = createSignal<Array<{ id: string; text: string; heldAt: number }>>([]);
-        const c = mount({ offline: { held, apiRetry: () => null, sendNow, cancel, notices: () => [] } });
+        const c = mount({ offline: { held, apiRetry: () => null, willAutoRelease: () => true, sendNow, cancel, notices: () => [] } });
         // Healthy API, no failure: no panel while nothing is held.
         await vi.advanceTimersByTimeAsync(0);
         expect(c.result().view()).toBeNull();
@@ -567,8 +573,8 @@ describe("useAgentUnavailable", () => {
         expect(view.descriptor.kind).toBe("held_waiting");
         expect(view.held).toHaveLength(1);
         expect(view.waiting).toBe(1);
-        expect(view.primary.id).toBe("send_now");
-        view.primary.onClick();
+        expect(view.primary!.id).toBe("send_now");
+        view.primary!.onClick();
         expect(sendNow).toHaveBeenCalledTimes(1);
         view.onCancelHeld("m1");
         expect(cancel).toHaveBeenCalledWith("m1");
@@ -605,14 +611,14 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(c.result().view()?.descriptor.kind).toBe("api_offline");
-        expect(c.result().view()!.primary.id).toBe("retry_now");
-        c.result().view()!.primary.onClick();
+        expect(c.result().view()!.primary!.id).toBe("retry_now");
+        c.result().view()!.primary!.onClick();
         expect(retry).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
 
         // A retry already on its way: the click sends nothing more.
         busy = true;
-        c.result().view()!.primary.onClick();
+        c.result().view()!.primary!.onClick();
         expect(retry).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
     });
@@ -639,7 +645,7 @@ describe("useAgentUnavailable", () => {
         });
         await vi.advanceTimersByTimeAsync(0);
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
-        c.result().view()!.primary.onClick();
+        c.result().view()!.primary!.onClick();
         expect(retry).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).toHaveBeenCalledTimes(1);
     });
@@ -710,7 +716,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         const view = c.result().view()!;
         expect(view.descriptor.kind).toBe("spend_cap");
-        view.primary.onClick();
+        view.primary!.onClick();
         await vi.advanceTimersByTimeAsync(0);
         await Promise.resolve();
         expect(c.result().view()?.refused).toContain("no agent runs in block b");
@@ -723,7 +729,7 @@ describe("useAgentUnavailable", () => {
         const sendNow = vi.fn(() => Promise.resolve());
         const retryLastTurn = vi.fn();
         h.setServices!([{ service: "model_api:claude", state: "offline" }]);
-        const c = mount({ offline: { held: () => [], apiRetry: () => null, sendNow, cancel: () => {}, notices: () => [] }, retryLastTurn });
+        const c = mount({ offline: { held: () => [], apiRetry: () => null, willAutoRelease: () => true, sendNow, cancel: () => {}, notices: () => [] }, retryLastTurn });
         c.setFailure(notSent());
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
@@ -731,7 +737,7 @@ describe("useAgentUnavailable", () => {
         expect(outage.descriptor.kind).toBe("api_offline");
         // The row's time is not the outage's: a dismissed outage panel stays dismissed.
         expect(outage.descriptor.dismissKey).toBe("api_offline:offline:");
-        outage.primary.onClick();
+        outage.primary!.onClick();
         expect(sendNow).toHaveBeenCalledTimes(1);
         expect(retryLastTurn).not.toHaveBeenCalled();
     });
@@ -757,7 +763,7 @@ describe("useAgentUnavailable", () => {
         c.setVerdict("active");
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         const click = new MouseEvent("click");
-        c.result().view()!.primary.onClick(click);
+        c.result().view()!.primary!.onClick(click);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
     });
 
@@ -785,7 +791,7 @@ describe("useAgentUnavailable", () => {
         const prelaunch = c.result().view()!;
         expect(prelaunch.descriptor.kind).toBe("sign_in_expired");
         const click = new MouseEvent("click");
-        prelaunch.primary.onClick(click);
+        prelaunch.primary!.onClick(click);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: false, event: click });
 
         // A real turn's 401 keeps the retry, and the click is still forwarded.
@@ -797,7 +803,7 @@ describe("useAgentUnavailable", () => {
         await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
         expect(signedOut.result().view()?.descriptor.kind).toBe("signed_out");
         const click2 = new MouseEvent("click");
-        signedOut.result().view()!.primary.onClick(click2);
+        signedOut.result().view()!.primary!.onClick(click2);
         expect(relogin).toHaveBeenLastCalledWith({ retryAfterLogin: true, event: click2 });
     });
 
@@ -865,5 +871,240 @@ describe("useAgentUnavailable", () => {
         expect(refusedSendOf("b1")?.text).toBe("are you there");
         unregister();
         forgetRefusedSend("b1");
+    });
+
+    it("refreshes the busy-retry countdown about every 5 s while shown, and stops once it clears", async () => {
+        const [retry, setRetry] = createSignal<{
+            attempt: number;
+            maxRetries: number;
+            nextRetryAt: number;
+            errorStatus?: number;
+            error?: string;
+        } | null>({
+            attempt: 1,
+            maxRetries: 16,
+            nextRetryAt: NOW + 30_000,
+            errorStatus: 529,
+            error: "overloaded_error",
+        });
+        const c = mount({
+            offline: { held: () => [], apiRetry: retry, willAutoRelease: () => true, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
+        });
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().view()?.descriptor.title).toBe("Claude is busy");
+        expect(c.result().view()?.descriptor.sentence).toBe("Trying again in about 30 s.");
+
+        // 25 s into the 30 s wait: 5 s left -> "a few seconds" (without waiting for the 60 s clock tick).
+        await vi.advanceTimersByTimeAsync(23_400);
+        expect(c.result().view()?.descriptor.sentence).toBe("Trying again in a few seconds.");
+
+        // Clearing the retry stops the 5 s refresh timer.
+        setRetry(null);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("shows the turn-running held-waiting state with no Send now while a turn runs, and restores Send now when idle", async () => {
+        const [held, setHeld] = createSignal([{ id: "h1", text: "after this turn", heldAt: NOW }]);
+        const c = mount({
+            offline: { held, apiRetry: () => null, willAutoRelease: () => true, sendNow: () => Promise.resolve(), cancel: () => {}, notices: () => [] },
+        });
+        c.setTurnPhase({ kind: "Streaming" });
+        await vi.advanceTimersByTimeAsync(0);
+        const workingView = c.result().view()!;
+        expect(workingView.descriptor.kind).toBe("held_waiting");
+        expect(workingView.descriptor.title).toBe("Messages waiting");
+        expect(workingView.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+        expect(workingView.primary).toBeUndefined();
+        expect(workingView.actions).toEqual([]);
+        expect(workingView.onSendNow).toBeUndefined();
+
+        // Once the turn ends and the held message is released, the panel clears; if still held while idle, Send now returns.
+        c.setTurnPhase({ kind: "Idle" });
+        await vi.advanceTimersByTimeAsync(0);
+        const idleView = c.result().view()!;
+        expect(idleView.descriptor.primary).toBe("send_now");
+        expect(idleView.primary?.id).toBe("send_now");
+        expect(idleView.onSendNow).toBeDefined();
+        setHeld([]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(c.result().view()).toBeNull();
+    });
+
+    it("keeps Send now on the held list while a turn is retrying (api_offline)", async () => {
+        const sendNow = vi.fn(() => Promise.resolve());
+        const c = mount({
+            offline: {
+                held: () => [{ id: "h1", text: "interrupt retry", heldAt: NOW }],
+                apiRetry: () => ({
+                    attempt: 1,
+                    maxRetries: 16,
+                    nextRetryAt: NOW + 30_000,
+                    errorStatus: 529,
+                    error: "overloaded_error",
+                }),
+                willAutoRelease: () => false,
+                sendNow,
+                cancel: () => {},
+                notices: () => [],
+            },
+        });
+        c.setTurnPhase({ kind: "Streaming" });
+        await vi.advanceTimersByTimeAsync(0);
+        const view = c.result().view()!;
+        expect(view.descriptor.kind).toBe("api_offline");
+        expect(view.descriptor.primary).toBe("stop_retrying");
+        expect(view.onSendNow).toBeDefined();
+        view.onSendNow!();
+        expect(sendNow).toHaveBeenCalledTimes(1);
+    });
+
+    it("with the real offline input: sends a held message once when the turn ends, and says still held for unconfirmed or paused sends", async () => {
+        const disposers: Array<() => void> = [];
+        const makeRealOffline = (outcome: DeliveryOutcome) =>
+            createRoot((dispose) => {
+                disposers.push(dispose);
+                const [retrying, setRetrying] = createSignal(false);
+                const [working, setWorking] = createSignal(false);
+                const [stored, setStored] = createSignal<HeldInput[]>([]);
+                const delivered: string[] = [];
+                const offline = createOfflineInput({
+                    retrying,
+                    api: () => "online",
+                    ready: () => true,
+                    working,
+                    document: () => [],
+                    send: async (text) => {
+                        delivered.push(text);
+                    },
+                    deliver: async (text) => {
+                        if (outcome !== "rejected") delivered.push(text);
+                        return outcome;
+                    },
+                    stop: () => {},
+                    storage: { held: stored, saveHeld: setStored },
+                    lock: keyedLock(new Map(), "b1"),
+                    now: () => NOW,
+                });
+                return { offline, setRetrying, setWorking, delivered };
+            });
+
+        try {
+            // 1. Busy wait -> resent turn runs -> turn ends: held message goes out exactly once.
+            const normal = makeRealOffline("accepted");
+            normal.setRetrying(true);
+            await normal.offline.submit("after this turn");
+            normal.setWorking(true);
+            normal.setRetrying(false);
+            const c1 = mount({
+                offline: { ...normal.offline, apiRetry: () => null },
+            });
+            c1.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c1.result().view()?.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+            expect(c1.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
+            expect(normal.delivered).toEqual([]);
+
+            normal.setWorking(false);
+            c1.setTurnPhase({ kind: "Idle" });
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            expect(normal.delivered).toEqual(["after this turn"]);
+            expect(c1.result().view()).toBeNull();
+
+            // 2. Unconfirmed send (timed out / unknown): won't auto-release, so panel says still held while turn runs.
+            const unconfirmed = makeRealOffline("unknown");
+            unconfirmed.setRetrying(true);
+            await unconfirmed.offline.submit("may have gone");
+            unconfirmed.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            unconfirmed.setWorking(true);
+            const c2 = mount({
+                offline: { ...unconfirmed.offline, apiRetry: () => null },
+            });
+            c2.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c2.result().view()?.descriptor.title).toBe("Messages waiting");
+            expect(c2.result().view()?.descriptor.sentence).toBe("This message is still held. You can send it when the current turn ends.");
+            expect(c2.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
+            expect(c2.result().view()?.onSendNow).toBeUndefined();
+
+            // 3. Refused send (paused): won't auto-release, so panel says still held (plural with 2 messages).
+            const refused = makeRealOffline("rejected");
+            refused.setRetrying(true);
+            await refused.offline.submit("first held");
+            await refused.offline.submit("second held");
+            refused.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            refused.setWorking(true);
+            const c3 = mount({
+                offline: { ...refused.offline, apiRetry: () => null },
+            });
+            c3.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c3.result().view()?.descriptor.title).toBe("Messages waiting");
+            expect(c3.result().view()?.descriptor.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
+            expect(c3.result().view()?.actions.map((a) => a.id)).not.toContain("send_now");
+            expect(c3.result().view()?.onSendNow).toBeUndefined();
+
+            // 4. Two held messages, first delivery held open while turn runs: the in-flight unconfirmed mark
+            // must not make the second message flash "still held", and resolving "unknown" must not resend.
+            let resolveFirst!: (outcome: DeliveryOutcome) => void;
+            const inflightDelivered: string[] = [];
+            const inflight = createRoot((dispose) => {
+                disposers.push(dispose);
+                const [retrying, setRetrying] = createSignal(true);
+                const [working, setWorking] = createSignal(false);
+                const [stored, setStored] = createSignal<HeldInput[]>([]);
+                const offline = createOfflineInput({
+                    retrying,
+                    api: () => "online",
+                    ready: () => true,
+                    working,
+                    document: () => [],
+                    send: async (text) => {
+                        inflightDelivered.push(text);
+                    },
+                    deliver: (text) => {
+                        inflightDelivered.push(text);
+                        return new Promise<DeliveryOutcome>((resolve) => {
+                            resolveFirst = resolve;
+                        });
+                    },
+                    stop: () => {},
+                    storage: { held: stored, saveHeld: setStored },
+                    lock: keyedLock(new Map(), "b1-inflight"),
+                    now: () => NOW,
+                });
+                return { offline, setRetrying, setWorking };
+            });
+            await inflight.offline.submit("first in flight");
+            await inflight.offline.submit("second waiting");
+            inflight.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            inflight.setWorking(true);
+            const c4 = mount({
+                offline: { ...inflight.offline, apiRetry: () => null },
+            });
+            c4.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(inflightDelivered).toEqual(["first in flight"]);
+            expect(c4.result().view()?.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+
+            // If that in-flight delivery times out ("unknown"), inFlight clears and nothing is sent again.
+            resolveFirst("unknown");
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            expect(c4.result().view()?.descriptor.sentence).toBe("These messages are still held. You can send them when the current turn ends.");
+            inflight.setWorking(false);
+            c4.setTurnPhase({ kind: "Idle" });
+            await vi.advanceTimersByTimeAsync(0);
+            await Promise.resolve();
+            expect(inflightDelivered).toEqual(["first in flight"]);
+        } finally {
+            for (const dispose of disposers) dispose();
+        }
     });
 });

@@ -224,6 +224,10 @@ async fn send_note(ev: WorkerEvent, mstore: Arc<Store>, work: Arc<Store>, filest
 pub enum HeldEnd {
     Delivered { failed_tries: i64 },
     GivenUp { tries: i64, last_error: String },
+    /// Its deadline passed before it could be delivered.
+    Expired,
+    /// The agent is set up in a way that can't run, so no try would get through.
+    Refused,
 }
 
 /// The most of a delivery error a note quotes.
@@ -241,6 +245,8 @@ fn held_end_body(name: &str, is_worker: bool, end: HeldEnd) -> String {
             let why: String = first.chars().take(HELD_ERROR_CHARS).collect();
             format!("AgentMux gave up on a message held for your {who} {name} after {tries} tries; it was not delivered. Last error: {why}.")
         }
+        HeldEnd::Expired => format!("A message held for your {who} {name} expired and was not delivered."),
+        HeldEnd::Refused => format!("A message held for your {who} {name} was refused and not delivered: the {who} can't run as it is set up."),
     }
 }
 

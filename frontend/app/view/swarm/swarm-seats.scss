@@ -59,6 +59,12 @@
     }
 }
 
+// A lead's name with no place to break wraps inside the heading.
+.swarm-seat-heading__label {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
 .swarm-seat-heading__count {
     font-weight: 400;
 }

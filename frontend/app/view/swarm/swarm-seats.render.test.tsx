@@ -171,7 +171,7 @@ describe("Swarm seats", () => {
         const marks = slot.parentElement!;
         expect(marks.classList.contains("swarm-row-marks")).toBe(true);
         expect(marks.firstElementChild).toBe(slot);
-        expect(marks.previousElementSibling?.classList.contains("swarm-agent-label")).toBe(true);
+        expect(marks.previousElementSibling?.lastElementChild?.classList.contains("swarm-agent-label")).toBe(true);
         expect(container.querySelector('[data-swarm-key="b-free"] .swarm-seat-badge')).toBeNull();
     });
 

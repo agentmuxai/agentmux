@@ -47,6 +47,8 @@ export class AcpTranslator implements OutputTranslator {
     private calls = new Map<string, { name: string; named: boolean; input: Record<string, any> }>();
     /** A call's terminal output so far, from `_meta.terminal_output` on its frames (an agent that streams a command's output). */
     private terminal = new Map<string, string>();
+    /** Whether this turn has emitted message text since the last error or turn end, so a JSON-RPC error starts on its own line. */
+    private hasMessageText = false;
 
     constructor(private readonly opts: { readsPromptUsage?: boolean; replay?: boolean } = {}) {}
 
@@ -69,6 +71,7 @@ export class AcpTranslator implements OutputTranslator {
             this.ended.clear();
             this.calls.clear();
             this.terminal.clear();
+            this.hasMessageText = false;
             if (stopReason === "retrying" || stopReason === "notice") {
                 return [...ended, { type: "attempt_end", settleIdle: true }];
             }
@@ -97,14 +100,16 @@ export class AcpTranslator implements OutputTranslator {
             // ACP's auth_required (-32000), as Grok Build and Cline send it
             // signed out: the agent's own sign-in, which `/login` runs.
             const said = `${message}${detail}`;
+            const lead = this.hasMessageText ? "\n\n" : "";
+            this.hasMessageText = false;
             // DeepSeek Harness has no key: its own words name an internal store and a `dsh web` page the pane cannot
             // reach. srv files a Vault request for the key in this pane, so say what the person can do here.
             const noKey = deepseekNoKey(said);
-            if (noKey) return [{ type: "text", content: noKey }];
+            if (noKey) return [{ type: "text", content: `${lead}${noKey}` }];
             // Hermes before its first sign-in: srv shows the "Not signed in" row for it (failure_rules.rs `no_model_provider`).
-            if (/no llm provider configured/i.test(said)) return [{ type: "text", content: NO_PROVIDER_TEXT }];
+            if (/no llm provider configured/i.test(said)) return [{ type: "text", content: `${lead}${NO_PROVIDER_TEXT}` }];
             const hint = isAcpSignInError(error.code, said, error.data) ? `${/[.!?]$/.test(said) ? "" : "."} Type \`/login\` to sign in.` : "";
-            return [{ type: "text", content: `**Error:** ${said}${hint}` }];
+            return [{ type: "text", content: `${lead}**Error:** ${said}${hint}` }];
         }
 
         // The raw event may be the full JSON-RPC envelope or just the params.
@@ -121,7 +126,9 @@ export class AcpTranslator implements OutputTranslator {
         switch (u.sessionUpdate) {
             case "agent_message_chunk": {
                 const content = blockText(u.content);
-                return content ? [{ type: "text", content }] : [];
+                if (!content) return [];
+                this.hasMessageText = true;
+                return [{ type: "text", content }];
             }
             case "agent_thought_chunk": {
                 const content = blockText(u.content);
@@ -212,7 +219,9 @@ export class AcpTranslator implements OutputTranslator {
         switch (type) {
             case "agent_message_chunk": {
                 const content: string = params.content ?? params.text ?? "";
-                return content ? [{ type: "text", content }] : [];
+                if (!content) return [];
+                this.hasMessageText = true;
+                return [{ type: "text", content }];
             }
             case "agent_thought_chunk": {
                 const content: string = params.content ?? params.text ?? "";
@@ -241,6 +250,7 @@ export class AcpTranslator implements OutputTranslator {
         this.ended.clear();
         this.calls.clear();
         this.terminal.clear();
+        this.hasMessageText = false;
     }
 }
 

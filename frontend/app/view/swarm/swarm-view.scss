@@ -227,9 +227,14 @@
         display: contents;
     }
 
+    // The icon and the name: parts of the line themselves, until a narrow pane binds them (further down).
+    > .swarm-row-identity {
+        display: contents;
+    }
+
     // Every mark is one box on the line, never wider than the row: a new one has this without a rule of its own.
     > *,
-    > :where(.swarm-row-marks) > * {
+    > :where(.swarm-row-marks, .swarm-row-identity) > * {
         display: inline-block;
         box-sizing: border-box;
         min-width: 0;
@@ -320,9 +325,13 @@
         min-height: 22px;
         margin-left: 6px;
 
-        // The state's word stays: a long "out of quota" is what gets cut.
+        // The state's mark and word stay together. What follows them (a question's countdown, or "paused") takes a line
+        // of its own where the box is too narrow for both; a long "out of quota" is what gets cut.
         .swarm-status-chip {
-            flex-shrink: 0;
+            flex-shrink: 1;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+            min-width: 0;
         }
 
         // Another computer's state, wrapped for its tooltip: it shrinks with the box, so its words are cut, not spilled.
@@ -332,6 +341,17 @@
         }
     }
 
+    // (The chip is looked for at any depth: another computer's row wraps it for its tooltip.)
+    // A state's box is as wide as what it says, up to a whole line, and only past its width does the age or the
+    // countdown take the next one. (`:where` leaves the rules for narrower panes, further down, in charge.)
+    > .swarm-row-status:where(:has(.swarm-status-chip)) {
+        flex-wrap: wrap;
+        row-gap: 0;
+        // The content's own width, so the margin does not wrap the age when the box is alone on its line.
+        width: max-content;
+        max-width: 100%;
+    }
+
     // A status that is itself a tag (a stopped agent) is placed by the line's own text, not centred in the box, so it
     // has the same top and bottom as the tags beside it.
     > .swarm-row-status:has(> .ui-pill) {
@@ -339,7 +359,7 @@
         text-align: right;
     }
 
-    > .swarm-agent-icon {
+    > :where(.swarm-row-identity) > .swarm-agent-icon {
         display: inline-flex;
         justify-content: center;
         align-items: center;
@@ -348,7 +368,7 @@
     }
 
     // Never cut: it wraps with the line, inside a word only when the word is longer than a whole line.
-    > .swarm-agent-label {
+    > :where(.swarm-row-identity) > .swarm-agent-label {
         display: inline;
         overflow-wrap: break-word;
         font-size: var(--text-base);
@@ -421,9 +441,34 @@
                 max-width: min(60%, max(100% - 58px, 70px));
             }
 
+            // Where a state's box does not fit beside the controls it goes below them, on one line. It may use their
+            // margin.
+            > .swarm-row-status:where(:has(.swarm-status-chip)) {
+                max-width: 100%;
+                margin-left: -5px;
+                column-gap: 4px;
+            }
+
             // A name moves below the status as a whole before it would ever break inside a word.
-            > .swarm-agent-label {
+            > .swarm-row-identity > .swarm-agent-label {
                 display: inline-block;
+            }
+        }
+
+        // The icon and the name travel together in every kind of row, and part only where a whole line cannot hold both.
+        // Apart, either could be left beside a status or the controls with the other on the next line.
+        .swarm-row-line > .swarm-row-identity {
+            display: inline-flex;
+            flex-wrap: wrap;
+            align-items: flex-start;
+            margin: 0 5px 0 0;
+
+            > .swarm-agent-label {
+                margin-right: 0;
+            }
+
+            > .swarm-agent-icon {
+                margin-right: 5px;
             }
         }
 
@@ -448,6 +493,14 @@
     .swarm-tree .swarm-agent-group,
     .swarm-tree .swarm-stopped {
         --swarm-row-text-start: 14px;
+    }
+}
+
+// From 160 px there is room for any state's word beside the controls, so the box stays at the row's top right and the
+// age or the countdown goes under the word. (47 px: the controls, whose margin the box may use.)
+@container swarm-tree (min-width: 160px) and (max-width: 280px) {
+    .swarm-tree .swarm-agent-row .swarm-row-line > .swarm-row-status:where(:has(.swarm-status-chip)) {
+        max-width: calc(100% - 47px);
     }
 }
 
@@ -495,16 +548,28 @@
                 max-width: 100%;
             }
 
-            // The dot goes above the word before either is cut.
             .swarm-status-chip {
                 flex-shrink: 1;
                 flex-wrap: wrap;
+                justify-content: flex-start;
+            }
+
+            // Only here, where the two cannot fit side by side, the dot goes above the word before either is cut.
+            .swarm-status-word {
+                flex-wrap: wrap;
+                min-width: 0;
             }
 
             .swarm-status-label {
                 min-width: 0;
                 overflow: hidden;
                 text-overflow: ellipsis;
+            }
+
+            // "· paused" breaks after its dot before it would stick out.
+            .swarm-status-countdown {
+                min-width: 0;
+                white-space: normal;
             }
         }
 
@@ -1115,6 +1180,13 @@
     &--error { color: var(--error-text-color); }
 }
 
+// The dot or spinner and the state's word.
+.swarm-status-word {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
 // An agent that can't start a turn: out of quota until a reset, or signed out. It takes the
 // status chip's place, in the colour of something that needs attention rather than of rest.
 .swarm-unavailable-chip {
@@ -1667,8 +1739,11 @@
 
 // The name of an agent that can be opened is a link-style button: it opens a pane that watches it. It wraps with the
 // line like any name.
-.swarm-remote-agent-open {
+// Two classes, to outrank the kit's `.ui-button` whichever stylesheet comes last.
+.swarm-remote-agent-open.ui-button {
     display: inline;
+    // The kit's unseen line would make the name 2 px wider than a local one; the focus ring is an inset outline.
+    border: 0;
     max-width: 100%;
     white-space: normal;
     text-align: left;
@@ -1676,6 +1751,16 @@
 
     &:focus-visible {
         @include mixins.focus-ring-inset(2px);
+    }
+
+    // The kit lays its spinner over a button's whole box, which a name that wraps doesn't have. Here it is a box of no
+    // width where the name starts, its icon drawn in the hidden name's room, so nothing moves.
+    .ui-button-spinner {
+        position: static;
+        display: inline-block;
+        width: 0;
+        white-space: nowrap;
+        vertical-align: middle;
     }
 }
 
@@ -1781,7 +1866,22 @@
     margin: 4px 6px;
 }
 
+// The folding heading is a button, which the kit keeps on one line: in a thin list its words wrap instead of making
+// the list scroll sideways. Two classes, to outrank `.ui-button`.
+.swarm-stopped__heading.ui-button {
+    max-width: calc(100% - 12px);
+    min-width: 0;
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
+
+    > i {
+        flex: none;
+    }
+}
+
 .swarm-stopped__count {
+    flex: none; // the folding heading wraps its words, never its number
     font-weight: 400;
 }
 
@@ -1868,6 +1968,12 @@
     &:first-child {
         padding-top: 0;
     }
+}
+
+// A computer's name with no place to break (or a long one) wraps inside the heading.
+.swarm-origin-heading__label {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .swarm-origin-heading__count {

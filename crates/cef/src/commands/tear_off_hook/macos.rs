@@ -49,10 +49,25 @@ use core_graphics::event::{
     CGEventTapProxy, CGEventType, EventField,
 };
 use core_graphics::window::{
-    copy_window_info, kCGWindowBounds, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
+    copy_window_info, kCGWindowBounds, kCGWindowLayer, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
 };
 
+use super::front_window::{label_at, ScreenWindow};
+use super::handover::Handover;
 use crate::state::AppState;
+
+/// Who takes the tab of the drag this hook follows, or followed last.
+static HANDOVER: Handover = Handover::new();
+
+/// The window under the pointer takes the released tab, or leaves it to its source. False when it is too late to say.
+pub fn answer_tab_drop(drag: u64, taken: bool) -> bool {
+    HANDOVER.answer(drag, taken)
+}
+
+/// Whether another window takes the released tab. Waits up to a second: for the blocking pool.
+pub fn tab_drop_taken(tab_id: &str) -> bool {
+    HANDOVER.taken(tab_id)
+}
 
 /// macOS virtual keycode for Escape (`kVK_Escape`). Not exposed by
 /// core-graphics — this is Apple's own stable HIToolbox constant.
@@ -252,6 +267,25 @@ pub fn start_tab_drag_tracking(
     source_ws_id: String,
     is_last_tab: bool,
 ) -> Result<(), String> {
+    // First of all, so that nothing said about an earlier drag of this tab counts for this one.
+    HANDOVER.begin(&tab_id);
+    let followed = tab_id.clone();
+    let installed = install_tab_drag_tap(state, source_label, tab_id, source_ws_id, is_last_tab);
+    if !matches!(installed, Ok(true)) {
+        // Nobody will report the release.
+        HANDOVER.released(&followed, false);
+    }
+    installed.map(|_| ())
+}
+
+/// Puts the tap in and returns once it is enabled; false when Accessibility isn't granted.
+fn install_tab_drag_tap(
+    state: Arc<AppState>,
+    source_label: String,
+    tab_id: String,
+    source_ws_id: String,
+    is_last_tab: bool,
+) -> Result<bool, String> {
     // Held for this entire function — see HOOK_LIFECYCLE_LOCK's doc
     // comment (reagent PR #2310 P1). Uses the _locked variant for the
     // session-takeover stop below to avoid deadlocking on this same
@@ -282,7 +316,7 @@ pub fn start_tab_drag_tracking(
             target: "dnd:tabdrag:macos",
             "[dnd:tabdrag:macos] Accessibility permission not granted — skipping CGEventTap install; falling back to append-only cross-window drag"
         );
-        return Ok(());
+        return Ok(false);
     }
 
     // Oneshot channel so the caller only returns once the tap is
@@ -401,9 +435,8 @@ pub fn start_tab_drag_tracking(
         })
         .map_err(|e| format!("failed to spawn hook thread: {}", e))?;
 
-    ready_rx
-        .recv()
-        .map_err(|e| format!("hook ready channel closed: {}", e))?
+    ready_rx.recv().map_err(|e| format!("hook ready channel closed: {}", e))??;
+    Ok(true)
 }
 
 fn handle_tap_event(etype: CGEventType, event: &CGEvent) {
@@ -447,6 +480,7 @@ fn handle_tap_event(etype: CGEventType, event: &CGEvent) {
                             return;
                         }
                         *ctx.finalized.borrow_mut() = true;
+                        HANDOVER.released(&ctx.tab_id, false);
                         tracing::info!(
                             target: "dnd:tabdrag:macos",
                             tab_id = %ctx.tab_id,
@@ -556,12 +590,11 @@ fn handle_button_up(event: &CGEvent) {
 
         // The only outcome this session owns is a release over
         // another AgentMux window — emit tabdrag:merge-direct and
-        // let that window strip-hit-test and move the tab. Release
-        // over the source window (in-window reorder) or over
-        // nothing (existing CrossWindowDropOverlay cross-window
-        // append path) is owned by the existing pipelines; emitting
-        // nothing here keeps them un-double-processed. Mirrors Windows'
-        // handle_button_up TabDrag branch exactly.
+        // let that window strip-hit-test and move the tab. It answers
+        // whether it does (handover.rs), and the source tears the tab
+        // off only when it doesn't. A release over the source window
+        // (in-window reorder) or over nothing is the source's alone.
+        let drag = HANDOVER.released(&ctx.tab_id, candidate.is_some());
         if let Some(target_label) = &candidate {
             if target_label != &ctx.source_label {
                 crate::events::emit_event_to_window(
@@ -573,6 +606,7 @@ fn handle_button_up(event: &CGEvent) {
                         "fromWsId": ctx.source_ws_id,
                         "sourceWindowLabel": ctx.source_label,
                         "isLastTab": ctx.is_last_tab,
+                        "drag": drag,
                         "cursorX": cursor_x,
                         "cursorY": cursor_y,
                     }),
@@ -636,84 +670,42 @@ fn candidate_label_under_cursor_uncached(
         return None;
     }
 
-    // `CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, ...)`
-    // returns windows in FRONT-TO-BACK z-order (Apple's documented
-    // behavior for this option). This matters: we need the TOPMOST
-    // window whose bounds contain the cursor — any app, not just ours
-    // — and only treat it as a redock candidate if that topmost window
-    // happens to be one of our own. Originally this loop skipped
-    // straight past any entry not in our `labels` map before ever
-    // checking its bounds, which meant an AgentMux window whose bounds
-    // contained the cursor but was visually COVERED by some other app's
-    // window on top of it at that exact point would still be reported
-    // as the candidate — occlusion was never considered. Fixed by
-    // checking bounds for every entry, in z-order, and stopping at the
-    // first (frontmost) one that contains the point, exactly mirroring
-    // how Windows' `WindowFromPoint` inherently only ever returns the
-    // single topmost HWND at a point (reagent PR #2310 P2).
+    // FRONT-TO-BACK z-order (Apple's documented behavior for this option).
     let info = copy_window_info(kCGWindowListOptionOnScreenOnly, 0)?;
-    let count = info.len();
-    for i in 0..count {
-        let Some(item) = info.get(i) else { continue };
+    let windows = (0..info.len()).filter_map(|i| {
         // `copy_window_info` returns an untyped CFArray (element type
         // `*const c_void`); each element is actually a CFDictionary —
         // wrap it under the "get" rule (borrowed from the array, not
         // owned) to read it safely and typed.
-        let dict: CFDictionary<CFType, CFType> =
-            unsafe { CFDictionary::wrap_under_get_rule(*item as CFDictionaryRef) };
+        let item = info.get(i)?;
+        read_window(&unsafe { CFDictionary::wrap_under_get_rule(*item as CFDictionaryRef) })
+    });
+    label_at(windows, labels, &ctx.source_label, x, y)
+}
 
-        let Some(bounds_ref) = dict.find(unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) }.as_CFType()) else {
-            continue;
-        };
-        // `CFDictionary<CFType, CFType>` isn't `ConcreteCFType` (only
-        // the fully-untyped `CFDictionary<*const c_void, *const
-        // c_void>` is), so `.downcast()` isn't available here —
-        // reinterpret the raw ref directly instead. Safe: Apple
-        // documents `kCGWindowBounds`'s value as itself a
-        // CFDictionary (X/Y/Width/Height), and `wrap_under_get_rule`
-        // borrows (retains without taking ownership) exactly like
-        // `.downcast()` would have.
-        let bounds_dict: CFDictionary<CFType, CFType> = unsafe {
-            CFDictionary::wrap_under_get_rule(
-                bounds_ref.as_concrete_TypeRef() as CFDictionaryRef
-            )
-        };
-        let (Some(bx), Some(by), Some(bw), Some(bh)) = (
-            cf_dict_number(&bounds_dict, "X"),
-            cf_dict_number(&bounds_dict, "Y"),
-            cf_dict_number(&bounds_dict, "Width"),
-            cf_dict_number(&bounds_dict, "Height"),
-        ) else {
-            continue;
-        };
-        if !(x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
-            // This entry's bounds don't contain the cursor at all —
-            // irrelevant regardless of z-order, keep scanning.
-            continue;
-        }
-
-        // Found the FRONTMOST window (any app) whose bounds contain
-        // the cursor. This is the one and only candidate check for
-        // this hit test — if it isn't one of our own (non-source)
-        // windows, some other window is occluding us here and there
-        // is no valid redock candidate, full stop (do NOT keep
-        // scanning further back for an AgentMux window that's
-        // actually hidden behind this one).
-        let Some(number_ref) = dict.find(unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) }.as_CFType()) else {
-            return None;
-        };
-        let Some(number) = number_ref.downcast::<CFNumber>().and_then(|n| n.to_i64()) else {
-            return None;
-        };
-        let Some(label) = labels.get(&number) else {
-            return None;
-        };
-        if label == &ctx.source_label {
-            return None;
-        }
-        return Some(label.clone());
-    }
-    None
+fn read_window(dict: &CFDictionary<CFType, CFType>) -> Option<ScreenWindow> {
+    let int = |key: CFStringRef| {
+        dict.find(unsafe { CFString::wrap_under_get_rule(key) }.as_CFType())?
+            .downcast::<CFNumber>()?
+            .to_i64()
+    };
+    // `CFDictionary<CFType, CFType>` isn't `ConcreteCFType`, so
+    // `.downcast()` isn't available here — reinterpret the raw ref
+    // instead. Safe: Apple documents `kCGWindowBounds`'s value as
+    // itself a CFDictionary (X/Y/Width/Height), and
+    // `wrap_under_get_rule` retains without taking ownership.
+    let bounds: CFDictionary<CFType, CFType> = {
+        let value = dict.find(unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) }.as_CFType())?;
+        unsafe { CFDictionary::wrap_under_get_rule(value.as_concrete_TypeRef() as CFDictionaryRef) }
+    };
+    Some(ScreenWindow {
+        number: int(unsafe { kCGWindowNumber })?,
+        layer: int(unsafe { kCGWindowLayer })?,
+        x: cf_dict_number(&bounds, "X")?,
+        y: cf_dict_number(&bounds, "Y")?,
+        width: cf_dict_number(&bounds, "Width")?,
+        height: cf_dict_number(&bounds, "Height")?,
+    })
 }
 
 fn cf_dict_number(dict: &CFDictionary<CFType, CFType>, key: &str) -> Option<f64> {
