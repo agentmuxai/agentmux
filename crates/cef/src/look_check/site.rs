@@ -50,6 +50,8 @@ Object.defineProperty(window, "trap", { configurable: true, get() { window.trapp
 const PART: &str = "<title>part</title><p id=part>a part</p>";
 /// Another site's page with a page of the first site in it.
 const NEST: &str = "<title>nest</title><iframe src=\"//127.0.0.1:PORT/part\"></iframe>";
+/// A word that only the wide rule for a secret shown once takes.
+const PLAIN: &str = "<title>plain</title><code>made_up_plain_silver_river</code>";
 const FRAMES: &str = r#"<title>frames</title><iframe id=same src=/part></iframe><iframe id=other src="http://localhost:PORT/nest"></iframe>
 <iframe id=blank></iframe><iframe id=doc srcdoc="<p>hi</p>"></iframe><div id=host></div>
 <script>host.attachShadow({ mode: "open" }).innerHTML = "<iframe id=inner src=/part></iframe>";</script>"#;
@@ -117,6 +119,7 @@ async fn answer(State(site): State<Site>, method: Method, uri: Uri) -> impl Into
         "/shop" | "/strict" => SHOP,
         "/part" => PART,
         "/nest" => NEST,
+        "/plain" => PLAIN,
         "/frames" => FRAMES,
         "/busy" => BUSY,
         "/login" => LOGIN,
