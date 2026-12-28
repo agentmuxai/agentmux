@@ -357,6 +357,30 @@ describe("a message written in the conversation while History stands in a pane o
         expect(marked()).toBe("four");
     });
 
+    it("Next goes over to the conversation also when only the agent has written since History follows again", async () => {
+        const conversation = { takeOver: () => false, takeOverStart: () => false, rest: vi.fn(), next: vi.fn() };
+        const forget = registerMessageJumpControls("live", conversation as unknown as MessageJumpControls);
+        const back = vi.fn();
+        setFollowing(true); // as every list starts
+        build({ at: fromUp(), back, beside: () => true });
+        setFollowing(false); // on the message Up asked for
+        await settle();
+        header.onShowNewer();
+        await settle();
+        setFollowing(true); // at the end, with all of it loaded: followed again
+        await settle();
+        expect(marked()).toBe("three");
+        const record = JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "more" }] } });
+        disk.lines = [...disk.lines, record];
+        file.subject!.next({ fileop: "append", data64: btoa(record + "\n") });
+        await settle();
+        expect(words()).toEqual(["one", "two", "three"]);
+        controls().next();
+        await settle();
+        expect([conversation.next.mock.calls.length, back.mock.calls.length]).toEqual([1, 1]);
+        forget();
+    });
+
     it("shows by itself once the person is at the end, and what was loaded above stays", async () => {
         disk.lines = Array.from({ length: HISTORY_PAGE + 5 }, (_, i) => user(`m${i}`));
         build({ at: makeHistoryAt({ prompt: "before", at_line: 3 }), back: () => {}, beside: () => false });

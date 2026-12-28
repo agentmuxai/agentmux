@@ -59,7 +59,8 @@ async function loadLater(p: LaterSource, current: () => boolean, further: () => 
         await s.act.recount();
         if (!current()) return "failed";
     }
-    if (end < untrack(s.totalLines)) {
+    // A page that is followed holds all that is written: only its count goes on, not its end.
+    if (untrack(s.mode) !== "live" && end < untrack(s.totalLines)) {
         await s.act.loadNewer();
         return untrack(s.endLine) > end ? "loaded" : "failed";
     }
