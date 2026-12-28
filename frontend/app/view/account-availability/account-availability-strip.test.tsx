@@ -137,6 +137,11 @@ describe("AccountAvailabilityStrip", () => {
         const picker = screen.getByRole("combobox", { name: "Account to move the agents to" }) as HTMLSelectElement;
         expect(picker.value).toBe("home");
         expect([...picker.options].map((o) => o.textContent)).toEqual(["Spare (not checked yet)", "Home (signed in)"]);
+        // A narrow pane cuts the picked account: its tooltip says it whole, and follows the choice.
+        expect(picker.getAttribute("data-hover-tip")).toBe("Home (signed in)");
+        fireEvent.change(picker, { target: { value: "unchecked" } });
+        expect(picker.getAttribute("data-hover-tip")).toBe("Spare (not checked yet)");
+        fireEvent.change(picker, { target: { value: "home" } });
         fireEvent.click(screen.getByRole("button", { name: "Move" }));
         await waitFor(() => expect(move).toHaveBeenCalledWith({}, { from: "acct-1", to: "home", block_ids: ["b1", "b2"] }));
         expect(await screen.findByText(/Moved Naki-2\. Loap-3: in a turn/)).toBeTruthy();

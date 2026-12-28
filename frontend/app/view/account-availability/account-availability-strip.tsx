@@ -30,11 +30,17 @@ function statusWord(status: string): string {
     return status.replace(/_/g, " ");
 }
 
+const candidateLabel = (c: AccountAvailability["candidates"][number]) => `${c.label} (${statusWord(c.status)})`;
+
 function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
     const [picking, setPicking] = createSignal(false);
     const [to, setTo] = createSignal("");
     const [moving, setMoving] = createSignal(false);
     const [note, setNote] = createSignal<string | null>(null);
+    const picked = () => {
+        const c = props.ep().candidates.find((c) => c.account_id === to());
+        return c ? candidateLabel(c) : undefined;
+    };
     const open = () => {
         setNote(null);
         setTo(preselectedCandidate(props.ep()));
@@ -88,10 +94,8 @@ function EpisodeRow(props: { ep: Accessor<AccountAvailability> }): JSX.Element {
                         ariaLabel={t("accountAvailability.moveTargetLabel")}
                         value={to()}
                         onChange={setTo}
-                        options={props.ep().candidates.map((c) => ({
-                            value: c.account_id,
-                            label: `${c.label} (${statusWord(c.status)})`,
-                        }))}
+                        options={props.ep().candidates.map((c) => ({ value: c.account_id, label: candidateLabel(c) }))}
+                        {...tip(picked())}
                     />
                     <Button density="compact" tone="accent" busy={moving()} disabled={!to()} onClick={() => move()}>
                         {t("accountAvailability.move")}
