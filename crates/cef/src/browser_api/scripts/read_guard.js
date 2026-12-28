@@ -165,8 +165,8 @@
     const copies = (el) => el.localName.includes("-") && el.localName.includes("copy");
     // The words that the elements of a box hold for a script to copy or show, in their data attributes and values, and in any attribute
     // of an element named for copying. JSON is taken apart at its quotes. An element that never shows anything has none for a button,
-    // nor has the name that a page's own tests know an element by, and a path is no key, unless a part of it looks random: a key can
-    // have a / in it. `host`, when it is new, is the element whose shadow root the button is in: it is often the one that is given the
+    // and a path is no key, unless a part of it looks random: a key can have a / in it. `named`: the names that a page's own tests know
+    // an element by. `host`, when it is new, is the element whose shadow root the button is in: it is often the one that is given the
     // key. `done`: each box once, however many buttons are in it.
     const FOR_TESTS = /^data-(test|cy|qa)(-?(id|selector))?$/;
     const NEVER_SHOWN = new Set(["style", "link", "script", "meta"]);
@@ -176,13 +176,12 @@
         const elements = done.held.has(box) ? [] : [...lookedAt(box, done.boxes).elements];
         done.held.add(box);
         if (host) elements.push(host);
-        return elements
+        const attributes = elements
             .filter((el) => !NEVER_SHOWN.has(el.localName))
             .flatMap((el) => [...(el.attributes ?? [])])
-            .filter((a) => !FOR_TESTS.test(a.name) && (a.name === "value" || a.name.startsWith("data-") || copies(a.ownerElement)))
-            .flatMap((a) => a.value.split(/[\s"]+/))
-            .filter((w) => !isPath(w))
-            .join(" ");
+            .filter((a) => a.name === "value" || a.name.startsWith("data-") || copies(a.ownerElement));
+        const wordsIn = (list) => list.flatMap((a) => a.value.split(/[\s"]+/)).filter((w) => !isPath(w)).join(" ");
+        return { held: wordsIn(attributes.filter((a) => !FOR_TESTS.test(a.name))), named: wordsIn(attributes.filter((a) => FOR_TESTS.test(a.name))) };
     };
     // What `el` is in: at the top of a shadow root or a template, that itself, which is no element.
     const above = (el) => el.parentElement ?? (el.parentNode?.nodeType === 11 ? el.parentNode : null);
@@ -191,6 +190,7 @@
     // - `words`: code, and what is in a box with a Copy button.
     // - `beside`: what is in a box with a Reveal or Show button. Where it is drawn it is just text.
     // - `held`: what is never drawn as text: a read-only field, a template, and what the button or an element beside it holds.
+    // - `named`: a name for the page's own tests there.
     // An element that is named for copying is a Copy button, whatever it says: its own button can be in a closed shadow root.
     const keyText = (el, root, done) => {
         const tag = el.localName;
@@ -207,7 +207,7 @@
         // none, nor has a template.
         const host = root.nodeType === 11 && !done.hosts.has(root.host) ? root.host : null;
         done.hosts.add(host);
-        const told = { held: heldIn(beside, host, done), beside: "" };
+        const told = { ...heldIn(beside, host, done), beside: "" };
         const add = ({ beside, held }) => {
             told.beside += ` ${beside}`;
             told.held += ` ${held}`;
@@ -229,7 +229,7 @@
         w.length >= 20 && w.length <= 1024 && !/^[0-9a-f]+$/i.test(w) && !/^\{?[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\}?$/i.test(w) && !w.includes("://") &&
         [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((kind) => kind.test(w)).length >= 2;
     const keys = () => {
-        const found = { words: new Set(), beside: new Set(), held: new Set() };
+        const found = { words: new Set(), beside: new Set(), held: new Set(), named: new Set() };
         const seen = new Set();
         const done = { boxes: new Map(), held: new Set(), hosts: new Set(), copied: new Set(), shown: new Set(), spaced: new Set() };
         let vault = false;
@@ -248,14 +248,14 @@
                     // A field that the Vault marked is judged as a field.
                     if (el.hasAttribute("data-agentmux-vault") && !isField(el) && el.textContent !== "") vault = true;
                     for (const [kind, text] of Object.entries(keyText(el, root, done))) {
-                        for (const w of text.split(/\s+/)) if (couldBeKey(w)) found[inTemplate ? "held" : kind].add(w);
+                        for (const w of text.split(/\s+/)) if (couldBeKey(w)) found[inTemplate && kind !== "named" ? "held" : kind].add(w);
                     }
                 });
             }
             for (let i = 0; i < win.length; i++) visit(win[i]);
         };
         visit(window);
-        return { words: [...found.words], beside: [...found.beside], held: [...found.held], vault };
+        return { words: [...found.words], beside: [...found.beside], held: [...found.held], named: [...found.named], vault };
     };
 
     // All text a script can reach, in the elements it is in: `parents` (by place, -1 for none), `roles` and `names`. Text is a role of

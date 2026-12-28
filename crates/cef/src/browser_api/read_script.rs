@@ -329,6 +329,8 @@ struct Keys<'a> {
     beside: Vec<&'a str>,
     /// In an attribute, a read-only field or a template: never drawn text.
     held: Vec<&'a str>,
+    /// In an attribute by which the page's own tests know an element: a name, unless it looks like a key.
+    named: Vec<&'a str>,
     /// The Vault filled in something there.
     vault: bool,
 }
@@ -336,7 +338,7 @@ struct Keys<'a> {
 impl<'a> Keys<'a> {
     fn of(told: &'a Value) -> Option<Self> {
         let list = |key: &str| told.get(key)?.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<&str>>>();
-        Some(Self { words: list("words")?, beside: list("beside")?, held: list("held")?, vault: told.get("vault")?.as_bool()? })
+        Some(Self { words: list("words")?, beside: list("beside")?, held: list("held")?, named: list("named")?, vault: told.get("vault")?.as_bool()? })
     }
 
     /// What isn't certainly drawn goes by the wide rule. Without `drawn`: what can be refused before the layout is known.
@@ -345,7 +347,7 @@ impl<'a> Keys<'a> {
             "the Vault's"
         } else if self.held.iter().any(|w| may_be_shown_once(w)) {
             "held"
-        } else if self.words.iter().any(|w| looks_shown_once(w)) {
+        } else if self.words.iter().chain(&self.named).any(|w| looks_shown_once(w)) {
             "shown"
         } else if drawn.is_some_and(|d| self.words.iter().any(|w| d.is_secret(w)) || self.beside.iter().any(|w| d.is_secret_beside(w))) {
             "not drawn"
