@@ -183,22 +183,57 @@ const RUN_BY_REFERENCE: &[&str] = &[
     "trigger", "start", "dispatch", "execute",
 ];
 
-/// True when a run word is followed by "it", "this", "that", or "them", or by
-/// a determiner (including "its") and, within a few words, "workflow",
-/// "script", "release", "publish", "job", "pipeline", or "run". A bare
+/// True when a run word is followed by "it", "this", "that", "them", "these",
+/// or "those", or within a few words by "workflow", "script", "release",
+/// "publish", "job", "pipeline", "run", or the plural of one of those. A
+/// determiner is optional ("rerun jobs", "run all jobs", "re-run failed
+/// jobs"). "off", "again", and "now" are skipped, and so is "on main". A bare
 /// "rerun", "re-run", "retrigger", or "re-trigger" that ends the clause counts
-/// too. Modifiers in between still count ("the updated workflow"). "run the
-/// tests" does not match. "kick it off" matches on "kick" and "it".
+/// too. "run the tests" and "rerun the tests" do not match.
 fn run_by_reference(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(i, word)| {
         RUN_BY_REFERENCE.contains(word) && refers_to_the_named_tool(word, words, i)
     })
 }
 
+const RUN_PRONOUN: &[&str] = &["it", "this", "that", "them", "these", "those"];
+const RUN_PARTICLE: &[&str] = &["off", "again", "now"];
+
 fn refers_to_the_named_tool(word: &str, words: &[&str], i: usize) -> bool {
-    words.get(i + 1).is_some_and(|next| matches!(*next, "it" | "this" | "that" | "them"))
-        || named_tool_after(&words[i + 1..])
-        || bare_rerun_ends_clause(word, words.get(i + 1).copied())
+    let rest = words_after_run(&words[i + 1..]);
+    rest.first().is_some_and(|next| RUN_PRONOUN.contains(next))
+        || named_tool_after(rest)
+        || bare_rerun_ends_clause(word, rest.first().copied())
+}
+
+/// Drop a particle, then a prepositional "on <word>" that is not a new object.
+fn words_after_run<'a>(words: &'a [&'a str]) -> &'a [&'a str] {
+    let mut rest = words;
+    while rest.first().is_some_and(|word| RUN_PARTICLE.contains(word)) {
+        rest = &rest[1..];
+    }
+    if rest.first() != Some(&"on") {
+        return rest;
+    }
+    let after = &rest[1..];
+    if after.first().is_none_or(|word| !keeps_the_run_object(word)) {
+        return if after.is_empty() { after } else { &after[1..] };
+    }
+    after
+}
+
+fn keeps_the_run_object(word: &str) -> bool {
+    RUN_PRONOUN.contains(&word)
+        || is_run_determiner(word)
+        || is_clause_break(word)
+        || reopens_verb_slot(word)
+}
+
+fn is_run_determiner(word: &str) -> bool {
+    matches!(
+        word,
+        "the" | "a" | "an" | "our" | "this" | "that" | "its" | "my" | "their" | "his" | "your"
+    )
 }
 
 /// "rerun" with nothing after it, or only a clause break, runs the tool just named.
@@ -208,20 +243,18 @@ fn bare_rerun_ends_clause(word: &str, next: Option<&str>) -> bool {
 }
 
 fn named_tool_after(words: &[&str]) -> bool {
-    let Some(first) = words.first() else { return false };
-    if !matches!(
-        *first,
-        "the" | "a" | "an" | "our" | "this" | "that" | "its" | "my" | "their" | "his" | "your"
-    ) {
-        return false;
-    }
-    words[1..].iter().take(3).take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word)).any(is_named_tool)
+    words
+        .iter()
+        .take(3)
+        .take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word))
+        .any(is_named_tool)
 }
 
 fn is_named_tool(word: &&str) -> bool {
+    let stem = word.strip_suffix('s').unwrap_or(word);
     ["workflow", "script", "release", "publish", "job", "pipeline", "run"]
         .iter()
-        .any(|part| command_word(word, part))
+        .any(|part| command_word(word, part) || (stem != *word && command_word(stem, part)))
 }
 
 /// A phrase word may be a hyphenated "pre-release", a "workflow.yml",
@@ -1164,6 +1197,16 @@ mod tests {
             "Fix the release workflow and re-trigger",
             "Run the release workflow_dispatch",
             "Run the release workflow-dispatch job",
+            "Fix the release workflow and rerun the failed jobs",
+            "Fix the release workflow and re-run failed jobs",
+            "Fix the release workflow and rerun jobs",
+            "Fix the release workflow and run all jobs",
+            "Fix the release workflow and run these",
+            "Fix the release workflow and rerun again",
+            "Fix the release workflow and rerun now",
+            "Fix the release workflow, then rerun on main",
+            "Fix the release workflow and kick off the job",
+            "Fix the release workflow and kick off a run",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
