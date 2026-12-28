@@ -56,6 +56,8 @@ fn without_the_vault_key_a_vault_collections_key_is_neither_read_nor_written() {
     assert_eq!(locked.get(VAULT, 0), None);
     assert!(!locked.put(VAULT, 1, &marked(0xB8)), "no key is made or kept while the Vault is locked");
     assert!(!super::keys::mint(&locked, VAULT, 2));
+    // With the Vault key back, the key is the one there was.
+    assert_eq!(VaultKeys::new(&conn, Some(marked(0x11))).get(VAULT, 0).as_deref(), Some(&[0xA7u8; 32]));
 }
 
 #[test]

@@ -17,6 +17,7 @@ pub mod agent_availability;
 pub mod agent_status;
 pub mod agent_state;
 pub mod attachments;
+pub mod agent_backdrop;
 pub mod agent_color;
 pub mod palette;
 pub mod account_availability;

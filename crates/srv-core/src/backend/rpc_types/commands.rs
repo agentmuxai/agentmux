@@ -680,6 +680,9 @@ pub const COMMAND_SUPERVISOR_SAVE_INITIATIVE: &str = "supervisor.save-initiative
 // Pairing a device with the viewer listener (backend::viewer, agentmux-mobile's
 // SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2).
 pub const COMMAND_VIEWER_PAIR_START: &str = "viewer.pair-start";
+// What each of my other computers may do here (server/app_api/lan_computers.rs).
+pub const COMMAND_LAN_COMPUTERS_LIST: &str = "lan.computers.list";
+pub const COMMAND_LAN_COMPUTERS_SET: &str = "lan.computers.set";
 pub const COMMAND_VIEWER_DEVICES: &str = "viewer.devices";
 pub const COMMAND_VIEWER_REVOKE: &str = "viewer.revoke";
 pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
@@ -739,6 +742,7 @@ pub const COMMAND_TOWER_FORGET: &str = "tower.forget";
 pub const COMMAND_REMOTE_PANE_COMPUTERS: &str = "remotepane.computers";
 pub const COMMAND_REMOTE_PANE_PAIR: &str = "remotepane.pair";
 pub const COMMAND_REMOTE_PANE_FORGET: &str = "remotepane.forget";
+pub const COMMAND_REMOTE_PANE_ASK: &str = "remotepane.ask";
 pub const COMMAND_REMOTE_PANE_OPEN: &str = "remotepane.open";
 pub const COMMAND_REMOTE_PANE_RANGE: &str = "remotepane.range";
 pub const COMMAND_REMOTE_PANE_OLDER: &str = "remotepane.older";
@@ -833,6 +837,8 @@ pub const COMMAND_IDENTITY_ACCOUNT_SIGNED_IN: &str = "identity.account.signed_in
 /// Mark an account "never fail over to this" (or take the mark off): an agent that hit its
 /// limit is never moved onto it by itself (`server::account_episodes::failover`).
 pub const COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER: &str = "identity.account.set_failover";
+/// Set or empty the address somebody typed for an account whose sign-in reports none. The window or an agent.
+pub const COMMAND_IDENTITY_ACCOUNT_SET_ADDRESS: &str = "identity.account.set_address";
 // Bundle MuxAPI commands (Preset → Bundle, spec Phase 2). The `preset.*`
 // constants below are retained as wire aliases for one release.
 pub const COMMAND_BUNDLE_LIST: &str = "bundle.list";

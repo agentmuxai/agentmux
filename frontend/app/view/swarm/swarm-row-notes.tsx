@@ -132,10 +132,11 @@ export function McpHealthNote(props: { meta: Record<string, any> | undefined }):
             {(s) => (
                 <Tooltip
                     divClassName={`swarm-mcp-health swarm-mcp-health--${s()}`}
+                    // The words first: the note may be cut in a narrow pane.
                     content={
                         s() === "repairing"
-                            ? t("swarm.mcp.repairingTip")
-                            : t("swarm.mcp.downTip")
+                            ? `${t("swarm.mcp.repairing")}\n\n${t("swarm.mcp.repairingTip")}`
+                            : `${t("swarm.mcp.down")}\n\n${t("swarm.mcp.downTip")}`
                     }
                 >
                     {s() === "repairing" ? t("swarm.mcp.repairing") : t("swarm.mcp.down")}
@@ -162,7 +163,7 @@ export function HeldNote(props: { meta: Record<string, any> | undefined }): JSX.
         <Show when={count() > 0}>
             <Tooltip
                 divClassName="swarm-held"
-                content={t("swarm.held.tip", { count: count() })}
+                content={`${t("swarm.held.label", { n: String(count()) })}\n\n${t("swarm.held.tip", { count: count() })}`}
             >
                 {t("swarm.held.label", { n: String(count()) })}
             </Tooltip>

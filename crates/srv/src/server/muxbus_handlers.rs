@@ -696,6 +696,11 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
         delivery = ?crate::muxbus::delivery_status::status().state,
         "muxbus.disconnect: signing out, clearing the stored sign-in"
     );
+    // Before anything is told or ended: a locked keyring would keep the sign-in, so it stays signed in.
+    if crate::identity::linux_keyring::refuse_while_locked().is_err() {
+        crate::muxbus::delivery_status::keyring_refused_a_call();
+        return Err(crate::backend::storage::muxbus_clear::SIGN_OUT_LOCKED.to_string());
+    }
     // The presence goodbye goes first: it needs the sign-in
     // being cleared. At most 2 s; nothing is published after it
     // until `signed_out`, which runs whether or not the clear
@@ -718,7 +723,11 @@ pub(crate) async fn muxbus_disconnect(state: &AppState) -> Result<MuxBusDisconne
     crate::muxbus::wan_presence::signed_out(said_goodbye);
     cleared
         .map_err(|e| format!("muxbus.disconnect: task: {e}"))?
-        .map_err(|e| format!("muxbus.disconnect: {e}"))?;
+        .map_err(|e| match e.to_string() {
+            // The lock's refusal is for the person to read as it is.
+            why if why.ends_with(crate::backend::storage::muxbus_clear::SIGN_OUT_LOCKED) => crate::backend::storage::muxbus_clear::SIGN_OUT_LOCKED.to_string(),
+            why => format!("muxbus.disconnect: {why}"),
+        })?;
     // Signing out here is also how a channel that belongs to another gateway starts fresh on the one in use.
     crate::muxbus::gateway::clear_binding();
     clear_wan_peer_cache();

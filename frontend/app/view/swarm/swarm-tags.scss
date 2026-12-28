@@ -1,29 +1,11 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The model chip on a Swarm row (swarm-model-tag.tsx; Kanban #49688): it flows inline after the seat chip on the
-// row's own chip line, and moves to the next line only when the row runs out of room (the wrap lives on
-// `.swarm-row-chips`, swarm-view.scss). Its sizes are the kit's (`--text-xs`, `--space-*`, `1lh`, 1 px borders),
-// nothing a fixed width.
+// The model chip on a Swarm row (swarm-model-tag.tsx; Kanban #49688): a tag on the row's line after the seat tag,
+// cut like any tag there (swarm-view.scss).
 
-// The chip shrinks by cutting its words with an ellipsis, down to its glyph and four letters; the tooltip has them all.
+// A rounded rectangle, where the seat's tag is a pill, so a Leader tag and an Opus tag in near colours still differ by
+// shape and place, not by hue alone.
 .swarm-agent-row .swarm-model-tag {
-    flex: 0 1 auto;
-    min-width: 0;
-    // A rounded rectangle, where the seat's tag is a pill, so a Leader tag and an Opus tag in near colours still
-    // differ by shape and place, not by hue alone.
     border-radius: var(--radius-sm);
-}
-
-// The Tag's anchor is a flex item of the chip group. It keeps its own width until a line is narrower than the chip,
-// then gives its words up with an ellipsis (down to 4ch, `.swarm-model-tag__text`).
-.swarm-row-chips .ui-tag-anchor {
-    flex: 0 1 auto;
-    min-width: 0;
-}
-
-.swarm-model-tag__text {
-    min-width: 4ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }

@@ -428,7 +428,7 @@ fn account_line_for(
     def: Option<&AgentDefinition>,
     defs: &[AgentDefinition],
     links_by_agent: &HashMap<&str, Vec<&AgentIdentityLink>>,
-    account_names: &HashMap<&str, &str>,
+    account_names: &HashMap<&str, String>,
     degraded_lookups: account_label::Degraded,
 ) -> AccountLine {
     // The template it came from (empty `parent_id` for an agent never cloned from one), used only here.

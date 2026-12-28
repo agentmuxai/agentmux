@@ -74,6 +74,9 @@ pub const EVENT_AGENT_MESSAGE_ACCEPTED: &str = "agent-message-accepted";
 /// model sent to the background), so the message waits for that process to end. Lets the pane say so, and how many
 /// messages are ahead, instead of "reaching the agent any moment". Payload: `{ block_id, message_id, ahead }`.
 pub const EVENT_AGENT_MESSAGE_QUEUED: &str = "agent-message-queued";
+/// An agent left a pane (Move here) while messages the person had typed there still waited in srv: they are in the agent's
+/// message box now. Scoped to the pane they waited in and the one that has the agent. Payload: `WordsReturnedEvent`.
+pub const EVENT_AGENT_WORDS_RETURNED: &str = "agent-words-returned";
 /// One message between two agents was handled by this srv: ids and times only, never its text
 /// (`message_flow`). Not scoped: any window may subscribe. Payload: `MessageFlowEvent`.
 pub const EVENT_MESSAGE_FLOW: &str = "message-flow";

@@ -10,6 +10,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde_json::json;
 use tower::ServiceExt;
 
 use super::person::Action;
@@ -329,6 +330,95 @@ async fn a_machine_that_is_already_paired_is_told_to_unpair_first() {
     let (status, answer) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.24", &hello(&seed, &id, &me, &sid(5), "loc:pat")).await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(answer["error"].as_str().unwrap().contains("unpair"));
+}
+
+// ── A pairing that is never answered ───────────────────────────────────────────────────────────
+
+/// A machine to ask that takes the hello and answers `unreached` when asked how it went. Announced on `state`'s network as `id`.
+async fn asked_machine(state: &AppState, id: &str, unreached: serde_json::Value) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let status = move || {
+        let unreached = unreached.clone();
+        async move { axum::Json(json!({ "ok": true, "data": { "unreached": unreached } })) }
+    };
+    let router = axum::Router::new()
+        .route("/agentmux/lan/pair/hello", axum::routing::post(|| async { axum::Json(json!({ "ok": true, "data": {} })) }))
+        .route("/agentmux/lan/pair/status", axum::routing::post(status));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let found = serde_json::from_value(json!({
+        "instance_id": "v0", "hostname": "study-pc", "version": "0.61.0", "address": "127.0.0.1", "port": port,
+        "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": id
+    }))
+    .unwrap();
+    state.lan_discovery.seed_peers_for_test(vec![found]);
+}
+
+/// Press Pair on `id`; the new session's id.
+async fn press_pair(state: &AppState, id: &str) -> String {
+    let asked = super::person::act(state, Action { action: "ask".into(), install_id: id.into(), ..Default::default() }).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    body_of(asked).await["sid"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_asking_machine_stops_waiting_as_soon_as_the_other_says_it_could_not_connect_back() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (_seed, _key, id) = remote(31);
+    let why = "couldn't reach that machine: error sending request for url (http://192.0.2.7:29701/agentmux/lan/pair/accept)";
+    asked_machine(&state, &id, json!(why)).await;
+    let sid = press_pair(&state, &id).await;
+    let me = super::me(&state).await.unwrap();
+    assert!(!super::look(&state, &me, &sid, &id, now()).await, "nothing left to wait for");
+    let view = registry().get(&sid).unwrap();
+    assert_eq!((view.phase, view.failed), (Phase::Failed, Some(format!("couldn't connect back: {why}"))));
+}
+
+#[tokio::test]
+async fn a_pairing_nobody_answers_ends_by_itself_after_two_minutes() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (_seed, _key, id) = remote(32);
+    asked_machine(&state, &id, serde_json::Value::Null).await;
+    let sid = press_pair(&state, &id).await;
+    let me = super::me(&state).await.unwrap();
+    assert!(super::look(&state, &me, &sid, &id, now()).await, "still waiting");
+    assert!(!super::look(&state, &me, &sid, &id, now() + 121).await);
+    let view = registry().get(&sid).unwrap();
+    assert_eq!((view.phase, view.failed.as_deref()), (Phase::Failed, Some("no answer within two minutes")));
+}
+
+#[tokio::test]
+async fn the_status_question_is_told_only_that_this_machine_could_not_connect_back() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(33);
+    let (other_seed, _other_key, other) = remote(34);
+    let ask = |seed: [u8; 32], from: String, session: String| {
+        let head = wire::Head { sid: session, from, to: me.clone(), ts: now() };
+        wire::sign(&seed, wire::STATUS, &head, &NoticeData::default())
+    };
+    let heard = |body: Signed| {
+        let (app, state) = (app.clone(), state.clone());
+        async move {
+            let (status, answer) = post(&app, &state, "/agentmux/lan/pair/status", "192.0.2.33", &body).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            answer["data"]["unreached"].clone()
+        }
+    };
+    for (n, why, told) in [(9, "you cancelled the pairing", false), (10, "couldn't reach that machine: timed out", true)] {
+        let (status, _) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.33", &hello(&seed, &id, &me, &sid(n), "loc:pat")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(heard(ask(seed, id.clone(), sid(n))).await.is_null(), "nothing while it waits");
+        assert!(registry().cancel(&sid(n), why, now()));
+        assert_eq!(heard(ask(seed, id.clone(), sid(n))).await, if told { json!(why) } else { serde_json::Value::Null });
+    }
+    assert!(heard(ask(other_seed, other.clone(), sid(10))).await.is_null(), "only the machine that asked is told");
 }
 
 // ── The person's own steps ─────────────────────────────────────────────────────────────────────

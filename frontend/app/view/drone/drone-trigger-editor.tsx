@@ -309,9 +309,11 @@ interface FormProps {
     set: SetStoreFunction<TriggerForm>;
 }
 
+// A box keeps its heading beside it, so a filled one still says what it is: its placeholder is an example value, or ""
+// (without one, a compact Field would make the heading the ghost text, gone once the box is filled).
 const numField = (props: FormProps, key: keyof TriggerForm, label: string) => (
     <Field label={label} layout="compact">
-        <TextInput type="number" min="0" value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} />
+        <TextInput type="number" min="0" value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} placeholder="" />
     </Field>
 );
 
@@ -337,21 +339,21 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
                         hint={props.form.cron.trim() ? breakable(describeCron(props.form.cron, props.form.tz || "UTC")) : undefined}
                         description={t("jobs.fields.cronHelp")}
                     >
-                        <TextInput value={props.form.cron} onInput={(e) => props.set("cron", e.currentTarget.value)} spellcheck={false} />
+                        <TextInput value={props.form.cron} onInput={(e) => props.set("cron", e.currentTarget.value)} spellcheck={false} placeholder="" />
                     </Field>
                     <Field label={t("jobs.fields.timeZone")} layout="compact" description={t("jobs.fields.timeZoneHelp")}>
-                        <TextInput value={props.form.tz} onInput={(e) => props.set("tz", e.currentTarget.value)} spellcheck={false} />
+                        <TextInput value={props.form.tz} onInput={(e) => props.set("tz", e.currentTarget.value)} spellcheck={false} placeholder="" />
                     </Field>
                 </div>
             </Show>
             <Show when={props.form.kind === "every"}>
                 <Field label={t("jobs.fields.everyMinutes")} layout="compact" description={t("drone.when.everyHelp")}>
-                    <TextInput type="number" min="1" value={props.form.everyMinutes} onInput={(e) => props.set("everyMinutes", e.currentTarget.value)} />
+                    <TextInput type="number" min="1" value={props.form.everyMinutes} onInput={(e) => props.set("everyMinutes", e.currentTarget.value)} placeholder="" />
                 </Field>
             </Show>
             <Show when={props.form.kind === "once"}>
                 <Field label={t("jobs.fields.at")} layout="compact" description={t("jobs.fields.atHelp")}>
-                    <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} />
+                    <TextInput type="datetime-local" value={props.form.onceAt} onInput={(e) => props.set("onceAt", e.currentTarget.value)} placeholder="" />
                     {/* A very narrow date box shows the day and cuts the time off. */}
                     <Whole text={props.form.onceAt.replace("T", " ")} />
                 </Field>
@@ -385,7 +387,7 @@ function WhenFields(props: FormProps & { off: boolean }): JSX.Element {
 function EventFilterFields(props: FormProps): JSX.Element {
     const text = (key: keyof TriggerForm, label: string, help?: string) => (
         <Field label={label} layout="compact" description={help}>
-            <TextInput value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} spellcheck={false} />
+            <TextInput value={props.form[key] as string} onInput={(e) => props.set(key, e.currentTarget.value)} spellcheck={false} placeholder="" />
         </Field>
     );
     return (
@@ -475,13 +477,13 @@ function PolicyFields(props: FormProps): JSX.Element {
                 </Field>
                 {numField(props, "timeoutMinutes", t("jobs.fields.timeout"))}
                 <Field label={t("jobs.fields.group")} layout="compact" description={t("jobs.fields.groupHelp")}>
-                    <TextInput value={props.form.group} onInput={(e) => props.set("group", e.currentTarget.value)} spellcheck={false} />
+                    <TextInput value={props.form.group} onInput={(e) => props.set("group", e.currentTarget.value)} spellcheck={false} placeholder="" />
                 </Field>
                 <Field label={t("jobs.fields.capRun")} layout="compact">
-                    <TextInput type="number" min="0" step="any" value={props.form.runCap} onInput={(e) => props.set("runCap", e.currentTarget.value)} />
+                    <TextInput type="number" min="0" step="any" value={props.form.runCap} onInput={(e) => props.set("runCap", e.currentTarget.value)} placeholder="" />
                 </Field>
                 <Field label={t("jobs.fields.capDay")} layout="compact">
-                    <TextInput type="number" min="0" step="any" value={props.form.dayCap} onInput={(e) => props.set("dayCap", e.currentTarget.value)} />
+                    <TextInput type="number" min="0" step="any" value={props.form.dayCap} onInput={(e) => props.set("dayCap", e.currentTarget.value)} placeholder="" />
                 </Field>
                 {numField(props, "messagesPerDay", t("jobs.fields.messagesPerDay"))}
                 {numField(props, "maxFires", t("drone.when.maxFires"))}

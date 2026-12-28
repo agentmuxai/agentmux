@@ -24,8 +24,11 @@ export interface EarlierMessages {
     /** Messages are being read now: the first ones, or an older page, whoever asked for it. */
     reading: Accessor<boolean>;
     /** One step further back, asked only while nothing is being read. `tries` counts the steps since the last message
-     *  found; `stopped` turns true when nobody waits for the answer any more. */
-    reach: (tries: number, stopped: () => boolean) => Promise<Reach>;
+     *  found; `stopped` turns true when nobody waits for the answer any more; `further` is how many messages more are
+     *  asked for by now, past the one this step is for, for who goes on elsewhere ("left"). */
+    reach: (tries: number, stopped: () => boolean, further: () => number) => Promise<Reach>;
+    /** The loaded messages are all of the conversation: it starts with them. */
+    whole?: () => boolean;
     /** Read the next older page in the background, when there is one to read here. */
     ahead?: () => void;
 }
@@ -92,6 +95,7 @@ export function createWalkBack(p: {
 
     const walk = async (mine: number): Promise<void> => {
         const stopped = (): boolean => mine !== run;
+        const further = (): number => (stopped() ? 0 : Math.max(0, wanted - 1));
         const end = (phase: JumpPhase): void => {
             stop();
             p.phase(phase);
@@ -107,7 +111,7 @@ export function createWalkBack(p: {
             if (wanted <= 0) return end("idle");
             if (wanted < before) tries = 0;
             // A step that breaks is a read that failed: the next press tries again.
-            const result = await p.earlier.reach(tries, stopped).catch((): Reach => "failed");
+            const result = await p.earlier.reach(tries, stopped, further).catch((): Reach => "failed");
             if (stopped()) return;
             if (result === "left") return end("idle");
             if (result === "failed") return end("failed");

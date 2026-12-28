@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const hub = vi.hoisted(() => ({
     meta: {} as Record<string, Record<string, unknown>>,
     writes: [] as { blockId: string; meta: Record<string, unknown> }[],
+    handlers: new Map<string, (data: unknown) => void>(),
 }));
 
 vi.mock("@/app/store/global", () => ({
@@ -17,12 +18,18 @@ vi.mock("@/app/store/block-meta", () => ({
         hub.writes.push({ blockId, meta });
     }),
 }));
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (type: string, handler: (data: unknown) => void, scope: string) => {
+        hub.handlers.set(`${type} ${scope}`, handler);
+        return () => hub.handlers.delete(`${type} ${scope}`);
+    },
+}));
 vi.mock("@/app/store/connectivity", () => ({ connectivity: () => null, loadConnectivity: async () => {} }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({ addEventListener: () => () => {} }));
 vi.mock("../hooks/useApiRetryState", () => ({ useApiRetryState: () => () => null }));
 vi.mock("@/store/muxbus-delivery", () => ({ clockTime: String }));
 
-import { blockMetaStorage, blockRetryMarkStorage, HELD_INPUT_META_KEY, RETRY_MARK_META_KEY } from "./useOfflineInput";
+import { blockMetaStorage, blockRetryMarkStorage, dropReturnedHeld, HELD_INPUT_META_KEY, RETRY_MARK_META_KEY } from "./useOfflineInput";
 
 const msg = (id: string) => ({ id, text: id, heldAt: 1 });
 
@@ -66,6 +73,32 @@ describe("a stored value without the mark", () => {
         expect(blockMetaStorage("u1", () => "agent-a").held()).toEqual([{ ...msg("one"), unconfirmed: true }]);
         hub.meta["u2"] = { [RETRY_MARK_META_KEY]: { agentId: "agent-a", text: "go", at: 5, auto: false, state: "sent" } };
         expect(blockRetryMarkStorage("u2", () => "agent-a").mark()).toEqual({ text: "go", at: 5, auto: false, state: "unknown" });
+    });
+});
+
+describe("messages held in a pane its agent left", () => {
+    const returned = (to: string, ...texts: string[]) =>
+        hub.handlers.get("agent-words-returned block:b20")?.({ from_block: "b20", to_block: to, agent_id: "agent-a", in_draft: true, messages: texts.map((text) => ({ text, files: [] })) });
+
+    beforeEach(() => {
+        hub.meta = {};
+        hub.writes = [];
+    });
+
+    it("leave its list once srv has put them in the other pane's message box, and are not stored again", () => {
+        const storage = blockMetaStorage("b20", () => "agent-a");
+        storage.saveHeld([msg("one"), msg("same"), { ...msg("again"), text: "same" }, msg("too long")]);
+        const stop = dropReturnedHeld("b20", storage);
+        returned("b21", "from the queue", "one", "same");
+        expect(storage.held()).toEqual([{ ...msg("again"), text: "same" }, msg("too long")]);
+        returned("b21", "same");
+        expect(hub.writes.at(-1)?.meta).toEqual({ [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [msg("too long")] } });
+        // The move failed: the agent is still here, and what the pane holds is its own.
+        const writes = hub.writes.length;
+        returned("b20", "too long");
+        expect([storage.held(), hub.writes.length]).toEqual([[msg("too long")], writes]);
+        stop();
+        expect(hub.handlers.size).toBe(0);
     });
 });
 

@@ -6,11 +6,16 @@
 //! - **Finding the PR.** When an agent holding one task opens a PR, the card
 //!   gets the PR's address once GitHub lists it, so the card links to it
 //!   without the agent naming it. A result that names one PR ("PR #12") does
-//!   the same at hand-in, when that PR is from the branch the agent is on: a
+//!   the same at hand-in, when that PR is from the branch the agent is on. A
 //!   result that only mentions someone else's PR links nothing, so that PR's
-//!   merge can't close the task.
-//! - **Closing on merge.** A task in Review whose PR has merged is accepted:
-//!   the merge was the review. Off with the setting `kanban:closeonmerge`.
+//!   merge can't close the task. Naming the pull request already on the card
+//!   records who handed the task in and leaves the address as it is.
+//! - **Closing on merge.** A task in Review is accepted when a pull request of its own
+//!   repository merged, or of a card that names none. One of another repository counts when
+//!   no other linked pull request is still open or was closed unmerged, and the agent who
+//!   handed the task in linked it. While closing on merge is on and the task is in Review, those
+//!   other rows are read from GitHub before that check, each on its own wait. Off with the setting
+//!   `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
 //!   the board can show the task in Merged even while its agent still holds
@@ -31,16 +36,16 @@
 //! unless `AGENTMUX_KANBAN_PR_POLL` is set: it shares the computer's limit and
 //! its Kanban with the instance the person uses.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
 use super::{publish_changed, CONTEXT};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_board::{BoardTask, CardUpdate, WorkEvent};
-use crate::backend::storage::work_card_prs::{self, CardPrState, PrReport, PrSource};
+use crate::backend::storage::work_card_prs::{self, CardPrState, PrReport, PrSource, WorkCardPr};
 use crate::backend::storage::work_queue::work_state;
 
 /// The setting that stops a merged PR closing its task (default on).
@@ -299,20 +304,135 @@ fn history(identity: &Store, work_id: &str, kind: &str, from: &str, to: &str, bo
 /// `gh pr create`, or a hand-in's text). A link that names another repository than the task's gives way to a pull
 /// request of the task's own. Returns whether it did.
 pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_ms: i64) -> bool {
+    link_as(identity, work_id, pr, source, None, now_ms)
+}
+
+/// As [`link`], and `by` is the caller who linked it. `None` leaves an id already stored. An empty one is
+/// stored as a value no agent has, so the row cannot pass for one from before the column. When the card
+/// already names this pull request and the address does not give way, `by` is still recorded on that row.
+/// The address stays, and no new history line is written. One that is not already there is not added.
+fn link_as(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, by: Option<&str>, now_ms: i64) -> bool {
     let Ok(Some(t)) = identity.work_board_get(work_id) else { return false };
     if !t.card.pr_url.is_empty() && !crate::backend::storage::work_prs::gives_way(&t.card.repo, &t.card.pr_url, &pr.repo) {
-        return false;
+        return note_who_linked_this_one(identity, work_id, pr, source, by, now_ms, &t);
     }
     let url = pr.url();
-    if identity.work_card_update(work_id, &CardUpdate { pr_url: Some(url.clone()), pr_source: Some(source), ..Default::default() }, now_ms).is_err() {
+    let update = CardUpdate {
+        pr_url: Some(url.clone()),
+        pr_source: Some(source),
+        pr_by: by.map(str::to_string),
+        ..Default::default()
+    };
+    if identity.work_card_update(work_id, &update, now_ms).is_err() {
         return false;
     }
     history(identity, work_id, "linked", &t.item.state, &t.item.state, &url, now_ms);
     true
 }
 
-/// A task's PR merged at `merged_ms`: accept it, if it is still in Review and nobody has brought it back since that
-/// merge. Returns whether it moved (another srv on this computer may have got there first).
+/// The address does not give way. Record `by` only when this pull request is already on the card.
+/// The address stays, and no new history line is written.
+fn note_who_linked_this_one(
+    identity: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    source: PrSource,
+    by: Option<&str>,
+    now_ms: i64,
+    task: &BoardTask,
+) -> bool {
+    let Some(by) = by else { return false };
+    if !crate::backend::storage::work_prs::already_linked(task, &pr.repo, pr.number) {
+        return false;
+    }
+    identity
+        .work_card_pr_link_by(work_id, &pr.repo, pr.number, source, Some(by), false, now_ms)
+        .unwrap_or(false)
+}
+
+/// Whether this merge accepts the task. Its own repository does, and so does a card that names none, even
+/// while another linked pull request is still open or was closed unmerged. Another repository counts when
+/// no other linked pull request is unfinished, and the agent who handed the task in linked it, or the row
+/// has no id and its source is the holder or a hand-in. While the task is in Review and closing on merge
+/// is on, the merge loop reads those other rows from GitHub before this check, so one left `open` after
+/// it merged does not keep the task in Review. A row already read waits its own interval.
+fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef) -> bool {
+    let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
+    if of_the_tasks_repo(&task.card.repo, &pr.repo) {
+        return true;
+    }
+    if another_unfinished(&prs, pr) {
+        return false;
+    }
+    prs.iter()
+        .find(|row| row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number)
+        .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
+}
+
+fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef) -> bool {
+    !siblings_to_refresh(prs, pr).is_empty()
+}
+
+/// Rows the merge loop has not asked GitHub about. It asks about the card's one address, so another
+/// linked pull request can stay `open` or `closed` after it merged. A row already `merged` is finished,
+/// and so is the pull request this check is about.
+fn siblings_to_refresh(prs: &[WorkCardPr], merging: &PrRef) -> Vec<PrRef> {
+    prs.iter()
+        .filter(|row| {
+            let same = row.repo.eq_ignore_ascii_case(&merging.repo) && row.number == merging.number;
+            !same && matches!(row.state.as_str(), "open" | "closed")
+        })
+        .map(|row| PrRef { repo: row.repo.clone(), number: row.number })
+        .collect()
+}
+
+/// The unfinished rows of a merge in another repository. A merge of the task's own repository, or of a
+/// card that names none, does not wait on them.
+fn unfinished_siblings_of(identity: &Store, work_id: &str, merging: &PrRef) -> Vec<PrRef> {
+    let Ok(Some(task)) = identity.work_board_get(work_id) else { return Vec::new() };
+    if of_the_tasks_repo(&task.card.repo, &merging.repo) {
+        return Vec::new();
+    }
+    identity.work_card_prs(work_id).map(|prs| siblings_to_refresh(&prs, merging)).unwrap_or_default()
+}
+
+/// The rows to read before a merge can accept the task. Closing on merge has to be on, and the task
+/// has to be in Review: anywhere else the read cannot accept it.
+fn siblings_to_read(identity: &Store, work_id: &str, merging: &PrRef, close: bool) -> Vec<PrRef> {
+    if !close {
+        return Vec::new();
+    }
+    let Ok(Some(task)) = identity.work_board_get(work_id) else { return Vec::new() };
+    if task.item.state != work_state::REVIEW {
+        return Vec::new();
+    }
+    unfinished_siblings_of(identity, work_id, merging)
+}
+
+/// A card that names no repository takes any pull request as its own. A named repository that is not
+/// this pull request's does not.
+fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
+    if card_repo.trim().is_empty() {
+        return true;
+    }
+    match (github_repo(card_repo), github_repo(pr_repo)) {
+        (Some(card), Some(pr)) => card == pr,
+        _ => false,
+    }
+}
+
+/// An id matches the agent who handed the task in. A row from before the id was stored still counts when
+/// its source word is the holder or a hand-in, and does not when it is anything else.
+fn linked_by_the_hand_in(row: &WorkCardPr, handed_in_by: &str) -> bool {
+    if !row.linked_by.is_empty() {
+        return row.linked_by == handed_in_by;
+    }
+    matches!(row.source.as_str(), "holder" | "hand_in")
+}
+
+/// A task's PR merged at `merged_ms`: accept it, if it is still in Review, nobody has brought it back since
+/// that merge, and [`merge_counts`] says this merge closes it. Returns whether it moved (another srv on this
+/// computer may have got there first).
 pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64, now_ms: i64) -> bool {
     // A reopened task waits for someone's accept, whatever its pull request does.
     if identity.work_reopened(work_id).unwrap_or(true) {
@@ -325,9 +445,12 @@ pub fn close_merged(identity: &Store, work_id: &str, pr: &PrRef, merged_ms: i64,
     if brought_back {
         return false;
     }
+    let Some(task) = identity.work_board_get(work_id).ok().flatten() else { return false };
     // A task that says what done means closes on a merge only when that is met (`work_done.rs`).
-    let asks = identity.work_board_get(work_id).ok().flatten().is_some_and(|t| t.card.review_required);
-    if !identity.work_done_merge_closes(work_id, asks).unwrap_or(false) {
+    if !identity.work_done_merge_closes(work_id, task.card.review_required).unwrap_or(false) {
+        return false;
+    }
+    if !merge_counts(identity, &task, pr) {
         return false;
     }
     match identity.work_accept(work_id, now_ms) {
@@ -356,12 +479,42 @@ pub fn close_on_merge_enabled(extra: &HashMap<String, Value>) -> bool {
 }
 
 /// When each task's PR was last asked about, and what came back; when each
-/// repository's releases were.
+/// other linked pull request was; when each repository's releases were.
 #[derive(Default)]
 struct Checked {
     at: HashMap<String, (i64, Option<PrState>)>,
+    /// `{work id}\n{repo}#{number}` for a linked pull request other than the card's address.
+    siblings: HashMap<String, (i64, Option<PrState>)>,
     private_repos: HashMap<String, i64>,
     releases_at: HashMap<String, i64>,
+}
+
+fn sibling_look_key(work_id: &str, pr: &PrRef) -> String {
+    format!("{work_id}\n{}#{}", pr.repo.to_ascii_lowercase(), pr.number)
+}
+
+/// Whether this linked pull request is due a look. One still open is asked about as often as the
+/// card's own. One GitHub last said was closed or missing waits an hour. A repository already set
+/// aside as private is not asked until that wait is up.
+fn sibling_due(checked: &Checked, work_id: &str, pr: &PrRef, now_ms: i64) -> bool {
+    if checked.private_repos.get(&pr.repo).is_some_and(|at| now_ms - at < PRIVATE_FOR_MS) {
+        return false;
+    }
+    match checked.siblings.get(&sibling_look_key(work_id, pr)) {
+        None => true,
+        Some((at, state)) => {
+            let every = match state {
+                Some(PrState::Closed | PrState::Missing) => CLOSED_CHECK_EVERY_MS,
+                _ => CHECK_EVERY_MS,
+            };
+            now_ms - at >= every
+        }
+    }
+}
+
+fn retain_live(checked: &mut Checked, live: &HashSet<&str>) {
+    checked.at.retain(|id, _| live.contains(id.as_str()));
+    checked.siblings.retain(|key, _| key.split('\n').next().is_some_and(|id| live.contains(id)));
 }
 
 /// Whether a task's PR is worth asking about: in Review (its merge closes
@@ -427,6 +580,142 @@ fn watch_list(identity: &Store, now_ms: i64) -> Result<Vec<BoardTask>, crate::ba
     identity.work_board_list(now_ms - super::FINISHED_WINDOW_MS, 500, now_ms)
 }
 
+/// What one look at a linked pull request did. `Budget` means GitHub's hour is used up: stop the rest.
+enum SiblingLook {
+    Done(bool),
+    Budget,
+}
+
+/// Ask GitHub about the unfinished rows of a merge in another repository, when this merge can accept
+/// the task, and write what comes back. Each row waits its own interval. Whether a row changed.
+async fn refresh_unfinished_siblings(
+    client: &reqwest::Client,
+    identity: &Arc<Store>,
+    checked: &mut Checked,
+    work_id: &str,
+    merging: &PrRef,
+    close: bool,
+) -> bool {
+    if !close {
+        return false;
+    }
+    let pending = {
+        let identity = Arc::clone(identity);
+        let work_id = work_id.to_string();
+        let merging = merging.clone();
+        tokio::task::spawn_blocking(move || siblings_to_read(&identity, &work_id, &merging, true))
+            .await
+            .unwrap_or_default()
+    };
+    let now = agentmux_common::time::now_ms();
+    let mut changed = false;
+    for sibling in pending {
+        if !sibling_due(checked, work_id, &sibling, now) {
+            continue;
+        }
+        match read_sibling(client, identity, checked, work_id, &sibling, now).await {
+            SiblingLook::Done(wrote) => changed |= wrote,
+            SiblingLook::Budget => break,
+        }
+    }
+    changed
+}
+
+async fn read_sibling(
+    client: &reqwest::Client,
+    identity: &Arc<Store>,
+    checked: &mut Checked,
+    work_id: &str,
+    sibling: &PrRef,
+    now: i64,
+) -> SiblingLook {
+    let key = sibling_look_key(work_id, sibling);
+    match get(client, &format!("/repos/{}/pulls/{}", sibling.repo, sibling.number), now).await {
+        Ok(v) => write_sibling(identity, checked, work_id, sibling, &key, &v, now).await,
+        Err(Miss::NotFound) => note_sibling_missing(client, checked, sibling, &key, now).await,
+        Err(Miss::Limited) => SiblingLook::Budget,
+        Err(Miss::Other(_)) => {
+            checked.siblings.insert(key, (now, None));
+            SiblingLook::Done(false)
+        }
+    }
+}
+
+async fn write_sibling(
+    identity: &Arc<Store>,
+    checked: &mut Checked,
+    work_id: &str,
+    sibling: &PrRef,
+    key: &str,
+    v: &Value,
+    now: i64,
+) -> SiblingLook {
+    checked.siblings.insert(key.to_string(), (now, pr_state(v)));
+    let Some(report) = report_of(sibling, v, now) else { return SiblingLook::Done(false) };
+    let identity = Arc::clone(identity);
+    let work_id = work_id.to_string();
+    let wrote = tokio::task::spawn_blocking(move || {
+        let at = agentmux_common::time::now_ms();
+        identity.work_card_pr_apply(&work_id, &report, PrSource::Read, at).map(|a| a.changed).unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    SiblingLook::Done(wrote)
+}
+
+/// A missing pull request. The repository missing too means GitHub does not show it without a login:
+/// set that repository aside. The pull request missing in a repository GitHub does show is recorded,
+/// and asked about again on the hour.
+async fn note_sibling_missing(
+    client: &reqwest::Client,
+    checked: &mut Checked,
+    sibling: &PrRef,
+    key: &str,
+    now: i64,
+) -> SiblingLook {
+    match get(client, &format!("/repos/{}", sibling.repo), now).await {
+        Ok(_) => {
+            checked.siblings.insert(key.to_string(), (now, Some(PrState::Missing)));
+            SiblingLook::Done(false)
+        }
+        Err(Miss::NotFound) => {
+            checked.private_repos.insert(sibling.repo.clone(), now);
+            SiblingLook::Done(false)
+        }
+        Err(Miss::Limited) => SiblingLook::Budget,
+        Err(Miss::Other(_)) => {
+            checked.siblings.insert(key.to_string(), (now, None));
+            SiblingLook::Done(false)
+        }
+    }
+}
+
+/// Record a merge, after the other linked rows have been read when this merge can accept the task,
+/// and accept it when this merge closes it. A change to one of those rows counts, so the board is published.
+#[allow(clippy::too_many_arguments)]
+async fn note_merged_pr(
+    client: &reqwest::Client,
+    identity: &Arc<Store>,
+    mstore: &Arc<Store>,
+    checked: &mut Checked,
+    work_id: &str,
+    pr: &PrRef,
+    merged_ms: i64,
+    close: bool,
+) -> bool {
+    let refreshed = refresh_unfinished_siblings(client, identity, checked, work_id, pr, close).await;
+    let identity = Arc::clone(identity);
+    let mstore = Arc::clone(mstore);
+    let work_id = work_id.to_string();
+    let pr = pr.clone();
+    let noted = tokio::task::spawn_blocking(move || {
+        take_merge(&identity, &mstore, &work_id, &pr, merged_ms, close, agentmux_common::time::now_ms())
+    })
+    .await
+    .unwrap_or(false);
+    refreshed || noted
+}
+
 /// The merge loop: every minute, ask GitHub about the PRs of the tasks
 /// that are due a look; record merges and releases, and accept a task in
 /// Review whose PR merged. Started once, after [`super::install`].
@@ -445,8 +734,8 @@ pub async fn run_merge_loop() {
         let identity = ctx.identity.clone();
         let tasks = tokio::task::spawn_blocking(move || watch_list(&identity, now)).await;
         let Ok(Ok(tasks)) = tasks else { continue };
-        let live: std::collections::HashSet<&str> = tasks.iter().map(|t| t.item.id.as_str()).collect();
-        checked.at.retain(|id, _| live.contains(id.as_str()));
+        let live: HashSet<&str> = tasks.iter().map(|t| t.item.id.as_str()).collect();
+        retain_live(&mut checked, &live);
         let mut changed = false;
         // Releases first: one call a repository, so the PR checks, one a task,
         // can't use the hour's budget up before a shipped task is seen.
@@ -491,15 +780,9 @@ pub async fn run_merge_loop() {
                         .unwrap_or(false);
                     }
                     if state == Some(PrState::Merged) {
-                        let (identity, mstore) = (ctx.identity.clone(), ctx.mstore.clone());
-                        let (id, pr) = (id.clone(), pr.clone());
-                        let when = merged_at(&v).unwrap_or_else(agentmux_common::time::now_ms);
-                        changed |= tokio::task::spawn_blocking(move || {
-                            let at = agentmux_common::time::now_ms();
-                            take_merge(&identity, &mstore, &id, &pr, when, close_on_merge, at)
-                        })
-                        .await
-                        .unwrap_or(false);
+                        let when = merged_at(&v).unwrap_or(now);
+                        changed |= note_merged_pr(&ctx.http, &ctx.identity, &ctx.mstore, &mut checked, &id, &pr, when, close_on_merge)
+                            .await;
                     }
                 }
                 // A missing PR, or a repository GitHub doesn't show without a
@@ -559,7 +842,7 @@ pub fn pick_opened(list: &Value, branch: Option<&str>, since_ms: i64) -> Option<
 /// created by then. Without `--head`, `gh` may have pushed to a fork of the
 /// user's, whose owner srv doesn't know: the last look takes the newest open
 /// PRs and matches the branch instead.
-pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch: String, seen_ms: i64) {
+pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch: String, by: String, seen_ms: i64) {
     let Some(ctx) = CONTEXT.get() else { return };
     let Some(repo) = github_repo(&repo) else { return };
     let Some((repo_owner, _)) = repo.split_once('/') else { return };
@@ -589,8 +872,9 @@ pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch:
                 let pr = PrRef { repo: repo.clone(), number };
                 let identity = ctx.identity.clone();
                 let id = work_id.clone();
+                let linked_by = by.clone();
                 if tokio::task::spawn_blocking(move || {
-                    link(&identity, &id, &pr, PrSource::Holder, agentmux_common::time::now_ms())
+                    link_as(&identity, &id, &pr, PrSource::Holder, Some(&linked_by), agentmux_common::time::now_ms())
                 })
                 .await
                 .unwrap_or(false)
@@ -607,7 +891,7 @@ pub fn find_opened(work_id: String, repo: String, owner: Option<String>, branch:
 /// `origin`): link it if that PR is from that branch of that repository, so a
 /// PR the result only mentions (someone else's, one it built on, a fork's
 /// same-named branch) isn't taken for the task's own.
-pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String) {
+pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String, by: String) {
     let Some(ctx) = CONTEXT.get() else { return };
     if branch.is_empty() {
         return;
@@ -621,7 +905,7 @@ pub fn link_if_from(work_id: String, pr: PrRef, repo: String, branch: String) {
         }
         let identity = ctx.identity.clone();
         if tokio::task::spawn_blocking(move || {
-            link(&identity, &work_id, &pr, PrSource::HandIn, agentmux_common::time::now_ms())
+            link_as(&identity, &work_id, &pr, PrSource::HandIn, Some(&by), agentmux_common::time::now_ms())
         })
         .await
         .unwrap_or(false)

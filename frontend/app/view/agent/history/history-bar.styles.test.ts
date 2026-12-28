@@ -18,7 +18,7 @@ const rule = (scss: string, selector: string) => {
     return lines.slice(start + 1, end).join("\n");
 };
 
-describe("the history header", () => {
+describe("the bottom of Agent History", () => {
     it("writes the line count in the theme's secondary text colour, so a light theme can read it", () => {
         const meta = rule(read("../agent-view.scss"), ".agent-history-meta");
         expect(meta).toContain("color: var(--secondary-text-color);");

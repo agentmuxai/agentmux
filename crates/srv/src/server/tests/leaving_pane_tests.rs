@@ -1,0 +1,161 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What a pane's window sends by itself while, and after, its agent goes to another pane (`server::leaving_pane`). Each message
+//! goes the way the window sends it.
+
+use super::*;
+use crate::backend::mps_events::WordsReturnedEvent;
+use crate::backend::rpc_types::AttachmentRef;
+use crate::server::agent_handlers::input::{agent_input, agent_withdraw};
+use crate::server::agent_handlers::AgentTurnDeps;
+use std::sync::{Arc, Mutex};
+
+type Told = Arc<Mutex<Vec<WordsReturnedEvent>>>;
+
+/// What the windows are told of words in a message box.
+fn told(state: &AppState) -> Told {
+    let told = Told::default();
+    let sink = told.clone();
+    state.broker.add_observer(Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == crate::backend::mps::EVENT_AGENT_WORDS_RETURNED {
+            sink.lock().unwrap().push(serde_json::from_value(e.data.clone().unwrap()).unwrap());
+        }
+    }));
+    told
+}
+
+/// Which box each message went to, in order.
+fn boxes(told: &Told) -> Vec<(String, String)> {
+    std::mem::take(&mut *told.lock().unwrap()).into_iter().flat_map(|e| e.messages.into_iter().map(move |m| (e.to_block.clone(), m.text))).collect()
+}
+
+/// Pane `id`'s window sends `text`. `held`: it was typed while the agent worked.
+async fn send(state: &AppState, id: &str, text: &str, held: bool) -> Result<(), String> {
+    let mut cmd = serde_json::json!({ "blockid": id, "message": text, "message_id": format!("id-{text}") });
+    if held {
+        cmd["held"] = true.into();
+    }
+    agent_input(&AgentTurnDeps::from_state(state), &RpcContext::operator_for_tests(), serde_json::from_value(cmd).unwrap()).await
+}
+
+const KINDS: [&str; 4] = ["acp", "msp", "app-server", "subprocess"];
+
+/// The agent in a turn in one pane, and a second pane that says so.
+async fn in_a_turn_there(state: &AppState, kind: &'static str) -> Option<(Agent, String, String)> {
+    let agent = Agent::new(kind)?;
+    let holder = agent.pane(state, None);
+    show(state, &holder);
+    if kind == "subprocess" {
+        message(state, &holder).await.unwrap();
+    }
+    assert_eq!((agent.starts(1).await, status(&holder).as_str()), (1, "running"), "{kind}");
+    let here = agent.pane(state, Some(&holder));
+    show(state, &here);
+    in_a_turn(&holder, true);
+    Some((agent, holder, here))
+}
+
+fn move_to(state: &AppState, here: &str) -> tokio::task::JoinHandle<Result<crate::backend::rpc_types::AgentMoveHereResult, String>> {
+    let (state, here) = (state.clone(), here.to_string());
+    tokio::spawn(async move { crate::server::agent_move_here::move_here(&state, &here).await })
+}
+
+/// The window sends one message while the move waits for the turn, and one when the move is over. Both are in the message box
+/// of the new pane, in order, each once with its files, and the agent is not started again in the pane it left.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_window_held_goes_after_the_agent_during_the_move_and_after_it() {
+    let state = test_state();
+    let told = told(&state);
+    for kind in KINDS {
+        let Some((agent, holder, here)) = in_a_turn_there(&state, kind).await else { return };
+        let moving = move_to(&state, &here);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        send(&state, &holder, "one", true).await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+        let picture = AttachmentRef { id: "a".repeat(64), name: "a.png".into() };
+        let with_file = serde_json::json!({ "blockid": holder, "message": "two", "attachments": [picture.clone()] });
+        agent_input(&AgentTurnDeps::from_state(&state), &RpcContext::operator_for_tests(), serde_json::from_value(with_file).unwrap()).await.unwrap();
+        assert!(boxes(&told).is_empty() && !moving.is_finished(), "{kind}: the turn goes on");
+        in_a_turn(&holder, false);
+        assert_eq!(moving.await.unwrap().unwrap().from_block.as_deref(), Some(holder.as_str()), "{kind}");
+        send(&state, &holder, "three", true).await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+
+        let files: Vec<AttachmentRef> = told.lock().unwrap().iter().flat_map(|e| e.messages.iter().flat_map(|m| m.files.clone())).collect();
+        assert_eq!(files, [picture], "{kind}");
+        let there = |text: &str| (here.clone(), text.to_string());
+        assert_eq!(boxes(&told), [there("one"), there("two"), there("three")], "{kind}");
+        let starts = if kind == "subprocess" { 1 } else { 2 };
+        assert_eq!(agent.starts(starts).await, starts, "{kind}: not started again where it was");
+        assert_ne!(status(&holder), "running", "{kind}");
+        assert!(says_open_elsewhere(&state, &holder) && !says_open_elsewhere(&state, &here), "{kind}");
+        end(&[&here, &holder]);
+    }
+}
+
+/// Until the agent is gone the person can take such a message back, and what AgentMux itself sends starts nothing there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_kept_for_the_move_can_be_taken_back() {
+    let state = test_state();
+    let told = told(&state);
+    let Some((agent, holder, here)) = in_a_turn_there(&state, "acp").await else { return };
+    let moving = move_to(&state, &here);
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    send(&state, &holder, "one", true).await.unwrap();
+    send(&state, &holder, "two", true).await.unwrap();
+    let back = |id: &str| agent_withdraw(&RpcContext::operator_for_tests(), &serde_json::from_value(serde_json::json!({ "blockid": holder, "message_id": id })).unwrap()).unwrap().withdrawn;
+    assert_eq!((back("id-one"), back("id-one"), back("id-other")), (true, false, false));
+    let own = serde_json::json!({ "blockid": holder, "message": "a document", "system": true });
+    let refused = agent_input(&AgentTurnDeps::from_state(&state), &RpcContext::operator_for_tests(), serde_json::from_value(own).unwrap()).await;
+    assert!(refused.unwrap_err().contains(&here));
+    in_a_turn(&holder, false);
+    moving.await.unwrap().unwrap();
+    assert_eq!(boxes(&told), [(here.clone(), "two".to_string())]);
+    assert_eq!(agent.starts(2).await, 2);
+    end(&[&here, &holder]);
+}
+
+/// Moved to the second pane and back again: the first one is an ordinary pane, and a message there runs, held or not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn back_in_its_first_pane_the_agent_takes_messages_there_again() {
+    let state = test_state();
+    let told = told(&state);
+    for kind in KINDS {
+        let Some((agent, first, second)) = in_a_turn_there(&state, kind).await else { return };
+        in_a_turn(&first, false);
+        move_to(&state, &second).await.unwrap().unwrap();
+        if kind != "subprocess" {
+            assert_eq!(agent.starts(2).await, 2, "{kind}: it runs in the second pane");
+        }
+        move_to(&state, &first).await.unwrap().unwrap();
+        for held in [false, true] {
+            send(&state, &first, "hello again", held).await.unwrap_or_else(|e| panic!("{kind}, held: {held}: {e}"));
+        }
+        assert_eq!(boxes(&told), [], "{kind}");
+        let starts = if kind == "subprocess" { 2 } else { 3 };
+        assert_eq!((agent.starts(starts).await, status(&first).as_str()), (starts, "running"), "{kind}");
+        assert!(!says_open_elsewhere(&state, &first), "{kind}");
+        end(&[&first, &second]);
+    }
+}
+
+/// With no move, a message that was held goes where any message goes: to the agent that runs, and to one that was stopped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_a_move_a_held_message_is_like_any_other() {
+    let state = test_state();
+    let told = told(&state);
+    for kind in KINDS {
+        for held in [false, true] {
+            let Some(agent) = Agent::new(kind) else { return };
+            let pane = agent.pane(&state, None);
+            show(&state, &pane);
+            send(&state, &pane, "one", held).await.unwrap_or_else(|e| panic!("{kind}, held: {held}: {e}"));
+            assert_eq!(agent.starts(1).await, 1, "{kind}, held: {held}");
+            blockcontroller::get_controller(&pane).unwrap().stop(true, "done").unwrap();
+            until_status(&pane, "done").await;
+            send(&state, &pane, "two", held).await.unwrap_or_else(|e| panic!("{kind}, held: {held}: {e}"));
+            assert_eq!((agent.starts(2).await, status(&pane).as_str()), (2, "running"), "{kind}, held: {held}");
+            assert_eq!(boxes(&told), [], "{kind}, held: {held}");
+            end(&[&pane]);
+        }
+    }
+}

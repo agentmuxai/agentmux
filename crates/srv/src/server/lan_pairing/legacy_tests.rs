@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 
 use super::person::{act, Action};
 use crate::backend::lan::gate::PeerState;
+use crate::backend::storage::viewer_devices::DeviceKind;
 use crate::backend::storage::wan_identity::pairings::{Made, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::classify::classify;
@@ -83,6 +84,19 @@ async fn someone_elses_makes_it_a_paired_person_machine_and_adds_the_person() {
     assert_eq!((p.relation, p.made), (Relation::Other, Made::Hand));
     assert_ne!(p.person_id, super::me(&state).await.unwrap().person_id, "it is not the person of this machine");
     assert_eq!(classify(&state, &id).await.state, PeerState::PairedPerson);
+}
+
+#[tokio::test]
+async fn forgetting_a_pinned_computer_ends_its_list() {
+    let _turn = super::tests::TURN.lock().await;
+    let (state, _d, wan, id) = with_a_legacy_peer(49).await;
+    wan.lan_grant_set(&id, true, false, 1).unwrap();
+    // The device it watches with: ending the pairing record drops the list by itself, only ending the list revokes this.
+    wan.lan_grant_device_add("forgotten-device", &id).unwrap();
+    state.mstore.viewer_device_insert_kind("forgotten-device", "forgotten-device", "laptop", "", 1, DeviceKind::Computer).unwrap();
+    assert_eq!(act(&state, do_it("legacy_unpair", &id)).await.status(), StatusCode::OK);
+    assert!(!wan.lan_grant_get(&id).unwrap().watch);
+    assert!(state.mstore.viewer_device_list().unwrap().is_empty());
 }
 
 #[tokio::test]

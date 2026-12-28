@@ -204,6 +204,8 @@ struct SubprocessControllerInner {
     proc_status: String,
     /// Process exit code from the most recent turn.
     proc_exit_code: i32,
+    /// The most recent turn was ended by a Stop or an interrupt; cleared when a turn runs.
+    stop_asked: bool,
     /// Status version counter (incremented on each change).
     status_version: i32,
     /// Session ID captured from the first `system/init` message.
@@ -357,6 +359,7 @@ impl SubprocessController {
             inner: Arc::new(Mutex::new(SubprocessControllerInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 session_id,
                 current_pid: None,
@@ -405,6 +408,11 @@ impl SubprocessController {
     fn set_status(inner: &mut SubprocessControllerInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != super::STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     /// Build a `BlockControllerRuntimeStatus` snapshot from inner state.
@@ -596,6 +604,7 @@ impl SubprocessController {
         let kill_tx = {
             let mut inner = self.inner.lock().unwrap();
             let kill_tx = inner.kill_tx.take();
+            inner.stop_asked |= kill_tx.is_some();
             // A stop that lands first keeps the turn a stopped one.
             inner.pass.yield_requested = false;
             // No process to kill yet: a message that waits for the Session Context block is what the interrupt is for.
@@ -683,6 +692,17 @@ impl Controller for SubprocessController {
         }
         inner.unsent_first &= !inner.pending_messages.is_empty();
         words
+    }
+
+    fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut taken = Vec::new();
+        for queue in [&mut inner.held_after_stop, &mut inner.pending_messages, &mut inner.queued_for_replacement] {
+            super::waiting_typed::take_from(queue, &mut taken, |c| super::waiting_others::WaitingOther::of(&c.message, c.record.as_ref(), false));
+        }
+        inner.unsent_first &= !inner.pending_messages.is_empty();
+        taken
     }
 
     fn send_input(&self, input: BlockInputUnion, _seq: Option<u64>) -> Result<(), String> {

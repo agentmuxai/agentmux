@@ -11,6 +11,7 @@ import { atoms, lanInstancesAtom, MOS } from "@/app/store/global";
 import { getHostName } from "@/app/store/misc-utils";
 import { computerChoices } from "./components/my-agents-move";
 import { agentModels } from "./agent-models";
+import { vaultKeyFix } from "./keyring-refusal";
 import { buildAgentPaneIcon } from "./components/AgentPaneIcon";
 import { paneIconInput, samePaneIconInput } from "./pane-icon-input";
 import { effectiveModelFacts, effectiveProvider } from "./icon-facts";
@@ -50,6 +51,7 @@ import {
     buildLaunchEnv,
     buildLaunchMeta,
     createLaunchInstance,
+    launchAgentBackdrop,
     launchAgentColor,
     launchWorkDir,
     linkLaunchAccount,
@@ -355,7 +357,7 @@ export class AgentViewModel {
         // An environment sealed with a Vault key AgentMux does not have reads as a comment with no variables; started from it the
         // agent would run against the provider's defaults, not the endpoint and keys it was given. srv refuses the same launch.
         if (isSealedEnvPlaceholder(contentMap[ENV_CONTENT_TYPE])) {
-            this.launchError = `${agent.name}'s environment is sealed with the Vault key, which is not available to AgentMux right now. It is not started without it: restore the Vault key and open it again.`;
+            this.launchError = `${agent.name}'s environment is sealed with the Vault key, which is not available to AgentMux right now. It is not started without it: ${await vaultKeyFix()}.`;
             return null;
         }
 
@@ -434,6 +436,7 @@ export class AgentViewModel {
             const finalWorkDir = await allocateLaunchWorkDir({ agent, overrides, workDir, instanceName, agentMode });
             markAgentOpen(blockId, "config");
             const agentColor = launchAgentColor(agent, contentMap);
+            const backdrop = launchAgentBackdrop(agent, contentMap, agentColor, MOS.getMuxObjectAtom<Block>(oref)()?.meta);
             // An ACP harness starts on the model and effort last picked on it: a fork's carried pick, else the agent's remembered one.
             const harnessChoice = isHarnessProvider(provider.id) ? (overrides?.harnessChoice ?? (await recallHarnessChoice(agent.id))) : undefined;
             const meta = buildLaunchMeta({
@@ -453,6 +456,7 @@ export class AgentViewModel {
                 continueSid: forkSessionArgs.continueSessionId,
                 contentMap,
                 agentColor,
+                backdrop,
             });
             // The composer mounts as soon as the meta write below lands; ask it to take focus so the
             // user can type right away (SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §3).

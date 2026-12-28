@@ -13,6 +13,8 @@ pub mod file_rename_types;
 pub mod ui_record_types;
 pub mod ui_screenshot_types;
 pub mod gateway_stamp;
+#[cfg(windows)]
+pub mod background_call;
 pub mod browser_control_types;
 pub mod build_kind;
 pub mod build_slot;

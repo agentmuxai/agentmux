@@ -130,7 +130,7 @@ fn same_instance(a: &LanInstance, b: &LanInstance) -> bool {
 /// stays in the table until its record expires, next to the new release's, under another port and key: they are one
 /// instance, and the newer release is the one that is running. An entry that does not advertise an `install_id` (a peer
 /// from before it was advertised) says nothing about which install it is, so it is never merged this way.
-fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
+pub(super) fn same_install(a: &LanInstance, b: &LanInstance) -> bool {
     !a.install_id.is_empty()
         && a.install_id == b.install_id
         && a.hostname.trim().eq_ignore_ascii_case(b.hostname.trim())

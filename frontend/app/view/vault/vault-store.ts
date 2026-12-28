@@ -519,6 +519,16 @@ export interface UseNotice {
     /** The other host (a host notice), or how many uses (a burst). */
     detail: string;
 }
+/** What the keyring that holds the Vault key is doing: looking asks the system nothing. */
+export interface VaultKeyringState {
+    keyring_locked: boolean;
+    /** The Vault's entries open all the same: its key has been read. */
+    vault_opens?: boolean;
+    /** This keyring can lock at all, so is worth another look. */
+    can_lock?: boolean;
+}
+export const loadVaultKeyring = () => call<VaultKeyringState>("keyring_state");
+
 /** The notices of the last week the person has not said are fine, newest first. */
 export const loadUseNotices = () => call<{ notices: UseNotice[] }>("notice_list").then((r) => r.notices);
 /** "This is fine": hides one kind of notice about an agent and an entry until something newer stands out. */
