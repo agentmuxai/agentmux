@@ -109,9 +109,11 @@ pub(crate) fn plan(blocks: &[Block], account: &str, clean_block: &str, now_ms: u
 }
 
 /// A turn on `block_id` ended clean. When its account has other panes still marked limited, clears
-/// them, wakes the replay and tells their agents to continue. Returns how many were cleared. A map
-/// lookup when no account has a stored limit. BLOCKING when it has (store reads and writes).
+/// them, wakes the replay and tells their agents to continue. Returns how many were cleared. It also
+/// drops a sign-in launch mark left on the pane (a block read). Then a map lookup when no account has a
+/// stored limit. BLOCKING.
 pub fn clean_turn(block_id: &str, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) -> usize {
+    super::agent_state::clear_launch_mark(block_id, mstore, event_bus);
     let Some(store) = mstore else { return 0 };
     if LIMITED_ACCOUNTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(HashSet::is_empty) {
         return 0;
