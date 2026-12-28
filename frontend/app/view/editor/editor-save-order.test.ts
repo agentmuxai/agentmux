@@ -95,21 +95,35 @@ const flush = async () => {
     for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 0));
 };
 const tabAt = (model: EditorViewModel, path: string) => snapshot(model.blockId)!.tabs.find((t) => t.filePath === path)!;
-/** The server finishes the write of `content`, if it has one. */
+/** Until `check` passes. A save hashes the text off the main thread, so how long it takes to reach the server depends on the machine. */
+const until = (check: () => void) => vi.waitFor(check, { timeout: 4000, interval: 1 });
+/** Opens `path` and waits until its text is there: a save before that writes nothing. */
+async function open(model: EditorViewModel, path: string): Promise<void> {
+    await model.openFile(path);
+    await until(() => expect(tabAt(model, path).contentLoaded, `${path} is loaded`).toBe(true));
+}
+/** The write of `content` the server is busy with, once it is there; fails when it never comes. */
+async function written(content: string): Promise<PendingWrite> {
+    await until(() => expect(h.pending.map((w) => w.content), "the writes the server is busy with").toContain(content));
+    return h.pending.splice(h.pending.findIndex((w) => w.content === content), 1)[0];
+}
+/** The server finishes the write of `content`. */
 async function land(content: string): Promise<void> {
-    const at = h.pending.findIndex((w) => w.content === content);
-    if (at >= 0) h.pending.splice(at, 1)[0].land();
+    (await written(content)).land();
+    await flush();
+}
+/** The server refuses the write of `content`. */
+async function refuse(content: string): Promise<void> {
+    (await written(content)).refuse("writeeditorfile: Permission denied (os error 13)");
     await flush();
 }
 /** A tab on `path` whose save of `text` the server is busy with; `done` is when that save has ended. */
 async function savingSlowly(model: EditorViewModel, path: string, text: string): Promise<{ done: Promise<void> }> {
-    await model.openFile(path);
-    await flush();
+    await open(model, path);
     model.onContentChange(text);
     h.slow = true;
     const done = model.saveFile();
-    await flush();
-    expect(h.pending.map((w) => w.content)).toContain(text);
+    await until(() => expect(h.pending.map((w) => w.content), "the writes the server is busy with").toContain(text));
     return { done };
 }
 
@@ -130,16 +144,27 @@ afterEach(async () => {
     await flush();
     for (const model of models.splice(0)) model.dispose();
     await flush();
+    vi.restoreAllMocks();
 });
 
 describe("two saves of one tab", () => {
-    it("leave the last text on the disk when the first write is the slower one", async () => {
+    it.each([
+        ["", 0],
+        [", also on a machine that is slow to hash the text", 50],
+    ])("leave the last text on the disk when the first write is the slower one%s", async (_, hashMs) => {
+        if (hashMs > 0) {
+            const digest = crypto.subtle.digest.bind(crypto.subtle);
+            vi.spyOn(crypto.subtle, "digest").mockImplementation(async (...of) => {
+                await new Promise((r) => setTimeout(r, hashMs));
+                return digest(...of);
+            });
+        }
         const model = modelOf();
         await savingSlowly(model, A, "v1");
         model.onContentChange("v2");
         void model.saveFile();
         await flush();
-        await land("v2");
+        expect(h.writes).toEqual(["v1"]); // the second waits for the first
         await land("v1");
         await land("v2");
 
@@ -190,8 +215,7 @@ describe("two saves of one tab", () => {
         await savingSlowly(model, A, "v1");
         model.onContentChange("v2");
         void model.saveFile();
-        h.pending.splice(0)[0].refuse("writeeditorfile: Permission denied (os error 13)");
-        await flush();
+        await refuse("v1");
         await land("v2");
         expect(h.files.get(A)).toBe("v2");
         expect(tabAt(model, A).dirty).toBe(false);
@@ -204,8 +228,7 @@ describe("two saves of one tab", () => {
         model.onContentChange("v2");
         void model.saveFile();
         await land("v1");
-        h.pending.splice(0)[0].refuse("writeeditorfile: Permission denied (os error 13)");
-        await flush();
+        await refuse("v2");
         expect(h.files.get(A)).toBe("v1");
         expect(tabAt(model, A).dirty).toBe(true);
         expect(tabAt(model, A).loadError).toBe("Save failed: Permission denied (os error 13)");
@@ -218,8 +241,7 @@ describe("a save that waits for another", () => {
         await savingSlowly(model, A, "v1");
         model.onContentChange("v2");
         void model.saveFile();
-        await model.openFile(B);
-        await flush();
+        await open(model, B);
         await land("v1");
         await land("v2");
         expect(h.files.get(A)).toBe("v2");
@@ -243,8 +265,7 @@ describe("a save that waits for another", () => {
     it("does not hold up another tab's save", async () => {
         const model = modelOf();
         await savingSlowly(model, A, "a1");
-        await model.openFile(B);
-        await flush();
+        await open(model, B);
         model.onContentChange("b1");
         void model.saveFile();
         await flush();
@@ -261,7 +282,7 @@ describe("Save and continue", () => {
         model.onContentChange("v2");
         const saved = model.saveUnsaved();
         await flush();
-        await land("v2");
+        expect(h.writes).toEqual(["v1"]);
         await land("v1");
         await land("v2");
         expect(await saved).toBeNull();
@@ -278,14 +299,13 @@ describe("Save As", () => {
         model.onContentChange("v1");
         h.slow = true;
         const saveAs = model.saveFileAs("/home/u/kept.txt");
-        await flush();
+        await until(() => expect(h.writes).toEqual(["v1"]));
         model.onContentChange("v2");
         void model.saveFile();
         await flush();
-        await land("v2");
+        expect(h.writes).toEqual(["v1"]);
         await land("v1");
         expect(await saveAs).toBeNull();
-        await flush();
         await land("v2");
         expect(h.files.get("/home/u/kept.txt")).toBe("v2");
         expect(tabAt(model, "/home/u/kept.txt").dirty).toBe(false);
@@ -299,11 +319,11 @@ describe("Save As", () => {
         h.slow = true;
         const first = model.saveFileAs("/home/u/one.txt");
         const second = model.saveFileAs("/home/u/two.txt");
-        await flush();
         await land("v1");
-        await land("v1");
+        h.slow = false; // a second write would go through
         expect(await first).toBeNull();
         expect(await second).toBe("That tab is no longer an Untitled document");
+        expect(h.writes).toEqual(["v1"]);
         expect(h.files.has("/home/u/two.txt")).toBe(false);
     });
 });
@@ -323,7 +343,6 @@ describe("a Save As", () => {
             throw new Error("not shown");
         });
     beforeEach(() => void vi.spyOn(console, "error").mockImplementation(() => {}));
-    afterEach(() => void vi.restoreAllMocks());
 
     it("went through once the file is there, also when showing it fails", async () => {
         const model = await untitled("v1");
@@ -466,14 +485,12 @@ describe("a save whose answer never comes, because the connection to the server 
 
     it("asks nothing when its own look at the file fails after a newer save went through", async () => {
         const model = modelOf();
-        await model.openFile(A);
-        await flush();
+        await open(model, A);
         model.onContentChange("v1");
         const reads: ((why: string) => void)[] = [];
         h.reads = reads;
         const first = model.saveFile();
-        await flush();
-        expect(reads).toHaveLength(1);
+        await until(() => expect(reads).toHaveLength(1));
         connectionCloses();
         await first;
         for (const open of h.opened) open();
@@ -495,8 +512,7 @@ describe("a save whose answer never comes, because the connection to the server 
         model.onContentChange("v1");
         h.slow = true;
         const first = model.saveFileAs("/home/u/kept.txt");
-        await flush();
-        const [old] = h.pending.splice(0);
+        const old = await written("v1");
         connectionCloses();
         expect(await first).toContain("the connection to AgentMux closed");
         for (const open of h.opened) open();
@@ -515,8 +531,7 @@ describe("a save whose answer never comes, because the connection to the server 
         model.onContentChange("v1");
         h.reads = [];
         const saveAs = model.saveFileAs("/home/u/kept.txt");
-        await flush();
-        expect(h.reads).toHaveLength(1);
+        await until(() => expect(h.reads).toHaveLength(1));
         expect(h.files.get("/home/u/kept.txt")).toBe("v1");
         connectionCloses();
         expect(await saveAs).toBeNull();
