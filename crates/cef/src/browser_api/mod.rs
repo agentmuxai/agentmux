@@ -103,6 +103,7 @@ pub mod text_read;
 pub mod totp_fill;
 pub mod typed_value;
 pub mod types;
+mod drawn;
 pub mod visibility;
 pub mod choice_facts;
 pub mod vault_card_form;
