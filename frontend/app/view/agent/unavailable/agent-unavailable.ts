@@ -219,7 +219,7 @@ export interface AgentUnavailableView {
     startBusy: boolean;
     /** Present when the state can take a Google Cloud project (a Workspace account on Antigravity). */
     cloudProject?: CloudProjectForm;
-    /** Omitted while a turn is running, so Send now cannot interrupt an active turn. */
+    /** Omitted on held_waiting while a turn is running, so Send now cannot interrupt an active turn; still present on other panels (such as retry/offline). */
     onSendNow?: () => void;
     onCancelHeld: (id: string) => void;
     onDismiss: () => void;

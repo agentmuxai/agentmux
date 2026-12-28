@@ -360,6 +360,33 @@ async fn stop_during_a_busy_wait_drops_the_retry_and_keeps_the_harness() {
 }
 
 #[tokio::test]
+async fn sending_a_new_message_during_a_busy_wait_clears_the_retry_at_once() {
+    let c = controller();
+    let (tx, mut rx) = mpsc::channel::<String>(8);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sid-1".into());
+        inner.last_prompt = Some("earlier".into());
+        inner.busy_retry = Some(7);
+    }
+    crate::backend::agent_api_retry::show_srv_retry(None, &c.block_id, 1, 16, 30_000);
+    assert!(crate::backend::agent_api_retry::current_api_retry(&c.block_id).retry.is_some());
+
+    c.submit_input(BlockInputUnion::data(b"send now".to_vec())).unwrap();
+
+    assert!(rx.try_recv().is_ok(), "the new prompt went to the agent");
+    let inner = c.inner.lock().unwrap();
+    assert!(inner.busy_retry.is_none(), "the waiting retry is dropped");
+    assert!(inner.busy_retry_dropped, "the next turn starts a fresh retry ladder");
+    drop(inner);
+    assert!(
+        crate::backend::agent_api_retry::current_api_retry(&c.block_id).retry.is_none(),
+        "the retry countdown is cleared immediately"
+    );
+}
+
+#[tokio::test]
 async fn a_message_before_the_session_exists_is_queued_not_sent() {
     let c = controller();
     let (tx, mut rx) = mpsc::channel::<String>(8);
