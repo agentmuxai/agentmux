@@ -14,6 +14,8 @@
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+use crate::registry::DefContentBlob;
+
 use super::env_seal;
 use super::error::StoreError;
 use super::store::Store;
@@ -143,36 +145,14 @@ impl Store {
         // `db_agents` row (a template launch) as "not local" and silently
         // reroute its content writes to the global registry instead of the
         // local table the FK actually requires.
-        let is_local = {
-            let conn = self.conn.lock().unwrap();
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM db_agents WHERE id = ?1)",
-                params![&content.agent_id],
-                |row| row.get::<_, bool>(0),
-            )
-            .unwrap_or(false)
-        };
-        if !is_local {
+        if !self.has_agent_row(&content.agent_id) {
             return self.registry_def_update_content_field(
                 &content.agent_id,
                 &content.content_type,
                 Some(&stored),
             );
         }
-        {
-            let conn = self.conn.lock().unwrap();
-            conn.execute(
-                "INSERT INTO db_agent_content (agent_id, content_type, content, updated_at)
-                 VALUES (?1, ?2, ?3, ?4)
-                 ON CONFLICT(agent_id, content_type) DO UPDATE SET content=?3, updated_at=?4",
-                params![
-                    content.agent_id,
-                    content.content_type,
-                    stored,
-                    content.updated_at,
-                ],
-            )?;
-        }
+        self.agent_content_put_local(content, &stored)?;
         // conn dropped — re-mirror the definition so the global cross-channel
         // record carries the updated content, but only if one already
         // exists (no-op for a seeded template, and — as of the definition
@@ -182,6 +162,60 @@ impl Store {
         // doc comment). (P0.2b.)
         self.registry_def_refresh_if_mirrored(&content.agent_id);
         Ok(())
+    }
+
+    /// Whether this data folder has the agent's row, which its content rows hang from.
+    fn has_agent_row(&self, agent_id: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM db_agents WHERE id = ?1)",
+            params![agent_id],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap_or(false)
+    }
+
+    /// Writes this data folder's content row, and nothing else.
+    fn agent_content_put_local(&self, content: &AgentContent, stored: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_agent_content (agent_id, content_type, content, updated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(agent_id, content_type) DO UPDATE SET content=?3, updated_at=?4",
+            params![content.agent_id, content.content_type, stored, content.updated_at],
+        )?;
+        Ok(())
+    }
+
+    /// Saves a blob that may be added to the agent's shared record but never put over it: a default the app gives on its
+    /// own. The record gets the one blob, only where it has none of that type, and this data folder's row gets what is
+    /// then in force, which is returned. [`Self::agent_content_set`] rewrites the whole record from this data folder's
+    /// rows, which can be older than the record (two installs sharing it, or an earlier version run again). Not for the
+    /// sealed environment.
+    pub fn agent_content_give(&self, content: &AgentContent) -> Result<String, StoreError> {
+        let _writing = crate::backend::vault::write_lock();
+        let shared = self.shared_def_registry().filter(|reg| reg.exists(&content.agent_id));
+        let in_force = match &shared {
+            Some(reg) => reg
+                .with_record_locked(&content.agent_id, |locked| {
+                    let Some(mut rec) = locked.get()? else { return Ok(content.content.clone()) };
+                    let kept = rec.data.content.iter().find(|b| b.content_type == content.content_type);
+                    if let Some(kept) = kept.map(|b| b.content.trim()).filter(|c| !c.is_empty()) {
+                        return Ok(kept.to_string());
+                    }
+                    rec.data.content.retain(|b| b.content_type != content.content_type);
+                    rec.data.content.push(DefContentBlob { content_type: content.content_type.clone(), content: content.content.clone() });
+                    locked.upsert(&rec).map(|()| content.content.clone())
+                })
+                .map_err(|e| StoreError::Other(format!("shared definition of {}: {e}", content.agent_id)))?,
+            None => content.content.clone(),
+        };
+        if self.has_agent_row(&content.agent_id) {
+            self.agent_content_put_local(content, &in_force)?;
+        } else if shared.is_none() {
+            return Err(StoreError::NotFound);
+        }
+        Ok(in_force)
     }
 
     /// Get all content blobs for an agent.
