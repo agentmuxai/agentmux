@@ -92,6 +92,7 @@ import { acquireRegionLock, releaseRegionLock } from "./modal-region-lock";
 import { push, remove, isReachable, type StackEntry } from "./modal-stack";
 
 import { CloseButton } from "./ui";
+import { countWindowModal } from "./window-modals";
 import "./modal.scss";
 
 export { ModalHeader, ModalBody, ModalFooter } from "./modal-parts";
@@ -160,6 +161,7 @@ const ModalRootBindings: Component<{
     usePaneOverlay(p.getClipEl, p.paintFirst ? { firstReadAfterLayout: true } : undefined);
     // A floater set to stay on top would cover a tab or window modal (it is its own OS window): it steps under for now.
     if (p.scope !== "pane" && !p.pinsStayAbove) onCleanup(holdFloatersBelowModal());
+    if (p.scope === "window") onCleanup(countWindowModal());
     onMount(() => {
         const el = p.getEl();
         const stop = el ? carryPaneScope(el, p.mount) : undefined;
