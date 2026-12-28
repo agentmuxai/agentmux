@@ -63,21 +63,26 @@ async fn a_refused_account_still_opens_no_episode() {
     assert!(scan(&state, agentmux_common::time::now_ms_u64()).is_empty());
 }
 
+/// The template `tpl` on `a`, and the agents `made` from it, with no link of their own.
+fn template_on_a(state: &AppState, made: &[&str]) {
+    let mut tpl = crate::backend::storage::agents::test_agent_def("tpl", "Template", "claude", "host", 1, "");
+    tpl.is_seeded = 1;
+    state.mstore.agent_def_insert(&mut tpl).unwrap();
+    state.identity_store.agent_identity_link("tpl", "a", "claude").unwrap();
+    for id in made {
+        let mut def = crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 1, "");
+        def.parent_id = "tpl".to_string();
+        state.mstore.agent_def_insert(&mut def).unwrap();
+    }
+}
+
 /// `kid` has no link of its own and uses its template's; `own` is made from the same template and has one; `runs` is like `kid`, and
 /// its process is still on the old account.
 #[tokio::test]
 async fn an_agent_on_its_templates_account_loses_the_old_accounts_failure_when_the_template_gets_another() {
     let state = test_state();
     accounts_and_agent(&state);
-    let mut tpl = crate::backend::storage::agents::test_agent_def("tpl", "Template", "claude", "host", 1, "");
-    tpl.is_seeded = 1;
-    state.mstore.agent_def_insert(&mut tpl).unwrap();
-    state.identity_store.agent_identity_link("tpl", "a", "claude").unwrap();
-    for id in ["kid", "own", "runs"] {
-        let mut def = crate::backend::storage::agents::test_agent_def(id, id, "claude", "host", 1, "");
-        def.parent_id = "tpl".to_string();
-        state.mstore.agent_def_insert(&mut def).unwrap();
-    }
+    template_on_a(&state, &["kid", "own", "runs"]);
     state.identity_store.agent_identity_link("own", "a", "claude").unwrap();
     let tab = new_tab(&state).await;
     let (kid, refused) = (stopped_pane(&state, &tab, "kid", "a", LIMIT).await, stopped_pane(&state, &tab, "kid", "a", REFUSED).await);
@@ -90,6 +95,21 @@ async fn an_agent_on_its_templates_account_loses_the_old_accounts_failure_when_t
     assert_eq!(left_on(&state, &own).as_deref(), Some(LIMIT), "its own link is where it was");
     assert_eq!(left_on(&state, &runs).as_deref(), Some(LIMIT), "its process still runs on the old account");
     cleanup(&[&runs]);
+}
+
+/// A pane from before the account of a run was kept on it: it ran on the template's.
+#[tokio::test]
+async fn an_agent_on_its_templates_account_keeps_that_accounts_failure_when_the_template_is_linked_to_it_again() {
+    let state = test_state();
+    accounts_and_agent(&state);
+    template_on_a(&state, &["kid"]);
+    let tab = new_tab(&state).await;
+    let (old, now) = (stopped_pane(&state, &tab, "kid", "", LIMIT).await, stopped_pane(&state, &tab, "kid", "a", LIMIT).await);
+
+    link(&state, "tpl", "a").await;
+    assert_eq!((left_on(&state, &old).as_deref(), left_on(&state, &now).as_deref()), (Some(LIMIT), Some(LIMIT)), "the same account");
+    link(&state, "tpl", "b").await;
+    assert_eq!((left_on(&state, &old), left_on(&state, &now)), (None, None));
 }
 
 /// The agent moves to the catalog's first route, as the panel does once the key is in the Vault.

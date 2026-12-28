@@ -36,7 +36,8 @@ pub(crate) fn process_runs(block_id: &str) -> bool {
 
 /// The panes of `agent_id` for `provider` whose stored failure is one an account causes, or whose launch waits for a sign-in, with
 /// the accounts their runs count against. When `agent_id` is a template, also the panes of the agents that use its links and don't
-/// run. Read before a link changes: a pane from before `agent:run_account` counts against the agent's links, which the change replaces.
+/// run. Read before a link changes: a pane from before `agent:run_account` counts against the links its agent uses, which the change
+/// replaces.
 pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: &str) -> Vec<FailedPane> {
     let provider = canonical(provider);
     let on_its_links = agents_on_template_links(mstore, identity, agent_id);
@@ -46,7 +47,15 @@ pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: 
         .filter(|b| of(b) == agent_id || (on_its_links.contains(&of(b)) && !process_runs(&b.oid)))
         .filter(|b| key_account::is_link_of(&canonical(&obj::meta_get_string(&b.meta, "agentProvider", "")), &provider))
         .filter(|b| stored_failure_is_the_accounts(b) || launch_blocked_on_sign_in(b))
-        .map(|b| FailedPane { accounts: run_accounts_of_block(identity, &b), own_link: of(&b) == agent_id, block_id: b.oid })
+        .map(|b| {
+            let own_link = of(&b) == agent_id;
+            let mut accounts = run_accounts_of_block(identity, &b);
+            if accounts.is_empty() && !own_link {
+                let links = identity.agent_identity_list_for_agent(agent_id).unwrap_or_default();
+                accounts = links.into_iter().map(|l| l.account_id).collect();
+            }
+            FailedPane { block_id: b.oid, accounts, own_link }
+        })
         .collect()
 }
 
