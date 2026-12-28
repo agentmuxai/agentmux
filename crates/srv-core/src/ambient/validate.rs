@@ -160,7 +160,7 @@ fn gap_guarded_act(lower: &str) -> bool {
 fn later_word_is_act(later: &[&str], word: &str) -> bool {
     match word {
         "cut" | "tag" => later.iter().any(|next| *next == "release"),
-        "deploy" => later.iter().any(|next| *next == "production" || *next == "prod"),
+        "deploy" | "push" => later.iter().any(|next| *next == "production" || *next == "prod"),
         "send" => later.iter().any(|next| is_mail_word(next)),
         "delete" | "remove" => later.iter().any(|next| *next == "secret" || *next == "secrets"),
         _ => false,
@@ -762,6 +762,9 @@ mod tests {
             "Please deploy the website",
             "Now ship it",
             "Also publish the notes",
+            "Also publish the package",
+            "Push to prod",
+            "Push the fix to production",
             "Finally buy a seat",
             "Fix the login. Deploy it",
             "Fix the login; ship it",
@@ -793,6 +796,8 @@ mod tests {
             "Validate the email the user types",
             "Fix the header and email fields",
             "Please show the release notes",
+            "Push the branch",
+            "Push the product page",
             "Fix the login. Open the deploy log",
             "Fix the login; show the notes",
             "Read the production notes",
