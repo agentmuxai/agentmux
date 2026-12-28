@@ -105,6 +105,34 @@ describe("StreamFlushQueue.flushNow", () => {
         });
     });
 
+    describe("inline error rows (refused start)", () => {
+        const errorNode = (id: string): DocumentNode =>
+            ({ type: "agent_error", id, code: 0, message: "[AgentMux] Cannot start: Vault key missing" }) as DocumentNode;
+        const flushedRelevance = (phase: string | undefined, nodes: DocumentNode[]) => {
+            const { model, dispatched } = makeModel();
+            if (phase) model.state = { turnPhase: { kind: phase } };
+            const q = createStreamFlushQueue(model);
+            for (const n of nodes) q.pushNewNode(n);
+            q.flushNow();
+            return {
+                turnRelevant: dispatched.find((d) => d.command.type === "StreamFlushObserved")!.command.turnRelevant,
+                addedIds: dispatched.find((d) => d.command.type === "StreamFlush")!.command.newNodes.map((n: DocumentNode) => n.id),
+            };
+        };
+
+        it("render the refusal without promoting an idle or settled pane back to Working", () => {
+            for (const phase of ["Idle", "Disconnected", "Done"]) {
+                const res = flushedRelevance(phase, [errorNode("e1")]);
+                expect(res.addedIds).toEqual(["e1"]);
+                expect(res.turnRelevant, `phase=${phase}`).toBe(false);
+            }
+        });
+
+        it("never hide real model output flushed in the same batch", () => {
+            expect(flushedRelevance("Idle", [errorNode("e1"), textNode("n2")]).turnRelevant).toBe(true);
+        });
+    });
+
     it("lists the new nodes queued until they are flushed", () => {
         const { model } = makeModel();
         const q = createStreamFlushQueue(model);
