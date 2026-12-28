@@ -100,14 +100,16 @@ pub fn for_new_pane(store: &Store, agent_id: &str, is_template: bool, color_hex:
         .map(|c| c.content.trim().to_string())
         .filter(|c| !c.is_empty());
     let stored = stored.unwrap_or_else(|| {
-        // Best-effort: a store error leaves it unsaved, and the next open saves it.
-        let _ = store.agent_content_set(&AgentContent {
-            agent_id: agent_id.to_string(),
-            content_type: CONTENT_TYPE.to_string(),
-            content: FOLLOW_BORDER.to_string(),
-            updated_at: agentmux_common::time::now_ms(),
-        });
-        FOLLOW_BORDER.to_string()
+        // Best-effort: a store error leaves it unsaved, and the next open saves it. Given, not set: the agent's shared
+        // definition may be newer than this data folder's copy, and may already hold a choice.
+        store
+            .agent_content_give(&AgentContent {
+                agent_id: agent_id.to_string(),
+                content_type: CONTENT_TYPE.to_string(),
+                content: FOLLOW_BORDER.to_string(),
+                updated_at: agentmux_common::time::now_ms(),
+            })
+            .unwrap_or_else(|_| FOLLOW_BORDER.to_string())
     });
     record_for(&stored, color_hex)
 }
