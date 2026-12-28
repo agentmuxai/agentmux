@@ -449,12 +449,17 @@ pub fn build_state(
             };
             let all_left_out = open.sessions.is_empty() && !agent.sessions.is_empty();
             let agent = open;
-            let previous = existing
-                .and_then(|state| state.jobs.iter().find(|job| job.proposed_id == agent.proposed_id))
-                .map(|job| job.pass_ids())
-                .unwrap_or_default();
+            let before = existing.and_then(|state| state.jobs.iter().find(|job| job.proposed_id == agent.proposed_id));
+            let previous = before.map(|job| job.pass_ids()).unwrap_or_default();
             let price = if private { None } else { price };
-            Job { all_left_out, ..job_for(plan_id, &agent, private, checkpoint, fs, price, max_input_tokens, now_ms, previous) }
+            let mut job = Job { all_left_out, ..job_for(plan_id, &agent, private, checkpoint, fs, price, max_input_tokens, now_ms, previous) };
+            // Everything marked after a pass was queued: the row keeps what that pass was to read, not the nothing
+            // a next one would.
+            if let Some(before) = before.filter(|before| all_left_out && !before.pass_ids().is_empty()) {
+                job.estimate = before.estimate.clone();
+                job.missing_sessions = before.missing_sessions;
+            }
+            job
         })
         .collect();
     if let Some(state) = existing {
@@ -952,6 +957,26 @@ mod tests {
         assert_eq!(read(vec![domain("d-2", s1(), true, false), domain("d-1", s1(), false, false)]), none);
         // A session the map does not hold, from a folder a private domain has.
         assert_eq!(read(vec![domain("d-2", vec![domain_session("s0", "claude_code")], true, false)]), none);
+    }
+
+    #[test]
+    fn work_marked_after_a_pass_keeps_the_counts_of_what_that_pass_read() {
+        let fs = FileStore::open_in_memory().unwrap();
+        store_session(&fs);
+        let map = |skipped: bool| DomainState {
+            version: 1,
+            plan_id: "p1".into(),
+            updated_ms: 1,
+            domains: vec![domain_at("s1", "/w/site", false, skipped)],
+            privacy: Default::default(),
+        };
+        let mut open = sample_build(&fs, Some(&map(false)), None);
+        open.jobs[0].record_pass("dream-0".into());
+        let marked = sample_build(&fs, Some(&map(true)), Some(&open));
+        assert!(marked.jobs[0].sessions.is_empty() && marked.jobs[0].all_left_out, "nothing is left to send");
+        assert_eq!(marked.jobs[0].estimate, open.jobs[0].estimate);
+        // The next refresh keeps them too.
+        assert_eq!(sample_build(&fs, Some(&map(true)), Some(&marked)).jobs[0].estimate, open.jobs[0].estimate);
     }
 
     /// What a pass makes of a session the map does not hold, run in `cwd`, while a private domain has `/w/site`: how
