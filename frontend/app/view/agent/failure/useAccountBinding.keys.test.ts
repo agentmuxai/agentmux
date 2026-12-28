@@ -8,6 +8,7 @@
 import type { Account } from "@/app/view/identity/identity-model";
 import { createRoot } from "solid-js";
 import { describe, expect, it, vi } from "vitest";
+import type { RunIdentity } from "../components/run-identity";
 import { menuChoices } from "./key-accounts";
 import { useAccountBinding, type AccountBindingDeps } from "./useAccountBinding";
 
@@ -21,7 +22,7 @@ const key = (id: string, displayName: string, status = "valid", updated = "2026-
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-function mount(o: { accounts: Account[]; links?: Array<{ provider: string; account_id: string }>; provider?: string; pending?: string }) {
+function mount(o: { accounts: Account[]; links?: Array<{ provider: string; account_id: string }>; provider?: string; pending?: string; runIdentity?: RunIdentity }) {
     const showPicker = vi.fn();
     const switchAccount = vi.fn(async () => ({ status: "switched", account_label: "", failed: [] as string[] }));
     const notify = vi.fn();
@@ -43,6 +44,7 @@ function mount(o: { accounts: Account[]; links?: Array<{ provider: string; accou
             providerId: () => o.provider ?? "claude",
             bindExistingAccount: async () => {},
             pendingAccountId: () => o.pending,
+            runIdentity: () => o.runIdentity,
             deps,
         }),
         dispose,
@@ -143,5 +145,26 @@ describe("an API key account in the chip menu", () => {
         codex.onSwitchAccount(new MouseEvent("click"));
         expect(codex.showPicker.mock.calls.length === 0 || !(codex.showPicker.mock.calls[0][0] as ContextMenuItem[]).some((i) => i.sublabel === "API")).toBe(true);
         codex.dispose();
+    });
+});
+
+describe("\"Change email…\" in the chip menu", () => {
+    const typed = { ...plan("p", ""), provider: "agy", context: { typed_email: { address: "made@up.example", by: null } } } as unknown as Account;
+    const mounted = async (runIdentity?: RunIdentity) => {
+        const m = mount({ accounts: [typed], links: [{ provider: "agy", account_id: "p" }], provider: "agy", runIdentity });
+        await flush();
+        return m;
+    };
+
+    it("is offered for a typed address", async () => {
+        const m = await mounted();
+        expect(items(m).some((i) => i.label === "Change email…")).toBe(true);
+        m.dispose();
+    });
+
+    it("is not offered for a run that signed in with something else: the strip has no panel for it", async () => {
+        const m = await mounted({ source: "api_key" });
+        expect(items(m).some((i) => i.label === "Change email…")).toBe(false);
+        m.dispose();
     });
 });

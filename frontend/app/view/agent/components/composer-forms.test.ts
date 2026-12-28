@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
     ACCOUNT_BUDGETS,
     ACCOUNT_NAME_BUDGET,
+    ACCOUNT_SPARE_BUDGETS,
     COMPACT_ORDER,
     accountInitial,
     chooseCompactKeys,
@@ -503,5 +504,23 @@ describe("spareBudget: the account grows only into room nothing else needs", () 
     it("never gives a form narrower than the full one", () => {
         const narrow = { ...ranked, middle: { 254: FULL.auth - 1 } };
         expect(spareBudget(new Set(), FULL, COMPACT, rowsAt(1000), narrow, spare)).toBeUndefined();
+    });
+});
+
+describe("middleTruncate: an address two accounts share", () => {
+    const shared = "taylor.somebody@project-one.iam.example.com (Acme Team)";
+
+    it("keeps the organisation in every form wider than the full one", () => {
+        for (const budget of ACCOUNT_SPARE_BUDGETS.filter((b) => b < shared.length)) {
+            expect(middleTruncate(shared, budget), `at ${budget}`).toMatch(/….* \(Acme Team\)$/);
+        }
+        expect(middleTruncate(shared, 56)).toBe(shared);
+        expect(middleTruncate(shared, 48)).toBe(`${middleTruncate("taylor.somebody@project-one.iam.example.com", 36)} (Acme Team)`);
+    });
+
+    it("keeps within the budget where the organisation and four characters of the address fit", () => {
+        for (let budget = 23; budget < shared.length; budget++) {
+            expect(middleTruncate(shared, budget).length, `at ${budget}`).toBeLessThanOrEqual(budget);
+        }
     });
 });

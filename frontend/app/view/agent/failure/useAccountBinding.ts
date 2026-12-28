@@ -25,6 +25,7 @@ import { accountPickerItems, planBind, type BindMode } from "./account-picker";
 import { AnotherAccountLogin } from "./AnotherAccountLogin";
 import { useAddressControl } from "./useAddressControl";
 import type { AddressControl } from "../components/typed-address";
+import type { RunIdentity } from "../components/run-identity";
 import { computeAccountBindCandidates } from "./bind-account-candidates";
 import { boundLabel, boundUser, chipLabel, currentAccountId, menuChoices, menuRow } from "./key-accounts";
 import { usePrepWindow, type PrepMeta } from "./prep-window";
@@ -126,6 +127,8 @@ interface AccountBindingOptions {
      *  successful login restarts the controller at once, which would kill the turn. Account
      *  switches stay offered: srv queues them until the turn ends. */
     busy?: Accessor<boolean>;
+    /** The run signed in with something other than the linked account: its chip has no address field to open. */
+    runIdentity?: Accessor<RunIdentity | undefined>;
     /** The route the agent runs on when the person chose one by hand (agy's Google Cloud or API key): the menu says so and that signing in another account leaves it. */
     route?: Accessor<"vertex" | "key" | undefined>;
     deps?: Partial<AccountBindingDeps>;
@@ -345,7 +348,7 @@ export function useAccountBinding(opts: AccountBindingOptions): AccountBinding {
         const current = linkedAccountId();
         const rows = switchChoices().map((a) => menuRow(a, accountCache(), current, quotaNote(a.id), () => void switchTo(a)));
         const [logIn, signInAgain] = [canLogIn(), canSignInAgain()].map((on) => (on ? opts.onLogin : undefined));
-        const actions = menuActions({ logIn, signInAgain, signInAgainBusy: opts.busy?.(), signInAnother: canSignInAnother() ? signInAnother : undefined, route: opts.route?.(), address: address() });
+        const actions = menuActions({ logIn, signInAgain, signInAgainBusy: opts.busy?.(), signInAnother: canSignInAnother() ? signInAnother : undefined, route: opts.route?.(), address: opts.runIdentity?.() ? undefined : address() });
         showAccountMenu(rows, actions, deps.showPicker, e);
     };
 

@@ -286,6 +286,9 @@ export function spareBudget(
 /** How much of the name a cut address shows before its domain is worth keeping. */
 const MIN_NAME_CHARS = 4;
 
+/** How long an address is in the account's full form (`shortenEmail`'s default). */
+const FULL_FORM_CHARS = 22;
+
 /**
  * An address cut to `budget` characters in the middle, the ellipsis counted: the start of the local part and the
  * whole domain when the domain fits beside at least four characters of the name ("taylo…@mail.dev"), else the start
@@ -300,6 +303,12 @@ export function middleTruncate(label: string, budget: number): string {
     if (label.endsWith(mark)) {
         const name = label.slice(0, -mark.length);
         return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
+    }
+    // Two accounts can share an address, and the organisation after it tells them apart. The forms wider than the full
+    // one keep it, as the full one does.
+    const shared = /^([^\s@]+@[^\s@]+)( \(.+\))$/.exec(label);
+    if (shared && budget > FULL_FORM_CHARS) {
+        return middleTruncate(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1)) + shared[2];
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
