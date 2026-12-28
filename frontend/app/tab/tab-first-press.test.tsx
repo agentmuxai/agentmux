@@ -21,6 +21,7 @@ vi.mock("@/store/global", async () => {
     return { getApi: () => ({ windows: { setTabAreas: h.setTabAreas } }), modalOpen };
 });
 
+import { Modal, PaneModalScope } from "@/app/element/modal";
 import { useFirstPressOnTabs } from "./tab-first-press";
 import { tabWrapperRefs } from "./tabbar-dnd";
 
@@ -45,6 +46,27 @@ function Strip() {
     );
 }
 
+/** The page's size watchers, which a test sets off itself. */
+const watchers = new Set<Watcher>();
+class Watcher {
+    watched = new Set<Element>();
+    constructor(private changed: () => void) {
+        watchers.add(this);
+    }
+    observe(el: Element) {
+        this.watched.add(el);
+    }
+    unobserve(el: Element) {
+        this.watched.delete(el);
+    }
+    disconnect() {
+        watchers.delete(this);
+    }
+    static resized(el: Element) {
+        for (const watcher of watchers) if (watcher.watched.has(el)) watcher.changed();
+    }
+}
+
 const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 const lastReport = () => h.setTabAreas.mock.calls.at(-1)?.[1];
 const page = () => ({ width: window.innerWidth, height: window.innerHeight });
@@ -52,6 +74,7 @@ const page = () => ({ width: window.innerWidth, height: window.innerHeight });
 beforeEach(() => {
     h.mac = true;
     h.setTabAreas.mockClear();
+    vi.stubGlobal("ResizeObserver", Watcher);
     strip = [80, 0, 600, 36];
     boxes = { a: [80, 4, 200, 32], b: [281, 4, 200, 32], c: [482, 4, 300, 32], d: [783, 4, 200, 32] };
     setTabIds(["a", "b"]);
@@ -61,6 +84,8 @@ afterEach(() => {
     cleanup();
     h.setModalOpen(false);
     tabWrapperRefs.clear();
+    watchers.clear();
+    vi.unstubAllGlobals();
 });
 
 describe("where the tabs are, for a first press on a window that is not in front", () => {
@@ -124,6 +149,53 @@ describe("where the tabs are, for a first press on a window that is not in front
         expect(lastReport()).toEqual({ ...page(), tabs: [boxes.a, boxes.b] });
         unmount();
         expect(lastReport()).toEqual({ ...page(), tabs: [] });
+    });
+
+    it("is nowhere while a dialog of the page's own covers the window, whoever opened it", async () => {
+        const [asks, setAsks] = createSignal(false);
+        const [scope, setScope] = createSignal<"window" | "pane">("window");
+        render(() => (
+            <>
+                <Strip />
+                <PaneModalScope.Provider value={() => document.body}>
+                    <Modal open={asks()} onClose={() => setAsks(false)} scope={scope()}>
+                        Close the tab?
+                    </Modal>
+                </PaneModalScope.Provider>
+            </>
+        ));
+        await frame();
+        setAsks(true);
+        await frame();
+        expect(lastReport()).toEqual({ ...page(), tabs: [] });
+        setAsks(false);
+        await vi.waitFor(() => expect(lastReport()).toEqual({ ...page(), tabs: [boxes.a, boxes.b] }));
+
+        // One inside a pane leaves the strip free.
+        h.setTabAreas.mockClear();
+        setScope("pane");
+        setAsks(true);
+        await frame();
+        expect(h.setTabAreas).not.toHaveBeenCalled();
+    });
+
+    it("is told again when a tab gets another width by itself, a new tab too", async () => {
+        render(() => <Strip />);
+        await frame();
+        boxes.c = [482, 4, 190, 32];
+        setTabIds(["a", "b", "c"]);
+        await frame();
+        for (const id of ["a", "c"]) {
+            boxes[id] = [boxes[id][0], 4, 90, 32];
+            Watcher.resized(tabWrapperRefs.get(id)!);
+            await frame();
+            expect(lastReport()).toEqual({ ...page(), tabs: [boxes.a, boxes.b, boxes.c] });
+        }
+        const gone = tabWrapperRefs.get("c")!;
+        tabWrapperRefs.delete("c");
+        setTabIds(["a", "b"]);
+        await frame();
+        expect([...watchers].some((watcher) => watcher.watched.has(gone))).toBe(false);
     });
 
     it("is told again after the host didn't take it", async () => {

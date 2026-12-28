@@ -10,6 +10,7 @@
 
 import { createEffect, on, onCleanup, onMount, type Accessor } from "solid-js";
 import { MEASURE_REVEAL, measureTask } from "@/app/element/measure-scheduler";
+import { windowModalOpen } from "@/app/element/window-modals";
 import { getApi, modalOpen } from "@/store/global";
 import { isMacOS } from "@/util/platformutil";
 import { tabWrapperRefs } from "./tabbar-dnd";
@@ -50,12 +51,22 @@ export function useFirstPressOnTabs(strip: () => HTMLElement | undefined, tabIds
     onMount(() => {
         const box = strip();
         if (!box) return;
-        const look = measureTask(MEASURE_REVEAL, () => tell(modalOpen() ? [] : shownTabs(box, tabIds())));
-        createEffect(on([tabIds, modalOpen], () => look.request()));
-        // The strip's own size also changes with the window's zoom. Tabs that slide or grow are looked at when they are
-        // there. And once more as the window goes to the back, which is when it matters.
+        const covered = () => modalOpen() || windowModalOpen();
+        const look = measureTask(MEASURE_REVEAL, () => {
+            watchSizes();
+            tell(covered() ? [] : shownTabs(box, tabIds()));
+        });
+        createEffect(on([tabIds, covered], () => look.request()));
+        // The strip's own size also changes with the window's zoom, and a tab's with its name, which can come from
+        // elsewhere while the window is in the back. Tabs that slide or grow are looked at when they are there. And once
+        // more as the window goes to the back, which is when it matters.
         const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => look.request());
-        sizes?.observe(box);
+        const watched = new Set<Element>();
+        const watchSizes = () => {
+            const now = new Set<Element>([box, ...tabIds().flatMap((id) => tabWrapperRefs.get(id) ?? [])]);
+            for (const el of watched) if (!now.has(el)) (sizes?.unobserve(el), watched.delete(el));
+            for (const el of now) if (!watched.has(el)) (sizes?.observe(el), watched.add(el));
+        };
         const onStrip = ["scroll", "transitionend"];
         const onWindow = ["resize", "blur"];
         for (const event of onStrip) box.addEventListener(event, look.request, { passive: true });
