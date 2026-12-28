@@ -387,7 +387,7 @@ fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef, unseen: &Unseen)
     }
     prs.iter()
         .find(|row| row.repo.eq_ignore_ascii_case(&pr.repo) && row.number == pr.number)
-        .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
+        .is_some_and(|row| linked_by_the_hand_in(row, task))
 }
 
 /// An unfinished row this look has not set aside. A missing pull request, or one in a private repository
@@ -528,7 +528,7 @@ fn merge_can_still_accept(
     let Ok(prs) = identity.work_card_prs(work_id) else { return false };
     prs.iter()
         .find(|row| row.repo.eq_ignore_ascii_case(&merging.repo) && row.number == merging.number)
-        .is_some_and(|row| linked_by_the_hand_in(row, &task.item.claimed_by_uid))
+        .is_some_and(|row| linked_by_the_hand_in(row, task))
 }
 
 /// Reopened or sent back at or after the merge: newer word on the task than the merge is.
@@ -549,12 +549,22 @@ fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
 }
 
 /// An id matches the agent who handed the task in. A row from before the id was stored still counts when
-/// its source word is the holder or a hand-in, and does not when it is anything else.
-fn linked_by_the_hand_in(row: &WorkCardPr, handed_in_by: &str) -> bool {
-    if !row.linked_by.is_empty() {
-        return row.linked_by == handed_in_by;
+/// its source word is the holder or a hand-in, and does not when it is anything else. No token on both
+/// sides counts. The row stores no name, so two agents with none are not told apart. A hand-in with no
+/// token also matches a row whose id is that agent's name.
+fn linked_by_the_hand_in(row: &WorkCardPr, task: &BoardTask) -> bool {
+    let uid = task.item.claimed_by_uid.as_str();
+    if row.linked_by.is_empty() {
+        return matches!(row.source.as_str(), "holder" | "hand_in");
     }
-    matches!(row.source.as_str(), "holder" | "hand_in")
+    if row.linked_by == uid && !uid.is_empty() && uid != work_card_prs::NO_AGENT {
+        return true;
+    }
+    let no_token = uid.is_empty() || uid == work_card_prs::NO_AGENT;
+    if row.linked_by == work_card_prs::NO_AGENT && no_token {
+        return true;
+    }
+    uid.is_empty() && row.linked_by.eq_ignore_ascii_case(&task.item.claimed_by)
 }
 
 /// A task's PR merged at `merged_ms`: accept it, if it is still in Review, nobody has brought it back since

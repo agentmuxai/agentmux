@@ -863,6 +863,40 @@ fn a_sibling_is_not_read_when_the_merge_cannot_accept_the_task() {
 }
 
 #[test]
+fn a_holder_with_no_token_is_the_one_who_handed_the_task_in() {
+    let merging = PrRef { repo: "o/engine".into(), number: 7 };
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "", 2500);
+    assert_eq!(s.work_card_prs("t").unwrap()[0].linked_by, work_card_prs::NO_AGENT);
+    hand_in(&s, "t", "ada", "", attempt, 3000);
+    let task = s.work_board_get("t").unwrap().unwrap();
+    assert_eq!((task.item.claimed_by.as_str(), task.item.claimed_by_uid.as_str()), ("ada", ""));
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &merging, true);
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "Ada", 2500);
+    hand_in(&s, "t", "ada", "", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &merging, true);
+
+    let (s, _d) = open_store();
+    filed(&s, "t", "o/app");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "bee", "", 2000);
+    link_as(&s, "t", "o/engine", 7, PrSource::Holder, "ada", 2500);
+    hand_in(&s, "t", "bee", "", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &merging, false);
+}
+
+#[test]
 fn a_github_address_on_the_card_is_that_repository() {
     assert_eq!(owner_and_repo("https://github.com/O/App.git"), Some("o/app".into()));
     assert_eq!(owner_and_repo("https://github.com/o/app"), Some("o/app".into()));
