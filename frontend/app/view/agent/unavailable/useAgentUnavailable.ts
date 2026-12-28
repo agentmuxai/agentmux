@@ -39,6 +39,7 @@ import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { accountsCanAddAnother } from "../providers/add-another-account";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
+import { isKeyAccount } from "../failure/key-accounts";
 import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { waitsForKeyring } from "./keyring-wait";
 import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
@@ -219,7 +220,7 @@ function readFacts(args: {
                   resetsAt: runtime.resets_at,
               }
             : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
-        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status } : { linked: false },
+        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status, key: isKeyAccount(account) } : { linked: false },
         signedOut: opts.signedOut(),
         candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),

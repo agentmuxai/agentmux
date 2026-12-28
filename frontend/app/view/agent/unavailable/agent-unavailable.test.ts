@@ -740,3 +740,14 @@ describe("a spend cap on a harness whose requests nothing can refuse", () => {
         expect(d.secondaries).toContain("reset_spend");
     });
 });
+
+describe("a rejected API key", () => {
+    it("says the key was rejected and offers Connectors, not a sign-in", () => {
+        const state = resolveUnavailable(
+            facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "Work key", status: "invalid", key: true } })
+        );
+        expect(state?.title).toBe("Key rejected");
+        expect(state?.detail).toContain("Replace it in Connectors");
+        expect(state?.primary).toBe("open_accounts");
+    });
+});

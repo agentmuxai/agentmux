@@ -111,7 +111,7 @@ export interface UnavailableFacts {
         resetsAt?: number;
     } | null;
     /** The identity account linked for this agent's provider, if any. */
-    account: { linked: boolean; label?: string; status?: string } | null;
+    account: { linked: boolean; label?: string; status?: string; key?: boolean } | null;
     /** The pane's launch says the provider is not signed in (`loginStatus() === "unauthenticated"`). */
     signedOut: boolean;
     /** Other signed-in accounts this agent could switch to. */
@@ -335,7 +335,7 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         case "sign_in_expired":
             return {
-                sentence: t("unavailable.sentence.signInExpired", { provider }),
+                sentence: t(f.account?.key ? "unavailable.sentence.keyRejected" : "unavailable.sentence.signInExpired", { provider }),
                 suffix: containerSuffix(f),
             };
         case "signed_out":
@@ -466,6 +466,21 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             dismissible: true,
             dismissKey: `no_account:${failure?.at ?? ""}`,
             ...(failure?.stderrTail ? { stderrTail: failure.stderrTail } : {}),
+        };
+    }
+    // A key is not signed in again: it is replaced, in Connectors.
+    if (kind === "sign_in_expired" && f.account?.key) {
+        return {
+            tone: "warning",
+            sigil: "🔑",
+            title: t("unavailable.title.keyRejected"),
+            primary: "open_accounts",
+            secondaries: [...useAccount, "details", "dismiss"],
+            detail: t("unavailable.detail.keyRejected", { provider: f.provider }),
+            codeLine: codeLineOf(failure),
+            dismissible: true,
+            dismissKey: `key_rejected:${failure?.at ?? ""}`,
+            ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         };
     }
     const signedOut = kind === "signed_out";

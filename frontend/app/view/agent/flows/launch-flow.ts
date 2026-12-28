@@ -388,6 +388,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
             return "auth_failed";
         }
         opts.onAuthCheckResult?.(false);
+        if (keyInvalid && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId))) return stopOnRejectedKey(opts, log, notify);
         return finishLaunch(opts, log, setPhase, notify, true);
     }
 
@@ -406,24 +407,9 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const cliSourceTag = cliResult.source === "installed" ? `installed ${provider.npmPackage || provider.id}` : `found: ${cliResult.cli_path}`;
     log("cli", `${cliSourceTag} (${cliResult.version})${cliResult.source === "local_install" ? " [local install]" : ""}`);
 
-    // Update block meta with resolved CLI path and auth env vars.
-    // cmd:env is read by AgentInputCommand when spawning the subprocess —
-    // it must include CLAUDE_CONFIG_DIR (or equivalent) so the subprocess
-    // uses the same isolated auth dir that was validated in Phase 2.
-    // Without this, the subprocess runs without the env var and falls back
-    // to the global ~/.claude/ dir, failing auth silently after login.
-    // Merged into the block's env, not replacing it: this runs on every pane
-    // mount, and a replace dropped the launch's AGENTMUX_AGENT_ID, slug and
-    // git identity (REPORT_FORK_AGENT_ISOLATION_2026_10_12.md F2).
-    await RpcApi.SetMetaCommand(TabRpcClient, {
-        oref,
-        meta: {
-            cmd: cliResult.cli_path,
-            ...(effectiveAuthEnv && Object.keys(effectiveAuthEnv).length > 0
-                ? { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } }
-                : {}),
-        },
-    });
+    await writeCliMeta(blockId, cliResult.cli_path, effectiveAuthEnv);
+
+    if (keyInvalid && !usesOwnModelServer(provider.baseUrlEnvVar, blockEnv(blockId))) return stopOnRejectedKey(opts, log, notify);
 
     // Phase 2: Auth Check → if not authenticated, notify and stop (the user starts login)
     setPhase({ kind: "checking-auth" });
@@ -524,6 +510,34 @@ export function prestartContainerAgent(blockId: string, log: LogFn): void {
     RpcApi.AgentInputCommand(TabRpcClient, { blockid: blockId, message: "", prestart: true }).catch((err: any) =>
         log("container", `pre-start skipped: ${err?.message ?? String(err)}`),
     );
+}
+
+/** Write the resolved CLI and its auth env to the pane's block, for AgentInputCommand to spawn with. */
+async function writeCliMeta(blockId: string, cliPath: string, effectiveAuthEnv: Record<string, string> | undefined): Promise<void> {
+    // cmd:env carries the auth dir the check below validates, or the CLI would fall back to the person's own.
+    // Merged, not replaced: a replace dropped the launch's agent id and git identity (every pane mount runs this).
+    await RpcApi.SetMetaCommand(TabRpcClient, {
+        oref: MOS.makeORef("block", blockId),
+        meta: {
+            cmd: cliPath,
+            ...(effectiveAuthEnv && Object.keys(effectiveAuthEnv).length > 0
+                ? { "cmd:env": { ...blockEnv(blockId), ...effectiveAuthEnv } }
+                : {}),
+        },
+    });
+}
+
+/** A key already known to be refused starts nothing: the start-up turn would only come back refused. */
+async function stopOnRejectedKey(
+    { blockId, provider, onAuthCheckResult }: LaunchFlowOptions,
+    log: LaunchFlowOptions["log"],
+    notify: NonNullable<LaunchFlowOptions["onNotify"]>,
+): Promise<LaunchFlowResult> {
+    onAuthCheckResult?.(false);
+    notify(`The ${provider.displayName} API key was rejected. Replace it in Connectors › Accounts.`, "info", "sign-in");
+    log("auth", "the linked key was rejected: nothing is started");
+    await markLaunchBlockedOnSignIn(blockId);
+    return "auth_failed";
 }
 
 /** Phase 3: register the controller and report how the pane starts (fresh or resumed). */
