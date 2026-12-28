@@ -327,6 +327,26 @@ describe("the board's place across the switch of layouts", () => {
         dispose();
     });
 
+    it("does not take the scroll a new width causes for the person's, when it hears of the width late", () => {
+        const { board, lists, stack, dispose, to } = mount();
+        let width = 300;
+        Object.defineProperty(board, "clientWidth", { configurable: true, get: () => width });
+        to(true);
+        scrolled(board, 4 * CARD);
+        flush();
+        // Widened behind another tab: the page resets the stacked board's scroll, and no observer has been told yet.
+        width = 900;
+        stack(false);
+        scrolled(board, 0);
+        flush();
+
+        to(false);
+        observers.forEach((told) => told());
+        flush();
+        expect(lists[0].scrollTop).toBe(4 * CARD);
+        dispose();
+    });
+
     it("leaves a column that is at its start there", () => {
         const { lists, grow, dispose } = mount();
         const resize = sized(lists[0]);

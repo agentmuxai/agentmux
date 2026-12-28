@@ -156,6 +156,10 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
     const look = () => {
         const el = board();
         for (const scroller of el ? scrolled : []) {
+            // A new width nothing has put right yet (a hidden or barely painted board is told late): where it
+            // stands now is the layout's doing, such as a reset to the start, not the person's.
+            const width = widths.get(scroller);
+            if (width !== undefined && scroller.clientWidth !== width) continue;
             const at = topCard(scroller, el!);
             if (!at) continue;
             const [stage, id, card] = at;
