@@ -479,6 +479,28 @@ pub mod test_support {
         );
     }
 
+    /// [`register_stub`] on a persistent agent whose process was spawned at `spawn_ts_ms`, between turns or in one.
+    pub fn register_spawned(block_id: &str, spawn_ts_ms: i64, turn_active: bool) {
+        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
+        crate::backend::blockcontroller::register_controller(
+            block_id,
+            Arc::new(StubController {
+                block_id: block_id.to_string(),
+                controller_type: BLOCK_CONTROLLER_PERSISTENT.to_string(),
+                status: BlockControllerRuntimeStatus {
+                    blockid: block_id.to_string(),
+                    shellprocstatus: STATUS_RUNNING.to_string(),
+                    spawn_ts_ms: Some(spawn_ts_ms),
+                    turn_active,
+                    ..Default::default()
+                },
+                provenance: None,
+                tracker: None,
+                awaiting_reply: false,
+            }),
+        );
+    }
+
     /// [`register_stub`] on a running persistent agent in a turn that has a request parked for the user.
     pub fn register_awaiting(block_id: &str) {
         use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
@@ -936,6 +958,57 @@ mod tests {
         let unblocked = insert_block(&store, &[]);
         test_support::register_stub(&unblocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
         assert_eq!(current_state_at(&store, &unblocked, 9_000), Some(AgentState::Idle));
+    }
+
+    /// `agent.open` can start the CLI before the pane's sign-in check: a process older than the mark says nothing against it,
+    /// and one started after it does. Without this the agent read as idle and a message started a turn bound to be refused.
+    #[test]
+    fn a_launch_mark_newer_than_the_running_process_is_signed_out_and_an_older_one_is_not() {
+        let store = store();
+        let at = 5_000_u64;
+        let marked = || {
+            insert_block(
+                &store,
+                &[
+                    (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                    (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(at)),
+                ],
+            )
+        };
+        let older_process = marked();
+        test_support::register_spawned(&older_process, 4_000, false);
+        assert_eq!(current_state_at(&store, &older_process, 9_000), Some(AgentState::SignedOut));
+        let unavailable = unavailable_of_block(&store, None, &older_process, 9_000).expect("unavailable");
+        assert_eq!((unavailable.code, unavailable.since_ms), (FailureClass::Auth, at));
+
+        let newer_process = marked();
+        test_support::register_spawned(&newer_process, 6_000, false);
+        assert_eq!(current_state_at(&store, &newer_process, 9_000), Some(AgentState::Idle));
+
+        let in_a_turn = marked();
+        test_support::register_spawned(&in_a_turn, 4_000, true);
+        assert_eq!(current_state_at(&store, &in_a_turn, 9_000), Some(AgentState::Working));
+
+        for b in [&older_process, &newer_process, &in_a_turn] {
+            blockcontroller::delete_controller(b);
+        }
+    }
+
+    /// A turn that succeeds is proof of a sign-in: a mark left behind must not make the agent read signed out after it.
+    #[test]
+    fn a_clean_turn_drops_the_launch_mark() {
+        let store = std::sync::Arc::new(store());
+        let blocked = insert_block(
+            &store,
+            &[
+                (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(5_000_u64)),
+            ],
+        );
+        crate::backend::limit_evidence::clean_turn(&blocked, &Some(store.clone()), &None);
+        let block = store.must_get::<crate::backend::obj::Block>(&blocked).expect("block");
+        assert!(!launch_blocked_on_sign_in(&block));
+        assert!(block.meta.get(LAUNCH_BLOCKED_AT_META_KEY).is_none());
     }
 
     #[test]
