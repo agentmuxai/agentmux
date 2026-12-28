@@ -1107,4 +1107,96 @@ describe("useAgentUnavailable", () => {
             for (const dispose of disposers) dispose();
         }
     });
+
+    it("while the API is still unchecked during a running turn, says the held message goes out by itself without releasing early", async () => {
+        const disposers: Array<() => void> = [];
+        try {
+            const unknownDelivered: string[] = [];
+            const unknownHold = createRoot((dispose) => {
+                disposers.push(dispose);
+                const [working, setWorking] = createSignal(true);
+                const [stored, setStored] = createSignal<HeldInput[]>([]);
+                const offline = createOfflineInput({
+                    retrying: () => false,
+                    api: () => "unknown",
+                    ready: () => true,
+                    working,
+                    document: () => [],
+                    send: async (text) => {
+                        unknownDelivered.push(text);
+                    },
+                    deliver: async (text) => {
+                        unknownDelivered.push(text);
+                        return "accepted";
+                    },
+                    stop: () => {},
+                    storage: { held: stored, saveHeld: setStored },
+                    lock: keyedLock(new Map(), "b1-unknown"),
+                    now: () => NOW,
+                });
+                return { offline, setWorking };
+            });
+            await unknownHold.offline.submit("while api unchecked");
+            const c = mount({
+                offline: { ...unknownHold.offline, apiRetry: () => null },
+            });
+            c.setTurnPhase({ kind: "Streaming" });
+            await vi.advanceTimersByTimeAsync(0);
+            expect(c.result().view()?.descriptor.kind).toBe("held_waiting");
+            expect(c.result().view()?.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+            // Even if the pane goes idle while API is still unchecked, releaseOne still respects holding().
+            unknownHold.setWorking(false);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(unknownDelivered).toEqual([]);
+        } finally {
+            for (const dispose of disposers) dispose();
+        }
+    });
+
+    it("while a held message begins releasing before turnPhase updates, does not flash the idle panel or Send now", async () => {
+        const disposers: Array<() => void> = [];
+        try {
+            let resolveRelease!: (outcome: DeliveryOutcome) => void;
+            const releaseRace = createRoot((dispose) => {
+                disposers.push(dispose);
+                const [retrying, setRetrying] = createSignal(true);
+                const [stored, setStored] = createSignal<HeldInput[]>([]);
+                const offline = createOfflineInput({
+                    retrying,
+                    api: () => "online",
+                    ready: () => true,
+                    working: () => false,
+                    document: () => [],
+                    send: async () => {},
+                    deliver: () =>
+                        new Promise<DeliveryOutcome>((resolve) => {
+                            resolveRelease = resolve;
+                        }),
+                    stop: () => {},
+                    storage: { held: stored, saveHeld: setStored },
+                    lock: keyedLock(new Map(), "b1-release-race"),
+                    now: () => NOW,
+                });
+                return { offline, setRetrying };
+            });
+            await releaseRace.offline.submit("first releasing");
+            await releaseRace.offline.submit("second still waiting");
+            const c = mount({
+                offline: { ...releaseRace.offline, apiRetry: () => null },
+            });
+            // Keep turnPhase Idle to model the gap before TurnStart reaches the reducer.
+            c.setTurnPhase({ kind: "Idle" });
+            releaseRace.setRetrying(false);
+            await vi.advanceTimersByTimeAsync(0);
+            const midRelease = c.result().view()!;
+            expect(midRelease.descriptor.kind).toBe("held_waiting");
+            expect(midRelease.descriptor.sentence).toBe("This message goes out when the current turn ends.");
+            expect(midRelease.primary).toBeUndefined();
+            expect(midRelease.onSendNow).toBeUndefined();
+            resolveRelease("accepted");
+            await vi.advanceTimersByTimeAsync(0);
+        } finally {
+            for (const dispose of disposers) dispose();
+        }
+    });
 });

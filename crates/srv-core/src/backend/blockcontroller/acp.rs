@@ -760,7 +760,7 @@ impl AcpController {
             // The turn is reserved in the same lock hold that reads the session id, so `start_fresh_session`, which
             // checks for an idle turn under this lock, either sees the turn as active and refuses, or runs first and
             // leaves no session here, so the message below waits for the next launch (#47458).
-            let (session_id, prompt_id, message) = {
+            let (session_id, prompt_id, message, dropped_retry) = {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
@@ -799,7 +799,9 @@ impl AcpController {
                         // What waited for a turn that has since ended goes ahead of this message in one prompt.
                         // `/compact` goes alone, as a command.
                         let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
-                        (sid, prompt_id, message)
+                        let dropped_retry = inner.busy_retry.take().is_some();
+                        if dropped_retry { inner.busy_retry_dropped = true; }
+                        (sid, prompt_id, message, dropped_retry)
                     }
                     None if inner.session_failed => {
                         return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
@@ -822,7 +824,9 @@ impl AcpController {
                     }
                 }
             };
-            outcome = self.send_prompt(&session_id, prompt_id, message)?;
+            let send_result = self.send_prompt(&session_id, prompt_id, message);
+            if dropped_retry { crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id); }
+            outcome = send_result?;
         }
 
         if let Some(sig) = input.sig_name {
