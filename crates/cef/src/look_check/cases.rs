@@ -14,9 +14,10 @@ use serde_json::{json, Value};
 
 use super::site::{Site, COOKIE, STORED};
 use super::PANE;
-use crate::browser_api::act::{self, SnapshotReq};
+use crate::browser_api::act::{self, FindReq, SnapshotReq};
 use crate::browser_api::cdp::{subscribe, CdpSession};
 use crate::browser_api::read_script::{Limits, ReadReq};
+use crate::browser_api::snapshot::ElementQuery;
 use crate::browser_api::{page_state, read_script, watch};
 use crate::state::AppState;
 
@@ -433,6 +434,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_word_that_isnt_drawn_goes_by_the_wide_rule("", DRAWN_OR_NOT).await;
     c.a_read_only_field_goes_by_the_wide_rule().await;
     c.a_picture_shows_no_word_that_a_snapshot_withholds().await;
+    c.a_word_that_is_withheld_is_in_no_name_around_it().await;
     c.a_fixed_box_is_drawn_where_the_screen_is("").await;
     c.a_page_made_larger_changes_nothing().await;
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
@@ -815,6 +817,39 @@ impl Check {
                 let watched = self.watch(1.0).await;
                 self.expect(watched.is_ok() && picture.vault_values == 0, &format!("and the page can be watched: a word {what}"), &watched);
             }
+        }
+    }
+
+    /// The browser names a heading, a link, a button and a labelled field from what is in them.
+    async fn a_word_that_is_withheld_is_in_no_name_around_it(&mut self) {
+        const KEY: &str = "mAde-Up_0nce-4f8Zq2Lr7Vx";
+        const PLAIN: &str = "made_up_plain_silver_river";
+        let split = "<i>mAde-Up_0n</i><i>ce-4f8Zq2</i><i>Lr7Vx</i>";
+        let words = [("a key", KEY, KEY, false), ("a key in pieces", split, KEY, false), ("a word with a filter", "<i style='filter:blur(1px)'>made_up_plain_silver_river</i>", PLAIN, false), ("a drawn word", PLAIN, PLAIN, true)];
+        let places = [("heading", "<h2>Run <code>WORD</code></h2>"), ("link", "<a href=#x>Run <code>WORD</code></a>"), ("button", "<button>Run <code>WORD</code></button>"), ("checkbox", "<label><input type=checkbox>Run <code>WORD</code></label>")];
+        for (what, html, word, shown) in words {
+            for (role, place) in places {
+                self.open("/still").await;
+                self.page(&format!("document.body.insertAdjacentHTML('beforeend', {:?})", place.replace("WORD", html))).await;
+                let snapshot = self.snapshot().await;
+                let pieces = [&word[..8], &word[12..20]];
+                let given = pieces.iter().any(|p| snapshot.contains(p));
+                self.expect(given == shown && snapshot.contains(&format!("{role} \"Run ")), &format!("{} in the name of a {role} around it: {what}", if shown { "given" } else { "not given" }), &snapshot);
+                let ask = FindReq { block_id: PANE.to_string(), query: ElementQuery { role: Some(role.to_string()), name: word[..8].to_string(), ..Default::default() } };
+                let (_, found) = act::find_route(State(self.state.clone()), Json(ask)).await;
+                let found = json!(found.0);
+                self.expect(found["ok"] == true && (found.pointer("/data/total").and_then(Value::as_u64) == Some(u64::from(shown))), &format!("and {} by a piece of it: a {role} around {what}", if shown { "found" } else { "not found" }), &found);
+            }
+        }
+        self.open("/still").await;
+        self.page(&format!("document.body.insertAdjacentHTML('beforeend', `<h2>Run <input readonly value={KEY}></h2>`)")).await;
+        let snapshot = self.snapshot().await;
+        self.expect(!snapshot.contains("mAde-Up") && snapshot.contains("heading \"Run"), "not given in the name of a heading around it: the value of a read-only field", &snapshot);
+        for name in [format!("Copy:{KEY}"), format!("Copy:{PLAIN}"), format!("Copy {KEY}")] {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', `<div><b>{KEY}</b> <button aria-label='{name}'>c</button></div>`)")).await;
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("mAde-Up") && snapshot.contains("text \"[secret"), &format!("a key beside a Copy button isn't given, the button named {name}"), &snapshot);
         }
     }
 
