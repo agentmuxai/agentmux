@@ -615,6 +615,21 @@ impl AcpController {
         inner.stop_asked &= status != STATUS_RUNNING;
     }
 
+    /// Tells the process it is ending, before it is killed. ACP has no `shutdown` request (that is LSP's): a harness answers
+    /// it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
+    /// `exit` notification has no answer. The harness may leave as soon as it reads it, so the turn it cuts off and the
+    /// stop that was asked for are on record first.
+    fn tell_harness_it_is_ending(&self) {
+        self.health_monitor.note_turn_cut_off();
+        let mut inner = self.inner.lock().unwrap();
+        inner.stop_asked |= inner.kill_tx.is_some();
+        if let Some(ref tx) = inner.stdin_tx {
+            if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
+                tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
+            }
+        }
+    }
+
     pub(crate) fn exit_was_asked_for(&self) -> bool {
         self.inner.lock().unwrap().stop_asked
     }
@@ -1280,20 +1295,9 @@ impl Controller for AcpController {
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
-        // Tell the process it is ending, before killing it. ACP has no `shutdown` request (that is LSP's): a harness answers
-        // it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
-        // `exit` notification has no answer.
-        {
-            let inner = self.inner.lock().unwrap();
-            if let Some(ref tx) = inner.stdin_tx {
-                if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
-                    tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
-                }
-            }
-        }
+        self.tell_harness_it_is_ending();
 
         // Kill the process
-        self.health_monitor.note_turn_cut_off();
         let (kill_tx, vertex_reservations, vertex_usage, refusal) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
