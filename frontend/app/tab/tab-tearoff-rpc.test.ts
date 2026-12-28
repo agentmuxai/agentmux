@@ -14,6 +14,7 @@ const api = {
     openWindowAtPosition: vi.fn(),
     tearOffSCMoveHandshake: vi.fn(),
     tabDropTaken: vi.fn(),
+    liveFollowEnd: vi.fn(),
 };
 vi.mock("@/store/global", () => ({ getApi: () => api }));
 
@@ -38,7 +39,8 @@ vi.mock("@/app/drag/CrossWindowDragMonitor", () => ({
     setCurrentDragPayload: (...a: unknown[]) => setCurrentDragPayload(...a),
 }));
 vi.mock("./tab-grab-offset", () => ({ tabAnchorOffset: () => null }));
-vi.mock("@/util/platformutil", () => ({ isWindows: () => false, isMacOS: () => true }));
+const platform = vi.hoisted(() => ({ windows: false }));
+vi.mock("@/util/platformutil", () => ({ isWindows: () => platform.windows, isMacOS: () => !platform.windows, isLinux: () => false }));
 vi.mock("@/app/drag/tearoff-snapshot", () => ({ takeWindowTabSnapshot: vi.fn() }));
 vi.mock("@/util/logger", () => ({ Logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() } }));
 
@@ -61,11 +63,16 @@ describe("tab tear-off on release", () => {
         tearOffTab.mockResolvedValue("ws-new");
         restoreTornOffTab.mockResolvedValue(undefined);
         api.tabDropTaken.mockResolvedValue(false);
+        api.liveFollowEnd.mockResolvedValue(undefined);
+        platform.windows = false;
     });
 
-    it("leaves the tab alone when another window takes it", async () => {
+    it.each([false, true])("leaves the tab alone when another window takes it (Windows: %s)", async (windows) => {
+        platform.windows = windows;
         api.tabDropTaken.mockResolvedValue(true);
         await tearOff();
+        // Windows: the picture of the window that would have opened goes too.
+        expect(api.liveFollowEnd).toHaveBeenCalledTimes(windows ? 1 : 0);
         expect(api.tabDropTaken).toHaveBeenCalledWith("tab-1");
         expect(tearOffTab).not.toHaveBeenCalled();
     });
