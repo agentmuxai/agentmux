@@ -3,7 +3,8 @@
 
 /**
  * macOS: the first press on a window that is not in front only brings it forward, so that a click meant for the window
- * presses nothing in it. A tab is the exception, as in Chrome: it is picked, and dragged, with that same press. The
+ * presses nothing in it. A tab is the exception, as in Chrome: it is picked, and dragged, with that same press; its
+ * close button is not, so a click that was only to bring the window forward closes nothing. The
  * host answers macOS for the page before the page hears of the press (`ui_tasks/first_press.rs`), so it has to know
  * beforehand where the tabs are. It takes what it was told only for a page of the same size.
  */
@@ -17,14 +18,18 @@ import { tabWrapperRefs } from "./tabbar-dnd";
 
 type Area = [left: number, top: number, width: number, height: number];
 
-/** Where the tabs `tabIds` are on the page, as far as `strip` shows them. */
+/** Where the tabs `tabIds` are on the page, as far as `strip` shows them, each up to its close button. */
 function shownTabs(strip: HTMLElement, tabIds: string[]): Area[] {
     const box = strip.getBoundingClientRect();
     return tabIds.flatMap((id): Area[] => {
-        const tab = tabWrapperRefs.get(id)?.getBoundingClientRect();
-        if (!tab) return [];
+        const el = tabWrapperRefs.get(id);
+        if (!el) return [];
+        const tab = el.getBoundingClientRect();
+        // It has its place also while it is not shown.
+        const close = el.querySelector(".ui-close")?.getBoundingClientRect();
+        const end = close && close.width > 0 ? Math.min(close.left, tab.right) : tab.right;
         const left = Math.max(tab.left, box.left);
-        const width = Math.min(tab.right, box.right) - left;
+        const width = Math.min(end, box.right) - left;
         return width > 0 && tab.height > 0 ? [[left, tab.top, width, tab.height]] : [];
     });
 }

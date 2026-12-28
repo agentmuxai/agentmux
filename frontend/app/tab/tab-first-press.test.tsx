@@ -32,6 +32,8 @@ const placed = ([left, top, width, height]: Box) => ({ left, top, width, height,
 /** The strip and its tabs, where the test puts them. */
 let strip: Box;
 let boxes: Record<string, Box>;
+/** The close buttons that have a place, by tab. */
+let closes: Record<string, Box>;
 let stripEl: HTMLDivElement;
 const [tabIds, setTabIds] = createSignal<string[]>([]);
 
@@ -40,7 +42,9 @@ function Strip() {
     return (
         <div ref={(el) => ((stripEl = el), (el.getBoundingClientRect = () => placed(strip)))}>
             {tabIds().map((id) => (
-                <div ref={(el) => (tabWrapperRefs.set(id, el), (el.getBoundingClientRect = () => placed(boxes[id])))} />
+                <div ref={(el) => (tabWrapperRefs.set(id, el), (el.getBoundingClientRect = () => placed(boxes[id])))}>
+                    <button class="ui-close" ref={(el) => (el.getBoundingClientRect = () => placed(closes[id] ?? [0, 0, 0, 0]))} />
+                </div>
             ))}
         </div>
     );
@@ -77,6 +81,7 @@ beforeEach(() => {
     vi.stubGlobal("ResizeObserver", Watcher);
     strip = [80, 0, 600, 36];
     boxes = { a: [80, 4, 200, 32], b: [281, 4, 200, 32], c: [482, 4, 300, 32], d: [783, 4, 200, 32] };
+    closes = {};
     setTabIds(["a", "b"]);
 });
 
@@ -93,6 +98,20 @@ describe("where the tabs are, for a first press on a window that is not in front
         render(() => <Strip />);
         await frame();
         expect(h.setTabAreas.mock.calls).toEqual([["main", { ...page(), tabs: [boxes.a, boxes.b] }]]);
+    });
+
+    it("leaves out a tab's close button, shown or not: a click that brings the window forward closes nothing", async () => {
+        closes = { a: [256, 12, 16, 16], b: [457, 12, 16, 16] };
+        render(() => <Strip />);
+        await frame();
+        expect(lastReport()).toEqual({ ...page(), tabs: [[80, 4, 176, 32], [281, 4, 176, 32]] });
+
+        // All but the close button of the first one is scrolled away.
+        boxes.a = [-110, 4, 200, 32];
+        closes.a = [66, 12, 16, 16];
+        stripEl.dispatchEvent(new Event("scroll"));
+        await frame();
+        expect(lastReport()).toEqual({ ...page(), tabs: [[281, 4, 176, 32]] });
     });
 
     it("leaves out what is scrolled out of the strip", async () => {

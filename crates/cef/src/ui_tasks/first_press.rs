@@ -16,7 +16,7 @@ use std::sync::Mutex;
 pub(crate) struct TabAreas {
     width: f64,
     height: f64,
-    /// Each tab: left, top, width, height.
+    /// Each tab, up to its close button: left, top, width, height.
     tabs: Vec<(f64, f64, f64, f64)>,
 }
 
@@ -172,10 +172,11 @@ mod tests {
 
     const PAGE: (f64, f64) = (1200.0, 800.0);
 
-    /// Two tabs, 6 px below the top, with the window's own buttons before them and 780 px of free strip after them.
+    /// Two tabs up to their close buttons, 6 px below the top, with the window's own buttons before them and the free
+    /// strip after them.
     fn two_tabs() -> TabAreas {
         serde_json::from_value(serde_json::json!({
-            "width": 1200, "height": 800, "tabs": [[80, 6, 150, 28], [231, 6, 189.5, 28]],
+            "width": 1200, "height": 800, "tabs": [[80, 6, 126, 28], [231, 6, 165.5, 28]],
         }))
         .unwrap()
     }
@@ -184,8 +185,9 @@ mod tests {
     fn only_a_press_on_a_tab_is_the_pages() {
         report("only-tabs", two_tabs());
         let on = |x, y| on_a_tab("only-tabs", PAGE, (x, y));
-        assert!(on(81.0, 7.0) && on(155.0, 20.0) && on(229.0, 33.0), "the first tab");
-        assert!(on(415.0, 20.0), "the second tab, at its close button");
+        assert!(on(81.0, 7.0) && on(155.0, 20.0) && on(205.0, 33.0), "the first tab");
+        assert!(on(390.0, 20.0), "the second tab");
+        assert!(!on(215.0, 20.0) && !on(410.0, 20.0), "their close buttons: that press only brings the window forward");
         assert!(!on(230.5, 20.0), "between the two");
         assert!(!on(40.0, 20.0), "the window's own buttons");
         assert!(!on(700.0, 20.0), "the free part of the strip still moves the window");
