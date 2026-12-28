@@ -257,8 +257,8 @@ fn reopens_verb_slot(word: &str) -> bool {
 /// "!", ":", "&", a lone "-", and a sentence break stay their own words. "/" ,
 /// "(" and an apostrophe split a word so "workflow's" and "publish/cargo" still
 /// match. A hyphen in the middle stays, so "re-run" is one word.
-fn words_of(clause: &str) -> Vec<&str> {
-    let mut words = Vec::new();
+fn words_of<'a>(clause: &'a str) -> Vec<&'a str> {
+    let mut words: Vec<&'a str> = Vec::new();
     for (i, piece) in clause.split("&&").enumerate() {
         if i > 0 {
             words.push("&&");
@@ -270,7 +270,7 @@ fn words_of(clause: &str) -> Vec<&str> {
     words
 }
 
-fn push_word(word: &str, words: &mut Vec<&str>) {
+fn push_word<'a>(word: &'a str, words: &mut Vec<&'a str>) {
     let mut rest = word;
     while let Some(idx) = rest.find(['!', ':', '&', '/', '(', '\'', ',', ';']) {
         push_bare(&rest[..idx], words);
@@ -292,7 +292,7 @@ fn push_word(word: &str, words: &mut Vec<&str>) {
     }
 }
 
-fn push_bare(word: &str, words: &mut Vec<&str>) {
+fn push_bare<'a>(word: &'a str, words: &mut Vec<&'a str>) {
     if !word.is_empty() && word.chars().all(|c| c == '-') {
         words.push("-");
         return;
