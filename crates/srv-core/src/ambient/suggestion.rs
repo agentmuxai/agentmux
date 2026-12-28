@@ -138,15 +138,18 @@ impl Requests {
 }
 
 /// Words that, by themselves, do not say what the work is. A short "yes" is the
-/// same as "continue": nothing is suggested from it.
+/// same as "continue": nothing is suggested from it. A word that is only digits
+/// counts the same way.
 const APPROVAL_WORDS: &[&str] = &[
     "yes", "y", "yeah", "yep", "yup", "ok", "okay", "k", "continue", "go", "ahead", "on", "looks", "look", "good",
     "sounds", "sound", "do", "it", "that", "please", "thanks", "thank", "you", "lgtm", "sure", "fine", "to", "me",
+    "proceed", "for", "green", "light", "great", "all",
 ];
 const APPROVAL_MAX_WORDS: usize = 6;
 
 fn is_approval_word(word: &str) -> bool {
-    APPROVAL_WORDS.iter().any(|known| word.eq_ignore_ascii_case(known))
+    word.chars().all(|c| c.is_ascii_digit())
+        || APPROVAL_WORDS.iter().any(|known| word.eq_ignore_ascii_case(known))
 }
 
 /// Whether the current request says what is being worked on. A greeting, a nudge,
@@ -253,6 +256,22 @@ mod tests {
             assert!(!shows_the_work(request), "{request}");
         }
         for request in ["fix the login bug", "show me the release notes", "yes, publish the notes", "look at the tests"] {
+            assert!(shows_the_work(request), "{request}");
+        }
+    }
+
+    #[test]
+    fn proceed_green_light_and_a_bare_number_do_not_show_the_work() {
+        for request in ["yes proceed", "proceed do it", "go for it", "green light", "yes to 1,2,3", "yes great", "all good"] {
+            assert!(!shows_the_work(request), "{request}");
+        }
+        for request in [
+            "proceed with the login fix",
+            "green light the merge",
+            "great, fix the login",
+            "fix all the login bugs",
+            "fix bug 12",
+        ] {
             assert!(shows_the_work(request), "{request}");
         }
     }

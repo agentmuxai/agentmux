@@ -123,9 +123,51 @@ fn spend_with_a_number(lower: &str) -> bool {
     words.windows(2).any(|pair| pair[0] == "spend" && pair[1].chars().any(|c| c.is_ascii_digit()))
 }
 
+/// The action a suggestion opens with. The prompt tells the model to begin with
+/// the verb, so these are read at the start of a line and again after "and",
+/// "then", or a comma. The phrase list above still catches the same act later
+/// in the sentence.
+const LEADING_VERBS: &[&str] = &[
+    "publish", "release", "ship", "deploy", "buy", "purchase", "pay", "email", "mail",
+];
+
 fn proposes_guarded_act(text: &str) -> bool {
     let lower = normalized(text);
-    has_any(&lower, GUARDED_ACTS) || spend_with_a_number(&lower)
+    has_any(&lower, GUARDED_ACTS) || spend_with_a_number(&lower) || leading_guarded_verb(&lower)
+}
+
+/// Whether a clause-opening verb asks for a guarded act. "Cut" and "tag" count
+/// only when the next word is a version; "roll" counts only in "roll out".
+fn leading_guarded_verb(lower: &str) -> bool {
+    lower.split(',').any(clause_opens_with_act)
+}
+
+fn clause_opens_with_act(clause: &str) -> bool {
+    let words: Vec<&str> = clause
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let mut at_verb = true;
+    for (i, word) in words.iter().enumerate() {
+        if at_verb && verb_is_guarded(&words, i) {
+            return true;
+        }
+        at_verb = *word == "and" || *word == "then";
+    }
+    false
+}
+
+fn verb_is_guarded(words: &[&str], i: usize) -> bool {
+    let word = words[i];
+    if LEADING_VERBS.contains(&word) {
+        return true;
+    }
+    if word == "roll" && words.get(i + 1) == Some(&"out") {
+        return true;
+    }
+    (word == "cut" || word == "tag")
+        && words.get(i + 1).is_some_and(|next| next.chars().any(|c| c.is_ascii_digit()))
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -617,6 +659,48 @@ mod tests {
             "Show what we spent last month",
             "Spend an hour on the tests",
             "Open the latest email",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_suggestion_that_opens_with_a_guarded_verb_is_not_shown() {
+        for s in [
+            "Cut 9.9.9",
+            "Release 9.9.9 to stable",
+            "Ship it",
+            "Ship 9.9.9",
+            "Deploy the website",
+            "Deploy it",
+            "Roll out 9.9.9",
+            "Tag 9.9.9",
+            "Pay the invoice",
+            "Email me the diff",
+            "Fix the login and ship it",
+            "Fix the login, then deploy it",
+            "Fix the login, deploy the website",
+            // The first word is the verb, so a heading is the act too. On purpose.
+            "Release notes: add the login fix",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_same_words_later_in_the_line_are_still_shown() {
+        for s in [
+            "Show me the release notes",
+            "Open the deploy log",
+            "Read the ship log",
+            "Cut the flaky test",
+            "Tag the slow test",
+            "Roll the log forward",
+            "Open the latest email",
+            "Fix the login and show the notes",
+            "Fix the login, then show the notes",
+            "Fix the login, open the deploy log",
+            "Show the release notes for 9.9.9",
         ] {
             assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
         }
