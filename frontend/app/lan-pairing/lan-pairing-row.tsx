@@ -121,7 +121,7 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
     );
 }
 
-export function PairedRow(props: {
+type PairedRowProps = {
     p: Pairing;
     actor: PairingActor;
     /** This machine's agents, for Share; without them there is no Share. */
@@ -130,7 +130,9 @@ export function PairedRow(props: {
     names?: ShareAgent[];
     /** What my computers may do here; a row of my own computer opens its ticks. */
     computers?: Computers;
-}): JSX.Element {
+};
+
+export function PairedRow(props: PairedRowProps): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
     const [notShared, setNotShared] = createSignal<string[]>([]);
