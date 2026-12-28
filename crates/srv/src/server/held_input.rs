@@ -64,6 +64,8 @@ pub(crate) struct Typed {
     pub files: Vec<AttachmentRef>,
     /// It had more files, which can't be told or are gone.
     pub lost_files: bool,
+    /// The id its pane sent it with: a message held for an outage can be on its way and still held.
+    pub sent_as: Option<String>,
 }
 
 /// What is held for this block's agent, oldest first: Shut down puts it back in the message box, as the block goes.
@@ -72,7 +74,8 @@ pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<Typed> {
         let named = m.get("attachments").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         let files: Vec<_> = named.iter().filter_map(|f| AttachmentRef::deserialize(f).ok()).collect();
         let text = m.get("text").and_then(Value::as_str).unwrap_or_default().to_string();
-        Typed { text, lost_files: files.len() < named.len(), files }
+        let sent_as = m.get("sentAs").and_then(Value::as_str).map(str::to_string);
+        Typed { text, lost_files: files.len() < named.len(), files, sent_as }
     };
     held_messages(meta).into_iter().flatten().map(typed).collect()
 }

@@ -190,3 +190,37 @@ async fn without_a_move_a_held_message_is_like_any_other() {
         }
     }
 }
+
+/// A message the pane held for an outage goes out by itself as the turn ends, so its send comes during the move or right after
+/// it. It is in the message box of the new pane once, the old pane holds it no more, and nothing starts there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
+    let state = test_state();
+    let told = told(&state);
+    for (kind, during) in KINDS.into_iter().flat_map(|kind| [(kind, true), (kind, false)]) {
+        let Some((agent, holder, here)) = in_a_turn_there(&state, kind).await else { return };
+        // The draft takes a held message only for an agent it knows.
+        let mut def = crate::backend::storage::agents::test_agent_def(&agent.uid, "Holder", "claude", "host", 1, "");
+        state.mstore.agent_def_insert(&mut def).unwrap();
+        let text = format!("{kind} {during}");
+        let row = serde_json::json!({ "id": "m1", "text": text, "heldAt": 1, "unconfirmed": true, "sentAs": format!("id-{text}") });
+        state.mstore.set_person_text(&holder, "agent:held_input", Some(serde_json::json!({ "agentId": agent.uid, "messages": [row] }))).unwrap();
+        let moving = move_to(&state, &here);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        if during {
+            send(&state, &holder, &text, false).await.unwrap_or_else(|e| panic!("{text}: {e}"));
+        }
+        in_a_turn(&holder, false);
+        moving.await.unwrap().unwrap();
+        if !during {
+            send(&state, &holder, &text, false).await.unwrap_or_else(|e| panic!("{text}: {e}"));
+        }
+        assert_eq!(boxes(&told), [(here.clone(), text.clone())], "{text}");
+        let left = state.mstore.get::<Block>(&holder).unwrap().unwrap();
+        assert!(crate::server::held_input::held_typed(&left.meta).is_empty(), "{text}");
+        assert_ne!(status(&holder), "running", "{text}");
+        let starts = if kind == "subprocess" { 1 } else { 2 };
+        assert_eq!(agent.starts(starts).await, starts, "{text}");
+        end(&[&here, &holder]);
+    }
+}

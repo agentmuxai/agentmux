@@ -128,6 +128,15 @@ describe("confirmedSend", () => {
         expect(h.sinks.size).toBe(0);
     });
 
+    it("says which id the message goes by before it goes", async () => {
+        const h = harness("accepted");
+        const onSent = vi.fn();
+        const answer = h.deliver("hi", undefined, undefined, onSent);
+        expect(onSent.mock.calls).toEqual([["m1"]]);
+        await answer;
+        expect(onSent).toHaveBeenCalledTimes(1);
+    });
+
     it("is false when the send path rejected it or lost it", async () => {
         await expect(harness("rejected").deliver("hi")).resolves.toBe("rejected");
     });
@@ -210,7 +219,7 @@ function makePane(
     const accepts: DeliveryOutcome[] = [];
     /** The late-answer callback of each delivery that came back `unknown`. */
     const late: ((accepted: boolean) => void)[] = [];
-    const deliver = vi.fn(async (text: string, _attachments?: unknown, onLate?: (accepted: boolean) => void): Promise<DeliveryOutcome> => {
+    const deliver = vi.fn(async (text: string, _attachments?: unknown, onLate?: (accepted: boolean) => void, _onSent?: (id: string) => void): Promise<DeliveryOutcome> => {
         const outcome = accepts.length > 0 ? accepts.shift()! : "accepted";
         if (outcome !== "rejected") sent.push(text);
         if (outcome === "unknown" && onLate) late.push(onLate);
@@ -247,6 +256,7 @@ function makePane(
         setApi,
         setReady,
         setWorking,
+        setHeld,
         setDoc: (d: DocumentNode[]) => {
             doc = d;
         },
@@ -287,6 +297,24 @@ describe("held input", () => {
         p.setApi("online");
         await flush();
         expect(p.sent).toEqual(["one", "two"]);
+        p.dispose();
+    });
+
+    it("is stored with the id of its send, and is not called held when it went with the agent meanwhile", async () => {
+        const p = makePane({ api: "offline" });
+        await p.ui.submit("one");
+        let settle!: (outcome: DeliveryOutcome) => void;
+        p.deliver.mockImplementationOnce((_text, _attachments, _onLate, onSent) => {
+            onSent?.("send-1");
+            return new Promise((resolve) => (settle = resolve));
+        });
+        p.setApi("online");
+        await flush();
+        expect(p.store.held).toMatchObject([{ text: "one", unconfirmed: true, sentAs: "send-1" }]);
+        p.setHeld([]);
+        settle("rejected");
+        await flush();
+        expect([p.ui.notices(), p.store.held, p.ui.releasing()]).toEqual([[], [], false]);
         p.dispose();
     });
 

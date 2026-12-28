@@ -80,7 +80,11 @@ impl Drop for Leaving {
 /// ordinary one. Otherwise nothing is to start there: srv has the message (`Ok`), or it was not the person's (`Err`).
 pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option<Result<(), String>> {
     let persons = cmd.hidden != Some(true) && cmd.system != Some(true);
-    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false };
+    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false, sent_as: cmd.message_id.clone() };
+    if persons && cmd.message_id.as_deref().is_some_and(return_typed::went_before_it_came) {
+        tracing::info!(block_id = %cmd.blockid, "on its way while the agent left: it went with the agent already");
+        return Some(Ok(()));
+    }
     let kept = leaving().get_mut(&cmd.blockid).map(|going| {
         if persons {
             going.kept.push((cmd.message_id.clone(), typed()));

@@ -925,7 +925,7 @@ pub struct ResumeRetryEvent {
 pub struct ReturnedMessage {
     pub text: String,
     pub files: Vec<crate::backend::rpc_types::AttachmentRef>,
-    /// The pane held it for an outage. Not set: it waited in the agent's queue.
+    /// The pane held it for an outage, and holds it no more. Not set: it waited in the agent's queue.
     pub held: bool,
 }
 

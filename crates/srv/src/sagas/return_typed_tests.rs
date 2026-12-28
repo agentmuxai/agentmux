@@ -258,3 +258,43 @@ async fn held_messages_of_an_agent_without_a_draft_stay_held() {
     assert!(told.lock().unwrap().is_empty());
     assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len(), 1);
 }
+
+/// The agent leaves while its pane is sending the message it held: the queue has that send, and the list still has the row. It is
+/// one message, also beside a queued one with the same words, when the draft has no room for it, and when the move failed.
+#[tokio::test]
+async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
+    let words = |long: bool| if long { "x".repeat(INPUT_HISTORY_MAX_TEXT / 2 + 1) } else { "same".to_string() };
+    let sent = |text: &str, id: &str| Typed { text: text.into(), sent_as: Some(id.into()), ..Default::default() };
+    for (long, queued_too, moved) in [(false, false, true), (false, true, true), (true, true, true), (false, true, false)] {
+        let (state, text) = (test_state(), words(long));
+        define_agent(&state);
+        let row = serde_json::json!({ "id": "m1", "text": text, "heldAt": 1, "unconfirmed": true, "attempt": "1_0", "sentAs": "send-1" });
+        let from = block_holding(&state, serde_json::json!([row]));
+        let told = told(&state);
+        let mut queued = vec![sent(&text, "send-1")];
+        if queued_too {
+            queued.insert(0, sent(&text, "send-0"));
+        }
+        let count = queued.len();
+        let to = if moved { "pane-to" } else { from.as_str() };
+        hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, to, queued);
+        let case = format!("long {long}, queued too {queued_too}, moved {moved}");
+        assert!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).is_empty(), "{case}");
+        let flags: Vec<bool> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.held)).collect();
+        assert_eq!(flags, if queued_too { vec![false, true] } else { vec![true] }, "{case}");
+        let draft = state.mstore.input_draft_get("uid-r").unwrap().unwrap();
+        assert_eq!(draft.matches(text.as_str()).count(), if long { 1 } else { count }, "{case}");
+    }
+}
+
+/// The same, but the send comes only after the row went: it is known, once.
+#[tokio::test]
+async fn a_send_that_comes_after_its_held_message_went_is_known() {
+    let state = test_state();
+    define_agent(&state);
+    let id = format!("send-{}", uuid::Uuid::new_v4());
+    let from = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1, "unconfirmed": true, "sentAs": id }]));
+    assert!(!went_before_it_came(&id));
+    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", Vec::new());
+    assert_eq!((went_before_it_came(&id), went_before_it_came(&id)), (true, false));
+}

@@ -8,7 +8,8 @@
 //! An agent that leaves its pane for another one (`server::agent_move_here`) ends its queue there too, while the message box
 //! it goes to is open: that box is told the words as well ([`hand_over`]).
 
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, LazyLock, Mutex};
 
 use crate::backend::attachments::prompt;
 use crate::backend::eventbus::EventBus;
@@ -57,12 +58,34 @@ pub(crate) fn take_queued(block_id: &str) -> Vec<Typed> {
     gather(queued, Vec::new())
 }
 
+/// Held messages that went with their agent while their pane was sending them, by the id of that send, until it comes.
+static WENT: LazyLock<Mutex<VecDeque<String>>> = LazyLock::new(Default::default);
+const WENT_KEPT: usize = 100;
+
+fn note_went(id: String) {
+    let mut went = WENT.lock().unwrap_or_else(|e| e.into_inner());
+    if went.len() == WENT_KEPT {
+        went.pop_front();
+    }
+    went.push_back(id);
+}
+
+/// Whether the message sent as `id`, which comes only now, is in a message box already. Asked once.
+pub(crate) fn went_before_it_came(id: &str) -> bool {
+    let mut went = WENT.lock().unwrap_or_else(|e| e.into_inner());
+    let at = went.iter().position(|w| w == id);
+    at.is_some_and(|at| went.remove(at).is_some())
+}
+
 /// The agent of pane `from` is in pane `to` now, or still in `from` when the two are one: `queued`, and what `from` held for
 /// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
-/// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed.
+/// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed. One that `from` was
+/// sending just then can be in `queued` as well: the two are one message, which goes as the others there do.
 pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, queued: Vec<Typed>) {
-    let left = mstore.get::<Block>(from).ok().flatten().filter(|_| from != to);
-    let held = left.map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
+    let held = mstore.get::<Block>(from).ok().flatten().map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
+    let (sent, held): (Vec<_>, Vec<_>) = held.into_iter().partition(|h| h.sent_as.is_some() && queued.iter().any(|q| q.sent_as == h.sent_as));
+    let held = if from == to { Vec::new() } else { held };
+    let sent: Vec<_> = held_input::take_held(mstore, event_bus, from, sent, |_| true).into_iter().map(|m| m.sent_as).collect();
     let mut returned = save(mstore, agent_id, &queued);
     let mut messages = queued;
     let from_queue = messages.len();
@@ -78,6 +101,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
             }
             there
         });
+        went.iter().filter_map(|m| m.sent_as.clone()).for_each(note_went);
         messages.extend(went);
     }
     if messages.is_empty() {
@@ -92,7 +116,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
         agent_id: agent_id.to_string(),
         in_draft: returned.unsaved == 0 && (!returned.files || gone),
         draft_saved_at: returned.saved_at,
-        messages: messages.into_iter().enumerate().map(|(i, m)| ReturnedMessage { text: m.text, files: m.files, held: i >= from_queue }).collect(),
+        messages: messages.into_iter().enumerate().map(|(i, m)| ReturnedMessage { held: i >= from_queue || sent.contains(&m.sent_as), text: m.text, files: m.files }).collect(),
     };
     let mut scopes = vec![format!("block:{from}")];
     if from != to {
@@ -105,7 +129,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
 /// files srv added to it is read back into the files.
 fn gather(queued: Vec<String>, held: Vec<Typed>) -> Vec<Typed> {
     let queued = queued.into_iter().map(|words| match prompt::split(&words) {
-        Some(sent) => Typed { text: sent.text.to_string(), files: sent.files, lost_files: sent.gone > 0 },
+        Some(sent) => Typed { text: sent.text.to_string(), files: sent.files, lost_files: sent.gone > 0, sent_as: None },
         None => Typed { text: words, ..Default::default() },
     });
     queued.chain(held).collect()
