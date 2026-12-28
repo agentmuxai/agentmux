@@ -9,15 +9,17 @@
 //!   the same at hand-in, when that PR is from the branch the agent is on. A
 //!   result that only mentions someone else's PR links nothing, so that PR's
 //!   merge can't close the task. Naming the pull request already on the card
-//!   records who handed the task in and leaves the address as it is.
+//!   records who handed the task in and leaves the address as it is. A card
+//!   that names no repository keeps that address and adds the next pull
+//!   request the holder opens.
 //! - **Closing on merge.** A task in Review is accepted when a pull request of its own
 //!   repository merged. A GitHub address on the card is that repository. A card that names no
 //!   repository is judged like one of another
 //!   repository: no other linked pull request is still open or was closed unmerged, and the
 //!   agent who handed the task in linked it. While closing on merge is on, the task is in Review, and this
 //!   merge can still accept the task, those other rows are read from GitHub before that check, each on its
-//!   own wait. A pull request GitHub does not show, and one in a repository it does not show that has not
-//!   been read, does not keep the task in Review. Off with the setting
+//!   own wait. A pull request GitHub does not show does not keep the task in Review. One in a private
+//!   repository does, until an event says it merged or someone accepts by hand. Off with the setting
 //!   `kanban:closeonmerge`.
 //! - **Merged, then Released** (SPEC_KANBAN_STAGES_COLOURS_AND_NARROW_VIEW_2026_10_23.md
 //!   §4): a task's PR that merged is recorded with when (`work_prs.rs`), so
@@ -88,22 +90,6 @@ impl PrRef {
 /// not a local folder (`local:…`).
 fn github_repo(repo: &str) -> Option<String> {
     work_card_prs::github_repo(repo)
-}
-
-/// `owner/repo` from what a card stores: that form, or a github.com address of it. The first two path
-/// parts count, and a trailing `.git` does not. A local folder is none.
-fn owner_and_repo(raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    let no_scheme =
-        raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://")).unwrap_or(raw);
-    let rest = no_scheme.strip_prefix("github.com/").unwrap_or(no_scheme);
-    let mut parts = rest.split(['/', '?', '#']).filter(|part| !part.is_empty());
-    let owner = parts.next()?;
-    let name = parts.next()?.trim_end_matches(".git");
-    if name.is_empty() {
-        return None;
-    }
-    github_repo(&format!("{owner}/{name}"))
 }
 
 /// The PR a card's link names: a GitHub PR address, `owner/repo#12`, or
@@ -321,7 +307,8 @@ fn history(identity: &Store, work_id: &str, kind: &str, from: &str, to: &str, bo
 
 /// Link a task to its PR, unless it has one already; `source` says whose finding it is (the holder's own
 /// `gh pr create`, or a hand-in's text). A link that names another repository than the task's gives way to a pull
-/// request of the task's own. Returns whether it did.
+/// request of the task's own. A card that names no repository keeps its address and adds the holder's next
+/// pull request to the list. Returns whether it did.
 pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_ms: i64) -> bool {
     link_as(identity, work_id, pr, source, None, now_ms)
 }
@@ -329,11 +316,12 @@ pub fn link(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, now_m
 /// As [`link`], and `by` is the caller who linked it. `None` leaves an id already stored. An empty one is
 /// stored as a value no agent has, so the row cannot pass for one from before the column. When the card
 /// already names this pull request and the address does not give way, `by` is still recorded on that row.
-/// The address stays, and no new history line is written. One that is not already there is not added.
+/// The address stays, and no new history line is written. One that is not already there is not added, except
+/// the holder's next pull request on a card that names no repository.
 fn link_as(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, by: Option<&str>, now_ms: i64) -> bool {
     let Ok(Some(t)) = identity.work_board_get(work_id) else { return false };
     if !t.card.pr_url.is_empty() && !crate::backend::storage::work_prs::gives_way(&t.card.repo, &t.card.pr_url, &pr.repo) {
-        return note_who_linked_this_one(identity, work_id, pr, source, by, now_ms, &t);
+        return keep_the_address(identity, work_id, pr, source, by, now_ms, &t);
     }
     let url = pr.url();
     let update = CardUpdate {
@@ -347,6 +335,26 @@ fn link_as(identity: &Store, work_id: &str, pr: &PrRef, source: PrSource, by: Op
     }
     history(identity, work_id, "linked", &t.item.state, &t.item.state, &url, now_ms);
     true
+}
+
+/// The address does not give way. Record who linked a pull request already there. On a card that names
+/// no repository, add the holder's next one to the list and leave the address as it is.
+fn keep_the_address(
+    identity: &Store,
+    work_id: &str,
+    pr: &PrRef,
+    source: PrSource,
+    by: Option<&str>,
+    now_ms: i64,
+    task: &BoardTask,
+) -> bool {
+    if note_who_linked_this_one(identity, work_id, pr, source, by, now_ms, task) {
+        return true;
+    }
+    if source != PrSource::Holder || !task.card.repo.trim().is_empty() {
+        return false;
+    }
+    identity.work_card_pr_link_by(work_id, &pr.repo, pr.number, source, by, false, now_ms).unwrap_or(false)
 }
 
 /// The address does not give way. Record `by` only when this pull request is already on the card.
@@ -373,10 +381,10 @@ fn note_who_linked_this_one(
 /// is still open or was closed unmerged. A card that names no repository does not: it counts when no other
 /// linked pull request is unfinished, and the agent who handed the task in linked it, or the row has no id
 /// and its source is the holder or a hand-in. Another repository counts on those same terms. A pull request
-/// GitHub last called missing, or one in a repository set aside as private that this loop has not
-/// successfully read, is not unfinished for this check. While the task is in Review and closing on merge is
-/// on, the merge loop reads those other rows from GitHub before this check, so one left `open` after it
-/// merged does not keep the task in Review. A row already read waits its own interval.
+/// GitHub last called missing is not unfinished for this check. One in a private repository is. While the
+/// task is in Review and closing on merge is on, the merge loop reads those other rows from GitHub before
+/// this check, so one left `open` after it merged does not keep the task in Review. A row already read waits
+/// its own interval.
 fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef, unseen: &Unseen) -> bool {
     let Ok(prs) = identity.work_card_prs(&task.item.id) else { return false };
     if of_the_tasks_repo(&task.card.repo, &pr.repo) {
@@ -390,20 +398,17 @@ fn merge_counts(identity: &Store, task: &BoardTask, pr: &PrRef, unseen: &Unseen)
         .is_some_and(|row| linked_by_the_hand_in(row, task))
 }
 
-/// An unfinished row this look has not set aside. A missing pull request, or one in a private repository
-/// this loop has not successfully read, does not count. It stays on the read list.
+/// An unfinished row this look has not set aside. A pull request GitHub called missing does not count.
+/// An open row in a private repository does. It stays on the read list.
 fn another_unfinished(prs: &[WorkCardPr], pr: &PrRef, unseen: &Unseen) -> bool {
     siblings_to_refresh(prs, pr).iter().any(|row| !unseen.skips(&row.repo, row.number))
 }
 
-/// What this look learned about the other linked pull requests. `missing` and `seen` are `repo#number`,
-/// already lower case. A failed look is in neither, so it still blocks. `seen` keeps a later successful
-/// read of a repository once set aside: that mark is not cleared, and an open row must still block.
+/// What this look learned about the other linked pull requests. `missing` is `repo#number`, already lower
+/// case. A failed look is not in it, so it still blocks. An open row in a private repository is not missing.
 #[derive(Default)]
 struct Unseen {
     missing: HashSet<String>,
-    seen: HashSet<String>,
-    private_repos: HashSet<String>,
 }
 
 impl Unseen {
@@ -411,47 +416,21 @@ impl Unseen {
         Self::default()
     }
 
-    fn missing(repo: &str, number: u64) -> Self {
-        let mut unseen = Self::none();
-        unseen.missing.insert(Self::key(repo, number));
-        unseen
-    }
-
-    fn private_repo(repo: &str) -> Self {
-        let mut unseen = Self::none();
-        unseen.private_repos.insert(repo.to_ascii_lowercase());
-        unseen
-    }
-
     fn from_checked(checked: &Checked, work_id: &str) -> Self {
         let prefix = format!("{work_id}\n");
         let mut unseen = Self::none();
         for (key, (_, state)) in &checked.siblings {
             let Some(rest) = key.strip_prefix(&prefix) else { continue };
-            match state {
-                Some(PrState::Missing) => {
-                    unseen.missing.insert(rest.to_string());
-                }
-                Some(_) => {
-                    unseen.seen.insert(rest.to_string());
-                }
-                None => {}
+            if matches!(state, Some(PrState::Missing)) {
+                unseen.missing.insert(rest.to_string());
             }
-        }
-        for repo in checked.private_repos.keys() {
-            unseen.private_repos.insert(repo.to_ascii_lowercase());
         }
         unseen
     }
 
-    /// Whether this row does not block the merge. Missing does. A private repository does only until a
-    /// successful read of this pull request.
+    /// Whether this row does not block the merge. Only a pull request GitHub called missing does.
     fn skips(&self, repo: &str, number: u64) -> bool {
-        let key = Self::key(repo, number);
-        if self.missing.contains(&key) {
-            return true;
-        }
-        self.private_repos.contains(&repo.to_ascii_lowercase()) && !self.seen.contains(&key)
+        self.missing.contains(&Self::key(repo, number))
     }
 
     fn key(repo: &str, number: u64) -> String {
@@ -542,7 +521,7 @@ fn brought_back(identity: &Store, work_id: &str, merged_ms: i64) -> bool {
 /// repository. A card that names none is not its own: the linker and the other linked pull requests
 /// still decide. A named repository that is not this pull request's does not count as its own either.
 fn of_the_tasks_repo(card_repo: &str, pr_repo: &str) -> bool {
-    match (owner_and_repo(card_repo), owner_and_repo(pr_repo)) {
+    match (work_card_prs::owner_and_repo(card_repo), work_card_prs::owner_and_repo(pr_repo)) {
         (Some(card), Some(pr)) => card == pr,
         _ => false,
     }

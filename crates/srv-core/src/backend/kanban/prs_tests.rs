@@ -232,6 +232,30 @@ fn another_repositorys_link_gives_way_to_the_tasks_own_pull_request() {
 }
 
 #[test]
+fn a_github_address_on_the_card_gives_way_to_the_tasks_own_pull_request() {
+    assert!(crate::backend::storage::work_prs::gives_way(
+        "https://github.com/O/R.git",
+        "https://github.com/o/engine/pull/7",
+        "o/r",
+    ));
+    let dir = tempfile::tempdir().unwrap();
+    let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+    s.work_queue_enqueue(&item("t")).unwrap();
+    s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("https://github.com/O/R.git"), None, 1000).unwrap();
+    let engine = "https://github.com/o/engine/pull/7";
+    s.work_card_update("t", &CardUpdate { pr_url: Some(engine.into()), ..Default::default() }, 1100).unwrap();
+    s.work_pr_merged("t", 1200, 1200).unwrap();
+
+    assert!(!link(&s, "t", &PrRef { repo: "o/other".into(), number: 3 }, PrSource::Holder, 1300), "not the task's repository");
+    assert!(link(&s, "t", &PrRef { repo: "o/r".into(), number: 12 }, PrSource::Holder, 1400));
+    let card = s.work_board_get("t").unwrap().unwrap().card;
+    assert_eq!(card.repo, "https://github.com/O/R.git");
+    assert_eq!(card.pr_url, "https://github.com/o/r/pull/12");
+    assert!(card.pr.is_none(), "the other pull request's merge is not this one's");
+}
+
+#[test]
 fn a_card_that_names_no_repository_keeps_its_pull_request_and_its_merge() {
     let dir = tempfile::tempdir().unwrap();
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
@@ -596,6 +620,36 @@ fn a_card_without_a_repository_uses_the_linker_and_the_other_pull_requests() {
 }
 
 #[test]
+fn a_card_that_names_no_repository_keeps_the_holders_next_pull_request() {
+    let (s, _d) = open_store();
+    filed(&s, "t", "");
+    with_follower(&s, "t");
+    let attempt = claim_as(&s, "ada", "uid-a", 2000);
+    let first = PrRef { repo: "o/engine".into(), number: 7 };
+    let second = PrRef { repo: "o/app".into(), number: 12 };
+    assert!(super::link_as(&s, "t", &first, PrSource::Holder, Some("uid-a"), 2500));
+    let address = s.work_board_get("t").unwrap().unwrap().card.pr_url.clone();
+    assert_eq!(address, "https://github.com/o/engine/pull/7");
+    assert!(super::link_as(&s, "t", &second, PrSource::Holder, Some("uid-a"), 2600));
+    let card = s.work_board_get("t").unwrap().unwrap().card;
+    assert_eq!(card.pr_url, address);
+    assert!(card.repo.is_empty());
+    let rows = s.work_card_prs("t").unwrap();
+    assert!(rows.iter().any(|p| p.repo == "o/engine" && p.number == 7));
+    let added = rows.iter().find(|p| p.repo == "o/app" && p.number == 12).unwrap();
+    assert_eq!(added.linked_by, "uid-a");
+    assert_eq!(added.state, "open");
+    let stranger = PrRef { repo: "o/docs".into(), number: 4 };
+    assert!(!super::link_as(&s, "t", &stranger, PrSource::HandIn, Some("uid-a"), 2700));
+    assert!(s.work_card_prs("t").unwrap().iter().all(|p| p.number != 4));
+    hand_in(&s, "t", "ada", "uid-a", attempt, 3000);
+    mark_merged(&s, "t", "o/engine", 7, PrSource::Read, 4000);
+    expect_close(&s, "t", &first, false);
+    mark_merged(&s, "t", "o/app", 12, PrSource::Read, 5000);
+    expect_close(&s, "t", &first, true);
+}
+
+#[test]
 fn the_same_agent_handed_in_again_after_a_send_back_still_accepts() {
     let (s, _d) = open_store();
     filed(&s, "t", "o/app");
@@ -898,10 +952,10 @@ fn a_holder_with_no_token_is_the_one_who_handed_the_task_in() {
 
 #[test]
 fn a_github_address_on_the_card_is_that_repository() {
-    assert_eq!(owner_and_repo("https://github.com/O/App.git"), Some("o/app".into()));
-    assert_eq!(owner_and_repo("https://github.com/o/app"), Some("o/app".into()));
-    assert_eq!(owner_and_repo("o/app"), Some("o/app".into()));
-    assert!(owner_and_repo("local:checkout").is_none());
+    assert_eq!(work_card_prs::owner_and_repo("https://github.com/O/App.git"), Some("o/app".into()));
+    assert_eq!(work_card_prs::owner_and_repo("https://github.com/o/app"), Some("o/app".into()));
+    assert_eq!(work_card_prs::owner_and_repo("o/app"), Some("o/app".into()));
+    assert!(work_card_prs::owner_and_repo("local:checkout").is_none());
 
     let (s, _d) = open_store();
     filed(&s, "t", "https://github.com/O/App.git");
@@ -921,24 +975,30 @@ fn a_github_address_on_the_card_is_that_repository() {
 }
 
 #[test]
-fn a_missing_or_unread_private_sibling_does_not_block_the_merge() {
+fn a_missing_sibling_does_not_block_and_a_private_one_does() {
     let merging = PrRef { repo: "o/engine".into(), number: 7 };
+    let open = PrRef { repo: "o/app".into(), number: 3 };
     let (s, _d) = holder_merge_beside_an_open_row();
     assert_eq!(siblings_to_read(&s, "t", &merging, true, 8000).len(), 1, "the row is still read later");
     assert!(!close_merged_unseen(&s, "t", &merging, 8000, 8000, &Unseen::none()));
     assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::REVIEW);
 
     let (s, _d) = holder_merge_beside_an_open_row();
-    assert!(close_merged_unseen(&s, "t", &merging, 8000, 8000, &Unseen::missing("o/app", 3)));
+    let mut checked = Checked::default();
+    checked.siblings.insert(sibling_look_key("t", &open), (1, Some(PrState::Missing)));
+    let missing = Unseen::from_checked(&checked, "t");
+    assert!(close_merged_unseen(&s, "t", &merging, 8000, 8000, &missing));
     assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::DONE);
     assert_eq!(follower(&s).as_deref(), Some("next"));
 
     let (s, _d) = holder_merge_beside_an_open_row();
-    assert!(close_merged_unseen(&s, "t", &merging, 8000, 8000, &Unseen::private_repo("O/App")));
-    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::DONE);
+    let mut checked = Checked::default();
+    checked.private_repos.insert(open.repo.clone(), 1);
+    let private = Unseen::from_checked(&checked, "t");
+    assert!(!close_merged_unseen(&s, "t", &merging, 8000, 8000, &private), "a private repository stays in the way");
+    assert_eq!(s.work_queue_get("t").unwrap().unwrap().state, work_state::REVIEW);
 
     let (s, _d) = holder_merge_beside_an_open_row();
-    let open = PrRef { repo: "o/app".into(), number: 3 };
     let mut checked = Checked::default();
     checked.siblings.insert(sibling_look_key("t", &open), (1, Some(PrState::Open)));
     checked.private_repos.insert(open.repo.clone(), 1);

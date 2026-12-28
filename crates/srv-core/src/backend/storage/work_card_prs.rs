@@ -398,6 +398,21 @@ pub fn github_repo(repo: &str) -> Option<String> {
     (ok(owner) && ok(name)).then(|| repo.to_ascii_lowercase())
 }
 
+/// `owner/repo` from what a card stores: that form, or a github.com address of it. The first two path
+/// parts count, and a trailing `.git` does not. A local folder is none.
+pub fn owner_and_repo(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    let no_scheme = raw.strip_prefix("https://").or_else(|| raw.strip_prefix("http://")).unwrap_or(raw);
+    let rest = no_scheme.strip_prefix("github.com/").unwrap_or(no_scheme);
+    let mut parts = rest.split(['/', '?', '#']).filter(|part| !part.is_empty());
+    let owner = parts.next()?;
+    let name = parts.next()?.trim_end_matches(".git");
+    if name.is_empty() {
+        return None;
+    }
+    github_repo(&format!("{owner}/{name}"))
+}
+
 /// The pull request a card's link names (repository and number): a GitHub PR address, `owner/repo#12`, or
 /// `#12` / `12` in the card's repository.
 pub fn parse_pr_ref(link: &str, card_repo: &str) -> Option<(String, u64)> {
