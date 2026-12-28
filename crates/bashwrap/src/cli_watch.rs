@@ -151,6 +151,46 @@ fn others_run(shell: u32) -> bool {
     all.iter().any(|p| p.pid != shell && p.mem_resident.is_some() && in_its_group(p.pid))
 }
 
+/// The command's shell, held: it neither ends nor goes on to the command's next step.
+#[cfg(unix)]
+struct Held {
+    shell: libc::pid_t,
+    /// Lets the shell go once its input is closed, so also when this process is ended: a held shell can't be asked to end,
+    /// and macOS wakes none whose terminal goes.
+    release: std::process::Child,
+}
+
+#[cfg(unix)]
+impl Held {
+    /// `None` when nobody can be started who lets the shell go: one that goes too early is better than one that never does.
+    fn hold(shell: u32) -> Option<Self> {
+        use std::os::unix::process::CommandExt as _;
+        use std::process::{Command, Stdio};
+        let pid = libc::pid_t::try_from(shell).ok().filter(|pid| *pid >= 2)?;
+        let release = Command::new("/bin/sh")
+            .args(["-c", "trap '' HUP INT TERM; read -r _; kill -CONT \"$1\"", "sh", &shell.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .ok()?;
+        // SAFETY: `pid` is one process, the command's shell, never a group or everybody.
+        unsafe { libc::kill(pid, libc::SIGSTOP) };
+        Some(Self { shell: pid, release })
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        // SAFETY: as in `hold`.
+        unsafe { libc::kill(self.shell, libc::SIGCONT) };
+        drop(self.release.stdin.take());
+        let _ = self.release.wait();
+    }
+}
+
 /// Ends the command's shell and what is in its process group: asks first, then ends what is left. Each signal goes out only
 /// while the group is still the command's. Blocks for up to [`ENDS_BY_ITSELF`].
 ///
@@ -168,18 +208,12 @@ pub(crate) fn end_command() {
         return;
     }
     let until = Instant::now() + ENDS_BY_ITSELF;
-    let tell_the_shell = |signal| {
-        if let Ok(pid @ 2..) = libc::pid_t::try_from(shell.pid) {
-            // SAFETY: `pid` is one process, the command's shell, never a group or everybody.
-            unsafe { libc::kill(pid, signal) };
-        }
-    };
-    tell_the_shell(libc::SIGSTOP);
+    let held = Held::hold(shell.pid);
     let _ = signal_process_group(shell.pid, libc::SIGTERM);
-    while others_run(shell.pid) && Instant::now() < until {
+    while held.is_some() && others_run(shell.pid) && Instant::now() < until {
         std::thread::sleep(POLL);
     }
-    tell_the_shell(libc::SIGCONT);
+    drop(held);
     while is_there() {
         if Instant::now() >= until {
             let _ = signal_process_group(shell.pid, libc::SIGKILL);
@@ -234,6 +268,29 @@ mod tests {
         assert_eq!(found(&all, 20), None);
         // A list that goes round in a circle.
         assert_eq!(found(&[process(40, 30, 1), process(30, 40, 1)], 20), None);
+    }
+
+    /// The shell can't ask how a program ended while it is held, so an ended one stays listed on Linux.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_that_has_ended_does_not_run_though_nobody_asked_how() {
+        use std::os::unix::process::CommandExt as _;
+        let start = |does: &str, group: i32| std::process::Command::new("sh").args(["-c", does]).process_group(group).spawn().unwrap();
+        let mut shell = start("exec sleep 60", 0);
+        let group = i32::try_from(shell.id()).unwrap();
+        let mut ended = start("exit", group);
+        let asked = Instant::now();
+        while others_run(shell.id()) && asked.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(POLL);
+        }
+        let ended_runs = others_run(shell.id());
+        let mut runs = start("exec sleep 60", group);
+        let other_runs = others_run(shell.id());
+        for program in [&mut runs, &mut ended, &mut shell] {
+            let _ = program.kill();
+            program.wait().unwrap();
+        }
+        assert_eq!((ended_runs, other_runs), (false, true));
     }
 
     #[test]

@@ -208,6 +208,24 @@ fn a_program_the_shell_started_can_clean_up_too() {
     assert!(!call.dir.join("went-on").exists(), "the command went on to its next step");
 }
 
+/// The shell is held while the program below it still runs. That must not outlast the wrapper, whatever ends it.
+#[test]
+fn a_held_shell_is_let_go_when_the_wrapper_is_ended() {
+    let command = format!("echo $$ $PPID > pids; sh -c 'trap \"\" TERM HUP; {BEATS}'");
+    let mut call = Call::start("wrapper-ended", WAITED_FOR, &command, DIRECTLY, "wait", |cli| cli);
+    call.runs(true);
+    let pids = std::fs::read_to_string(call.dir.join("pids")).unwrap();
+    let (shell, wrapper) = pids.trim().split_once(' ').unwrap();
+    let state = || {
+        let said = Command::new("ps").args(["-o", "stat=", "-p", shell]).output().unwrap().stdout;
+        String::from_utf8_lossy(&said).trim().to_string()
+    };
+    call.stop_the_cli();
+    assert!(within(PATIENCE, || state().starts_with('T')), "the shell was not held: {}", call.log());
+    assert!(Command::new("kill").args(["-9", wrapper]).status().unwrap().success());
+    assert!(within(PATIENCE, || matches!(state().chars().next(), None | Some('Z'))), "a stopped shell is left behind: {}", state());
+}
+
 /// Such a CLI is not the one srv wrote down, and its calls are none of the outer agent's.
 #[test]
 fn a_cli_that_the_command_starts_is_not_told_of_srvs_file() {

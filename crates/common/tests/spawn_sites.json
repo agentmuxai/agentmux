@@ -2,6 +2,8 @@
     ["crates/bashwrap/src/bash_wrap.rs", "bash", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/bash_wrap.rs", "bash.as_os_str(", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/child_env.rs", "\"a-command\"", 1, "test: unit-test code that reads a command's variables and never starts it", null],
+    ["crates/bashwrap/src/cli_watch.rs", "\"/bin/sh\"", 1, "not-windows: macOS/Linux-only (lets a held shell go when the wrapper is gone)", null],
+    ["crates/bashwrap/src/cli_watch.rs", "\"sh\"", 1, "not-windows: unix-only test, programs in a process group of their own", null],
     ["crates/bashwrap/src/gh_shim.rs", "bash", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/gh_shim.rs", "real", 1, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/bashwrap/src/git_hooks.rs", "\"git\"", 4, "no-window: calls no_window()/creation_flags in this file", null],
