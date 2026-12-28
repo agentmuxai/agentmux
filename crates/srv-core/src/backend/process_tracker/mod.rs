@@ -36,6 +36,9 @@ pub mod registry;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(windows)]
+mod calls_windows;
+
 #[cfg(target_os = "linux")]
 pub mod cgroup_linux;
 

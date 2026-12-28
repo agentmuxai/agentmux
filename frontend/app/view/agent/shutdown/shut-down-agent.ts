@@ -76,6 +76,8 @@ async function shutDown(blockId: string, name: string, stopBackground?: boolean)
             expiration: Date.now() + (summary?.crons_targeting?.length || summary?.kept_programs?.length ? 15_000 : 6_000),
             history: false,
             actions: keptProgramsActions(blockId, summary),
+            // Fleet can be opened at any time: nothing is lost when the button goes.
+            expiresWithActions: true,
         });
     } catch (e) {
         endShutdownLog(blockId);

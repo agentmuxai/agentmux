@@ -33,6 +33,13 @@
     }
 }
 
+// Its Stop button takes a line of its own where the pane is too narrow for both.
+.swarm-bucket--background .swarm-bucket-header {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 22px;
+}
+
 .swarm-background-stop {
     margin-left: auto;
 }

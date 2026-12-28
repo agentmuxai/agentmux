@@ -124,6 +124,7 @@ describe("requestShutdown of an agent with background programs", () => {
         expect(notice.title).toBe("Korp shut down");
         expect(notice.message).toContain("2 background programs go on; see them in Fleet.");
         expect(notice.actions).toHaveLength(1);
+        expect(notice.expiresWithActions).toBe(true);
         actions.get(notice.actions[0].actionKey)?.();
         expect(openViewForPerson).toHaveBeenCalledWith("swarm");
         expect(endShutdownLog).toHaveBeenCalledWith("blk-1");

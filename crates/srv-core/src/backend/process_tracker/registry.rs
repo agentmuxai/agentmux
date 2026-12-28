@@ -606,7 +606,10 @@ impl AgentProcessRegistry {
             Some(e) => (e.tracker.clone(), e.roots.clone()),
             None => return Vec::new(),
         };
-        agent_started(read(tracker.as_ref()), &roots)
+        let members = read(tracker.as_ref());
+        #[cfg(windows)]
+        let members = super::calls_windows::with_what_a_call_started(members);
+        agent_started(members, &roots)
     }
 
     /// Everything in `block_id`'s tree that descends from `root_pid`, MCP servers and shells included: what a stopped agent
