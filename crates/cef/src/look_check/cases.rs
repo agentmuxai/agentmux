@@ -360,6 +360,16 @@ const DRAWN_OR_NOT: &[(&str, &str, &str)] = &[
     ("a see-through frame", "<iframe style='opacity:0' srcdoc='<code>WORD</code>'></iframe>", "<iframe style='opacity:0.9' srcdoc='<code>WORD</code>'></iframe>"),
     ("a second place, not drawn", "<p><code>WORD</code></p><p hidden><code>WORD</code></p>", "<p><code>WORD</code></p><p><code>WORD</code></p>"),
     ("code beyond the edge", "<code style='display:block;white-space:pre;width:200px;overflow:hidden'>made-up made-up made-up made-up made-up WORD</code>", "<code style='display:block;white-space:pre;width:200px;overflow:auto'>made-up made-up made-up made-up made-up WORD</code>"),
+    ("code below the cut of a box around one that scrolls", "<div style='height:40px;overflow:hidden'><code style='display:block;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>", "<div style='height:400px;overflow:hidden'><code style='display:block;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>"),
+    ("code in a box that scrolls, itself cut", "<div style='height:40px;overflow:hidden'><code style='display:block;height:60px;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>", "<div style='height:90px;overflow:hidden'><code style='display:block;height:60px;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>"),
+    ("code cut below in a box that scrolls sideways", "<code style='display:block;height:40px;overflow-x:auto;overflow-y:hidden'>made-up<br><br><br><br><br><br>WORD</code>", "<code style='display:block;overflow-x:auto;overflow-y:hidden'>made-up<br><br><br><br><br><br>WORD</code>"),
+    ("code cut sideways in a box that scrolls down", "<code style='display:block;white-space:pre;width:200px;overflow-x:hidden;overflow-y:auto'>made-up made-up made-up made-up made-up WORD</code>", "<code style='display:block;white-space:pre;width:200px;overflow-x:auto;overflow-y:auto'>made-up made-up made-up made-up made-up WORD</code>"),
+    ("code before the start of a box that scrolls", "<div style='position:relative;margin-left:500px;width:300px;height:40px;overflow:auto'><code style='position:absolute;left:-400px'>WORD</code></div>", "<div style='position:relative;margin-left:500px;width:300px;height:40px;overflow:auto'><code style='position:absolute;left:400px'>WORD</code></div>"),
+    ("a drawer beside the page", "<div style='position:fixed;top:0;right:0;width:300px;transform:translateX(100%)'><code>WORD</code></div>", "<div style='position:fixed;top:0;right:0;width:300px'><code>WORD</code></div>"),
+    ("a drawer below the page", "<div style='position:fixed;left:0;bottom:0;transform:translateY(100%)'><code>WORD</code></div>", "<div style='position:fixed;left:0;bottom:0'><code>WORD</code></div>"),
+    ("a box beyond a page that cuts it off", "<div style='position:absolute;left:9999px'><code>WORD</code></div><style>html{overflow:hidden}</style>", "<div style='position:absolute;left:9999px'><code>WORD</code></div>"),
+    ("a box beyond a body that cuts it off", "<div style='position:absolute;top:9999px'><code>WORD</code></div><style>body{overflow:hidden}</style>", "<div style='position:absolute;top:9999px'><code>WORD</code></div>"),
+    ("a part of a frame that can't be scrolled to", "<iframe scrolling=no srcdoc='<p style=height:400px></p><code>WORD</code>'></iframe>", "<iframe srcdoc='<p style=height:400px></p><code>WORD</code>'></iframe>"),
 ];
 
 /// Words made up here, the same at each run, that could be a key by the wide rule: of every mix of small letters, capitals, digits and
@@ -410,6 +420,7 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
     c.the_page_script_tells_every_word_the_rule_takes().await;
     c.a_word_that_isnt_drawn_goes_by_the_wide_rule().await;
+    c.a_fixed_box_is_drawn_where_the_screen_is().await;
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
@@ -743,6 +754,19 @@ impl Check {
                     self.expect(!given, &format!("not in a snapshot, not drawn: {what}"), &snapshot);
                 }
             }
+        }
+    }
+
+    async fn a_fixed_box_is_drawn_where_the_screen_is(&mut self) {
+        for (at, is_drawn) in [("top:20px", true), ("top:calc(100vh + 60px)", false)] {
+            self.open("/still").await;
+            let html = format!("<div style='height:4000px'></div><div style='position:fixed;left:0;{at}'><code>made_up_plain_silver_river</code></div>");
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', {html:?}); scrollTo(0, 500); new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)))")).await;
+            let scrolled = self.page("scrollY").await;
+            let answer = self.read("document.title").await;
+            let snapshot = self.snapshot().await;
+            let given = snapshot.contains("_silver_river");
+            self.expect(scrolled == 500 && answer.is_ok() == is_drawn && given == is_drawn && snapshot != "no snapshot", &format!("a fixed box on a page that was scrolled, {at}: {}", if is_drawn { "drawn" } else { "not drawn" }), &(answer, snapshot));
         }
     }
 
