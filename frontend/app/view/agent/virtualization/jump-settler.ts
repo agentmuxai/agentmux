@@ -98,9 +98,12 @@ function clippedScroller(range: Range, row: HTMLElement): HTMLElement | null {
     return null;
 }
 
+/** Both heights come rounded to whole px and the scroll position does not: at a fractional zoom the end is up to this far off. */
+const END_ROUNDING_PX = 2;
+
 /** Whether the end of what `scroller` holds is in view. */
-function endIsInView(scroller: HTMLElement): boolean {
-    return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1; // perf:allow-layout-read — once, as a jump the person asked for lands
+export function endIsInView(scroller: HTMLElement): boolean {
+    return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= END_ROUNDING_PX; // perf:allow-layout-read — once, as a jump the person asked for lands
 }
 
 /**

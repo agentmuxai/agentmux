@@ -212,6 +212,8 @@ pub mod session_backfill;
 pub mod claude_layout;
 pub(crate) mod cleanup_hold;
 pub mod container_task_probe;
+/// Where AgentMux compacts an agent on an ACP harness.
+pub mod compact_point;
 pub mod context_reading;
 pub mod dsh_balance;
 pub mod dsh_key;

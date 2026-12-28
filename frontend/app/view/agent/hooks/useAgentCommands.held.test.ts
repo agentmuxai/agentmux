@@ -89,7 +89,7 @@ const sent = () => hub.agentInput.mock.calls.map(([d]) => [d.message, d.held]);
 const listed = () => model.state.pending.map((m) => m.text);
 /** srv says that `text` is in the message box of the pane the agent went to. */
 const wentAlong = (text: string) =>
-    hub.handlers.get(`agent-words-returned block:${LEFT}`)?.({ from_block: LEFT, to_block: "block-new", agent_id: "agent-1", in_draft: true, messages: [{ text, files: [] }] });
+    hub.handlers.get(`agent-words-returned block:${LEFT}`)?.({ from_block: LEFT, to_block: "block-new", agent_id: "agent-1", in_draft: true, messages: [{ text, files: [], held: false }] });
 
 it("says of a message that it was held, and only of those", async () => {
     await commands.sendWithState("typed while idle", [], false, false);

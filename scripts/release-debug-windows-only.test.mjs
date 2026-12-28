@@ -50,7 +50,7 @@ describe("release debug line tables: the Windows release build only", () => {
     it("the Windows release packager asks for them around the two builds whose PDBs it packs", () => {
         const packager = read("scripts", "package.sh");
         const set = lineOf(packager, `export ${SETTING}=line-tables-only`);
-        const srv = lineOf(packager, "task build:backend");
+        const srv = lineOf(packager, "build_srv");
         const host = lineOf(packager, "task build:host");
         const pack = lineOf(packager, 'bash scripts/pack-windows-symbols.sh "$VERSION" "$OUTDIR"');
         const cleared = lineOf(packager, `unset ${SETTING}`);

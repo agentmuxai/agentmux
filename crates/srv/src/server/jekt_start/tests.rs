@@ -4,7 +4,7 @@
 // Tests of `jekt_start`: what a message to a stopped agent starts.
 
 use super::*;
-use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_workspace, set_always_available};
+use crate::sagas::park_agents_tests::{dispatch_apply, in_tab, seed_agent_block, seed_block, seed_workspace, set_always_available};
 use crate::server::tests::test_state;
 use agentmux_common::ipc::Command;
 
@@ -455,4 +455,41 @@ async fn a_message_starts_an_agent_the_idle_sweep_stopped() {
     let held = hold_as(&state, "ag-idle-wake", via, "sender", "more work", "req-iw-limits").await.expect("held");
     assert_eq!(held["starting"], true, "{held}");
     crate::backend::blockcontroller::delete_controller(&block);
+}
+
+/// The agent `id` named `name`, which need not be its id, with a pane block of its own in `tab_id`.
+async fn seed_named(state: &AppState, tab_id: &str, id: &str, name: &str) -> String {
+    let block = seed_block(state, tab_id, serde_json::json!({ "view": "agent", "agentId": id })).await;
+    let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let mut instance = crate::backend::storage::agents::test_agent_instance(id, id, &block, 1000);
+    instance.session_id = "sess".to_string();
+    state.mstore.instance_create(&instance).unwrap();
+    block
+}
+
+/// "Job-Noa-2" reaches the pane of the agent now named "Job Noa 2". One renamed from it still has the id `job-noa-2`: a
+/// job's message by that name neither starts it nor counts as one for a stopped agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_job_by_a_name_a_pane_answers_to_leaves_the_agent_with_that_id_alone() {
+    use crate::server::app_api::agent_attach::{set_desired, DESIRED_STOPPED};
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let old = seed_named(&state, &tabs[0], "job-noa-2", "Old Noa").await;
+    let new = seed_named(&state, &tabs[0], "job-noa-2-2", "Job Noa 2").await;
+    dispatch_apply(&state, Command::ParkBlock { tab_id: tabs[0].clone(), block_id: old.clone() }).await;
+    state.reactive_handler.register_agent_full("Job Noa 2", &new, None, 0, Some("job-noa-2-2"), Some("job-noa-2-2"), "test").unwrap();
+
+    start_stopped_local_target(&state, "Job-Noa-2", "job:noa").await;
+    assert!(!state.reactive_handler.has_uid_registration("job-noa-2"), "the job's message goes to the pane that answers");
+
+    set_desired(&state, &old, DESIRED_STOPPED);
+    let job = InjectionRequest {
+        target_agent: "Job-Noa-2".to_string(),
+        message: "m".to_string(),
+        source_agent: Some("drone".to_string()),
+        drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun { job_run_id: "j-noa".to_string(), ..Default::default() })),
+        ..Default::default()
+    };
+    assert!(!misses_a_stopped_agent(&state, &job), "the agent it reaches was not stopped");
 }

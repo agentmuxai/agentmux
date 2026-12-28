@@ -1081,6 +1081,7 @@ pub(super) fn add_agent_columns(conn: &Connection) -> Result<(), StoreError> {
         // A send from the local `agentmux jekt` endpoint with no token (the tmux support spec §7.2):
         // replayed with TIER=info and never sensitive, as it was accepted. No bump: an older build ignores it.
         "ALTER TABLE db_jekt_held ADD COLUMN unproven INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE db_jekt_held ADD COLUMN failed_note INTEGER NOT NULL DEFAULT 0", // 0 none, 1 note due, 2 heard; no bump
         "ALTER TABLE db_agent_native_memory ADD COLUMN last_seen_mtime_ms INTEGER NOT NULL DEFAULT 0", // a table made before this column
         // The agent identity token sealed with the Vault key (storage/agent_tokens.rs): the plaintext
         // `token` column is cleared once the boot migration has sealed and verified it. No bump: an

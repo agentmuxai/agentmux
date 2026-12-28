@@ -606,8 +606,8 @@ pub fn failed_panes(mstore: &Store, identity: &Store, agent_id: &str, provider: 
 }
 
 /// An agent was linked to `account_id` (spec §6.3, "on rebind"): clear the
-/// stored failure of each of `before` ([`failed_panes`]) whose run wasn't on
-/// that account, then wake held messages and the episodes. Returns how many
+/// stored failure of each of `before` ([`failed_panes`]) that account didn't
+/// cause, then wake held messages and the episodes. Returns how many
 /// were cleared.
 pub fn after_rebind(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str) -> usize {
     after_rebind_telling(mstore, event_bus, before, account_id, false)
@@ -632,11 +632,14 @@ pub(super) fn rebind_clearing(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, be
     let mut signed_out = Vec::new();
     let clear_mark = !account_id.is_empty();
     for (block_id, accounts) in before {
-        if accounts.iter().any(|a| a == account_id) {
-            continue;
-        }
         // Only a failure [`failed_panes`] picks by itself goes: a pane picked for its mark keeps any other one.
         let failure = mstore.get::<Block>(&block_id).ok().flatten().and_then(|b| blocking_failure(&b));
+        // A failure of a run on this account stays: linking it again proves nothing. A send refused for want of
+        // any account, and a launch that stopped at sign-in, ran on none, whatever the pane last ran on.
+        let own = failure.as_ref().is_some_and(|f| f.title != crate::agents::failure::NO_ACCOUNT_LINKED_TITLE);
+        if own && accounts.iter().any(|a| a == account_id) {
+            continue;
+        }
         let clear_failure = failure.is_some();
         // The agent now runs on a login that works: one whose last turn failed on the old login is told.
         if let Some(failure) = failure.filter(|f| tell && !account_id.is_empty() && f.code == FailureClass::Auth) {

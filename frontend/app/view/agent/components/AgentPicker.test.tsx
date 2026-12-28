@@ -413,8 +413,20 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
             "A tester tries the work before it ships.",
             "A steward looks after one computer: its disk space, its updates and its agents.",
         ]);
+        expect(roles.textContent).toContain(
+            "Ask your foreman first, before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization.",
+        );
         expect(roles.textContent).toContain("You can still talk to any agent directly.");
-        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual(["operator", "foreman", "leader", "worker", "specialist", "tester", "steward"]);
+        expect([...roles.querySelectorAll("strong")].map((el) => el.textContent)).toEqual([
+            "operator",
+            "foreman",
+            "leader",
+            "worker",
+            "specialist",
+            "tester",
+            "steward",
+            "Ask your foreman first",
+        ]);
     });
 
     it("says AgentMux keeps its own copy of every harness, with no exceptions to link", async () => {

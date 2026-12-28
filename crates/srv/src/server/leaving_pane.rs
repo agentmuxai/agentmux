@@ -8,7 +8,7 @@
 //! handed over, nothing typed starts anything there: it is kept here and goes to the message box the other waiting words go
 //! to. A window that is slower than the move says that it held the message, and that one goes after them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use super::agent_handlers::AgentTurnDeps;
@@ -27,6 +27,20 @@ struct Move {
 }
 
 static LEAVING: LazyLock<Mutex<HashMap<String, Move>>> = LazyLock::new(Default::default);
+
+/// The panes a move took their agent from, until it comes back.
+static LEFT: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
+
+fn left() -> MutexGuard<'static, HashSet<String>> {
+    LEFT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A move took the agent from pane `from` to pane `to`.
+pub(crate) fn moved(from: &str, to: &str) {
+    let mut left = left();
+    left.remove(to);
+    left.insert(from.to_string());
+}
 
 fn leaving() -> MutexGuard<'static, HashMap<String, Move>> {
     LEAVING.lock().unwrap_or_else(|e| e.into_inner())
@@ -80,7 +94,11 @@ impl Drop for Leaving {
 /// ordinary one. Otherwise nothing is to start there: srv has the message (`Ok`), or it was not the person's (`Err`).
 pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option<Result<(), String>> {
     let persons = cmd.hidden != Some(true) && cmd.system != Some(true);
-    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false };
+    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false, held_id: cmd.held_id.clone() };
+    if persons && cmd.held_id.as_deref().is_some_and(|id| return_typed::went_before_it_came(&cmd.blockid, id)) {
+        tracing::info!(block_id = %cmd.blockid, "on its way while the agent left: it went with the agent already");
+        return Some(Ok(()));
+    }
     let kept = leaving().get_mut(&cmd.blockid).map(|going| {
         if persons {
             going.kept.push((cmd.message_id.clone(), typed()));
@@ -99,21 +117,35 @@ pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option
         }
         return Some(Ok(()));
     }
-    if !persons || cmd.held != Some(true) {
+    // One held for an outage only from a pane the agent has left: a second pane that was refused names a holder too, and what
+    // it holds is refused again and stays there.
+    if !persons || !(cmd.held == Some(true) || cmd.held_id.is_some() && left().contains(&cmd.blockid)) {
         return None;
     }
     let to = went_to(deps, &cmd.blockid)?;
     let box_of = deps.mstore.get::<Block>(&to).ok().flatten().map(|b| meta_get_string(&b.meta, "agentId", ""))?;
     tracing::info!(block_id = %cmd.blockid, to, "held by the window of a pane its agent has left: it goes after the agent");
-    return_typed::hand_over(&deps.mstore, &deps.event_bus_gate, &deps.broker, &box_of, &cmd.blockid, &to, vec![typed()]);
-    Some(Ok(()))
+    let went = return_typed::hand_over(&deps.mstore, &deps.event_bus_gate, &deps.broker, &box_of, &cmd.blockid, &to, vec![typed()]);
+    // The draft has no room for it: it is held here as before, and the window says so.
+    Some(if went { Ok(()) } else { Err(persistent::held_elsewhere_error(&to, false)) })
 }
 
-/// The pane the agent of `block_id` is in now, when it is not this one any more.
+/// The pane the agent of `block_id` is in now, when it is not this one any more: the one that runs it. When none does, the
+/// last one it went to: this pane names the pane it went to from here, and that one the next, if it went on since.
 fn went_to(deps: &AgentTurnDeps, block_id: &str) -> Option<String> {
     let runs_here = blockcontroller::get_controller(block_id).is_some_and(|c| c.get_runtime_status().shellprocstatus == blockcontroller::STATUS_RUNNING);
     let block = deps.mstore.get::<Block>(block_id).ok().flatten().filter(|_| !runs_here)?;
-    one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(&deps.mstore, &block))
+    let next = |block: &Block| one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(&deps.mstore, block));
+    let mut to = next(&block)?;
+    let agent = one_live_pane::agent_of(&deps.mstore, block_id, &block.meta);
+    if let Some(runs) = agent.and_then(|agent| one_live_pane::runs_in(&deps.mstore, &agent, block_id)) {
+        return Some(runs);
+    }
+    let mut seen = vec![block_id.to_string()];
+    while let Some(on) = deps.mstore.get::<Block>(&to).ok().flatten().and_then(|b| next(&b)).filter(|on| *on != to && !seen.contains(on)) {
+        seen.push(std::mem::replace(&mut to, on));
+    }
+    Some(to)
 }
 
 /// Take back the message sent as `message_id` that is kept for the pane the agent of `block_id` goes to.

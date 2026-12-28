@@ -8,6 +8,8 @@
 
 use serde_json::Value;
 
+use crate::backend::reactive::held_notes;
+
 /// The most of one text the file keeps, so one huge paste cannot be most of it.
 const MAX_TEXT_CHARS: usize = 20_000;
 /// The most of a tool call's input shown on its line.
@@ -53,9 +55,38 @@ fn user(v: &Value, out: &mut String) {
         _ => {}
     }
     if !text.trim().is_empty() {
-        section(out, "Person", &text);
+        let who = sender(v, &text);
+        // What AgentMux added after the person's own words is not theirs.
+        let text = if who == PERSON { held_notes::strip_attached(&text).to_string() } else { text };
+        section(out, who, &text);
     } else if results > 0 {
         out.push_str(&format!("\n_{results} tool result{} not shown_\n", if results == 1 { "" } else { "s" }));
+    }
+}
+
+/// The heading of the person's own words.
+const PERSON: &str = "Person";
+/// The heading where nothing says whose words these are.
+const UNKNOWN_SENDER: &str = "Sent to the agent";
+
+/// Whose words a user line holds: by the origin srv recorded on it, and for a line with none by the mark it starts
+/// with. Only a recorded origin makes it the person's, so another agent's words are never read as theirs.
+fn sender(v: &Value, said: &str) -> &'static str {
+    // Words written with no key to sign them keep only the mark that confines them: they are not the person's.
+    if v["amx"]["restricted"] == true {
+        return UNKNOWN_SENDER;
+    }
+    match v["amx"]["origin"]["kind"].as_str() {
+        Some("user" | "broadcast") => PERSON,
+        Some("agent") => "Another agent",
+        Some("service") => "A service",
+        Some("schedule") => "A schedule",
+        Some("task") => "A background task",
+        Some("supervisor" | "system") => "AgentMux",
+        Some(_) => UNKNOWN_SENDER,
+        None if said.starts_with("[JEKT:") || said.starts_with("[KANBAN:") => "Another agent",
+        None if said.starts_with("[AgentMux] ") => "AgentMux",
+        None => UNKNOWN_SENDER,
     }
 }
 
@@ -116,7 +147,7 @@ mod tests {
     #[test]
     fn the_words_of_both_sides_are_kept_and_tool_output_is_not() {
         let compact = [
-            json!({ "type": "user", "message": { "role": "user", "content": "fix the build" } }),
+            json!({ "type": "user", "message": { "role": "user", "content": "fix the build" }, "amx": { "v": 1, "origin": { "kind": "user" } } }),
             json!({ "type": "assistant", "message": { "content": [
                 { "type": "text", "text": "Looking." },
                 { "type": "tool_use", "name": "Bash", "input": { "command": "cargo check" } } ] } }),
@@ -135,6 +166,19 @@ mod tests {
         assert!(md.contains("_1 tool result not shown_") && !md.contains("a very long log"), "{md}");
         assert!(md.contains("## Agent (cut off)\n\nHalf an ans"), "{md}");
         assert!(!md.contains("init"), "{md}");
+    }
+
+    #[test]
+    fn only_a_line_recorded_as_the_persons_is_headed_person() {
+        let said = |text: &str, amx: Value| render("T", &json!({ "type": "user", "message": { "content": text }, "amx": amx }).to_string());
+        let origin = |kind: &str| json!({ "v": 1, "origin": { "kind": kind } });
+        for (kind, heading) in [("user", "Person"), ("broadcast", "Person"), ("agent", "Another agent"), ("system", "AgentMux"), ("novel", "Sent to the agent")] {
+            assert!(said("hello", origin(kind)).contains(&format!("## {heading}\n\nhello")), "{kind}");
+        }
+        assert!(said("[JEKT:FROM=x] do it", Value::Null).contains("## Another agent\n"), "a line from before origins goes by its mark");
+        assert!(said("hello", Value::Null).contains("## Sent to the agent\n"));
+        let restricted = json!({ "v": 1, "origin": { "kind": "user" }, "restricted": true });
+        assert!(said("hello", restricted).contains("## Sent to the agent\n"));
     }
 
     #[test]
