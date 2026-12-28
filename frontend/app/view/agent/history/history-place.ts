@@ -87,12 +87,14 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): PlaceProgres
     const [placeReady, setPlaceReady] = createSignal(false);
     const [opening, setOpening] = createSignal(true);
     const [inPlace, setInPlace] = createSignal(true);
-    // The place being gone back to: a reader that goes away before it got there leaves it for the next one.
+    // The place being gone back to: a reader that goes away before it got there, or that could not load it, leaves it for
+    // the next one.
     let pending: HistoryPlace | undefined;
     const capture = (): HistoryPlace | undefined =>
         pending ??
         untrack(() =>
-            placeReady()
+            // Without lines there is no place: what it would say is an empty page.
+            placeReady() && !s.loadError() && s.accLines.length > 0
                 ? {
                       mode: s.mode(),
                       zone: s.archiveZone(),
@@ -132,11 +134,12 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): PlaceProgres
             await goBack(place);
         } else await s.act.load();
         if (s.disposed) return;
-        pending = undefined;
         setOpening(false);
     };
     createEffect(() => {
-        if (!opening() && !s.loading() && !s.landing()) setPlaceReady(true);
+        if (opening() || s.loading() || s.landing()) return;
+        if (!s.loadError()) pending = undefined;
+        setPlaceReady(true);
     });
     createEffect(() => {
         if (!placeReady() || inPlace()) return;

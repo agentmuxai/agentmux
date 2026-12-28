@@ -252,6 +252,45 @@ describe("a History tab moved to another pane", () => {
         expect(words()).toEqual(["one", "two"]);
     });
 
+    // A reader that could not load has no lines: kept as its place, that asked for none, and the next one stood empty.
+    it("keeps the place it was going back to when that could not be loaded, and the next move finds it", async () => {
+        for (const go of [() => header.onJump(2), () => header.onOpenArchive(ARCHIVE)]) {
+            const first = build();
+            await settle();
+            go();
+            await settle();
+            const there = words();
+            expect(there.length).toBeGreaterThan(0);
+            first.unmount();
+
+            disk.fail = true;
+            const second = build();
+            await settle();
+            expect(words()).toEqual([]);
+            second.unmount();
+            disk.fail = false;
+            const third = build();
+            await settle();
+            expect(words()).toEqual(there);
+            third.unmount();
+            resetHistoryPlacesForTests();
+            sessionStorage.clear();
+        }
+    });
+
+    it("keeps no place when what was chosen could not be loaded: the next one opens at the newest page", async () => {
+        const first = build();
+        await settle();
+        disk.fail = true;
+        header.onJump(2);
+        await settle();
+        first.unmount();
+        disk.fail = false;
+        build();
+        await settle();
+        expect(words()).toEqual(["one", "two", "three"]);
+    });
+
     it("goes where it is asked to when it is opened at a position, and forgets the old place", async () => {
         const first = build();
         await settle();
