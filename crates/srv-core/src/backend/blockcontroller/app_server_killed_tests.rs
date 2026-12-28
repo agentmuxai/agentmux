@@ -7,6 +7,14 @@
 use super::*;
 use crate::backend::blockcontroller::health::TurnEnd;
 
+/// How a pane starts the stand-in server in `mode`.
+fn stand_in(mode: &str) -> crate::backend::obj::MetaMapType {
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("cmd".to_string(), serde_json::json!(crate::test_support::fake_app_server_binary().to_string_lossy()));
+    meta.insert("cmd:env".to_string(), serde_json::json!({ "AGENTMUX_FAKE_APP_SERVER_MODE": mode }));
+    meta
+}
+
 struct Pane {
     c: Arc<AppServerController>,
     broker: Arc<mps::Broker>,
@@ -18,10 +26,7 @@ impl Pane {
         let broker = Arc::new(mps::Broker::new());
         let c = Arc::new(AppServerController::new("codex-killed".to_string(), Some(Arc::clone(&broker)), None, None, None));
         c.set_self_ref();
-        let mut meta = crate::backend::obj::MetaMapType::new();
-        meta.insert("cmd".to_string(), serde_json::json!(crate::test_support::fake_app_server_binary().to_string_lossy()));
-        meta.insert("cmd:env".to_string(), serde_json::json!({ "AGENTMUX_FAKE_APP_SERVER_MODE": mode }));
-        c.start(meta, None, false).expect("the stand-in starts");
+        c.start(stand_in(mode), None, false).expect("the stand-in starts");
         c.send_message("hello".to_string()).expect("the message is taken");
         Pane { c, broker }
     }
@@ -112,4 +117,21 @@ async fn a_stop_in_a_turn_is_no_failure() {
     Controller::stop(&*pane.c, true, STATUS_DONE).unwrap();
     pane.over().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+}
+
+/// Stop, then a message at once: the old process ends while the new one's turn runs, which goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_end_of_a_stopped_server_does_not_end_the_next_ones_turn() {
+    let pane = Pane::sent("ready-for-turn").await;
+    pane.working().await;
+    let old = pane.c.inner.lock().unwrap().process.clone().unwrap();
+    Controller::stop(&*pane.c, true, STATUS_DONE).unwrap();
+    pane.c.start(stand_in("ready-for-turn"), None, false).expect("the next one starts");
+    pane.c.health_monitor.set_active_turn(true);
+    let _ = old.wait_for_exit().await;
+    // Longer than what waits for that end needs.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(pane.c.health_monitor.is_active_turn());
+    Controller::stop(&*pane.c, true, STATUS_DONE).unwrap();
+    assert!(!pane.c.health_monitor.is_active_turn());
 }

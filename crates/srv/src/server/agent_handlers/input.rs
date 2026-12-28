@@ -220,10 +220,8 @@ pub async fn run_agent_turn_joining(
         .get(&block_id)
         .map_err(|e| format!("agentinput: load block: {e}"))?
         .ok_or_else(|| format!("block {} not found", block_id))?;
-    steps::refuse_retired_harness(deps, &block_id, &block.meta)?;
-    steps::refuse_sealed_env(deps, &block_id, &block.meta)?;
-    // To the end: until then the turn has no process that another pane of the agent could see.
-    let _claim = steps::claim_turn(deps, &ctrl, &block_id, &block.meta)?;
+    // Held to the end: until then the turn has no process that another pane of the agent could see.
+    let _claim = steps::may_start(deps, &ctrl, &block_id, &block.meta)?;
     let base = steps::spawn_base(&block);
     let env_vars = crate::backend::blockcontroller::cmd_env_of(&block.meta);
     let env_result = steps::gated_spawn_env(deps, &ctrl, &block, &block_id, env_vars).await;

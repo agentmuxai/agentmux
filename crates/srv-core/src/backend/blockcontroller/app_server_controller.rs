@@ -1338,25 +1338,6 @@ mod tests {
         controller.stop(true, STATUS_DONE).unwrap();
     }
 
-    /// Stop, then a message at once: the old process ends while the new one's turn runs, which goes on.
-    #[tokio::test]
-    async fn the_end_of_a_stopped_process_does_not_end_the_next_ones_turn() {
-        let (controller, _broker) = controller_with_broker();
-        let ready = || controller.inner.lock().unwrap().session.is_some();
-        controller.start(app_server_meta("ready-for-turn"), None, false).unwrap();
-        assert!(wait_until(ready, Duration::from_secs(5)).await);
-        let old = controller.inner.lock().unwrap().process.clone().unwrap();
-        controller.stop(true, STATUS_DONE).unwrap();
-        controller.start(app_server_meta("ready-for-turn"), None, false).unwrap();
-        controller.health_monitor.set_active_turn(true);
-        let _ = old.wait_for_exit().await;
-        // Longer than what waits for that end needs.
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(controller.health_monitor.is_active_turn());
-        controller.stop(true, STATUS_DONE).unwrap();
-        assert!(!controller.health_monitor.is_active_turn());
-    }
-
     /// A stop in the middle of a turn ends the turn: the last status told is replayed to a window that loads the pane later, which
     /// else shows it working, and holds back what the pane has to say.
     #[tokio::test]

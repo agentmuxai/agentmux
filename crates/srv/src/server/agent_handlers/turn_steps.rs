@@ -495,9 +495,21 @@ pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &cra
     blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
 }
 
+/// Whether a turn may start in this pane, asked before anything is prepared for it. What it answers is held until the turn runs.
+pub(super) fn may_start(
+    deps: &AgentTurnDeps,
+    ctrl: &Arc<dyn blockcontroller::Controller>,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<Option<blockcontroller::one_live_pane::Claim>, String> {
+    refuse_retired_harness(deps, block_id, meta)?;
+    refuse_sealed_env(deps, block_id, meta)?;
+    claim_turn(deps, ctrl, block_id, meta)
+}
+
 /// For an agent that runs one process per turn: the agent is this pane's until the turn has its process. Preparing one can take
 /// minutes (a container), and a message in a second pane of the agent must not start another meanwhile.
-pub(super) fn claim_turn(
+fn claim_turn(
     deps: &AgentTurnDeps,
     ctrl: &Arc<dyn blockcontroller::Controller>,
     block_id: &str,
