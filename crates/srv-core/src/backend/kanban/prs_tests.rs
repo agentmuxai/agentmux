@@ -962,6 +962,8 @@ fn a_github_address_on_the_card_is_that_repository() {
     assert!(work_card_prs::owner_and_repo("gitlab.com/group/project").is_none());
     assert!(work_card_prs::owner_and_repo("https://gitlab.com/group/project").is_none());
     assert!(work_card_prs::owner_and_repo("host/group/project").is_none());
+    assert!(work_card_prs::owner_and_repo("проект/app").is_none());
+    assert!(work_card_prs::owner_and_repo("local:/éa/app").is_none());
 
     let (s, _d) = open_store();
     filed(&s, "t", "https://github.com/O/App.git");

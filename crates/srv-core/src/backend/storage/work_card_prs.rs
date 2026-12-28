@@ -419,7 +419,11 @@ fn github_com_path(raw: &str) -> Option<&str> {
 
 fn without_scheme(raw: &str) -> &str {
     for prefix in ["https://", "http://"] {
-        if raw.len() >= prefix.len() && raw[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        // A byte index inside a letter is no scheme. The slice below is then on a character boundary.
+        let Some(head) = raw.get(..prefix.len()) else {
+            continue;
+        };
+        if head.eq_ignore_ascii_case(prefix) {
             return &raw[prefix.len()..];
         }
     }
