@@ -135,6 +135,21 @@ fn text_is_drawn_where_a_person_can_scroll_to_each_way_on_its_own() {
 }
 
 #[test]
+fn an_absolute_box_is_held_by_the_nearest_one_with_a_position() {
+    const LOW: [f64; 4] = [8.0, 300.0, 400.0, 27.0];
+    let on = |scroller: &'static str, own: &'static str, around: &'static str| {
+        let outer = [("overflow-x", "hidden"), ("overflow-y", "hidden"), ("position", around)];
+        let inner = [("overflow-x", "auto"), ("overflow-y", "auto"), ("position", scroller)];
+        drawn(&page(&[(-1, "DIV", Some(([0.0, 0.0, 500.0, 40.0], &outer))), (0, "DIV", Some(([0.0, 0.0, 500.0, 30.0], &inner))), (1, "CODE", Some((LOW, &[("position", own)]))), (2, TEXT, Some((LOW, &[])))]))
+    };
+    assert!(!on("static", "absolute", "relative"), "the scroller doesn't move it");
+    assert!(on("static", "static", "relative") && on("static", "relative", "relative"));
+    for scroller in ["relative", "sticky", "absolute"] {
+        assert!(on(scroller, "absolute", "relative"), "{scroller}");
+    }
+}
+
+#[test]
 fn how_far_a_box_scrolls_is_told_in_the_pages_points() {
     const PAGE: [f64; 4] = [0.0, 0.0, 1000.0, 700.0];
     let sharp = |far: &str, own: &[(&str, &str)]| {

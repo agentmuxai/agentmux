@@ -135,6 +135,8 @@ struct Within {
     gone: bool,
     opacity: f64,
     area: Area,
+    /// The same in the nearest box around it with a `position`, which is what holds one with `position: absolute`.
+    holder: Area,
     /// The colour behind it, when it is one colour.
     behind: String,
 }
@@ -290,7 +292,7 @@ impl<'a> Document<'a> {
         let mut frames = Vec::new();
         let mut pieces = Vec::new();
         for root in &self.roots {
-            self.visit(*root, Within { gone: shown.gone, opacity: 1.0, area, behind: "rgb(255, 255, 255)".to_string() }, 0, &mut pieces, &mut frames);
+            self.visit(*root, Within { gone: shown.gone, opacity: 1.0, area, holder: area, behind: "rgb(255, 255, 255)".to_string() }, 0, &mut pieces, &mut frames);
         }
         // In the order of the page: a component's own parts are visited before what it is given.
         pieces.sort_by_key(|(i, _)| *i);
@@ -351,6 +353,7 @@ impl<'a> Document<'a> {
                 all.gone |= slot.gone;
                 all.opacity = all.opacity.min(slot.opacity);
                 all.area = [0, 1].map(|way| both(all.area[way], slot.area[way]));
+                all.holder = [0, 1].map(|way| both(all.holder[way], slot.holder[way]));
             }
             all
         };
@@ -385,11 +388,15 @@ impl<'a> Document<'a> {
             Some(a) if a > 0.0 => now.behind.clear(),
             _ => {}
         }
-        // It stays where it is on the screen, however far the page is scrolled.
-        if style("position") == "fixed" {
-            let screen = self.screen();
-            now.area = [0, 1].map(|way| both(now.area[way], screen[way]));
-        }
+        // A fixed box stays where it is on the screen, however far the page is scrolled. An absolute one is neither moved nor cut off
+        // by a box around it without a `position`: it counts only where both would show it.
+        let position = style("position");
+        let held = match position {
+            "fixed" => self.screen(),
+            "absolute" => now.holder,
+            _ => now.area,
+        };
+        now.area = [0, 1].map(|way| both(now.area[way], held[way]));
         // `page_area` has what the page itself cuts off.
         if self.holds(i) && !(matches!(name, "HTML" | "BODY") && self.page_element() == Some(i)) {
             let Some(b) = self.bounds.get(l).copied().flatten().filter(|b| b[2] >= TINY && b[3] >= TINY) else {
@@ -406,6 +413,9 @@ impl<'a> Document<'a> {
                     _ => both(now.area[way], own),
                 };
             }
+        }
+        if position != "static" {
+            now.holder = now.area;
         }
         now
     }
