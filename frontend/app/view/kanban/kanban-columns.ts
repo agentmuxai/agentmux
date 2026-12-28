@@ -156,9 +156,10 @@ function linkedByHandIn(source: string, linkedBy: string | undefined, handedInBy
 /** Why a task stays in Review after another repository's pull request merged, or null when that merge counts. */
 export function stayReason(t: KanbanTask): string | null {
     if (t.state !== "review") return null;
-    const others = (t.card.prs ?? []).filter(
-        (p) => !p.unlinked && p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo)
-    );
+    const linked = (t.card.prs ?? []).filter((p) => !p.unlinked);
+    // The task's own pull request is still open: its merge accepts the task, so there is nothing to ask of anyone.
+    if (linked.some((p) => p.state === "open" && ofTheTasksRepo(t.card.repo, p.repo))) return null;
+    const others = linked.filter((p) => p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo));
     const counts = others.some((p) => linkedByHandIn(p.source, p.linked_by, t.claimed_by_uid));
     if (others.length === 0 || counts) return null;
     return tr("kanban.reason.otherRepo");

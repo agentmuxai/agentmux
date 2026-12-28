@@ -619,6 +619,15 @@ describe("a merged pull request of another repository", () => {
         const oneCounts = inReview("o/app", [pull("o/engine", "person"), pull("o/other", "holder", { number: 8 })]);
         expect(stayReason(oneCounts)).toBeNull();
     });
+
+    it("says nothing while the task's own pull request is still open, since its merge accepts the task", () => {
+        const needed = pull("o/engine", "person");
+        const own = (over: Partial<KanbanCardPr>) => pull("o/app", "holder", { number: 8, ...over });
+        expect(stayReason(inReview("o/app", [own({ state: "open" }), needed]))).toBeNull();
+        // One that was closed, or taken off the card, will not merge.
+        expect(stayReason(inReview("o/app", [own({ state: "closed" }), needed]))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [own({ state: "open", unlinked: true }), needed]))).toBe(OTHER_REPO);
+    });
 });
 
 describe("collapsed columns", () => {
