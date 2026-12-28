@@ -816,6 +816,7 @@ declare global {
                 heldAt: number;
                 attachments?: import("@/types/rpc/AttachmentRef").AttachmentRef[];
                 unconfirmed?: boolean;
+                sentAs?: string;
             }[];
         } | null;
         /** The latest retry of a turn that failed while the model API was
