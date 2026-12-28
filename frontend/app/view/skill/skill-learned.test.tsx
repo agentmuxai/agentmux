@@ -249,4 +249,38 @@ describe("learned skills in Memory → Skills", () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(screen.getByText("Learned from finished tasks")).toBeTruthy();
     });
+
+    it("ignores an older learned-list reload that finishes after a newer one", async () => {
+        rpc.SkillCatalogListCommand.mockResolvedValue([catalogSkill("k1", "pdf-extraction")]);
+        rpc.SkillLearnedSetArchivedCommand.mockResolvedValue({ changed: true });
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        expect(await screen.findByText("Learned from finished tasks")).toBeTruthy();
+
+        let resolveStale!: (items: ReturnType<typeof learned>[]) => void;
+        rpc.SkillLearnedListCommand.mockReturnValueOnce(
+            new Promise((resolve) => {
+                resolveStale = resolve;
+            }),
+        );
+        // Trigger first reload (stays pending).
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        await screen.findByText("Archive “fix-ci”?");
+        fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        await waitFor(() => expect(rpc.SkillLearnedListCommand).toHaveBeenCalledTimes(2));
+
+        // Trigger second reload while the first is still in flight; this newer one finishes first.
+        rpc.SkillLearnedListCommand.mockResolvedValueOnce([learned({ state: "archived" })]);
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        await screen.findByText("Archive “fix-ci”?");
+        fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
+
+        // Now the older reload settles late without k2; it must not overwrite lastLearned or close the open skill.
+        resolveStale([]);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.getByText("Learned from finished tasks")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+    });
 });

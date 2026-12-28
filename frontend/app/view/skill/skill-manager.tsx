@@ -139,12 +139,16 @@ function createManagerState(): ManagerState {
         async () => Object.fromEntries((await RpcApi.AppSkillsHereCommand(TabRpcClient, {})).items.map((h) => [h.skill_id, h])),
     );
     const appHere = () => (here.error ? {} : (here() ?? {}));
-    // Read again with the catalog too: an archive or a restore refreshes it. Keep the last list on a failed reload.
+    // Read again with the catalog too: an archive or a restore refreshes it. Keep the last list on a failed reload,
+    // and ignore an older reload that settles after a newer one.
+    let learnedReqSeq = 0;
     const [learnedList] = createResource(
         () => model.revisionAtom(),
         async () => {
+            const seq = ++learnedReqSeq;
             try {
                 const items = (await RpcApi.SkillLearnedListCommand(TabRpcClient, {})) ?? [];
+                if (seq !== learnedReqSeq) return lastLearned();
                 setLastLearned(items);
                 if (selectedLearnedId() && !items.some((item) => item.id === selectedLearnedId())) {
                     setSelectedLearnedId(null);
