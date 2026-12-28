@@ -20,6 +20,7 @@ vi.mock("@/app/util/reveal-block", () => ({ revealBlock: () => {} }));
 
 import type { SwarmViewModel } from "./swarm-model";
 import { remoteRows, remoteSections, type SwarmOtherInstances } from "./swarm-remote";
+import { RemoteOpenName } from "./swarm-remote-open-ui";
 import { RemoteAgentRows } from "./swarm-view";
 
 afterEach(cleanup);
@@ -77,6 +78,8 @@ const rows = (container: HTMLElement) => [...container.querySelectorAll(".swarm-
 const text = (el: Element, sel: string) => el.querySelector(sel)?.textContent ?? null;
 const box = (row: Element) => row.querySelector<HTMLInputElement>("input.swarm-agent-select-checkbox")!;
 
+const rows0 = () => remoteRows(remoteSections(data))[0];
+
 describe("RemoteAgentRows", () => {
     it("lists every remote agent as a row: this machine's channels, then the LAN, by machine, by name", () => {
         const { container } = setup();
@@ -106,6 +109,27 @@ describe("RemoteAgentRows", () => {
         const { container } = setup();
         const opens = [...container.querySelectorAll(".swarm-remote-agent-open")].map((b) => b.textContent);
         expect(opens).toEqual(["Manoz", "Opaz", "Zed"]);
+    });
+
+    it("opens from the keyboard as a button does: Enter and Space, once per press, and not while busy", () => {
+        const activate = vi.fn(async () => {});
+        const [busy, setBusy] = createSignal(false);
+        const open = { openable: () => true, busy, activate } as unknown as Parameters<typeof RemoteOpenName>[0]["open"];
+        const row = rows0();
+        const { getByRole } = render(() => <RemoteOpenName row={row} open={open}>Manoz</RemoteOpenName>);
+        const name = getByRole("button");
+        expect(name.tabIndex).toBe(0);
+        fireEvent.keyDown(name, { key: "Enter" });
+        fireEvent.keyDown(name, { key: " " });
+        fireEvent.keyDown(name, { key: "Enter", repeat: true });
+        fireEvent.keyDown(name, { key: "a" });
+        fireEvent.click(name);
+        expect(activate).toHaveBeenCalledTimes(3);
+        setBusy(true);
+        expect(name.getAttribute("aria-disabled")).toBe("true");
+        fireEvent.keyDown(name, { key: "Enter" });
+        fireEvent.click(name);
+        expect(activate).toHaveBeenCalledTimes(3);
     });
 
     it("tags each row with how its machine was found and its platform", () => {

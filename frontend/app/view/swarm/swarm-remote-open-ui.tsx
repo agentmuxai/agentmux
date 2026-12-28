@@ -66,20 +66,34 @@ export function createRemoteOpen(row: Accessor<RemoteRow>, deps: RemoteOpenDeps 
     };
 }
 
-/** The agent's name on its row: a button (so Enter works) when the row can be opened, plain text when it can't. */
+/**
+ * The agent's name on its row: a button (Enter and Space work) when the row can be opened, plain text when it can't.
+ * An inline element with the button role and the kit's link look, not a `<button>`: a button is one box that cannot
+ * break across lines, and a long name has to wrap like a local one.
+ */
 export function RemoteOpenName(props: { row: RemoteRow; open: RemoteOpenState; children: JSX.Element }): JSX.Element {
+    const activate = () => {
+        if (!props.open.busy()) void props.open.activate();
+    };
     return (
         <Show when={props.open.openable()} fallback={props.children}>
-            <Button
-                variant="link"
-                opens
-                class="swarm-remote-agent-open"
+            <span
+                role="button"
+                tabIndex={0}
+                class="ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open"
                 {...tip(t("swarm.remote.open", { agent: props.row.agent.name, host: props.row.section.host }))}
-                disabled={props.open.busy()}
-                onClick={() => props.open.activate()}
+                aria-disabled={props.open.busy() ? "true" : undefined}
+                aria-busy={props.open.busy() ? "true" : undefined}
+                onClick={activate}
+                onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (!e.repeat) activate();
+                }}
             >
                 {props.children}
-            </Button>
+            </span>
         </Show>
     );
 }
