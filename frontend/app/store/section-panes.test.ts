@@ -49,11 +49,11 @@ describe("openConnectors / openMemory", () => {
         expect(lastLink()).toBe("agentmux://memory/personal?agent=uid-x");
     });
 
-    it("default to Accounts and Skills", async () => {
+    it("default to Accounts and Workspace instructions", async () => {
         await openConnectors();
         expect(lastLink()).toBe("agentmux://connectors/accounts");
         await openMemory();
-        expect(lastLink()).toBe("agentmux://memory/skills");
+        expect(lastLink()).toBe("agentmux://memory/global");
     });
 
     it("opens the new sections and still parses the old History and Metrics links", async () => {

@@ -138,6 +138,7 @@ export function createPairingState(act: (args: PairingAction) => Promise<unknown
     const [error, setError] = createSignal("");
     let reading = false;
     let again = false;
+    let read = false;
     const refresh = async (): Promise<void> => {
         // One read at a time; an event that comes during one asks for another when it ends.
         if (reading) {
@@ -148,9 +149,11 @@ export function createPairingState(act: (args: PairingAction) => Promise<unknown
         try {
             const next = (await act({ action: "list" })) as Partial<PairingList> | null;
             merge({ ...structuredClone(EMPTY), ...(next ?? {}) });
+            read = true;
             setError("");
         } catch (err) {
-            setError(err instanceof Error ? err.message : String(err));
+            // A list read before stays: one re-read that fails must not close what is open or typed.
+            if (!read) setError(err instanceof Error ? err.message : String(err));
         } finally {
             reading = false;
             setLoaded(true);
