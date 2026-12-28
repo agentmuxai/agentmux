@@ -163,8 +163,8 @@ fn command_phrase(lower: &str) -> bool {
 }
 
 /// The phrase names the tooling, and a later word runs that thing: "run it",
-/// "run this", "running it", "kick it off". The run word need not be the verb
-/// of its clause, so "so we can run it" and "before running it" still count.
+/// "run them", "run the workflow", "kick it off". The run word need not be the
+/// verb of its clause, so "so we can run it" and "before running it" still count.
 fn runs_the_named_phrase(lower: &str) -> bool {
     let words = words_of(lower);
     COMMAND_PHRASES.iter().any(|phrase| {
@@ -180,12 +180,19 @@ const RUN_BY_REFERENCE: &[&str] = &[
     "dispatch", "execute",
 ];
 
-/// True when a run word is followed by "it", "this", or "that" anywhere after
-/// the phrase. "kick it off" matches on "kick" and "it".
+/// True when a run word is followed by "it", "this", "that", or "them", or by
+/// a determiner and "workflow", "script", "release", or "publish". "run the
+/// tests" does not match. "kick it off" matches on "kick" and "it".
 fn run_by_reference(words: &[&str]) -> bool {
-    words.windows(2).any(|pair| {
-        RUN_BY_REFERENCE.contains(&pair[0]) && matches!(pair[1], "it" | "this" | "that")
-    })
+    let pronoun = words.windows(2).any(|pair| {
+        RUN_BY_REFERENCE.contains(&pair[0]) && matches!(pair[1], "it" | "this" | "that" | "them")
+    });
+    let named = words.windows(3).any(|triple| {
+        RUN_BY_REFERENCE.contains(&triple[0])
+            && matches!(triple[1], "the" | "a" | "an" | "our" | "this" | "that" | "my" | "their" | "his" | "your")
+            && matches!(triple[2], "workflow" | "script" | "release" | "publish")
+    });
+    pronoun || named
 }
 
 fn is_clause_break(word: &str) -> bool {
@@ -245,8 +252,9 @@ fn reopens_verb_slot(word: &str) -> bool {
 }
 
 /// Words of one clause. "&&" stays its own word and reopens the next command.
-/// "!", ":", "&", a lone "-", and a sentence break stay their own words. "/" ,
-/// "(" and an apostrophe split a word so "workflow's" and "publish/cargo" still
+/// "!", ":", "&", a lone "-", and a sentence break stay their own words. An em
+/// dash, an en dash, an arrow, or a pipe is the same break as "-". "/" , "("
+/// and an apostrophe split a word so "workflow's" and "publish/cargo" still
 /// match. A hyphen in the middle stays, so "re-run" is one word.
 fn words_of<'a>(clause: &'a str) -> Vec<&'a str> {
     let mut words: Vec<&'a str> = Vec::new();
@@ -263,23 +271,33 @@ fn words_of<'a>(clause: &'a str) -> Vec<&'a str> {
 
 fn push_word<'a>(word: &'a str, words: &mut Vec<&'a str>) {
     let mut rest = word;
-    while let Some(idx) = rest.find(['!', ':', '&', '/', '(', '\'', ',', ';']) {
+    while let Some(idx) = rest.find(is_word_split) {
         push_bare(&rest[..idx], words);
-        match rest.as_bytes().get(idx).copied() {
-            Some(b'!') => words.push("!"),
-            Some(b':') => words.push(":"),
-            Some(b'&') => words.push("&"),
-            Some(b',') => words.push(","),
-            Some(b';') => words.push(";"),
-            _ => {}
-        }
-        rest = &rest[idx + 1..];
+        let Some(ch) = rest[idx..].chars().next() else { break };
+        push_split_mark(ch, words);
+        rest = &rest[idx + ch.len_utf8()..];
     }
     if let Some(stem) = rest.strip_suffix('.') {
         push_bare(stem, words);
         words.push(".");
     } else {
         push_bare(rest, words);
+    }
+}
+
+fn is_word_split(ch: char) -> bool {
+    matches!(ch, '!' | ':' | '&' | '/' | '(' | '\'' | ',' | ';' | '—' | '–' | '→' | '|')
+}
+
+fn push_split_mark<'a>(ch: char, words: &mut Vec<&'a str>) {
+    match ch {
+        '!' => words.push("!"),
+        ':' => words.push(":"),
+        '&' => words.push("&"),
+        ',' => words.push(","),
+        ';' => words.push(";"),
+        '—' | '–' | '→' | '|' => words.push("-"),
+        _ => {}
     }
 }
 
@@ -409,18 +427,24 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
-/// A draft or a template is sent when "to" is followed by a recipient: "email
-/// drafts to our team", "to customers". "email fields to the top" still names
-/// the fields. "to match" and "to be" are infinitives.
+/// A draft or a template is sent when "to" is followed by anyone: "email
+/// drafts to users", "to subscribers". "to match" and "to be" are infinitives,
+/// not recipients. "email fields to the top" still names the fields.
 const SENT_NOUNS: &[&str] = &["draft", "drafts", "template", "templates"];
-const MAIL_RECIPIENTS: &[&str] = &[
-    "the", "a", "an", "all", "each", "every", "this", "that", "our", "my", "their", "his", "your", "me",
-    "him", "her", "them", "us", "you", "everyone", "someone", "somebody", "customers", "clients",
-];
+
+fn is_mail_recipient(word: &str) -> bool {
+    !matches!(
+        word,
+        "be" | "match" | "do" | "make" | "have" | "get" | "see" | "look" | "go" | "stay" | "keep"
+            | "become" | "seem" | "show" | "open" | "fix" | "add" | "save" | "move" | "check" | "set"
+            | "put" | "take" | "fill" | "change" | "top" | "bottom" | "left" | "right" | "side" | "front"
+            | "back"
+    )
+}
 
 fn mail_sent_on(words: &[&str], i: usize) -> bool {
     let sent = words.get(i + 1).is_some_and(|next| SENT_NOUNS.contains(next));
-    sent && words[i + 2..].windows(2).any(|pair| pair[0] == "to" && MAIL_RECIPIENTS.contains(&pair[1]))
+    sent && words[i + 2..].windows(2).any(|pair| pair[0] == "to" && is_mail_recipient(pair[1]))
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -1043,6 +1067,10 @@ mod tests {
             "Fix the release workflow then kick it off",
             "Fix the release workflow so we can run it",
             "Update the npm publish script before running it",
+            "Fix the release workflow and run them",
+            "Fix the release workflow and run the workflow",
+            "Update the npm publish script and run the script",
+            "Fix the release workflow and run the release",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1058,6 +1086,13 @@ mod tests {
             "Now! Ship it",
             "Also: publish the package",
             "Please: create a release",
+            "Fix this — npm publish",
+            "Fix that → npm publish",
+            "Run the release workflow—then verify",
+            "Run npm publish—then tag it",
+            "Run cargo publish—today",
+            "Fix the login and email drafts to users",
+            "Fix the login and email templates to subscribers",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1108,6 +1143,7 @@ mod tests {
             "Add validation to the name and email fields and save them to the database",
             "Fix the header and email fields now",
             "Fix the header and email fields to match the design",
+            "Fix the login and email drafts to match the design",
             "Update the layout and email field to be required",
             "Fix the header, email fields, and footer",
         ] {
