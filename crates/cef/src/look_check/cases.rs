@@ -412,6 +412,9 @@ struct Check {
 
 pub async fn all(state: Arc<AppState>) -> Vec<String> {
     let mut c = Check { state, site: Site::serve().await, failures: Vec::new() };
+    // The largest first: how long they take counts, and one browser reads slower after some hundred pages.
+    c.a_box_with_many_buttons_is_read().await;
+    c.a_large_page_is_read().await;
     c.nothing_is_changed_or_sent().await;
     c.readings_work().await;
     c.stored_values_stay_hidden().await;
@@ -430,8 +433,6 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
-    c.a_box_with_many_buttons_is_read().await;
-    c.a_large_page_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_watch_names_the_line().await;
     c.a_page_with_a_strict_policy_is_looked_at_too().await;
