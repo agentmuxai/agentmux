@@ -102,6 +102,12 @@ async function open(model: EditorViewModel, path: string): Promise<void> {
     await model.openFile(path);
     await until(() => expect(tabAt(model, path).contentLoaded, `${path} is loaded`).toBe(true));
 }
+/** Only `content` was sent, also after the time a save that waits for nothing needs: it hashes the file on disk, then its text. */
+async function onlySent(content: string): Promise<void> {
+    for (let hashes = 0; hashes < 2; hashes++) await sha256Hex(content);
+    await flush();
+    expect(h.writes).toEqual([content]);
+}
 /** The write of `content` the server is busy with, once it is there; fails when it never comes. */
 async function written(content: string): Promise<PendingWrite> {
     await until(() => expect(h.pending.map((w) => w.content), "the writes the server is busy with").toContain(content));
@@ -163,8 +169,7 @@ describe("two saves of one tab", () => {
         await savingSlowly(model, A, "v1");
         model.onContentChange("v2");
         void model.saveFile();
-        await flush();
-        expect(h.writes).toEqual(["v1"]); // the second waits for the first
+        await onlySent("v1");
         await land("v1");
         await land("v2");
 
@@ -281,8 +286,7 @@ describe("Save and continue", () => {
         await savingSlowly(model, A, "v1");
         model.onContentChange("v2");
         const saved = model.saveUnsaved();
-        await flush();
-        expect(h.writes).toEqual(["v1"]);
+        await onlySent("v1");
         await land("v1");
         await land("v2");
         expect(await saved).toBeNull();
@@ -302,8 +306,7 @@ describe("Save As", () => {
         await until(() => expect(h.writes).toEqual(["v1"]));
         model.onContentChange("v2");
         void model.saveFile();
-        await flush();
-        expect(h.writes).toEqual(["v1"]);
+        await onlySent("v1");
         await land("v1");
         expect(await saveAs).toBeNull();
         await land("v2");
