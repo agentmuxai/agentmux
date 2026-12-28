@@ -78,6 +78,10 @@ const REVEAL: &str = r#"<title>reveal</title><div>Your key <code id=k hidden>mAd
 /// The same with the key as text.
 const REVEAL_TEXT: &str = r#"<title>revealtext</title><div>Your key <b id=k hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button id=r>Reveal</button></div>
 <script>r.onclick = () => { k.hidden = !k.hidden; r.textContent = k.hidden ? "Reveal" : "Hide"; };</script>"#;
+/// Fields no script of the page can reach: one in the page itself, and one in a frame of its own or of another site.
+const HIDDEN: &str = r#"<title>hidden</title><div id=host></div><script>host.attachShadow({ mode: "closed" }).innerHTML = "<input name=q value=made-up-typed>";</script>"#;
+const HIDDEN_SAME: &str = "<title>hiddensame</title><iframe src=/hidden></iframe>";
+const HIDDEN_OTHER: &str = r#"<title>hiddenother</title><iframe src="http://localhost:PORT/hidden"></iframe>"#;
 const STILL: &str = "<title>still</title><p>nothing moves here</p>";
 
 /// For `/strict`, the shop again: only the site's own script files run, and none may turn text into code.
@@ -122,6 +126,9 @@ async fn answer(State(site): State<Site>, method: Method, uri: Uri) -> impl Into
         "/once" => ONCE,
         "/reveal" => REVEAL,
         "/revealtext" => REVEAL_TEXT,
+        "/hidden" => HIDDEN,
+        "/hiddensame" => HIDDEN_SAME,
+        "/hiddenother" => HIDDEN_OTHER,
         "/still" => STILL,
         "/shop.js" => return ([(header::CONTENT_TYPE, "text/javascript"), (header::CONTENT_SECURITY_POLICY, "")], SHOP_JS.to_string()),
         "/favicon.ico" => "",

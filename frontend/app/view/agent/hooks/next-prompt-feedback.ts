@@ -29,6 +29,16 @@ export function noteSuggestionTaken(blockId: string): void {
     if (shown) shown.taken = true;
 }
 
+/**
+ * The pane took the suggestion off the screen itself. An untaken one was not
+ * dismissed: the person never chose to send something else.
+ */
+export function noteSuggestionCleared(blockId: string): void {
+    const shown = onScreen.get(blockId);
+    if (!shown || shown.taken) return;
+    onScreen.delete(blockId);
+}
+
 /** A new request of the person's started a turn: the suggestion on screen, if any, has ended. */
 export function noteSuggestionEnded(blockId: string): void {
     const shown = onScreen.get(blockId);

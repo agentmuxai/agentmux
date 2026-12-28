@@ -16,7 +16,7 @@ describe("usePersonMessageJump", () => {
         const jumpToBottom = vi.fn();
         let controls: ReturnType<typeof usePersonMessageJump> | undefined;
         const dispose = createRoot((d) => {
-            controls = usePersonMessageJump("blk", nodes, following, jumpToTop, jumpToBottom);
+            controls = usePersonMessageJump("blk", nodes, following, (id) => jumpToTop(id), jumpToBottom);
             return d;
         });
         expect(messageJumpControlsFor("blk")).toBe(controls);
@@ -85,7 +85,7 @@ describe("usePersonMessageJump past the oldest loaded message", () => {
         let controls: ReturnType<typeof usePersonMessageJump> | undefined;
         const earlier = { may: () => true, reading: () => false, reach: vi.fn((tries: number) => reach(tries, setNodes, nodes())) };
         const dispose = createRoot((d) => {
-            controls = usePersonMessageJump("blk2", nodes, () => true, jumpToTop, vi.fn(), earlier);
+            controls = usePersonMessageJump("blk2", nodes, () => true, (id) => jumpToTop(id), vi.fn(), earlier);
             return d;
         });
         const settle = () => new Promise((r) => setTimeout(r, 0));
@@ -157,6 +157,37 @@ describe("standing on an older message", () => {
         return { controls, dispose, setNodes, setFollowing, jumpToTop, jumpToBottom };
     };
 
+    it("says of a jump to the newest message that it is the latest, unless more comes after what is loaded", () => {
+        const t = setup(["a", "b", "c"]);
+        t.controls.previous();
+        expect([t.jumpToTop.mock.lastCall, t.controls.nextIsEnd()]).toEqual([["b", false], false]);
+        t.controls.next();
+        expect([t.jumpToTop.mock.lastCall, t.controls.nextIsEnd()]).toEqual([["c", true], true]);
+        t.dispose();
+
+        const [more, setMore] = createSignal(true);
+        const h = setup(["a", "b"], true, { take: () => false, stop: () => {}, pages: () => false, more });
+        h.controls.previous();
+        h.controls.next();
+        expect([h.jumpToTop.mock.lastCall, h.controls.nextIsEnd()]).toEqual([["b", false], false]);
+        setMore(false);
+        expect(h.controls.nextIsEnd()).toBe(true);
+        h.dispose();
+    });
+
+    it("is over once the list follows again on the newest message, and stays over as the answer to it grows", () => {
+        const t = setup(["a", "b", "c"]);
+        t.setFollowing(false);
+        t.controls.previous();
+        t.controls.next();
+        expect(t.controls.away()).toBe(true);
+        t.setFollowing(true); // the end was in view
+        expect(t.controls.away()).toBe(false);
+        t.setNodes((list) => [...list, { type: "markdown", id: "answer", content: "…" }]);
+        expect([t.controls.away(), t.controls.markedId()]).toEqual([false, "c"]);
+        t.dispose();
+    });
+
     it("begins with an Up that lands, not with one that finds nothing, and lasts until Next goes past the newest", () => {
         const t = setup(["a", "b", "c"]);
         expect(t.controls.away()).toBe(false);
@@ -198,7 +229,7 @@ describe("standing on an older message", () => {
         expect(t.controls.away()).toBe(false);
         expect(t.controls.takeOver(msg("user_L4_0"))).toBe(true);
         expect([t.controls.away(), t.controls.markedId()]).toEqual([true, "user_aa_L4_0"]);
-        expect(t.jumpToTop).toHaveBeenLastCalledWith("user_aa_L4_0");
+        expect(t.jumpToTop).toHaveBeenLastCalledWith("user_aa_L4_0", false);
         // Not known to be the conversation from its start.
         expect(t.controls.takeOverStart()).toBe(false);
         t.dispose();

@@ -19,7 +19,7 @@ import { KEPT_AT_MOST_MS, keysBlockOf, tabKeptInFront } from "@/app/store/tab-ke
 import { noteHistoryLanded } from "./history/history-landing";
 import { registerJumpArrow } from "./jump-place";
 import { registerMessageJumpControls, type MessageJumpControls } from "./message-jump-bridge";
-import { openOrFocusHistoryTab, returnToConversation } from "./open-history-tab";
+import { conversationIsBeside, openOrFocusHistoryTab, returnToConversation } from "./open-history-tab";
 
 const getNodeByBlockId = vi.fn();
 const openBlockInStack = vi.fn();
@@ -266,6 +266,7 @@ describe("returnToConversation", () => {
 
     it("shows the conversation's tab again, and does nothing when it has been closed", () => {
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["live-block", "history-block"] } });
+        expect(conversationIsBeside("history-block", "live-block")).toBe(true);
         returnToConversation("history-block", "live-block");
         expect(setActiveBlockInStack).toHaveBeenCalledWith(expect.anything(), "node-1", "live-block");
         // Both tabs are laid out: a cover over the pane would only be seen as a blank.
@@ -273,6 +274,7 @@ describe("returnToConversation", () => {
 
         setActiveBlockInStack.mockClear();
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["history-block"] } });
+        expect(conversationIsBeside("history-block", "live-block")).toBe(false);
         returnToConversation("history-block", "live-block");
         expect(setActiveBlockInStack).not.toHaveBeenCalled();
     });
