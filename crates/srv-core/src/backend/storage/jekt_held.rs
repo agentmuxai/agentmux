@@ -659,6 +659,24 @@ impl Store {
         Ok(conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1 AND read_at_ms = 0", params![request_id])? > 0)
     }
 
+    /// A note about a failed try of the message is due, or (`heard`) a watcher has it. A later call never takes it back.
+    pub fn jekt_held_mark_failed_note(&self, request_id: &str, heard: bool) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "UPDATE db_jekt_held SET failed_note = MAX(failed_note, ?2) WHERE request_id = ?1",
+            params![request_id, if heard { 2 } else { 1 }],
+        )?;
+        Ok(())
+    }
+
+    /// The held messages for which a note about a failed try was due, each with whether a watcher has it.
+    pub fn jekt_held_failed_notes(&self) -> Result<Vec<(String, bool)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT request_id, failed_note FROM db_jekt_held WHERE failed_note > 0")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? >= 2)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Count a failed replay; returns the new attempt count.
     pub fn jekt_held_record_failure(&self, request_id: &str, error: &str) -> Result<i64, StoreError> {
         let conn = self.conn().lock().unwrap();

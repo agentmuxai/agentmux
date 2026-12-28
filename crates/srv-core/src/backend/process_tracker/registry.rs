@@ -109,6 +109,7 @@ pub fn place_spawn(block_id: &str, cmd: &mut tokio::process::Command, create: bo
     #[cfg(unix)]
     if create {
         cmd.process_group(0);
+        name_roots_file(global().is_some(), |name, file| set_or_remove(cmd, name, file));
         if let Some(level) = spawn_nice() {
             nice_before_exec(cmd, level);
         }
@@ -153,6 +154,22 @@ fn nice_before_exec(cmd: &mut tokio::process::Command, level: i32) {
     }
 }
 
+/// Tells a CLI about to be spawned where it will be recorded (`roots_file`), so that a command it runs can look for it. A
+/// CLI that won't be recorded is told of no file: srv may have the name of another AgentMux's file, when an agent there
+/// started this one.
+#[cfg(unix)]
+fn name_roots_file(recorded: bool, set: impl FnOnce(&str, Option<std::path::PathBuf>)) {
+    set(agentmux_common::agent_roots::FILE_ENV, recorded.then(super::roots_file::path));
+}
+
+#[cfg(unix)]
+fn set_or_remove(cmd: &mut tokio::process::Command, name: &str, value: Option<std::path::PathBuf>) {
+    match value {
+        Some(value) => cmd.env(name, value),
+        None => cmd.env_remove(name),
+    };
+}
+
 /// Wrap a PTY command's argv so it runs at `nice -n level` (`portable_pty`
 /// has no pre-exec hook). The wrapper `exec`s, so the PID is the agent's.
 /// Leaves an empty argv alone: that is the user's default shell, never an agent.
@@ -172,7 +189,10 @@ fn nice_wrap_argv(argv: &mut Vec<std::ffi::OsString>, level: i32) {
 /// can't reach srv. Call [`record_untracked_cli`] once it is spawned.
 pub fn own_process_group(cmd: &mut tokio::process::Command) {
     #[cfg(unix)]
-    cmd.process_group(0);
+    {
+        cmd.process_group(0);
+        name_roots_file(global().is_some(), |name, file| set_or_remove(cmd, name, file));
+    }
     #[cfg(not(unix))]
     let _ = cmd;
 }
@@ -258,6 +278,11 @@ fn start_suspended(block_id: &str, cmd: &mut tokio::process::Command, create: bo
 /// [`place_spawn`] for an agent's PTY spawn, which has no pre-exec hook: the
 /// command is wrapped to join first (`cgroup_linux::join_before_exec_pty`).
 pub fn place_pty_spawn(block_id: &str, cmd: &mut portable_pty::CommandBuilder) {
+    #[cfg(unix)]
+    name_roots_file(global().is_some(), |name, file| match file {
+        Some(file) => cmd.env(name, file),
+        None => cmd.env_remove(name),
+    });
     // Before the cgroup wrapper, so the wrapper stays the outermost command.
     #[cfg(unix)]
     if let Some(level) = spawn_nice() {
@@ -855,6 +880,37 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a spawned CLI is told of the file: `Some(None)` when a name srv itself has is taken away from it.
+    #[cfg(unix)]
+    fn told(cmd: &tokio::process::Command) -> Option<Option<std::path::PathBuf>> {
+        let name = std::ffi::OsStr::new(agentmux_common::agent_roots::FILE_ENV);
+        cmd.as_std().get_envs().find(|(n, _)| *n == name).map(|(_, file)| file.map(Into::into))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_is_told_of_the_file_it_is_recorded_in_and_of_no_other() {
+        let mut cmd = tokio::process::Command::new("true");
+        name_roots_file(true, |name, file| set_or_remove(&mut cmd, name, file));
+        assert_eq!(told(&cmd), Some(Some(crate::backend::process_tracker::roots_file::path())));
+        name_roots_file(false, |name, file| set_or_remove(&mut cmd, name, file));
+        assert_eq!(told(&cmd), Some(None));
+    }
+
+    /// Each way srv starts a CLI says one or the other, and a process that only joins an agent's says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn every_cli_spawn_is_told() {
+        let command = || tokio::process::Command::new("true");
+        let (mut agent, mut adopted, mut untracked) = (command(), command(), command());
+        place_spawn("", &mut agent, true);
+        place_spawn("", &mut adopted, false);
+        own_process_group(&mut untracked);
+        assert!(told(&agent).is_some());
+        assert!(told(&adopted).is_none());
+        assert!(told(&untracked).is_some());
+    }
 
     #[test]
     fn a_memory_limit_report_is_repeated_only_when_the_peak_has_grown() {

@@ -84,6 +84,7 @@ vi.mock("./HistoryNavigator", async (importOriginal) => ({
 }));
 
 import { AgentHistoryView, HISTORY_PAGE } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 /** What is shown, as one string: consecutive text records merge into one node. */
 const shownText = (): string => shown.map((n) => (n as { content?: string }).content ?? "").join("");
@@ -103,6 +104,7 @@ describe("AgentHistoryView modes", () => {
     });
     afterEach(() => {
         cleanup();
+        resetHistoryPlacesForTests();
         vi.useRealTimers();
     });
 

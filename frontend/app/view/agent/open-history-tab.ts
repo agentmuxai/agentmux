@@ -25,10 +25,12 @@
 
 import { errorDetail } from "@/app/notification/toast-debug";
 import { getLayoutModelForStaticTab, openBlockInStack, setActiveBlockInStack } from "@/layout/index";
+import { isParkedMeta } from "@/app/store/agent-parked";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { pushNotification, MOS } from "@/app/store/global";
 import { holdLeafRevealGate, scheduleLeafRevealLift } from "@/app/store/tab-reveal";
 import { keepKeysAt, KEPT_AT_MOST_MS, keepTabInFront, tabKeptInFront } from "@/app/store/tab-kept-in-front";
+import { revealBlock } from "@/app/util/reveal-block";
 import { focusArrow, focusedArrow, markIsInView } from "./jump-place";
 import { messageJumpControlsFor } from "./message-jump-bridge";
 import { historyLanded } from "./history/history-landing";
@@ -126,11 +128,22 @@ export function conversationIsBeside(historyBlockId: string, conversationBlockId
     return !!conversationBlockId && !!stack?.includes(conversationBlockId);
 }
 
-/** Back from a history reader to the conversation's own tab in the same pane, when it is still there. */
+/**
+ * Whether the conversation has a pane to go back to, in this window or another: its block is there, still shows `agentId`,
+ * and is not that of an agent running with no pane.
+ */
+export function conversationHasPane(conversation: Block | null | undefined, agentId: string | undefined): boolean {
+    return !!conversation && !isParkedMeta(conversation.meta) && conversation.meta?.["agentId"] === agentId;
+}
+
+/** Back from a history reader to the conversation: its tab in the same pane, else its pane, in whatever tab or window. */
 export function returnToConversation(historyBlockId: string, conversationBlockId: string): void {
     const layoutModel = getLayoutModelForStaticTab();
     const node = layoutModel.getNodeByBlockId(historyBlockId);
-    if (!node || !conversationIsBeside(historyBlockId, conversationBlockId)) return;
+    if (!node || !conversationIsBeside(historyBlockId, conversationBlockId)) {
+        void revealBlock(conversationBlockId, { source: "history" });
+        return;
+    }
     // No reveal gate: a pane's tabs stay laid out, so there is nothing to hide, and the gate would show an empty pane.
     const arrow = focusedArrow();
     setActiveBlockInStack(layoutModel, node.id, conversationBlockId);

@@ -30,6 +30,9 @@ vi.mock("@/layout/index", () => ({
     setActiveBlockInStack: (...args: unknown[]) => setActiveBlockInStack(...args),
 }));
 
+const revealBlock = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+vi.mock("@/app/util/reveal-block", () => ({ revealBlock }));
+
 const getObjectValue = vi.fn();
 const pushNotification = vi.fn();
 vi.mock("@/app/store/global", () => ({
@@ -264,7 +267,7 @@ describe("openOrFocusHistoryTab reveal gate (SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER
 describe("returnToConversation", () => {
     beforeEach(() => vi.clearAllMocks());
 
-    it("shows the conversation's tab again, and does nothing when it has been closed", () => {
+    it("shows the conversation's tab again, and its pane when History has been moved to another", () => {
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["live-block", "history-block"] } });
         expect(conversationIsBeside("history-block", "live-block")).toBe(true);
         returnToConversation("history-block", "live-block");
@@ -275,8 +278,11 @@ describe("returnToConversation", () => {
         setActiveBlockInStack.mockClear();
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["history-block"] } });
         expect(conversationIsBeside("history-block", "live-block")).toBe(false);
+        expect(revealBlock).not.toHaveBeenCalled();
         returnToConversation("history-block", "live-block");
         expect(setActiveBlockInStack).not.toHaveBeenCalled();
+        // Whatever tab or window that pane is in.
+        expect(revealBlock).toHaveBeenCalledWith("live-block", { source: "history" });
     });
 });
 

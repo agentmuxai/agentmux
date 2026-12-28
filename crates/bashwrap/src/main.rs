@@ -70,6 +70,8 @@ mod child_env;
 mod container_verbs;
 mod bash_path;
 mod bash_wrap;
+#[cfg(any(unix, test))]
+mod cli_watch;
 mod gate;
 mod hold;
 mod cwd_state;
@@ -197,6 +199,8 @@ fn main() -> Result<()> {
     }
     agentmux_common::tls_provider::install_ring_provider(); // reqwest 0.13 builds no client without it
     init_tracing();
+    #[cfg(unix)]
+    cli_watch::keep_roots_file();
     // Before any bash is started, by the prefix or exec path alike (shim_functions.rs).
     shim_functions::export();
     // And the no-credential-prompt values (wish#84): every command an agent runs goes through this
