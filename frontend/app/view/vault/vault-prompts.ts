@@ -25,7 +25,7 @@ export function vaultPromptNotes(platform: VaultPlatform): string[] {
             "The first time AgentMux uses the Vault key, and again after AgentMux updates, macOS asks whether AgentMux may use its keychain item. Choose Always Allow; Deny leaves the Vault unable to open its entries."
         );
     } else {
-        notes.push("If your keyring is locked, your desktop asks for its password the first time AgentMux uses the Vault key.");
+        notes.push("If your keyring is locked, the Vault says so, and Unlock asks your desktop for its password.");
     }
     if (platform === "win32") {
         notes.push("Reveal and Copy ask Windows Hello (your PIN, fingerprint or face) each time, to confirm it's you. A copied value clears from the clipboard after 30 seconds.");
@@ -42,6 +42,5 @@ export function vaultPromptNotes(platform: VaultPlatform): string[] {
 /** Said just before the first save, which creates the Vault key; null when nothing will ask. */
 export function firstSaveNotice(platform: VaultPlatform): string | null {
     if (platform === "darwin") return "Saving creates your Vault key: macOS asks whether AgentMux may use the keychain. Choose Always Allow.";
-    if (platform === "linux") return "Saving creates your Vault key: if your keyring is locked, your desktop asks for its password.";
     return null;
 }

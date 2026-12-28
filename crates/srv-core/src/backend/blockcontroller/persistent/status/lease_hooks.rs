@@ -28,9 +28,27 @@ impl PersistentSubprocessController {
         StopRequest(kill_rx)
     }
 
-    /// The process this pane stood for has exited: its lease is dropped.
+    /// The process this pane stood for has exited: its lease is dropped, and its queue is cleared, as a stop clears it.
     pub fn drop_lease_for_test(&self) {
-        self.inner.lock().unwrap().agent_lease = None;
+        let mut inner = self.inner.lock().unwrap();
+        inner.agent_lease = None;
+        inner.pending_send_messages.clear();
+    }
+
+    /// `message`, sent by the person while this pane's process was starting: it waits in the queue.
+    pub fn queue_for_test(&self, message: &str) {
+        let mut inner = self.inner.lock().unwrap();
+        let seq = inner.take_next_message_seq();
+        let record = RecordOrigin::new(MessageOrigin::user());
+        inner.pending_send_messages.push_back(QueuedMessage::fresh(seq, Self::encode_user_message(message), record));
+    }
+
+    /// `message` from another agent, with a note of srv's behind it, while this pane's process can't take a write: it is deferred.
+    pub fn defer_for_test(&self, message: &str, from: &str, note: &str) {
+        let line = Self::encode_user_message(&format!("{message}\n\n{note}"));
+        let record = RecordOrigin { notes: vec![note.to_string()], ..RecordOrigin::new(MessageOrigin::from_sender(from)) };
+        let deferred = Deferred { line, record, expires_at_ms: None, notes: vec![("a-key".to_string(), note.to_string())] };
+        self.inner.lock().unwrap().deferred_deliveries.push_back(deferred);
     }
 
     /// For the tests of the layer above (`server::http_viewer_input`): make this pane's process take messages, as a

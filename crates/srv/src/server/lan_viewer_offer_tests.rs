@@ -76,7 +76,7 @@ fn block(host: &Host, on: bool) {
 }
 
 /// Tick or untick, each change at its own time, as the window's are.
-fn tick(host: &Host, id: &str, watch: bool) {
+pub(super) fn tick(host: &Host, id: &str, watch: bool) {
     static AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
     let at = AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     lan_computers::identity(&host.state).unwrap().lan_grant_set(id, watch, false, at).unwrap();

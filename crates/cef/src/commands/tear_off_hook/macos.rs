@@ -53,21 +53,8 @@ use core_graphics::window::{
 };
 
 use super::front_window::{label_at, ScreenWindow};
-use super::handover::Handover;
+use super::handover::HANDOVER;
 use crate::state::AppState;
-
-/// Who takes the tab of the drag this hook follows, or followed last.
-static HANDOVER: Handover = Handover::new();
-
-/// The window under the pointer takes the released tab, or leaves it to its source. False when it is too late to say.
-pub fn answer_tab_drop(drag: u64, taken: bool) -> bool {
-    HANDOVER.answer(drag, taken)
-}
-
-/// Whether another window takes the released tab. Waits up to a second: for the blocking pool.
-pub fn tab_drop_taken(tab_id: &str) -> bool {
-    HANDOVER.taken(tab_id)
-}
 
 /// macOS virtual keycode for Escape (`kVK_Escape`). Not exposed by
 /// core-graphics — this is Apple's own stable HIToolbox constant.
@@ -260,26 +247,9 @@ pub fn stop_active_hook_session() {
 /// drag path (already shipped, works on macOS today) keeps working
 /// exactly as it does now; this hook is a pure upgrade on top of it,
 /// never a replacement it depends on.
-pub fn start_tab_drag_tracking(
-    state: Arc<AppState>,
-    source_label: String,
-    tab_id: String,
-    source_ws_id: String,
-    is_last_tab: bool,
-) -> Result<(), String> {
-    // First of all, so that nothing said about an earlier drag of this tab counts for this one.
-    HANDOVER.begin(&tab_id);
-    let followed = tab_id.clone();
-    let installed = install_tab_drag_tap(state, source_label, tab_id, source_ws_id, is_last_tab);
-    if !matches!(installed, Ok(true)) {
-        // Nobody will report the release.
-        HANDOVER.released(&followed, false);
-    }
-    installed.map(|_| ())
-}
-
-/// Puts the tap in and returns once it is enabled; false when Accessibility isn't granted.
-fn install_tab_drag_tap(
+///
+/// Returns once the tap is enabled; false when Accessibility isn't granted.
+pub(super) fn install_tab_drag_hook(
     state: Arc<AppState>,
     source_label: String,
     tab_id: String,

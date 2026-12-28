@@ -63,7 +63,7 @@ pub const LAUNCH_BLOCKED_AT_META_KEY: &str = "agent:launch_blocked_at_ms";
 pub const LAUNCH_BLOCKED_SIGN_IN: &str = "sign_in";
 
 /// The pane's launch stopped at "needs sign-in" and has not registered since.
-fn launch_blocked_on_sign_in(block: &Block) -> bool {
+pub fn launch_blocked_on_sign_in(block: &Block) -> bool {
     crate::backend::obj::meta_get_string(&block.meta, LAUNCH_BLOCKED_META_KEY, "") == LAUNCH_BLOCKED_SIGN_IN
 }
 

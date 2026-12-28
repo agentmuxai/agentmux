@@ -20,6 +20,7 @@ pub(crate) fn read_in_channel(account_id: &str, channel: &str, secrets_dir: Opti
     if let Some(dir) = secrets_dir {
         return read_file_in(dir, &account_key(account_id));
     }
+    crate::identity::linux_keyring::refuse_while_locked()?;
     off_runtime("read", || {
         keychain_without_dialogs()?;
         credential_store()?;

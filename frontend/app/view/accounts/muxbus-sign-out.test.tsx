@@ -59,6 +59,19 @@ describe("MuxBusSignOutButton", () => {
         expect(muxbus.disconnect).toHaveBeenCalledTimes(1);
     });
 
+    it("offers no sign-out while the keyring is locked", async () => {
+        acceptMuxbusDelivery({ state: "keyring_locked", since_ms: Date.now(), keyring_locked: true });
+        const muxbus = controller();
+        render(() => <MuxBusSignOutButton muxbus={muxbus} />);
+        fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+        expect(screen.getByRole("alert").textContent).toContain("Unlock the keyring first, then sign out");
+        expect(screen.queryByRole("button", { name: "Sign out anyway" })).toBeNull();
+        // What holds this button offers Unlock already: the panel adds no second one.
+        expect(screen.queryByRole("button", { name: "Unlock" })).toBeNull();
+        fireEvent.click(screen.getByRole("button", { name: "Keep my sign-in" }));
+        expect(muxbus.disconnect).not.toHaveBeenCalled();
+    });
+
     it("drops the question when MuxBus comes back", async () => {
         acceptMuxbusDelivery({ state: "reconnecting", since_ms: Date.now() });
         const muxbus = controller();

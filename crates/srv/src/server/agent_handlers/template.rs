@@ -344,6 +344,10 @@ pub(crate) fn list_hidden_templates(state: &AppState) -> Result<Vec<AgentDefinit
 
 /// forkagentdefinition → a copy of the source definition under a branch label.
 pub(crate) fn fork_agent_definition(state: &AppState, cmd: CommandForkAgentDefinitionData) -> Result<AgentDefinition, String> {
+    // Before anything is made: a fork that is to carry history and could not be given it is not made.
+    if cmd.carries_history == Some(true) {
+        crate::backend::agent_session::fork_history::refuse_without_history_key()?;
+    }
     // An agent on a removed harness is copied onto an offered one (`template_switch`); any other fork keeps its provider.
     let fork = match cmd.provider.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(provider) => super::template_switch::switch_removed_harness(&state.mstore, &state.id_store, &state.identity_store, &cmd.source_id, provider)?,
@@ -634,6 +638,35 @@ mod tests {
     }
     use crate::backend::storage::bundles::Bundle;
     use crate::server::tests::test_state;
+
+    #[tokio::test]
+    async fn a_fork_that_is_to_carry_history_is_not_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        let state = test_state();
+        let mut source = crate::backend::storage::agents::test_agent_def("src-1", "Source", "claude", "host", 0, "");
+        state.mstore.agent_def_insert(&mut source).unwrap();
+        let count = || state.mstore.agent_def_list().unwrap().len();
+        let fork = |carries: bool| {
+            fork_agent_definition(&state, CommandForkAgentDefinitionData {
+                source_id: "src-1".to_string(),
+                branch_label: String::new(),
+                provider: None,
+                carries_history: Some(carries),
+            })
+        };
+        let before = count();
+
+        fake::set_locked(true);
+        let refused = fork(true);
+        let after_the_refusal = count();
+        let with_no_history = fork(false);
+        fake::set_locked(false);
+
+        assert!(refused.is_err_and(|why| why.starts_with("KEYRING_LOCKED: ")));
+        assert_eq!(after_the_refusal, before, "nothing was made");
+        assert!(with_no_history.is_ok(), "a fork with no conversation to carry needs no key: {with_no_history:?}");
+        assert!(fork(true).is_ok(), "and after the unlock the other is made");
+    }
 
     fn seed_bundle(state: &AppState, id: &str, provider: &str) {
         let bundle = Bundle {

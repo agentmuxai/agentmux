@@ -10,6 +10,7 @@ import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { accountSearchText, accountStatus, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
 import { SERVICE_CATALOG, type ServiceTile } from "@/app/view/accounts/accounts-catalog";
 import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
+import { googleAddress } from "@/app/view/accounts/google-services";
 import { canReconnect } from "@/app/view/accounts/oauth-account-state";
 import { brandForProvider } from "@/app/view/accounts/provider-brand";
 import { accountLabel, type Account } from "@/app/view/identity/identity-model";
@@ -21,13 +22,15 @@ export interface CloudSession {
     valid: boolean;
     needsReauth?: boolean;
     email?: string;
+    /** A locked keyring keeps the sign-in from being read: it is there, and `connected` can't say so. */
+    keyringLocked?: boolean;
 }
 
 /**
  * The one control at the card's right (§4.2). `connect` is Connect: on a card that is not connected it starts the first
  * sign-in, and on one that is it stays, to add another account (§4.10).
  */
-export type ConnectorControl = "connect" | "howto" | "open" | "reconnect";
+export type ConnectorControl = "connect" | "howto" | "open" | "reconnect" | "unlock";
 
 /** A state in parts, for a card that draws them apart. Joined with " · " they read as the state. */
 export interface StateParts {
@@ -146,9 +149,6 @@ function accountsState(
     return { tone, state, parts: { lead: state } };
 }
 
-/** A Google address is one account, signed in for a service, for Antigravity or both. */
-const googleAddress = (a: Account) => (a.context.email || a.name).toLowerCase();
-
 function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn: boolean } {
     if (isMuxBusSessionOk(s)) {
         const who = s.email ? t("connectors.state.withWho", { state: t("connectors.state.connected"), who: s.email }) : t("connectors.state.connected");
@@ -194,6 +194,12 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
             canAdd: tile.id !== "agentmux" && !textOnly,
             keywords: tile.id === "google" ? "Gmail Calendar Drive Gemini Vertex Antigravity" : undefined,
         };
+        if (tile.id === "agentmux" && cloud?.keyringLocked) {
+            // The card stays where it was, with the unlock on it.
+            const word = t("connectors.state.keyringLocked");
+            const state = cloud.email ? t("connectors.state.withWho", { state: word, who: cloud.email }) : word;
+            return { ...base, connected: true, tone: "warn", state, control: "unlock" };
+        }
         if (tile.id === "agentmux" && cloud?.connected) {
             const c = cloudState(cloud);
             return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };

@@ -12,19 +12,22 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::backend::blockcontroller::{self, one_live_pane, persistent};
+use crate::backend::blockcontroller::{self, one_live_pane, persistent, waiting_others};
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
 use crate::backend::obj::{self, Block};
 use crate::backend::rpc_types::AgentMoveHereResult;
 use crate::backend::storage::store::Store;
+use crate::sagas::return_typed;
 
+use super::carried_messages::{hold_back, HeldBack};
+use super::leaving_pane::Leaving;
 use super::AppState;
 
 /// How long the holder's turn in flight may finish before its CLI process is killed.
 const MOVE_GRACE: Duration = Duration::from_secs(10);
 /// How long the claimant waits for the holder's lease to drop after the process is told to stop.
-const MOVE_WAIT: Duration = Duration::from_secs(25);
+const MOVE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 25 });
 
 /// What a move reads and tells: the panes, and the windows that show them.
 pub(crate) struct Panes {
@@ -60,12 +63,21 @@ pub(crate) async fn move_here(state: &AppState, block_id: &str) -> Result<AgentM
         super::app_api::agent_attach::resync_for_start(state, &block, "")?;
         super::app_api::agent_attach::set_desired(state, block_id, super::app_api::agent_attach::DESIRED_RUNNING);
     }
+    drop(moved.held_back);
+    if let Some(uid) = moved.others_wait_for {
+        // Not waited for: starting the agent for them can take long.
+        let (state, block_id) = (state.clone(), block_id.to_string());
+        tokio::spawn(async move { super::carried_messages::deliver(&state, &uid, &block_id).await });
+    }
     Ok(AgentMoveHereResult { from_block: moved.from })
 }
 
 struct Moved {
     from: Option<String>,
     start_here: bool,
+    /// The agent, when messages of others go with it.
+    others_wait_for: Option<String>,
+    held_back: HeldBack,
 }
 
 /// `only_from`: the one pane it may be taken from. Without it, whichever pane has the agent is stopped, as Move here asks.
@@ -75,6 +87,8 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     let Some(uid) = one_live_pane::agent_of(mstore, block_id, &block.meta) else {
         return Err("this pane has no agent".to_string());
     };
+    // Until it is in its new pane, or stays: a message given to it now would run, or start it again, in the pane it leaves.
+    let held_back = hold_back(&uid).await;
     let running = one_live_pane::runs_in(mstore, &uid, block_id);
     if let Some(other) = running.as_deref().filter(|pane| only_from.is_some_and(|only| only != *pane)) {
         return Err(format!("pane {other} runs the agent"));
@@ -82,11 +96,30 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     // Nothing runs it: the pane this one says has it, which says from now on that it is here.
     let named = || one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(mstore, &block));
     let mut start_here = false;
+    // The agent as its message box knows it, which can be another id than the one its process goes by.
+    let box_of = obj::meta_get_string(&block.meta, "agentId", "");
+    // From here on nothing typed there starts anything: the window sends what it holds by itself once the turn is over.
+    let leaving = running.as_deref().map(|holder| Leaving::start(holder, block_id));
+    let give = |from: &str, to: &str, words| return_typed::hand_over(mstore, &panes.event_bus, &panes.broker, &box_of, from, to, words);
+    // What the person typed there and nothing has run: taken first, as a stop empties Claude's queue and the others would start
+    // the next message when the turn ends.
+    let mut waiting = running.as_deref().map(return_typed::take_queued).unwrap_or_default();
+    // What others sent goes with the agent. If it does not leave, it gets them where it is (`server::carried_messages`).
+    let carry_from = |pane: &str| {
+        let others = blockcontroller::get_controller(pane).map(|c| c.take_waiting_others()).unwrap_or_default();
+        waiting_others::carry(&uid, others, agentmux_common::time::now_ms());
+    };
+    if let Some(holder) = &running {
+        carry_from(holder);
+    }
     if let Some(holder) = &running {
         start_here = stop_holder(mstore, holder).await;
         let deadline = Instant::now() + MOVE_WAIT;
         while one_live_pane::runs_in(mstore, &uid, block_id).is_some() {
             if Instant::now() >= deadline {
+                if let Some(leaving) = leaving {
+                    leaving.hand_over(waiting, |words| give(holder, holder, words));
+                }
                 return Err("The other pane did not let go in time. Try again in a few seconds.".to_string());
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -101,8 +134,16 @@ async fn take(panes: &Panes, block_id: &str, only_from: Option<&str>) -> Result<
     if let Some(holder) = &from {
         // The pane that lost the agent says so and offers the way back.
         one_live_pane::tell(holder, &persistent::held_elsewhere_error(block_id, false), &Some(mstore.clone()), &Some(panes.event_bus.clone()), Some(&*panes.broker));
+        // And what was typed there while its turn finished.
+        waiting.extend(return_typed::take_queued(holder));
+        carry_from(holder);
+        match leaving {
+            Some(leaving) => leaving.hand_over(waiting, |words| give(holder, block_id, words)),
+            None => give(holder, block_id, waiting),
+        }
     }
-    Ok(Moved { from, start_here })
+    let others_wait_for = waiting_others::agents().contains(&uid).then_some(uid);
+    Ok(Moved { from, start_here, others_wait_for, held_back })
 }
 
 /// What is sent to agent `uid` goes to pane `block_id` from now on, and not to `from`, the pane it came from. A typed turn does

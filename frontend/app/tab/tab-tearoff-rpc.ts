@@ -5,6 +5,7 @@
 // async logic (host RPC calls + workspace-service calls) that barely
 // touches Solid signals — see requestTearOff and tearOffTabAtRelease below.
 
+import { endLiveFollow } from "@/app/drag/live-follow";
 import { mayTearOff } from "@/app/drag/tab-leaving";
 import { getApi } from "@/store/global";
 import { fireAndForget } from "@/util/util";
@@ -281,7 +282,7 @@ export function createTearOffTabAtRelease(
         });
         fireAndForget(async () => {
             // Below this window's strip may still be another window's.
-            if (await takenByAnotherWindow(draggedTabId)) return;
+            if (await takenByAnotherWindow(draggedTabId)) return endLiveFollow(getApi());
             if (!(await mayTearOff(draggedTabId))) return;
             await requestTearOff(
                 draggedTabId,

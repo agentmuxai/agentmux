@@ -722,7 +722,8 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(1));
         expect(RpcApi.ForkAgentDefinitionCommand).toHaveBeenCalledWith(
             {},
-            { source_id: "user-maks", branch_label: "X #2" }
+            // Said before the fork is made, so srv can make nothing when the history could not follow.
+            { source_id: "user-maks", branch_label: "X #2", carries_history: true }
         );
         const [launchedDef, overrides] = model.launchAgentDefinition.mock.calls[0];
         expect(launchedDef.id).toBe("forked-def");
@@ -749,6 +750,7 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         const [, overrides] = model.launchAgentDefinition.mock.calls[0];
         expect(overrides.continueSessionId).toBeUndefined();
         expect(overrides.forkSession).toBeUndefined();
+        expect(vi.mocked(RpcApi.ForkAgentDefinitionCommand).mock.calls[0][1]).not.toHaveProperty("carries_history");
     });
 
     // Resuming a stopped agent from My Agents is the person opening it: the agent opens with its update.

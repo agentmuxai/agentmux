@@ -324,6 +324,7 @@ export const OPERATOR_COMMANDS: ReadonlySet<string> = new Set([
     "host.facts",
     "identity.account.availability",
     "identity.account.move_agents",
+    "identity.account.set_address",
     "identity.account.set_failover",
     "identity.account.signed_in",
     "identity.account.upsert",

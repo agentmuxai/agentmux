@@ -29,6 +29,10 @@ pub(crate) async fn delete_identity_account(
     // never blocks the delete. The provider is read first so the log lines can carry it.
     let acct = mstore.identity_get(id).ok().flatten();
     let provider = acct.as_ref().map(|a| a.provider.clone()).unwrap_or_default();
+    // Before the grant is ended or anything is removed.
+    if acct.as_ref().is_some_and(crate::identity::cleanup::kept_by_a_locked_keyring) {
+        return Err("The keyring is locked. Unlock it first, then delete the account.".to_string());
+    }
     let revoke_report = revoke_at_provider(mstore, acct.as_ref()).await;
     if revoke_keeps_account(&revoke_report, require_revoke) {
         return Ok(DeleteIdentityAccountResult {

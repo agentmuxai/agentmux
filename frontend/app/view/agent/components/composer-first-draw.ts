@@ -4,8 +4,8 @@
 /**
  * The account's place in the strip's first frame after a reload. The sign-in check answers a second or more after
  * the pane draws, and a slot that joins then wraps a full row. So when the pane was checked a moment before the
- * reload, the slot is there from the first frame, taking its room and not seen: nothing says "Logged in" until
- * the check has.
+ * reload, the slot is there from the first frame, taking its room and not seen: it says nothing about the account
+ * until the check has.
  */
 
 import { createSignal, mergeProps, onCleanup, type Accessor } from "solid-js";

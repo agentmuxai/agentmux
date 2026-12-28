@@ -28,6 +28,8 @@ pub mod db_copy;
 pub mod drone_retention;
 #[cfg(test)]
 mod drone_retention_tests;
+#[cfg(test)]
+mod locked_keyring_tests;
 pub mod drone_store;
 pub mod drone_types;
 pub mod wan_identity;

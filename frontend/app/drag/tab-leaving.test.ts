@@ -5,13 +5,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hub = vi.hoisted(() => ({ ask: vi.fn(), taken: vi.fn(), focus: vi.fn(), unsaved: [] as string[] }));
+const hub = vi.hoisted(() => ({ ask: vi.fn(), taken: vi.fn(), focus: vi.fn(), unsaved: [] as string[], linux: false }));
 vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ askBeforeMoving: hub.ask, blocksOfTab: (tab: string) => [tab] }));
 vi.mock("@/app/view/editor/editor-unsaved", () => ({ unsavedBlocks: (blocks: string[]) => blocks.filter((b) => hub.unsaved.includes(b)) }));
 vi.mock("@/store/global", () => ({ getApi: () => ({ tabDropTaken: hub.taken, focusWindow: hub.focus }) }));
 vi.mock("@/util/platformutil", async (importOriginal) => ({
     ...(await importOriginal<Record<string, unknown>>()),
-    isMacOS: () => true,
+    isMacOS: () => !hub.linux,
+    isLinux: () => hub.linux,
 }));
 
 import { takenByAnotherWindow } from "./tab-handover";
@@ -32,6 +33,7 @@ beforeEach(() => {
     hub.taken.mockReset();
     hub.focus.mockReset().mockResolvedValue({ foreground: true });
     hub.unsaved = [];
+    hub.linux = false;
 });
 afterEach(() => {
     for (const s of stop.splice(0)) s();
@@ -156,6 +158,18 @@ describe("the window with the question", () => {
         void askForTab("t1", "window-2");
         await tick();
         expect(hub.focus.mock.calls.length).toBeLessThan(20);
+    });
+
+    it("is raised only once on Linux, where the desktop may refuse, and say so each time", async () => {
+        hub.linux = true;
+        hub.unsaved = ["t1"];
+        hub.focus.mockResolvedValue({ foreground: false });
+        page("window-2");
+        const asked = askForTab("t1", "window-2");
+        await tick();
+        expect(hub.focus).toHaveBeenCalledTimes(1);
+        answer(true);
+        await expect(asked).resolves.toEqual({ isLastTab: false, asked: true });
     });
 
     it("still asks when it can't be raised", async () => {

@@ -58,6 +58,13 @@ const quotaFailure = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("resolveUnavailable: precedence", () => {
+    it("a pane waiting for the keyring says that, whatever a start could not check meanwhile", () => {
+        const d = resolveUnavailable(facts({ keyringLocked: true, runtime: { state: "signed_out" }, failure: quotaFailure(), verdict: "active" }));
+        expect(d?.kind).toBe("keyring_locked");
+        expect(d?.primary).toBe("unlock_keyring");
+        expect(d?.dismissible).toBe(false);
+    });
+
     it("a start that srv refuses while a message waits wins over everything", () => {
         const d = resolveUnavailable(
             facts({
@@ -82,6 +89,13 @@ describe("resolveUnavailable: precedence", () => {
         expect(d?.kind).toBe("stopped");
         expect(d?.primary).toBe("start");
         expect(d?.dismissible).toBe(false);
+    });
+
+    // The panel hides the failure row, and "Stopped" with Start is no answer: the agent runs in another pane.
+    it("stopped gives way to the notice that the agent is open in another pane", () => {
+        const failure = { code: "open_in_other_pane" as const, title: "Open in another pane", turnAttempted: true, at: NOW };
+        expect(resolveUnavailable(facts({ runtime: { desired: "stopped" }, failure, verdict: "active" }))).toBeNull();
+        expect(resolveUnavailable(facts({ runtime: { desired: "stopped" }, verdict: null }))?.kind).toBe("stopped");
     });
 
     it("a healed failure is no state at all", () => {
