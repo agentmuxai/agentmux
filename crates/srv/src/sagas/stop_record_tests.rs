@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! What a stop records about whether its agent is wanted running, when something else happens while it is at work.
+//! What a stop records: whether its agent is wanted running, when something else happens while it is at work, and that the
+//! background work it ended has ended.
 
 use std::time::Duration;
 
@@ -161,5 +162,90 @@ async fn a_stop_that_fails_leaves_the_agent_wanted_as_it_was() {
         });
         stop_with(&state, &id, by_agentmux, start_then_fail).await.unwrap_err();
         assert_eq!((desired(&state, &id).as_deref(), stopped_this_run(&id)), (Some(DESIRED_RUNNING), false));
+    }
+}
+
+/// The pane lists a background call from its row. The CLI, which says when one ended, is gone after a stop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_background_calls_a_stop_ends_are_recorded_as_ended() {
+    use crate::backend::storage::background_tasks::BackgroundTaskStatus;
+    let state = test_state();
+    let id = new_block(&state);
+    let mut program = if cfg!(windows) { std::process::Command::new("ping") } else { std::process::Command::new("sleep") };
+    #[cfg(windows)]
+    program.args(["-n", "60", "127.0.0.1"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        program.arg("60").process_group(0);
+    }
+    let mut program = program.stdout(std::process::Stdio::null()).spawn().unwrap();
+    let pid = program.id();
+    // An ended process stays in the table until its parent has asked how it ended.
+    let ended = std::thread::spawn(move || program.wait());
+    let now = agentmux_common::time::now_ms();
+    state.mstore.background_task_observe("call", &id, "a server", now, now).unwrap();
+    state.mstore.background_task_set_pid("call", i64::from(pid)).unwrap();
+    let recorded = || state.mstore.background_task_get("call").unwrap().unwrap().status;
+
+    for also_background in [false, true] {
+        blockcontroller::register_controller(&id, std::sync::Arc::new(Stopping { block_id: id.clone(), meanwhile: Box::new(|| Ok(())) }));
+        let stopped = stop(&state, &id, true, Some(also_background)).await;
+        blockcontroller::take_controller(&id);
+        stopped.unwrap();
+        let wanted = if also_background { BackgroundTaskStatus::Stopped } else { BackgroundTaskStatus::Running };
+        assert_eq!(recorded(), wanted, "also_background {also_background}");
+    }
+    assert!(!ended.join().unwrap().unwrap().success(), "the program was ended");
+}
+
+/// A call without a pid can't be looked up: it was moved to the background, or the stop came as it began.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_background_call_nobody_knows_the_pid_of_ends_with_the_stop_and_one_made_after_it_does_not() {
+    use crate::backend::background_task_sweep::ended_with_its_cli;
+    use crate::backend::storage::background_tasks::BackgroundTaskStatus;
+    let state = test_state();
+    for (also_background, in_container) in [(false, false), (true, true), (true, false)] {
+        let id = new_block(&state);
+        if in_container {
+            let mut block = block_of(&state, &id);
+            block.meta.insert("agentMode".into(), json!("container"));
+            block.meta.insert("agentId".into(), json!("an-agent"));
+            state.mstore.update(&mut block).unwrap();
+        }
+        let (call, later) = (format!("call-{id}"), format!("later-{id}"));
+        let before = agentmux_common::time::now_ms();
+        state.mstore.background_task_observe(&call, &id, "a build", before, before).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        blockcontroller::register_controller(&id, std::sync::Arc::new(Stopping { block_id: id.clone(), meanwhile: Box::new(|| Ok(())) }));
+        // The agent is started again while its stop still clears up, and makes a call.
+        let ends = also_background && !in_container;
+        let (st, again, new_call) = (state.clone(), id.clone(), later.clone());
+        let (stopped, has_stopped) = tokio::sync::oneshot::channel::<()>();
+        let made = tokio::spawn(async move {
+            // Once the stop has said that the agent's work ended with it, or is over where it doesn't say so.
+            if ends {
+                while !ended_with_its_cli(&again, before) {
+                    tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+                }
+            } else {
+                has_stopped.await.unwrap();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            let now = agentmux_common::time::now_ms();
+            st.mstore.background_task_observe(&new_call, &again, "a new build", now, now).unwrap();
+            now
+        });
+        stop(&state, &id, true, Some(also_background)).await.unwrap();
+        blockcontroller::take_controller(&id);
+        let _ = stopped.send(());
+        let made_at = made.await.unwrap();
+        let status = |call: &str| state.mstore.background_task_get(call).unwrap().unwrap().status;
+        let wanted = if ends { BackgroundTaskStatus::Stopped } else { BackgroundTaskStatus::Running };
+        let case = format!("also_background {also_background}, in_container {in_container}");
+        assert_eq!(status(&call), wanted, "{case}");
+        assert_eq!(status(&later), BackgroundTaskStatus::Running, "{case}");
+        // What the stopped CLI had said and is read only now.
+        assert_eq!((ended_with_its_cli(&id, before), ended_with_its_cli(&id, made_at)), (ends, false), "{case}");
     }
 }
