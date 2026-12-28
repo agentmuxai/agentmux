@@ -118,6 +118,29 @@ async fn a_message_by_name_to_a_stopped_agent_is_held() {
     }
 }
 
+/// A delivery reaches the pane that answers to a name, so a hold is for that pane's agent, not for one renamed away from
+/// the name that still has it as its id.
+#[tokio::test]
+async fn a_message_is_held_for_the_agent_whose_pane_answers_to_the_name() {
+    for typed in ["Noa-2", "noa-2"] {
+        let state = fresh_state();
+        let renamed = define(&state, "noa-2", "Old Noa");
+        let named = define(&state, "noa-2-2", "Noa 2");
+        let resets = agentmux_common::time::now_ms_u64() + 3_600_000;
+        let failure = json!({ "code": "usage_limit", "title": "Usage limit reached", "detail": "", "retryable": false, "resetsAtMs": resets });
+        let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        block.meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), failure);
+        state.mstore.insert(&mut block).unwrap();
+        state.reactive_handler.register_agent_full("Noa 2", &block.oid, None, 0, Some("noa-2-2"), Some(&named), "test").unwrap();
+        register_stub(&block.oid, BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING, false);
+
+        let answer = send(&state, typed, "req-renamed").await;
+        assert_held(&state, &named, &answer, "usage_limit");
+        assert!(state.mstore.jekt_held_for_target(&renamed, 10).unwrap().is_empty(), "{answer}");
+        delete_controller(&block.oid);
+    }
+}
+
 /// A name two agents answer to is nobody's: nothing is guessed. An id wins over another agent's name.
 #[tokio::test]
 async fn a_name_is_never_guessed_between_two_agents() {
