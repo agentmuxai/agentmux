@@ -169,8 +169,20 @@
         white-space: pre;
     }
 
-    > .connector-card-address {
+    // With no address to shorten, it reads as any tile's line: the dot, then words that wrap under it.
+    &:not(.has-who) {
+        display: block;
+    }
+
+    // The state's words wrap in a thin pane, as any tile's do; an address beside them gives way first.
+    > .connector-card-lead {
         flex: 0 1 auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    > .connector-card-address {
+        flex: 0 100 auto;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;

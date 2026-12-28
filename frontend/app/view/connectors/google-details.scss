@@ -87,6 +87,13 @@
     }
 }
 
+// A long label wraps in a very thin pane rather than pushing the pane sideways.
+.google-row-body .identity-key-actions .ui-button {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+}
+
 // Apart from what the sign-ins below it say.
 .google-row-body .accounts-add-status {
     margin-bottom: var(--space-2);

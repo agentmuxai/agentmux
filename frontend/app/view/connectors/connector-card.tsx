@@ -120,8 +120,8 @@ function Parts(props: { parts: StateParts; tone: StatusTone; label: string }): J
         <>
             <span class="connector-card-head" classList={{ "has-who": !!p().who }}>
                 <StatusDot tone={props.tone} label={props.label} />
-                <Show when={p().who} fallback={<span>{p().lead}</span>}>
-                    <span>{p().lead} · </span>
+                <Show when={p().who} fallback={<span class="connector-card-lead">{p().lead}</span>}>
+                    <span class="connector-card-lead">{p().lead} · </span>
                     <span class="connector-card-address" {...tip(p().who)}>
                         {p().who}
                     </span>
