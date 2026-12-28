@@ -933,41 +933,9 @@ impl Handler {
         response
     }
 
-    /// Deliver one of srv's own `[AgentMux]` system notes to `target_agent`
-    /// now, which starts a turn if none is running; an informational note
-    /// waits for the next one instead (`held_notes`). Not a jekt: no marker
-    /// block, tier or trust label, because nothing but srv wrote the text,
-    /// and no jekt or forwarded text can carry the marker
-    /// (`sanitize::neutralize_markers`).
-    /// Routed like a jekt: the controller's structured channel, else
-    /// keystrokes. Audited as `system_note` from `agentmux`.
-    pub fn deliver_system_note(&mut self, target_agent: &str, text: &str) -> Result<(), String> {
-        self.system_note(target_agent, text).map(|_| ())
-    }
-
-    /// [`Self::deliver_system_note`], saying whether the note is written to the agent now (`true`) or its process holds it,
-    /// in memory, for when it can take it (`false`).
-    fn system_note(&mut self, target_agent: &str, text: &str) -> Result<bool, String> {
-        let block_id = self.note_target(target_agent)?;
-        let result = self.send_to_block(&block_id, text);
-        let request_id = uuid::Uuid::new_v4().to_string();
-        self.log_audit(
-            Some("agentmux"),
-            target_agent,
-            &block_id,
-            text,
-            result.is_ok(),
-            result.as_ref().err().map(String::as_str),
-            &request_id,
-            Some("system_note"),
-            None,
-        );
-        result
-    }
-
     /// `text` to `block_id` the way a jekt goes: structured when the
     /// controller takes it, else typed and submitted. `false` when the controller holds it for later.
-    fn send_to_block(&self, block_id: &str, text: &str) -> Result<bool, String> {
+    pub(super) fn send_to_block(&self, block_id: &str, text: &str) -> Result<bool, String> {
         if let Some(deliver) = &self.message_sender {
             match deliver(block_id, text, &[], &crate::backend::message_origin::MessageOrigin::system(), None)? {
                 SenderDelivery::Delivered => return Ok(true),
@@ -1436,11 +1404,6 @@ impl ReactiveHandler {
     /// See [`Handler::deliver_system_note`].
     pub fn deliver_system_note(&self, target_agent: &str, text: &str) -> Result<(), String> {
         self.inner.lock().deliver_system_note(target_agent, &super::sanitize::with_system_note_marker(text))
-    }
-
-    /// [`Self::deliver_system_note`], saying whether it was written to the agent (`true`) or only queued for it (`false`).
-    pub fn tell_system_note(&self, target_agent: &str, text: &str) -> Result<bool, String> {
-        self.inner.lock().system_note(target_agent, &super::sanitize::with_system_note_marker(text))
     }
 
     /// See [`Handler::inject_held`].
