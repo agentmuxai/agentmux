@@ -334,6 +334,9 @@ function answerDeleteWithItsLine(model: IdentityViewModel, accounts: Accessor<Ac
     });
 }
 
+/** A sign-in that has run out or failed: agents can use nothing through it. */
+const lost = (a: Account) => ["warn", "error"].includes(accountState(a).tone);
+
 export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const accounts = () => props.entry().accounts;
     const signIns = () => accounts().filter((a) => !isGeminiAccount(a));
@@ -352,7 +355,6 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const turnOn = createTurnOnPress();
     const onFor = (service: GoogleService) => signIns().filter((a) => serviceOn(a, service));
     // A sign-in that has run out or failed is said here: its line is out of sight while the row is closed.
-    const lost = (a: Account) => ["warn", "error"].includes(accountState(a).tone);
     const lostWords = (list: Account[]) =>
         list.map((a) => t("connectors.state.withWho", { state: accountState(a).word, who: who([a]) }));
     const lostGemini = () => gemini().filter(lost);
