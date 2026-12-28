@@ -43,6 +43,7 @@ use crate::backend::runtime_adapter::RuntimeKind;
 use crate::backend::storage::store::Store;
 
 use super::availability_view::{block_of_uid, status_of};
+use crate::backend::agent_state::launch_blocked_on_sign_in;
 use super::AppState;
 
 /// How often the runtime states are looked at for a change.
@@ -234,7 +235,9 @@ pub(crate) fn list(state: &AppState, now_ms: u64) -> Vec<AgentRuntime> {
             let block_id = live.clone().or_else(|| panes.get(&d.id).cloned());
             let block = block_id.as_deref().and_then(|b| mstore.get::<Block>(b).ok().flatten());
             let color = block.as_ref().and_then(block_color);
-            let (runtime_state, detail, resets_at, desired) = runtime_of(&status_of(mstore, live.as_deref(), block.as_ref(), &net, now_ms));
+            // A launch that stopped at sign-in registered nothing and has no controller: the pane's mark is all that says why.
+            let read = live.clone().or_else(|| block_id.clone().filter(|_| block.as_ref().is_some_and(launch_blocked_on_sign_in)));
+            let (runtime_state, detail, resets_at, desired) = runtime_of(&status_of(mstore, read.as_deref(), block.as_ref(), &net, now_ms));
             let detail = detail.or_else(|| error_reason(runtime_state, block.as_ref()));
             let blocked = blocked_start(runtime_state, desired, waiting_for.contains(&d.id), || super::agent_lifecycle::start_blocked(state, &d.id));
             let waiting_in = (requests_open && runtime_state == AgentRuntimeState::Idle)
