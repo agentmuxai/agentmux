@@ -15,7 +15,7 @@
  * (the strip's one action). The jump arrow has no compact form: it is part of Shell's width at every pane width.
  *
  * Once the account is collapsed, `chooseForms` gives it the widest middle form that collapsing the later slots makes room
- * for, so it is never shorter in a wider strip.
+ * for, and where a narrower strip would show it full it stays full, so it is never shorter in a wider strip.
  *
  * How far it goes is decided by rows, not by one row: the fewest rows the strip can have is what it gets with every
  * compact form (one row when they fit, else two, ...); the fewest slots then collapse that reach that many rows
@@ -225,6 +225,13 @@ function chooseRest(
     if (keys.has(LABEL_KEY)) return { keys, budget: floor };
     const others = order.filter((k) => k !== ranked.key && k !== LABEL_KEY);
     const everyOther = Object.fromEntries(others.filter((k) => candidates.includes(k)).map((k) => [k, held[k]]));
+    // A slot that frees more than the account would is shortened alone by a narrower strip, which then shows the account
+    // full: a wider one must not cut it.
+    const saved = (k: string) => full[k] - held[k];
+    const narrowerKeepsIt = others.some((k) => candidates.includes(k) && saved(k) > saved(ranked.key));
+    if (narrowerKeepsIt && rowCount({ ...full, ...everyOther }) <= target + 1e-9) {
+        return { keys: searchKeys(others, full, held, rowCount, target), budget: undefined };
+    }
     for (const budget of ranked.budgets) {
         if (floor !== undefined && budget < floor) break;
         const width = ranked.middle[budget];
@@ -286,14 +293,18 @@ export function spareBudget(
 /** How much of the name a cut address shows before its domain is worth keeping. */
 const MIN_NAME_CHARS = 4;
 
-/** How long an address is in the account's full form (`shortenEmail`'s default). */
-const FULL_FORM_CHARS = 22;
+/** How much of the name's end a cut address keeps: what tells `…one@` from `…two@`. */
+const NAME_TAIL = 2;
+
+/** How long an address is in the account's full form. */
+export const ACCOUNT_FULL_BUDGET = 22;
 
 /**
- * An address cut to `budget` characters in the middle, the ellipsis counted: the start of the local part and the
- * whole domain when the domain fits beside at least four characters of the name ("taylo…@mail.dev"), else the start
- * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that
- * already fits is left as it is.
+ * An address cut to `budget` characters, the ellipsis counted, the one way the chip cuts it at every width: the start
+ * of the local part and the whole domain when the domain fits beside at least four characters of the name
+ * ("taylo…@mail.dev"), with the name's end too once there is room for both ("alice.d…ne@example.com"), else the start
+ * of the address ("taylor.m…"): "t…@mail.dev" would not tell one account from another. A label that already fits is
+ * left as it is.
  */
 export function middleTruncate(label: string, budget: number): string {
     if (label.length <= budget) return label;
@@ -304,16 +315,22 @@ export function middleTruncate(label: string, budget: number): string {
         const name = label.slice(0, -mark.length);
         return name.length <= budget ? name : `${name.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
     }
-    // Two accounts can share an address, and the organisation after it tells them apart. The forms wider than the full
-    // one keep it, as the full one does.
+    // Two accounts can share an address, and the organisation after it tells them apart: the address is cut and the
+    // organisation kept. Where both can't fit, the full form and anything wider still keep it.
     const shared = /^([^\s@]+@[^\s@]+)( \(.+\))$/.exec(label);
-    if (shared && budget > FULL_FORM_CHARS) {
-        return middleTruncate(shared[1], Math.max(budget - shared[2].length, MIN_NAME_CHARS + 1)) + shared[2];
+    if (shared) {
+        const room = budget - shared[2].length;
+        if (room > MIN_NAME_CHARS || budget >= ACCOUNT_FULL_BUDGET) {
+            return middleTruncate(shared[1], Math.max(room, MIN_NAME_CHARS + 1)) + shared[2];
+        }
     }
     const at = label.lastIndexOf("@");
     const domain = at > 0 ? label.slice(at) : "";
     const keep = budget - domain.length - 1;
-    if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) return `${label.slice(0, Math.min(keep, at))}…${domain}`;
+    if (domain && keep >= Math.min(MIN_NAME_CHARS, at)) {
+        const tail = keep >= MIN_NAME_CHARS + NAME_TAIL ? NAME_TAIL : 0;
+        return `${label.slice(0, keep - tail)}…${label.slice(at - tail, at)}${domain}`;
+    }
     return `${label.slice(0, Math.max(1, budget - 1))}…`;
 }
 

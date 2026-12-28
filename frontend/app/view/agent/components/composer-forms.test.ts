@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 
 import {
     ACCOUNT_BUDGETS,
+    ACCOUNT_FULL_BUDGET,
+    ACCOUNT_SPARE_BUDGETS,
     ACCOUNT_NAME_BUDGET,
     ACCOUNT_SPARE_BUDGETS,
     COMPACT_ORDER,
@@ -521,6 +523,76 @@ describe("middleTruncate: an address two accounts share", () => {
     it("keeps within the budget where the organisation and four characters of the address fit", () => {
         for (let budget = 23; budget < shared.length; budget++) {
             expect(middleTruncate(shared, budget).length, `at ${budget}`).toBeLessThanOrEqual(budget);
+        }
+    });
+});
+
+describe("middleTruncate: one way of cutting an address at every width", () => {
+    const long = "samantha.longfellow-winter@customer-example.invalid";
+    const all = [...ACCOUNT_BUDGETS, ACCOUNT_FULL_BUDGET, ...ACCOUNT_SPARE_BUDGETS];
+
+    it("cuts a long address from its end, never in two places", () => {
+        for (const budget of all.filter((b) => b < long.length)) {
+            expect(middleTruncate(long, budget).match(/…/g), `at ${budget}`).toHaveLength(1);
+        }
+        expect(middleTruncate(long, 22)).toBe("samantha.longfellow-w…");
+    });
+
+    it("keeps the end of the name where the domain leaves room, so two like addresses stay apart", () => {
+        expect(middleTruncate("alice.dev.one@example.com", 22)).toBe("alice.d…ne@example.com");
+        expect(middleTruncate("alice.dev.two@example.com", 22)).toBe("alice.d…wo@example.com");
+    });
+
+    const shared = "jonathan.ross@anthropic.example (Organisation)";
+
+    it("keeps the organisation behind a long address", () => {
+        expect(middleTruncate(shared, ACCOUNT_FULL_BUDGET)).toBe("jonath… (Organisation)");
+        expect(middleTruncate("jonathan.ross@anthropic.example (Acme)", 18)).toBe("jonathan.r… (Acme)");
+    });
+
+    it("never says less in a wider chip", () => {
+        let kept = false;
+        let shown = 0;
+        for (let budget = 7; budget <= 60; budget++) {
+            const cut = middleTruncate(shared, budget);
+            const keeps = cut.endsWith(" (Organisation)");
+            expect(keeps || !kept, `the organisation at ${budget}`).toBe(true);
+            if (keeps === kept) expect(cut.length, `at ${budget}`).toBeGreaterThanOrEqual(shown);
+            kept = keeps;
+            shown = cut.length;
+        }
+        expect(kept).toBe(true);
+    });
+});
+
+describe("chooseForms: the account is not cut where a narrower strip shows it whole", () => {
+    // A short address: its letter saves less than the context reading's short form does.
+    const full = { runtime: 100, auth: 60, ctx: 100 };
+    const compact = { auth: 20, ctx: 40 };
+    const middle = Object.fromEntries(ACCOUNT_BUDGETS.map((b) => [b, 20 + b]));
+    const pick = (width: number) =>
+        chooseForms(COMPACT_ORDER, full, compact, rowsAt(width, 0), { key: "auth", budgets: ACCOUNT_BUDGETS, middle });
+
+    it("keeps it whole by shortening another slot, at every width where that is enough", () => {
+        for (let width = 200; width < 260; width++) {
+            const { keys } = pick(width);
+            expect(keys.has("auth"), `at ${width} px`).toBe(false);
+            expect(keys.has("ctx"), `at ${width} px`).toBe(true);
+        }
+    });
+
+    it("still cuts it where shortening the others is not enough", () => {
+        expect(pick(180).keys.has("auth")).toBe(true);
+    });
+
+    it("cuts the account first where it frees the most: no narrower strip shows it whole", () => {
+        for (let width = 150; width < 310; width++) {
+            const long = chooseForms(COMPACT_ORDER, { runtime: 100, auth: 150, ctx: 60 }, { auth: 20, ctx: 40 }, rowsAt(width, 0), {
+                key: "auth",
+                budgets: ACCOUNT_BUDGETS,
+                middle,
+            });
+            if (long.keys.has("ctx")) expect(long.keys.has("auth"), `at ${width} px`).toBe(true);
         }
     });
 });

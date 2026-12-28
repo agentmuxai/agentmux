@@ -347,7 +347,7 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
 
 /**
  * The sign-in chip names the account: its email, shortened to 22 characters
- * (identity-model's shortenEmail), full address in the tooltip. The green dot
+ * (composer-forms' middleTruncate), full address in the tooltip. The green dot
  * stays; without a recorded email it says the account is there and its email unknown.
  */
 describe("AgentComposerStrip — sign-in chip shows the account email", () => {

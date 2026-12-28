@@ -5,7 +5,7 @@
 // by its login email when the provider recorded one, else by its name.
 
 import { describe, expect, it } from "vitest";
-import { accountLabel, boundAccountEmail, sharedEmailLabel, shortenEmail } from "./identity-model";
+import { accountLabel, boundAccountEmail, sharedEmailLabel } from "./identity-model";
 
 /** An account as the label code reads it: provider, login email and, when srv names one, the organisation. */
 const acct = (email: string, provider: "anthropic" | "openai", organization?: string) => ({
@@ -54,71 +54,6 @@ describe("accountLabel", () => {
 // at most 22 characters by default (full address in the tooltip). The part
 // before the @ shortens first, in the middle, down to its first character +
 // its last two; only then does the domain shorten the same way, keeping its TLD.
-describe("shortenEmail", () => {
-    it("keeps a trailing organisation whole and shortens the address before it", () => {
-        expect(shortenEmail("jonathan.ross@anthropic.com (Acme Team)")).toBe("jonat…ss@anthropic.com (Acme Team)");
-        expect(shortenEmail("me@x.com (Acme Team)")).toBe("me@x.com (Acme Team)");
-    });
-
-    describe("default budget (22)", () => {
-        it("returns an email that fits unchanged", () => {
-            expect(shortenEmail("alice@example.com")).toBe("alice@example.com");
-            expect(shortenEmail("someone@anthropic.com")).toBe("someone@anthropic.com");
-        });
-
-        it("shortens only the part before @ while the whole domain still fits", () => {
-            expect(shortenEmail("jonathan.ross@anthropic.com")).toBe("jonat…ss@anthropic.com");
-            expect(shortenEmail("jonathan.ross@anthropic.com").length).toBeLessThanOrEqual(22);
-        });
-
-        it("keeps the last two characters before @ so similar names stay distinguishable", () => {
-            expect(shortenEmail("alice.dev.one@example.com")).toBe("alice.d…ne@example.com");
-            expect(shortenEmail("alice.dev.two@example.com")).toBe("alice.d…wo@example.com");
-        });
-
-        it("then shortens a long domain the same way, keeping its TLD", () => {
-            const out = shortenEmail("someone@engineering.example-corporation.com");
-            expect(out.startsWith("s…ne@")).toBe(true);
-            expect(out.endsWith("n.com")).toBe(true);
-            expect(out.length).toBeLessThanOrEqual(22);
-        });
-
-        it("middle-shortens a value with no @ rather than breaking", () => {
-            const out = shortenEmail("claude-oauth-account-with-a-long-name");
-            expect(out).toContain("…");
-            expect(out.length).toBeLessThanOrEqual(22);
-        });
-    });
-
-    describe("a tighter budget (12)", () => {
-        const fits = (s: string) => expect(s.length).toBeLessThanOrEqual(12);
-
-        it("returns an email that fits unchanged", () => {
-            expect(shortenEmail("me@gmail.com", 12)).toBe("me@gmail.com");
-        });
-
-        it("shortens only the part before @ while the whole domain still fits", () => {
-            expect(shortenEmail("jonathan.ross@ex.io", 12)).toBe("jon…ss@ex.io");
-        });
-
-        it("then shortens the domain the same way, keeping its TLD", () => {
-            expect(shortenEmail("alice@example.com", 12)).toBe("a…ce@e…e.com");
-            expect(shortenEmail("someone@anthropic.com", 12)).toBe("s…ne@a…c.com");
-            fits(shortenEmail("alice@example.com", 12));
-        });
-
-        it("never shortens a part that is already at or below its minimum", () => {
-            expect(shortenEmail("ab@engineering.example.com", 12)).toBe("ab@eng…e.com");
-        });
-
-        it("handles a domain without a dot", () => {
-            const out = shortenEmail("someone@localhost-machine", 12);
-            expect(out.startsWith("s…ne@")).toBe(true);
-            fits(out);
-        });
-    });
-});
-
 describe("boundAccountEmail", () => {
     const accounts = [
         { id: "a1", name: "claude-oauth", context: { email: "alice@example.com" } },
