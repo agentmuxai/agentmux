@@ -166,7 +166,7 @@ async fn read_address(state: &AppState, wan: &WanIdentityStore, name: &str, at: 
     let others: Vec<Pairing> = all.iter().filter(|p| p.relation == Relation::Other).cloned().collect();
     // An answer goes to the person the message came from, not to whoever goes by the handle now.
     if let Some(msg) = in_reply_to.map(str::trim).filter(|m| !m.is_empty()) {
-        if let Some(address) = answer_to_person(state, wan, &others, &all, name, at, msg).map_err(|e| ("who you are answering", e))? {
+        if let Some(address) = answer_to_person(state, wan, &others, &all, name, at, msg).await.map_err(|e| ("who you are answering", e))? {
             return Ok(address);
         }
     }
@@ -190,9 +190,28 @@ async fn read_address(state: &AppState, wan: &WanIdentityStore, name: &str, at: 
     })
 }
 
+/// Why an answer to `pairing`'s person is not sent when `at` is also the name of this computer or of a computer of mine:
+/// it means two places, and the id being answered is the other side's to choose, so it does not settle which.
+async fn two_places(state: &AppState, wan: &WanIdentityStore, pairing: &Pairing, all: &[Pairing], name: &str, at: &str) -> Result<Option<String>, StoreError> {
+    let computer = if label(&state.hostname).eq_ignore_ascii_case(at) {
+        "this computer"
+    } else if my_computer(state, wan, all, at).await?.is_some() {
+        "your computer"
+    } else {
+        return Ok(None);
+    };
+    let handle = super::people::handle_for(state, pairing, all);
+    let next = if handle.eq_ignore_ascii_case(at) {
+        ": give the person a nickname, then answer".to_string()
+    } else {
+        format!(", who now goes by {handle}: answer {name}@{handle}")
+    };
+    Ok(Some(format!("\"{at}\" is both {computer} and a person you paired with{next}. Nothing was sent")))
+}
+
 /// Where an answer to the message `msg` goes, when `at` is the handle a person's message of that id was shown under, or
 /// the one they go by now. `None` when it is no such answer: the address is then read as any other.
-fn answer_to_person(state: &AppState, wan: &WanIdentityStore, others: &[Pairing], all: &[Pairing], name: &str, at: &str, msg: &str) -> Result<Option<Address>, StoreError> {
+async fn answer_to_person(state: &AppState, wan: &WanIdentityStore, others: &[Pairing], all: &[Pairing], name: &str, at: &str, msg: &str) -> Result<Option<Address>, StoreError> {
     let mut from = Vec::new();
     for p in others {
         if came_from(state, &p.person_id, msg)? && (super::people::handle_for(state, p, all).eq_ignore_ascii_case(at) || came_from(state, &shown_as(&p.person_id, at), msg)?) {
@@ -200,7 +219,10 @@ fn answer_to_person(state: &AppState, wan: &WanIdentityStore, others: &[Pairing]
         }
     }
     Ok(match from.as_slice() {
-        [pairing] => Some(their_agent(state, wan, pairing, all, name)),
+        [pairing] => Some(match two_places(state, wan, pairing, all, name, at).await? {
+            Some(why) => Address::Refused(why),
+            None => their_agent(state, wan, pairing, all, name),
+        }),
         [] if came_from(state, &shown_as(ANYONE, at), msg)? => Some(Address::Refused("the message you are answering came from someone you are no longer paired with: nothing was sent".to_string())),
         [] => None,
         _ => Some(Address::Refused("more than one person sent a message under the id you are answering: nothing was sent".to_string())),

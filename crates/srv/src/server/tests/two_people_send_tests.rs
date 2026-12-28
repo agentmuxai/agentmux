@@ -490,6 +490,75 @@ async fn my_persons_words_are_not_sent_with_a_message_to_another_person() {
     assert_eq!(sent["terms"]["task"], "#7", "the rest of what was asked goes: {sent}");
 }
 
+/// Bea's message is answered while the handle it came under is also `what`: nothing is sent until the person goes by
+/// another name, and then the answer is theirs.
+async fn an_answer_under_a_handle_that_is_also(what: &str) {
+    let mut two = two_people(&format!("p2-two-{}", what.len())).await;
+    let (ada, bo) = (two.ada.by(), two.bo.by());
+    let (mut at_b, mut reached) = (two.a.state.lan_discovery.get_all_instances(), None);
+    let studio = computer();
+    let mut pairing = two.a.wan.lan_pairing_get(&two.b.id).unwrap().unwrap();
+    let handle = if what == "this computer" {
+        pairing.nickname = two.a.state.hostname.clone();
+        two.a.wan.lan_pairing_put(&pairing).unwrap();
+        two.a.state.hostname.clone()
+    } else {
+        // A computer on my account that goes by the person's handle: on the network, or seen there and now off.
+        let (mut at_studio, got) = address_of(&studio, &two.a).await;
+        at_studio.hostname = "bea".into();
+        reached = Some(got);
+        seed_directory_for_test(&studio.id, Dir::Live);
+        at_b.push(at_studio);
+        two.a.state.lan_discovery.seed_peers_for_test(at_b.clone());
+        classify(&two.a.state, &studio.id).await;
+        if what == "a computer of mine that is off" {
+            at_b.pop();
+            two.a.state.lan_discovery.seed_peers_for_test(at_b.clone());
+        }
+        "bea".to_string()
+    };
+    let sent = send(&two.b, &bo, &format!("{}@ana", ada.name), "a question from bea", None).await;
+    assert_eq!(sent["success"], true, "{sent}");
+    line(&mut two.ada, "a question from bea").await;
+    let msgid = sent["request_id"].as_str().unwrap().to_string();
+
+    let answer = send(&two.a, &ada, &format!("{}@{handle}", bo.name), "the answer", Some(&msgid)).await;
+
+    assert_eq!((answer["success"].as_bool(), answer["refused"].as_bool()), (Some(false), Some(true)), "{what}: {answer}");
+    let error = answer["error"].as_str().unwrap();
+    assert!(error.contains("is both") && error.contains("a person you paired with") && error.contains("give the person a nickname"), "{what}: {answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty(), "{what}: the person was sent nothing");
+    assert!(reached.as_ref().is_none_or(|got| got.lock().unwrap().is_empty()), "{what}: my computer was sent nothing");
+
+    pairing.nickname = "beatrix".into();
+    two.a.wan.lan_pairing_put(&pairing).unwrap();
+    // The handle the message came under still means two places, and the refusal names the one to use.
+    let answer = send(&two.a, &ada, &format!("{}@{handle}", bo.name), "the answer", Some(&msgid)).await;
+    assert!(answer["error"].as_str().unwrap().contains(&format!("answer {}@beatrix", bo.name)), "{what}: {answer}");
+    assert!(two.reached_b.lock().unwrap().is_empty(), "{what}");
+
+    let answer = send(&two.a, &ada, &format!("{}@beatrix", bo.name), "the answer to bea", Some(&msgid)).await;
+
+    assert_eq!(answer["success"], true, "{what}: {answer}");
+    line(&mut two.bo, "the answer to bea").await;
+    assert_eq!(two.reached_b.lock().unwrap().len(), 1, "{what}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_not_sent_while_the_handle_is_also_a_computer_of_mine_that_is_on() {
+    an_answer_under_a_handle_that_is_also("a computer of mine that is on").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_not_sent_while_the_handle_is_also_a_computer_of_mine_that_is_off() {
+    an_answer_under_a_handle_that_is_also("a computer of mine that is off").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_is_not_sent_while_the_handle_is_also_this_computers_name() {
+    an_answer_under_a_handle_that_is_also("this computer").await;
+}
+
 /// The person rows kept for `b`'s agent `bo`.
 fn held(a: &Computer, bo: &str) -> Vec<crate::backend::storage::jekt_held::HeldJekt> {
     a.state.mstore.jekt_held_for_target(&format!("peer:person|{BEA}|{bo}"), 10).unwrap()
