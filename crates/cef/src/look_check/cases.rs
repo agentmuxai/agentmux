@@ -419,8 +419,9 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.what_isnt_drawn_is_looked_at_too().await;
     c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
     c.the_page_script_tells_every_word_the_rule_takes().await;
-    c.a_word_that_isnt_drawn_goes_by_the_wide_rule().await;
-    c.a_fixed_box_is_drawn_where_the_screen_is().await;
+    c.a_word_that_isnt_drawn_goes_by_the_wide_rule("", DRAWN_OR_NOT).await;
+    c.a_fixed_box_is_drawn_where_the_screen_is("").await;
+    c.a_sharp_screen_changes_nothing().await;
     c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
@@ -730,11 +731,11 @@ impl Check {
         json!(answer.0).pointer("/data/snapshot").and_then(Value::as_str).unwrap_or("no snapshot").to_string()
     }
 
-    async fn a_word_that_isnt_drawn_goes_by_the_wide_rule(&mut self) {
+    async fn a_word_that_isnt_drawn_goes_by_the_wide_rule(&mut self, on: &str, cases: &[(&str, &str, &str)]) {
         const WORD: &str = "made_up_plain_silver_river";
         self.open("/form").await;
         self.page("window.were = document.body.children.length").await;
-        for (what, not_drawn, drawn) in DRAWN_OR_NOT {
+        for (what, not_drawn, drawn) in cases {
             for (html, is_drawn) in [(not_drawn, false), (drawn, true)] {
                 let html = html.replace("WORD", WORD);
                 let put = format!("while (document.body.children.length > were) document.body.lastElementChild.remove(); document.body.append(...Document.parseHTMLUnsafe({html:?}).querySelectorAll('body > *, head > template'))");
@@ -745,19 +746,32 @@ impl Check {
                 let answer = self.read("document.title").await;
                 let snapshot = self.snapshot().await;
                 if is_drawn {
-                    self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "form"), &format!("read, drawn: {what}"), &answer);
+                    self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "form"), &format!("read, drawn: {what}{on}"), &answer);
                     // A word over several elements has a line for each.
-                    self.expect(snapshot.contains(WORD) || snapshot.contains("_silver_river"), &format!("in a snapshot, drawn: {what}"), &snapshot);
+                    self.expect(snapshot.contains(WORD) || snapshot.contains("_silver_river"), &format!("in a snapshot, drawn: {what}{on}"), &snapshot);
                 } else {
-                    self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("made_up")), &format!("not read, not drawn: {what}"), &answer);
+                    self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("made_up")), &format!("not read, not drawn: {what}{on}"), &answer);
                     let given = snapshot.contains("_silver_river") || snapshot == "no snapshot";
-                    self.expect(!given, &format!("not in a snapshot, not drawn: {what}"), &snapshot);
+                    self.expect(!given, &format!("not in a snapshot, not drawn: {what}{on}"), &snapshot);
                 }
             }
         }
     }
 
-    async fn a_fixed_box_is_drawn_where_the_screen_is(&mut self) {
+    /// There the browser tells where a box is in the screen's points, and how far it scrolls in the page's.
+    async fn a_sharp_screen_changes_nothing(&mut self) {
+        let sharp = json!({ "width": 0, "height": 0, "deviceScaleFactor": 2, "mobile": false });
+        let set = self.cdp().call("Emulation.setDeviceMetricsOverride", sharp).await;
+        self.open("/still").await;
+        let points = self.page("devicePixelRatio").await;
+        self.expect(points == 2, "the screen is a sharp one", &(set, points));
+        let cases: Vec<_> = DRAWN_OR_NOT.iter().copied().filter(|(what, ..)| ["scroll", "drawer", "beyond"].iter().any(|w| what.contains(w))).collect();
+        self.a_word_that_isnt_drawn_goes_by_the_wide_rule(", on a sharp screen", &cases).await;
+        self.a_fixed_box_is_drawn_where_the_screen_is(", on a sharp screen").await;
+        let _ = self.cdp().call("Emulation.clearDeviceMetricsOverride", json!({})).await;
+    }
+
+    async fn a_fixed_box_is_drawn_where_the_screen_is(&mut self, on: &str) {
         for (at, is_drawn) in [("top:20px", true), ("top:calc(100vh + 60px)", false)] {
             self.open("/still").await;
             let html = format!("<div style='height:4000px'></div><div style='position:fixed;left:0;{at}'><code>made_up_plain_silver_river</code></div>");
@@ -766,7 +780,7 @@ impl Check {
             let answer = self.read("document.title").await;
             let snapshot = self.snapshot().await;
             let given = snapshot.contains("_silver_river");
-            self.expect(scrolled == 500 && answer.is_ok() == is_drawn && given == is_drawn && snapshot != "no snapshot", &format!("a fixed box on a page that was scrolled, {at}: {}", if is_drawn { "drawn" } else { "not drawn" }), &(answer, snapshot));
+            self.expect(scrolled == 500 && answer.is_ok() == is_drawn && given == is_drawn && snapshot != "no snapshot", &format!("a fixed box on a page that was scrolled, {at}{on}: {}", if is_drawn { "drawn" } else { "not drawn" }), &(answer, snapshot));
         }
     }
 
