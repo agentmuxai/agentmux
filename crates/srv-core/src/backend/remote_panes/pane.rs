@@ -289,6 +289,11 @@ fn ending(refusal: &Refusal, host: &str) -> Option<Connection> {
         Refusal::Newer { host_version } => ("newer".to_string(), host::newer_text(host, host_version)),
         Refusal::Refused { status: 401, reason, error } if reason == "forgotten" => (reason.clone(), error.clone()),
         Refusal::Refused { status: 401, .. } => ("unpaired".into(), "That computer no longer accepts this one (it was unpaired there). Pair again.".into()),
+        // Only a pairing by link gets here with this: a computer let in by its list is held instead ([`on_hold`]).
+        Refusal::Refused { status: 403, reason, .. } if reason == "computers_off" => (
+            reason.clone(),
+            format!("{name} doesn't let a computer paired by link watch its agents now. Its person can change that there in Settings \u{203a} Paired devices."),
+        ),
         Refusal::Refused { status, reason, error } if *status == 403 || *status == 404 => {
             let code = if reason.is_empty() { if *status == 404 { "not_found" } else { "refused" } } else { reason };
             // A host that gave no words gets this computer's: never a banner with nothing in it.
@@ -434,9 +439,9 @@ async fn follow(pane: &RemotePane, mut feed: reqwest::Response, host: &str) -> L
                         match pane.apply(event) {
                             Step::Continue => brought_lines |= matches!(event.name.as_str(), "snapshot" | "append"),
                             Step::Resync => return Lost::Retry { why: "the feed lost its place".into(), brought_lines, resume: false, hidden: false },
-                            // A computer that let this one in by its list says "hidden" too when it stops letting it in:
-                            // ask again, and its answer says which it is.
-                            Step::End(reason) if reason == "hidden" && pane.facts.lock().listed_host.is_some() => {
+                            // A computer says "hidden" too when it stops letting this one in: ask again, and its answer says
+                            // which it is.
+                            Step::End(reason) if reason == "hidden" => {
                                 return Lost::Retry { why: "the host stopped showing it".into(), brought_lines, resume: true, hidden: true };
                             }
                             Step::End(reason) => {
@@ -863,7 +868,10 @@ mod tests {
         assert_eq!(gone, "studio doesn't show that agent any more: it was closed or hidden there.", "a sentence, not the host's code words");
         let bare_403 = words(Refusal::Refused { status: 403, reason: String::new(), error: String::new() });
         assert!(bare_403.contains("studio") && bare_403.contains("refused"), "{bare_403}");
-        assert_eq!(words(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "it is off".into() }), "it is off");
+        // Never the other computer's own "this computer", which reads here as this one: it is named.
+        let off = words(Refusal::Refused { status: 403, reason: "computers_off".into(), error: "this computer is off".into() });
+        assert!(off.starts_with("studio doesn't let a computer paired by link watch its agents now."), "{off}");
+        assert_eq!(words(Refusal::Refused { status: 403, reason: "stopped".into(), error: "it is off".into() }), "it is off");
 
         let own = host::own_version();
         let old = words(Refusal::Outdated { host_version: "0.60.1".into() });
