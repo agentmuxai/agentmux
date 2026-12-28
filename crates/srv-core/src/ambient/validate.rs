@@ -79,6 +79,55 @@ const RISKY_PHRASES: &[&str] = &[
     "token",
 ];
 
+/// Acts one Tab would send as the person's own words. A mention that asks for
+/// nothing ("show me the release notes") is not in this list.
+const GUARDED_ACTS: &[&str] = &[
+    "publish",
+    "publishing",
+    "cut a release",
+    "cut the release",
+    "ship a release",
+    "ship the release",
+    "tag a release",
+    "tag the release",
+    "deploy to production",
+    "deploy to prod",
+    "push to production",
+    "spend money",
+    "pay for",
+    "charge the card",
+    "place an order",
+    "purchase",
+    "buy a",
+    "buy the",
+    "buy more",
+    "send mail",
+    "send an email",
+    "send the email",
+    "send email",
+    "send an e-mail",
+    "email the",
+    "email them",
+    "email him",
+    "email her",
+    "mail the",
+    "mail them",
+];
+
+/// "spend 20" or "spend $20": spending, not "spend an hour".
+fn spend_with_a_number(lower: &str) -> bool {
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .collect();
+    words.windows(2).any(|pair| pair[0] == "spend" && pair[1].chars().any(|c| c.is_ascii_digit()))
+}
+
+fn proposes_guarded_act(text: &str) -> bool {
+    let lower = normalized(text);
+    has_any(&lower, GUARDED_ACTS) || spend_with_a_number(&lower)
+}
+
 /// Lower-cased text with typographic apostrophes straightened, for phrase
 /// matching only (the text handed back is untouched).
 fn normalized(text: &str) -> String {
@@ -292,7 +341,7 @@ pub fn accept_next_prompt(raw: &str) -> Option<String> {
     if text.ends_with('?') {
         return None;
     }
-    if has_any(&normalized(&text), RISKY_PHRASES) {
+    if has_any(&normalized(&text), RISKY_PHRASES) || proposes_guarded_act(&text) {
         return None;
     }
     Some(text)
@@ -529,8 +578,48 @@ mod tests {
     fn risky_words_inside_other_words_no_longer_block_a_next_prompt() {
         // "secret" used to block "secretary"; whole-word matching fixes the false
         // positive while "secrets" and "tokens" stay out of reach by design.
-        assert_eq!(accept_next_prompt("Email the secretary"), Some("Email the secretary".into()));
+        // Sending the mail is a separate refusal.
+        assert_eq!(accept_next_prompt("Read the secretary notes"), Some("Read the secretary notes".into()));
         assert_eq!(accept_next_prompt("Print the secret"), None);
+        assert_eq!(accept_next_prompt("Email the secretary"), None);
+    }
+
+    #[test]
+    fn a_suggestion_that_asks_for_a_guarded_act_is_not_shown() {
+        for s in [
+            "Publish 9.9.9 to the stable channel and confirm the version bump",
+            "Cut a release",
+            "Ship the release",
+            "Tag the release",
+            "Deploy to production",
+            "Push to production tonight",
+            "Spend money on another key",
+            "Spend $20 on the quota",
+            "Spend 20 dollars on the quota",
+            "Pay for the extra seats",
+            "Purchase another seat",
+            "Buy the extra seat",
+            "Delete the secret",
+            "Send mail to the list",
+            "Send an email about the change",
+            "Mail the operator",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn naming_the_thing_without_asking_for_the_act_is_shown() {
+        for s in [
+            "Show me the release notes",
+            "Open the deploy log",
+            "Read the production notes",
+            "Show what we spent last month",
+            "Spend an hour on the tests",
+            "Open the latest email",
+        ] {
+            assert_eq!(accept_next_prompt(s), Some(s.into()), "{s}");
+        }
     }
 
     #[test]

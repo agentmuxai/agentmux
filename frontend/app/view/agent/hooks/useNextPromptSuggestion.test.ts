@@ -255,6 +255,29 @@ describe("useNextPromptSuggestion — no call when there's nothing to suggest", 
         dispose();
     });
 
+    it("clears the suggestion when a later turn ends with nothing to show", async () => {
+        const { setPhase, bumpTurnEnded, dispose } = setup();
+        await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
+        expect(hub.updateMeta).toHaveBeenCalledWith(
+            "block:b",
+            expect.objectContaining({ "term:next_prompt_suggestion": "next thing" }),
+        );
+
+        // No new Submitting: a turn this pane did not start from the composer.
+        hub.nextPromptSuggestion.mockResolvedValue({ suggestion: "", tokens: null });
+        hub.updateMeta.mockClear();
+        bumpTurnEnded();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(hub.updateMeta).toHaveBeenCalledWith(
+            "block:b",
+            expect.objectContaining({ "term:next_prompt_suggestion": null }),
+        );
+        dispose();
+    });
+
     it("calls after a completed turn", async () => {
         const { setPhase, bumpTurnEnded, dispose } = setup();
         await endTurn(setPhase, bumpTurnEnded, { kind: "Done", outcome: "completed", finishedAt: 2 });
