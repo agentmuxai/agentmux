@@ -236,17 +236,22 @@ function followTheSession(refresh: () => Promise<void>): void {
     });
 }
 
-/** `error`, less a refusal for a locked keyring once the keyring is open. */
-function lessUnlockedRefusal(error: string | null): string | null {
-    const delivery = muxbusDelivery();
-    return delivery && !delivery.keyring_locked && error?.includes("keyring is locked") ? null : error;
-}
-
 export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
     const [signingIn, setSigningIn] = createSignal(false);
     const [error, setError] = createSignal<string | null>(null);
+    // A sign-out the locked keyring refused is said until the keyring is open. Only a sign-out's error goes that way: a
+    // sign-in refused for the lock stays, as the status reports no lock before someone has signed in.
+    let fromSignOut = false;
+    let seenLocked = false;
+    const shownError = () => {
+        const why = error();
+        const locked = muxbusDelivery()?.keyring_locked;
+        if (why === null || !fromSignOut) return why;
+        seenLocked ||= locked === true;
+        return seenLocked && locked === false ? null : why;
+    };
     const [signInUrl, setSignInUrl] = createSignal<string | null>(null);
 
     // Only the latest refresh may set the status: an older one still in flight
@@ -277,6 +282,7 @@ export function useMuxBusStatus(): MuxBusController {
     }
 
     const connect = async (identityProvider?: MuxBusIdentityProvider) => {
+        fromSignOut = false;
         await cloudConfig.load();
         const signIn = cloudConfig.signIn();
         if (!signIn) {
@@ -310,6 +316,7 @@ export function useMuxBusStatus(): MuxBusController {
     };
 
     const disconnect = async () => {
+        fromSignOut = false;
         setError(null);
         setLoading(true);
         try {
@@ -320,6 +327,8 @@ export function useMuxBusStatus(): MuxBusController {
             refreshOthers(refresh);
             setError(await afterSignOut(ended));
         } catch (e) {
+            fromSignOut = true;
+            seenLocked = muxbusDelivery()?.keyring_locked === true;
             setError((e as Error)?.message ?? String(e));
         } finally {
             setLoading(false);
@@ -332,7 +341,7 @@ export function useMuxBusStatus(): MuxBusController {
         status,
         loading,
         signingIn,
-        error: () => lessUnlockedRefusal(error()),
+        error: shownError,
         refresh,
         connect,
         cancel: cancelMuxBusLogin,

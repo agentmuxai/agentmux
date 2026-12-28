@@ -404,4 +404,61 @@ describe("useMuxBusStatus after a refusal for a locked keyring", () => {
         acceptMuxbusDelivery({ state: "connected", keyring_locked: false, since_ms: 2 });
         expect(muxbus.error()).toBeNull();
     });
+
+    const SAVE_REFUSED =
+        "login succeeded but credentials couldn't be saved: keychain write failed: the keyring is locked — unlock your keyring with Unlock in the Vault";
+    const REFUSED = "The keyring is locked. Unlock it first, then sign out.";
+
+    async function refusedFirst() {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ connected: false, valid: false });
+        rpc.MuxBusCloudConfigCommand.mockResolvedValue({});
+        const muxbus = await controller("compiled-id");
+        const { acceptMuxbusDelivery } = await import("@/store/muxbus-delivery");
+        const keyring = (keyring_locked: boolean, since_ms: number) =>
+            acceptMuxbusDelivery({ state: keyring_locked ? "keyring_locked" : "signed_out", keyring_locked, since_ms });
+        return { muxbus, keyring };
+    }
+
+    it("keeps a sign-in the lock refused on screen, though the status reports no lock before a first sign-in", async () => {
+        rpc.MuxBusLoginCommand.mockResolvedValue({ success: false, email: "", error: SAVE_REFUSED });
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(false, 1);
+        await muxbus.connect();
+        expect(muxbus.error()).toContain("Unlock in the Vault");
+        // Nor does a lock seen and lifted afterwards take it away: that is for a sign-out's refusal.
+        keyring(true, 2);
+        expect(muxbus.error()).toBe(SAVE_REFUSED);
+        keyring(false, 3);
+        expect(muxbus.error()).toBe(SAVE_REFUSED);
+    });
+
+    it("drops a sign-out refusal after the unlock also when the status said locked only after the refusal", async () => {
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error(REFUSED));
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(false, 1);
+        await muxbus.disconnect();
+        expect(muxbus.error()).toBe(REFUSED);
+        keyring(true, 2);
+        expect(muxbus.error()).toBe(REFUSED);
+        keyring(false, 3);
+        expect(muxbus.error()).toBeNull();
+    });
+
+    it("keeps a sign-out failure that had nothing to do with the lock", async () => {
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error("muxbus.disconnect: the store could not be written"));
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(false, 1);
+        await muxbus.disconnect();
+        expect(muxbus.error()).toBe("muxbus.disconnect: the store could not be written");
+    });
+
+    it("clears the old message at a new attempt", async () => {
+        rpc.MuxBusDisconnectCommand.mockRejectedValue(new Error(REFUSED));
+        rpc.MuxBusLoginCommand.mockResolvedValue({ success: false, email: "", error: "sign-in cancelled" });
+        const { muxbus, keyring } = await refusedFirst();
+        keyring(true, 1);
+        await muxbus.disconnect();
+        await muxbus.connect();
+        expect(muxbus.error()).toBeNull();
+    });
 });
