@@ -312,6 +312,8 @@ struct AcpInner {
     /// What the running turn has used so far, from the last `usage_update` (agy reports it there as the turn goes), so a turn
     /// that is stopped before it answers settles with it and not with its estimate.
     vertex_last_usage: Option<crate::backend::agy_vertex::usage::TurnUsage>,
+    /// Where a Vertex launch's harness writes its logs (`agy_vertex::refused`).
+    agy_log_dir: Option<std::path::PathBuf>,
 }
 
 /// Book `reservation` for prompt `prompt_id`. When no other prompt is open this one starts a new turn, so what the last turn
@@ -330,6 +332,21 @@ fn take_resolved_booking(inner: &mut AcpInner, id: u64) -> (Option<u64>, Option<
     let reservation = inner.vertex_reservations.remove(&id);
     let usage = reservation.and_then(|_| inner.vertex_last_usage.take());
     (reservation, usage)
+}
+
+/// What [`stopped_unanswered`] reads once the lock is let go: the harness's logs and process, when the one turn open
+/// (of `open`) has reported no usage. With more than one open the log can't say which was refused. A container's logs are
+/// not on this disk, so its booking stays.
+fn refusal_check(inner: &AcpInner, open: usize, usage: Option<&crate::backend::agy_vertex::usage::TurnUsage>) -> Option<(std::path::PathBuf, u32)> {
+    if open != 1 || usage.is_some() || inner.in_container {
+        return None;
+    }
+    inner.agy_log_dir.clone().zip(inner.current_pid)
+}
+
+/// Whether the turn that is being stopped got nothing but 429s, so its booking is given back.
+fn stopped_unanswered(check: Option<(std::path::PathBuf, u32)>) -> bool {
+    check.is_some_and(|(logs, pid)| crate::backend::agy_vertex::refused::only_refused(&logs, pid))
 }
 
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
@@ -394,6 +411,13 @@ pub(super) struct AnnouncedCommand {
 }
 
 impl AcpInner {
+    /// A launch's Vertex route: its token endpoint, the project it bills, and where its harness writes its logs.
+    fn set_vertex(&mut self, vertex: Option<crate::backend::agy_vertex::Running>, project: Option<String>, args: &[String]) {
+        self.agy_log_dir = project.as_ref().and_then(|_| crate::backend::agy_vertex::refused::log_dir(args));
+        self.agy_vertex = vertex;
+        self.vertex_project = project;
+    }
+
     /// `message` waits in the queue (`pending_prompt`) behind what is already there. A command is refused, not queued:
     /// what waits is joined into one prompt, and the person's `/compact` carries no mark. Decided here, under the lock
     /// the message is queued with, so the process or a model choice cannot change between the two.
@@ -564,6 +588,7 @@ impl AcpController {
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
                 vertex_last_usage: None,
+                agy_log_dir: None,
             })),
             broker,
             event_bus,
@@ -1258,8 +1283,7 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
-            inner.agy_vertex = vertex;
-            inner.vertex_project = vertex_project;
+            inner.set_vertex(vertex, vertex_project, &args);
         }
 
         let started = self.spawn_process(cmd, args, cwd, env_vars);
@@ -1274,7 +1298,7 @@ impl Controller for AcpController {
         self.tell_harness_it_is_ending();
 
         // Kill the process
-        let (kill_tx, vertex_reservations, vertex_usage) = {
+        let (kill_tx, vertex_reservations, vertex_usage, refusal) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
@@ -1283,9 +1307,11 @@ impl Controller for AcpController {
             inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
             inner.stop_asked |= inner.kill_tx.is_some();
-            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
+            let reservations = inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>();
+            let refusal = refusal_check(&inner, reservations.len(), usage.as_ref());
+            (inner.kill_tx.take(), reservations, usage, refusal)
         };
-        spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage);
+        spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage, stopped_unanswered(refusal));
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);

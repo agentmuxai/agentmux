@@ -33,6 +33,8 @@ pub(super) struct Effects {
     pub append: Vec<String>,
     /// A session the controller now drives, to persist as `agent:sessionid`.
     pub session: Option<String>,
+    /// That session is a new conversation, not one taken back.
+    pub new_session: bool,
     /// The turn started (`true`) or every turn ended (`false`).
     pub turn_active: Option<bool>,
     /// Every turn ended, the last one completed and not failed or cancelled.
@@ -368,6 +370,7 @@ impl MspSession {
                     self.session_id = Some(sid.to_string());
                     self.resume = None;
                     fx.session = Some(sid.to_string());
+                    fx.new_session = !was_resume;
                     self.move_to_chosen_model(sid, was_resume, fx); // before a waiting message's turn
                     if let Some(waiting) = self.pending.take() {
                         let (text, source) = (waiting.to_string(), waiting.source().cloned());

@@ -16,6 +16,8 @@ import type { WordsReturnedEvent } from "@/types/rpc/WordsReturnedEvent";
 const hub = vi.hoisted(() => ({
     handlers: new Map<string, (data: unknown) => void>(),
     draft: null as string | null,
+    /** When srv stored the draft. */
+    savedAt: 1,
     draftFiles: [] as { id: string; name: string }[],
     tray: [] as { id: string; name: string }[],
     answer: undefined as Promise<void> | undefined,
@@ -34,7 +36,7 @@ vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentInputDraftCommand: async (_c: unknown, d: { text?: string; take_files?: boolean }) => {
             if (d.text !== undefined) hub.draft = d.text;
-            const now = { text: hub.draft, files: d.take_files ? hub.draftFiles.splice(0) : undefined };
+            const now = { text: hub.draft ?? undefined, saved_at: hub.draft ? hub.savedAt : undefined, files: d.take_files ? hub.draftFiles.splice(0) : undefined };
             await hub.answer;
             return now;
         },
@@ -50,7 +52,7 @@ vi.mock("./attachments/attachment-draft", () => ({
     }),
 }));
 
-import { useComposerRestore } from "./composer-restore";
+import { noteComposerOpenedWith, useComposerRestore } from "./composer-restore";
 import { restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
 import type { ComposerCtx } from "./components/composer-context";
 import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "./reload-persistence";
@@ -91,8 +93,8 @@ const settled = () => new Promise((r) => setTimeout(r, 5));
 
 /** srv says the words came back, having put them in the draft first. */
 async function returned(texts: string[], more: Partial<WordsReturnedEvent> = {}, pane = HERE): Promise<void> {
-    const messages = texts.map((text) => ({ text, files: [] }));
-    const data: WordsReturnedEvent = { from_block: THERE, to_block: HERE, agent_id: "uid-a", messages, in_draft: true, ...more };
+    const messages = texts.map((text) => ({ text, files: [], held: false }));
+    const data: WordsReturnedEvent = { from_block: THERE, to_block: HERE, agent_id: "uid-a", messages, in_draft: true, draft_saved_at: 5, ...more };
     hub.handlers.get(`agent-words-returned block:${pane}`)?.(data);
     await settled();
 }
@@ -102,9 +104,10 @@ beforeEach(() => {
 });
 afterEach(() => {
     for (const c of cleanups.splice(0).reverse()) c();
-    Object.assign(hub, { draft: null, draftFiles: [], tray: [], answer: undefined, tray_answer: undefined });
+    Object.assign(hub, { draft: null, savedAt: 1, draftFiles: [], tray: [], answer: undefined, tray_answer: undefined });
     hub.handlers.clear();
     model.state.pending = [];
+    noteComposerOpenedWith(HERE, { text: "", savedAt: 0 });
     model.dispatchPane.mockReset();
     resetReloadPersistenceForTests();
     sessionStorage.clear();
@@ -133,7 +136,7 @@ describe("the message box of the pane that has the agent now", () => {
     it.each(["before", "after"])("shows them once when it opens at that moment and srv wrote the draft %s it was read", async (wrote) => {
         let answer = () => {};
         hub.answer = new Promise((r) => (answer = r));
-        if (wrote === "before") hub.draft = "typed earlier\n\nfirst";
+        if (wrote === "before") Object.assign(hub, { draft: "typed earlier\n\nfirst", savedAt: 5 });
         else hub.draft = "typed earlier";
         const ta = openBox();
         await returned(["first"]);
@@ -142,13 +145,32 @@ describe("the message box of the pane that has the agent now", () => {
         expect(ta.value).toBe("typed earlier\n\nfirst");
     });
 
+    it.each(["typed there", "read from the draft of before"])("gets them also when the same words are in it already, %s", async (how) => {
+        if (how !== "typed there") hub.draft = "continue";
+        const ta = openBox();
+        await settled();
+        if (how === "typed there") ta.value = "continue";
+        await returned(["continue"]);
+        expect(ta.value).toBe("continue\n\ncontinue");
+    });
+
+    it("shows each once when it opens after srv wrote two and before it says so", async () => {
+        Object.assign(hub, { draft: "one\n\ntwo", savedAt: 6 });
+        const ta = openBox();
+        await settled();
+        await returned(["one"]);
+        await returned(["two"], { draft_saved_at: 6 });
+        await returned(["two"], { draft_saved_at: 7 });
+        expect(ta.value).toBe("one\n\ntwo\n\ntwo");
+    });
+
     it("has their files in the tray once, whoever brought them", async () => {
         const [a, b] = ["a", "b"].map((id) => ({ id, name: `${id}.txt` }));
         openBox();
         await settled();
         hub.tray.push(a);
         hub.draftFiles.push(a, b);
-        await returned([], { messages: [{ text: "look", files: [a, b] }] });
+        await returned([], { messages: [{ text: "look", files: [a, b], held: false }] });
         expect(hub.tray).toEqual([a, b]);
         expect(hub.draftFiles).toEqual([]);
     });
@@ -158,7 +180,7 @@ describe("the message box of the pane that has the agent now", () => {
         await settled();
         ta.value = "half a line";
         hub.tray_answer = new Promise((r) => setTimeout(r, 20));
-        await returned([], { messages: [{ text: "one", files: [{ id: "a", name: "a.txt" }] }] });
+        await returned([], { messages: [{ text: "one", files: [{ id: "a", name: "a.txt" }], held: false }] });
         await returned(["two"]);
         await new Promise((r) => setTimeout(r, 40));
         expect(ta.value).toBe("half a line\n\none\n\ntwo");
@@ -183,7 +205,7 @@ describe("the message box of the pane that has the agent now", () => {
     });
 
     it("keeps them while it is closed when srv could not", async () => {
-        await returned(["first"], { in_draft: false });
+        await returned(["first"], { in_draft: false, draft_saved_at: undefined });
         expect(getComposerDraft(HERE)).toBe("first");
     });
 });
