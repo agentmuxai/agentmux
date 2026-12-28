@@ -133,6 +133,37 @@ function linksOtherRepo(card: KanbanTask["card"]): boolean {
     return !!linked && GITHUB_REPO.test(own) && linked !== own.toLowerCase();
 }
 
+/** `owner/name` as GitHub names a repository, or null. The same test as srv's `github_repo`. */
+function githubRepo(repo: string): string | null {
+    const name = repo.trim();
+    return GITHUB_REPO.test(name) ? name.toLowerCase() : null;
+}
+
+/** A card that names no repository takes any pull request as its own. */
+function ofTheTasksRepo(cardRepo: string, prRepo: string): boolean {
+    if (!cardRepo.trim()) return true;
+    const card = githubRepo(cardRepo);
+    const pr = githubRepo(prRepo);
+    return !!card && !!pr && card === pr;
+}
+
+/** An id matches the agent who handed the task in. A row with no id still counts for a holder or a hand-in. */
+function linkedByHandIn(source: string, linkedBy: string | undefined, handedInBy: string): boolean {
+    if (linkedBy) return linkedBy === handedInBy;
+    return source === "holder" || source === "hand_in";
+}
+
+/** Why a task stays in Review after another repository's pull request merged, or null when that merge counts. */
+export function stayReason(t: KanbanTask): string | null {
+    if (t.state !== "review") return null;
+    const others = (t.card.prs ?? []).filter(
+        (p) => !p.unlinked && p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo)
+    );
+    const counts = others.some((p) => linkedByHandIn(p.source, p.linked_by, t.claimed_by_uid));
+    if (others.length === 0 || counts) return null;
+    return tr("kanban.reason.otherRepo");
+}
+
 /** The release that has the task's own work: none while a task that is not finished is linked to another
  *  repository's pull request, whose release is not the task's. */
 export function releaseOf(t: KanbanTask): string {

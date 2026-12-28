@@ -7,6 +7,8 @@
 
 use super::*;
 
+mod kill_cli;
+
 /// What the process waiter task captures from `spawn_process`.
 pub(super) struct ProcessWaiterCtx {
     pub(super) child: tokio::process::Child,
@@ -764,13 +766,13 @@ impl ProcessWaiter {
                 _ = child.wait() => false,
                 _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
                     // With its process group: its MCP servers go too.
-                    let _ = agentmux_common::process::kill_child_and_group(child).await;
+                    kill_cli::kill_cli(child).await;
                     true
                 }
             };
             self.inner.lock().unwrap().stop_exit = Some((self.generation, killed));
         } else {
-            let _ = agentmux_common::process::kill_child_and_group(child).await;
+            kill_cli::kill_cli(child).await;
             self.inner.lock().unwrap().stop_exit = Some((self.generation, true));
         }
     }

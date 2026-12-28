@@ -154,7 +154,7 @@ fn authorize_send(
             return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, None, "could not read the device"));
         }
     };
-    if !device.can_send {
+    if !device.can_send || !super::http_viewer_computers::list_lets_it_drive(state, &device.device_id) {
         audit::record(&ViewerActor::of(&device, None), "send", name, Proof::Token, None, Some("sending is off for this device"));
         return Err(refuse(
             StatusCode::FORBIDDEN,

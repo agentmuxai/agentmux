@@ -196,6 +196,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_view_of_another_computers_agent_is_not_registered_as_an_agent_here() {
+        let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _data = crate::data_env_tests::DataEnv::new();
+        let (state, _token) = world();
+        let mut view = crate::backend::obj::Block { oid: "pb-block-view".to_string(), ..Default::default() };
+        view.meta.insert("view".to_string(), json!("agent"));
+        view.meta.insert("remote:computer".to_string(), json!("c1"));
+        view.meta.insert("remote:agent".to_string(), json!("pb-viewed"));
+        state.mstore.insert(&mut view).unwrap();
+
+        // What the window sends when the pane mounts, as for any agent pane.
+        let (status, v) = post(&state, None, "/agentmux/reactive/register", json!({ "agent_id": "pb-viewed", "block_id": "pb-block-view" })).await;
+        assert_eq!(status, StatusCode::OK, "{v}");
+        assert!(state.reactive_handler.get_agent_by_block("pb-block-view").is_none(), "nothing to announce or send to");
+        assert!(state.reactive_handler.get_agent("pb-viewed").is_none());
+    }
+
+    #[tokio::test]
     async fn an_agents_token_neither_registers_nor_unregisters_a_pane_with_no_agent() {
         let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let _data = crate::data_env_tests::DataEnv::new();

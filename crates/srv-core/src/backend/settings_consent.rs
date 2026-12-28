@@ -36,6 +36,7 @@ pub const PERSON_ONLY: &[&str] = &[
     "tower:sharewithpaired",
     "viewer:shareterminals",
     "viewer:allowcomputers",
+    "viewer:blockcomputers",
     "away:allow",
     "swarm:sharesummaries",
     "messaging:telegram:allowed_chats",
