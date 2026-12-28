@@ -110,6 +110,33 @@ describe("useBlockActivity at session end", () => {
         expect(META_RESTORED_FROM_PROMPT in hub.updates[0]).toBe(false);
     });
 
+    it("replaces a prompt-derived restored summary with a newer message at stop, while a nudge leaves it", () => {
+        hub.blockMeta = {
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+            [META_LAST_PROMPT]: "Update the docs",
+        };
+        endSession();
+        expect(hub.updates).toHaveLength(1);
+        expect(hub.updates[0]).toMatchObject({
+            [META_LAST_PROMPT]: null,
+            [META_LAST_PROMPT_AT]: null,
+            [META_RESTORED]: "Update the docs",
+            [META_RESTORED_FROM_PROMPT]: true,
+        });
+
+        hub.updates.length = 0;
+        hub.handlers.length = 0;
+        hub.blockMeta = {
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+            [META_LAST_PROMPT]: "u there",
+        };
+        endSession();
+        expect(META_RESTORED in hub.updates[0]).toBe(false);
+        expect(META_RESTORED_FROM_PROMPT in hub.updates[0]).toBe(false);
+    });
+
     it("clears the prompt-fallback marker when a real title is saved to restored summary", () => {
         hub.blockMeta = {
             "term:ambient_summary": "Set up CI for the docs site",

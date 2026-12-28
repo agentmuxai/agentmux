@@ -67,7 +67,10 @@ function clearActivity(blockId: string): void {
     const existingRestored = meta?.[META_RESTORED];
     const lastPrompt = meta?.[META_LAST_PROMPT];
     const endedTitle = typeof ended === "string" && isUsableTitle(ended) ? ended.trim() : null;
-    const hasRestoredTitle = typeof existingRestored === "string" && isUsableTitle(existingRestored);
+    const hasRestoredTitle =
+        meta?.[META_RESTORED_FROM_PROMPT] !== true &&
+        typeof existingRestored === "string" &&
+        isUsableTitle(existingRestored);
     const promptFallback = !endedTitle && !hasRestoredTitle && typeof lastPrompt === "string"
         ? heuristicTitle(lastPrompt)
         : null;

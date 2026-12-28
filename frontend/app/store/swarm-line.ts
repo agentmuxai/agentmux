@@ -18,6 +18,10 @@
  * 1. `generated`: the title the model wrote (or the CLI's own OSC title).
  * 2. `restored`: the last good title of the session that just ended.
  * 3. `heuristic`: a deterministic one-liner from the user's latest message.
+ *    (A `restored` line marked `term:restored_summary_from_prompt` — kept from
+ *    an untitled session's last message — comes after `heuristic`, so a newer
+ *    session's own message wins ahead of it while a real restored title keeps
+ *    its place before `heuristic`.)
  * 4. `status`: a plain phrase from what the agent is doing.
  *
  * One deviation from the spec's order, on purpose: an agent that is waiting on
@@ -298,14 +302,20 @@ export function resolveSwarmLine(input: SwarmLineInput): SwarmLine {
     const generated = readSwarmSummary(meta);
     if (generated) return { text: generated, source: "generated" };
 
-    const restored = meta?.[META_RESTORED];
-    if (typeof restored === "string" && isUsableTitle(restored)) {
-        return { text: restored.trim(), source: "restored" };
+    const restoredRaw = meta?.[META_RESTORED];
+    const restoredText = typeof restoredRaw === "string" && isUsableTitle(restoredRaw) ? restoredRaw.trim() : null;
+    const restoredFromPrompt = meta?.[META_RESTORED_FROM_PROMPT] === true;
+    if (restoredText && !restoredFromPrompt) {
+        return { text: restoredText, source: "restored" };
     }
 
     const lastPrompt = meta?.[META_LAST_PROMPT];
     const heuristic = typeof lastPrompt === "string" ? heuristicTitle(lastPrompt) : null;
     if (heuristic) return { text: heuristic, source: "heuristic" };
+
+    if (restoredText) {
+        return { text: restoredText, source: "restored" };
+    }
 
     // The Swarm knows no held reason, so a live agent is working; with no
     // tool in flight it is the model's own turn.
