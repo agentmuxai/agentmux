@@ -499,3 +499,72 @@ async fn when_the_second_try_fails_too_the_message_is_held_as_before() {
     let out = rig.send("held").await;
     assert_eq!(out["held"], true, "{out}");
 }
+
+impl Rig {
+    /// A message that asks for a release, from an agent here: only such a send asks a peer which message version it
+    /// speaks, and it goes only as an envelope. Sent through the forwarding tiers alone, with its words already attested.
+    async fn ask_for_a_release(&self, id: &str) -> Value {
+        let mut def = crate::backend::storage::agents::test_agent_def("uid-asker", "asker", "claude", "agent", 1, "");
+        def.slug = "asker".into();
+        self.state.mstore.agent_def_insert(&mut def).unwrap();
+        let mut req = InjectionRequest {
+            target_agent: self.target.clone(),
+            source_agent: Some("asker".into()),
+            message: "release it".into(),
+            request_id: Some(id.into()),
+            delivery_tier: Some("host".into()),
+            terms: Some(Box::new(agentmux_common::message_terms::MessageTerms { action: Some("release".into()), ..Default::default() })),
+            v2: Some(crate::backend::jekt_v2::Delivery { kind: "work", reply: "optional", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None }),
+            ..Default::default()
+        };
+        let none_here = crate::backend::reactive::types::InjectionResponse { success: false, request_id: id.into(), block_id: None, error: Some(format!("agent not found: {}", self.target)), timestamp: 0, effective_tier: None, requires_stop: None, channel_verified: None, deferred: None };
+        let mut replay = replay::reserve(&mut req, 0);
+        let tiers = forward_tiers::Tiers::new(&self.state, FullAuthKey, "uid-asker", &req, &none_here);
+        tiers.run(&mut replay).await.unwrap_or_default()
+    }
+}
+
+#[tokio::test]
+async fn a_sensitive_action_looks_the_agent_up_again_when_nothing_listens_at_the_old_port() {
+    let rig = rig();
+    let mut old = Machine::start("before").await;
+    rig.sees(&[old.announced("before", &rig.install)]);
+    rig.remembers_what_it_sees().await;
+
+    let new = Machine::start("after").await;
+    old.shut_down().await;
+    rig.sees(&[new.announced("after", &rig.install)]);
+    let out = rig.ask_for_a_release("action-port").await;
+    // The new start was asked, and says it takes words only: nothing is sent to it.
+    assert!(new.lookups() >= 1, "{out}");
+    assert_eq!((new.sent(), out["success"].as_bool()), (0, Some(false)), "{out}");
+}
+
+#[tokio::test]
+async fn a_sensitive_action_looks_the_agent_up_again_when_the_old_key_is_refused() {
+    let rig = rig();
+    let peer = Machine::start("before").await;
+    rig.sees(&[peer.announced("before", &rig.install)]);
+    rig.remembers_what_it_sees().await;
+
+    peer.restarts_in_place("after");
+    rig.sees(&[peer.announced("after", &rig.install)]);
+    let before = peer.lookups();
+    let out = rig.ask_for_a_release("action-key").await;
+    // Asked with the old key, looked up, and asked with the new one.
+    assert!(peer.lookups() - before >= 2, "{} lookups: {out}", peer.lookups() - before);
+    assert_eq!(peer.sent(), 0, "{out}");
+}
+
+#[tokio::test]
+async fn a_machine_that_was_not_reached_is_not_said_to_take_words_only() {
+    let rig = rig();
+    let mut gone = Machine::start("k").await;
+    rig.sees(&[gone.announced("k", &rig.install)]);
+    rig.remembers_what_it_sees().await;
+    gone.shut_down().await;
+
+    let out = rig.ask_for_a_release("action-gone").await;
+    assert!(!out["error"].as_str().unwrap_or("").contains("version 1 words"), "{out}");
+    assert_ne!(out["held"], true, "an action is not kept for later: {out}");
+}
