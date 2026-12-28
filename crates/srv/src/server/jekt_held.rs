@@ -191,6 +191,8 @@ pub(crate) fn install(state: &AppState) {
     crate::backend::old_versions_service::expect_attachments();
     // A person's own words kept for an agent are a held message too: take them up again.
     super::person_hold::install(state);
+    // And so is what another agent sent that goes with an agent to another pane.
+    super::carried_messages::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
