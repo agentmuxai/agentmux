@@ -52,3 +52,37 @@ describe("buildLaunchMeta and an ACP harness's pick", () => {
         expect("agent:harness-choice" in meta("codex")).toBe(false);
     });
 });
+
+describe("buildLaunchMeta and the suggestion marker", () => {
+    it("writes null when the setting is on, so a send stays true despite an old false marker", async () => {
+        const { launchPromptSuggestionHeld, suggestionLaunchMeta, PROMPT_SUGGESTION_HELD, PROMPT_SUGGESTION_ENV } = await import("./prompt-suggestions");
+        const { setFullConfigAtom } = await import("@/app/store/config-signals");
+        setFullConfigAtom(null);
+        const env: Record<string, string> = {};
+        const held = launchPromptSuggestionHeld(env);
+        const provider = getProvider("claude")!;
+        const written = buildLaunchMeta({
+            agent: { id: "agent-1", icon: "", container_image: "" } as never,
+            effectiveProvider: "claude",
+            provider,
+            instanceName: "X",
+            agentMode: "host",
+            overrides: undefined,
+            paneFlags: "",
+            cliBin: "cli",
+            cliArgs: ["-p"],
+            finalWorkDir: "/w",
+            envVars: env,
+            promptSuggestionHeld: held,
+            runtimeConfig: DEFAULT_RUNTIME_CONFIG,
+            continueSid: "",
+            contentMap: {},
+            agentColor: "#fff",
+        });
+        const merged = { [PROMPT_SUGGESTION_HELD]: { value: "false" }, ...written };
+        expect(merged[PROMPT_SUGGESTION_HELD]).toBeNull();
+        const sent = suggestionLaunchMeta(["-p"], merged["cmd:env"], "claude", merged[PROMPT_SUGGESTION_HELD]);
+        expect(sent["cmd:env"]?.[PROMPT_SUGGESTION_ENV]).toBe("true");
+        expect(meta("codex")[PROMPT_SUGGESTION_HELD]).toBeNull();
+    });
+});

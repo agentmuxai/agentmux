@@ -290,7 +290,8 @@ export function buildLaunchMeta(opts: {
         "cmd:args": opts.cliArgs,
         "cmd:cwd": opts.finalWorkDir,
         "cmd:env": opts.envVars,
-        ...(opts.promptSuggestionHeld !== undefined ? { [PROMPT_SUGGESTION_HELD]: opts.promptSuggestionHeld } : {}),
+        // SetMeta merges, so every launch writes this key. Null clears a marker left by the last launch.
+        [PROMPT_SUGGESTION_HELD]: opts.promptSuggestionHeld ?? null,
         "agent:resume_flag": provider.resumeFlag ?? "",
         "agent:resume_strategy": provider.resumeStrategy ?? (provider.resumeFlag ? "flag" : "none"),
         "agent:session_id_field": provider.sessionIdField,

@@ -26,7 +26,7 @@ pub const PROMPT_SUGGESTION_ENV: &str = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
 const PARKED_META_KEY: &str = "agent:parked";
 
 fn version_triple(version: &str) -> Option<(u64, u64, u64)> {
-    let token = version.trim().split_whitespace().next().unwrap_or("");
+    let token = version.split_whitespace().next().unwrap_or("");
     let core = token.split(['-', '+']).next().unwrap_or("");
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
