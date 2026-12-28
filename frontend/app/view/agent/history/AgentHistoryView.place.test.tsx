@@ -266,7 +266,7 @@ describe("a History tab moved to another pane", () => {
             disk.fail = true;
             const second = build();
             await settle();
-            expect(words()).toEqual([]);
+            expect([words(), shownList.placeReady?.()]).toEqual([[], false]); // its row is not used up on an empty list
             second.unmount();
             disk.fail = false;
             const third = build();
@@ -320,6 +320,26 @@ describe("a History tab moved to another pane", () => {
         build();
         await settle();
         expect(words()).toEqual(["one", "two"]);
+    });
+
+    // Behind another tab nothing is drawn: the row and the message were looked for among no rows, and used up.
+    it("comes back in its place after reloads behind another tab of its pane, once it is shown", async () => {
+        build({ at: fromUp(), back: () => {}, beside: () => false });
+        await settle();
+        expect([words(), marked()]).toEqual([["one", "two", "three"], "two"]);
+        for (let i = 0; i < 2; i++) {
+            window.dispatchEvent(new Event("pagehide"));
+            cleanup();
+            resetHistoryPlacesForTests();
+            setHiddenTab(true);
+            build({ back: () => {}, beside: () => false });
+            await settle();
+            expect([shownList.placeReady?.(), shown.length]).toEqual([false, 0]);
+        }
+        setHiddenTab(false);
+        await settle();
+        expect([shownList.placeReady?.(), words(), marked()]).toEqual([true, ["one", "two", "three"], "two"]);
+        expect(nextButton()).not.toBeNull();
     });
 });
 

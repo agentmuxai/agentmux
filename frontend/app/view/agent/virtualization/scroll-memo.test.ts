@@ -148,6 +148,15 @@ describe("scroll memo (SPEC_RENDERER_RECYCLE_WHEN_IDLE_2026_10_13.md §2)", () =
         expect(scrollToRow).not.toHaveBeenCalled();
     });
 
+    it("leaves the place alone that a pane has not gone back to yet: a second reload behind another tab", () => {
+        sessionStorage.setItem("agentmux:scroll:b1", JSON.stringify({ nodeId: "n1", offsetPx: 5 }));
+        createRoot(() =>
+            useScrollMemo({ blockId: "b1", scroller: () => undefined, following: () => true, historyReady: () => false, scrollToRow: vi.fn() })
+        );
+        saveScrollMemos();
+        expect(takeScrollMemo("b1")).toEqual({ nodeId: "n1", offsetPx: 5 });
+    });
+
     it("saveScrollMemos records on demand (the renderer recycle)", () => {
         createRoot(() =>
             useScrollMemo({ blockId: "b9", scroller: () => undefined, following: () => true, historyReady: () => false, scrollToRow: vi.fn() })

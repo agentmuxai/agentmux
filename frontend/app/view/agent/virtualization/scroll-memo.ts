@@ -170,7 +170,12 @@ export function useScrollMemo(opts: {
 }): void {
     const { blockId } = opts;
     if (!blockId) return;
+    // Set once the pane has taken a place it was given (below). A pane that goes away before its history
+    // loaded has not: what it would record is only its default, and would wipe the place still waiting.
+    let restored = false;
     const capture = (): ScrollMemo | null =>
+        // A place the pane has not gone back to yet (its history is loading, or it is behind another tab) stays the one to keep.
+        (restored ? undefined : (left.get(leftKey(blockId)) ?? readSession<ScrollMemo>(KEY + blockId))) ??
         captureScrollMemo(opts.scroller(), untrack(opts.following), opts.zoom ? untrack(opts.zoom) : 1);
     capturers.set(blockId, capture);
     // What the cleanup below reads, kept as plain values: `following` and `zoom` are memos of the pane's state, and
@@ -182,9 +187,6 @@ export function useScrollMemo(opts: {
         last.following = opts.following();
         last.zoom = opts.zoom ? opts.zoom() : 1;
     });
-    // Set once the pane has taken a place it was given (below). A pane that goes away before its history
-    // loaded has not: what it would record is only its default, and would wipe the place still waiting.
-    let restored = false;
     // The key is read while the pane is mounted: a deleted block's meta is gone by the time the pane's
     // cleanup runs, which would file the place under the block id and lose it for the reopened pane.
     let key = leftKey(blockId);

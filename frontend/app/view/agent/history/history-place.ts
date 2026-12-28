@@ -111,6 +111,8 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): PlaceProgres
         remember(blockId, capture());
     });
 
+    // Puts the mark back on its message, once that is there.
+    let restore: (() => void) | undefined;
     const goBack = async (place: HistoryPlace): Promise<void> => {
         const mine = s.placeSeq;
         if (place.mode === "live") await s.act.load(place.from);
@@ -121,7 +123,8 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): PlaceProgres
             });
             await s.act.loadStatic(place.end, { stay: true, from: place.from });
         }
-        if (!s.disposed && mine === s.placeSeq && !s.loadError()) jump.restore(place.marked, place.cameFromConversation);
+        // Another place was chosen meanwhile: the old row is not one of it.
+        restore = () => (mine === s.placeSeq ? jump.restore(place.marked, place.cameFromConversation) : forgetScrollMemo(s.layoutKey));
     };
     s.act.open = async () => {
         const place = take(blockId);
@@ -137,8 +140,12 @@ export function useHistoryPlace(s: HistoryReader, jump: PlaceJump): PlaceProgres
         setOpening(false);
     };
     createEffect(() => {
-        if (opening() || s.loading() || s.landing()) return;
-        if (!s.loadError()) pending = undefined;
+        if (opening() || s.loading() || s.landing() || s.loadError()) return;
+        // Behind another tab the lines are read, but no rows are made of them until the tab is shown.
+        if (s.hidden() || (s.rawNodes().length === 0 && s.parser.nodes.length > 0)) return;
+        pending = undefined;
+        untrack(() => restore?.());
+        restore = undefined;
         setPlaceReady(true);
     });
     createEffect(() => {
