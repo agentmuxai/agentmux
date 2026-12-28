@@ -1219,7 +1219,7 @@ impl LanDiscovery {
                 if !os.is_empty() {
                     entry.os = os;
                 }
-                self.after_announcement(&mut instances);
+                self.after_announcement(&mut instances, &fullname_for_log);
                 drop(instances);
 
                 tracing::info!(
@@ -1283,7 +1283,7 @@ impl LanDiscovery {
 
     /// Get current list of discovered LAN peers (excludes self), each instance once (`one_per_instance`).
     pub fn get_instances(&self) -> Vec<LanInstance> {
-        one_per_instance(self.get_all_instances())
+        one_per_instance(self.listed_instances())
     }
 
     /// Get peer count (excludes self).

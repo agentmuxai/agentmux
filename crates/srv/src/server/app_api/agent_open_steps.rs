@@ -28,7 +28,7 @@ fn elsewhere_refusal(state: &AppState, agent_ref: &str) -> Option<String> {
     let route = agentmux_common::slug::agent_route_name(wanted);
     let mut listed_as = None;
     let mut computers = std::collections::BTreeSet::new();
-    for peer in state.lan_discovery.get_all_instances() {
+    for peer in state.lan_discovery.listed_instances() {
         if let Some(name) = peer.agents.iter().find(|a| a.eq_ignore_ascii_case(wanted) || a.eq_ignore_ascii_case(&route)) {
             listed_as.get_or_insert_with(|| name.clone());
             computers.insert(peer.hostname.trim().to_string());

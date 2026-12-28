@@ -62,7 +62,7 @@ async fn poll(discovery: &LanDiscovery) {
 }
 
 fn listed_ports(discovery: &LanDiscovery) -> Vec<u16> {
-    let mut ports: Vec<u16> = discovery.get_all_instances().iter().map(|i| i.port).collect();
+    let mut ports: Vec<u16> = discovery.listed_instances().iter().map(|i| i.port).collect();
     ports.sort_unstable();
     ports
 }
@@ -105,7 +105,7 @@ async fn another_channel_and_another_install_on_the_same_computer_are_left_alone
     poll(&discovery).await;
     poll(&discovery).await;
     assert_eq!(discovery.instances.read().len(), 3);
-    assert_eq!(discovery.get_all_instances().len(), 3);
+    assert_eq!(discovery.listed_instances().len(), 3);
 }
 
 #[tokio::test]
@@ -177,5 +177,13 @@ fn a_send_that_failed_is_forgotten_when_the_entry_is_announced_again() {
     let properties = [("hostname", "other-computer"), ("auth_key", "k1")];
     let again = ServiceInfo::new(SERVICE_TYPE, "agentmux-other-computer-29701", "other-computer.local.", "127.0.0.1", 29701, &properties[..]).unwrap();
     controller.slot.read().as_ref().unwrap().handle_event(ServiceEvent::ServiceResolved(again));
+    assert_eq!(choice(&controller), Some(29701));
+}
+
+#[test]
+fn a_send_that_got_through_is_no_longer_held_against_the_entry() {
+    let (controller, one) = never_polled(29701, 29703);
+    controller.entry_of_install_besides(&one);
+    controller.entry_reached(&one);
     assert_eq!(choice(&controller), Some(29701));
 }

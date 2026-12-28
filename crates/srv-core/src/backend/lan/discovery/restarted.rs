@@ -25,6 +25,8 @@ const ROUNDS_TO_LEAVE: u32 = 2;
 const SETTLE: Duration = Duration::from_secs(1);
 /// And the least time between it and the poll before, whatever is announced.
 const BETWEEN: Duration = Duration::from_secs(5);
+/// How long a send that met nothing puts its entry behind the others, unless a send, a poll or an announcement answers first.
+const SEND_MARK: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(60) };
 
 /// What one start of a computer's AgentMux is reached by: address, port and LAN key. A count of unanswered rounds belongs
 /// to it, so a new start begins with none.
@@ -48,6 +50,8 @@ pub(super) enum Silent {
 pub(super) struct Answers {
     /// Rounds in a row each endpoint gave no answer.
     unanswered: Mutex<HashMap<Endpoint, u32>>,
+    /// When a send last met nothing at an endpoint. It orders the choice and nothing else: hiding and dropping go by polls.
+    send_failed: Mutex<HashMap<Endpoint, std::time::Instant>>,
     /// Per install, the first address it answered at while it answered at no other.
     home: Mutex<HashMap<String, String>>,
     /// Installs already logged as answering at two addresses.
@@ -83,13 +87,21 @@ impl Answers {
     /// a later entry does not take over from one that works; of two never polled, the one heard from last.
     fn best(&self, entries: impl Iterator<Item = LanInstance>) -> Option<LanInstance> {
         let unanswered = self.unanswered.lock();
+        let send_failed = self.send_failed.lock();
         let home = self.home.lock();
         entries.min_by_key(|e| {
+            let at = endpoint(e);
+            let silent = unanswered.contains_key(&at) || send_failed.get(&at).is_some_and(|when| when.elapsed() < SEND_MARK);
             let never = e.last_polled_ok == 0;
             let away = home.get(&e.install_id).is_some_and(|h| *h != e.address);
             let age = if never { (u64::MAX - e.last_seen, u64::MAX - e.first_seen) } else { (e.first_seen, 0) };
-            (unanswered.contains_key(&endpoint(e)), never, away, address_rank(&e.address), age, Reverse(e.last_polled_ok))
+            (silent, never, away, address_rank(&e.address), age, Reverse(e.last_polled_ok))
         })
+    }
+
+    /// `e` answered a send or a poll, or was announced again.
+    fn answered(&self, e: &Endpoint) {
+        self.send_failed.lock().remove(e);
     }
 
     /// `e` gave no answer once more.
@@ -120,6 +132,7 @@ impl Answers {
             match silent {
                 None => {
                     self.unanswered.lock().remove(e);
+                    self.answered(e);
                 }
                 Some(Silent::Gone) => self.silent(e.clone()),
                 Some(Silent::Other) => {}
@@ -138,6 +151,7 @@ impl Answers {
             !leaves
         });
         unanswered.retain(|e, _| instances.values().any(|i| endpoint(i) == *e));
+        self.send_failed.lock().retain(|_, when| when.elapsed() < SEND_MARK);
         self.note_addresses(instances, &unanswered);
         let dropped = !gone.is_empty();
         // Still asked for a sender's key, and probed, for a while.
@@ -170,6 +184,25 @@ impl Answers {
 }
 
 impl LanDiscoveryController {
+    /// The entries that are listed or chosen as a target: all of them but those a later start has replaced. A check of
+    /// who a request goes to or comes from reads [`Self::get_all_instances`].
+    pub fn listed_instances(&self) -> Vec<LanInstance> {
+        let all = self.get_all_instances();
+        match self.slot.read().as_ref() {
+            Some(discovery) => discovery.probe_state.answers.listed(all),
+            None => all,
+        }
+    }
+
+    /// A send to `entry` got through.
+    pub fn entry_reached(&self, entry: &LanInstance) {
+        if let Some(discovery) = self.slot.read().as_ref() {
+            let at = endpoint(entry);
+            discovery.probe_state.answers.unanswered.lock().remove(&at);
+            discovery.probe_state.answers.answered(&at);
+        }
+    }
+
     /// The entry to send to for install `install_id`, none when no listed entry with an address has it. Whatever sends to
     /// an install chooses here, so two entries of one computer are told apart in one way.
     /// An install id belongs to one channel's identity store, so two channels of one computer have two ids. Entries that
@@ -180,10 +213,10 @@ impl LanDiscoveryController {
 
     /// Looking again, after a request to `tried` met no connection or a 401, and only then: the entry to try once more,
     /// if the list holds another port, address or key for that install on the same computer and channel, never another
-    /// channel's. `tried` is chosen last until it answers again.
+    /// channel's. `tried` is chosen after the others for a while ([`SEND_MARK`]).
     pub fn entry_of_install_besides(&self, tried: &LanInstance) -> Option<LanInstance> {
         if let Some(discovery) = self.slot.read().as_ref() {
-            discovery.probe_state.answers.silent(endpoint(tried));
+            discovery.probe_state.answers.send_failed.lock().insert(endpoint(tried), std::time::Instant::now());
             discovery.probe_state.answers.again.notify_one();
         }
         self.choose_entry(&tried.install_id, Some(tried))
@@ -194,7 +227,7 @@ impl LanDiscoveryController {
             return None;
         }
         let another_start = |e: &LanInstance| tried.is_none_or(|t| same_install(e, t) && endpoint(e) != endpoint(t));
-        let entries = self.get_all_instances().into_iter().filter(|e| e.install_id == install_id && !e.address.is_empty() && another_start(e));
+        let entries = self.listed_instances().into_iter().filter(|e| e.install_id == install_id && !e.address.is_empty() && another_start(e));
         match self.slot.read().as_ref() {
             Some(discovery) => discovery.probe_state.answers.best(entries),
             None => Answers::default().best(entries),
@@ -203,8 +236,16 @@ impl LanDiscoveryController {
 }
 
 impl LanDiscovery {
-    /// Tidies the table after an announcement was taken into it.
-    pub(super) fn after_announcement(&self, instances: &mut HashMap<String, LanInstance>) {
+    /// [`LanDiscoveryController::listed_instances`] of this daemon.
+    pub(super) fn listed_instances(&self) -> Vec<LanInstance> {
+        self.probe_state.answers.listed(self.get_all_instances())
+    }
+
+    /// Tidies the table after the announcement under `name` was taken into it.
+    pub(super) fn after_announcement(&self, instances: &mut HashMap<String, LanInstance>, name: &str) {
+        if let Some(entry) = instances.get(name) {
+            self.probe_state.answers.answered(&endpoint(entry));
+        }
         // The UDP route may have found this peer first; one entry per peer, the mDNS one (udp_peers::merge_udp_peer is
         // the converse).
         udp_peers::drop_udp_duplicates(instances);

@@ -30,7 +30,7 @@ use crate::backend::storage::error::StoreError;
 use crate::backend::storage::muxbus::{MuxBusCredentials, KEYRING_BUSY};
 use crate::backend::storage::muxbus_lock::is_busy as is_keyring_busy;
 use crate::backend::storage::wan_identity::WanIdentityStore;
-use crate::server::lan_retry::{reach_of_error, reach_of_status, Reach};
+use crate::server::lan_retry::{reach_of_error, reach_of_status, to_computer, Reach};
 use crate::server::AppState;
 
 pub(crate) use crate::backend::lan::pairing::record::{clean, peer_of};
@@ -167,17 +167,11 @@ pub(crate) fn ip_of(peer: &LanInstance) -> Option<IpAddr> {
 /// Send one signed message to a peer's pairing route. The answer is the peer's own sentence when it refused. A message that
 /// met no connection or a 401 was not taken: the list is looked at once more, for the entry of a computer that restarted.
 pub(crate) async fn post(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), String> {
-    match post_once(state, peer, route, msg).await {
-        Err((why, Reach::Gone)) => match state.lan_discovery.entry_of_install_besides(peer) {
-            Some(other) => post_once(state, &other, route, msg).await.map_err(|(why, _)| why),
-            None => Err(why),
-        },
-        sent => sent.map_err(|(why, _)| why),
-    }
+    to_computer(state, peer, |peer| post_once(state, peer, route, msg)).await
 }
 
-async fn post_once(state: &AppState, peer: &LanInstance, route: &str, msg: &Signed) -> Result<(), (String, Reach)> {
-    let address = crate::backend::lan::discovery::reach::address_to_call(peer).await;
+async fn post_once(state: &AppState, peer: LanInstance, route: &str, msg: &Signed) -> Result<(), (String, Reach)> {
+    let address = crate::backend::lan::discovery::reach::address_to_call(&peer).await;
     let url = format!("{}{PEER_ROUTE}/{route}", peer_base_url(&address, peer.port));
     let response = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(std::time::Duration::from_secs(8)).json(msg).send().await;
     let response = response.map_err(|e| (format!("couldn't reach that machine: {e}"), reach_of_error(&e)))?;

@@ -10,6 +10,7 @@
 use std::collections::VecDeque;
 use std::time::Duration;
 
+use crate::backend::lan::discovery::LanInstance;
 use crate::backend::reactive::types::InjectionRequest;
 use crate::server::AppState;
 
@@ -55,6 +56,27 @@ pub(crate) fn reach_of_status(status: reqwest::StatusCode) -> Reach {
     } else {
         Reach::MayHaveIt
     }
+}
+
+/// Sends to a computer of the network by its entry `first`, and once more by another start of it when nothing was taken
+/// there. Every send to a computer goes through here, so one rule holds for all. `send` is one attempt.
+pub(crate) async fn to_computer<T, F, Sent>(state: &AppState, first: &LanInstance, send: F) -> Result<T, String>
+where
+    F: Fn(LanInstance) -> Sent,
+    Sent: std::future::Future<Output = Result<T, (String, Reach)>>,
+{
+    let mut entry = first.clone();
+    let mut sent = send(entry.clone()).await;
+    if matches!(sent, Err((_, Reach::Gone))) {
+        if let Some(other) = state.lan_discovery.entry_of_install_besides(&entry) {
+            entry = other;
+            sent = send(entry.clone()).await;
+        }
+    }
+    if sent.is_ok() {
+        state.lan_discovery.entry_reached(&entry);
+    }
+    sent.map_err(|(why, _)| why)
 }
 
 /// The peers one message is tried at, each an address and a key: those remembered for the agent, then, once, any that

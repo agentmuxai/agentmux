@@ -51,7 +51,7 @@ impl LanDiscovery {
                 "LAN peer went stale: no announcement within its TTL"
             );
         }
-        self.probe_state.answers.listed(fresh)
+        fresh
     }
 }
 
