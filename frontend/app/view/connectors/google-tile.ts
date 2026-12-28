@@ -4,6 +4,7 @@
 // What the one Google tile holds: its rows, which account belongs to which, and where a link to a card lands
 // (docs/specs/SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md §2, §6). Pure.
 
+import type { Way } from "@/app/view/accounts/GoogleConnectChoice";
 import { SERVICES, serviceState, type GoogleService } from "@/app/view/accounts/google-services";
 import type { Account } from "@/app/view/identity/identity-model";
 
@@ -27,6 +28,10 @@ export function servicesOn(accounts: readonly Account[]): string[] {
     const on = SIGN_IN_SERVICES.filter((s) => accounts.some((a) => serviceOn(a, s))).map((s) => serviceInfo(s).label);
     return accounts.some(isGeminiAccount) ? [...on, "Gemini"] : on;
 }
+
+/** Where "Connect Google" goes for a row, while there is no tile to open it in. */
+export const connectWay = (row: GoogleRow): Way =>
+    row === "gemini" ? "antigravity" : row === "vertex" ? "key" : row;
 
 /** The card a link's key names (`connectors:card`): the service names are rows of the Google tile. */
 export function linkTarget(key: string): { key: string; row: GoogleRow | null } {

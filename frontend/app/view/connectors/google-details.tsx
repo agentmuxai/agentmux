@@ -6,11 +6,12 @@
 
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
+import { tip } from "@/app/element/tip";
 import { Button, openMenuAt, Pill, StatusDot } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { accountNote } from "@/app/view/accounts/account-card";
 import { CliSignInSection } from "@/app/view/accounts/CliSignInSection";
-import type { GoogleService } from "@/app/view/accounts/google-services";
+import { addressHas, type GoogleService } from "@/app/view/accounts/google-services";
 import { GoogleKeyHelp } from "@/app/view/accounts/GoogleKeyHelp";
 import { GoogleServiceConnect } from "@/app/view/accounts/GoogleServiceConnect";
 import { GmailOwnConnect, GoogleServicesSection, type TakePress } from "@/app/view/accounts/GoogleServicesSection";
@@ -210,12 +211,18 @@ function ServiceBody(props: {
                     return (
                         <>
                             <Show when={ids().length > 1}>
-                                <div class="google-row-account">{accountLabel(account(), props.all)}</div>
+                                <div class="google-row-account" {...tip(accountLabel(account(), props.all))}>
+                                    {accountLabel(account(), props.all)}
+                                </div>
                             </Show>
                             <GoogleServicesSection
                                 account={account()}
                                 service={props.service}
                                 start={ids().length === 1 ? (props.press ?? undefined) : undefined}
+                                gmailElsewhere={
+                                    props.service === "gmail" &&
+                                    addressHas(serviceInfo("gmail"), account(), props.signIns())
+                                }
                             />
                         </>
                     );
@@ -225,11 +232,27 @@ function ServiceBody(props: {
     );
 }
 
+/** `text` with each of `names` found in it as a part of its own, which the row shortens whole. */
+function withNames(text: string, names: string[]): JSX.Element[] {
+    const parts: JSX.Element[] = [];
+    let rest = text;
+    for (const name of names) {
+        const at = rest.indexOf(name);
+        if (at < 0) continue;
+        parts.push(rest.slice(0, at), <span class="google-row-who">{name}</span>);
+        rest = rest.slice(at + name.length);
+    }
+    parts.push(rest);
+    return parts;
+}
+
 /** One service on a line, with its state and one button; the line opens for the rest. */
 function ServiceLine(props: {
     row: GoogleRow;
     open: boolean;
     state: string;
+    /** The accounts the state names, in its order: the row may shorten them, so all of it is then its tooltip. */
+    names: string[];
     /** The button turns the service on; else it opens the row. */
     turnOn: boolean;
     onToggle: () => void;
@@ -251,7 +274,9 @@ function ServiceLine(props: {
                     <span class="google-row-icon">{rowIcon(props.row)}</span>
                     <span class="google-row-text">
                         <span class="google-row-name">{rowName(props.row)}</span>
-                        <span class="google-row-state">{props.state}</span>
+                        <span class="google-row-state" {...tip(props.names.length > 0 ? props.state : null)}>
+                            {withNames(props.state, props.names)}
+                        </span>
                     </span>
                 </Button>
                 <Button
@@ -339,6 +364,8 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
             : t("connectors.google.off");
     };
     const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && onFor(row).length === 0;
+    const namedIn = (row: GoogleRow) =>
+        (row === "gemini" ? gemini() : row === "vertex" ? [] : onFor(row)).map((a) => accountLabel(a, accounts()));
     const press = (row: GoogleRow, element: Element) => {
         // Set up and Manage open the row.
         if (!turnsOn(row)) return props.toggleRow(row);
@@ -361,6 +388,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
                             row={row}
                             open={props.openRows().has(row)}
                             state={stateText(row)}
+                            names={namedIn(row)}
                             turnOn={turnsOn(row)}
                             onToggle={() => props.toggleRow(row)}
                             onPress={(element) => press(row, element)}

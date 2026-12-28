@@ -103,7 +103,7 @@ function showCard(s: ConnectorsState, pane: SectionPaneModel<ConnectorsSection>,
     if (!entry) return releasePaneFocus(pane.blockId);
     s.setFilter("");
     if (person && s.openKey() !== target.key) s.toggle(entry);
-    if (person && target.row) s.openRow(target.row);
+    if (person && target.row) s.linkRow(target.row);
     // After the grid has laid the card out and, for a person's open, focused its details.
     afterTwoFrames(() => {
         const root = document.querySelector<HTMLElement>(`[data-blockid="${CSS.escape(pane.blockId)}"]`);
@@ -124,7 +124,14 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
     const withConnect = () => s.available().filter((e) => e.control !== "howto");
     const ownPane = () => s.available().filter((e) => e.control === "howto");
     const renderAdd = (e: ConnectorEntry) => (
-        <AddAccountSection tile={e.tile} name={e.name} model={s.model} muxbus={s.muxbus} onClose={s.close} />
+        <AddAccountSection
+            tile={e.tile}
+            name={e.name}
+            model={s.model}
+            muxbus={s.muxbus}
+            onClose={s.close}
+            link={s.link}
+        />
     );
     return (
         <div class="identity-view accounts-manager">
