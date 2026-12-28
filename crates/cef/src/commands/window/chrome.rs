@@ -370,6 +370,22 @@ pub fn set_modal_open(args: &serde_json::Value) -> Result<serde_json::Value, Str
     Ok(serde_json::Value::Null)
 }
 
+/// Where the window's tabs are in its page, so that a first press on one of them reaches the page of a window that is not
+/// in front (macOS, `ui_tasks/first_press.rs`). Args: `{ "label": "<window>", "width", "height", "tabs": [[left, top,
+/// width, height]] }`, in CSS pixels. A no-op elsewhere: there the press reaches the page anyway.
+pub fn set_tab_areas(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    {
+        use crate::ui_tasks::first_press;
+        let label = args.get("label").and_then(|v| v.as_str()).ok_or_else(|| "set_tab_areas: label is required".to_string())?;
+        let areas = serde::Deserialize::deserialize(args).map_err(|e| format!("set_tab_areas: {e}"))?;
+        first_press::answer_for_page_views(state);
+        first_press::report(label, areas);
+    }
+    let _ = (state, args);
+    Ok(serde_json::Value::Null)
+}
+
 /// "Always on top" for a floating pane — the header tack
 /// (SPEC_FLOATING_PANE_ALWAYS_ON_TOP_2026_09_27 §5). Args:
 /// `{ "label": "floating-…", "on": bool, "block_id"?: string }`.
