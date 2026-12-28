@@ -161,10 +161,15 @@ pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<a
     axum::Json(body).into_response()
 }
 
-/// Whether `target` is one of the sender's leads (primary or further), or a lead of one of those, up the seats.
+/// Whether `target` is one of the sender's leads (primary or further), or a lead of one of those, up the seats. Where a
+/// pane answers to the name, the agent asked about is that pane's, by its UID and id.
 fn is_lead_of(state: &AppState, sender_uid: &str, target: &str) -> bool {
-    let target_uid = super::reactive::defined_here(&state.mstore, target).map(|(uid, _)| uid);
-    turn_gate_send::leads_include(sender_uid, target, target_uid.as_deref(), |id| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, id).map(|seat| crate::backend::agent_seat::all_leads(&seat).map(str::to_string).collect()).unwrap_or_default())
+    let defined = |name: &str| super::reactive::defined_here(&state.mstore, name);
+    let (name, target_uid) = match super::jekt_hold::pane_uid(state, target) {
+        Some(pane) => (defined(&pane).map_or_else(|| pane.clone(), |(_, slug)| slug), Some(pane)),
+        None => (target.to_string(), defined(target).map(|(uid, _)| uid)),
+    };
+    turn_gate_send::leads_include(sender_uid, &name, target_uid.as_deref(), |id| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, id).map(|seat| crate::backend::agent_seat::all_leads(&seat).map(str::to_string).collect()).unwrap_or_default())
 }
 
 /// A message of a marked agent that the gate holds (`enforce`) or counts (`shadow`), asked where the signed send is accepted, the one place
