@@ -627,16 +627,20 @@ pub fn after_rebind_telling(mstore: &Arc<Store>, identity: &Store, event_bus: &A
 /// `tell` set) whose last turn failed on the login, for the caller to pass to [`resume::start`] once the pane is
 /// running on the new account. A move restarts its panes after the relink, so telling at the relink would reach
 /// the old process, still on the expired login.
-pub(super) fn rebind_clearing(mstore: &Arc<Store>, _identity: &Store, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
+pub(super) fn rebind_clearing(mstore: &Arc<Store>, identity: &Store, event_bus: &Arc<EventBus>, before: Vec<(String, Vec<String>)>, account_id: &str, tell: bool) -> (usize, Vec<Failed>) {
     let mut cleared = 0;
     let mut signed_out = Vec::new();
-    let clear_mark = !account_id.is_empty();
+    let linked = !account_id.is_empty();
+    // A container agent signs in on its own: of what is linked to it, only a key is given to it, and answers its mark.
+    let key = identity.identity_get(account_id).ok().flatten().is_some_and(|a| a.kind == "api_key");
     for (block_id, accounts) in before {
         if accounts.iter().any(|a| a == account_id) {
             continue;
         }
         // Only a failure [`failed_panes`] picks by itself goes: a pane picked for its mark keeps any other one.
-        let failure = mstore.get::<Block>(&block_id).ok().flatten().and_then(|b| blocking_failure(&b));
+        let block = mstore.get::<Block>(&block_id).ok().flatten();
+        let clear_mark = linked && (key || block.as_ref().is_none_or(|b| crate::backend::container::container_of_meta(&b.meta).is_none()));
+        let failure = block.and_then(|b| blocking_failure(&b));
         let clear_failure = failure.is_some();
         // The agent now runs on a login that works: one whose last turn failed on the old login is told.
         if let Some(failure) = failure.filter(|f| tell && !account_id.is_empty() && f.code == FailureClass::Auth) {
