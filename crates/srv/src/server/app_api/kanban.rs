@@ -289,7 +289,8 @@ fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<Stri
     })
 }
 
-/// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover.
+/// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover, and the
+/// ids of the tasks counted in either.
 fn counts_only_answer(
     work: &Store,
     regs: &[AgentRegistration],
@@ -298,8 +299,9 @@ fn counts_only_answer(
     limit: usize,
     cutoff: i64,
     now: i64,
-) -> Result<Value, String> {
+) -> Result<(Value, Vec<String>), String> {
     let rows = work.work_board_need_rows(cutoff, limit, now).map_err(|e| e.to_string())?;
+    let mut counted: Vec<String> = Vec::new();
     let live_boards: std::collections::HashMap<&str, &str> =
         boards.iter().filter(|b| !b.archived).map(|b| (b.id.as_str(), b.slug.as_str())).collect();
     let mut regular: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
@@ -321,10 +323,11 @@ fn counts_only_answer(
                 Some((_, None | Some(AgentState::Waiting | AgentState::Stopped | AgentState::Error))) => {
                     *regular.entry(slug.to_string()).or_default() += 1;
                 }
-                Some((_, _)) => {}
+                Some((_, _)) => continue,
             },
-            _ => {}
+            _ => continue,
         }
+        counted.push(row.id);
     }
     let unavailable: Vec<Value> = groups
         .into_iter()
@@ -336,7 +339,32 @@ fn counts_only_answer(
             })
         })
         .collect();
-    Ok(json!({ "counts": { "needs_by_board": regular, "unavailable": unavailable }, "now": now }))
+    Ok((json!({ "counts": { "needs_by_board": regular, "unavailable": unavailable }, "now": now }), counted))
+}
+
+/// The counted tasks as the list sends them, so a window reads why each needs the person by the board's own rule.
+fn need_tasks_json(
+    work: &Store,
+    mstore: &Store,
+    identity: &Store,
+    regs: &[AgentRegistration],
+    states: &[Option<AgentState>],
+    ids: &[String],
+) -> Result<Vec<Value>, String> {
+    let mut tasks = Vec::with_capacity(ids.len());
+    for id in ids {
+        // A task removed since it was counted is left out; the change that removed it brings the next read.
+        tasks.extend(work.work_board_get(id).map_err(|e| e.to_string())?);
+    }
+    let unavailable = list_unavailable(mstore, Some(identity), regs, states);
+    let names = names_of(
+        mstore,
+        regs.iter()
+            .filter_map(|r| r.uid.as_deref())
+            .chain(tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()])),
+    );
+    let colors = vec![None; regs.len()];
+    Ok(list_tasks_json(&tasks, false, regs, states, &colors, &unavailable, &names, &Accepts::new()))
 }
 
 /// The unavailable reason for each live agent that is out of quota or signed out.
@@ -439,6 +467,8 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     // the whole board.
     let boards_only = data.get("boards_only").and_then(Value::as_bool).unwrap_or(false);
     let counts_only = data.get("counts_only").and_then(Value::as_bool).unwrap_or(false);
+    // With `counts_only`: the counted tasks too, for the status bar's open tasks panel.
+    let needs_tasks = data.get("needs_tasks").and_then(Value::as_bool).unwrap_or(false);
     let index_only = data.get("index_only").and_then(Value::as_bool).unwrap_or(false);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
@@ -454,7 +484,11 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         if counts_only {
             let limit = LIST_LIMIT * boards.len().clamp(1, 8);
             let cutoff = now - FINISHED_WINDOW_MS;
-            return counts_only_answer(&work, &regs, &states, &boards, limit, cutoff, now);
+            let (mut answer, counted) = counts_only_answer(&work, &regs, &states, &boards, limit, cutoff, now)?;
+            if needs_tasks {
+                answer["tasks"] = need_tasks_json(&work, &mstore, &identity, &regs, &states, &counted)?.into();
+            }
+            return Ok(answer);
         }
         let scope = match board_key.as_deref() {
             Some(k) if k.eq_ignore_ascii_case("all") => None,

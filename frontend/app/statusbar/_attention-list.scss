@@ -3,6 +3,7 @@
 
 // The list the status bar's agent entry opens: who waits on the person, and a button to go there.
 
+@use "../element/menu-frame" as menuFrame;
 @use "../element/popover-frame" as popoverFrame;
 
 .attention-list {
@@ -63,6 +64,32 @@
         @include popoverFrame.readout-popover-note;
         flex: 0 0 auto;
         white-space: nowrap;
+    }
+
+    // A row that is one button (a task): the button carries the row's padding, and its line shows only on hover.
+    .attention-list-row--whole {
+        padding: 0 var(--space-1);
+
+        .ui-button {
+            gap: var(--space-2);
+            padding: var(--space-1-5) var(--space-2);
+            // A row reached with the keyboard scrolls clear of the pinned button below.
+            scroll-margin-bottom: var(--space-12, 48px);
+        }
+
+        .attention-list-why {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            overflow: hidden;
+        }
+    }
+
+    // Under the tasks, which scroll with their section, the way to the Kanban stays in sight.
+    .attention-list-footer--pinned {
+        @include menuFrame.menu-fill;
+        position: sticky;
+        bottom: 0;
     }
 
     .attention-list-footer {
