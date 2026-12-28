@@ -193,6 +193,7 @@ fn a_merged_pr_accepts_its_task_once_and_only_from_review() {
     let s = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
     s.work_queue_enqueue(&item("t")).unwrap();
     s.work_card_ensure("t", 1000).unwrap();
+    s.work_card_edit("t", None, None, Some("o/r"), None, 1000).unwrap();
     let pr = PrRef { repo: "o/r".into(), number: 12 };
     let f = ClaimFilter { kind: None, agent_id: "Loap-3".into(), agent_uid: String::new(), groups: vec![] };
     let c = s.work_queue_claim(&f, 2000, 60_000).unwrap().unwrap();
