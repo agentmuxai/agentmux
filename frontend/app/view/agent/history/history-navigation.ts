@@ -118,6 +118,7 @@ function useStartAt(s: HistoryReader): void {
     // Up from the conversation: what came before a position, landing on the person's newest message there
     // (a retry of it: unless they have `left` meanwhile).
     const openBefore = async (at: HistoryAt, archive: string | null, left?: () => boolean): Promise<void> => {
+        s.landingFor = at.n;
         s.setLanding(true);
         const mine = ++s.placeSeq;
         const again = (left: () => boolean): Promise<boolean> => openBefore(at, archive, left).then(() => true);
