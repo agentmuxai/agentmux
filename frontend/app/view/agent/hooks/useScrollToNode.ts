@@ -20,13 +20,16 @@
 
 import { createSignal, type Accessor } from "solid-js";
 
-export type ScrollAlign = "center" | "top";
+/**
+ * Where the row lands: centered (search and memo jumps), or with its top edge at the top (message jumps). "latest" is
+ * the top for the last message there is: when the end is in view from there, the list follows it again.
+ */
+export type ScrollAlign = "center" | "top" | "latest";
 
 export interface ScrollCommand {
     nodeId: string;
     /** The occurrence's offset within the row when the jump targets a search match's text. */
     occurrence?: number;
-    /** Where the row lands: centered (search and memo jumps) or with its top edge at the top (message jumps). */
     align?: ScrollAlign;
     seq: number;
 }
