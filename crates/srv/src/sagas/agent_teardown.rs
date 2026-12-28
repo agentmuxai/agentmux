@@ -472,12 +472,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             return report;
         }
     }
-    // What the agent runs in a container is not ended here, and is looked for there (`background_task_container_sweep`).
-    let ends_all = policy.stop_background && matches!(policy.cli, CliStop::StopOnly { .. }) && before.container.is_none();
-    if ends_all {
-        crate::backend::background_task_sweep::background_work_ended(block_id, asked_at_ms);
-    }
-    let stopped_at_ms = agentmux_common::time::now_ms();
+    let stopped = StoppedAgent::note(block_id, &policy, &before, asked_at_ms);
 
     // Step 3: non-process resources, so nothing new reaches a dying agent.
     if policy.release_claims {
@@ -504,10 +499,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         report.stopped_background = stop_background_tasks(&before).await;
         if let (CliStop::StopOnly { .. }, Some(cli)) = (policy.cli, cli) {
             report.stopped_background += super::end_leftovers::end_all(&state.process_tracker, block_id, cli).await;
-            // The CLI that would have said that its tasks ended is gone.
-            let (st, id) = (state.clone(), block_id.to_string());
-            let rows = move || crate::backend::background_task_sweep::after_a_stop(&st.mstore, &st.broker, &id, stopped_at_ms, ends_all);
-            let _ = tokio::task::spawn_blocking(rows).await;
+            stopped.end_rows(state, block_id).await;
         }
     }
 
@@ -643,6 +635,31 @@ async fn compose_containers_left(
         );
     }
     names
+}
+
+/// An agent whose CLI has just been stopped.
+struct StoppedAgent {
+    at_ms: i64,
+    /// The stop ends everything the agent had started.
+    ends_all: bool,
+}
+
+impl StoppedAgent {
+    fn note(block_id: &str, policy: &Policy, before: &AgentResources, asked_at_ms: i64) -> Self {
+        // What the agent runs in a container is not ended here, and is looked for there (`background_task_container_sweep`).
+        let ends_all = policy.stop_background && matches!(policy.cli, CliStop::StopOnly { .. }) && before.container.is_none();
+        if ends_all {
+            crate::backend::background_task_sweep::background_work_ended(block_id, asked_at_ms);
+        }
+        Self { at_ms: agentmux_common::time::now_ms(), ends_all }
+    }
+
+    /// Ends what is recorded of the background calls that the stop has ended: the CLI that would have said so is gone.
+    async fn end_rows(self, state: &AppState, block_id: &str) {
+        let (st, id) = (state.clone(), block_id.to_string());
+        let rows = move || crate::backend::background_task_sweep::after_a_stop(&st.mstore, &st.broker, &id, self.at_ms, self.ends_all);
+        let _ = tokio::task::spawn_blocking(rows).await;
+    }
 }
 
 /// Stop the agent's running `run_in_background` tasks, each with its process

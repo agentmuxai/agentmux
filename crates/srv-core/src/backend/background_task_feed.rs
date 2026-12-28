@@ -277,14 +277,7 @@ impl TaskFeed {
                 // Settle what already vanished in an earlier snapshot and is
                 // still missing, before marking what vanished in this one.
                 let changed = self.settle_vanished(store, block_id, Some(live.as_slice()));
-                for (task_id, p) in self.pending.iter_mut() {
-                    if live.contains(task_id) {
-                        p.in_snapshot = true;
-                        p.vanished_at_ms = None;
-                    } else if p.in_snapshot && p.vanished_at_ms.is_none() {
-                        p.vanished_at_ms = Some(now_ms);
-                    }
-                }
+                self.mark_vanished(&live, now_ms);
                 changed
             }
             TaskFeedEvent::Boundary => self.settle_vanished(store, block_id, None),
@@ -296,6 +289,18 @@ impl TaskFeed {
             }
         }
         changed
+    }
+
+    /// Notes which tasks the snapshot `live` lists, and which it no longer does.
+    fn mark_vanished(&mut self, live: &[String], now_ms: i64) {
+        for (task_id, p) in self.pending.iter_mut() {
+            if live.contains(task_id) {
+                p.in_snapshot = true;
+                p.vanished_at_ms = None;
+            } else if p.in_snapshot && p.vanished_at_ms.is_none() {
+                p.vanished_at_ms = Some(now_ms);
+            }
+        }
     }
 
     /// The agent was stopped and its background work ended with it, but the CLI had said this before: what it reported as
