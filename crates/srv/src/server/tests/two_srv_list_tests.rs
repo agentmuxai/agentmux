@@ -218,6 +218,57 @@ async fn another_install_and_a_proof_for_another_listener_get_no_token() {
     assert!(host.state.mstore.viewer_device_list().unwrap().is_empty());
 }
 
+/// The second request's body is its four fields and nothing else, each of them text no longer than it can be.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pairing_body_with_a_field_missing_added_mistyped_or_too_long_is_refused() {
+    let (host, own, mine) = host_with_my_computer();
+    tick(&host, &mine, true, false).await;
+    let client = pinned_client(&host.fingerprint, std::time::Duration::from_secs(10)).unwrap();
+    let post = |path: &'static str, body: Vec<u8>| {
+        let mut req = client.post(format!("https://{}{path}", host.addr));
+        for (name, value) in envelope::sign(&SEED, "POST", path, &body, &own, agentmux_common::time::now_secs()) {
+            req = req.header(name, value);
+        }
+        req.body(body).send()
+    };
+    let challenge: serde_json::Value = post(CHALLENGE_PATH, b"{}".to_vec()).await.unwrap().json().await.unwrap();
+    let good = serde_json::json!({
+        "challenge": challenge["challenge"],
+        "fingerprint": host.fingerprint,
+        "device_key": crate::backend::remote_panes::key::ComputerKey::generate().unwrap().public(),
+        "device_name": "laptop",
+    });
+
+    let mut refused = Vec::new();
+    for field in ["challenge", "fingerprint", "device_key", "device_name"] {
+        let mut body = good.clone();
+        body.as_object_mut().unwrap().remove(field);
+        refused.push(body);
+    }
+    for (field, value) in [
+        ("more", serde_json::json!("x")),
+        ("device_name", serde_json::json!(7)),
+        ("challenge", serde_json::json!("a".repeat(65))),
+        ("fingerprint", serde_json::json!("a".repeat(65))),
+        ("device_key", serde_json::json!("A".repeat(89))),
+        ("device_name", serde_json::json!("x".repeat(257))),
+    ] {
+        let mut body = good.clone();
+        body[field] = value;
+        refused.push(body);
+    }
+    for body in refused {
+        let answer = post(PAIR_PATH, serde_json::to_vec(&body).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), 400, "{body}");
+    }
+    assert!(host.state.mstore.viewer_device_list().unwrap().is_empty());
+
+    // None of those spent the challenge: the body as it should be still pairs.
+    let paired = post(PAIR_PATH, serde_json::to_vec(&good).unwrap()).await.unwrap();
+    assert_eq!(paired.status(), 200);
+    assert_eq!(host.state.mstore.viewer_device_list().unwrap().len(), 1);
+}
+
 /// A computer that is ticked and connected, with one paired device.
 async fn connected(peers: &'static Peers, host: &Host, own: &str, mine: &str) -> (Peer, String) {
     tick(host, mine, true, false).await;

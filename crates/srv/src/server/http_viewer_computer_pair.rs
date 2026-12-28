@@ -18,7 +18,7 @@ use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use crate::backend::reactive::types::LanOrigin;
 use super::http_viewer_computers::COMPUTERS_OFF;
@@ -30,6 +30,29 @@ use crate::server::{lan_computers, AppState};
 
 /// Both bodies are a few short strings.
 pub(crate) const MAX_BODY: usize = 8 * 1024;
+
+/// The longest each field of the second request can be, in bytes: a challenge and a certificate fingerprint are 32
+/// bytes in hex, a device key is at most 65 bytes in base64, a name is at most 64 characters of 4 bytes each.
+const MAX_HEX_32: usize = 64;
+const MAX_DEVICE_KEY: usize = 88;
+const MAX_NAME: usize = 64 * 4;
+
+/// The second request's body: an object with its four fields and no other, each of them text no longer than it can
+/// be. What each one says is checked afterwards.
+fn read_body(value: Value) -> Option<PairProof> {
+    let Value::Object(mut fields) = value else { return None };
+    let mut text = |name: &str, longest: usize| match fields.remove(name) {
+        Some(Value::String(text)) if text.len() <= longest => Some(text),
+        _ => None,
+    };
+    let proof = PairProof {
+        challenge: text("challenge", MAX_HEX_32)?,
+        fingerprint: text("fingerprint", MAX_HEX_32)?,
+        device_key: text("device_key", MAX_DEVICE_KEY)?,
+        device_name: text("device_name", MAX_NAME)?,
+    };
+    fields.is_empty().then_some(proof)
+}
 
 fn refuse(status: StatusCode, reason: &str, error: &str) -> Response {
     (status, Json(json!({ "error": error, "reason": reason }))).into_response()
@@ -75,7 +98,7 @@ pub(crate) async fn handle_pair(State(state): State<AppState>, headers: HeaderMa
         Ok(id) => id,
         Err(refused) => return refused,
     };
-    let Ok(proof) = serde_json::from_slice::<PairProof>(&body) else {
+    let Some(proof) = serde_json::from_slice::<Value>(&body).ok().and_then(read_body) else {
         return refuse(StatusCode::BAD_REQUEST, "", "expected {challenge, fingerprint, device_key, device_name}");
     };
     if !state.viewer.challenges.lock().take(&install_id, &proof.challenge) {
