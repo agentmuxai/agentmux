@@ -220,17 +220,20 @@ pub fn command_line(pid: u32) -> Option<String> {
 }
 
 /// The creation time [`snapshot`] reports as `start_key`, read for one
-/// process.
+/// process that is running. One that has exited can still be opened for as
+/// long as anybody holds a handle to it, its parent for example.
 pub fn start_key(pid: u32) -> Option<u64> {
-    use windows_sys::Win32::Foundation::FILETIME;
-    use windows_sys::Win32::System::Threading::GetProcessTimes;
+    use windows_sys::Win32::Foundation::{FILETIME, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{GetExitCodeProcess, GetProcessTimes};
     unsafe {
         let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if h.is_null() {
             return None;
         }
         let (mut create, mut exit, mut kernel, mut user): (FILETIME, FILETIME, FILETIME, FILETIME) = std::mem::zeroed();
-        let ok = GetProcessTimes(h, &mut create, &mut exit, &mut kernel, &mut user) != 0;
+        let mut code = 0u32;
+        let running = GetExitCodeProcess(h, &mut code) != 0 && code == STILL_ACTIVE as u32;
+        let ok = running && GetProcessTimes(h, &mut create, &mut exit, &mut kernel, &mut user) != 0;
         CloseHandle(h);
         ok.then(|| ((create.dwHighDateTime as u64) << 32) | create.dwLowDateTime as u64)
     }
@@ -313,6 +316,16 @@ mod tests {
         for table in [fresh, reused] {
             assert_eq!(table.get(&pid), Some(&(Some(std::process::id()), key)));
         }
+    }
+
+    /// Whoever started a process can hold a handle to it long after it exited, and then it can still be opened.
+    #[test]
+    fn a_process_that_exited_is_not_running_although_its_parent_holds_it() {
+        let mut child = std::process::Command::new("cmd").args(["/C", "exit 3"]).spawn().expect("spawn a child");
+        let key = snapshot().unwrap().into_iter().find(|p| p.pid == child.id()).map(|p| p.key());
+        assert_eq!(child.wait().unwrap().code(), Some(3));
+        assert_eq!(start_key(child.id()), None);
+        assert!(key.is_none_or(|key| !crate::is_running(key)));
     }
 
     /// The snapshot's fields match what the documented per-process APIs say

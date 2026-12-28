@@ -954,8 +954,8 @@
     // The lowest task priority an unnamed claim takes while fleet:quota_mode is "tight".
     // "fleet:quota_min_priority": 1,
 
-    // Stopping an agent keeps its background tasks (dev servers) running when the caller does
-    // not say.
+    // Stopping an agent keeps what it runs in the background (a server, a build) running when
+    // the caller does not say.
     // "agent:stopkeepsbackground": true,
 
     // Minutes an agent that is in no pane may sit idle before it is stopped (a message starts

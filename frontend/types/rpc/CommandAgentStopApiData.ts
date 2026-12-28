@@ -5,7 +5,7 @@
  */
 export type CommandAgentStopApiData = { block_id: string, signal?: string, 
 /**
- * Also stop the agent's `run_in_background` tasks? Absent: the user's
+ * Also stop everything the agent left running? Absent: the user's
  * `agent:stopkeepsbackground` setting (default keep).
  */
 stop_background?: boolean, };

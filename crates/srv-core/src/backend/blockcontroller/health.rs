@@ -477,6 +477,9 @@ struct TurnActivityTrackerInner {
     ledger: Option<TurnLedger>,
     /// AgentMux itself is stopping the process: the lines its exit logs say so.
     stopped_by_agentmux: bool,
+    /// The process went away after, or in, the last turn, and not as a one-shot turn's own end. What the next process
+    /// runs is a new turn, also for a message held during the last one: it began before a stop that came in between.
+    process_gone: bool,
     /// Input was written while the current pass ran: the CLI may answer it
     /// in a pass of its own straight after this one (J2).
     input_during_pass: bool,
@@ -564,7 +567,7 @@ impl TurnActivityTrackerInner {
         };
         if let Some(ledger) = self.ledger.as_mut() {
             let settling = ledger.settling_at(now);
-            let recently_ended = ledger.ended_at(now).is_some_and(|e| now.saturating_sub(e) <= HELD_FLUSH_JOIN_MS);
+            let recently_ended = !self.process_gone && ledger.ended_at(now).is_some_and(|e| now.saturating_sub(e) <= HELD_FLUSH_JOIN_MS);
             let joins = match start {
                 // A fresh message the user typed after the agent stopped is a
                 // new turn, even inside the settle window (D3); only the
@@ -593,6 +596,7 @@ impl TurnActivityTrackerInner {
             }
             ledger.close_if_lapsed(now);
         }
+        self.process_gone = false;
         let previous = self.ledger.as_ref().map_or(0, |l| l.turn_id);
         self.ledger = Some(TurnLedger {
             turn_id: now.max(previous + 1),
@@ -700,6 +704,7 @@ impl TurnActivityTracker {
                 next_turn: None,
                 ledger: None,
                 stopped_by_agentmux: false,
+                process_gone: false,
                 input_during_pass: false,
                 cli_wake_pending: false,
                 continuation_expected: false,
@@ -1022,6 +1027,7 @@ impl TurnActivityTracker {
         }
         inner.active_turn = false;
         inner.exit_code = Some(exit_code);
+        inner.process_gone = !completed;
         inner.provenance = None;
         inner.next_turn = None;
         inner.input_during_pass = false;
