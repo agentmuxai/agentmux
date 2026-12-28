@@ -63,7 +63,7 @@ impl Env for Fake {
         self.stopped
     }
     fn failed_since(&self, _lead: &str, told_at_ms: u64) -> Option<String> {
-        self.failed.borrow().clone().filter(|(at, _)| *at > told_at_ms).map(|(_, why)| why)
+        self.failed.borrow().clone().filter(|(at, _)| *at >= told_at_ms).map(|(_, why)| why)
     }
     fn leave_note(&self, lead: &str, text: &str) {
         self.left.borrow_mut().push((lead.to_string(), text.to_string()));
