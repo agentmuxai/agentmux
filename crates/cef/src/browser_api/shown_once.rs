@@ -154,6 +154,8 @@ fn text_pieces<'a>(root: &'a Value, by_id: &HashMap<&str, &'a Value>) -> Vec<(&'
 /// could be one. What is drawn is left to [`mask_where`]. A masked node gets a reference, for `Browser` `capture`.
 pub(super) fn mask_not_drawn(nodes: &mut [Value], drawn: &Drawn) {
     let only_undrawn = |w: &str| !shown_once::looks_shown_once(w) && drawn.is_secret(w);
+    // Every word that is withheld in one of those places, also by the rule for what is drawn.
+    let mut withheld: HashSet<String> = HashSet::new();
     let (in_zone, split) = {
         let by_id: HashMap<&str, usize> = nodes.iter().enumerate().filter_map(|(i, n)| Some((n.get("nodeId")?.as_str()?, i))).collect();
         let node_of: HashMap<&str, &Value> = by_id.iter().map(|(id, i)| (*id, &nodes[*i])).collect();
@@ -173,10 +175,21 @@ pub(super) fn mask_not_drawn(nodes: &mut [Value], drawn: &Drawn) {
             // One that no piece of the text holds whole, as in `join_split`.
             let pieces = text_pieces(root, &node_of);
             let whole: String = pieces.iter().map(|(_, t)| *t).collect();
+            let over_all = |w: &&str| shown_once::looks_shown_once(w) && !pieces.iter().any(|(_, t)| t.contains(w));
+            withheld.extend(whole.split_whitespace().filter(over_all).map(str::to_string));
             let over_pieces = |w: &str| only_undrawn(w) && !drawn.is_drawn_run(w) && !pieces.iter().any(|(_, t)| t.contains(w));
             if pieces.len() > 1 && whole.split_whitespace().any(over_pieces) {
+                withheld.extend(whole.split_whitespace().filter(|w| over_pieces(w)).map(str::to_string));
                 let at: Vec<usize> = pieces.iter().filter_map(|(id, _)| by_id.get(id).copied()).collect();
                 split.push((at[0], shown_once::mask_by(&whole, over_pieces), root.get("backendDOMNodeId").and_then(Value::as_i64), at[1..].to_vec()));
+            }
+        }
+        for (node, in_zone) in nodes.iter().zip(&in_zone) {
+            // The name of an element there can run together what is drawn in it.
+            let run = |w: &&str| !is_text(node) && !shown_once::looks_shown_once(w) && drawn.is_drawn_run(w);
+            for (field, here) in [("name", *in_zone), ("value", *in_zone || is_read_only(node))] {
+                let text = node.pointer(&format!("/{field}/value")).and_then(Value::as_str).filter(|_| here).unwrap_or("");
+                withheld.extend(text.split_whitespace().filter(|w| drawn.is_secret(w) && !run(w)).map(str::to_string));
             }
         }
         (in_zone, split)
@@ -191,6 +204,7 @@ pub(super) fn mask_not_drawn(nodes: &mut [Value], drawn: &Drawn) {
             nodes[i]["name"] = json!({ "type": "computedString", "value": "" });
         }
     }
+    withhold_around(nodes, &in_zone, &withheld);
     for (node, in_zone) in nodes.iter_mut().zip(in_zone) {
         for (field, here) in [("name", in_zone), ("value", in_zone || is_read_only(node))] {
             let text = node.pointer(&format!("/{field}/value")).and_then(Value::as_str).unwrap_or("");
@@ -200,6 +214,63 @@ pub(super) fn mask_not_drawn(nodes: &mut [Value], drawn: &Drawn) {
             }
         }
     }
+}
+
+/// Takes each word of `withheld` out of the names and descriptions of the other elements: the browser names a heading, a link, a
+/// button or a labelled field from what is in it. Text of the page is left as it is: it is judged where it is.
+fn withhold_around(nodes: &mut [Value], in_zone: &[bool], withheld: &HashSet<String>) {
+    if withheld.is_empty() {
+        return;
+    }
+    for (node, in_zone) in nodes.iter_mut().zip(in_zone) {
+        if is_text(node) {
+            continue;
+        }
+        for field in ["name", "description"] {
+            let text = node.pointer(&format!("/{field}/value")).and_then(Value::as_str).unwrap_or("");
+            let Some(now) = without(text, withheld) else { continue };
+            // A line that only says so stands for the text in it, and so is what `capture` needs a reference to.
+            if (*in_zone || now.trim() == shown_once::SHOWN_ONCE) && !super::snapshot::is_actionable_role(role(node)) {
+                super::hidden_secrets::flag(node);
+            }
+            node[field]["value"] = json!(now);
+        }
+    }
+}
+
+/// `text` with every word that holds one of `words` masked, also one that comes apart in it: a name can have spaces between the
+/// pieces it is made of. `None` when it holds none.
+fn without(text: &str, words: &HashSet<String>) -> Option<String> {
+    let (mut run, mut at) = (String::new(), Vec::new());
+    for (i, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+        run.push(c);
+        at.resize(run.len(), i);
+    }
+    let mut parts: Vec<(usize, usize)> = Vec::new();
+    for (from, word) in words.iter().filter(|w| !w.is_empty()).flat_map(|w| run.match_indices(w.as_str())) {
+        let (from, last) = (at[from], at[from + word.len() - 1]);
+        let start = text[..from].char_indices().rev().find(|(_, c)| c.is_whitespace()).map_or(0, |(i, c)| i + c.len_utf8());
+        let end = text[last..].find(char::is_whitespace).map_or(text.len(), |i| last + i);
+        parts.push((start, end));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.sort_unstable();
+    let (mut out, mut done) = (String::with_capacity(text.len()), 0);
+    for (start, end) in parts {
+        if start >= done {
+            out.push_str(&text[done..start]);
+            out.push_str(shown_once::SHOWN_ONCE);
+        }
+        done = done.max(end);
+    }
+    out.push_str(&text[done..]);
+    Some(out)
+}
+
+fn is_text(node: &Value) -> bool {
+    matches!(role(node), "StaticText" | "InlineTextBox")
 }
 
 fn is_read_only(node: &Value) -> bool {
