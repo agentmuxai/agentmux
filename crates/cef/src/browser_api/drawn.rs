@@ -236,8 +236,7 @@ impl<'a> Document<'a> {
 
     /// How many points of the screen, which boxes are told in, one of the page has: more than one on a sharp screen or a page made larger.
     fn points(&self) -> f64 {
-        let html = self.roots.iter().flat_map(|root| &self.children[*root]).find(|i| self.name(**i) == "HTML");
-        let sizes = html.and_then(|i| Some((self.bounds_of(*i)?[2], self.offset.get(*self.layout.get(i)?).copied().flatten()?[2])));
+        let sizes = self.html().and_then(|i| Some((self.bounds_of(i)?[2], self.offset.get(*self.layout.get(&i)?).copied().flatten()?[2])));
         sizes.filter(|(b, own)| *b > 0.0 && *own > 0.0).map_or(1.0, |(b, own)| b / own)
     }
 
@@ -247,11 +246,19 @@ impl<'a> Document<'a> {
         [0, 1].map(|way| (self.scrolled[way], self.scrolled[way] + size[way + 2]))
     }
 
+    /// The first element `name` in `of`. A doctype isn't one: the browser names it `html` too.
+    fn child(&self, of: usize, name: &str) -> Option<usize> {
+        self.children.get(of)?.iter().copied().find(|i| self.kinds.get(*i) == Some(&1) && self.name(*i) == name)
+    }
+
+    fn html(&self) -> Option<usize> {
+        self.roots.iter().find_map(|root| self.child(*root, "HTML"))
+    }
+
     /// The element whose `overflow` is the page's: `<html>`, or `<body>` when that one has none.
     fn page_element(&self) -> Option<usize> {
-        let child = |of: usize, name: &str| self.children.get(of)?.iter().copied().find(|i| self.name(*i) == name);
-        let html = self.roots.iter().find_map(|root| child(*root, "HTML"))?;
-        if self.holds(html) { Some(html) } else { child(html, "BODY") }
+        let html = self.html()?;
+        if self.holds(html) { Some(html) } else { self.child(html, "BODY") }
     }
 
     /// Where the document can be scrolled to: all of it, but only the screen where it is cut off, or the frame around it doesn't scroll.

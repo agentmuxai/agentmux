@@ -62,8 +62,8 @@ fn documents(docs: &[&[Node]], shadow: &[usize], frames: &[(usize, usize)]) -> V
             json!({
                 "nodes": {
                     "parentIndex": nodes.iter().map(|n| n.0).collect::<Vec<_>>(),
-                    "nodeType": nodes.iter().map(|n| if text(n).is_some() { 3 } else { 1 }).collect::<Vec<_>>(),
-                    "nodeName": nodes.iter().map(|n| id(if text(n).is_some() { "#text" } else { n.1.split(' ').next().unwrap() })).collect::<Vec<_>>(),
+                    "nodeType": nodes.iter().map(|n| if text(n).is_some() { 3 } else if n.1 == "!doctype" { 10 } else { 1 }).collect::<Vec<_>>(),
+                    "nodeName": nodes.iter().map(|n| id(if text(n).is_some() { "#text" } else if n.1 == "!doctype" { "html" } else { n.1.split(' ').next().unwrap() })).collect::<Vec<_>>(),
                     "nodeValue": nodes.iter().map(|n| text(n).map_or(-1, |t| id(&t) as i64)).collect::<Vec<_>>(),
                     "attributes": nodes.iter().map(|n| if n.1.ends_with(" open") { vec![id("open"), id("")] } else { Vec::new() }).collect::<Vec<_>>(),
                     "shadowRootType": { "index": if first { shadow.to_vec() } else { Vec::new() }, "value": [] },
@@ -140,7 +140,7 @@ fn how_far_a_box_scrolls_is_told_in_the_pages_points() {
     let sharp = |far: &str, own: &[(&str, &str)]| {
         let mut style = vec![("overflow-x", "auto"), ("overflow-y", "auto"), ("scroll", far)];
         style.extend(own);
-        drawn(&page(&[(-1, "#document", Some((PAGE, &[("points", "2")]))), (0, "HTML", Some((PAGE, &[]))), (1, "PRE", Some(([0.0, 0.0, 500.0, 60.0], &style))), (2, TEXT, Some(([8.0, 300.0, 400.0, 27.0], &[])))]))
+        drawn(&page(&[(-1, "#document", Some((PAGE, &[("points", "2")]))), (0, "!doctype", None), (0, "HTML", Some((PAGE, &[]))), (2, "PRE", Some(([0.0, 0.0, 500.0, 60.0], &style))), (3, TEXT, Some(([8.0, 300.0, 400.0, 27.0], &[])))]))
     };
     assert!(sharp("0,0,250,170", &[]) && !sharp("0,0,250,150", &[]) && !sharp("0,160,250,170", &[]));
     assert!(!sharp("0,0,250,170", &[("points", "3")]), "one that is scaled on its own");
@@ -150,7 +150,8 @@ fn how_far_a_box_scrolls_is_told_in_the_pages_points() {
 fn text_outside_of_what_the_page_shows_isnt_drawn() {
     let on = |at: [f64; 4], html: &[(&str, &str)], body: &[(&str, &str)], own: &[(&str, &str)]| {
         const SCREEN: [f64; 4] = [0.0, 0.0, 1000.0, 700.0];
-        drawn(&page(&[(-1, "#document", Some((SCREEN, &[]))), (0, "HTML", Some((SCREEN, html))), (1, "BODY", Some((SCREEN, body))), (2, "DIV", Some((at, own))), (3, TEXT, Some((at, &[])))]))
+        const LONG: [f64; 4] = [0.0, 0.0, 1000.0, 5000.0];
+        drawn(&page(&[(-1, "#document", Some((SCREEN, &[]))), (0, "!doctype", None), (0, "HTML", Some((LONG, html))), (2, "BODY", Some((if body.len() > 2 { SCREEN } else { LONG }, body))), (3, "DIV", Some((at, own))), (4, TEXT, Some((at, &[])))]))
     };
     let (below, beside) = ([8.0, 2000.0, 400.0, 27.0], [1200.0, 20.0, 400.0, 27.0]);
     assert!(on(below, &[], &[], &[]) && !on(beside, &[], &[], &[]) && !on([8.0, 6000.0, 400.0, 27.0], &[], &[], &[]));
