@@ -82,11 +82,12 @@ pub fn members(job: &OwnedHandle) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::win32::NoWindow;
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
 
     #[test]
     fn a_call_is_found_by_the_process_that_owns_its_terminal() {
-        let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 30 127.0.0.1 >nul"]).spawn().unwrap();
+        let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 30 127.0.0.1 >nul"]).no_window().spawn().unwrap();
         let pid = child.id();
         assert_eq!(members_of(pid), None, "no job yet");
         let job = create(pid).unwrap();

@@ -54,6 +54,7 @@
     ["crates/common/src/agent_roots.rs", "\"sleep\"", 1, "test: the unix-only orphan-cleanup test's stand-in CLIs", null],
     ["crates/common/src/build_slot.rs", "&bash", 3, "no-window: test fixtures running the shim, the lock script and the lane stand-in under bash; calls no_window() in this file", null],
     ["crates/common/src/build_slot.rs", "bash", 5, "no-window: test fixtures running the cargo shim and the wait under bash; calls no_window() in this file", null],
+    ["crates/common/src/call_job.rs", "\"cmd\"", 1, "test: a Windows-only test puts a disposable program in a call's job, with no_window()", null],
     ["crates/common/src/cli.rs", "&program", 2, "no-window: calls no_window()/creation_flags in this file", null],
     ["crates/common/src/local_http_proxy_tests.rs", "std::env::current_exe(", 1, "test: unit-test or fixture code, never on a user machine", null],
     ["crates/common/src/open_url.rs", "&launcher.program", 1, "not-windows: the Linux link opener (omarchy-launch-browser, xdg-open, gio); only Linux code paths call it", null],
