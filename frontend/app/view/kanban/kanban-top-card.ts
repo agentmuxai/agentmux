@@ -8,11 +8,12 @@
 import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 
 /**
- * After a switch a long list goes on measuring the cards above the one kept, which moves it again: it is put back
- * until it has stayed in place this many frames, for no more than `MOST_FRAMES`.
+ * After a switch a long list goes on measuring the cards above the one kept, which moves it again, as does a pane
+ * still being dragged: the card is put back until it has stayed in place this many frames at one width, for no more
+ * than `MOST_FRAMES` at that width.
  */
-const STILL_FRAMES = 6;
-const MOST_FRAMES = 30;
+const STILL_FRAMES = 12;
+const MOST_FRAMES = 40;
 
 /** Screen pixels to a layout pixel: a pane zoomed with CSS `zoom` reports rectangles in screen pixels. */
 function zoomOf(el: HTMLElement): number {
@@ -29,31 +30,75 @@ function viewTop(scroller: HTMLElement, section: Element, board: HTMLElement): n
     return top + bar * zoomOf(board) + head;
 }
 
-/** The first card in `scroller`'s view, and the stage it is in. */
+/**
+ * The card highest in `scroller`'s view, and the stage it is in. Highest as drawn, not first in the page: the
+ * stacked board draws Needs you above stages that come before it.
+ */
 function topCard(scroller: HTMLElement, board: HTMLElement): [stage: string, id: string] | undefined {
+    let found: [stage: string, id: string] | undefined;
+    let highest = Infinity;
     for (const card of scroller.querySelectorAll<HTMLElement>("[data-task]")) {
         const section = card.closest<HTMLElement>("section[data-stage-id]");
         if (!section) continue;
-        if (card.getBoundingClientRect().bottom > viewTop(scroller, section, board) + 1) {
-            return [section.dataset.stageId!, card.dataset.task!];
-        }
+        const rect = card.getBoundingClientRect();
+        if (rect.top >= highest || rect.bottom <= viewTop(scroller, section, board) + 1) continue;
+        highest = rect.top;
+        found = [section.dataset.stageId!, card.dataset.task!];
     }
+    return found;
 }
 
-/** Scrolls so that each card of `wanted` (by stage) is at the top of its view; true if anything had to move. */
+/**
+ * Scrolls so that each card of `wanted` (by stage, the last scrolled last) is at the top of its view; true if anything
+ * had to move. A stacked board has one view: it shows the last scrolled stage whose card is drawn, so a stage folded
+ * there gives way to the one scrolled before it.
+ */
 function place(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, string>): boolean {
     let moved = false;
-    for (const [stage, id] of wanted) {
+    for (const [stage, id] of narrow ? [...wanted].reverse() : wanted) {
         const section = board.querySelector(`section[data-stage-id="${CSS.escape(stage)}"]`);
         const card = section?.querySelector<HTMLElement>(`[data-task="${CSS.escape(id)}"]`);
         const scroller = narrow ? board : card?.closest<HTMLElement>(".kanban-column__list");
         if (!section || !card || !scroller) continue;
         const off = (card.getBoundingClientRect().top - viewTop(scroller, section, board)) / zoomOf(scroller);
-        if (Math.abs(off) < 1) continue;
-        scroller.scrollTop += off;
-        moved = true;
+        if (Math.abs(off) >= 1) {
+            scroller.scrollTop += off;
+            moved = true;
+        }
+        if (narrow) break;
     }
     return moved;
+}
+
+/**
+ * Puts the `wanted` cards at the top: once before the switched layout is first painted, then each frame until they
+ * stay. Calls `done` then; returns a function that stops it.
+ */
+function settle(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, string>, done: () => void): () => void {
+    let stopped = false;
+    let width = board.clientWidth;
+    let frames = 0;
+    let still = 0;
+    const step = () => {
+        const moved = place(board, narrow, wanted);
+        if (board.clientWidth !== width) {
+            width = board.clientWidth;
+            frames = still = 0;
+        } else {
+            still = moved ? 0 : still + 1;
+            frames++;
+        }
+        if (still < STILL_FRAMES && frames < MOST_FRAMES) frame = requestAnimationFrame(step);
+        else done();
+    };
+    queueMicrotask(() => {
+        if (!stopped) place(board, narrow, wanted);
+    });
+    let frame = requestAnimationFrame(step);
+    return () => {
+        stopped = true;
+        cancelAnimationFrame(frame);
+    };
 }
 
 /**
@@ -61,48 +106,44 @@ function place(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string, 
  * the view is while it is being put back (a long list draws only the cards near the view).
  */
 export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () => boolean): (stage: string) => string | undefined {
+    /** The top card of each stage the person has scrolled, the last scrolled last. */
     const tops = new Map<string, string>();
-    /** The stage the person scrolled last: the one a stacked board shows. */
-    let last: string | undefined;
-    // While a switch is being put right, the scrolls are the page's own, not the person's.
-    let settling = false;
     let frame = 0;
+    // Set while a switch is being put right: the scrolls then are the page's own, not the person's.
+    let stop: (() => void) | undefined;
     const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
 
     const onScroll = (e: Event) => {
         const el = board();
         const scroller = e.target;
-        if (settling || frame || !el || !(scroller instanceof HTMLElement) || !el.contains(scroller)) return;
+        if (stop || frame || !el || !(scroller instanceof HTMLElement) || !el.contains(scroller)) return;
+        // Side by side the columns scroll, and the board itself only sideways; stacked, the board does the scrolling.
+        if (narrow() ? scroller !== el : !scroller.classList.contains("kanban-column__list")) return;
         frame = requestAnimationFrame(() => {
             frame = 0;
-            if (settling) return;
-            const at = topCard(scroller, el);
+            const at = stop ? undefined : topCard(scroller, el);
             if (!at) return;
-            last = at[0];
+            tops.delete(at[0]);
             tops.set(...at);
         });
     };
 
+    const halt = () => {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        stop?.();
+        stop = undefined;
+    };
     const restore = (stacked: boolean) => {
         const el = board();
-        const wanted = new Map(stacked ? (last ? [[last, tops.get(last)!]] : []) : tops);
-        if (!el || wanted.size === 0) return;
-        cancelAnimationFrame(frame);
-        settling = true;
+        if (!el || tops.size === 0) return;
+        halt();
+        const wanted = new Map(tops);
         setKept(wanted);
-        let frames = 0;
-        let still = 0;
-        const settle = () => {
-            still = place(el, stacked, wanted) ? 0 : still + 1;
-            if (still < STILL_FRAMES && ++frames < MOST_FRAMES) {
-                frame = requestAnimationFrame(settle);
-                return;
-            }
-            frame = 0;
-            settling = false;
+        stop = settle(el, stacked, wanted, () => {
+            stop = undefined;
             setKept(new Map());
-        };
-        frame = requestAnimationFrame(settle);
+        });
     };
 
     createEffect(on(narrow, restore, { defer: true }));
@@ -111,7 +152,7 @@ export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () 
         document.addEventListener("scroll", onScroll, { capture: true, passive: true });
         onCleanup(() => {
             document.removeEventListener("scroll", onScroll, { capture: true });
-            cancelAnimationFrame(frame);
+            halt();
         });
     });
     return (stage) => kept().get(stage);

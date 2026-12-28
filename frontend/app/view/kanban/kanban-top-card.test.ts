@@ -26,18 +26,20 @@ function makeBoard() {
         .join("");
     document.body.append(board);
     let stacked = false;
+    const lists = [...board.querySelectorAll<HTMLElement>(".kanban-column__list")];
     // What the content above the cards has grown by (negative: shrunk), as a long list measures its cards.
     let shift = 0;
-    const lists = [...board.querySelectorAll<HTMLElement>(".kanban-column__list")];
+    // Stacked, the page can draw a later stage first (Needs you, by CSS order).
+    let drawn = lists;
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) });
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
         const id = this.dataset.task;
         if (!id) return rect(0, LIST);
         const list = this.parentElement as HTMLElement;
-        const before = stacked ? lists.indexOf(list) * 10 * CARD - board.scrollTop : -list.scrollTop;
+        const before = stacked ? drawn.indexOf(list) * 10 * CARD - board.scrollTop : -list.scrollTop;
         return rect(before + shift + Number(id.slice(1)) * CARD, CARD);
     });
-    return { board, lists, stack: (on: boolean) => (stacked = on), grow: (by: number) => (shift = by) };
+    return { board, lists, stack: (on: boolean) => (stacked = on), grow: (by: number) => (shift = by), reverse: () => (drawn = [...lists].reverse()) };
 }
 
 const scrolled = (el: HTMLElement, top: number) => {
@@ -109,6 +111,79 @@ describe("the board's place across the switch of layouts", () => {
         grow(-25);
         flush();
         expect(board.scrollTop).toBe(3 * CARD - 25);
+        dispose();
+    });
+
+    it("does not take the board's sideways scroll, side by side, for a scroll of the first column", () => {
+        const { board, lists, dispose, to } = mount();
+        scrolled(lists[1], 5 * CARD);
+        flush();
+        board.scrollLeft = 80;
+        board.dispatchEvent(new Event("scroll"));
+        flush();
+        to(true);
+        flush();
+        expect(board.scrollTop).toBe(15 * CARD);
+        dispose();
+    });
+
+    it("puts the card back before the switched layout is first painted", async () => {
+        const { board, lists, dispose, to } = mount();
+        scrolled(lists[1], 5 * CARD);
+        flush();
+        to(true);
+        // No animation frame has run: a microtask is all there is before the paint.
+        await Promise.resolve();
+        expect(board.scrollTop).toBe(15 * CARD);
+        dispose();
+    });
+
+    it("goes on putting it back while the pane is still changing width", () => {
+        const { board, lists, grow, dispose, to } = mount();
+        let width = 300;
+        Object.defineProperty(board, "clientWidth", { configurable: true, get: () => width });
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        to(true);
+        for (let i = 0; i < 20; i++) {
+            width -= 5;
+            frames.shift()?.(0);
+        }
+        grow(-25);
+        flush();
+        expect(board.scrollTop).toBe(3 * CARD - 25);
+        dispose();
+    });
+
+    it("remembers the card that is highest on the stacked board, not the first in the page", () => {
+        const { board, lists, reverse, dispose, to } = mount();
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        reverse();
+        to(true);
+        flush();
+        // Stage b is drawn first: two cards down the board is b2, though a's cards come first in the page.
+        scrolled(board, 2 * CARD);
+        flush();
+        lists[0].scrollTop = 0;
+        lists[1].scrollTop = 0;
+        to(false);
+        flush();
+        expect(lists.map((l) => l.scrollTop)).toEqual([3 * CARD, 2 * CARD]);
+        dispose();
+    });
+
+    it("shows the column scrolled before when the last one is folded once stacked", () => {
+        const { board, lists, dispose, to } = mount();
+        scrolled(lists[1], 5 * CARD);
+        flush();
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        // Merged and Released are folded in the stacked layout: their cards are not drawn.
+        lists[0].innerHTML = "";
+        to(true);
+        flush();
+        expect(board.scrollTop).toBe(15 * CARD);
         dispose();
     });
 
