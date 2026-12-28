@@ -76,7 +76,7 @@ fn an_archive_is_sent_in_chunks_of_the_size_the_destination_expects() {
 fn a_move_that_stopped_is_remembered_so_it_can_be_resumed() {
     let uid = uuid::Uuid::new_v4().to_string();
     assert!(read_journal(&uid).is_none());
-    let journal = Journal { move_id: "m".into(), attempt: 2, host: "niche".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()], runtime: "native".into() };
+    let journal = Journal { move_id: "m".into(), attempt: 2, host: "niche".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()], runtime: "native".into(), signed: None };
     write_journal(&uid, &journal).unwrap();
     let back = read_journal(&uid).unwrap();
     assert_eq!((back.move_id.as_str(), back.attempt, back.host.as_str()), ("m", 2, "niche"));
@@ -331,7 +331,7 @@ fn keep_a_move(state: &AppState, journals: &Path, archives: &Path, who: &AgentDe
     std::fs::create_dir_all(archives).unwrap();
     let file = archives.join(name);
     std::fs::write(&file, b"archive").unwrap();
-    let journal = Journal { move_id: "m".into(), attempt: 1, host: "niche".into(), file: file.clone(), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec![], runtime: "native".into() };
+    let journal = Journal { move_id: "m".into(), attempt: 1, host: "niche".into(), file: file.clone(), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec![], runtime: "native".into(), signed: None };
     std::fs::write(journals.join(format!("{}.json", who.id)), serde_json::to_vec(&journal).unwrap()).unwrap();
     if let Some(hash) = mark {
         let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "niche".into(), at_ms: 1, manifest_hash: hash.into() };

@@ -222,7 +222,39 @@ async fn the_question_there_names_the_agent_and_who_asked() {
     assert_eq!(request.facts["agent"], "Named-there");
     assert_eq!(request.facts["from"], "desk");
     assert_eq!(request.facts["asked_by"], "a person at the source computer (person)");
+    assert_eq!(request.requester_slug, "desk", "the question is that computer's, not an agent's or a person's");
     two.annex.allows(request).await;
+    two.arrived(moving).await;
+
+    let named = |rows: &[crate::backend::reactive::types::AuditLogEntry], what: &str| rows.iter().find(|r| r.outcome.as_deref() == Some(what)).cloned().unwrap_or_else(|| panic!("no row {what}"));
+    let about = |computer: &Computer, text: &str| -> Vec<_> {
+        computer.state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|r| r.target_agent.contains(text) || r.reason.as_deref().unwrap_or("").contains(text)).collect()
+    };
+    let here = about(&two.desk, "Named-there");
+    let offered = named(&here, "remote.request agent.move.offer");
+    assert_eq!(offered.source_agent.as_deref(), Some("you"), "{offered:?}");
+    let there = about(&two.annex, "Named-there");
+    for what in ["agent.move.received", "agent.move.registered"] {
+        assert_eq!(named(&there, what).source_agent.as_deref(), Some("a person at desk"), "{what}");
+    }
+    let step = named(&there, "remote.agent.move.offer (lan-verified)");
+    assert!(step.reason.as_deref().unwrap_or("").contains("Named-there, asked by the person at the computer it comes from"), "{step:?}");
+}
+
+/// The agent that leads it now goes on with a move that this computer signs for: the question names that agent, as an agent.
+#[tokio::test]
+async fn a_move_that_an_agent_goes_on_with_is_asked_as_the_agents() {
+    let two = two("Led-later").await;
+    two.stops_before_the_answer().await;
+    two.annex.a_minute_later();
+    let lead = agent(&two.desk.state, "Led-later-lead");
+    two.desk.state.mstore.agent_seat_set(&two.mover.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let (state, slug) = (two.desk.state.clone(), two.mover.slug.clone());
+    let (by, req) = (lead.clone(), MoveRequest { resume: true, ..request(Some(&slug), "annex") });
+    let mut moving = tokio::spawn(async move { ask(&state, &by, req).await });
+    let question = two.annex.asked("Led-later", &mut moving).await;
+    assert_eq!(question.facts["asked_by"], format!("{} (agent)", lead.slug));
+    two.annex.allows(question).await;
     two.arrived(moving).await;
 }
 
@@ -237,4 +269,82 @@ async fn no_agent_can_have_the_name_this_computer_signs_with() {
     assert_eq!(crate::backend::reserved_names::check("Swarmy"), None);
     let asked = send::call(&state, &sender, "annex", "app.version", json!({}), "a request in its name").await;
     assert!(asked.result.to_string().contains("no agent"), "{asked:?}");
+
+    // One that is stored under it already, from whenever, signs nothing with the computer's key.
+    let mut odd = test_agent_def(&uuid::Uuid::new_v4().to_string(), "Odd", "claude", "host", 1, "");
+    odd.slug = sender.clone();
+    if state.mstore.agent_def_insert(&mut odd).is_ok() {
+        let asked = send::call(&state, &sender, "annex", "app.version", json!({}), "a request in its name").await;
+        assert!(asked.result.to_string().contains("no agent"), "{asked:?}");
+    }
+}
+
+/// The computer's key signs the steps of a move and nothing else.
+#[test]
+fn what_this_computer_signs_is_a_step_of_a_move() {
+    use MoveStep::*;
+    for step in [Preflight, Offer, Status, Chunk, Commit, Abort] {
+        assert!(step.op().starts_with("agent.move."), "{step:?}");
+    }
+    assert_eq!(Moved.op(), "agent.moved");
+}
+
+// ---- a note ends its one move ----
+
+fn of_this_computer(agent: &str) -> MoveSigner {
+    MoveSigner::of_given_up(&Signed::Computer, agent)
+}
+
+/// What a leader offered is not this computer's to end, and an agent that arrived stays.
+#[tokio::test]
+async fn a_note_ends_no_move_of_another_signer_and_none_that_arrived() {
+    let two = two("Noted-once").await;
+    let lead = agent(&two.desk.state, "Noted-once-lead");
+    two.desk.state.mstore.agent_lan_key_ensure(&lead.slug).unwrap();
+    two.desk.state.mstore.agent_seat_set(&two.mover.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let mut moving = two.moves(false);
+    let question = two.annex.asked("Noted-once", &mut moving).await;
+    let journal = read_journal(&two.mover.id).unwrap();
+    assert_eq!(journal.signed, Some(Signed::Agent(lead.slug.clone())));
+
+    let end = json!({ "move_id": journal.move_id });
+    let other = of_this_computer("Noted-once").call(&two.desk.state, "annex", MoveStep::Abort, end.clone(), "a try").await;
+    assert_eq!(other.refused_reason.as_deref(), Some("unknown_move"), "{other:?}");
+    two.annex.allows(question).await;
+    two.arrived(moving).await;
+
+    let late = MoveSigner::Agent(lead.slug.clone()).call(&two.desk.state, "annex", MoveStep::Abort, end, "a try").await;
+    assert_eq!(late.refused_reason.as_deref(), Some("wrong_state"), "{late:?}");
+    assert!(two.annex.has(&two.mover.id).await);
+}
+
+// ---- who signs ----
+
+/// A move from before this was kept was offered with the key of the agent that moves, which is not shown any more: it is not gone on with.
+#[tokio::test]
+async fn a_move_from_before_the_update_is_brought_back_and_not_resumed() {
+    let two = two("Older-move").await;
+    two.stops_before_the_answer().await;
+    let mut journal = read_journal(&two.mover.id).unwrap();
+    journal.signed = None;
+    write_journal(&two.mover.id, &journal).unwrap();
+
+    let resumed = two.moves(true).await.unwrap().unwrap_err();
+    assert!(resumed.message.contains("bring Older-move back, then move it again"), "{}", resumed.message);
+    let (status, answer) = two.brings_back(false).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(answer["error"].as_str().unwrap().contains("Look there first"), "{answer}");
+    let (status, answer) = two.brings_back(true).await;
+    assert_eq!((status, answer["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{answer}");
+}
+
+#[tokio::test]
+async fn a_leader_signs_for_the_agent_it_leads_until_it_has_left_itself() {
+    let (state, _keep) = seated_state();
+    let (lead, worker) = (agent(&state, "Signs-lead"), agent(&state, "Signs-worker"));
+    state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+    let person = acting(&state, None, "move", Some(&worker.slug)).unwrap();
+    assert_eq!(signer::signer(&state, &person, &worker), MoveSigner::Agent(lead.slug.clone()));
+    crate::server::app_api::agent_handover::mark_moved(&state, &lead, "annex", "h").unwrap();
+    assert_eq!(signer::signer(&state, &person, &worker).signed(), Signed::Computer);
 }

@@ -37,10 +37,16 @@ use crate::server::remote_ops::op::{OpStatus, RemoteOpResult};
 use crate::server::remote_ops::send;
 use crate::server::state::AppState;
 
+#[path = "agent_move_given_up.rs"]
+mod given_up;
 #[path = "agent_move_pace.rs"]
 mod pace;
 #[path = "agent_move_progress.rs"]
 mod progress;
+#[path = "agent_move_signer.rs"]
+pub(crate) mod signer;
+
+use signer::{asker, MoveSigner, MoveStep, Signed};
 
 const AUDIT_ACTION: &str = "agent.move";
 /// How long the person at the destination has to decide (the countdown is 30 s, doubled with no super agent there).
@@ -86,6 +92,9 @@ struct Journal {
     /// Where it runs on arrival (`native` or `container`), fixed by the first attempt: a resume offers the same.
     #[serde(default)]
     runtime: String,
+    /// Who signed the offer: the other computer takes the next step from no other. None in a journal of an AgentMux before it was kept.
+    #[serde(default)]
+    signed: Option<Signed>,
 }
 
 /// The agents being moved from here now. One move of an agent at a time, from its hand-over to its answer: a second `move` or
@@ -261,9 +270,15 @@ pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &sup
         }
         return Ok(());
     };
-    if handed_over && !req.force {
-        let operator = actor.slug().to_string();
-        let ended = send::call(state, &operator, &journal.host, "agent.move.abort", json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
+    let signer = signer::signer_of_kept(state, actor, &target, &journal);
+    if handed_over && req.force {
+        // Given up: the other computer is told, now or before the next move there.
+        if let Ok(signer) = &signer {
+            given_up::give_up(state, signer, &target.name, &journal).await;
+        }
+    } else if handed_over {
+        let signer = signer.map_err(|why| refuse(StatusCode::CONFLICT, why.why_not_asked(&target.name, &journal.host)))?;
+        let ended = signer.call(state, &journal.host, MoveStep::Abort, json!({ "move_id": journal.move_id }), "the move was stopped and the agent is brought back").await;
         if ended.status != OpStatus::Done {
             return Err(refuse(
                 StatusCode::CONFLICT,
@@ -339,10 +354,10 @@ struct Destination {
     facts: Value,
 }
 
-async fn preflight(state: &AppState, operator: &str, host: &str, peer: &crate::backend::lan::discovery::LanInstance, me: &str) -> Result<Destination, Refusal> {
+async fn preflight(state: &AppState, signer: &MoveSigner, host: &str, peer: &crate::backend::lan::discovery::LanInstance, me: &str) -> Result<Destination, Refusal> {
     let public = destination_key(state, peer).await?;
     let nonce = uuid::Uuid::new_v4().simple().to_string();
-    let answer = done(host, "the preflight", send::call(state, operator, host, "agent.move.preflight", json!({ "nonce": nonce }), "move an agent here").await)?;
+    let answer = done(host, "the preflight", signer.call(state, host, MoveStep::Preflight, json!({ "nonce": nonce }), "move an agent here").await)?;
     let answer: PreflightAnswer = serde_json::from_value(answer).map_err(|e| unreachable(host, "the preflight answer", e))?;
     if answer.dest_install != peer.install_id {
         return Err(unreachable(host, "the preflight", "it answered for another install than the one it advertises"));
@@ -359,11 +374,10 @@ fn chunk_count(bytes: u64) -> u64 {
 /// The consent the person at the destination gives, or why not. Polled: the destination answers at once and the
 /// countdown runs there.
 async fn await_consent(state: &AppState, tell: &Tell<'_>, host: &str, agent: &str, move_id: &str) -> Result<(), Wait> {
-    let operator = tell.operator;
     let deadline = tokio::time::Instant::now() + CONSENT_WAIT;
     let mut failed_polls = 0;
     loop {
-        match done(host, "the question where the move stands", send::call(state, operator, host, "agent.move.status", json!({ "move_id": move_id }), "move an agent here").await) {
+        match done(host, "the question where the move stands", tell.signer.call(state, host, MoveStep::Status, json!({ "move_id": move_id }), "move an agent here").await) {
             Ok(st) => {
                 failed_polls = 0;
                 match (st["consent"].as_str(), st["state"].as_str()) {
@@ -389,7 +403,10 @@ async fn await_consent(state: &AppState, tell: &Tell<'_>, host: &str, agent: &st
             }
         }
         if tokio::time::Instant::now() >= deadline {
-            let _ = send::call(state, operator, host, "agent.move.abort", json!({ "move_id": move_id }), "the move was not decided in time").await;
+            let ended = tell.signer.call(state, host, MoveStep::Abort, json!({ "move_id": move_id }), "the move was not decided in time").await;
+            if ended.status != OpStatus::Done {
+                given_up::note(tell.signer, agent, tell.dest_install, move_id);
+            }
             let why = format!("nobody at {host} decided on the move in time; it was withdrawn");
             move_audit::row(state, "refused", tell.source, agent, move_id, Some(&why), host);
             return Err(Wait::Declined(refuse(StatusCode::REQUEST_TIMEOUT, why)));
@@ -407,7 +424,6 @@ enum Wait {
 
 /// Sends every chunk the destination is missing, one at a time, each tried a few times.
 async fn transfer(state: &AppState, tell: &Tell<'_>, host: &str, target: &crate::backend::storage::AgentDefinition, journal: &Journal, sealer: &mut Sealer, missing: Vec<u64>) -> Result<(), Refusal> {
-    let operator = tell.operator;
     let mut file = std::fs::File::open(&journal.file).map_err(|e| internal(format!("the archive file cannot be read: {e}")))?;
     let total = chunk_count(file.metadata().map_err(internal)?.len());
     let mut buf = vec![0u8; CHUNK_BYTES as usize];
@@ -430,7 +446,7 @@ async fn transfer(state: &AppState, tell: &Tell<'_>, host: &str, target: &crate:
             progress::note(&target.id, there, total, wait, now);
             tokio::time::sleep(wait).await;
             pace.sent(std::time::Instant::now());
-            match done(host, "a chunk", send::call(state, operator, host, "agent.move.chunk", params.clone(), "move an agent here").await) {
+            match done(host, "a chunk", tell.signer.call(state, host, MoveStep::Chunk, params.clone(), "move an agent here").await) {
                 Ok(_) => break,
                 Err(e) if tried >= CHUNK_TRIES => return Err(e),
                 Err(_) => tokio::time::sleep(POLL).await,
@@ -539,7 +555,6 @@ enum Begun {
 
 /// The agent is handed over (stopped, marked, written to a file) for a first move, or the kept move is taken up again for a resume.
 async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crate::backend::storage::AgentDefinition, host: &str, tell: &Tell<'_>, runtime: &str) -> Result<Begun, Refusal> {
-    let operator = tell.operator;
     // The agent is handed over: stopped, marked, and written to a file. A resume reuses the file that was written.
     if req.resume {
         let mark = super::agent_handover::current_mark(state, target)?;
@@ -557,7 +572,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             return Err(refuse(StatusCode::CONFLICT, format!("{host} is not the computer this move was offered to (another computer answers to that name now): nothing was changed. Resume once the first one is back, or bring_back asks it to end the move.")));
         }
         // The destination may have registered it already, with only the answer lost.
-        let there = send::call(state, operator, host, "agent.move.status", json!({ "move_id": j.move_id }), "has the agent arrived").await;
+        let there = tell.signer.call(state, host, MoveStep::Status, json!({ "move_id": j.move_id }), "has the agent arrived").await;
         // Where the destination holds the move as committing or committed, a new attempt would be refused there and the agent may
         // be placed there already: the same attempt is asked to commit again, which recovers a commit that was cut short and
         // answers the same again for one that was done.
@@ -567,7 +582,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
         }
         let state_there = if there.status == OpStatus::Done { there.result["state"].as_str().map(str::to_string) } else { None };
         if matches!(state_there.as_deref(), Some("committed" | "committing")) {
-            let again = done(host, "the commit", send::call(state, operator, host, "agent.move.commit", json!({ "move_id": j.move_id, "attempt": j.attempt }), "has the agent arrived").await).map_err(|e| {
+            let again = done(host, "the commit", tell.signer.call(state, host, MoveStep::Commit, json!({ "move_id": j.move_id, "attempt": j.attempt }), "has the agent arrived").await).map_err(|e| {
                 refuse(e.status, format!("{} The agent stays handed over and stopped here: Agents move with resume asks again, and bring_back is refused while it may be live there.", e.message))
             })?;
             if again["status"].as_str() != Some("registered") {
@@ -601,6 +616,7 @@ async fn begin(state: &AppState, actor: &Actor, req: &MoveRequest, target: &crat
             dest_install: tell.dest_install.to_string(),
             contents: contents_of(&exported),
             runtime: runtime.to_string(),
+            signed: Some(tell.signer.signed()),
         };
         Ok(Begun::Go(journal, false))
     }
@@ -633,8 +649,11 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let runtime = super::agent_spawn::import::runtime::name(container);
     let peer = send::resolve_peer(&state.lan_discovery.get_instances(), &host).map_err(|e| refuse(StatusCode::BAD_REQUEST, e))?;
     let me = my_install(state)?;
-    let operator = actor.slug().to_string();
-    let dest = preflight(state, &operator, &host, &peer, &me.instance_id).await?;
+    let signer = match req.resume.then(|| read_journal(&target.id)).flatten() {
+        Some(kept) => signer::signer_of_kept(state, actor, &target, &kept).map_err(|why| refuse(StatusCode::CONFLICT, why.why_no_resume(&target.name)))?,
+        None => signer::signer(state, actor, &target),
+    };
+    let dest = preflight(state, &signer, &host, &peer, &me.instance_id).await?;
     if req.dry_run {
         return Ok(json!({
             "dry_run": true, "agent": target.name, "to": host, "runs": runtime,
@@ -644,8 +663,10 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         }));
     }
 
+    given_up::end_there(state, &host, &dest.install_id).await;
+
     let source = actor.audit_source().to_string();
-    let tell = Tell { operator: &operator, source: &source, me: &me, dest_install: &dest.install_id };
+    let tell = Tell { signer: &signer, source: &source, me: &me, dest_install: &dest.install_id };
     let (journal, resumed) = match begin(state, actor, req, &target, &host, &tell, runtime).await? {
         Begun::Finished(done) => return Ok(done),
         Begun::Go(journal, resumed) => (journal, resumed),
@@ -659,6 +680,8 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
     let sealed_key = key.seal_to(&binding, &seal::recipient(&dest.public, dest.box_key)).map_err(internal)?;
     let route = super::agent_export::route_to_copy(state, &target, "resume the move").map_err(stopped)?;
     let (harness, route) = offered_harness(state, &target, route);
+    // Who asked, as the destination's person reads it: a person here, or the agent that asked. Never the one that signs.
+    let (requester, asker_kind) = asker(actor);
     let summary = OfferSummary {
         move_id: journal.move_id.clone(),
         attempt: journal.attempt,
@@ -669,10 +692,9 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         agent_name: target.name.clone(),
         // What the first attempt offered (an older journal has none: the agent's own).
         runtime: if journal.runtime.is_empty() { runtime.to_string() } else { journal.runtime.clone() },
-        // Who asked, as the destination's person reads it: a person here, or the agent that asked.
-        requester: if actor.is_person() { "a person at the source computer".to_string() } else { actor.slug().to_string() },
-        asker_kind: if actor.is_person() { "person" } else { "agent" }.to_string(),
-        operator: operator.clone(),
+        requester,
+        asker_kind: asker_kind.to_string(),
+        operator: signer.name(state),
         contents: journal.contents.clone(),
         source_install: me.instance_id.clone(),
         dest_install: dest.install_id.clone(),
@@ -692,11 +714,11 @@ async fn move_agent(state: &AppState, actor: &Actor, req: &MoveRequest) -> Resul
         Wait::Declined(e) => declined(state, &target, &journal, e),
         Wait::Failed(e) => stopped(e),
     })?;
-    let status = done(&host, "the question where the move stands", send::call(state, &operator, &host, "agent.move.status", json!({ "move_id": journal.move_id }), "move an agent here").await).map_err(stopped)?;
+    let status = done(&host, "the question where the move stands", signer.call(state, &host, MoveStep::Status, json!({ "move_id": journal.move_id }), "move an agent here").await).map_err(stopped)?;
     let missing: Vec<u64> = status["missing"].as_array().map(|a| a.iter().filter_map(Value::as_u64).collect()).unwrap_or_default();
     let mut sealer = Sealer::new(key, binding);
     transfer(state, &tell, &host, &target, &journal, &mut sealer, missing).await.map_err(stopped)?;
-    let committed = done(&host, "the commit", send::call(state, &operator, &host, "agent.move.commit", json!({ "move_id": journal.move_id, "attempt": journal.attempt }), "move an agent here").await).map_err(stopped)?;
+    let committed = done(&host, "the commit", signer.call(state, &host, MoveStep::Commit, json!({ "move_id": journal.move_id, "attempt": journal.attempt }), "move an agent here").await).map_err(stopped)?;
     if committed["status"].as_str() != Some("registered") {
         return Err(stopped(unreachable(&host, "the commit", "it did not answer that the agent is registered")));
     }
@@ -715,7 +737,6 @@ fn stopped_row(state: &AppState, source: &str, agent: &str, move_id: &str, r: Re
 /// Sends the offer, after the source's row for it: who asked, what is offered, to which computer. A row says sizes and counts, never content.
 /// An offer the destination refuses is a `refused` row too, with its reason, so the trail does not end at `offered`.
 async fn offer_to(state: &AppState, tell: &Tell<'_>, host: &str, agent: &str, summary: &OfferSummary, offer: &SignedOffer) -> RemoteOpResult {
-    let operator = tell.operator;
     let note = format!(
         "to {host}: {} in {} parts, asked by {}, manifest {}, attempt {}",
         move_audit::size_text(summary.total_bytes),
@@ -725,7 +746,7 @@ async fn offer_to(state: &AppState, tell: &Tell<'_>, host: &str, agent: &str, su
         summary.attempt
     );
     move_audit::row(state, "offered", tell.source, agent, &summary.move_id, None, &note);
-    let sent = send::call(state, operator, host, "agent.move.offer", json!({ "offer": offer }), "move an agent here").await;
+    let sent = tell.signer.call(state, host, MoveStep::Offer, json!({ "offer": offer }), "move an agent here").await;
     refused_row(state, tell.source, agent, &summary.move_id, host, &sent);
     sent
 }
@@ -777,8 +798,8 @@ async fn finish(state: &AppState, target: &crate::backend::storage::AgentDefinit
 
 /// What telling the peers needs.
 struct Tell<'a> {
-    /// The agent whose key signs what is sent.
-    operator: &'a str,
+    /// Whose key signs what is sent.
+    signer: &'a MoveSigner,
     /// Who the move's Audit trail names: that agent, or the person who asked through it.
     source: &'a str,
     me: &'a crate::backend::storage::wan_identity::WanInstance,
@@ -813,7 +834,7 @@ async fn tell_peers(state: &AppState, target: &crate::backend::storage::AgentDef
     for peer in peers.iter().filter(|p| p.install_id != tell.dest_install && p.install_id != tell.me.instance_id).take(16) {
         // Named so that exactly this install is found: two installs of one channel on a computer differ only by how they are installed.
         let host = send::host_for(peer, &peers);
-        let answer = send::call(state, tell.operator, &host, "agent.moved", json!({ "certificate": cert }), "an agent moved to another computer").await;
+        let answer = tell.signer.call(state, &host, MoveStep::Moved, json!({ "certificate": cert }), "an agent moved to another computer").await;
         if answer.status == OpStatus::Done {
             accepted += 1;
         }
