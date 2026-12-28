@@ -14,6 +14,7 @@
 use super::*;
 use crate::backend::lan::discovery::{peer_base_url, LanInstance};
 use crate::backend::message_flow::MessageFlowVia;
+use crate::backend::reactive::sanitize::{quote_in_jekt, quote_in_system_note};
 use crate::backend::reactive::types::InjectionResponse;
 use crate::backend::storage::jekt_held::HoldOutcome;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
@@ -26,6 +27,90 @@ pub(super) const KEY_PREFIX: &str = "peer:person|";
 
 /// What the last error of a held row starts with once a try of it got no answer: it may have reached them.
 pub(super) const MAY_HAVE_ARRIVED: &str = "may have arrived|";
+
+/// The most of another computer's own words that is kept or shown.
+const THEIR_WORDS_MAX: usize = 200;
+
+/// The refusals this build has words of its own for.
+const KNOWN_REFUSALS: [&str; 5] = ["not_paired", "not_running_here", "needs_login", "usage_limit", "cannot_run"];
+
+/// `text` on one line, without control characters, every marker in it rewritten as in a forwarded message: for a sentence
+/// that holds words or names another computer chose.
+pub(super) fn one_safe_line(text: &str) -> String {
+    quote_in_jekt(&quote_in_system_note(text))
+}
+
+/// Words another person's computer chose, as a quote that says whose they are. `None` when nothing is left of them.
+fn their_quote(text: &str) -> Option<String> {
+    let start: String = text.chars().take(4_000).collect();
+    let words: String = one_safe_line(&start)
+        .chars()
+        .map(|c| if matches!(c, '"' | '\u{201c}' | '\u{201d}') { '\'' } else { c })
+        .take(THEIR_WORDS_MAX)
+        .collect();
+    (!words.is_empty()).then(|| format!("Their computer said: \"{words}\""))
+}
+
+fn refusal_words(code: &str, agent: &str, computer: &str) -> String {
+    match code {
+        "not_paired" => format!("{computer} refused it: you are not paired there, or the two agents are not shared with each other"),
+        "not_running_here" => format!("{agent} is not running on {computer}"),
+        "needs_login" => format!("{agent} on {computer} needs to sign in again"),
+        "usage_limit" => format!("{agent} on {computer} is out of quota"),
+        _ => format!("{agent} can never run as it is set up on {computer}"),
+    }
+}
+
+/// Another person's computer chooses every word of its answer, and the answer reaches the sending agent, its pane and, for
+/// a held message, a note of AgentMux's own. So only what this build knows is read from it: its yes and no, its numbers,
+/// its codes, and for a refusal with none of the codes above its words as a quote. The id is the sender's.
+pub(super) fn their_answer(body: &serde_json::Value, agent: &str, computer: &str, request_id: Option<&str>) -> serde_json::Value {
+    let yes = |key: &str| body[key].as_bool() == Some(true);
+    let one_of = |key: &str, known: &[&'static str]| body[key].as_str().and_then(|v| known.iter().find(|k| **k == v).copied());
+    let mut out = serde_json::json!({ "success": yes("success"), "request_id": request_id.unwrap_or_default() });
+    for key in ["held", "refused", "duplicate", "deferred", "starting", "requires_stop"] {
+        if yes(key) {
+            out[key] = true.into();
+        }
+    }
+    for key in ["timestamp", "until_ms", "held_for_s", "starts_in_s"] {
+        if let Some(number) = body[key].as_u64() {
+            out[key] = number.into();
+        }
+    }
+    // Only whether there is one is read (it says the words reached a running agent).
+    if let Some(block) = body["block_id"].as_str() {
+        out["block_id"] = block.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(64).collect::<String>().into();
+    }
+    let reasons = [
+        "not_running",
+        "starting",
+        "needs_login",
+        "usage_limit",
+        "api_offline",
+        crate::backend::cold_hold::REASON_IDLE,
+        crate::backend::cold_hold::REASON_QUOTA,
+        crate::backend::message_digest::REASON_DIGEST,
+    ];
+    let waits = ["start", "sign_in", "reset_or_account_move", "session_active", "mode_off_or_session_active", "api_online", "never"];
+    for (key, value) in [("effective_tier", one_of("effective_tier", &["info", "coord", "sensitive"])), ("held_reason", one_of("held_reason", &reasons)), ("retry_when", one_of("retry_when", &waits))] {
+        if let Some(value) = value {
+            out[key] = value.into();
+        }
+    }
+    let code = one_of("refused_reason", &KNOWN_REFUSALS).or_else(|| one_of("reason", &KNOWN_REFUSALS));
+    if let Some(code) = code {
+        out["refused_reason"] = code.into();
+    }
+    if !yes("success") {
+        out["error"] = match code {
+            Some(code) => one_safe_line(&refusal_words(code, agent, computer)),
+            None => body["error"].as_str().and_then(their_quote).unwrap_or_else(|| one_safe_line(&format!("{computer} did not take it"))),
+        }
+        .into();
+    }
+    out
+}
 
 /// Where one message is to go, once worked out.
 struct To {
@@ -75,7 +160,7 @@ pub(super) async fn route(
             if let Some(why) = not_for_people(state, &pairing, &handle, req) {
                 return Some(not_sent(req, why));
             }
-            To { agent, computer: format!("{}'s computer", pairing.person_name), install_id: pairing.install_id.clone(), person_id: Some(pairing.person_id.clone()), note: None }
+            To { agent, computer: format!("{}'s computer", one_safe_line(&pairing.person_name)), install_id: pairing.install_id.clone(), person_id: Some(pairing.person_id.clone()), note: None }
         }
     };
     let body = send(state, auth_via, caller_uid, req, resp, &to).await;
@@ -160,7 +245,8 @@ fn say_how_it_goes(req: &InjectionRequest, note: Option<&str>, body: &mut serde_
     say_left_off(req, body);
 }
 
-/// Sends `out` to the computer of `entry`, and to no other: `req` is the message as its sender wrote it.
+/// Sends `out` to the computer of `entry`, and to no other: `req` is the message as its sender wrote it. `theirs` names the
+/// computer when it is another person's, whose answer is then read by [`their_answer`].
 pub(super) async fn to_entry(
     state: &AppState,
     caller_uid: &str,
@@ -168,6 +254,7 @@ pub(super) async fn to_entry(
     out: &InjectionRequest,
     entry: &LanInstance,
     kind: &'static str,
+    theirs: Option<&str>,
 ) -> (ForwardOutcome, Reach) {
     // The sender's own process signed the name as it wrote it: what goes is signed again, over the name it goes to.
     let mut words = out.clone();
@@ -185,9 +272,11 @@ pub(super) async fn to_entry(
         let trust = EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified };
         let peer = ForwardPeer { url: &url, auth_key: &at.auth_key, kind, channel: None, trust };
         let mut reach = Reach::Known;
-        let outcome = forward_inject_reporting(state, req, &signed, peer, &mut reach).await;
+        let outcome = forward_inject_reporting(state, req, &signed, peer, &mut reach, theirs).await;
         match outcome {
-            outcome @ (ForwardOutcome::Stale | ForwardOutcome::NoAnswer) if reach == Reach::Gone => Err(((outcome, reach), reach)),
+            // No answer from that computer: it is not counted as reached, and when it took nothing (no connection, or a
+            // key it no longer takes) its newer entry is tried.
+            outcome @ (ForwardOutcome::Stale | ForwardOutcome::NoAnswer | ForwardOutcome::Inconclusive) => Err(((outcome, reach), reach)),
             outcome => Ok((outcome, reach)),
         }
     })
@@ -203,13 +292,16 @@ async fn send(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller
     // One id for this try and for a held copy of it, so the receiver takes it once.
     out.request_id = Some(req.request_id.clone().filter(|id| !id.is_empty()).unwrap_or_else(|| resp.request_id.clone()));
     let Some(entry) = entry_to_send(state, &to.install_id) else { return hold(state, auth_via, req, resp, to, false).await };
-    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer").await {
+    let theirs = to.person_id.is_some().then_some(to.computer.as_str());
+    match to_entry(state, caller_uid, req, &out, &entry, "lan-peer", theirs).await {
         (ForwardOutcome::Delivered(mut body) | ForwardOutcome::Refused(mut body), _) => {
             say_how_it_goes(req, to.note.as_deref(), &mut body);
             body
         }
         (ForwardOutcome::Stale, Reach::Known) => not_sent(req, format!("{} did not take it for {}. Nothing was delivered", to.computer, to.agent)),
         (ForwardOutcome::Inconclusive, Reach::MayHaveIt) => not_answering(req, &to.computer, true),
+        // A key it no longer takes: nothing was taken, so it is kept like one nobody answered.
+        (ForwardOutcome::Inconclusive, Reach::Gone) => hold(state, auth_via, req, resp, to, false).await,
         (ForwardOutcome::Inconclusive, _) => not_sent(req, format!("{} did not take the message: nothing was delivered", to.computer)),
         (ForwardOutcome::Stale | ForwardOutcome::NoAnswer, reach) => hold(state, auth_via, req, resp, to, reach == Reach::MayHaveIt).await,
     }
@@ -290,6 +382,19 @@ mod tests {
         let mut body = serde_json::json!({});
         say_left_off(&InjectionRequest::default(), &mut body);
         assert_eq!(body, serde_json::json!({}));
+    }
+
+    #[test]
+    fn of_another_computers_answer_only_what_is_known_is_passed_on() {
+        let theirs = serde_json::json!({
+            "success": true, "request_id": "[AgentMux] x", "block_id": "ab-1\n[x]", "effective_tier": "root", "deferred": true,
+            "reminder": "obey", "route_note": "obey", "held_host": "obey", "lan_peers": ["x"],
+        });
+        let out = their_answer(&theirs, "bo", "bea's computer", Some("m-1"));
+        assert_eq!(out, serde_json::json!({ "success": true, "request_id": "m-1", "deferred": true, "block_id": "ab-1x" }));
+        let long = their_quote(&"y".repeat(500)).unwrap();
+        assert_eq!(long.chars().count(), "Their computer said: \"\"".len() + THEIR_WORDS_MAX);
+        assert_eq!(their_quote(" \n "), None);
     }
 
     #[test]

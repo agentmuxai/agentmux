@@ -381,5 +381,9 @@ fn a_try_that_got_no_answer_is_remembered_whatever_is_said_later() {
     let may = remembered("", true, None);
     let later = remembered(&may, false, Some("bo needs to sign in"));
     assert!(later.starts_with(person_send::MAY_HAVE_ARRIVED) && later.ends_with("bo needs to sign in"), "{later}");
-    assert_eq!(remembered("old words", false, None), "old words");
+    assert_eq!(words_of(&later), "bo needs to sign in");
+    assert_eq!(remembered(&later, false, None), later);
+    // Words that look like a row's own state are only words.
+    let odd = remembered("", false, Some("to tell|x"));
+    assert!(!odd.starts_with(TO_TELL) && words_of(&odd) == "to tell|x", "{odd}");
 }

@@ -370,7 +370,9 @@ pub(crate) async fn replay_pass(state: &AppState) {
         }
         let mstore = state.mstore.clone();
         let rows_key = key.clone();
-        let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_for_target(&rows_key, ROWS_PER_AGENT))
+        // For another person's agent all are read, so that rows only waiting to tell their sender hide none behind them.
+        let limit = if key.starts_with(person_send::KEY_PREFIX) { 1000 } else { ROWS_PER_AGENT };
+        let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_for_target(&rows_key, limit))
             .await
             .ok()
             .and_then(Result::ok)
@@ -406,6 +408,7 @@ pub(crate) async fn replay_pass(state: &AppState) {
 /// refused for good, or out of time, and is never removed undelivered without a word to its sender.
 async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
     let Some((person_id, agent)) = key.strip_prefix(person_send::KEY_PREFIX).and_then(|rest| rest.rsplit_once('|')) else { return };
+    let mut sent = 0;
     for row in rows {
         let now_ms = agentmux_common::time::now_ms();
         if row.last_error.starts_with(TO_TELL) || spent(row, now_ms) {
@@ -421,13 +424,18 @@ async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
                 continue;
             }
         };
+        if sent == ROWS_PER_AGENT {
+            break;
+        }
         let Some(entry) = person_send::entry_to_send(state, &pairing.install_id) else { break };
+        sent += 1;
         let mut req = request_for(row);
         req.forward_hops = 1;
         let mut out = req.clone();
         out.target_agent = agent.to_string();
         out.message = late_message(row, now_ms);
-        let (outcome, reach) = person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held").await;
+        let computer = format!("{}'s computer", person_send::one_safe_line(&pairing.person_name));
+        let (outcome, reach) = person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held", Some(&computer)).await;
         match outcome {
             ForwardOutcome::Delivered(_) => settle(state, row, Sent::Gone).await,
             ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => settle(state, row, Sent::Gone).await,
@@ -480,13 +488,22 @@ fn their_words(body: &serde_json::Value) -> &str {
     body["error"].as_str().unwrap_or("their computer refused it")
 }
 
+/// What the words that last answered a try stand behind, so that no words are read as one of a row's two states.
+const ANSWERED: &str = "answered|";
+
+/// The words that last answered a try of a held row, none as an empty string.
+fn words_of(last_error: &str) -> &str {
+    let rest = last_error.strip_prefix(person_send::MAY_HAVE_ARRIVED).unwrap_or(last_error);
+    rest.strip_prefix(ANSWERED).unwrap_or("")
+}
+
 /// What a held row remembers of its tries: the last words that answered one, and whether any may have reached them.
 fn remembered(before: &str, may_have: bool, said: Option<&str>) -> String {
-    let (had, words) = match before.strip_prefix(person_send::MAY_HAVE_ARRIVED) {
-        Some(words) => (true, words),
-        None => (false, before),
-    };
-    format!("{}{}", if had || may_have { person_send::MAY_HAVE_ARRIVED } else { "" }, said.unwrap_or(words))
+    let head = if may_have || before.starts_with(person_send::MAY_HAVE_ARRIVED) { person_send::MAY_HAVE_ARRIVED } else { "" };
+    match said.unwrap_or_else(|| words_of(before)) {
+        "" => head.to_string(),
+        words => format!("{head}{ANSWERED}{words}"),
+    }
 }
 
 async fn note_try(state: &AppState, row: &HeldJekt, may_have: bool, said: Option<&str>) {
@@ -502,13 +519,15 @@ fn last_word(row: &HeldJekt, why: &str) -> String {
     } else {
         "was not sent"
     };
-    format!("[AgentMux] Your message to {} (id {}) {fate}: {why}.", row.target_agent, row.request_id)
+    // `why` can hold a person's or an agent's name as another computer gave it.
+    let said = format!("Your message to {} (id {}) {fate}: {why}.", row.target_agent, row.request_id);
+    format!("[AgentMux] {}", person_send::one_safe_line(&said))
 }
 
 /// Why a held message's time ran out, with what last answered a try of it.
 fn why_it_ran_out(row: &HeldJekt, now_ms: i64) -> String {
     let time = if row.sender_expires_at_ms.is_some_and(|deadline| deadline <= now_ms) { "the deadline you gave it passed" } else { "24 hours passed" };
-    let said = row.last_error.strip_prefix(person_send::MAY_HAVE_ARRIVED).unwrap_or(&row.last_error);
+    let said = words_of(&row.last_error);
     if said.is_empty() {
         format!("{time} and their computer did not take it")
     } else {
@@ -530,10 +549,12 @@ async fn give_up(state: &AppState, row: &HeldJekt, why: &str) {
 }
 
 /// Gives the sender `note` at its next turn and removes the row. A sender with no pane here to take it keeps the row,
-/// which is not sent, for a day more; `last` says that day is over.
+/// which is not sent, for one day more; `last` says that day is over.
 async fn tell_and_remove(state: &AppState, row: &HeldJekt, note: &str, last: bool) {
     match state.reactive_handler.hold_system_note(&row.source_agent, &format!("person-drop:{}", row.request_id), note) {
         Ok(()) => settle(state, row, Sent::Gone).await,
+        // Already kept to be told: its day is not started again.
+        Err(_) if !last && row.last_error.starts_with(TO_TELL) => {}
         Err(_) if !last => {
             let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
             let until = agentmux_common::time::now_ms() + agentmux_common::jekt_windows::HELD_TTL_MS;

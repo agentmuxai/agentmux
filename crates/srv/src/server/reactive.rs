@@ -58,7 +58,7 @@ pub(super) async fn forward_inject_to_peer(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
 ) -> ForwardOutcome {
-    forward_inject_reporting(state, req, forwarded_req, peer, &mut Reach::Known).await
+    forward_inject_reporting(state, req, forwarded_req, peer, &mut Reach::Known, None).await
 }
 
 /// [`forward_inject_to_peer`], also saying in `reach` what the attempt says about the peer (`lan_retry`).
@@ -68,6 +68,7 @@ pub(super) async fn forward_inject_reporting(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
     reach: &mut Reach,
+    theirs: Option<&str>,
 ) -> ForwardOutcome {
     if let Some(refusal) = refused_before_sending(state, req, forwarded_req, &peer).await {
         return ForwardOutcome::Refused(refusal);
@@ -111,6 +112,11 @@ pub(super) async fn forward_inject_reporting(
                 );
                 *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
+            };
+            // Another person's computer, named by `theirs`: only what this build knows of its answer goes on.
+            let body = match theirs {
+                Some(computer) => person_send::their_answer(&body, &forwarded_req.target_agent, computer, forwarded_req.request_id.as_deref()),
+                None => body,
             };
             // A `name@handle` message goes to one computer and no other, so whatever it answers is the sender's answer.
             if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["success"] != true) {
