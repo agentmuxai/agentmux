@@ -591,3 +591,6 @@ pub(crate) async fn look(state: &AppState, memory: &mut Memory, now: i64) {
 #[cfg(test)]
 #[path = "lan_viewer_offer_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "lan_viewer_offer_restart_tests.rs"]
+mod restart_tests;
