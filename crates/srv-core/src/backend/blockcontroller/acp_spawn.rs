@@ -1090,13 +1090,13 @@ impl AcpStdoutReader {
         }
     }
 
-    /// A clean turn ended over `agent:compactat` and the harness announced `compact`: send `/compact` once for this
+    /// A clean turn ended over the agent's compaction point (`compact_point`) and the harness announced `compact`: send `/compact` once for this
     /// crossing, ahead of anything queued. A failed send leaves the crossing open for the next clean turn.
     fn auto_compact_if_due(&self) {
         if !self.offers_compaction() {
             return;
         }
-        let at = crate::backend::providers::compact_at_setting();
+        let at = crate::backend::compact_point::point_for_block(self.mstore_clone.as_deref(), &self.block_id_stdout).at;
         if !crate::backend::context_reading::acp_auto_compact_due(&self.block_id_stdout, at) {
             return;
         }

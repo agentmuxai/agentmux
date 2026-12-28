@@ -84,6 +84,14 @@ pub struct ContextFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub auto_compact_at: Option<u64>,
+    /// For an agent AgentMux compacts itself (an ACP harness): the point set for it, in tokens (0: the harness's own),
+    /// and who named it, `agent`, `harness` or `default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub compact_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compact_at_from: Option<String>,
     pub compacting: bool,
     #[ts(type = "number")]
     pub compactions: u64,
@@ -417,11 +425,14 @@ fn context_of(ctx: &Ctx, a: &Agent, turn_active: bool) -> Option<ContextFacts> {
         (Some(t), Some(w)) if w > 0 => Some((t as f64 / w as f64 * 1000.0).round() / 10.0),
         _ => None,
     };
+    let point = crate::backend::compact_point::takes(a.provider).then(|| crate::backend::compact_point::point(Some(&ctx.state.mstore), Some(a.uid), a.provider));
     Some(ContextFacts {
         tokens: r.tokens,
         window: r.window,
         percent,
         auto_compact_at: r.auto_compact_at,
+        compact_at: point.map(|p| p.at),
+        compact_at_from: point.map(|p| p.from.as_str().to_string()),
         compacting: r.compacting,
         compactions: r.compactions,
         observed_ms: r.observed_ms,
