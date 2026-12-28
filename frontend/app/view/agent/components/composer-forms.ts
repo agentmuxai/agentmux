@@ -175,15 +175,19 @@ export function chooseForms(
 
 type Forms = { keys: Set<string>; budget: number | undefined };
 
-/** How far under the strip's width a narrower one that shows the ranked slot whole is looked for, and in what steps. */
-const NARROWER_REACH = 240;
-const NARROWER_STEP = 4;
+// The narrower strips `chooseFormsAt` asks, as px under the width, nearest first. Each costs a `chooseForms`, so it
+// asks a few: those that most often showed the address whole in made-up layouts.
+const NARROWER_OFFSETS = [24, 40, 60, 92, 120] as const;
 
 /**
- * `chooseForms` at `width`, where a wider strip does not cut the ranked slot that a narrower one of as many lines
- * shows whole (in its full form, or wider, in room to spare: `spare`). Lines are packed, so shortening another slot
- * can be enough at one width and, a little wider, not be called for. The narrower strip's forms fit the wider one,
- * which takes them. Another slot's word is never given up for a longer cut, only for what a narrower strip does.
+ * `chooseForms` at `width`, where in nearly all cases a wider strip does not cut the ranked slot that a narrower one
+ * of as many lines shows whole (in its full form, or wider, in room to spare: `spare`). Lines are packed, so
+ * shortening another slot can be enough at one width and, a little wider, not be called for. The narrower strip's
+ * forms fit the wider one, which takes them. Another slot's word is never given up for a longer cut, only for what a
+ * narrower strip does.
+ *
+ * It asks the strips at `NARROWER_OFFSETS` under this one, not every width. A case it misses is cut where a narrower
+ * strip shows it whole.
  */
 export function chooseFormsAt(
     order: readonly string[],
@@ -194,7 +198,14 @@ export function chooseFormsAt(
     ranked?: RankedSlot,
     spare?: readonly number[]
 ): Forms {
-    const count = (w: number) => (widths: Record<string, number>) => rowCountAt(widths, w);
+    // A count packs the strip, and the search asks for the same layout again: each is counted once a width.
+    const counted = new Map<string, number>();
+    const count = (w: number) => (widths: Record<string, number>) => {
+        const key = `${w} ${JSON.stringify(widths)}`;
+        let rows = counted.get(key);
+        if (rows === undefined) counted.set(key, (rows = rowCountAt(widths, w)));
+        return rows;
+    };
     const here = chooseForms(order, full, compact, count(width), ranked);
     if (!ranked) return here;
     const whole = Math.max(full[ranked.key] ?? 0, ...(spare ?? []).map((budget) => ranked.middle[budget] ?? 0));
@@ -207,10 +218,19 @@ export function chooseFormsAt(
     // A cost is the lines a layout takes, with a fraction for a pair it splits.
     const costAt = (forms: Forms, w: number) => count(w)(applied(forms, full, compact, ranked));
     const cost = costAt(here, width);
-    for (let w = width - NARROWER_STEP; w > Math.max(0, width - NARROWER_REACH); w -= NARROWER_STEP) {
-        const there = chooseForms(order, full, compact, count(w), ranked);
-        if (Math.floor(costAt(there, w) + 1e-9) > Math.floor(cost + 1e-9)) break;
-        if (costAt(there, width) <= cost + 1e-9 && wholeAt(there, w)) return there;
+    const linesOf = (value: number) => Math.floor(value + 1e-9);
+    const lines = linesOf(cost);
+    // Where even the shortest forms of everything else leave no room for it whole, no narrower strip's forms do.
+    const shortest = new Set(Object.keys(compact).filter((k) => k !== ranked.key));
+    const roomiest = { ...applied({ keys: shortest, budget: undefined }, full, compact), [ranked.key]: whole };
+    if (linesOf(count(width)(roomiest)) > lines) return here;
+
+    for (const offset of NARROWER_OFFSETS) {
+        const narrower = width - offset;
+        if (narrower <= 0) break;
+        const there = chooseForms(order, full, compact, count(narrower), ranked);
+        if (linesOf(costAt(there, narrower)) > lines) break;
+        if (costAt(there, width) <= cost + 1e-9 && wholeAt(there, narrower)) return there;
     }
     return here;
 }

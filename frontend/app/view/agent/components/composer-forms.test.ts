@@ -9,6 +9,7 @@ import {
     ACCOUNT_SPARE_BUDGETS,
     ACCOUNT_NAME_BUDGET,
     COMPACT_ORDER,
+    LABEL_KEY,
     accountInitial,
     chooseCompactKeys,
     chooseForms,
@@ -682,5 +683,46 @@ describe("chooseFormsAt: a sweep with every slot, lines packed as the strip pack
             }
         }
         expect(wholeFrom.size).toBeGreaterThan(0);
+    });
+});
+
+describe("chooseFormsAt: what it costs", () => {
+    // Made-up layouts, the same every run: strips of every slot with addresses of 14 to 40 characters.
+    const counted = (layouts: number) => {
+        let seed = 7;
+        const rnd = (a: number, b: number) => {
+            seed = (seed * 48271) % 2147483647;
+            return a + (seed % (b - a + 1));
+        };
+        const keys = ["runtime", "auth", "seat", "stats", "ctx", "hostShell"];
+        let calls = 0;
+        let most = 0;
+        const rowsAtWidth = (widths: Record<string, number>, width: number) => {
+            calls++;
+            const folded = foldLabelWidth(widths, widths[LABEL_KEY] ?? 0, 8);
+            return lineCost(keys.map((key) => ({ key, width: folded[key] ?? 0 })).filter((i) => i.width > 0), width, 8);
+        };
+        for (let c = 0; c < layouts; c++) {
+            const seat: Record<string, number> = c % 3 === 0 ? { seat: rnd(80, 160) } : {};
+            const full: Record<string, number> = { runtime: rnd(90, 200), stats: rnd(80, 200), ctx: rnd(70, 260), hostShell: rnd(60, 100), [LABEL_KEY]: rnd(30, 70), ...seat };
+            const compact: Record<string, number> = { auth: rnd(20, 34), stats: rnd(50, 70), ctx: rnd(40, 70), hostShell: rnd(28, 40), [LABEL_KEY]: 16, ...(c % 3 === 0 ? { seat: rnd(30, 70) } : {}) };
+            const long = c % 2 === 1;
+            const chars = long ? rnd(23, 40) : rnd(14, 22);
+            const px = (n: number) => 20 + 6.5 * Math.min(n, chars);
+            full.auth = px(22);
+            const middle = Object.fromEntries([...ACCOUNT_BUDGETS, ...ACCOUNT_SPARE_BUDGETS].map((b) => [b, px(b)]));
+            const order = COMPACT_ORDER.filter((k) => full[k]);
+            const ranked = { key: "auth", budgets: ACCOUNT_BUDGETS, middle };
+            for (let width = 280; width <= 900; width += 7) {
+                calls = 0;
+                chooseFormsAt(order, full, compact, rowsAtWidth, width, ranked, long ? ACCOUNT_SPARE_BUDGETS : undefined);
+                most = Math.max(most, calls);
+            }
+        }
+        return most;
+    };
+
+    it("counts rows no more than 300 times at any width", () => {
+        expect(counted(60)).toBeLessThanOrEqual(300);
     });
 });
