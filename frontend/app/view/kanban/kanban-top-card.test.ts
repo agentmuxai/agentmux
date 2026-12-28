@@ -50,10 +50,13 @@ const scrolled = (el: HTMLElement, top: number) => {
 describe("the board's place across the switch of layouts", () => {
     let frames: FrameRequestCallback[];
     let observers: Set<() => void>;
+    /** The scrolling stops, then every frame asked for runs. */
     const flush = () => {
+        vi.advanceTimersByTime(100);
         while (frames.length) frames.shift()!(0);
     };
     beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
         frames = [];
         vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => frames.push(f));
         vi.stubGlobal("cancelAnimationFrame", () => {});
@@ -72,6 +75,7 @@ describe("the board's place across the switch of layouts", () => {
         document.body.innerHTML = "";
         vi.restoreAllMocks();
         vi.unstubAllGlobals();
+        vi.useRealTimers();
     });
 
     function mount() {
@@ -196,6 +200,47 @@ describe("the board's place across the switch of layouts", () => {
         to(true);
         flush();
         expect(board.scrollTop).toBe(15 * CARD);
+        dispose();
+    });
+
+    it("looks for the top card once, when the scrolling has stopped, not at every scroll", () => {
+        const { lists, dispose } = mount();
+        const looks = vi.spyOn(lists[0], "querySelectorAll");
+        for (let i = 1; i <= 50; i++) {
+            scrolled(lists[0], i * 4);
+            frames.shift()?.(0);
+            vi.advanceTimersByTime(16);
+        }
+        expect(looks).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(100);
+        expect(looks).toHaveBeenCalledTimes(1);
+        dispose();
+    });
+
+    it("keeps both columns when the second is scrolled before the first was looked at", () => {
+        const { lists, dispose, to } = mount();
+        scrolled(lists[1], 5 * CARD);
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        to(true);
+        flush();
+        lists[0].scrollTop = 0;
+        lists[1].scrollTop = 0;
+        to(false);
+        flush();
+        expect(lists.map((l) => l.scrollTop)).toEqual([3 * CARD, 5 * CARD]);
+        dispose();
+    });
+
+    it("keeps the last look when the layout switches before the scrolling has stopped", () => {
+        const { board, lists, dispose, to } = mount();
+        scrolled(lists[0], 3 * CARD);
+        flush();
+        // Not looked at yet, and the layout it happened in is gone by the time it could be.
+        scrolled(lists[0], 6 * CARD);
+        to(true);
+        flush();
+        expect(board.scrollTop).toBe(3 * CARD);
         dispose();
     });
 

@@ -14,6 +14,8 @@ import { createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
  */
 const STILL_FRAMES = 12;
 const MOST_FRAMES = 40;
+/** The top card is looked for once the scrolling has been still this long: it is wanted only at a switch. */
+const IDLE_MS = 100;
 
 /** Screen pixels to a layout pixel: a pane zoomed with CSS `zoom` reports rectangles in screen pixels. */
 function zoomOf(el: HTMLElement): number {
@@ -37,11 +39,15 @@ function viewTop(scroller: HTMLElement, section: Element, board: HTMLElement): n
 function topCard(scroller: HTMLElement, board: HTMLElement): [stage: string, id: string] | undefined {
     let found: [stage: string, id: string] | undefined;
     let highest = Infinity;
+    const viewTops = new Map<Element, number>();
     for (const card of scroller.querySelectorAll<HTMLElement>("[data-task]")) {
         const section = card.closest<HTMLElement>("section[data-stage-id]");
         if (!section) continue;
         const rect = card.getBoundingClientRect();
-        if (rect.top >= highest || rect.bottom <= viewTop(scroller, section, board) + 1) continue;
+        if (rect.top >= highest) continue;
+        let top = viewTops.get(section);
+        if (top === undefined) viewTops.set(section, (top = viewTop(scroller, section, board)));
+        if (rect.bottom <= top + 1) continue;
         highest = rect.top;
         found = [section.dataset.stageId!, card.dataset.task!];
     }
@@ -111,36 +117,49 @@ function settle(board: HTMLElement, narrow: boolean, wanted: ReadonlyMap<string,
 export function useKeptTopCard(board: () => HTMLElement | undefined, narrow: () => boolean): (stage: string) => string | undefined {
     /** The top card of each stage the person has scrolled, the last scrolled last. */
     const tops = new Map<string, string>();
-    let frame = 0;
+    /** What has scrolled and not been looked at, the last scrolled last. */
+    const scrolled = new Set<HTMLElement>();
+    let idle: ReturnType<typeof setTimeout> | undefined;
     // Set while a switch is being put right: the scrolls then are the page's own, not the person's.
     let stop: (() => void) | undefined;
     const [kept, setKept] = createSignal<ReadonlyMap<string, string>>(new Map());
 
+    const forget = () => {
+        clearTimeout(idle);
+        scrolled.clear();
+    };
+    const look = () => {
+        const el = board();
+        for (const scroller of el ? scrolled : []) {
+            const at = topCard(scroller, el!);
+            if (!at) continue;
+            tops.delete(at[0]);
+            tops.set(...at);
+        }
+        scrolled.clear();
+    };
     const onScroll = (e: Event) => {
         const el = board();
         const scroller = e.target;
-        if (stop || frame || !el || !(scroller instanceof HTMLElement) || !el.contains(scroller)) return;
+        if (stop || !el || !(scroller instanceof HTMLElement) || !el.contains(scroller)) return;
         // Side by side the columns scroll, and the board itself only sideways; stacked, the board does the scrolling.
         if (narrow() ? scroller !== el : !scroller.classList.contains("kanban-column__list")) return;
-        frame = requestAnimationFrame(() => {
-            frame = 0;
-            const at = stop ? undefined : topCard(scroller, el);
-            if (!at) return;
-            tops.delete(at[0]);
-            tops.set(...at);
-        });
+        scrolled.delete(scroller);
+        scrolled.add(scroller);
+        clearTimeout(idle);
+        idle = setTimeout(look, IDLE_MS);
     };
 
     const halt = () => {
-        cancelAnimationFrame(frame);
-        frame = 0;
+        forget();
         stop?.();
         stop = undefined;
     };
     const restore = (stacked: boolean) => {
         const el = board();
-        if (!el || tops.size === 0) return;
+        // `narrow` follows the layout, so the old one is gone: a look not yet taken is dropped, the last one stands.
         halt();
+        if (!el || tops.size === 0) return;
         const wanted = new Map(tops);
         setKept(wanted);
         stop = settle(el, stacked, wanted, () => {
