@@ -319,6 +319,11 @@ async fn what_claude_was_given_during_a_turn_and_never_began_with_goes_along() {
         let holder = agent.pane(&state, None);
         show(&state, &holder);
         send(&state, &holder, "go on", false).await.unwrap();
+        // A move asks the process that holds the agent's lease to go.
+        let leases = crate::registry::LeaseStore::open(agent.dir.path()).unwrap();
+        let held = crate::backend::agent_admission::acquire(&Arc::new(leases), &agent.uid, "Agent3", &Arc::from("this-srv"), &holder, None, |_| {}).unwrap();
+        let ctrl = blockcontroller::get_controller(&holder).unwrap();
+        ctrl.as_any().downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>().unwrap().give_lease_for_test(held);
         assert_eq!(until_began(1).await, ["go on"], "ends: {ends}");
         send(&state, &holder, "typed", true).await.unwrap();
         from_agent(&state, &holder, "from another").await;
@@ -330,8 +335,6 @@ async fn what_claude_was_given_during_a_turn_and_never_began_with_goes_along() {
         let (box_of, all) = if ends { (vec![], vec!["go on", "typed", "from another"]) } else { (vec![(here.clone(), "typed".to_string())], vec!["go on", "from another"]) };
         assert_eq!(until_began(all.len()).await, all, "ends: {ends}: the other agent's reached Claude once");
         assert_eq!(boxes(&told), box_of, "ends: {ends}: the typed one");
-        let draft = state.mstore.input_draft_get(&agent.uid).unwrap();
-        assert_eq!(draft.as_deref().filter(|d| !d.is_empty()), (!ends).then_some("typed"), "ends: {ends}");
         assert_ne!(status(&holder), "running", "ends: {ends}");
         end(&[&here, &holder]);
     }

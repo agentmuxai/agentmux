@@ -28,6 +28,11 @@ impl PersistentSubprocessController {
         StopRequest(kill_rx)
     }
 
+    /// This pane's real process holds `held`. One started for an agent without a row carries no agent id and takes none.
+    pub fn give_lease_for_test(&self, held: crate::backend::agent_admission::HeldAgentLease) {
+        self.inner.lock().unwrap().agent_lease = Some(Arc::new(held));
+    }
+
     /// The process this pane stood for has exited: its lease is dropped, and its queue is cleared, as a stop clears it.
     pub fn drop_lease_for_test(&self) {
         let mut inner = self.inner.lock().unwrap();

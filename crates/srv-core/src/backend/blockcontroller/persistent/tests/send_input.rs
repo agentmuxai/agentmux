@@ -3354,7 +3354,10 @@ async fn a_delivered_message_is_tracked_into_an_unconfirmed_resume_retry_batch()
     match &inner.resume {
         persistent_resume::ResumeState::AwaitingOutcome { retry, .. } => {
             assert_eq!(retry.messages.len(), 1, "the written message must be in the retry batch");
-            assert_eq!(retry.messages[0].json, written);
+            // The line as it was sent, without the id its write was given: a second write is another one.
+            let mut written: serde_json::Value = serde_json::from_str(&written).unwrap();
+            assert!(written.as_object_mut().unwrap().remove("uuid").is_some());
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&retry.messages[0].json).unwrap(), written);
         }
         other => panic!("expected AwaitingOutcome, got {other:?}"),
     }
