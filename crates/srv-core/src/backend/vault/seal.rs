@@ -313,8 +313,8 @@ pub fn test_key() -> Key {
 }
 
 /// Empties the process's copy of the key, as a new process would start.
-#[cfg(test)]
-pub(crate) fn forget_cached() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_cached() {
     *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
