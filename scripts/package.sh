@@ -186,10 +186,10 @@ if [ "${STRIP_MAPS:-0}" = "1" ] && [ -z "${CARGO_PROFILE_RELEASE_DEBUG:-}" ]; th
     export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
     RELEASE_DEBUG_SET_HERE=1
 fi
-# Thin LTO for these two (scripts/release-lto.sh says why).
+# Thin LTO for these two, and the server in 16 units (scripts/release-lto.sh says why).
 . "$REPO_ROOT/scripts/release-lto.sh"
 release_lto_begin
-task build:backend
+build_srv
 phase_done "srv (cargo build --release)"
 task build:host
 phase_done "host"

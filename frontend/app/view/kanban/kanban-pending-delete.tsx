@@ -12,11 +12,11 @@ import { t } from "@/app/i18n/i18n";
 
 import { secondsLeft } from "./kanban-boards";
 import type { KanbanSectionState } from "./kanban-section-state";
+import { useShownNow } from "./kanban-shown-clock";
 import type { KanbanBoardInfo } from "./kanban-types";
 
 function Rows(props: { s: KanbanSectionState; boards: KanbanBoardInfo[] }): JSX.Element {
-    const tick = useTick(1000);
-    const now = createMemo(() => (tick(), Date.now()));
+    const now = createMemo(useShownNow(useTick(1000), props.s.visible));
     return (
         <For each={props.boards}>
             {(b) => (
