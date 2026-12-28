@@ -491,6 +491,17 @@ describe("useAgentUnavailable", () => {
         expect(c.result().view()?.descriptor.kind).toBe("stopped");
     });
 
+    // srv answers in the pane that asks when the agent runs in another one.
+    it("Start says which pane it was pressed in", async () => {
+        h.writeMeta!((prev) => ({ ...prev, "agent:desired": "stopped" }));
+        const c = mount();
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        h.calls.length = 0;
+        c.result().view()!.actions.find((x) => x.id === "start")!.onClick(new MouseEvent("click"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.calls).toEqual([["start", { agent_id: "a1", block_id: "b1" }]]);
+    });
+
     it("a new sign-in clears a removed-account notice", async () => {
         const c = mount();
         h.onMux!({ provider: "claude" });

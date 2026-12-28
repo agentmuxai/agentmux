@@ -29,7 +29,7 @@ impl Pane {
     fn named(block_id: &str, then: &str) -> Self {
         let broker = Arc::new(mps::Broker::new());
         let c = AcpController::new("tab".to_string(), block_id.to_string(), Some(Arc::clone(&broker)), None, None, None);
-        c.inner.lock().unwrap().pending_prompt = Some("hello".to_string());
+        c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
         let script = reply(r#"{"protocolVersion":1,"agentCapabilities":{}}"#) + &reply(r#"{"sessionId":"s-stub"}"#) + then;
         let dir = std::env::temp_dir().to_string_lossy().to_string();
         c.spawn_process("sh".to_string(), vec!["-c".to_string(), script], dir, HashMap::new()).expect("the stub starts");

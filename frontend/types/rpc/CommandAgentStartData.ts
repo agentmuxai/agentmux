@@ -3,4 +3,8 @@
 /**
  * `agent.start`.
  */
-export type CommandAgentStartData = { agent_id: string, };
+export type CommandAgentStartData = { agent_id: string, 
+/**
+ * The pane whose Start was pressed. When the agent runs in another pane, this one says where.
+ */
+block_id?: string, };

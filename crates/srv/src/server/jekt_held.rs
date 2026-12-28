@@ -53,6 +53,11 @@ pub(super) fn waits_for_the_gate(error: &str) -> bool {
     is_spawn_gate_refusal(error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
 }
 
+/// A refusal that no retry changes: the agent is set up in a way that can't run.
+pub(super) fn no_try_changes(error: &str) -> bool {
+    error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE)
+}
+
 /// What the replay should do about a target's sign-in, given when its gate was
 /// last checked (`None`: never refused).
 #[derive(Debug, PartialEq, Eq)]
@@ -191,6 +196,8 @@ pub(crate) fn install(state: &AppState) {
     crate::backend::old_versions_service::expect_attachments();
     // A person's own words kept for an agent are a held message too: take them up again.
     super::person_hold::install(state);
+    // And so is what another agent sent that goes with an agent to another pane.
+    super::carried_messages::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
@@ -466,7 +473,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     }
     // A refusal that no retry changes (the agent is set up in a way that can't run): the sender hears `refused` now, not after
     // twenty tries and a log line.
-    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) {
+    if no_try_changes(&error) {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         if let Some(owed) = row.owed() {
             owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);
@@ -508,7 +515,7 @@ async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
 }
 
 /// [`tell_how_it_ended`], by the message's id and its target: the sweep has no more of a row it dropped.
-async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
+pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
     // Taken for every end, so no id stays behind for a message that is gone.
     let note = crate::backend::worker_failure_note::take_failed_note(request_id);
     let nothing_to_follow_up = match end {

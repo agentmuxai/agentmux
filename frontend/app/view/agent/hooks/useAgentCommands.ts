@@ -39,6 +39,7 @@ import {
     rememberRefusedSend,
     takeKeptIfSending,
 } from "../failure/refused-send";
+import { registerReturnedWords, wentWithAgent } from "../returned-words";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
@@ -441,6 +442,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     });
     // Cleanups run newest first: this one takes what is held before the queue is cleared above.
     onCleanup(registerHeldPane(opts, s, () => void flushHeldMessages(opts, s)));
+    onCleanup(registerReturnedWords(opts.blockId, opts.model));
     onCleanup(() => {
         s.isDisposed = true;
         if (s.refreshRetryTimer) clearTimeout(s.refreshRetryTimer);
@@ -982,6 +984,7 @@ async function deliverToBackend(
     authFailureToPreserve: PaneFailure | null,
     /** The turn a held message was held during, for its flush. */
     joinsTurn?: number,
+    heldWhileBusy = false, // typed while the agent worked and held since: it goes after an agent that has left this pane
 ): Promise<void> {
     if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
 
@@ -990,7 +993,7 @@ async function deliverToBackend(
     // Re-check after the SetMetaCommand gap — see checkAuthGuard.
     if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
 
-    if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return;
+    if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn, heldWhileBusy))) return;
 
     if (!armExpiry) {
         // A held message has no expiry, so nothing else would end its "Sending" row if the acceptance event
@@ -1110,6 +1113,7 @@ async function postToBackend(
     messageId: string,
     initiatesTurn: boolean,
     joinsTurn?: number,
+    heldWhileBusy = false,
 ): Promise<boolean> {
     // Awaited so the flush loop keeps submission order (#1484). The
     // cmd:args round-trip is done, so the 30s expiry below measures only
@@ -1128,7 +1132,9 @@ async function postToBackend(
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
+            ...(heldWhileBusy ? { held: true } : {}),
         });
+        wentWithAgent(messageId);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // A copy of this message refused while both were on their way has now gone. One still kept after that is
@@ -1138,6 +1144,12 @@ async function postToBackend(
         if (!system) s.refusalRows.accepted(message, attachments, sentAt);
     } catch (err: any) {
         opts.log("error", err?.message ?? String(err), "error");
+        // srv had it although no answer came: it is in the message box of the pane the agent went to, and only there.
+        if (wentWithAgent(messageId)) {
+            s.attachmentsByMessage.delete(messageId);
+            s.systemMessages.delete(messageId);
+            return false;
+        }
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
         // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
         // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
@@ -1320,6 +1332,7 @@ function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: 
         /* initiatesTurn */ item.initiatedTurnOptimistically,
         /* authFailureToPreserve */ null,
         joinsTurn,
+        /* heldWhileBusy */ !item.initiatedTurnOptimistically,
     );
 }
 

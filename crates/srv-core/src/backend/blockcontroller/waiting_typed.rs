@@ -21,23 +21,27 @@ pub(crate) fn typed_words(message: &str, notes: &[String], origin: Option<&Messa
     Some(words.strip_suffix(&appended).filter(|_| !notes.is_empty()).unwrap_or(words).to_string())
 }
 
-/// [`typed_words`] of a stream-json input line (the persistent controller queues those).
-pub(crate) fn typed_words_of_line(line: &str, notes: &[String], origin: Option<&MessageOrigin>) -> Option<String> {
+/// The text of a stream-json input line (the persistent controller queues those).
+pub(crate) fn text_of_line(line: &str) -> Option<String> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;
     let content = &value["message"]["content"];
-    let text = match content.as_str() {
+    Some(match content.as_str() {
         Some(text) => text.to_string(),
         None => content.as_array()?.iter().filter_map(|block| block["text"].as_str()).collect::<Vec<_>>().join("\n"),
-    };
-    typed_words(&text, notes, origin)
+    })
 }
 
-/// Take the person's messages out of `queue` into `words`, leaving the rest in place.
-pub(crate) fn take_from<T>(queue: &mut std::collections::VecDeque<T>, words: &mut Vec<String>, typed: impl Fn(&T) -> Option<String>) {
+/// [`typed_words`] of a stream-json input line.
+pub(crate) fn typed_words_of_line(line: &str, notes: &[String], origin: Option<&MessageOrigin>) -> Option<String> {
+    typed_words(&text_of_line(line)?, notes, origin)
+}
+
+/// Take what `wanted` answers for out of `queue` into `taken`, leaving the rest in place.
+pub(crate) fn take_from<T, W>(queue: &mut std::collections::VecDeque<T>, taken: &mut Vec<W>, wanted: impl Fn(&T) -> Option<W>) {
     queue.retain(|item| {
-        let found = typed(item);
+        let found = wanted(item);
         let kept = found.is_none();
-        words.extend(found);
+        taken.extend(found);
         kept
     });
 }
