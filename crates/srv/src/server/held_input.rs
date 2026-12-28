@@ -19,7 +19,7 @@
 //! accepted the message it is taken off the list; a send that failed is marked held again.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 
 use super::AppState;
 use crate::backend::agent_status::{decide, Decision, Intent};
+use crate::backend::eventbus::EventBus;
 use crate::backend::obj::Block;
 use crate::backend::rpc_types::AttachmentRef;
 use crate::backend::storage::store::Store;
@@ -77,11 +78,31 @@ pub(crate) fn held_typed(meta: &HashMap<String, Value>) -> Vec<Typed> {
 }
 
 /// The held list is no longer needed: its texts are in the message box.
-pub(crate) fn forget_held(state: &AppState, block_id: &str) {
-    if let Err(e) = state.mstore.set_person_text(block_id, HELD_INPUT_META_KEY, None) {
+pub(crate) fn forget_held(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id: &str) {
+    if let Err(e) = mstore.set_person_text(block_id, HELD_INPUT_META_KEY, None) {
         tracing::warn!(block_id, error = %e, "held input: couldn't drop what went to the message box");
     }
-    crate::backend::blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    crate::backend::blockcontroller::core::broadcast_block_update(mstore, event_bus, block_id);
+}
+
+/// Of `held`, which [`held_typed`] read from this block, take those `went` says are elsewhere now off the list; returns them.
+pub(crate) fn take_held(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id: &str, held: Vec<Typed>, mut went: impl FnMut(&Typed) -> bool) -> Vec<Typed> {
+    let taken: Vec<Typed> = held.into_iter().filter(|message| went(message)).collect();
+    if !taken.is_empty() {
+        let kept = edit_held(mstore, block_id, false, |messages| {
+            for gone in &taken {
+                if let Some(at) = messages.iter().position(|m| m.get("text").and_then(Value::as_str) == Some(&gone.text)) {
+                    messages.remove(at);
+                }
+            }
+            true
+        });
+        if let Err(e) = kept {
+            tracing::warn!(block_id, error = %e, "held input: couldn't drop what went to the message box");
+        }
+        crate::backend::blockcontroller::core::broadcast_block_update(mstore, event_bus, block_id);
+    }
+    taken
 }
 
 fn is_parked(meta: &HashMap<String, Value>) -> bool {

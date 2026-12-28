@@ -40,7 +40,10 @@
 /agentmux/lan/pair/reveal	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/seal	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/share	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/status	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/unpair	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer/ask	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	open
 /agentmux/notify	open
 /agentmux/old-versions	open
@@ -393,6 +396,7 @@
 /api/v1/ui/browser/terminal	open
 /api/v1/ui/browser/vault_fill	open
 /api/v1/ui/browser/wait_for	open
+/api/v1/ui/browser/watch	open
 /api/v1/ui/browser/zoom	open
 /api/v1/ui/capture_mask	open
 /api/v1/ui/click	open

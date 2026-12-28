@@ -10,14 +10,15 @@
  * platform name, tab tear-off anchor).
  */
 
-import { askBeforeMoving, blocksOfTab } from "@/app/view/editor/editor-unsaved-reveal";
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
 import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
 import { tearOffTabToWindow } from "./tear-off-tab";
-import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { takenByAnotherWindow } from "./tab-handover";
+import { mayTearOff } from "./tab-leaving";
+import { getCurrentDragPayload, isTabHeldInWindow, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
 import { handlePaneTabDragEnd, type Platform } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { endedByEscape } from "./native-cancel";
@@ -173,6 +174,7 @@ async function handleCrossWindowDragEnd(
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
+        if (await takenByAnotherWindow(payload.tabId)) return;
         dragPayloadForApi = { tabId: payload.tabId };
         dragType = "tab";
     }
@@ -200,7 +202,7 @@ async function handleCrossWindowDragEnd(
         if (targetWindow && targetWindow !== src) {
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
-        } else if (!targetWindow) {
+        } else if (!targetWindow && !isTabHeldInWindow(payload)) {
             await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, sourceWindow, platform);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
         } else {
@@ -245,7 +247,7 @@ async function performTearOff(
             ...platform.tearOffPaneOptions(sourceWindowLabel),
         });
     } else if (dragType === "tab" && payload.tabId) {
-        if (!(await askBeforeMoving(blocksOfTab(payload.tabId)))) return;
+        if (!(await mayTearOff(payload.tabId))) return;
         // TAB → full workspace window (unchanged): tab bar + widgets.
         await tearOffTabToWindow(payload.tabId, source, (newWsId) =>
             platform.openTabTearOffWindow(api, newWsId, screenX, screenY)

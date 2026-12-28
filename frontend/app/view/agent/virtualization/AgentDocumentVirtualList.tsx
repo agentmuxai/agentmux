@@ -60,7 +60,7 @@ import { useSettleOnShow } from "../scroll/settle-on-show";
 import { useScrolledOffRelease, type AwayArrivals } from "./held-release";
 import { useScrollMemo } from "./scroll-memo";
 import { useListZoomAnchor } from "./zoom-anchor-adapter";
-import { inFlowState, ROW_GAP_PX, type ExpansionState } from "@/app/store/agent-pane-layout/types";
+import { inFlowState, ROW_GAP_PX, type Expansion, type ExpansionState } from "@/app/store/agent-pane-layout/types";
 import { blockAgentName } from "@/app/block/block-agent-name";
 import { liftedEarlyLine, logDrawnAheadShow, logShowCover } from "@/app/block/pane-cover-log";
 import { useSearchPaint } from "../search/search-paint";
@@ -566,40 +566,33 @@ function pushLayoutInputs(
     // Nodes entering the slice this run that the streaming buffer had measured get their real
     // height below (height handoff, INV-3).
     const handoff: DocumentNode[] = [];
+    // One command for all of each kind: every command relays out every row (EstimatesSet).
+    const estimates: { nodeId: string; state: ExpansionState; cssPx: number }[] = [];
+    const expansions: { nodeId: string; to: Expansion }[] = [];
     for (const node of vnodes) {
         if (!estimatesPushed.has(node.id)) {
             estimatesPushed.add(node.id);
             if (s.tailHeights.has(node.id)) handoff.push(node);
-            dispatchLayoutIfRegistered(blockId, {
-                type: "EstimateSet",
-                nodeId: node.id,
-                state: "collapsed",
-                cssPx: estimateNodeForState(node, "collapsed", docState),
-            });
-            dispatchLayoutIfRegistered(blockId, {
-                type: "EstimateSet",
-                nodeId: node.id,
-                state: "expanded",
-                cssPx: estimateNodeForState(node, "expanded", docState),
-            });
+            for (const state of ["collapsed", "expanded"] as const) {
+                estimates.push({ nodeId: node.id, state, cssPx: estimateNodeForState(node, state, docState) });
+            }
         }
         const next = currentExpansion(node, docState);
         const key = JSON.stringify(next);
         if (pushedExpansion.get(node.id) !== key) {
             pushedExpansion.set(node.id, key);
-            dispatchLayoutIfRegistered(blockId, {
-                type: "ExpansionResolved",
-                nodeId: node.id,
-                to: next,
-            });
+            expansions.push({ nodeId: node.id, to: next });
         }
     }
+    if (estimates.length > 0) dispatchLayoutIfRegistered(blockId, { type: "EstimatesSet", rows: estimates });
+    if (expansions.length > 0) dispatchLayoutIfRegistered(blockId, { type: "ExpansionsResolved", rows: expansions });
     // Height handoff: a node leaving the streaming buffer for the head gets the height the browser
     // last laid it out at, in the same batch that adds it, so its first head frame is exact and
     // nothing below moves (ROW_GAP_PX matches the buffer's gap). Without it the first frame used an
     // estimate that the head's measure RO corrected a frame later: a visible jump for everything
     // below. Consumed once, so a later head measurement is never overwritten by a stale buffer
     // height.
+    const measuredRows: { nodeId: string; state: ExpansionState; cssPx: number }[] = [];
     for (const node of handoff) {
         const measured = s.tailHeights.get(node.id)!;
         s.tailHeights.delete(node.id);
@@ -608,13 +601,9 @@ function pushLayoutInputs(
         // keep the estimate; the head's measure RO corrects it if
         // the row is ever mounted.
         if (measured.node !== node || measured.state !== state) continue;
-        dispatchLayoutIfRegistered(blockId, {
-            type: "RowMeasured",
-            nodeId: node.id,
-            state,
-            cssPx: measured.px,
-        });
+        measuredRows.push({ nodeId: node.id, state, cssPx: measured.px });
     }
+    if (measuredRows.length > 0) dispatchLayoutIfRegistered(blockId, { type: "RowsMeasured", rows: measuredRows });
 }
 
 /** The topmost row as drawn now, for a reader who has left the bottom. */
@@ -937,7 +926,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
                 const onScreen = row.start >= top && row.start + row.height <= top + viewportPx;
                 if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, row.start + offsetPx));
                 else if (occurrence != null) settler.start(nodeId, occurrence);
-                else if (align === "top") settler.start(nodeId, undefined, "top");
+                else if (align && align !== "center") settler.start(nodeId, undefined, align);
                 else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
                 else settler.start(nodeId);
             }
@@ -951,7 +940,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
             const onScreen = elTop >= top && elTop + el.clientHeight <= top + s.scrollRef.clientHeight; // perf:allow-layout-read — user-initiated scrollToNode
             if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, elTop + offsetPx));
             else if (occurrence != null) settler.start(nodeId, occurrence);
-            else if (align === "top") settler.start(nodeId, undefined, "top");
+            else if (align && align !== "center") settler.start(nodeId, undefined, align);
             else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
             // Off screen: the rows above are estimates until drawn, so where the tail sits moves as they are
             // measured; one aim from now would land short (clamped at the bottom), so it settles instead.

@@ -139,20 +139,20 @@ jobs:
     # 120 for Linux and Windows since 2026-12-03: the Windows test leg took 83 minutes for the workspace step (about 58 compiling and 24
     # running 12.6 thousand tests) on 12-03 and was cut at 90 minutes seven minutes into the agentmux-cef step, which had compiled and was
     # running its tests. Neither keeps a cache, so a cut leg costs the whole night.
-    # ONE RUN: macOS 330 (was 240) so the cold compile below, cut at 240 (was 150), finishes and saves a whole cache. The 12-08 run
-    # compiled for the full 150 minutes and saved a partial 1 GB cache; the leg has not completed a test run since the cache was evicted.
-    # Put both back (240 and 150) after the first nightly whose macOS test leg is green: a warm leg takes about 31 minutes.
-    #
     # 12-10: the cache did come back (rust-cache restored 1.9 GB) and the single compile step was still cut at its 240
     # minutes: srv-core's tests took 49 min, the srv binary 28, and the workspace phase (cef 13 min, then agentmux-srv)
     # ran for over two hours without finishing. So the macOS test leg is two legs, `srv` and `rest` (see the matrix):
-    # each compiles its half in its own 240-minute step on its own runner, in parallel, instead of the whole workspace
-    # queuing behind the two srv crates. The caps stay 330/240.
+    # each compiles its half in its own step on its own runner, in parallel, instead of the whole workspace queuing behind
+    # the two srv crates.
+    #
+    # The macOS test legs are back to 240 and a 150-minute compile step since 2026-12-27, after the one-off 330 and 240
+    # that rebuilt the cache: with it, the `srv` leg compiles in 53 to 88 minutes and runs its tests in 20 to 27
+    # (12-24 and 12-25). The macOS release leg keeps 330: it has no cache and took 3 h 05 to 3 h 46 (12-25 to 12-27).
     # 240 for Linux and Windows since 2026-12-08 (was 120 on 12-03): the workspace is built one rustc at a time (a step
     # of up to 150), and the step after it needs its room, with about 30 minutes for the setup steps and slack.
     # Windows is two legs since 12-26 (see the matrix).
     # A timeout is a hang bound only (GitHub's own cap is 360).
-    timeout-minutes: ${{ matrix.os == 'macos-latest' && 330 || 240 }}
+    timeout-minutes: ${{ matrix.os == 'macos-latest' && matrix.mode == 'release' && 330 || 240 }}
     # Test binaries with line tables only, as in ci-pr.yml: backtraces keep file and line, and the
     # biggest share of rustc's memory and link time for the large srv test binaries goes. Set on
     # every leg so the pre-build step and the test step below share one fingerprint.
@@ -163,6 +163,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -172,6 +173,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -179,6 +181,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -301,8 +304,8 @@ jobs:
           # Only macOS keeps a cache. It is the one leg whose cold build is hours (Linux and Windows finish in about an
           # hour from nothing), and the repo's Actions cache is at its 10 GB cap: a Linux or Windows entry of a gigabyte
           # or more would be one the macOS entry is evicted for.
-          # Only the test mode: the release leg builds from nothing in about 95 minutes (12-06: 94), so its 0.9 GB entry saves little and
-          # is a gigabyte of the 10 that main's caches and the next release's second copy of them push the test leg's entry out of.
+          # Only the test mode: the release leg's 0.9 GB entry would be a gigabyte of the 10 that main's caches and the next
+          # release's second copy of them push the test leg's entry out of. It builds from nothing (3 h or more in late 12).
           save-if: ${{ matrix.os == 'macos-latest' && matrix.mode == 'test' }}
 
       # Compile every crate, incl. agentmux-cef (pays the CEF download + build).
@@ -379,8 +382,7 @@ jobs:
       - name: cargo nextest compile (srv; a timeout here is a cold cache)
         id: compile
         if: matrix.mode == 'test' && matrix.group == 'srv'
-        # macOS: ONE RUN at 240; 150 normally (see the job's limit above).
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && 240 || 150 }}
+        timeout-minutes: 150
         shell: bash
         env:
           CARGO_BUILD_JOBS: 1
@@ -394,8 +396,7 @@ jobs:
       - name: cargo nextest compile (rest; a timeout here is a cold cache)
         id: compile-rest
         if: matrix.mode == 'test' && matrix.group == 'rest'
-        # macOS: ONE RUN at 240; 150 normally (see the job's limit above).
-        timeout-minutes: ${{ matrix.os == 'macos-latest' && 240 || 100 }}
+        timeout-minutes: ${{ matrix.os == 'macos-latest' && 150 || 100 }}
         shell: bash
         run: |
           left_out=(--exclude agentmux-srv-core --exclude agentmux-srv)
@@ -418,7 +419,7 @@ jobs:
       # 50 since 12-10: the first night of the split spent the whole 35-minute cap rebuilding (the compile step's
       # selection did not match this one), so no test ever ran and the old cap was never a measure of the suite. With
       # the compile step building exactly this selection there is nothing to build here, so 50 is a hang bound for the
-      # tests plus srv-core's doctest; 240 + 50 still leaves the workflow test's 30 minutes under the job's limit.
+      # tests plus srv-core's doctest; 150 + 50 leaves the workflow test's 30 minutes under the job's limit.
       - name: cargo nextest run (srv)
         if: matrix.mode == 'test' && matrix.group == 'srv'
         timeout-minutes: 50
@@ -497,10 +498,12 @@ jobs:
   frontend:
     name: vitest
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -510,6 +513,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -517,6 +521,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -550,10 +555,12 @@ jobs:
   gates:
     name: PR-parity gates
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -563,6 +570,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -570,6 +578,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -624,7 +633,7 @@ jobs:
   doc-link-report:
     name: Doc link report (non-blocking)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     continue-on-error: true
     permissions:
       contents: read
@@ -633,6 +642,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -642,6 +652,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -649,6 +660,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -689,6 +701,7 @@ jobs:
       - uses: actions/checkout@v4
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -698,6 +711,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -705,6 +719,7 @@ jobs:
       - name: Final checkout attempt
         uses: actions/checkout@v4
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: clippy, rustfmt
@@ -733,7 +748,7 @@ jobs:
     needs: [build-and-test, frontend, gates, advisories]
     if: ${{ always() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -747,6 +762,7 @@ jobs:
           sparse-checkout-cone-mode: false
         id: checkout
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before retrying checkout
         if: steps.checkout.outcome == 'failure'
         shell: bash
@@ -760,6 +776,7 @@ jobs:
         id: retry_checkout
         if: steps.checkout.outcome == 'failure'
         continue-on-error: true
+        timeout-minutes: 3
       - name: Wait before the final checkout attempt
         if: steps.retry_checkout.outcome == 'failure'
         shell: bash
@@ -771,6 +788,7 @@ jobs:
             scripts/ci-nightly-status.mjs
           sparse-checkout-cone-mode: false
         if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
       - name: Open, update or close the nightly-red issue
         env:
           GH_TOKEN: ${{ github.token }}

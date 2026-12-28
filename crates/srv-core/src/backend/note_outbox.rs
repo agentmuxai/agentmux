@@ -33,6 +33,8 @@ pub(crate) struct Line {
     /// `Some` when the line asks nothing and may wait for a cold leader's next turn (the key it waits under);
     /// `None` when the leader must hear at once.
     pub held_key: Option<String>,
+    /// The held message whose failed try this line tells of: what becomes of the note is recorded for it.
+    pub about: Option<String>,
 }
 
 /// A note ready to be delivered.
@@ -41,6 +43,8 @@ pub(crate) struct Out {
     pub leader: String,
     pub text: String,
     pub wait_key: Option<String>,
+    /// [`Line::about`] of the lines in this note.
+    pub about: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -53,6 +57,8 @@ struct Window {
 #[derive(Debug, Default)]
 pub(crate) struct Outbox {
     windows: HashMap<String, Window>,
+    /// [`Line::about`] of the lines a later line replaced before they left: nobody will read those.
+    replaced: Vec<String>,
 }
 
 impl Outbox {
@@ -62,7 +68,7 @@ impl Outbox {
         match self.windows.get_mut(leader) {
             Some(w) => {
                 match w.lines.iter_mut().find(|l| l.agent == line.agent) {
-                    Some(have) => *have = line,
+                    Some(have) => self.replaced.extend(std::mem::replace(have, line).about),
                     None => w.lines.push(line),
                 }
                 None
@@ -83,6 +89,11 @@ impl Outbox {
         out
     }
 
+    /// What was replaced since the last call.
+    pub fn take_replaced(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.replaced)
+    }
+
     /// Whether any window is open.
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
@@ -94,7 +105,8 @@ impl Outbox {
 /// can, under a key of its own, so a later note never replaces the lines of an earlier one.
 pub(crate) fn compose(leader: &str, opened_ms: u64, lines: &[Line]) -> Out {
     if let [only] = lines {
-        return Out { leader: leader.to_string(), text: format!("[AgentMux] {}", only.text), wait_key: only.held_key.clone() };
+        let about = only.about.iter().cloned().collect();
+        return Out { leader: leader.to_string(), text: format!("[AgentMux] {}", only.text), wait_key: only.held_key.clone(), about };
     }
     let mut text = format!("[AgentMux] {} of your agents need a look:", lines.len());
     for l in lines {
@@ -102,17 +114,22 @@ pub(crate) fn compose(leader: &str, opened_ms: u64, lines: &[Line]) -> Out {
         text.push_str(&l.text);
     }
     let wait_key = lines.iter().all(|l| l.held_key.is_some()).then(|| format!("group:{leader}:{opened_ms}"));
-    Out { leader: leader.to_string(), text, wait_key }
+    let about = lines.iter().filter_map(|l| l.about.clone()).collect();
+    Out { leader: leader.to_string(), text, wait_key, about }
 }
 
 static OUTBOX: LazyLock<parking_lot::Mutex<Outbox>> = LazyLock::new(Default::default);
 
 /// Queue `line` for each pane of `leaders` and deliver what is due at once.
 pub(crate) fn queue(mstore: &Store, config: &ConfigState, leaders: &[String], line: &Line, now_ms: u64) {
-    let now_out: Vec<Out> = {
+    let (now_out, replaced): (Vec<Out>, Vec<String>) = {
         let mut outbox = OUTBOX.lock();
-        leaders.iter().filter_map(|leader| outbox.push(leader, line.clone(), now_ms)).collect()
+        let now_out = leaders.iter().filter_map(|leader| outbox.push(leader, line.clone(), now_ms)).collect();
+        (now_out, outbox.take_replaced())
     };
+    for id in replaced {
+        super::worker_failure_note::note_sent(&id, false);
+    }
     send(mstore, config, now_out);
 }
 
@@ -130,7 +147,10 @@ pub(crate) fn flush_due(mstore: &Store, config: &ConfigState, now_ms: u64) {
 
 fn send(mstore: &Store, config: &ConfigState, notes: Vec<Out>) {
     for n in notes {
-        super::worker_notes::deliver(mstore, config, &n.leader, &n.text, n.wait_key.as_deref());
+        let reached = super::worker_notes::deliver(mstore, config, &n.leader, &n.text, n.wait_key.as_deref());
+        for id in &n.about {
+            super::worker_failure_note::note_sent(id, reached);
+        }
     }
 }
 

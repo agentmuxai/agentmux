@@ -53,7 +53,7 @@ function account(id: string, provider: string, extra: Record<string, unknown> = 
     };
 }
 
-/** A Google account with Gmail on, so its details are under the Gmail card. */
+/** A Google account with Gmail on. */
 const GMAIL = { email: "me@example.com", granted_scopes: SERVICES.find((x) => x.service === "gmail")!.readScopes };
 
 /** What srv answers now; every answer is a fresh copy, as over the wire. */
@@ -86,8 +86,9 @@ async function openDetails(connector: string) {
     await refreshAccountCache();
     const disclosure = () => document.querySelector<HTMLElement>(`[data-connector="${connector}"] .connector-card-disclosure`);
     await waitFor(() => expect(disclosure()).not.toBeNull());
-    // One account: its details open with the connector.
+    // One account: its details open with the connector. Google's lines keep Details closed until pressed.
     fireEvent.click(disclosure()!);
+    if (connector === "google") fireEvent.click(await screen.findByRole("button", { name: "Details" }));
     await waitFor(() => expect(panel()).not.toBeNull());
 }
 
@@ -98,7 +99,7 @@ const reconnect = () =>
 describe("an account update while an account's details are open", () => {
     it("leaves a service sign-in running", async () => {
         rows = [account("g1", "google", { context: GMAIL })];
-        await openDetails("gmail");
+        await openDetails("google");
         fireEvent.click(reconnect());
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
         const before = panel();
@@ -124,7 +125,7 @@ describe("an account update while an account's details are open", () => {
 
     it("shows what changed in place", async () => {
         rows = [account("g1", "google", { status: "valid", context: GMAIL })];
-        await openDetails("gmail");
+        await openDetails("google");
         const before = panel();
         expect(before!.textContent).not.toContain("Renamed");
 

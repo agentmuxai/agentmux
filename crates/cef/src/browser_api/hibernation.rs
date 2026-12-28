@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use cef::{ImplBrowser, ImplBrowserHost};
+use cef::ImplBrowser;
 
 use super::act::isolated_context;
 use super::cdp::CdpSession;
@@ -115,10 +115,8 @@ pub async fn check(state: &Arc<AppState>, block_id: &str, handlers: Handlers) ->
     if state.browser_panes.discard_op(state, block_id, DiscardOp::IsDiscarded).await == Some(true) {
         return Ok(asleep());
     }
-    let devtools = state
-        .get_browser(&label)
-        .and_then(|b| b.host())
-        .is_some_and(|h| h.has_dev_tools() != 0);
+    // Not knowing counts as open: the pane stays awake.
+    let devtools = super::devtools::is_open(state, &label).await != Some(false);
     let mut cdp = CdpSession::attach(state, &label);
     let ctx = isolated_context(&mut cdp, None).await?;
     let expression = page_check(super::last_input::typed_since_load(block_id));

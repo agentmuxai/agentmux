@@ -366,13 +366,27 @@ pub(crate) fn send_message_outcome(to: &str, result: &Value) -> Result<String> {
         let why = result.get("error").and_then(|v| v.as_str()).unwrap_or("Not sent.");
         return Ok(format!("NOT SENT to {to} — {why}"));
     }
+    // The sender's own deadline, when srv says it ends before the 24 hours a held message is kept.
+    let kept = |text: String| match result.get("held_for_s").and_then(|v| v.as_u64()) {
+        Some(secs) => text.replace("24 hours", &agentmux_common::jekt_windows::held_window_words(secs)),
+        None => text,
+    };
     if result.get("success").and_then(|v| v.as_bool()) == Some(true) {
-        return sent_text(to, result, &id).map(|text| text + &reminder_line(result));
+        return sent_text(to, result, &id).map(|text| kept(text) + &reminder_line(result));
     }
     if result.get("held").and_then(|v| v.as_bool()) == Some(true) {
-        return held_text(to, result, &id).map(|text| text + &reminder_line(result));
+        return held_text(to, result, &id).map(|text| kept(text) + resend_line(result) + &reminder_line(result));
     }
     delivery_failure(to, result)
+}
+
+/// What to add when srv held nothing new: the same message was already waiting (`duplicate_of`), and the id is that one's.
+fn resend_line(result: &Value) -> &'static str {
+    if result.get("duplicate_of").and_then(|v| v.as_str()).is_some() {
+        "\nYou sent this before: it was already held, and this copy was not stored. The id above is the held one's."
+    } else {
+        ""
+    }
 }
 
 /// The factory rules' reminder srv put on an answer, as its own line; empty when there is none.

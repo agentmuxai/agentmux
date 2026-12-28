@@ -27,6 +27,7 @@ use crate::backend::rpc_types::{
     COMMAND_GET_AI_RATE_LIMIT, COMMAND_GET_FULL_CONFIG, COMMAND_GET_META, COMMAND_LIST_BACKGROUND_TASKS,
     COMMAND_ROUTE_ANNOUNCE, COMMAND_ROUTE_UNANNOUNCE, COMMAND_SET_CONFIG, COMMAND_SET_META, COMMAND_TOOL_DECISION,
 };
+use super::app_api::agent_attach::{desired_of, runs_when_shown, set_running_unless_stopped_since, stopped_on_purpose, DESIRED_STOPPED};
 use super::service::{schedule_agent_zoom_mirror, update_object_meta};
 use super::websocket::{parse_block_input, refuse_agent_input, with_question_controller};
 use super::AppState;
@@ -329,7 +330,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_CONTROLLER_RESYNC, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { controller_resync(&s, &ctx, data) }
+        async move { show_pane(&s, &ctx, data).await }
     });
 
     // controllerinput → route keyboard input / signals / resize to block controller
@@ -403,7 +404,17 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 }
 
+/// [`controller_resync`], after the agent of a pane that was closed has come to the one that is shown.
+async fn show_pane(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
+    let block_id = data.get("blockid").and_then(|v| v.as_str()).unwrap_or_default();
+    super::pane_caller::agent_acts_on_own_pane(&state.mstore, ctx, block_id, "restarting a pane's controller")?;
+    super::agent_move_here::take_from_a_closed_pane(&super::agent_move_here::Panes::of(state), block_id).await;
+    controller_resync(state, ctx, data)
+}
+
 /// `controllerresync`: load the block from the store and create or restart its controller.
+/// An agent AgentMux stopped by itself (idle with no view) that runs again when its pane is shown is recorded as
+/// wanted running, which its pane and its Fleet row read.
 fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
@@ -428,7 +439,10 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         .get(&cmd.blockid)
         .map_err(|e| format!("controllerresync: load block: {e}"))?
         .ok_or_else(|| format!("controllerresync: block {} not found", cmd.blockid))?;
+    let block = blockcontroller::one_live_pane::settled(block, &mstore, &event_bus, &broker);
     let registry = mstore.shared_agent_registry();
+    let stopped_by_agentmux = desired_of(&block).as_deref() == Some(DESIRED_STOPPED) && !stopped_on_purpose(&block);
+    let asked_at_ms = agentmux_common::time::now_ms_u64();
     blockcontroller::resync_controller(
         &block,
         &cmd.tabid,
@@ -449,6 +463,11 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         &auth_key,
         Some(config_watcher),
     )?;
+    // Not over a stop that was decided while it was being shown.
+    if stopped_by_agentmux && runs_when_shown(&block) && set_running_unless_stopped_since(&state.mstore, &block.oid, asked_at_ms) {
+        tracing::info!(block_id = %block.oid, "the pane of an agent AgentMux had stopped is shown: it is wanted running again");
+        blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &block.oid);
+    }
     Ok(())
 }
 
@@ -1213,3 +1232,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
 #[cfg(test)]
 #[path = "tests/ws_register_tests.rs"]
 mod ws_register_tests;
+
+#[cfg(test)]
+#[path = "tests/one_live_pane_tests.rs"]
+mod one_live_pane_tests;

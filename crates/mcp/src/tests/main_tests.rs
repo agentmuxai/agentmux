@@ -1221,3 +1221,49 @@ fn the_agent_token_header_is_trimmed_secret_and_only_there_when_the_token_is_usa
         assert!(agent_token_headers(unusable.clone()).is_empty(), "{unusable:?}");
     }
 }
+
+/// A resend of a message that is still held says so: srv did not store the second copy (`duplicate_of`).
+#[test]
+fn a_held_answer_to_a_resend_says_the_copy_was_not_stored() {
+    use serde_json::json;
+    let said = |more: serde_json::Value| {
+        let mut answer = json!({ "success": false, "held": true, "request_id": "1-2-3", "error": "kept" });
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        send_message_outcome("Camper", &answer).unwrap()
+    };
+    for more in [json!({}), json!({ "starting": true }), json!({ "starts_in_s": 41 }), json!({ "start_blocked": "capacity: no room" })] {
+        let first = said(more.clone());
+        assert!(!first.contains("already held"), "{more}: {first}");
+        let mut resend = more.clone();
+        resend["duplicate_of"] = json!("1-2-3");
+        let again = said(resend);
+        assert!(again.starts_with(&first), "the state and the id are told as for the first send, {more}: {again}");
+        assert!(again.contains("already held") && again.contains("this copy was not stored"), "{more}: {again}");
+    }
+}
+
+/// A held answer names the sender's own deadline when srv says it ends before the 24 hours a held message is kept.
+#[test]
+fn a_held_answer_names_the_senders_deadline() {
+    use serde_json::json;
+    let held = |more: serde_json::Value| {
+        let mut answer = json!({ "success": false, "held": true, "held_for_s": 60, "request_id": "1-2-3", "error": "kept" });
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        send_message_outcome("Camper", &answer).unwrap()
+    };
+    for more in [
+        json!({}),
+        json!({ "starting": true }),
+        json!({ "starts_in_s": 41 }),
+        json!({ "start_blocked": "capacity: no room" }),
+        json!({ "held_reason": "usage_limit" }),
+        json!({ "held_reason": "idle" }),
+        json!({ "held_reason": "quota" }),
+        json!({ "held_reason": "needs_login" }),
+        json!({ "held_reason": "peer_offline" }),
+        json!({ "success": true, "held": false, "held_copy_host": "Atrium" }),
+    ] {
+        let t = held(more.clone());
+        assert!(t.contains("up to 60 seconds") && !t.contains("24 hours"), "{more}: {t}");
+    }
+}

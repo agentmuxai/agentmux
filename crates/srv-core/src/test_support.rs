@@ -321,8 +321,17 @@ pub(crate) fn fake_app_server_binary() -> &'static std::path::PathBuf {
     })
 }
 
+/// Keeps a second subscriber, one that wants nothing, registered for the rest of the process. While `tracing` knows
+/// only one, it decides whether a log line is wanted from the default subscriber of the thread that reaches the line
+/// first, and keeps that answer for every thread: a test on a thread with none then switches the line off for the one
+/// that captures it. With two, it asks every registered subscriber.
+fn ask_every_subscriber_about_a_log_line() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+}
+
 /// Runs `f` with every tracing event, down to trace, written to a string, and returns it: for tests that a marker
-/// string never reaches the log.
+/// string never reaches the log. What tests on other threads log at the same time does not change it.
 pub fn captured_log(f: impl FnOnce()) -> String {
     use std::sync::{Arc, Mutex};
     #[derive(Clone, Default)]
@@ -342,9 +351,27 @@ pub fn captured_log(f: impl FnOnce()) -> String {
             self.clone()
         }
     }
+    ask_every_subscriber_about_a_log_line();
     let out = Capture::default();
     let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_ansi(false).with_max_level(tracing::Level::TRACE).finish();
     tracing::subscriber::with_default(subscriber, f);
     let bytes = out.0.lock().unwrap().clone();
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::captured_log;
+
+    #[test]
+    fn a_line_first_reached_on_a_thread_that_captures_nothing_is_still_captured() {
+        fn line() {
+            tracing::info!("reached by both threads");
+        }
+        let log = captured_log(|| {
+            std::thread::spawn(line).join().unwrap();
+            line();
+        });
+        assert_eq!(log.matches("reached by both threads").count(), 1, "{log}");
+    }
 }

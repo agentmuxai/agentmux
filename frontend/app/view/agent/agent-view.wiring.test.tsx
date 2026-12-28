@@ -163,6 +163,7 @@ vi.mock("./components/SlashCommandPicker", h.comp("SlashCommandPicker"));
 vi.mock("./components/AgentFooter", h.comp("AgentFooter"));
 vi.mock("./components/AgentShellDrawer", h.comp("AgentShellDrawer"));
 
+import { messageJumpControlsFor } from "./message-jump-bridge";
 import { AgentPresentationView } from "./agent-view";
 import { seen } from "./agent-view.wiring.stub";
 
@@ -302,7 +303,7 @@ function freshFns() {
     };
     h.fns.account = h.withAny({
         authEmail: () => null,
-        runIdentity: () => undefined,
+        runIdentity: () => undefined, address: () => undefined, userName: () => undefined,
         canSwitchAccount: () => false,
         pendingAccountLabel: () => null,
         refreshLinkedAccountId: vi.fn(),
@@ -403,6 +404,16 @@ describe("AgentPresentationView wiring", () => {
         expect(scroll).toHaveBeenCalledWith("typing");
         seen.NewActivityPill.onJump();
         expect(scroll).toHaveBeenCalledWith("new-activity-pill");
+    });
+
+    it("typing puts the jump between messages back at the latest; a queued message being picked up does not", () => {
+        mount();
+        const rest = vi.spyOn(messageJumpControlsFor("blk-12345678")!, "rest");
+        seen.AgentDocumentView.scrollToBottomRef(vi.fn());
+        opts("useAgentStream").onPendingLeft();
+        expect(rest).not.toHaveBeenCalled();
+        seen.AgentFooter.onTyping();
+        expect(rest).toHaveBeenCalledTimes(1);
     });
 
     it("the strip's Compact sends /compact; the help panel sends the command it names and closes", () => {

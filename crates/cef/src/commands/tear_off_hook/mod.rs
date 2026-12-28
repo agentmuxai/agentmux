@@ -49,13 +49,18 @@
 
 #[cfg(target_os = "windows")]
 mod windows;
+// Also built for tests elsewhere: neither touches the system.
+#[cfg(any(target_os = "macos", test))]
+mod front_window;
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+mod handover;
 #[cfg(target_os = "macos")]
 mod macos;
 
 #[cfg(target_os = "windows")]
 pub use windows::{
-    hook_session_active, pane_drag_age, start_escape_watch, start_pane_drag_tracking, start_tab_drag_tracking,
-    start_tear_off_tracking, stop_active_hook_session,
+    hook_session_active, pane_drag_age, start_escape_watch, start_pane_drag_tracking, start_tear_off_tracking,
+    stop_active_hook_session,
 };
 
 #[cfg(target_os = "macos")]
@@ -65,7 +70,52 @@ pub use macos::stop_active_hook_session;
 pub fn stop_active_hook_session() {}
 
 #[cfg(target_os = "macos")]
-pub use macos::start_tab_drag_tracking;
+use macos::install_tab_drag_hook;
+#[cfg(target_os = "windows")]
+use windows::install_tab_drag_hook;
+
+/// Follow a window-tab drag until its release, which goes to the window under the pointer.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn start_tab_drag_tracking(
+    state: std::sync::Arc<crate::state::AppState>,
+    source_label: String,
+    tab_id: String,
+    source_ws_id: String,
+    is_last_tab: bool,
+) -> Result<(), String> {
+    // First of all, so that nothing said about an earlier drag of this tab counts for this one.
+    handover::HANDOVER.begin(&tab_id);
+    let followed = tab_id.clone();
+    let installed = install_tab_drag_hook(state, source_label, tab_id, source_ws_id, is_last_tab);
+    if !matches!(installed, Ok(true)) {
+        // Nobody will report the release.
+        handover::HANDOVER.released(&followed, false);
+    }
+    installed.map(|_| ())
+}
+
+/// The window under the pointer takes the released tab, or leaves it to its source. False when it is too late to say.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn answer_tab_drop(drag: u64, taken: bool) -> bool {
+    handover::HANDOVER.answer(drag, taken)
+}
+
+/// Whether another window takes the released tab. Waits up to a second: for the blocking pool.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn tab_drop_taken(tab_id: &str) -> bool {
+    handover::HANDOVER.taken(tab_id)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn answer_tab_drop(_drag: u64, _taken: bool) -> bool {
+    false
+}
+
+/// Nothing is known of it on Linux: there the window that takes a tab claims it.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+pub fn tab_drop_taken(_tab_id: &str) -> bool {
+    false
+}
 
 /// windowNumber → label registration, called from `app/mod.rs`'s
 /// `on_window_created`/`on_window_destroyed` on the CEF UI thread. See

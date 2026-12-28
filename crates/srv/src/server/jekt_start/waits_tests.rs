@@ -327,6 +327,8 @@ async fn stopped_worker() -> StoppedWorker {
         .register_agent_full(&lead, &lead_pane, None, 0, Some(&lead), Some(&lead), "registration.start")
         .unwrap();
     set_desired(&state, &worker_pane, DESIRED_STOPPED);
+    // A lead's note that is sent arrives, whatever else in this process touched the global handler.
+    crate::backend::worker_notes::let_notes_reach(&lead_pane);
     StoppedWorker { state, lead, lead_pane, worker, worker_pane, _login: login }
 }
 
@@ -381,4 +383,268 @@ async fn an_urgent_message_sent_before_the_stop_is_not_tried_again_after_it() {
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     keep(&w.state, &w.worker, &again, 0, "");
     assert_eq!(replayed(&w.state).await.first().map(String::as_str), Some("old-ask"));
+}
+
+/// Its lead's urgent message, held for the worker after the stop: what the replay keeps trying.
+async fn held_ask(w: &StoppedWorker, id: &str) {
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), ..message(&w.worker, id, None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, "");
+}
+
+/// One replay pass, with whatever was last said about the worker still recent.
+async fn try_now(w: &StoppedWorker) {
+    replayed(&w.state).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+/// One replay pass, a minute after the last note about the worker, so that only what is held back on purpose is missing.
+async fn try_again(w: &StoppedWorker) {
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    try_now(w).await;
+}
+
+/// The worker's process exits and the lead is told: the next note about it, within the minute, is held back.
+async fn worker_exited(w: &StoppedWorker) {
+    let data = serde_json::json!({ "block_id": w.worker_pane, "turn_id": 1, "end": "exited", "ended_at_ms": agentmux_common::time::now_ms_u64() });
+    w.state.broker.publish(crate::backend::mps::MuxEvent {
+        event: crate::backend::mps::EVENT_AGENT_TURN.to_string(),
+        scopes: vec![format!("block:{}", w.worker_pane)],
+        sender: String::new(),
+        persist: 0,
+        data: Some(data),
+    });
+    // An exit waits a moment for a failure that would speak for it.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while notes_to(&w.lead_pane) == 0 && std::time::Instant::now() < until {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1, "the exit");
+}
+
+/// The worker can start from here on: on this computer, a program that reads its message and stays a moment.
+#[cfg(unix)]
+fn let_it_start(w: &StoppedWorker) -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let cli = dir.path().join("cli");
+    std::fs::write(&cli, "#!/bin/sh\ncat >/dev/null\nsleep 5\n").unwrap();
+    std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let meta = serde_json::from_value(serde_json::json!({ "agentMode": "host", "cmd": cli.to_string_lossy() })).unwrap();
+    crate::server::service::update_object_meta(&w.state.mstore, &format!("block:{}", w.worker_pane), &meta).unwrap();
+    dir
+}
+
+fn still_held(w: &StoppedWorker) -> usize {
+    w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().len()
+}
+
+/// A held ask is tried up to twenty times. Its lead hears of the failure once, and once more when it is given up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_keeps_failing_notes_the_lead_once_and_once_more_when_given_up() {
+    let w = stopped_worker().await;
+    held_ask(&w, "never-starts").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the first failed try");
+    for _ in 1..19 {
+        try_again(&w).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1, "the tries after it say nothing");
+    assert_eq!(still_held(&w), 1);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "given up after its tries");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told so");
+}
+
+/// A held ask that gets through after failed tries: its lead, told of the failure, hears that it arrived.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_after_failed_tries_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask(&w, "starts-later").await;
+    for _ in 0..3 {
+        try_again(&w).await;
+    }
+    assert_eq!(notes_to(&w.lead_pane), 1);
+    let _cli = let_it_start(&w);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 2);
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "said once");
+}
+
+/// The first failed try comes while a note about the worker is still recent, so its own note is held back: the lead
+/// has not been told yet, and a later try tells them, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_held_back_by_the_gap_is_told_on_a_later_try() {
+    let w = stopped_worker().await;
+    worker_exited(&w).await;
+    held_ask(&w, "told-later").await;
+    try_now(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "within the minute: only the exit");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "the next try tells the lead of the failure");
+    try_again(&w).await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "once");
+}
+
+/// A note that could not be delivered told nobody: a later try tells the lead, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_note_that_could_not_be_delivered_is_told_on_a_later_try() {
+    let w = stopped_worker().await;
+    crate::backend::reactive::get_global_handler().unregister_block(&w.lead_pane);
+    held_ask(&w, "unheard").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 0, "nothing could reach the lead");
+    crate::backend::reactive::get_global_handler()
+        .register_agent_full(&w.lead, &w.lead_pane, None, 0, Some(&w.lead), Some(&w.lead), "registration.start")
+        .unwrap();
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the next try tells the lead of the failure");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "once");
+}
+
+/// Makes the lead's pane one nothing can be delivered to, then has a try fail: its note reaches nobody.
+async fn a_failed_try_nobody_hears_of(w: &StoppedWorker) {
+    crate::backend::reactive::get_global_handler().unregister_block(&w.lead_pane);
+    try_again(w).await;
+    assert_eq!(notes_to(&w.lead_pane), 0, "nothing could reach the lead");
+    crate::backend::reactive::get_global_handler()
+        .register_agent_full(&w.lead, &w.lead_pane, None, 0, Some(&w.lead), Some(&w.lead), "registration.start")
+        .unwrap();
+}
+
+/// No note about the failed try arrived and no other try came: the lead still hears that the message was dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_expires_after_an_undelivered_failure_note_says_it_was_dropped() {
+    let w = stopped_worker().await;
+    held_ask_until_in_an_hour(&w, "unheard-expires").await;
+    a_failed_try_nobody_hears_of(&w).await;
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 1, "told it was dropped");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "once");
+}
+
+/// It got through after all, and its lead never heard of a failure: there is nothing to follow up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_after_an_undelivered_failure_note_says_nothing() {
+    let w = stopped_worker().await;
+    held_ask(&w, "unheard-arrives").await;
+    a_failed_try_nobody_hears_of(&w).await;
+    let _cli = let_it_start(&w);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 0);
+}
+
+/// A held ask that gets through before its lead heard of any failed try: there is nothing to follow up.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_gets_through_before_its_lead_heard_of_a_failure_says_nothing_more() {
+    let w = stopped_worker().await;
+    worker_exited(&w).await;
+    held_ask(&w, "starts-soon").await;
+    try_now(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "within the minute: only the exit");
+    let _cli = let_it_start(&w);
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "delivered");
+    assert_eq!(notes_to(&w.lead_pane), 1);
+}
+
+const HOUR_MS: i64 = 3_600_000;
+
+/// [`held_ask`], with a deadline from its sender an hour from now: no try in a test is late for it, however loaded the machine.
+async fn held_ask_until_in_an_hour(w: &StoppedWorker, id: &str) {
+    let expires_at_ms = Some(agentmux_common::time::now_ms() + HOUR_MS);
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), expires_at_ms, ..message(&w.worker, id, None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, "");
+}
+
+/// The expiry sweep as it runs after the deadline of a [`held_ask_until_in_an_hour`], a minute after the last note.
+async fn sweep_after_the_deadline(w: &StoppedWorker) {
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    crate::server::jekt_held::drop_expired(&w.state, agentmux_common::time::now_ms() + 2 * HOUR_MS).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+}
+
+/// A held ask whose deadline passes after a failed try: its lead, told of the failure, hears that it was dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_expires_after_a_failed_try_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask_until_in_an_hour(&w, "expires").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told it was dropped");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 2, "said once");
+}
+
+/// The same when the deadline passes between a pass's sweep and the try itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_found_expired_at_its_try_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask(&w, "late").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    let mut row = w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().remove(0);
+    row.sender_expires_at_ms = Some(agentmux_common::time::now_ms() - 1);
+    assert_eq!(crate::server::jekt_held::replay_in_order(&w.state, row).await, crate::server::jekt_held::ReplayOutcome::Expired);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(still_held(&w), 0, "dropped");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told so");
+}
+
+/// A refusal no retry changes drops the message: a lead told of a failed try hears that too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_refused_for_good_after_a_failed_try_notes_the_lead_once_more() {
+    let w = stopped_worker().await;
+    held_ask(&w, "refused").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    let refusal = crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE;
+    w.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err(refusal.to_string())));
+    try_again(&w).await;
+    assert_eq!(still_held(&w), 0, "refused and dropped");
+    assert_eq!(notes_to(&w.lead_pane), 2, "and the lead is told so");
+}
+
+/// Dropped before its lead heard of any failed try: there is nothing to follow up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_ask_that_expires_before_its_lead_heard_of_a_failure_says_nothing_more() {
+    let w = stopped_worker().await;
+    worker_exited(&w).await;
+    held_ask_until_in_an_hour(&w, "short-lived").await;
+    try_now(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "within the minute: only the exit");
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 1);
+}
+
+/// A digest is many messages in one turn: the sweep that drops one says nothing, even after a failed try was told.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_held_digest_that_expires_after_a_failed_try_says_nothing_more() {
+    let w = stopped_worker().await;
+    let expires_at_ms = Some(agentmux_common::time::now_ms() + HOUR_MS);
+    let req = InjectionRequest { source_agent: Some(w.lead.clone()), audit_source_uid: w.lead.clone(), expires_at_ms, ..message(&w.worker, "digest", None, Some("urgent")) };
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    keep(&w.state, &w.worker, &req, 0, crate::backend::message_digest::REASON_DIGEST);
+    crate::backend::worker_notes::forget_note_gap(&w.worker);
+    let row = w.state.mstore.jekt_held_for_target(&w.worker, 10).unwrap().remove(0);
+    crate::server::jekt_held::replay_in_order(&w.state, row).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the failed try");
+    sweep_after_the_deadline(&w).await;
+    assert_eq!(still_held(&w), 0, "expired");
+    assert_eq!(notes_to(&w.lead_pane), 1, "and nothing more for a digest");
 }

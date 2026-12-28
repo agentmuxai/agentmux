@@ -100,6 +100,38 @@ fn is_shell(p: &TrackedProcess) -> bool {
     )
 }
 
+/// On Windows a second process of `agentmux-bashwrap` owns the terminal a command runs in, and stays after the call while
+/// something the command started still runs. It is no work of the agent's: it and the host of its console are left out, and
+/// what it holds counts as started by the process that started it. That one is another `agentmux-bashwrap` while the call
+/// runs and gone afterwards. A call's first `agentmux-bashwrap` has a shell above it, or, when the agent was stopped and
+/// the call goes on in the background, nothing; it has the terminal's owner below it.
+fn without_terminal_owners(members: Vec<TrackedProcess>) -> Vec<TrackedProcess> {
+    let wrappers: HashSet<u32> = members.iter().filter(|p| p.image() == "agentmux-bashwrap").map(|p| p.pid).collect();
+    if wrappers.is_empty() {
+        return members;
+    }
+    let present: HashSet<u32> = members.iter().map(|p| p.pid).collect();
+    let owners: HashMap<u32, Option<u32>> = members
+        .iter()
+        // Where a tracker reads the arguments too, `hold` says which one it is.
+        .filter(|p| wrappers.contains(&p.pid) && (p.exe.is_empty() || p.command.ends_with(" hold")))
+        .filter(|p| match p.parent_pid.filter(|parent| present.contains(parent)) {
+            Some(parent) => wrappers.contains(&parent),
+            None => !members.iter().any(|c| c.parent_pid == Some(p.pid) && wrappers.contains(&c.pid)),
+        })
+        .map(|p| (p.pid, p.parent_pid))
+        .collect();
+    let held = |p: &TrackedProcess| p.parent_pid.and_then(|parent| owners.get(&parent)).copied();
+    members
+        .into_iter()
+        .filter(|p| !owners.contains_key(&p.pid) && !(held(p).is_some() && p.image() == "openconsole"))
+        .map(|p| match held(&p) {
+            Some(parent) => TrackedProcess { parent_pid: parent, ..p },
+            None => p,
+        })
+        .collect()
+}
+
 /// Filter a tracker's raw membership down to the processes the agent
 /// started through its tools — what the Swarm list, the pane-close
 /// confirmation and the process events should count.
@@ -110,7 +142,8 @@ fn is_shell(p: &TrackedProcess) -> bool {
 /// root, plus their own conhosts/children). Counting those made every idle
 /// agent report ~3 processes and every pane close ask for confirmation.
 ///
-/// Rule: drop roots and `conhost`; keep a process iff walking its parents
+/// Rule: drop roots, `conhost` and terminal owners
+/// ([`without_terminal_owners`]); keep a process iff walking its parents
 /// inside the job passes through a shell before reaching a root. A root
 /// that is itself a shell (terminal blocks) counts as that shell. A chain
 /// that hits a parent no longer in the job — a launching shell that exited
@@ -118,6 +151,7 @@ fn is_shell(p: &TrackedProcess) -> bool {
 /// respawned CLI) — is kept: those orphans are exactly what the user needs
 /// to see.
 pub fn agent_started(members: Vec<TrackedProcess>, roots: &HashSet<u32>) -> Vec<TrackedProcess> {
+    let members = without_terminal_owners(members);
     let by_pid: HashMap<u32, &TrackedProcess> = members.iter().map(|p| (p.pid, p)).collect();
     let keep: HashSet<u32> = members
         .iter()
@@ -440,6 +474,55 @@ mod tests {
         let mut members = idle_claude();
         members.push(proc(60, Some(1), r"C:\Users\u\.local\bin\claude.exe"));
         assert!(agent_started(members, &HashSet::from([10, 60])).is_empty());
+    }
+
+    /// A Bash call on Windows, as its job holds it: the CLI's shell, the wrapper, the terminal's owner, the console host, and
+    /// the shell with the command.
+    fn bash_call() -> Vec<TrackedProcess> {
+        const WRAPPER: &str = r"C:\Program Files\AgentMux\runtime\tools\bin\agentmux-bashwrap.exe";
+        let mut members = idle_claude();
+        members.push(proc(20, Some(10), r"C:\Program Files\Git\bin\bash.exe"));
+        members.push(proc(21, Some(20), WRAPPER));
+        members.push(proc(22, Some(21), WRAPPER));
+        members.push(proc(23, Some(22), r"C:\Windows\System32\conhost.exe"));
+        members.push(proc(24, Some(22), r"C:\Program Files\Git\usr\bin\bash.exe"));
+        members.push(proc(25, Some(24), r"C:\Program Files\nodejs\node.exe"));
+        members
+    }
+
+    #[test]
+    fn a_running_call_is_one_tree_without_the_owner_of_its_terminal() {
+        let started = agent_started(bash_call(), &HashSet::from([10]));
+        assert_eq!(pids(&started), vec![20, 21, 24, 25]);
+        // What the owner runs is the call's own, so a task known by the wrapper's pid still holds it.
+        assert_eq!(started.iter().find(|p| p.pid == 24).unwrap().parent_pid, Some(21));
+    }
+
+    /// A stop ends the CLI and the shell above a call in the background, which goes on: its task is known by the wrapper.
+    #[test]
+    fn a_call_that_a_stop_kept_is_still_listed_with_its_wrapper() {
+        let mut members = bash_call();
+        members.retain(|p| p.pid >= 21);
+        let started = agent_started(members, &HashSet::from([10]));
+        assert_eq!(pids(&started), vec![21, 24, 25]);
+        assert_eq!(started.iter().find(|p| p.pid == 24).unwrap().parent_pid, Some(21));
+    }
+
+    #[test]
+    fn the_owner_of_a_terminal_alone_is_nothing_the_agent_started() {
+        let mut members = bash_call();
+        members.retain(|p| ![20, 21, 24, 25].contains(&p.pid));
+        assert!(agent_started(members, &HashSet::from([10])).is_empty());
+    }
+
+    /// Where the whole argv is read, a wrapper whose starter is gone is a command's own and stays listed.
+    #[test]
+    fn a_wrapper_that_owns_no_terminal_is_kept() {
+        let lone = |command: &str| {
+            let p = TrackedProcess { exe: "/opt/agentmux/agentmux-bashwrap".to_string(), ..proc(30, Some(29), command) };
+            agent_started(vec![p], &HashSet::from([10])).len()
+        };
+        assert_eq!((lone("agentmux-bashwrap exec --tool-id=t"), lone("agentmux-bashwrap hold")), (1, 0));
     }
 
     /// Linux and macOS report the whole argv as `command`; the shell is

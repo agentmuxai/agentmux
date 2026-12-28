@@ -920,8 +920,13 @@ declare global {
          *  degrades every mouse event on the system, so dragend calls
          *  this unconditionally. Idempotent. */
         stopTabDragTracking: () => Promise<void>;
-        /** Windows: the picture of the source window that follows the cursor once a window-tab drag is
-         *  below the tab strip (live_follow.rs). The sizes and offsets are DIP. */
+        /** macOS, Windows: this window takes the tab let go over it (`drag` of `tabdrag:merge-direct`), or leaves it to its
+         *  source. False when it is too late to say: the source has the tab, or it was dragged again. */
+        answerTabDrop?: (drag: number, taken: boolean) => Promise<boolean>;
+        /** macOS, Windows: whether another window takes the tab just let go. Waits for its answer, up to a second. */
+        tabDropTaken?: (tabId: string) => Promise<boolean>;
+        /** Windows: the picture of the source window that follows the cursor while a window-tab drag would
+         *  tear off (live_follow.rs). The sizes and offsets are DIP. */
         liveFollowBegin: (args: {
             sourceWindowLabel: string;
             /** Base64 JPEG of the window. */
@@ -933,6 +938,8 @@ declare global {
             offsetY: number;
             /** The viewport y below which a window tab's picture shows; none: a pane. */
             tearLineY?: number;
+            /** A window tab: its picture also shows this far out of the window, above and beside it. */
+            tearMargin?: number;
             /** A pane: the body of the layout its drag began in (CSS px of a viewport `viewportWidth` wide). The
              *  picture is not shown while the cursor is over it; none: shown everywhere from its first move. */
             quiet?: { left: number; top: number; width: number; height: number; viewportWidth: number };
@@ -1423,6 +1430,8 @@ declare global {
         rightIcon?: string;
         color?: "green" | "grey";
         disabled?: boolean;
+        /** Why only the person may press it: an agent driving the window does not. */
+        operatorOnly?: string;
     };
 
     /** What the toast's Copy button adds to its title and message, for a bug report. Never a secret

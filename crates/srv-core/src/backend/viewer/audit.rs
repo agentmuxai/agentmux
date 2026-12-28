@@ -36,6 +36,8 @@ pub enum Proof {
     Token,
     /// Its token, and the request signed by the key it paired with.
     Signed,
+    /// The request signed by its install key, for a computer of mine that is ticked on this one.
+    Install,
 }
 
 impl Proof {
@@ -44,6 +46,7 @@ impl Proof {
             Proof::Code => "the pairing code shown on this computer",
             Proof::Token => "its viewer token",
             Proof::Signed => "signed by its paired key",
+            Proof::Install => "signed by its install key; ticked for it on this computer",
         }
     }
 }
@@ -113,6 +116,29 @@ pub fn record(actor: &ViewerActor, act: &str, agent: &str, proof: Proof, detail:
         "",
         Some(&reason),
     );
+}
+
+/// A computer of mine that this one watches offered a new certificate, and it was taken from its signed offer.
+pub fn certificate_changed(host: &str) {
+    crate::backend::reactive::get_global_handler().log_fleet_action_audit(
+        Some(&format!("{} (computer)", clean(host))),
+        "",
+        "",
+        "viewer.certificate",
+        true,
+        None,
+        "",
+        Some("its viewer certificate changed; taken from an offer signed by its install key"),
+    );
+}
+
+/// What a computer of mine may do here changed from `from` to `to`, each as (Watch, Drive): `by` changed it, and
+/// `why` says what for.
+pub fn list_changed(by: &str, computer: &str, from: (bool, bool), to: (bool, bool), why: &str) {
+    let on = |ticked: bool| if ticked { "on" } else { "off" };
+    let words = |(watch, drive): (bool, bool)| format!("Watch {}, Drive {}", on(watch), on(drive));
+    let reason = format!("{}; {} -> {}; {why}", clean(computer), words(from), words(to));
+    crate::backend::reactive::get_global_handler().log_fleet_action_audit(Some(by), "", "", "viewer.list", true, None, "", Some(&reason));
 }
 
 /// A device answered the code this computer shows with a wrong one. Nothing about it is proven: its name and kind

@@ -337,3 +337,30 @@ async fn a_routed_models_host_turn_costs_what_the_gateway_was_charged() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// A Stop or an interrupt that was asked for is not the agent failing. A turn that fails by itself is.
+#[tokio::test]
+async fn an_interrupted_turn_leaves_the_agent_idle_and_a_failed_one_leaves_it_in_error() {
+    use crate::backend::agent_state::{current_state, AgentState};
+    use crate::backend::blockcontroller::{delete_controller, register_controller};
+    let dir = scratch("stop-state");
+    let slow = dir.join("slow.sh");
+    std::fs::write(&slow, "read line\nsleep 30\n").unwrap();
+    let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let ctrl = Arc::new(controller(&block.oid));
+    register_controller(&block.oid, ctrl.clone());
+
+    ctrl.spawn_turn(config(&slow, "hi")).unwrap();
+    ctrl.stop_subprocess(true).unwrap();
+    wait_done(&ctrl).await;
+    assert_eq!(current_state(&store, &block.oid), Some(AgentState::Idle), "the turn was interrupted on request");
+
+    ctrl.spawn_turn(config(&stub(&dir, "sid-f", 3), "again")).unwrap();
+    wait_done(&ctrl).await;
+    assert_eq!(current_state(&store, &block.oid), Some(AgentState::Error), "the next turn failed by itself");
+
+    delete_controller(&block.oid);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -28,6 +28,7 @@ import { getPaneModel, type AgentPaneModel } from "@/app/store/agent-pane-regist
 import { flushAgentDraft, historyAgentId } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
+import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
 import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
 import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
@@ -220,7 +221,10 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
             if (await send(opts, held, turn, rows)) continue;
             open = false; // nothing overtakes the one that failed
         }
-        if (item.initiatedTurnOptimistically) opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        if (item.initiatedTurnOptimistically) {
+            opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
+        }
         rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
         unsent.push(held);
     }
@@ -249,6 +253,7 @@ async function send(
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
+            ...(item.initiatedTurnOptimistically ? {} : { held: true }),
         });
     } catch (e) {
         console.warn("[held-on-leaving] couldn't send a held message", e);

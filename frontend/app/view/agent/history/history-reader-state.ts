@@ -85,6 +85,15 @@ export interface AgentHistoryViewProps {
     agentId?: string;
     /** Goes back to the live conversation's tab, when the reader was opened beside one. */
     onBackToConversation?: () => void;
+    /** Whether that tab is in this reader's own pane, so Next can go on there. Either one may be moved to another. */
+    conversationBeside?: () => boolean;
+}
+
+export interface LoadStaticOptions {
+    /** The caller places the reader itself. */
+    stay?: boolean;
+    /** Another conversation takes the place of the one shown: an archive's, or the current one's (null). */
+    into?: { zone: string | null; wanted: () => boolean };
 }
 
 /** What the reader's parts call on each other: each is made by one group and read by the others. */
@@ -99,7 +108,7 @@ interface HistoryActions {
     /** Read again what could not be read. True when the reader then lands on a message by itself, unless `left` says that nobody waits for it any more. */
     again(left: () => boolean): Promise<boolean>;
     load(): Promise<void>;
-    loadStatic(end?: number, opts?: { stay?: boolean }): Promise<void>;
+    loadStatic(end?: number, opts?: LoadStaticOptions): Promise<void>;
     loadOlder(): Promise<void>;
     fillPane(seq: number): Promise<void>;
     showOlder(): Promise<void>;
@@ -261,6 +270,8 @@ export function createHistoryReader(props: AgentHistoryViewProps) {
         loadSeq: 0,
         // Counts the places asked for, from outside or in the reader: only the newest moves it.
         placeSeq: 0,
+        // The request of the landing under way, by its number.
+        landingFor: undefined as number | undefined,
         skippedSeen: 0,
         genChangesSeen: 0,
         // What arrived while the tab was hidden:

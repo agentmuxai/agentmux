@@ -112,12 +112,15 @@ fn parse_args(args: &serde_json::Value) -> Result<OpenFloatingPaneArgs, String> 
 }
 
 /// Where a picture of the pane followed the cursor (live_follow.rs), the floater opens there: where the user
-/// saw it, not at the cursor.
+/// saw it, not at the cursor, and whole on the monitor the pointer is on.
 #[cfg(target_os = "windows")]
 fn at_the_picture(args: OpenFloatingPaneArgs) -> OpenFloatingPaneArgs {
     match super::live_follow::landing() {
         // A background session stays where it was asked to be: above every display.
-        Some((x, y)) if args.background != Some(true) => OpenFloatingPaneArgs { x, y, ..args },
+        Some(landing) if args.background != Some(true) => {
+            let (x, y) = landing.open_at((args.width as f64, args.height as f64));
+            OpenFloatingPaneArgs { x, y, ..args }
+        }
         _ => args,
     }
 }

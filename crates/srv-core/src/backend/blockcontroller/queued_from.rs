@@ -5,11 +5,11 @@
 
 use std::sync::Arc;
 
-use super::{app_server_controller, persistent, subprocess, Controller, CONTROLLER_REGISTRY};
+use super::{app_server_controller, persistent, subprocess, waiting_others, Controller, CONTROLLER_REGISTRY};
 
 /// Drop what another person under one of `person_ids` sent that no agent here has been given yet, from each controller
-/// that keeps the sender with what waits. With the one that does not (ACP), such a message is not kept waiting for a
-/// turn or a session.
+/// that keeps the sender with what waits, and from what goes with an agent to another pane. ACP does not keep such a message
+/// waiting for a turn or a session.
 pub fn drop_queued_from(person_ids: &[String]) -> usize {
     let controllers: Vec<Arc<dyn Controller>> = CONTROLLER_REGISTRY.read().unwrap().values().cloned().collect();
     let dropped: usize = controllers
@@ -26,7 +26,8 @@ pub fn drop_queued_from(person_ids: &[String]) -> usize {
                 0
             }
         })
-        .sum();
+        .sum::<usize>()
+        + waiting_others::drop_from(person_ids);
     if dropped > 0 {
         tracing::info!(dropped, "messages of a removed person were not delivered");
     }

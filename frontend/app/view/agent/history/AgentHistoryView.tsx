@@ -31,49 +31,57 @@
  * revealing it publishes what arrived meanwhile.
  */
 
-import { Show } from "solid-js";
-import { Button } from "@/app/element/ui";
+import { createEffect, createSignal, on } from "solid-js";
 import { AgentDocumentView } from "../components/AgentDocumentView";
 import { EarlierMessagesStatus } from "../components/EarlierMessagesStatus";
-import { JumpToLastMessageButton } from "../components/JumpToLastMessageButton";
+import { messageJumpControlsFor } from "../message-jump-bridge";
 import { useScrollToNode } from "../hooks/useScrollToNode";
 import { usePersonMessageJump } from "../hooks/usePersonMessageJump";
 import { useHistoryDormancy } from "./history-dormancy";
 import { historyEarlierMessages } from "./history-earlier";
 import { useHistoryFollowing } from "./history-following";
+import { noteHistoryLanded } from "./history-landing";
+import { historyLaterMessages } from "./history-later";
 import { useHistoryLoading } from "./history-loading";
-import { historyMetaText } from "./history-meta-text";
 import { useHistoryMount } from "./history-mount";
 import { useHistoryNavigation } from "./history-navigation";
 import { useHistoryPaging } from "./history-paging";
 import { useHistoryPublishing } from "./history-publishing";
 import { createHistoryReader, type AgentHistoryViewProps, type HistoryReader } from "./history-reader-state";
-import { HistoryNavigator } from "./HistoryNavigator";
-import { t } from "@/app/i18n/i18n";
+import { HistoryBar } from "./HistoryBar";
 
 export { HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./history-reader-state";
 
 /** Up and Down between the person's messages here, and the landing Up from the conversation asks for. */
 function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: ReturnType<typeof useScrollToNode>["jumpTo"]) {
     // Opened by Up from the conversation: Down past the newest message here goes back to it.
-    let cameFromConversation = false;
+    const [cameFromConversation, setCameFromConversation] = createSignal(false);
+    const later = historyLaterMessages({
+        s,
+        conversation: () =>
+            cameFromConversation() && props.onBackToConversation && props.conversationBeside?.() !== false ? messageJumpControlsFor(s.readBlockId) : undefined,
+        showConversation: () => props.onBackToConversation?.(),
+        land: (id) => messageJump.landOn(id),
+    });
     const messageJump = usePersonMessageJump(
         props.blockId,
         s.docNodes,
         s.following,
-        (id) => jumpTo(id, undefined, "top"),
-        (reason) => {
-            if (cameFromConversation && props.onBackToConversation) props.onBackToConversation();
-            else s.scrollToBottom?.(reason);
-        },
+        (id, latest) => jumpTo(id, undefined, latest ? "latest" : "top"),
+        (reason) => s.scrollToBottom?.(reason),
         historyEarlierMessages(s),
         () => s.rootEl,
+        later,
     );
+    // Another tab is in front: a Next that still waits for a page would take the person away from it.
+    createEffect(on(s.hidden, (hidden) => hidden && later.stop(), { defer: true }));
+    // On the message Up asked for, or not to be had: the conversation, still in front, gives way (open-history-tab.ts).
+    createEffect(on(s.landing, (landing, was) => was && !landing && noteHistoryLanded(s.landingFor)));
     s.forgetLanding = () => {
-        cameFromConversation = false;
+        setCameFromConversation(false);
     };
     s.landOnNewest = (beforeLine, left) => {
-        cameFromConversation = true;
+        setCameFromConversation(true);
         const mine = s.placeSeq;
         // Two frames: the rows are in the list before the jump aims at one.
         requestAnimationFrame(() =>
@@ -84,7 +92,8 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
             })
         );
     };
-    return messageJump;
+    // The end of what is loaded here is not the latest while something follows it: Next goes on to that.
+    return { messageJump, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
 }
 
 /**
@@ -101,59 +110,21 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryPaging(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
-    const messageJump = useReaderJump(props, s, scroll.jumpTo);
+    const { messageJump, showNext } = useReaderJump(props, s, scroll.jumpTo);
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
-            <div class="agent-history-header">
-                <div class="agent-history-title">{t("agentHistory.title")}</div>
-                <Show when={messageJump.canJump()}>
-                    <JumpToLastMessageButton atOldest={messageJump.atOldest} phase={messageJump.phase} onClick={() => messageJump.previous()} />
-                </Show>
-                <HistoryNavigator
-                    agentId={props.agentId}
-                    readBlockId={s.readBlockId}
-                    mode={s.mode}
-                    archiveZone={s.archiveZone}
-                    hasNewer={() => s.endLine() < s.totalLines()}
-                    hasOlder={() => s.historyOffset() > 0}
-                    onOpenArchive={s.act.openArchive}
-                    onPick={s.act.pickPlace}
-                    onJump={s.act.jumpTo}
-                    onShowNewer={() => void s.act.loadNewer()}
-                    onShowOlder={() => void s.act.showOlder()}
-                    onLatest={() => void s.act.backToLatest()}
-                />
-                <Show when={props.onBackToConversation}>
-                    <Button tone="quiet" density="compact" icon="arrow-left" class="agent-history-back" onClick={() => props.onBackToConversation?.()}>
-                        {t("agentHistory.backToConversation")}
-                    </Button>
-                </Show>
-                <Show when={s.stale()}>
-                    <Button class="agent-history-jump-latest" onClick={() => void s.act.jumpToLatest()}>
-                        {t("agentHistory.jumpLatest")}
-                    </Button>
-                </Show>
-                <div class="agent-history-meta">
-                    {/* Explicit loading state first — without it the initial
-                        async window renders "no recorded history", which is
-                        indistinguishable from a genuinely empty agent
-                        (reagent P2 on PR #2509). */}
-                    {historyMetaText({
-                        loading: s.loading(),
-                        loadError: s.loadError(),
-                        mode: s.mode(),
-                        totalLines: s.totalLines(),
-                        historyOffset: s.historyOffset(),
-                        endLine: s.endLine(),
-                        withSpan: s.withSpan,
-                    })}
-                </div>
-            </div>
             <div class="agent-history-body" onWheel={s.act.onWheel}>
                 <AgentDocumentView
                     followingRef={(f) => s.setFollowingSource(() => f)}
-                    scrollToBottomRef={(fn) => (s.scrollToBottom = fn)}
+                    scrollToBottomRef={(fn) =>
+                        (s.scrollToBottom = (reason) => {
+                            fn(reason);
+                            // The latest, or a place they chose here: Up from the conversation is over.
+                            messageJump.rest();
+                            s.forgetLanding?.();
+                        })
+                    }
                     pageOlderRef={(fn) => (s.pageOlder = fn)}
                     documentNodes={s.docNodes}
                     documentStateAtom={[s.docState, s.setDocState]}
@@ -170,6 +141,7 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     <EarlierMessagesStatus phase={messageJump.phase} />
                 </div>
             </div>
+            <HistoryBar view={props} s={s} jump={messageJump} showNext={showNext} />
         </div>
     );
 }

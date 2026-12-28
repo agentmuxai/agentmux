@@ -10,10 +10,12 @@ use crate::agents::failure::{ROUTE_CREDITS_TITLE, STARTER_QUOTA_TITLE};
 use crate::backend::agent_state::{failure_of_block, StoredFailure};
 use crate::backend::obj::Block;
 
-/// A pane in a session whose reader writes to a store.
+/// A pane in a session whose reader writes to a store, broker and transcript.
 struct Pane {
     block_id: String,
     store: Arc<Store>,
+    broker: Arc<mps::Broker>,
+    filestore: Arc<FileStore>,
     controller: AcpController,
     reader: AcpStdoutReader,
     sent: mpsc::Receiver<String>,
@@ -27,19 +29,21 @@ fn pane(provider: &str) -> Pane {
 fn pane_with(provider: &str, cmd_env: Option<Value>) -> Pane {
     let block_id = uuid::Uuid::new_v4().to_string();
     let store = Arc::new(Store::open_in_memory().unwrap());
+    let broker = Arc::new(mps::Broker::new());
+    let filestore = Arc::new(FileStore::open_in_memory().unwrap());
     let mut block = Block { oid: block_id.clone(), ..Default::default() };
     block.meta.insert("agentProvider".into(), json!(provider));
     if let Some(env) = cmd_env {
         block.meta.insert("cmd:env".into(), env);
     }
     store.insert(&mut block).unwrap();
-    let controller = AcpController::new("tab".into(), block_id.clone(), None, None, None, None);
+    let controller = AcpController::new("tab".into(), block_id.clone(), Some(broker.clone()), None, Some(store.clone()), Some(filestore.clone()));
     let (tx, sent) = mpsc::channel(32);
     controller.set_session_for_test(tx, "sess-1");
     let reader = AcpStdoutReader {
         block_id_stdout: block_id.clone(),
-        broker_clone: None,
-        filestore_clone: None,
+        broker_clone: Some(broker.clone()),
+        filestore_clone: Some(filestore.clone()),
         inner_clone: controller.inner.clone(),
         health_clone: controller.health_monitor.clone(),
         rpc_id_clone: controller.next_rpc_id.clone(),
@@ -51,7 +55,7 @@ fn pane_with(provider: &str, cmd_env: Option<Value>) -> Pane {
         global_output_zone: None,
         watch: Default::default(),
     };
-    Pane { block_id, store, controller, reader, sent }
+    Pane { block_id, store, broker, filestore, controller, reader, sent }
 }
 
 impl Pane {
@@ -66,6 +70,19 @@ impl Pane {
 
     fn failure(&self) -> Option<StoredFailure> {
         failure_of_block(&self.store.must_get::<Block>(&self.block_id).unwrap())
+    }
+
+    fn failure_events(&self) -> Vec<Value> {
+        self.broker
+            .read_event_history(mps::EVENT_AGENT_FAILURE, &format!("block:{}", self.block_id), 10)
+            .into_iter()
+            .filter_map(|e| e.data)
+            .collect()
+    }
+
+    fn transcript(&self) -> String {
+        let bytes = self.filestore.read_file(&self.block_id, ACP_OUTPUT_SUBJECT).unwrap().unwrap_or_default();
+        String::from_utf8(bytes).unwrap()
     }
 }
 
@@ -157,6 +174,186 @@ async fn other_errors_store_nothing() {
         p.turn(("error", json!({ "code": -32603, "message": said })));
         assert_eq!(p.failure(), None, "{said}");
     }
+}
+
+/// A prompt error that is not a quota/sign-in failure still classifies like a failed Claude turn and publishes one
+/// live failure event so the pane offers Retry, without storing `agent:last_failure` in block meta.
+#[tokio::test]
+async fn a_plain_prompt_error_publishes_one_failure_event_without_storing_it() {
+    let mut p = pane("agy");
+    p.turn(("error", json!({ "code": -32000, "message": "stand-in refuses this." })));
+    assert_eq!(p.failure(), None);
+    let events = p.failure_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["code"], "unknown_non_zero");
+    assert_eq!(events[0]["title"], "Agent reported an error");
+    assert_eq!(events[0]["stderrTail"], "stand-in refuses this.");
+}
+
+/// A refused model/effort switch (`session/set_config_option`) on an idle pane is not a prompt error: it must
+/// publish no failure event and write no `TURN_ENDED_BY_ERROR` / `ATTEMPT_ENDED_BY_ERROR`.
+#[tokio::test]
+async fn a_refused_option_switch_on_an_idle_pane_does_not_end_a_turn_as_failed() {
+    let p = pane("agy");
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    p.controller.inner.lock().unwrap().option_switches.insert(77, (tx, None));
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 77, "error": { "code": -32603, "message": "model not allowed" } }).to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("\"stopReason\":\"notice\""), "closes the error text and settles the idle pane");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"attempt_error\""));
+}
+
+/// A refused model/effort switch when a queued prompt is flushed in the same `on_prompt_resolved` call (`next_in_flight`):
+/// writes `ATTEMPT_ENDED_BY_ERROR` (not `NON_TURN_ERROR_END`) so the pane stays working while the queued prompt runs.
+#[tokio::test]
+async fn a_refused_option_switch_with_a_queued_prompt_closes_the_attempt_without_settling_idle() {
+    let mut p = pane("agy");
+    let (tx, _rx) = tokio::sync::oneshot::channel();
+    {
+        let mut inner = p.controller.inner.lock().unwrap();
+        inner.option_switches.insert(77, (tx, None));
+        inner.pending_prompt = Some("queued".to_string().into());
+    }
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 77, "error": { "code": -32000, "message": "model not allowed" } }).to_string());
+
+    let queued_line = p.sent.try_recv().expect("queued prompt flushed");
+    assert!(queued_line.contains("queued"));
+    assert!(p.controller.health_monitor.is_active_turn(), "queued prompt is running");
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes error text without settling idle");
+    assert!(!p.transcript().contains("\"stopReason\":\"notice\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+
+    p.answer_line(&queued_line, "done");
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+}
+
+/// A refused handshake (`session/new`) has no outstanding prompt: no failure event is published.
+#[tokio::test]
+async fn a_refused_handshake_publishes_no_failure_event() {
+    let p = pane("agy");
+    p.controller.inner.lock().unwrap().session_request_id = Some(99);
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": 99, "error": { "code": -32603, "message": "handshake refused" } }).to_string());
+    assert!(p.controller.inner.lock().unwrap().session_failed);
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+}
+
+/// A busy error whose prompt was superseded by a newer message queued via `submit_input` (`Busy::Superseded`):
+/// the newer prompt is flushed and runs, no failure event is published, no `TURN_ENDED_BY_ERROR` is written, the
+/// error text itself stays in the transcript, and the newer prompt ends cleanly with `end_turn`.
+#[tokio::test]
+async fn a_superseded_busy_error_publishes_no_failure_event() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
+    // Person sent a newer message while the first was in flight (queued until the first resolves).
+    p.controller.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+    assert!(p.sent.try_recv().is_err(), "second prompt waits while first is in flight");
+
+    let busy_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
+    p.reader.handle_line(busy_err.to_string());
+
+    let second_line = p.sent.try_recv().expect("second prompt flushed when first resolved");
+    assert!(second_line.contains("second"));
+    assert!(p.controller.health_monitor.is_active_turn(), "second turn is running");
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("429 Too Many Requests"), "error text stays in the conversation");
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes the failed attempt's text/tools");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "no late failed end line over the running second turn");
+
+    p.answer_line(&second_line, "done");
+    assert!(p.failure_events().is_empty());
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+}
+
+/// A plain prompt error while a newer message is already queued via `submit_input`: the queued prompt is flushed
+/// and runs without being ended by a failure event or late `TURN_ENDED_BY_ERROR`, the error text stays in the
+/// transcript, and the newer turn ends cleanly with `end_turn`.
+#[tokio::test]
+async fn a_plain_error_with_a_queued_next_prompt_does_not_fail_the_new_turn() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
+    p.controller.submit_input(BlockInputUnion::data(b"second".to_vec())).unwrap();
+    assert!(p.sent.try_recv().is_err(), "second prompt waits while first is in flight");
+
+    let plain_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32000, "message": "stand-in refuses this." } });
+    p.reader.handle_line(plain_err.to_string());
+
+    let second_line = p.sent.try_recv().expect("second prompt flushed when first resolved");
+    assert!(second_line.contains("second"));
+    assert!(p.controller.health_monitor.is_active_turn(), "second turn is running");
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("stand-in refuses this."), "error text stays in the conversation");
+    assert!(p.transcript().contains("\"stopReason\":\"attempt_error\""), "closes the failed attempt's text/tools");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "no late failed end line over the running second turn");
+
+    p.answer_line(&second_line, "done");
+    assert!(p.failure_events().is_empty());
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
+}
+
+/// A failed `/compact` prompt (auto or manual) publishes no `AgentFailed` event: arming auto-retry on a failed
+/// compaction would resend the already-completed last user message.
+#[tokio::test]
+async fn a_failed_compaction_prompt_publishes_no_failure_event() {
+    let mut p = pane("agy");
+    crate::backend::context_reading::begin_acp_compaction(&p.block_id);
+    p.controller.submit_input(BlockInputUnion::data(b"/compact".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("a /compact prompt")).unwrap();
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "connection reset by peer" } }).to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+}
+
+/// An error answering a prompt srv itself cancelled (`srv_cancelled_prompts`) publishes no failure event.
+#[tokio::test]
+async fn a_cancelled_prompt_error_publishes_no_failure_event() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("a session/prompt")).unwrap();
+    let id = prompt["id"].as_u64().unwrap();
+    p.controller.srv_cancelled_prompts.lock().unwrap().insert(id);
+    p.reader.handle_line(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32603, "message": "cancelled" } }).to_string());
+    assert!(p.failure_events().is_empty());
+    assert_eq!(p.failure(), None);
+    assert!(p.transcript().contains("\"stopReason\":\"cancelled\""), "ends the cancelled turn without failed: true");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "must not mark a srv-cancelled turn as failed");
+}
+
+/// A busy JSON-RPC error that srv retries (`Busy::Retrying`): no `TURN_ENDED_BY_ERROR` and no failure event during
+/// the wait, the resend starts a new turn id as active, and its answer ends cleanly with `end_turn`.
+#[tokio::test(start_paused = true)]
+async fn a_retrying_busy_error_does_not_end_the_turn_as_failed_and_works_on_resend() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first_line = p.sent.try_recv().expect("first prompt");
+    let first: Value = serde_json::from_str(&first_line).unwrap();
+    let first_turn_id = p.controller.health_monitor.ledger().expect("first turn").turn_id;
+
+    let busy_err = json!({ "jsonrpc": "2.0", "id": first["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
+    p.reader.handle_line(busy_err.to_string());
+    assert!(p.failure_events().is_empty(), "no failure event while waiting to resend");
+    assert!(p.transcript().contains("\"stopReason\":\"retrying\""), "closes the failed attempt and settles idle during the wait");
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""), "must not write TURN_ENDED_BY_ERROR during the wait");
+
+    p.past_the_wait().await;
+    assert!(p.controller.health_monitor.is_active_turn(), "resend marks the turn active again");
+    let resend_turn_id = p.controller.health_monitor.ledger().expect("resend turn").turn_id;
+    assert!(resend_turn_id > first_turn_id, "resend starts a new turn id ({resend_turn_id} > {first_turn_id})");
+
+    assert_eq!(p.answer_sent("done"), first["params"]);
+    assert!(p.failure_events().is_empty());
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""));
+    assert!(!p.transcript().contains("\"stopReason\":\"error\""));
 }
 
 /// A turn that was cancelled, or ended in another error, says nothing about the balance.
@@ -478,4 +675,55 @@ async fn a_failed_turn_is_marked_before_its_end_is_published() {
     p.say_then_end("\u{26a0} Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 51h25m18s.");
     p.say_then_end("done");
     assert_eq!(*marked.lock().unwrap(), [true, true, false]);
+}
+
+/// When a busy wait finishes and resends the prompt, srv must publish `controllerstatus` (`turn_active: true`) before
+/// clearing `agent-api-retry` (`retry: null`): otherwise the frontend sees the retry clear while the pane still looks
+/// idle and releases a message typed during the wait ahead of the resent turn's answer.
+#[tokio::test(start_paused = true)]
+async fn a_busy_wait_publishes_turn_active_before_clearing_retry_state() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let prompt: Value = serde_json::from_str(&p.sent.try_recv().expect("first prompt")).unwrap();
+    let busy_err = json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "429 Too Many Requests" } });
+    p.reader.handle_line(busy_err.to_string());
+
+    let events = Arc::new(Mutex::new(Vec::<(String, Option<Value>)>::new()));
+    let sink = events.clone();
+    p.broker.add_observer(Arc::new(move |ev| {
+        sink.lock().unwrap().push((ev.event.clone(), ev.data.clone()));
+    }));
+
+    p.past_the_wait().await;
+    let resent = p.sent.try_recv().expect("resent prompt");
+    assert!(resent.contains("first"));
+
+    let recorded = events.lock().unwrap();
+    let active_pos = recorded.iter().position(|(name, data)| {
+        name == mps::EVENT_CONTROLLER_STATUS && data.as_ref().and_then(|d| d.get("turn_active")).and_then(Value::as_bool) == Some(true)
+    });
+    let cleared_pos = recorded.iter().position(|(name, data)| {
+        name == mps::EVENT_AGENT_API_RETRY && data.as_ref().and_then(|d| d.get("retry")).is_some_and(Value::is_null)
+    });
+    assert!(active_pos.is_some(), "expected controllerstatus turn_active: true on resend: {recorded:?}");
+    assert!(cleared_pos.is_some(), "expected agent-api-retry clear on resend: {recorded:?}");
+    assert!(active_pos.unwrap() < cleared_pos.unwrap(), "turn_active: true must be published before retry clears: {recorded:?}");
+}
+
+/// An Antigravity 429 that arrives as an ordinary reply (`stopReason: "end_turn"`) writes `retrying` instead of
+/// `end_turn` while waiting, so the working row does not show as "Worked" during the wait; the resent turn's real
+/// reply ends with `end_turn`.
+#[tokio::test(start_paused = true)]
+async fn an_ordinary_reply_busy_warning_writes_retrying_not_end_turn() {
+    let mut p = pane("agy");
+    p.controller.submit_input(BlockInputUnion::data(b"work".to_vec())).unwrap();
+    let first = p.answer_sent(VERTEX_BUSY);
+    assert!(p.sent.try_recv().is_err(), "it waits before sending again");
+    let during_wait = p.transcript();
+    assert!(during_wait.contains("\"stopReason\":\"retrying\""), "wait writes retrying: {during_wait}");
+    assert!(!during_wait.contains("\"stopReason\":\"end_turn\""), "wait must not write end_turn: {during_wait}");
+
+    p.past_the_wait().await;
+    assert_eq!(p.answer_sent("done"), first, "the same prompt");
+    assert!(p.transcript().contains("\"stopReason\":\"end_turn\""), "resent turn ends cleanly");
 }

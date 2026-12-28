@@ -18,11 +18,11 @@ use crate::backend::reactive::{get_global_handler, SenderDelivery};
 use crate::backend::storage::filestore::FileStore;
 use crate::test_support::ran_in_own_process;
 
-const LEAD_BLOCK: &str = "block-agenty";
+pub(super) const LEAD_BLOCK: &str = "block-agenty";
 const NOTE: &str = "[AgentMux] A message from drone to Beeb is waiting for you (id m-1,";
 
 /// AgentY, who reads for Beeb, in an open pane with a running process that is between turns.
-struct IdleLead {
+pub(super) struct IdleLead {
     controller: Arc<PersistentSubprocessController>,
     stdin: tokio::sync::mpsc::Receiver<String>,
     broker: Arc<Broker>,
@@ -37,7 +37,7 @@ fn pane_of(store: &Store, agent: &str, block: &str) {
 
 impl IdleLead {
     /// Called inside the runtime, as srv's start does.
-    fn open() -> IdleLead {
+    pub(super) fn open() -> IdleLead {
         let store = Arc::new(Store::open_in_memory().unwrap());
         for (id, name, slug, block) in [("uid-beeb", "Beeb", "beeb", "block-beeb"), ("uid-agenty", "AgentY", "agenty", LEAD_BLOCK)] {
             let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 1, "");
@@ -68,7 +68,7 @@ impl IdleLead {
     }
 
     /// What the lead's process read next, if anything within `wait`.
-    fn reads(&mut self, wait: Duration) -> Option<String> {
+    pub(super) fn reads(&mut self, wait: Duration) -> Option<String> {
         let until = Instant::now() + wait;
         while Instant::now() < until {
             if let Ok(line) = self.stdin.try_recv() {
@@ -97,7 +97,7 @@ fn audited() -> usize {
     get_global_handler().get_audit_log(20).iter().filter(|e| e.success && e.outcome.as_deref() == Some("system_note")).count()
 }
 
-fn within_five_seconds(is: impl Fn() -> bool) -> bool {
+pub(super) fn within_five_seconds(is: impl Fn() -> bool) -> bool {
     let until = Instant::now() + Duration::from_secs(5);
     while Instant::now() < until {
         if is() {
@@ -108,7 +108,7 @@ fn within_five_seconds(is: impl Fn() -> bool) -> bool {
     is()
 }
 
-fn a_message_for_beeb() -> Arrival {
+pub(super) fn a_message_for_beeb() -> Arrival {
     Arrival {
         block_id: "block-beeb".into(),
         sender: "drone".into(),
@@ -121,7 +121,7 @@ fn a_message_for_beeb() -> Arrival {
     }
 }
 
-fn runtime() -> tokio::runtime::Runtime {
+pub(super) fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap()
 }
 

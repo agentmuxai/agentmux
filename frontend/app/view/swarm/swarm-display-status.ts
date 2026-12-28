@@ -4,8 +4,18 @@
 /** What the Swarm shows an agent doing, derived from its turn phase (moved out of swarm-view.tsx). */
 import { getBlockTurnPhase } from "@/app/store/agentActivity";
 
+// `error` is a turn that failed in this window, shown at rest as idle; `crashed` is srv's `error` for the agent.
 export type AgentDisplayStatus =
-    "working" | "tools" | "stopping" | "idle" | "error" | "disconnected" | "unknown" | "interrupted";
+    | "working"
+    | "tools"
+    | "stopping"
+    | "idle"
+    | "stopped"
+    | "crashed"
+    | "error"
+    | "disconnected"
+    | "unknown"
+    | "interrupted";
 
 /**
  * `turn_active` is turn-precise (from the health monitor on the NDJSON stream) but only meaningful

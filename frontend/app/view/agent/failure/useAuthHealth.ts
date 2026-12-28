@@ -166,7 +166,7 @@ export function useAuthHealth(opts: {
             recheck: opts.status.recheckAuthAfterBind,
             stillBlocked: () => opts.status.canRetry() || deps.failureCode() === "auth",
             sleep: deps.sleep,
-            onHealthy: declareAuthHealthy,
+            onHealthy: () => declareAuthHealthy(),
         });
 
     const blocked = () => opts.status.canRetry() || deps.failureCode() === "auth";

@@ -72,31 +72,85 @@ pub(crate) fn stopped_on_purpose(block: &Block) -> bool {
 #[track_caller]
 pub(crate) fn record_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
     let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
-    {
-        let mut stopped = STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner());
-        if desired == DESIRED_STOPPED {
-            let at = std::panic::Location::caller();
-            tracing::info!(block_id, caller = %format!("{}:{}", at.file(), at.line()), "agent desired state set to stopped");
-            stopped.insert(block_id.to_string(), agentmux_common::time::now_ms_u64());
-            crate::backend::worker_failure_note::note_stopped(block_id);
-        } else {
-            stopped.remove(block_id);
-        }
+    if desired == DESIRED_STOPPED {
+        write_stopped(mstore, block_id, by_agentmux);
+    } else {
+        STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
+        write_desired(mstore, block_id, Some(desired), by_agentmux);
     }
-    write_desired(mstore, block_id, desired, by_agentmux);
 }
 
-fn write_desired(mstore: &Store, block_id: &str, desired: &str, by_agentmux: Option<&str>) {
+/// Record a `stopped`, with `DESIRED_WRITE` held. Returns when it was decided (unix ms).
+#[track_caller]
+fn write_stopped(mstore: &Store, block_id: &str, by_agentmux: Option<&str>) -> u64 {
+    let caller = std::panic::Location::caller();
+    tracing::info!(block_id, caller = %format!("{}:{}", caller.file(), caller.line()), by_agentmux, "agent desired state set to stopped");
+    let at = agentmux_common::time::now_ms_u64();
+    STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner()).insert(block_id.to_string(), at);
+    crate::backend::worker_failure_note::note_stopped(block_id);
+    write_desired(mstore, block_id, Some(DESIRED_STOPPED), by_agentmux);
+    at
+}
+
+/// What a stop that has begun wrote over ([`begin_stop`]), for [`undo_stop`].
+pub(crate) struct BeforeStop {
+    desired: Option<String>,
+    by_agentmux: Option<String>,
+    stopped_at: Option<u64>,
+    /// When this stop was recorded: another time on record is a newer decision.
+    at: u64,
+}
+
+/// Record the agent as stopped just before its process is, with `by_agentmux` when AgentMux decided it by itself. Not
+/// after the stop: a message that comes while it is still at work starts the agent, which would then be recorded as stopped.
+#[track_caller]
+pub(crate) fn begin_stop(state: &AppState, block_id: &str, by_agentmux: Option<&str>) -> BeforeStop {
+    let before = {
+        let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let block = state.mstore.get::<Block>(block_id).ok().flatten();
+        let recorded = |key| block.as_ref().map(|b| obj::meta_get_string(&b.meta, key, "")).filter(|v| !v.is_empty());
+        BeforeStop {
+            desired: recorded(META_DESIRED),
+            by_agentmux: recorded(META_STOPPED_BY_AGENTMUX),
+            stopped_at: stopped_at_ms(block_id),
+            at: write_stopped(&state.mstore, block_id, by_agentmux),
+        }
+    };
+    blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+    before
+}
+
+/// The stop failed: the agent is wanted as it was before it, unless something was recorded since.
+pub(crate) fn undo_stop(state: &AppState, block_id: &str, before: BeforeStop) {
+    {
+        let _deciding = DESIRED_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        {
+            let mut stopped = STOPPED_THIS_RUN.lock().unwrap_or_else(|e| e.into_inner());
+            if stopped.get(block_id) != Some(&before.at) {
+                return;
+            }
+            match before.stopped_at {
+                Some(at) => stopped.insert(block_id.to_string(), at),
+                None => stopped.remove(block_id),
+            };
+        }
+        write_desired(&state.mstore, block_id, before.desired.as_deref(), before.by_agentmux.as_deref());
+    }
+    blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, block_id);
+}
+
+/// `None` removes what is recorded.
+fn write_desired(mstore: &Store, block_id: &str, desired: Option<&str>, by_agentmux: Option<&str>) {
     let mut meta = obj::MetaMapType::new();
     meta.insert(META_DESIRED.to_string(), json!(desired));
     meta.insert(META_STOPPED_BY_AGENTMUX.to_string(), json!(by_agentmux));
-    if desired != DESIRED_STOPPED {
+    if desired.is_some_and(|d| d != DESIRED_STOPPED) {
         meta.insert(super::agent_open::HELD_META_KEY.to_string(), json!(null));
     }
     if let Err(e) = crate::server::service::update_object_meta(mstore, &format!("block:{block_id}"), &meta) {
         tracing::warn!(block_id, desired, "could not record the agent's desired state: {e}");
     }
-    if desired == DESIRED_RUNNING {
+    if desired == Some(DESIRED_RUNNING) {
         // It hears now how its requests to the person ended while it was stopped.
         crate::backend::vault::request_notes::on_started(block_id);
     }
@@ -114,8 +168,19 @@ pub(crate) fn set_running_unless_stopped_since(mstore: &Store, block_id: &str, s
         }
         stopped.remove(block_id);
     }
-    write_desired(mstore, block_id, DESIRED_RUNNING, None);
+    write_desired(mstore, block_id, Some(DESIRED_RUNNING), None);
     true
+}
+
+/// Whether the agent of `block`, whose pane was just shown, runs again. A resync that could not resume it is no error: it
+/// leaves a controller that waits for the next message, so only the controller's own status says that a process runs.
+pub(crate) fn runs_when_shown(block: &Block) -> bool {
+    let Some(controller) = blockcontroller::get_controller(&block.oid) else { return false };
+    if controller.controller_type() == blockcontroller::BLOCK_CONTROLLER_SUBPROCESS {
+        // One process per turn: with none it is idle, not stopped (`agent_state::decide`), unless the agent is open in another pane.
+        return !blockcontroller::core::closed_for_another_pane(&block.meta);
+    }
+    controller.get_runtime_status().shellprocstatus == blockcontroller::STATUS_RUNNING
 }
 
 /// The desired state a block records, if any.
@@ -391,6 +456,21 @@ pub(crate) async fn start_agent(state: &AppState, agent_id: &str) -> Result<Stri
     // A start over the cap (or the host's commit limit) stops an idle agent with no view, or is refused.
     crate::server::agent_lifecycle::admit_start(state, agent_id).await?;
     start_admitted(state, agent_id).await
+}
+
+/// [`start_agent`] for Start pressed in `pane`. When the agent runs in another pane, or is started in one, nothing would change
+/// where the person looks: `pane` then says where the agent is. One that runs is not admitted again, which could stop another.
+pub(crate) async fn start_agent_from(state: &AppState, agent_id: &str, pane: Option<&str>) -> Result<String, String> {
+    use blockcontroller::{one_live_pane, persistent};
+    let has_it = match pane.and_then(|pane| one_live_pane::had_by(&state.mstore, pane)) {
+        Some(other) => other,
+        None => start_agent(state, agent_id).await?,
+    };
+    if let Some(pane) = pane.filter(|pane| *pane != has_it) {
+        let refusal = persistent::held_elsewhere_error(&has_it, false);
+        one_live_pane::tell(pane, &refusal, &Some(state.mstore.clone()), &Some(state.event_bus.clone()), Some(&*state.broker));
+    }
+    Ok(has_it)
 }
 
 /// [`start_agent`] that never stops another agent to make room: over the cap or the commit limit it is

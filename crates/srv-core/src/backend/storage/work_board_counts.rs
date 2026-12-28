@@ -16,6 +16,7 @@ use super::StoreError;
 /// reading or attaching any card fields.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BoardNeedRow {
+    pub id: String,
     pub state: String,
     pub claimed_by: String,
     pub claimed_by_uid: String,
@@ -61,7 +62,7 @@ impl Store {
             ensure_card(&conn, id, now_ms)?;
         }
         let sql = format!(
-            "SELECT q.state, q.claimed_by, q.claimed_by_uid, c.board_id
+            "SELECT q.state, q.claimed_by, q.claimed_by_uid, c.board_id, q.id
                FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
               WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
               ORDER BY q.updated_at DESC
@@ -77,6 +78,7 @@ impl Store {
                 claimed_by: r.get(1)?,
                 claimed_by_uid: r.get(2)?,
                 board_id: r.get(3)?,
+                id: r.get(4)?,
             })
         })?;
         let mut out = Vec::new();

@@ -25,10 +25,15 @@ const nameOf = (providerId: string): string => NAMED[providerId] ?? providerId;
  * The chip's text and its hover for a signed-in account of `providerId` whose address is unknown: the composer says an
  * account is there and that its address is what is missing ("Muse account (email unknown)"), for every harness.
  */
-export function unknownAccount(providerId: string | undefined): { label: string; why: string } {
-    if (!providerId) return { label: t("composerStrip.accountUnknownBare"), why: t("composerStrip.signedInProvider") };
+export function unknownAccount(providerId: string | undefined): { label: string; why: string; name: string } {
+    if (!providerId) return { label: t("composerStrip.accountUnknownBare"), why: t("composerStrip.signedInProvider"), name: "" };
     const provider = nameOf(providerId);
-    return { label: t("composerStrip.accountUnknown", { provider }), why: t("composerStrip.accountUnknownWhy", { provider }) };
+    return { label: t("composerStrip.accountUnknown", { provider }), why: t("composerStrip.accountUnknownWhy", { provider }), name: provider };
+}
+
+/** The chip's text for a sign-in that has no address and can be given one. */
+export function addAddressLabel(providerId: string | undefined): string {
+    return t("composerStrip.accountAddEmail", { provider: unknownAccount(providerId).name });
 }
 
 /**
@@ -37,6 +42,9 @@ export function unknownAccount(providerId: string | undefined): { label: string;
  * narrow chip still reads as a word or a statement and not half a sentence ("Copilot (no em…"). The hover says the rest.
  */
 export function fitChipLabel(label: string, room: number, providerId: string | undefined): string {
+    if (label.length > room && label === addAddressLabel(providerId)) {
+        return middleTruncate(t("composerStrip.accountAddEmailShort"), room);
+    }
     if (providerId && label === unknownAccount(providerId).label && label.length > room) {
         const provider = nameOf(providerId);
         const short = t("composerStrip.accountUnknownShort", { provider });

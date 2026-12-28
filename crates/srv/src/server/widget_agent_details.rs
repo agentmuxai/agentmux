@@ -57,7 +57,7 @@ pub(super) async fn details(st: &AppState, show_accounts: bool) -> Result<Value,
 /// The computers on the network that are the person's own. Discovery also sees another person's paired machine and a
 /// stranger's; neither is listed, nor is one that doesn't say which install it is.
 async fn own_computers(st: &AppState) -> Vec<LanInstance> {
-    let peers = one_per_instance(st.lan_discovery.get_all_instances());
+    let peers = one_per_instance(st.lan_discovery.listed_instances());
     let installs = peers.iter().map(|p| p.install_id.clone()).filter(|id| !id.is_empty()).collect();
     let own = own_installs(&mut *JUDGED.lock().await, installs, Instant::now(), |id| async move {
         super::lan_gate::classify::classify(st, &id).await.state.is_own_fleet()

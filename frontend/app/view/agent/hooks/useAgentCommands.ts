@@ -39,6 +39,7 @@ import {
     rememberRefusedSend,
     takeKeptIfSending,
 } from "../failure/refused-send";
+import { registerReturnedWords, wentWithAgent } from "../returned-words";
 import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
@@ -47,6 +48,7 @@ import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
+import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
 
 /**
  * How long a pending message can sit unacknowledged before the reducer
@@ -129,6 +131,8 @@ export interface UseAgentCommandsOptions {
      * mounted mid-turn could kill a turn it never saw end (#2338).
      */
     isBackendTurnConfirmedIdle: () => boolean;
+    /** Whether srv is currently waiting to retry a turn (Escape on an idle pane stops the wait). */
+    retrying?: () => boolean;
     /** The model-level backToPicker action, shared with the pane-frame
      *  header button so it lives in one place (AgentViewModel).
      *  See SPEC_AGENT_PANE_FOLLOWUPS_2026_04_13.md item #8. */
@@ -438,6 +442,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     });
     // Cleanups run newest first: this one takes what is held before the queue is cleared above.
     onCleanup(registerHeldPane(opts, s, () => void flushHeldMessages(opts, s)));
+    onCleanup(registerReturnedWords(opts.blockId, opts.model));
     onCleanup(() => {
         s.isDisposed = true;
         if (s.refreshRetryTimer) clearTimeout(s.refreshRetryTimer);
@@ -780,6 +785,7 @@ async function runBangCommand(opts: UseAgentCommandsOptions, s: CommandsState, c
         // them after every `!cmd`, `/help` or `/model`).
         if (!wasAlreadyWorking) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         // Bang commands are shell execs — they never resolve auth.
         restoreAuthFailureIfUnresolved(opts, call, false);
@@ -809,6 +815,7 @@ async function runSlashCommand(opts: UseAgentCommandsOptions, s: CommandsState, 
         // doesn't stay locked for the 30s watchdog window.
         if (!wasAlreadyWorking) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         restoreAuthFailureIfUnresolved(opts, call, authFailureClearedByCommand);
         return true;
@@ -817,6 +824,7 @@ async function runSlashCommand(opts: UseAgentCommandsOptions, s: CommandsState, 
         // No agent turn started; revert as in the bang path above.
         if (!wasAlreadyWorking) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         restoreAuthFailureIfUnresolved(opts, call, authFailureClearedByCommand);
         return true;
@@ -976,6 +984,7 @@ async function deliverToBackend(
     authFailureToPreserve: PaneFailure | null,
     /** The turn a held message was held during, for its flush. */
     joinsTurn?: number,
+    heldWhileBusy = false, // typed while the agent worked and held since: it goes after an agent that has left this pane
 ): Promise<void> {
     if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
 
@@ -984,7 +993,7 @@ async function deliverToBackend(
     // Re-check after the SetMetaCommand gap — see checkAuthGuard.
     if (!checkAuthGuard(opts, s, message, messageId, initiatesTurn, authFailureToPreserve)) return;
 
-    if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn))) return;
+    if (!(await postToBackend(opts, s, message, messageId, initiatesTurn, joinsTurn, heldWhileBusy))) return;
 
     if (!armExpiry) {
         // A held message has no expiry, so nothing else would end its "Sending" row if the acceptance event
@@ -1052,6 +1061,7 @@ function checkAuthGuard(
     });
     if (initiatesTurn) {
         opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        rollbackAgentActivitySummary(opts.blockId);
     }
     if (authFailureToPreserve) {
         // Re-dispatch the failure TurnStart cleared: its banner's
@@ -1103,6 +1113,7 @@ async function postToBackend(
     messageId: string,
     initiatesTurn: boolean,
     joinsTurn?: number,
+    heldWhileBusy = false,
 ): Promise<boolean> {
     // Awaited so the flush loop keeps submission order (#1484). The
     // cmd:args round-trip is done, so the 30s expiry below measures only
@@ -1121,7 +1132,9 @@ async function postToBackend(
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
+            ...(heldWhileBusy ? { held: true } : {}),
         });
+        wentWithAgent(messageId);
         s.attachmentsByMessage.delete(messageId);
         s.systemMessages.delete(messageId);
         // A copy of this message refused while both were on their way has now gone. One still kept after that is
@@ -1131,6 +1144,12 @@ async function postToBackend(
         if (!system) s.refusalRows.accepted(message, attachments, sentAt);
     } catch (err: any) {
         opts.log("error", err?.message ?? String(err), "error");
+        // srv had it although no answer came: it is in the message box of the pane the agent went to, and only there.
+        if (wentWithAgent(messageId)) {
+            s.attachmentsByMessage.delete(messageId);
+            s.systemMessages.delete(messageId);
+            return false;
+        }
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
         // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
         // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
@@ -1159,6 +1178,7 @@ async function postToBackend(
         // send failure must keep (#2318).
         if (initiatesTurn) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
         }
         return false;
     }
@@ -1267,6 +1287,7 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
     // "Working…": deliverToBackend's TurnStartFailed never runs.
     if (item.initiatedTurnOptimistically) {
         opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        rollbackAgentActivitySummary(opts.blockId);
     }
     // Restore the login banner TurnStart cleared, when this
     // item's snapshot caused the rejection and no live failure
@@ -1311,6 +1332,7 @@ function deliverHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: 
         /* initiatesTurn */ item.initiatedTurnOptimistically,
         /* authFailureToPreserve */ null,
         joinsTurn,
+        /* heldWhileBusy */ !item.initiatedTurnOptimistically,
     );
 }
 
@@ -1332,6 +1354,7 @@ function recallLatestHeld(opts: UseAgentCommandsOptions, s: CommandsState): { te
     // drops the banner (#2338).
     if (item.initiatedTurnOptimistically) {
         opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+        rollbackAgentActivitySummary(opts.blockId);
     }
     if (item.authFailureToPreserve && paneSnapshot(opts.blockId)?.failure?.data.code !== "auth") {
         raiseFailure(opts.model, {
@@ -1432,7 +1455,12 @@ function escapeOnEmptyComposer(opts: UseAgentCommandsOptions, s: CommandsState):
         void flushHeldMessages(opts, s);
         return true;
     }
-    return stopAgent(opts);
+    if (stopAgent(opts)) return true;
+    if (opts.retrying?.()) {
+        stopRetrying(opts);
+        return true;
+    }
+    return false;
 }
 
 /**

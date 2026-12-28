@@ -179,16 +179,17 @@ export interface StreamFlushQueue {
 }
 
 /**
- * A flush of start-up rows (a container coming up, a CLI install) for a pane with no turn waiting on
- * them. They are not the model working: a container agent's container is started before its first
- * message, and the pane must not read "Working…" (and queue what the user types) for that. With a turn
- * submitted or streaming they still count, so a long image pull is not taken for a hung turn.
+ * A flush of start-up rows (a container coming up, a CLI install) or inline error rows (such as a
+ * refused start written to the log after `TurnStartFailed` settled the pane) for a pane with no
+ * turn waiting on them. Neither is proof that the model is working, so they must not promote an
+ * idle or settled pane back to `Streaming` ("Working…"). With a turn submitted or streaming they
+ * still count, so a long image pull is not taken for a hung turn.
  */
 function idleNoticeOnly(model: AgentPaneModel, added: DocumentNode[], updated: DocumentNode[], other: number): boolean {
     const phase = model.state?.turnPhase?.kind;
     if (phase == null || phase === "Submitting" || phase === "Streaming" || phase === "Interrupting") return false;
     const nodes = [...added, ...updated];
-    return other === 0 && nodes.length > 0 && nodes.every((n) => n.type === "cli_notice");
+    return other === 0 && nodes.length > 0 && nodes.every((n) => n.type === "cli_notice" || n.type === "agent_error");
 }
 
 /**

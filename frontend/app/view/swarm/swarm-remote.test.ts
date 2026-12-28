@@ -130,8 +130,8 @@ describe("remoteChip", () => {
         expect(of("working")).toEqual(["working", false, "Working"]);
         expect(of("waiting")).toEqual(["working", true, "Waiting for an answer"]);
         expect(of("idle")).toEqual(["idle", false, "Idle"]);
-        expect(of("stopped")).toEqual(["idle", false, "Stopped"]);
-        expect(of("error")).toEqual(["error", false, "Exited with an error"]);
+        expect(of("stopped")).toEqual(["stopped", false, "Stopped"]);
+        expect(of("error")).toEqual(["crashed", false, "Exited with an error"]);
     });
 
     it("shows nothing for no state, an unknown state, or a stale section", () => {

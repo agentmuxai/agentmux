@@ -37,6 +37,7 @@ use super::{
     STATUS_INIT, STATUS_RUNNING,
 };
 use super::core;
+use super::waiting_prompt::WaitingPrompt;
 use super::meta_string_map;
 use super::health::TurnActivityTracker;
 use crate::backend::eventbus::EventBus;
@@ -54,6 +55,19 @@ pub const BLOCK_CONTROLLER_ACP: &str = "acp";
 /// `stopReason`; it can't tell from an error alone, which may answer only a
 /// mid-turn steering prompt while the first one still runs.
 const TURN_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"error"}}"#;
+/// Written after an error answering a prompt AgentMux itself cancelled
+/// (`srv_cancelled_prompts`): ends the turn and open tool calls without marking
+/// it failed.
+const TURN_ENDED_BY_CANCEL: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"cancelled"}}"#;
+/// Closes a failed attempt's text run and open tool calls in the transcript without ending the pane's turn or
+/// marking it failed (used when a queued next prompt is already in flight).
+const ATTEMPT_ENDED_BY_ERROR: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"attempt_error"}}"#;
+/// Same as [`ATTEMPT_ENDED_BY_ERROR`], for a busy-retry wait: also lets the pane settle back to Idle during the wait
+/// after the error text flushes, without marking the turn failed.
+const ATTEMPT_RETRYING: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"retrying"}}"#;
+/// Closes a non-turn JSON-RPC error (e.g. a refused `session/set_config_option` on an idle pane) so the error text
+/// flushes and the pane settles back to Idle without marking a turn failed.
+const NON_TURN_ERROR_END: &str = r#"{"jsonrpc":"2.0","result":{"stopReason":"notice"}}"#;
 
 // ---- ACP v1 messages (SPEC_ACP_CLIENT_CONFORMANCE_2026_10_07.md) ----
 // Checked against @agentclientprotocol/sdk 0.26.0 (`PROTOCOL_VERSION = 1`).
@@ -222,13 +236,15 @@ pub(crate) struct PendingModelChoice {
 struct AcpInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     session_id: Option<String>,
     current_pid: Option<u32>,
     stdin_tx: Option<mpsc::Sender<String>>,
     kill_tx: Option<tokio::sync::oneshot::Sender<bool>>,
     /// First user prompt, deferred until session/create completes.
-    pending_prompt: Option<String>,
+    pending_prompt: Option<WaitingPrompt>,
     /// Whether `pending_prompt` holds a message whose send failed after a reservation was taken for it
     /// (`write_prompt`): a resubmission of the same words is a retry of that message, and the queued copy
     /// is dropped at the join instead of sent twice. Any other queued prompt is the person's own message,
@@ -405,7 +421,7 @@ impl AcpInner {
     /// `message` waits in the queue (`pending_prompt`) behind what is already there. A command is refused, not queued:
     /// what waits is joined into one prompt, and the person's `/compact` carries no mark. Decided here, under the lock
     /// the message is queued with, so the process or a model choice cannot change between the two.
-    fn queue(&mut self, message: String) -> Result<(), String> {
+    fn queue(&mut self, message: WaitingPrompt) -> Result<(), String> {
         if is_compact_command(&message) {
             return Err(SESSION_NOT_OPEN.to_string());
         }
@@ -415,26 +431,33 @@ impl AcpInner {
 
     /// Queue `message` and answer true while a local→hosted model choice is held: nothing is sent until the person
     /// picks (#49491).
-    fn hold_for_model_choice(&mut self, message: &str) -> Result<bool, String> {
+    fn hold_for_model_choice(&mut self, message: &WaitingPrompt) -> Result<bool, String> {
         if self.pending_model_choice.is_none() {
             return Ok(false);
         }
-        self.queue(message.to_string())?;
+        self.queue(message.clone())?;
         Ok(true)
     }
 
     /// [`Self::joined_with_queue`] for a prompt about to be sent: the text is kept as the last prompt, for the turn to be sent
     /// again when the provider says it is busy (`acp_busy`).
-    fn joined_to_send(&mut self, message: String) -> String {
+    fn joined_to_send(&mut self, message: WaitingPrompt) -> WaitingPrompt {
         // A retry of a message whose send failed and was queued (reported deferred, not sent) takes the
         // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
         // any other way is the person's own message; identical words then are a second message.
-        if self.pending_failed_write && self.pending_prompt.as_deref() == Some(message.as_str()) {
+        if self.pending_failed_write && self.pending_prompt.as_deref() == Some(&*message) {
             self.pending_prompt = None;
         }
         let text = self.joined_with_queue(message);
-        self.last_prompt = Some(text.clone());
+        self.last_prompt = Some(text.to_string());
         text
+    }
+
+    /// What `take` takes out of the queue.
+    fn take_waiting<W>(&mut self, take: impl Fn(&mut Option<WaitingPrompt>) -> Vec<W>) -> Vec<W> {
+        let taken = take(&mut self.pending_prompt);
+        self.pending_failed_write &= self.pending_prompt.is_some();
+        taken
     }
 
     fn peek_joined_with_queue(&self, message: &str) -> String {
@@ -447,14 +470,11 @@ impl AcpInner {
     }
 
     /// The queue, if any, followed by `message`, taken as one text.
-    fn joined_with_queue(&mut self, message: String) -> String {
+    fn joined_with_queue(&mut self, message: WaitingPrompt) -> WaitingPrompt {
         // Whatever was queued is being taken into a send or a new queueing now: it is no longer the
         // untouched failed-send copy a retry may dedup against.
         self.pending_failed_write = false;
-        match self.pending_prompt.take() {
-            Some(earlier) => format!("{earlier}\n\n{message}"),
-            None => message,
-        }
+        message.behind(self.pending_prompt.take())
     }
 }
 
@@ -535,6 +555,7 @@ impl AcpController {
             inner: Arc::new(Mutex::new(AcpInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 session_id: None,
                 current_pid: None,
@@ -591,6 +612,11 @@ impl AcpController {
     fn set_status(inner: &mut AcpInner, status: &str) {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
+        inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn get_status_snapshot(&self) -> BlockControllerRuntimeStatus {
@@ -720,10 +746,10 @@ impl AcpController {
     /// (`prompt_record`) once the agent has them; with no `record` nothing is stored.
     pub fn send_message_from(&self, message: String, message_id: Option<&str>, record: Option<&RecordOrigin>) -> Result<SendOutcome, String> {
         let words = record.map(|_| message.clone());
-        // What waits here is joined into one prompt, so another person's message is not kept waiting for a turn or a
-        // session: it could not be taken out again if they were removed.
+        // Another person's message is not kept waiting for a turn or a session: `drop_queued_from` does not look here if they
+        // are removed.
         let may_wait = !record.is_some_and(RecordOrigin::from_other_person);
-        let outcome = self.submit(BlockInputUnion::data(message.into_bytes()), may_wait)?;
+        let outcome = self.submit(BlockInputUnion::data(message.into_bytes()), record, may_wait)?;
         if let (Some(id), Some(broker)) = (message_id, self.broker.as_ref()) {
             super::publish_message_accepted(broker, &self.block_id, id);
         }
@@ -737,16 +763,16 @@ impl AcpController {
     /// [`Controller::send_input`], saying whether the agent has the message or it waits: for the pane to
     /// start (`Deferred`: no session yet) or for the turn in flight to end.
     fn submit_input(&self, input: BlockInputUnion) -> Result<SendOutcome, String> {
-        self.submit(input, true)
+        self.submit(input, None, true)
     }
 
     /// [`Self::submit_input`]; with `may_wait` false a message that would have to wait is refused instead.
-    fn submit(&self, input: BlockInputUnion, may_wait: bool) -> Result<SendOutcome, String> {
+    fn submit(&self, input: BlockInputUnion, record: Option<&RecordOrigin>, may_wait: bool) -> Result<SendOutcome, String> {
         let mut outcome = SendOutcome::Sent;
         if let Some(data) = input.input_data {
             // Raw input from the frontend — treat as a user message.
             // The frontend sends the user prompt as UTF-8 bytes.
-            let message = String::from_utf8_lossy(&data).to_string();
+            let message = WaitingPrompt::new(String::from_utf8_lossy(&data).to_string(), record.cloned());
             if message.trim().is_empty() {
                 return Ok(SendOutcome::Sent);
             }
@@ -759,7 +785,7 @@ impl AcpController {
             // The turn is reserved in the same lock hold that reads the session id, so `start_fresh_session`, which
             // checks for an idle turn under this lock, either sees the turn as active and refuses, or runs first and
             // leaves no session here, so the message below waits for the next launch (#47458).
-            let (session_id, prompt_id, message) = {
+            let (session_id, prompt_id, message, dropped_retry) = {
                 let mut inner = self.inner.lock().unwrap();
                 match inner.session_id.clone() {
                     Some(sid) => {
@@ -798,7 +824,9 @@ impl AcpController {
                         // What waited for a turn that has since ended goes ahead of this message in one prompt.
                         // `/compact` goes alone, as a command.
                         let message = if is_compact_command(&message) { inner.last_prompt = None; self.carries_compaction(prompt_id); message } else { inner.joined_to_send(message) };
-                        (sid, prompt_id, message)
+                        let dropped_retry = inner.busy_retry.take().is_some();
+                        if dropped_retry { inner.busy_retry_dropped = true; }
+                        (sid, prompt_id, message, dropped_retry)
                     }
                     None if inner.session_failed => {
                         return Err("The agent couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
@@ -821,7 +849,9 @@ impl AcpController {
                     }
                 }
             };
-            outcome = self.send_prompt(&session_id, prompt_id, message)?;
+            let send_result = self.send_prompt(&session_id, prompt_id, message);
+            if dropped_retry { crate::backend::agent_api_retry::clear_srv_retry(self.broker.as_deref(), &self.block_id); }
+            outcome = send_result?;
         }
 
         if let Some(sig) = input.sig_name {
@@ -891,7 +921,7 @@ impl AcpController {
         &self,
         inner: std::sync::MutexGuard<'_, AcpInner>,
         prompt_id: u64,
-        _message: String,
+        _message: WaitingPrompt,
         error: String,
     ) -> Result<SendOutcome, String> {
         drop(inner);
@@ -901,7 +931,7 @@ impl AcpController {
         Err(error)
     }
 
-    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: String) -> Result<SendOutcome, String> {
+    fn send_prompt(&self, session_id: &str, prompt_id: u64, message: WaitingPrompt) -> Result<SendOutcome, String> {
         let req = serde_json::json!({
             "jsonrpc": "2.0",
             "id": prompt_id,
@@ -919,7 +949,7 @@ impl AcpController {
 
     /// Write the prompt `prompt_id` to the agent's stdin. When that fails, the prompt is taken out of the
     /// outstanding set again and the turn is over unless another prompt is still in flight.
-    fn write_prompt(&self, prompt_id: u64, req: String, message: String) -> Result<SendOutcome, String> {
+    fn write_prompt(&self, prompt_id: u64, req: String, message: WaitingPrompt) -> Result<SendOutcome, String> {
         let send_result = {
             let inner = self.inner.lock().unwrap();
             if let Some(ref tx) = inner.stdin_tx {
@@ -971,7 +1001,7 @@ impl AcpController {
                     if !is_compact_command(&message) {
                         let queued_after_send_attempt = inner.pending_prompt.take();
                         inner.pending_prompt = Some(match queued_after_send_attempt {
-                            Some(queued) => format!("{message}\n\n{queued}"),
+                            Some(queued) => queued.behind(Some(message)),
                             None => message,
                         });
                         inner.pending_failed_write = true;
@@ -1161,7 +1191,7 @@ impl Controller for AcpController {
         if self.is_running() {
             return Ok(());
         }
-        crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
+        let _claim = super::one_live_pane::may_start(&self.mstore, &self.block_id, &block_meta)?;
         // Extract spawn config from block metadata
         let cmd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD, "");
         let cwd = super::super::obj::meta_get_string(&block_meta, super::META_KEY_CMD_CWD, "");
@@ -1272,6 +1302,7 @@ impl Controller for AcpController {
             // A change still waiting for the harness's answer ends now: dropping it tells its caller the agent stopped.
             inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
+            inner.stop_asked |= inner.kill_tx.is_some();
             let reservations = inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>();
             let refusal = refusal_check(&inner, reservations.len(), usage.as_ref());
             (inner.kill_tx.take(), reservations, usage, refusal)
@@ -1300,6 +1331,15 @@ impl Controller for AcpController {
 
     fn turn_tracker(&self) -> Option<Arc<TurnActivityTracker>> {
         Some(Arc::clone(&self.health_monitor))
+    }
+
+    fn take_waiting_typed(&self) -> Vec<String> {
+        self.inner.lock().unwrap().take_waiting(WaitingPrompt::take_typed)
+    }
+
+    fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
+        // Its record was written when it was queued (`send_message_from`).
+        self.inner.lock().unwrap().take_waiting(|waiting| WaitingPrompt::take_others(waiting, true))
     }
 
     fn cancel_turn(&self) -> Result<(), String> {

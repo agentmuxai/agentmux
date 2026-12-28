@@ -124,7 +124,7 @@ pub(crate) fn people_now(state: &AppState) -> Vec<Value> {
 /// within `classify`'s own budget.
 pub(crate) async fn peers_now(state: &AppState) -> Vec<Value> {
     let mut rows = Vec::new();
-    for peer in state.lan_discovery.get_all_instances() {
+    for peer in state.lan_discovery.listed_instances() {
         if peer.address.is_empty() {
             continue;
         }

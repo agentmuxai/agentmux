@@ -60,7 +60,6 @@ export function LoginPanels(part: Part): JSX.Element {
                 authProviderId={p.authProviderId}
                 launchPhase={p.status.launchPhase}
                 blockId={p.blockId}
-                agentName={p.agentName}
                 onKeyChosen={() => void p.status.startAfterKey()}
             />
 
@@ -240,6 +239,7 @@ function WorkingRowAnchor(part: Part): JSX.Element {
                     <AgentWorkingRow
                         loading={p.workingRowLoading()}
                         stopping={isStopping(p.paneModel.state.turnPhase)}
+                        failed={p.paneModel.state.turnPhase.kind === "Done" && p.paneModel.state.turnPhase.outcome === "errored"}
                         activitySummary={(minute(), readPaneSummary(p.block()?.meta))}
                         turnTokens={p.paneModel.state.turnTokens}
                         turnLedger={p.paneModel.state.turnLedger}

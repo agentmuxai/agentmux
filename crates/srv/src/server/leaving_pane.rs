@@ -1,0 +1,126 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+//! What the person typed in a pane while its agent goes to another one (`agent_move_here`).
+//!
+//! A message typed while the agent works waits in the pane's window, which sends it by itself once the turn ends. A move ends
+//! the turn, so that message would start the agent again in the pane it leaves. From the start of a move until its words are
+//! handed over, nothing typed starts anything there: it is kept here and goes to the message box the other waiting words go
+//! to. A window that is slower than the move says that it held the message, and that one goes after them.
+
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard};
+
+use super::agent_handlers::AgentTurnDeps;
+use super::held_input::Typed;
+use crate::backend::blockcontroller::{self, one_live_pane, persistent};
+use crate::backend::obj::{meta_get_string, Block};
+use crate::backend::rpc_types::CommandAgentInputData;
+use crate::sagas::return_typed;
+
+/// A pane its agent is leaving.
+struct Move {
+    /// The pane the agent goes to.
+    to: String,
+    /// What was typed since, each with the id it was sent with.
+    kept: Vec<(Option<String>, Typed)>,
+}
+
+static LEAVING: LazyLock<Mutex<HashMap<String, Move>>> = LazyLock::new(Default::default);
+
+fn leaving() -> MutexGuard<'static, HashMap<String, Move>> {
+    LEAVING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The agent of this pane is leaving it, until [`Leaving::hand_over`] has given everything.
+pub(crate) struct Leaving(String);
+
+impl Leaving {
+    pub(crate) fn start(from: &str, to: &str) -> Self {
+        leaving().entry(from.to_string()).or_insert_with(|| Move { to: to.to_string(), kept: Vec::new() });
+        Self(from.to_string())
+    }
+
+    /// Give `waiting`, and behind it what was typed here meanwhile, with `give`. What is typed while it is given goes as well,
+    /// after that: only once nothing is left is the pane an ordinary one again.
+    pub(crate) fn hand_over(self, mut waiting: Vec<Typed>, give: impl Fn(Vec<Typed>)) {
+        waiting.extend(self.take());
+        give(waiting);
+        loop {
+            let more = self.take_or_end();
+            if more.is_empty() {
+                return;
+            }
+            give(more);
+        }
+    }
+
+    fn take(&self) -> Vec<Typed> {
+        let kept = leaving().get_mut(&self.0).map(|m| std::mem::take(&mut m.kept)).unwrap_or_default();
+        kept.into_iter().map(|(_, typed)| typed).collect()
+    }
+
+    fn take_or_end(&self) -> Vec<Typed> {
+        let mut all = leaving();
+        if all.get(&self.0).is_some_and(|m| m.kept.is_empty()) {
+            all.remove(&self.0);
+        }
+        drop(all);
+        self.take()
+    }
+}
+
+impl Drop for Leaving {
+    fn drop(&mut self) {
+        leaving().remove(&self.0);
+    }
+}
+
+/// A message for pane `cmd.blockid`, before anything runs for it. `None`: the pane has its agent, and the message is an
+/// ordinary one. Otherwise nothing is to start there: srv has the message (`Ok`), or it was not the person's (`Err`).
+pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option<Result<(), String>> {
+    let persons = cmd.hidden != Some(true) && cmd.system != Some(true);
+    let typed = || Typed { text: cmd.message.clone(), files: cmd.attachments.clone().unwrap_or_default(), lost_files: false };
+    let kept = leaving().get_mut(&cmd.blockid).map(|going| {
+        if persons {
+            going.kept.push((cmd.message_id.clone(), typed()));
+        }
+        (going.to.clone(), going.kept.len())
+    });
+    if let Some((to, waiting)) = kept {
+        if !persons {
+            return Some(Err(persistent::held_elsewhere_error(&to, false)));
+        }
+        let ahead = waiting - 1;
+        tracing::info!(block_id = %cmd.blockid, to, ahead, "typed in a pane its agent is leaving: it goes with the agent");
+        if let Some(id) = &cmd.message_id {
+            // The window shows it as waiting, and not as taken by the agent.
+            blockcontroller::publish_message_queued(&deps.broker, &cmd.blockid, id, ahead);
+        }
+        return Some(Ok(()));
+    }
+    if !persons || cmd.held != Some(true) {
+        return None;
+    }
+    let to = went_to(deps, &cmd.blockid)?;
+    let box_of = deps.mstore.get::<Block>(&to).ok().flatten().map(|b| meta_get_string(&b.meta, "agentId", ""))?;
+    tracing::info!(block_id = %cmd.blockid, to, "held by the window of a pane its agent has left: it goes after the agent");
+    return_typed::hand_over(&deps.mstore, &deps.event_bus_gate, &deps.broker, &box_of, &cmd.blockid, &to, vec![typed()]);
+    Some(Ok(()))
+}
+
+/// The pane the agent of `block_id` is in now, when it is not this one any more.
+fn went_to(deps: &AgentTurnDeps, block_id: &str) -> Option<String> {
+    let runs_here = blockcontroller::get_controller(block_id).is_some_and(|c| c.get_runtime_status().shellprocstatus == blockcontroller::STATUS_RUNNING);
+    let block = deps.mstore.get::<Block>(block_id).ok().flatten().filter(|_| !runs_here)?;
+    one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(&deps.mstore, &block))
+}
+
+/// Take back the message sent as `message_id` that is kept for the pane the agent of `block_id` goes to.
+pub(crate) fn withdraw(block_id: &str, message_id: &str) -> bool {
+    let mut all = leaving();
+    let Some(going) = all.get_mut(block_id) else { return false };
+    let before = going.kept.len();
+    going.kept.retain(|(id, _)| id.as_deref() != Some(message_id));
+    going.kept.len() < before
+}

@@ -43,21 +43,21 @@ const EXIT_WAIT: Duration = Duration::from_secs(2);
 struct QueuedMessage {
     text: String,
     images: Vec<String>,
-    /// The person who sent it, when it is another person's: it goes with them if they are removed while it waits.
-    person: Option<String>,
-    /// srv's own notes appended to `text`.
-    notes: Vec<String>,
+    /// Who sent it, and srv's own notes appended to `text`. Another person's goes with them if they are removed while it waits.
+    record: Option<RecordOrigin>,
 }
 
 impl From<String> for QueuedMessage {
     fn from(text: String) -> Self {
-        Self { text, images: Vec::new(), person: None, notes: Vec::new() }
+        Self { text, images: Vec::new(), record: None }
     }
 }
 
 struct AppServerInner {
     proc_status: String,
     proc_exit_code: i32,
+    /// The last process was ended because it was asked to; cleared when one runs.
+    stop_asked: bool,
     status_version: i32,
     process: Option<Arc<AppServerProcess>>,
     session: Option<Arc<CodexAppServerSession>>,
@@ -75,6 +75,8 @@ pub struct AppServerController {
     filestore: Option<Arc<FileStore>>,
     health_monitor: Arc<TurnActivityTracker>,
     self_ref: Mutex<Option<Weak<Self>>>,
+    /// One start at a time: a message and the window that shows the pane can't both start it.
+    start_lock: Mutex<()>,
 }
 
 impl AppServerController {
@@ -91,6 +93,7 @@ impl AppServerController {
             inner: Arc::new(Mutex::new(AppServerInner {
                 proc_status: STATUS_INIT.to_string(),
                 proc_exit_code: 0,
+                stop_asked: false,
                 status_version: 0,
                 process: None,
                 session: None,
@@ -103,7 +106,24 @@ impl AppServerController {
             filestore,
             health_monitor: Arc::new(TurnActivityTracker::for_block(block_id, broker_for_turns.as_ref())),
             self_ref: Mutex::new(None),
+            start_lock: Mutex::new(()),
         }
+    }
+
+    /// Run the app server of the pane `block_meta` describes, in the block's process tracker.
+    fn spawn_tracked(&self, block_meta: &crate::backend::obj::MetaMapType) -> Result<Arc<AppServerProcess>, String> {
+        let mut command = self.command_from_meta(block_meta)?;
+        crate::backend::process_tracker::registry::place_spawn(&self.block_id, &mut command, true);
+        let process = Arc::new(AppServerProcess::spawn(command, AppServerLimits::default()).map_err(|error| error.to_string())?);
+        if let Some(pid) = process.pid() {
+            crate::backend::process_tracker::registry::track_spawned_agent(&self.block_id, pid);
+        }
+        let (runs, ended) = (super::one_live_pane::Process::started_in(&self.block_id), process.ended());
+        tokio::spawn(async move {
+            ended.await;
+            drop(runs);
+        });
+        Ok(process)
     }
 
     /// The store the Vault is opened from, for a `vault:<entry id>` held by a credential variable.
@@ -128,8 +148,26 @@ impl AppServerController {
             let mut inner = self.inner.lock().unwrap();
             inner.proc_status = status.to_string();
             inner.status_version += 1;
+            inner.stop_asked &= status != STATUS_RUNNING;
         }
         self.publish_status();
+    }
+
+    /// A turn that did not start is over. The process goes on, idle, unless it is gone: the status says which, as the check
+    /// for a second pane (`one_live_pane::runs_in`) and a window read it.
+    fn turn_did_not_start(&self) {
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.process.is_none() {
+                inner.proc_status = STATUS_DONE.to_string();
+            }
+            inner.status_version += 1;
+        }
+        self.publish_status();
+    }
+
+    pub(crate) fn exit_was_asked_for(&self) -> bool {
+        self.inner.lock().unwrap().stop_asked
     }
 
     fn publish_status(&self) {
@@ -378,7 +416,7 @@ impl AppServerController {
                             .pending_messages
                             .push_back(requeue_message);
                     } else {
-                        controller.set_status(STATUS_DONE);
+                        controller.turn_did_not_start();
                     }
                     tracing::warn!(
                         block_id = %controller.block_id,
@@ -403,9 +441,7 @@ impl AppServerController {
     /// sees each one (`localImage`), besides the numbered path list the words already hold.
     pub fn send_message_from(&self, message: String, images: Vec<String>, shown_by_pane: bool, record: Option<&RecordOrigin>) -> Result<(), String> {
         let words = record.map(|_| message.clone());
-        let person = record.filter(|r| r.from_other_person()).and_then(|r| r.origin.person.as_ref()).map(|p| p.id.clone());
-        let notes = record.map(|r| r.notes.clone()).unwrap_or_default();
-        self.queue_or_start_turn(QueuedMessage { text: message, images, person, notes })?;
+        self.queue_or_start_turn(QueuedMessage { text: message, images, record: record.cloned() })?;
         if let Some(words) = words {
             let records = super::prompt_record::PromptRecords { broker: self.broker.clone(), filestore: self.filestore.clone(), mstore: self.mstore.clone() };
             records.write(&self.block_id, &words, shown_by_pane, record);
@@ -417,7 +453,7 @@ impl AppServerController {
     pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.pending_messages.len();
-        inner.pending_messages.retain(|m| !m.person.as_ref().is_some_and(|id| person_ids.contains(id)));
+        inner.pending_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
         before - inner.pending_messages.len()
     }
 
@@ -468,10 +504,13 @@ impl AppServerController {
         let process = {
             let mut inner = self.inner.lock().unwrap();
             inner.session = None;
+            inner.stop_asked |= inner.process.is_some();
             inner.process.take()
         };
         let weak = self.self_ref.lock().unwrap().clone();
         if let Some(process) = process {
+            // Now, not at the exit: the caller tells the status next, and that is the last one a window hears.
+            self.health_monitor.cut_off_turn();
             tokio::spawn(async move {
                 let exit = process.shutdown(Duration::from_secs(2)).await;
                 let exit_code = match exit {
@@ -502,24 +541,18 @@ impl Controller for AppServerController {
         _rt_opts: Option<serde_json::Value>,
         _force: bool,
     ) -> Result<(), String> {
+        let _one_at_a_time = self.start_lock.lock().unwrap();
         if self.inner.lock().unwrap().process.is_some() {
             return Ok(());
         }
-        crate::backend::mcp_folder_rule::not_refused(&block_meta)?;
-        let mut command = self.command_from_meta(&block_meta)?;
-        crate::backend::process_tracker::registry::place_spawn(&self.block_id, &mut command, true);
-        let process = Arc::new(
-            AppServerProcess::spawn(command, AppServerLimits::default())
-                .map_err(|error| error.to_string())?,
-        );
-        if let Some(pid) = process.pid() {
-            crate::backend::process_tracker::registry::track_spawned_agent(&self.block_id, pid);
-        }
+        let _claim = super::one_live_pane::may_start(&self.mstore, &self.block_id, &block_meta)?;
+        let process = self.spawn_tracked(&block_meta)?;
         let process_for_task = process.clone();
         let weak = self.self_ref.lock().unwrap().clone();
         self.inner.lock().unwrap().process = Some(process.clone());
         self.health_monitor.note_spawned();
         self.set_status(STATUS_RUNNING);
+        super::one_live_pane::runs_here(&self.block_id, &self.mstore, &self.event_bus, self.broker.as_deref());
         tokio::spawn(async move {
             let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) else {
                 return;
@@ -606,8 +639,18 @@ impl Controller for AppServerController {
     fn take_waiting_typed(&self) -> Vec<String> {
         use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words};
         let mut words = Vec::new();
-        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| typed_words(&m.text, &m.notes, None));
+        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut words, |m| {
+            typed_words(&m.text, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), m.record.as_ref().map(|r| &r.origin))
+        });
         words
+    }
+
+    fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> {
+        use crate::backend::blockcontroller::{waiting_others::WaitingOther, waiting_typed::take_from};
+        let mut taken = Vec::new();
+        // Its record was written when it was queued (`send_message_from`).
+        take_from(&mut self.inner.lock().unwrap().pending_messages, &mut taken, |m| WaitingOther::of(&m.text, m.record.as_ref(), true));
+        taken
     }
 
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
@@ -828,7 +871,12 @@ mod tests {
     #[test]
     fn a_waiting_message_from_a_removed_person_is_dropped_and_no_other() {
         let controller = controller();
-        let message = |text: &str, person: Option<&str>| QueuedMessage { text: text.to_string(), images: Vec::new(), person: person.map(String::from), notes: Vec::new() };
+        let message = |text: &str, person: Option<&str>| {
+            use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation};
+            let mut origin = MessageOrigin::from_sender("an-agent");
+            origin.person = person.map(|id| OriginPerson { id: id.to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
+            QueuedMessage { text: text.to_string(), images: Vec::new(), record: Some(RecordOrigin::new(origin)) }
+        };
         {
             let mut inner = controller.inner.lock().unwrap();
             inner.pending_messages.push_back(message("theirs", Some("loc:pat")));
@@ -1047,6 +1095,26 @@ mod tests {
         controller.stop(true, STATUS_DONE).unwrap();
     }
 
+    /// A turn the App Server refuses is over, and its process is not: the pane still runs its agent, which the check for a second
+    /// pane reads from the status, and the next message starts a turn in the same process.
+    #[tokio::test]
+    async fn a_refused_turn_leaves_the_process_and_its_status_running() {
+        let (controller, _broker) = controller_with_broker();
+        controller.start(app_server_meta("refuses-turns"), None, false).unwrap();
+        assert!(wait_until(|| controller.inner.lock().unwrap().session.is_some(), Duration::from_secs(5)).await);
+        let process = controller.inner.lock().unwrap().process.clone().unwrap();
+        for _ in 0..2 {
+            controller.send_message("hello".to_string()).unwrap();
+            assert!(controller.health_monitor.is_active_turn());
+            assert!(wait_until(|| !controller.health_monitor.is_active_turn(), Duration::from_secs(5)).await, "the turn is over");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(controller.get_runtime_status().shellprocstatus, STATUS_RUNNING);
+            assert!(controller.inner.lock().unwrap().process.as_ref().is_some_and(|p| Arc::ptr_eq(p, &process)));
+        }
+        controller.stop(true, STATUS_DONE).unwrap();
+        assert_eq!(controller.get_runtime_status().shellprocstatus, STATUS_DONE);
+    }
+
     /// The watchdog's inputs: the status carries the spawn time (max-runtime
     /// limit) and each protocol frame stamps the last output (idle limit).
     #[tokio::test]
@@ -1257,6 +1325,27 @@ mod tests {
         );
 
         controller.stop(true, STATUS_DONE).unwrap();
+    }
+
+    /// A stop in the middle of a turn ends the turn: the last status told is replayed to a window that loads the pane later, which
+    /// else shows it working, and holds back what the pane has to say.
+    #[tokio::test]
+    async fn a_stop_in_a_turn_is_told_as_done_and_not_in_a_turn() {
+        for by_signal in [false, true] {
+            let (controller, broker) = controller_with_broker();
+            controller.start(app_server_meta("ready-for-turn"), None, false).unwrap();
+            assert!(wait_until(|| controller.inner.lock().unwrap().session.is_some(), Duration::from_secs(5)).await);
+            controller.health_monitor.set_active_turn(true);
+            if by_signal {
+                controller.send_input(BlockInputUnion { input_data: None, sig_name: Some("SIGINT".to_string()), term_size: None }, None).unwrap();
+            } else {
+                controller.stop(true, STATUS_DONE).unwrap();
+            }
+            let name = <crate::backend::mps_events::ControllerStatus as crate::backend::mps_events::Event>::NAME;
+            let last = broker.read_event_history(name, &format!("block:{}", controller.block_id), 1);
+            let told = last.last().and_then(|e| e.data.clone()).unwrap();
+            assert_eq!((&told["shellprocstatus"], told["turn_active"].as_bool().unwrap_or(false)), (&serde_json::json!(STATUS_DONE), false), "{told}");
+        }
     }
 
     /// ReAgent P2, PR #3215 (re-review): the send_input SIGINT/SIGTERM

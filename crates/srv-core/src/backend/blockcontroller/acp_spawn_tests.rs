@@ -312,7 +312,7 @@ fn local_choice_setup() -> (
     let c = AcpController::new("tab".into(), block_id.clone(), None, Some(bus.clone()), Some(store.clone()), None);
     let (tx, rx) = mpsc::channel(32);
     c.set_session_for_test(tx, "sess-1");
-    c.inner.lock().unwrap().pending_prompt = Some("hello".into());
+    c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
     let mut r = reader_of(&c);
     r.block_id_stdout = block_id.clone();
     r.mstore_clone = Some(store.clone());
@@ -558,7 +558,7 @@ async fn an_ordinary_queued_message_and_an_identical_later_one_both_go() {
         let mut inner = c.inner.lock().unwrap();
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("sess-1".into());
-        inner.pending_prompt = Some("hi".into());
+        inner.pending_prompt = Some("hi".to_string().into());
     }
     assert_eq!(c.submit_input(BlockInputUnion::data(b"hi".to_vec())).unwrap(), SendOutcome::Sent);
     assert_eq!(prompt_sent(&mut rx).1, "hi\n\nhi", "neither copy is dropped as a retry");
@@ -618,7 +618,7 @@ async fn the_flush_waits_while_a_prompt_is_in_flight() {
         let mut inner = c.inner.lock().unwrap();
         inner.stdin_tx = Some(tx);
         inner.session_id = Some("sess-1".into());
-        inner.pending_prompt = Some("queued".into());
+        inner.pending_prompt = Some("queued".to_string().into());
     }
     c.outstanding_prompt_ids.lock().unwrap().insert(9);
     reader_of(&c).flush_queued_prompt();
@@ -705,7 +705,7 @@ async fn a_queue_the_flush_cannot_enqueue_stays_queued() {
     let block = format!("acp-flush-{}", uuid::Uuid::new_v4());
     let (c, rx) = controller_in_session(&block);
     let r = reader_for(&c, &block);
-    c.inner.lock().unwrap().pending_prompt = Some("queued".into());
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string().into());
     drop(rx);
     r.flush_queued_prompt();
     assert_eq!(c.inner.lock().unwrap().pending_prompt.as_deref(), Some("queued"));
@@ -1191,7 +1191,7 @@ async fn a_cloud_agent_without_a_service_account_waits_for_the_projects_confirma
 #[tokio::test]
 async fn a_cloud_agents_queued_message_waits_for_the_confirmation_too() {
     let (c, mut rx) = unconfirmed_cloud_agent();
-    c.inner.lock().unwrap().pending_prompt = Some("queued".into());
+    c.inner.lock().unwrap().pending_prompt = Some("queued".to_string().into());
     c.outstanding_prompt_ids.lock().unwrap().insert(99);
     reader_of(&c).handle_line(json!({ "jsonrpc": "2.0", "id": 99, "result": { "stopReason": "end_turn" } }).to_string());
     assert!(rx.try_recv().is_err(), "nothing billed went out");
