@@ -165,6 +165,8 @@ export function useScrollMemo(opts: {
     zoom?: Accessor<number>;
     historyReady: Accessor<boolean>;
     scrollToRow: (nodeId: string, offsetPx: number) => void;
+    /** Counts the jumps to a row made in the list; without it there are none. */
+    jumps?: () => number;
 }): void {
     const { blockId } = opts;
     if (!blockId) return;
@@ -217,7 +219,8 @@ export function useScrollMemo(opts: {
         // After the restored rows' first layout, so the row has a position; then
         // on each frame for a while: the rows above it are measured over the next
         // frames, and a pane that no longer follows keeps nothing in place, so the
-        // row drifted (458 px in the lab). Input in the pane ends it at once.
+        // row drifted (458 px in the lab). Input in the pane ends it at once, and so does
+        // going elsewhere from outside the list: a jump (Up, a search) or the bottom (typing).
         const scroller = opts.scroller();
         let userMoved = false;
         const stop = (): void => {
@@ -227,9 +230,15 @@ export function useScrollMemo(opts: {
         for (const t of types) scroller?.addEventListener(t, stop, { passive: true, once: true });
         const until = performance.now() + RESTORE_HOLD_MS;
         let frames = 0;
+        let jumps = 0;
+        let away = false; // the row was gone to, which ends following
         const hold = (): void => {
+            if (frames > 0 && (opts.jumps?.() ?? 0) !== jumps) userMoved = true;
+            if (away && untrack(opts.following)) userMoved = true;
             if (userMoved) return;
             opts.scrollToRow(memo.nodeId, memo.offsetPx);
+            jumps = opts.jumps?.() ?? 0;
+            away = !untrack(opts.following);
             if (++frames < RESTORE_HOLD_MIN_FRAMES || (frames < RESTORE_HOLD_FRAMES && performance.now() < until)) requestAnimationFrame(hold);
             else for (const t of types) scroller?.removeEventListener(t, stop);
         };

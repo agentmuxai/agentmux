@@ -233,6 +233,8 @@ interface ListState {
     setFillStalled: Setter<boolean>;
     jumpToBottom: (reason?: string) => void;
     scrollToNode: (nodeId: string, offsetPx?: number, occurrence?: number, align?: ScrollAlign) => void;
+    /** How many jumps to a row there have been: a restored place that is still being held gives way to one (scroll-memo.ts). */
+    jumps: number;
     /** Lands a jump to a row the list has not measured yet (scroll/settle-on-node.ts); one at a time. */
     settleNode: NodeSettler | null;
 }
@@ -263,6 +265,7 @@ function createListState(props: AgentDocumentVirtualListProps): ListState {
         pinnedGeometry: null,
         input: NO_SCROLL_INPUT,
         settleNode: null,
+        jumps: 0,
         follow: null,
         stickyFrontierId: null,
         head: null,
@@ -910,6 +913,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
         if (!s.scrollRef) return;
         const idx = props.viewState.indexOf(nodeId);
         if (idx < 0) return;
+        if (offsetPx == null) s.jumps++; // with an offset it is the restored place itself
         s.settleNode?.cancel(); // a newer jump replaces the one still landing
         if (props.blockId) stopKeepingOnScreen(props.blockId);
         // Detach first, so no pin can pull the pane back while it scrolls there.
@@ -1410,7 +1414,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
     const searchPaint = useSearchPaint();
     useScrollObservers(props, s);
     useScrollCommands(props, s, () => searchPaint?.searched() ?? "");
-    useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: () => props.viewState.historyReady() || !!props.placeReady?.(), scrollToRow: s.scrollToNode });
+    useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: () => props.viewState.historyReady() || !!props.placeReady?.(), scrollToRow: s.scrollToNode, jumps: () => s.jumps });
     useListZoomAnchor(props, () => s.scrollRef, () => s.follow);
     useScrolledOffHolds(props, s);
     const handleScroll = useScrollHandling(props, s);

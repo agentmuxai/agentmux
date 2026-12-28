@@ -15,6 +15,7 @@ import { inFlowState, ROW_GAP_PX } from "@/app/store/agent-pane-layout/types";
 import { currentExpansion } from "./expansion-source";
 import { AgentDocumentVirtualList } from "./AgentDocumentVirtualList";
 import { createAgentViewState } from "./state";
+import type { ScrollCommand } from "../hooks/useScrollToNode";
 import { STREAMING_BUFFER_SIZE } from "../../../agent-model/streaming-buffer";
 import type { DocumentNode, DocumentState } from "../../../agent-model/types";
 
@@ -45,6 +46,7 @@ function resize(els: Element[]): void {
 
 const BID = "blk-scroll-memo";
 let viewStateRef: ReturnType<typeof createAgentViewState>;
+let scrollToBottom: (reason?: string) => void;
 const rowPx = new Map<string, number>();
 
 beforeEach(() => {
@@ -77,7 +79,7 @@ const emptyDocumentState = (): DocumentState => ({
 
 const md = (i: number): DocumentNode => ({ type: "markdown", id: `md${i}`, content: `text ${i}`, timestamp: i });
 
-function setup(count: number, placeReady?: () => boolean) {
+function setup(count: number, placeReady?: () => boolean, scrollCommand?: () => ScrollCommand | null) {
     const [view, setView] = createSignal<LayoutView | undefined>(undefined);
     registerPane(BID, { layout: setView, zoom: () => {} });
     const [nodes, setNodes] = createSignal<DocumentNode[]>(Array.from({ length: count }, (_, i) => md(i)));
@@ -86,12 +88,14 @@ function setup(count: number, placeReady?: () => boolean) {
     const [docState] = createSignal(emptyDocumentState());
     const utils = render(() => (
         <AgentDocumentVirtualList
+            scrollToBottomRef={(fn) => (scrollToBottom = fn)}
             blockId={BID}
             viewState={viewState}
             documentState={docState}
             layoutView={view}
             zoomFactor={() => 1}
             placeReady={placeReady}
+            scrollCommand={scrollCommand}
             tailPolicy="count"
             onToggleCollapse={() => {}}
             onTogglePin={() => {}}
@@ -151,5 +155,34 @@ describe("AgentDocumentVirtualList: the scroll position comes back after a reloa
         setReady(true);
         expect(to).toHaveBeenCalledWith(view()!.rows.find((r) => r.nodeId === "md5")!.start + 7);
         expect(document.querySelector("[data-animate]")).toBeNull();
+    });
+
+    // Up in the strip and typing are no input in the list itself: for as long as the row was held they were undone.
+    it("lets go of the row when the person goes elsewhere meanwhile: a jump, or the bottom", () => {
+        const frames: (() => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
+        const drawFrames = (n: number) => {
+            for (let i = 0; i < n; i++) frames.splice(0).forEach((f) => f());
+        };
+        for (const go of ["jump", "bottom"] as const) {
+            sessionStorage.setItem(`agentmux:scroll:${BID}`, JSON.stringify({ nodeId: "md5", offsetPx: 7 }));
+            const [command, setCommand] = createSignal<ScrollCommand | null>(null);
+            const { view, scroller } = setup(STREAMING_BUFFER_SIZE + 40, undefined, command);
+            dispatch(BID, { type: "Scrolled", scrollTop: 0, viewportPx: 300 });
+            const to = vi.fn();
+            Object.defineProperty(scroller(), "scrollTop", { configurable: true, get: () => 0, set: to });
+            viewStateRef.markHistoryReady();
+            drawFrames(2);
+            const held = view()!.rows.find((r) => r.nodeId === "md5")!.start + 7;
+            expect(to).toHaveBeenLastCalledWith(held);
+            if (go === "jump") setCommand({ nodeId: "md20", align: "top" } as ScrollCommand);
+            else scrollToBottom("typing");
+            to.mockClear();
+            drawFrames(4);
+            expect(to, go).not.toHaveBeenCalledWith(held);
+            cleanup();
+            unregisterPane(BID);
+            frames.length = 0;
+        }
     });
 });
