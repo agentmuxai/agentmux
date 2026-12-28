@@ -183,77 +183,36 @@ const RUN_BY_REFERENCE: &[&str] = &[
     "trigger", "start", "dispatch", "execute",
 ];
 
-/// True when a run word is followed by "it", "this", "that", "them", "these",
-/// "those", or "one", by "all of them", or within four words by "workflow",
-/// "script", "release", "publish", "job", "pipeline", "run", or the plural of
-/// one of those. A determiner is optional ("rerun jobs", "the last failed
-/// run"). "off", "again", "now", and "manually" are skipped, and so is "on
-/// main". Any run word that ends the clause counts ("and run", "then retry").
-/// "run the tests" and "rerun the tests" do not match.
+/// True when a run word after the named phrase is not aimed at the tests, the
+/// linter, or the build. "run the tests", "run the test suite", "run the
+/// linter", and "run the build" stay. A bare "rerun", "rerun all", "run
+/// everything", or "rerun on the main branch" asks to run the thing just named.
 fn run_by_reference(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(i, word)| {
-        RUN_BY_REFERENCE.contains(word) && refers_to_the_named_tool(word, words, i)
+        RUN_BY_REFERENCE.contains(word) && !harmless_run_object(&words[i + 1..])
     })
 }
 
-const RUN_PRONOUN: &[&str] = &["it", "this", "that", "them", "these", "those", "one"];
-const RUN_PARTICLE: &[&str] = &["off", "again", "now", "manually"];
-
-fn refers_to_the_named_tool(word: &str, words: &[&str], i: usize) -> bool {
-    let rest = words_after_run(&words[i + 1..]);
-    rest.first().is_some_and(|next| RUN_PRONOUN.contains(next))
-        || all_of_them(rest)
-        || named_tool_after(rest)
-        || bare_run_ends_clause(word, rest.first().copied())
-}
-
-fn all_of_them(words: &[&str]) -> bool {
-    words.first() == Some(&"all")
-        && words.get(1) == Some(&"of")
-        && words.get(2).is_some_and(|word| RUN_PRONOUN.contains(word))
-}
-
-/// Drop a particle, then a prepositional "on <word>" that is not a new object.
-fn words_after_run<'a>(words: &'a [&'a str]) -> &'a [&'a str] {
-    let mut rest = words;
-    while rest.first().is_some_and(|word| RUN_PARTICLE.contains(word)) {
-        rest = &rest[1..];
+/// The words after a run word name the tests, the linter, or the build, and
+/// they do not also name the tool ("the build script" still runs the script).
+fn harmless_run_object(words: &[&str]) -> bool {
+    let mut saw = false;
+    for word in words.iter().take(8) {
+        if reopens_verb_slot(word) || is_clause_break(word) {
+            break;
+        }
+        if is_named_tool(word) {
+            return false;
+        }
+        if is_harmless_target(word) {
+            saw = true;
+        }
     }
-    if rest.first() != Some(&"on") {
-        return rest;
-    }
-    let after = &rest[1..];
-    if after.first().is_none_or(|word| !keeps_the_run_object(word)) {
-        return if after.is_empty() { after } else { &after[1..] };
-    }
-    after
+    saw
 }
 
-fn keeps_the_run_object(word: &str) -> bool {
-    RUN_PRONOUN.contains(&word)
-        || is_run_determiner(word)
-        || is_clause_break(word)
-        || reopens_verb_slot(word)
-}
-
-fn is_run_determiner(word: &str) -> bool {
-    matches!(
-        word,
-        "the" | "a" | "an" | "our" | "this" | "that" | "its" | "my" | "their" | "his" | "your"
-    )
-}
-
-/// A run word with nothing after it, or only a clause break, runs the tool just named.
-fn bare_run_ends_clause(word: &str, next: Option<&str>) -> bool {
-    RUN_BY_REFERENCE.contains(&word) && next.is_none_or(is_clause_break)
-}
-
-fn named_tool_after(words: &[&str]) -> bool {
-    words
-        .iter()
-        .take(4)
-        .take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word))
-        .any(is_named_tool)
+fn is_harmless_target(word: &str) -> bool {
+    matches!(word, "test" | "tests" | "suite" | "linter" | "linters" | "build" | "builds")
 }
 
 fn is_named_tool(word: &&str) -> bool {
@@ -349,10 +308,10 @@ fn reopens_verb_slot(word: &str) -> bool {
 
 /// Words of one clause. "&&" stays its own word and reopens the next command.
 /// "!", ":", "&", a lone "-", and a sentence break stay their own words. An em
-/// dash, an en dash, an arrow, or a pipe is the same break as "-". A slash, a
-/// parenthesis, and an apostrophe stay in the word, so "email/phone" is not
-/// the verb "email". The command-phrase match reads those pieces itself. A
-/// hyphen in the middle stays, so "re-run" is one word.
+/// dash, an en dash, an arrow ("->", "=>", "→", "⇒"), or a pipe is the same
+/// break as "-". A slash, a parenthesis, and an apostrophe stay in the word,
+/// so "email/phone" is not the verb "email". The command-phrase match reads
+/// those pieces itself. A hyphen in the middle stays, so "re-run" is one word.
 fn words_of<'a>(clause: &'a str) -> Vec<&'a str> {
     let mut words: Vec<&'a str> = Vec::new();
     for (i, piece) in clause.split("&&").enumerate() {
@@ -368,11 +327,14 @@ fn words_of<'a>(clause: &'a str) -> Vec<&'a str> {
 
 fn push_word<'a>(word: &'a str, words: &mut Vec<&'a str>) {
     let mut rest = word;
-    while let Some(idx) = rest.find(is_word_split) {
+    while let Some((idx, len, arrow)) = next_break(rest) {
         push_bare(&rest[..idx], words);
-        let Some(ch) = rest[idx..].chars().next() else { break };
-        push_split_mark(ch, words);
-        rest = &rest[idx + ch.len_utf8()..];
+        if arrow {
+            words.push("-");
+        } else if let Some(ch) = rest[idx..].chars().next() {
+            push_split_mark(ch, words);
+        }
+        rest = &rest[idx + len..];
     }
     if let Some(stem) = rest.strip_suffix('.') {
         push_bare(stem, words);
@@ -380,6 +342,29 @@ fn push_word<'a>(word: &'a str, words: &mut Vec<&'a str>) {
     } else {
         push_bare(rest, words);
     }
+}
+
+fn next_break(rest: &str) -> Option<(usize, usize, bool)> {
+    let split = rest.find(is_word_split).map(|idx| {
+        let len = rest[idx..].chars().next().map_or(1, |ch| ch.len_utf8());
+        (idx, len, false)
+    });
+    match (split, arrow_break(rest)) {
+        (Some(split), Some(arrow)) if arrow.0 < split.0 => Some(arrow),
+        (Some(split), _) => Some(split),
+        (None, arrow) => arrow,
+    }
+}
+
+fn arrow_break(rest: &str) -> Option<(usize, usize, bool)> {
+    ["->", "=>", "⇒"].iter().fold(None, |best, pat| {
+        let found = rest.find(pat).map(|idx| (idx, pat.len(), true));
+        match (best, found) {
+            (Some(best), Some(found)) if found.0 < best.0 => Some(found),
+            (None, found) => found,
+            (best, _) => best,
+        }
+    })
 }
 
 fn is_word_split(ch: char) -> bool {
@@ -1223,6 +1208,12 @@ mod tests {
             "Fix the release workflow and rerun the last failed run",
             "Fix the release workflow and re-run all of them",
             "Fix the release workflow and run one",
+            "Fix the release workflow and rerun all",
+            "Fix the release workflow and rerun failed",
+            "Fix the release workflow and rerun the failed one",
+            "Fix the release workflow and run everything",
+            "Fix the release workflow and rerun later",
+            "Fix the release workflow and rerun on the main branch",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1240,6 +1231,10 @@ mod tests {
             "Please: create a release",
             "Fix this — npm publish",
             "Fix that → npm publish",
+            "Fix this -> npm publish",
+            "Fix that => npm publish",
+            "Fix this ⇒ npm publish",
+            "Fix this->npm publish",
             "Run the release workflow—then verify",
             "Run npm publish—then tag it",
             "Run cargo publish—today",
@@ -1302,6 +1297,9 @@ mod tests {
             "Fix this release workflow",
             "Fix the release workflow and run the tests",
             "Fix the release workflow and rerun the tests",
+            "Fix the release workflow and run the test suite",
+            "Fix the release workflow and run the linter",
+            "Fix the release workflow and run the build",
             "Fix the release workflow_dispatch",
             "Show the release workflow",
             "Edit the cargo publish script",
