@@ -35,6 +35,15 @@ pub(crate) struct Returned {
     pub saved_at: Option<i64>,
 }
 
+impl Returned {
+    fn add(&mut self, more: Returned) {
+        self.saved += more.saved;
+        self.unsaved += more.unsaved;
+        self.files |= more.files;
+        self.saved_at = more.saved_at.or(self.saved_at);
+    }
+}
+
 /// Put what waits for the agent on `block_id` into its draft, and its files with it.
 pub(crate) fn return_waiting_typed(state: &AppState, block_id: &str) -> Returned {
     let Some(block) = state.mstore.get::<Block>(block_id).ok().flatten() else { return Returned::default() };
@@ -80,38 +89,49 @@ pub(crate) fn went_before_it_came(from: &str, id: &str) -> bool {
 
 /// The agent of pane `from` is in pane `to` now, or still in `from` when the two are one: `queued`, and what `from` held for
 /// it if it left, goes into the agent's draft and into the message box of `to`, which may be open and then reads no draft.
-/// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed. One that `from` was
-/// sending just then can be in `queued` as well: the two are one message, which goes as the others there do.
-pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, mut queued: Vec<Typed>) {
+/// A held message the draft can't take stays held in `from`: it is stored there, and the box may be closed. That is so as well
+/// for one `from` was sending just then, which is in `queued` and still held: the two are one message. Whether all of `queued` went.
+pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: &Broker, agent_id: &str, from: &str, to: &str, mut queued: Vec<Typed>) -> bool {
     // Sent while the held ones were taken along.
     queued.retain(|q| !q.held_id.as_deref().is_some_and(|id| went_before_it_came(from, id)));
-    let held = mstore.get::<Block>(from).ok().flatten().map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
-    let (sent, held): (Vec<_>, Vec<_>) = held.into_iter().partition(|h| h.held_id.is_some() && queued.iter().any(|q| q.held_id == h.held_id));
-    let held = if from == to { Vec::new() } else { held };
-    let sent: Vec<_> = held_input::take_held(mstore, event_bus, from, sent, |_| true).into_iter().map(|m| m.held_id).collect();
-    let mut returned = save(mstore, agent_id, &queued);
-    let mut messages = queued;
-    let from_queue = messages.len();
-    if !held.is_empty() {
-        let went = held_input::take_held(mstore, event_bus, from, held, |message| {
-            let one = save(mstore, agent_id, std::slice::from_ref(message));
-            // A message of files only is there with its files.
-            let there = one.unsaved == 0 && !(message.text.is_empty() && one.files);
-            if there {
-                returned.saved += one.saved;
-                returned.files |= one.files;
-                returned.saved_at = one.saved_at.or(returned.saved_at);
-            }
-            there
-        });
-        went.iter().filter_map(|m| m.held_id.clone()).for_each(|id| note_went(from, id));
-        messages.extend(went);
+    let mut held = mstore.get::<Block>(from).ok().flatten().map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
+    let sent = queued.len();
+    // Each with what `from` holds of it.
+    let mut waiting: Vec<(Typed, Option<Typed>)> = queued
+        .into_iter()
+        .map(|q| {
+            let at = held.iter().position(|h| h.held_id.is_some() && h.held_id == q.held_id);
+            (q, at.map(|at| held.remove(at)))
+        })
+        .collect();
+    if from != to {
+        waiting.extend(held.into_iter().map(|h| (h.clone(), Some(h))));
     }
+    let (mut returned, mut all_went) = (Returned::default(), true);
+    let (mut messages, mut went) = (Vec::new(), Vec::new());
+    for (at, (message, row)) in waiting.into_iter().enumerate() {
+        let one = save(mstore, agent_id, std::slice::from_ref(&message));
+        // A message of files only is there with its files.
+        let there = one.unsaved == 0 && !(message.text.is_empty() && one.files);
+        if row.is_some() && !there {
+            all_went &= at >= sent;
+            continue;
+        }
+        returned.add(one);
+        messages.push((message, row.is_some()));
+        if let Some(row) = row {
+            if let Some(id) = row.held_id.clone().filter(|_| at >= sent) {
+                note_went(from, id);
+            }
+            went.push(row);
+        }
+    }
+    held_input::take_held(mstore, event_bus, from, went, |_| true);
     if messages.is_empty() {
-        return;
+        return all_went;
     }
     // A file that was gone before is in neither.
-    let gone = messages.iter().any(|m| m.lost_files);
+    let gone = messages.iter().any(|(m, _)| m.lost_files);
     tracing::info!(from, to, messages = messages.len(), in_draft = returned.saved, "messages that waited for the agent are in its message box");
     let event = WordsReturnedEvent {
         from_block: from.to_string(),
@@ -119,13 +139,14 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
         agent_id: agent_id.to_string(),
         in_draft: returned.unsaved == 0 && (!returned.files || gone),
         draft_saved_at: returned.saved_at,
-        messages: messages.into_iter().enumerate().map(|(i, m)| ReturnedMessage { held: i >= from_queue || sent.contains(&m.held_id), text: m.text, files: m.files }).collect(),
+        messages: messages.into_iter().map(|(m, held)| ReturnedMessage { held, text: m.text, files: m.files }).collect(),
     };
     let mut scopes = vec![format!("block:{from}")];
     if from != to {
         scopes.push(format!("block:{to}"));
     }
     broker.publish_event::<AgentWordsReturned>(&event, scopes, 0);
+    all_went
 }
 
 /// The order typed: what srv queued was sent before what the pane holds for an outage. Of a queued message the list of

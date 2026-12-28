@@ -41,6 +41,16 @@ async fn send_with(state: &AppState, mut cmd: serde_json::Value, more: serde_jso
     agent_input(&AgentTurnDeps::from_state(state), &RpcContext::operator_for_tests(), serde_json::from_value(cmd).unwrap()).await
 }
 
+/// Pane `id` holds `row` for an outage.
+fn hold(state: &AppState, id: &str, agent: &Agent, row: serde_json::Value) {
+    state.mstore.set_person_text(id, "agent:held_input", Some(serde_json::json!({ "agentId": agent.uid, "messages": [row] }))).unwrap();
+}
+
+/// How many messages pane `id` holds for an outage.
+fn holds(state: &AppState, id: &str) -> usize {
+    crate::server::held_input::held_typed(&state.mstore.get::<Block>(id).unwrap().unwrap().meta).len()
+}
+
 const KINDS: [&str; 4] = ["acp", "msp", "app-server", "subprocess"];
 
 /// The agent in a turn in one pane, and a second pane that says so.
@@ -195,7 +205,8 @@ async fn without_a_move_a_held_message_is_like_any_other() {
 
 /// A message the pane held for an outage goes out by itself as the turn ends, so its send comes during the move or right after
 /// it, also from a window that has not stored yet that it is sending it. It is in the message box of the new pane once, the old
-/// pane holds it no more, and nothing starts there. `kept`: the agent's draft took it along; if not, it is held until its send.
+/// pane holds it no more, and nothing starts there. `kept`: the agent's draft took it along. If it can't, the send is refused,
+/// the old pane goes on holding it, and no box has it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
     let state = test_state();
@@ -210,7 +221,7 @@ async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
         let text = format!("{kind} {during} {kept}");
         let row = serde_json::json!({ "id": "held-1", "text": text, "heldAt": 1 });
         let sends = || send_with(&state, serde_json::json!({ "blockid": holder, "message": text, "message_id": "m1" }), serde_json::json!({ "held_id": "held-1" }));
-        state.mstore.set_person_text(&holder, "agent:held_input", Some(serde_json::json!({ "agentId": agent.uid, "messages": [row] }))).unwrap();
+        hold(&state, &holder, &agent, row);
         let moving = move_to(&state, &here);
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         if during {
@@ -219,14 +230,40 @@ async fn a_held_message_sent_as_its_agent_leaves_is_brought_along_once() {
         in_a_turn(&holder, false);
         moving.await.unwrap().unwrap();
         if !during {
-            sends().await.unwrap_or_else(|e| panic!("{text}: {e}"));
+            let sent = sends().await;
+            assert_eq!(sent.is_ok(), kept, "{text}: {sent:?}");
         }
-        assert_eq!(boxes(&told), [(here.clone(), text.clone())], "{text}");
-        let left = state.mstore.get::<Block>(&holder).unwrap().unwrap();
-        assert!(crate::server::held_input::held_typed(&left.meta).is_empty(), "{text}");
+        assert_eq!(boxes(&told), if kept { vec![(here.clone(), text.clone())] } else { vec![] }, "{text}");
+        assert_eq!(holds(&state, &holder), usize::from(!kept), "{text}");
         assert_ne!(status(&holder), "running", "{text}");
         let starts = if kind == "subprocess" { 1 } else { 2 };
         assert_eq!(agent.starts(starts).await, starts, "{text}");
         end(&[&here, &holder]);
+    }
+}
+
+/// A second pane only says that the agent is open in another one, and never had it. What it holds for an outage is refused and
+/// stays there, and is not put in the other pane's box. Once nothing runs the agent, it starts here with that message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_pane_the_agent_never_ran_in_holds_stays_there() {
+    let state = test_state();
+    let told = told(&state);
+    for kind in KINDS {
+        let Some((agent, holder, second)) = in_a_turn_there(&state, kind).await else { return };
+        state.mstore.agent_def_insert(&mut crate::backend::storage::agents::test_agent_def(&agent.uid, "Holder", "claude", "host", 1, "")).unwrap();
+        hold(&state, &second, &agent, serde_json::json!({ "id": "held-1", "text": "one", "heldAt": 1 }));
+        let sends = || send_with(&state, serde_json::json!({ "blockid": second, "message": "one", "message_id": "m1" }), serde_json::json!({ "held_id": "held-1" }));
+        let refused = sends().await.unwrap_err();
+        assert!(refused.contains("already open in another pane"), "{kind}: {refused}");
+        assert_eq!((boxes(&told), holds(&state, &second)), (vec![], 1), "{kind}");
+
+        blockcontroller::get_controller(&holder).unwrap().stop(true, "done").unwrap();
+        until_status(&holder, "done").await;
+        // Known by name only for the box above; a named agent needs an account to start.
+        state.mstore.agent_def_delete(&agent.uid).unwrap();
+        sends().await.unwrap_or_else(|e| panic!("{kind}, stopped: {e}"));
+        assert_eq!((agent.starts(2).await, status(&second).as_str()), (2, "running"), "{kind}");
+        assert_eq!(boxes(&told), [], "{kind}");
+        end(&[&holder, &second]);
     }
 }

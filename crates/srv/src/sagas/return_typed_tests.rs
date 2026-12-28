@@ -260,7 +260,8 @@ async fn held_messages_of_an_agent_without_a_draft_stay_held() {
 }
 
 /// The agent leaves while its pane is sending the message it held: the queue has that send, and the list still has the row. It is
-/// one message, also beside a queued one with the same words, when the draft has no room for it, and when the move failed.
+/// one message, also beside a queued one with the same words, and when the move failed. When the draft has no room for it, it
+/// stays held, where it is stored, and no box is told of it.
 #[tokio::test]
 async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
     let words = |long: bool| if long { "x".repeat(INPUT_HISTORY_MAX_TEXT / 2 + 1) } else { "same".to_string() };
@@ -277,11 +278,13 @@ async fn a_held_message_its_pane_was_sending_goes_once_and_is_held_no_more() {
         }
         let count = queued.len();
         let to = if moved { "pane-to" } else { from.as_str() };
-        hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, to, queued);
+        let went = hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, to, queued);
         let case = format!("long {long}, queued too {queued_too}, moved {moved}");
-        assert!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).is_empty(), "{case}");
+        let still_held = held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len();
+        assert_eq!((went, still_held), (!long, usize::from(long)), "{case}");
         let flags: Vec<bool> = told.lock().unwrap().iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.held)).collect();
-        assert_eq!(flags, if queued_too { vec![false, true] } else { vec![true] }, "{case}");
+        let wanted = [(queued_too, false), (!long, true)].into_iter().filter(|(told, _)| *told).map(|(_, held)| held);
+        assert_eq!(flags, wanted.collect::<Vec<_>>(), "{case}");
         let draft = state.mstore.input_draft_get("uid-r").unwrap().unwrap();
         assert_eq!(draft.matches(text.as_str()).count(), if long { 1 } else { count }, "{case}");
     }

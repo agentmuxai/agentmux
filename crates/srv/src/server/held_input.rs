@@ -58,7 +58,7 @@ fn held_messages<'a>(meta: &'a HashMap<String, Value>) -> Option<&'a Vec<Value>>
 }
 
 /// A message the person typed that nothing has run.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Typed {
     pub text: String,
     pub files: Vec<AttachmentRef>,
