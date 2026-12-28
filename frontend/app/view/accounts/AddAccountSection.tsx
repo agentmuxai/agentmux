@@ -17,8 +17,7 @@ import { modeLabel, type AuthMode, type ServiceTile } from "./accounts-catalog";
 import { AgentMuxConnectBody, type MuxBusController } from "./AgentMuxConnectPanel";
 import { PROVIDERS } from "@/app/view/agent/providers/catalog";
 import { ProviderGuideDetails, ProviderGuideInside } from "./ProviderGuideDetails";
-import { GoogleServiceConnect } from "./GoogleServiceConnect";
-import { SERVICES, type GoogleService } from "./google-services";
+import { GoogleConnectChoice } from "./GoogleConnectChoice";
 import { ProviderLoginPanel } from "./ProviderLoginPanel";
 import { guideFor, optionForMode, shown } from "./provider-guide";
 import { githubStatusLine } from "./github-account-copy";
@@ -52,10 +51,8 @@ function ModeChooser(props: {
 
 export function AddAccountSection(props: {
     tile: ServiceTile;
-    /** What the card is called, when it is not the tile's name (a Google service). */
+    /** What the card is called, when it is not the tile's name. */
     name?: string;
-    /** A Google service's card: the sign-in asks for just that service, instead of choosing how to connect. */
-    service?: GoogleService;
     model: IdentityViewModel;
     muxbus: MuxBusController;
     /** Collapse the section. */
@@ -63,13 +60,17 @@ export function AddAccountSection(props: {
 }): JSX.Element {
     const { tile, model } = props;
     const name = () => props.name ?? tile.displayName;
-    const scoped = props.service !== undefined;
+    // Google asks which service: each sign-in asks for that service's own access.
+    const google = tile.id === "google";
+    // The Google service picked, whose sign-in the section has become.
+    const [service, setService] = createSignal<string | null>(null);
+    const title = () => t("addAccount.connectName", { name: service() ?? name() });
     // A provider CLI's sign-in (Anthropic, OpenAI) is its own panel; every other choice is the account form,
     // preset to the provider and kind.
     const [mode, setMode] = createSignal<AuthMode | null>(null);
     const signInProvider = () => (tile.signIn && mode() === "oauth" ? PROVIDERS[tile.signIn.provider] : undefined);
-    // A Google service's sign-in has nothing to choose, and Google's guide is about the coding agents that sign in inside the agent.
-    const guide = scoped ? undefined : guideFor(tile.id);
+    // Google's guide is about the coding agents that sign in inside the agent, which its choices say themselves.
+    const guide = google ? undefined : guideFor(tile.id);
     // A way to connect says what it is in the guide's words; a tile with none keeps the generic two.
     const labelFor = (m: AuthMode) => {
         const o = optionForMode(guide, m);
@@ -94,7 +95,7 @@ export function AddAccountSection(props: {
         setMode(picked);
     };
     // A tile with one way to connect goes straight to it.
-    if (!scoped && tile.authModes.length === 1 && tile.id !== "agentmux") pick(tile.authModes[0]);
+    if (!google && tile.authModes.length === 1 && tile.id !== "agentmux") pick(tile.authModes[0]);
 
     // The form closing (saved or cancelled) collapses the section; collapsing it closes the form.
     createEffect(on(model.formOpenAtom, (open, wasOpen) => wasOpen && !open && props.onClose(), { defer: true }));
@@ -103,12 +104,12 @@ export function AddAccountSection(props: {
     onCleanup(() => openedForm && model.formOpenAtom() && model.addPresetAtom()?.provider === tile.id && model.cancelForm());
 
     return (
-        <div class="accounts-add-section" role="group" aria-label={t("addAccount.connectName", { name: name() })}>
+        <div class="accounts-add-section" role="group" aria-label={title()}>
             <div class="accounts-add-header">
                 <span class="account-tile-logo">
                     <ProviderLogo provider={tile.id} size={20} />
                 </span>
-                <span class="accounts-chooser-title">{t("addAccount.connectName", { name: name() })}</span>
+                <span class="accounts-chooser-title">{title()}</span>
                 <CloseButton tooltip={false} onClick={() => props.onClose()} />
             </div>
             <Show when={tile.id === "agentmux"}>
@@ -120,11 +121,10 @@ export function AddAccountSection(props: {
                 </div>
             </Show>
             <Show when={guide}>{(g) => <ProviderGuideInside guide={g()} />}</Show>
-            {/* A Google service asks for its own scopes and nothing else: no choice of how to connect. */}
-            <Show when={SERVICES.find((x) => x.service === props.service)}>
-                {(info) => <GoogleServiceConnect info={info()} onClose={() => props.onClose()} />}
+            <Show when={google}>
+                <GoogleConnectChoice onClose={() => props.onClose()} onService={setService} />
             </Show>
-            <Show when={!scoped && tile.id !== "agentmux" && tile.authModes.length > 0 && mode() === null}>
+            <Show when={!google && tile.id !== "agentmux" && tile.authModes.length > 0 && mode() === null}>
                 <ModeChooser modes={tile.authModes} label={labelFor} onPick={pick} />
             </Show>
             <Show when={signInProvider()}>

@@ -11,12 +11,12 @@
 import { Show, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button, StatusDot } from "@/app/element/ui";
+import { Button, StatusDot, type StatusTone } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { ProviderLogo } from "@/element/ProviderLogo";
+import type { ConnectorEntry, StateParts } from "./connector-entries";
 import "./connector-card.scss";
-import type { ConnectorEntry } from "./connector-entries";
 
 interface ConnectorCardProps {
     entry: ConnectorEntry;
@@ -129,15 +129,51 @@ function Control(props: ConnectorCardProps): JSX.Element {
     );
 }
 
+/**
+ * A state in parts (connector-card.scss): the dot, what comes first and the address on one side, the service names on
+ * the other. The " · " before the names is read but not drawn: the styles draw it, so none is left at a line's end.
+ */
+function Parts(props: { parts: StateParts; tone: StatusTone; label: string }): JSX.Element {
+    const p = () => props.parts;
+    return (
+        <>
+            <span class="connector-card-head" classList={{ "has-who": !!p().who }}>
+                <StatusDot tone={props.tone} label={props.label} />
+                <Show when={p().who} fallback={<span class="connector-card-lead">{p().lead}</span>}>
+                    <span class="connector-card-lead">{p().lead} · </span>
+                    <span class="connector-card-address" {...tip(p().who)}>
+                        {p().who}
+                    </span>
+                </Show>
+                <Show when={p().services}>
+                    <span class="connector-card-sep"> · </span>
+                </Show>
+            </span>
+            <Show when={p().services}>
+                <span class="connector-card-services">{p().services}</span>
+            </Show>
+        </>
+    );
+}
+
 export function ConnectorCard(props: ConnectorCardProps): JSX.Element {
     const e = () => props.entry;
     const text = (): JSX.Element => (
         <>
             <span class="connector-card-name">{e().name}</span>
-            <span class="connector-card-line" data-tone={e().connected ? e().tone : undefined}>
+            <span class="connector-card-line" classList={{ "has-parts": !!e().parts }} data-tone={e().connected ? e().tone : undefined}>
                 <Show when={e().connected} fallback={e().line}>
-                    <StatusDot tone={e().tone} label={e().state ?? ""} />
-                    {e().state}
+                    <Show
+                        when={e().parts}
+                        fallback={
+                            <>
+                                <StatusDot tone={e().tone} label={e().state ?? ""} />
+                                {e().state}
+                            </>
+                        }
+                    >
+                        {(parts) => <Parts parts={parts()} tone={e().tone} label={e().state ?? ""} />}
+                    </Show>
                 </Show>
             </span>
         </>
