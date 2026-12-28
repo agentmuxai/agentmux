@@ -145,6 +145,7 @@ pub(crate) fn note_queued(id: &str, copies: usize) {
 /// For tests of the layer above: a note about a failed try of the held message `id` is on its way.
 #[cfg(any(test, feature = "test-support"))]
 pub fn note_queued_for_test(id: &str) {
+    note_expected(id);
     note_queued(id, 1);
 }
 
