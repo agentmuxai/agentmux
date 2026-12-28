@@ -34,6 +34,7 @@ use crate::backend::agent_admission;
 use crate::backend::blockcontroller;
 use crate::backend::obj::{self, Block};
 use crate::sagas::pending_shutdown::Action;
+use crate::sagas::return_typed;
 
 /// How long the holder lets a turn in flight finish before killing it.
 const RELEASE_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
@@ -303,10 +304,11 @@ pub(crate) fn release_block(state: &AppState, block_id: &str, to: &str) -> Resul
     if !uid.is_empty() {
         agent_admission::hold_after_handover(&uid, to);
     }
-    let released = ctrl
-        .as_any()
-        .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
-        .is_some_and(|p| p.release_to_other_instance(std::time::Instant::now() + RELEASE_GRACE));
+    let persistent = ctrl.as_any().downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>();
+    // The stop empties its queue. The other instance has a message box of its own, so the words stay in this pane's.
+    let waiting = persistent.filter(|p| p.can_release()).map(|_| return_typed::take_queued(block_id)).unwrap_or_default();
+    let released = persistent.is_some_and(|p| p.release_to_other_instance(std::time::Instant::now() + RELEASE_GRACE));
+    return_typed::hand_over(&state.mstore, &state.event_bus, &state.broker, &uid, block_id, block_id, waiting);
     if !released {
         if !uid.is_empty() {
             agent_admission::clear_handover_hold(&uid);

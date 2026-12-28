@@ -15,7 +15,7 @@ use serde_json::{json, Value};
 use super::site::{Site, COOKIE, STORED};
 use super::PANE;
 use crate::browser_api::act::{self, SnapshotReq};
-use crate::browser_api::cdp::CdpSession;
+use crate::browser_api::cdp::{subscribe, CdpSession};
 use crate::browser_api::read_script::{Limits, ReadReq};
 use crate::browser_api::{page_state, read_script, watch};
 use crate::state::AppState;
@@ -439,6 +439,8 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
     c.a_script_that_never_ends_is_ended().await;
+    c.a_field_no_script_can_reach_stops_a_look().await;
+    c.a_page_that_changes_all_the_time_doesnt_send_its_changes().await;
     c.a_watch_names_the_line().await;
     c.a_page_with_a_strict_policy_is_looked_at_too().await;
     c.a_watch_of_a_still_page_and_one_that_is_left().await;
@@ -452,9 +454,10 @@ impl Check {
         if ok {
             eprintln!("ok      {what}");
         } else {
-            // What it got comes at the end, which a run that takes too long doesn't reach.
-            eprintln!("failed  {what}");
-            self.failures.push(format!("{what}\n        got {got:?}"));
+            // What it got is told at once: a run that takes too long doesn't reach its end.
+            let got = format!("{got:?}");
+            eprintln!("failed  {what}\n        got {}", got.chars().take(400).collect::<String>());
+            self.failures.push(format!("{what}\n        got {got}"));
         }
     }
 
@@ -935,6 +938,33 @@ impl Check {
         self.expect(wrong.as_ref().is_ok_and(|a| a["exception"].as_str().is_some_and(|e| e.contains("SyntaxError"))), "a script that can't be read is told so", &wrong);
         let title = self.page("document.title").await;
         self.expect(title == "Made-up shop", "the page goes on after it", &title);
+    }
+
+    async fn a_field_no_script_can_reach_stops_a_look(&mut self) {
+        for (path, what) in [("/hidden", "the page"), ("/hiddensame", "a frame of its site"), ("/hiddenother", "a frame of another site")] {
+            self.open(path).await;
+            for (how, answer) in [("read", self.read("document.title").await), ("watch", self.watch(1.0).await)] {
+                self.expect(answer.as_ref().is_err_and(|e| e.contains("couldn't check all of the page")), &format!("no {how} with a field in {what} that no script can reach"), &answer);
+            }
+        }
+    }
+
+    /// Every message of the browser goes through the app's own main thread, so a page that changes all the time must not send
+    /// each change there once it was looked at.
+    async fn a_page_that_changes_all_the_time_doesnt_send_its_changes(&mut self) {
+        const CHANGED: [&str; 4] = ["DOM.childNodeInserted", "DOM.childNodeRemoved", "DOM.childNodeCountUpdated", "DOM.attributeModified"];
+        self.open("/shop").await;
+        let browser = self.cdp().browser_id().expect("the pane's browser");
+        let mut events = CHANGED.map(|method| subscribe(browser, method));
+        let mut sent = move || events.iter_mut().map(|e| std::iter::from_fn(|| e.rx.try_recv().ok()).count()).sum::<usize>();
+        let read = self.read("document.title").await;
+        self.start("rebuild").await;
+        let after_a_read = sent();
+        self.expect(read.is_ok() && after_a_read == 0, "a page that was read doesn't send its changes", &(read, after_a_read));
+        let seen = self.watch(1.0).await;
+        self.page("clearInterval(timer)").await;
+        let in_a_watch = sent();
+        self.expect(seen.is_ok() && in_a_watch == 0, "nor does one that is watched", &(seen, in_a_watch));
     }
 
     async fn a_watch_names_the_line(&mut self) {

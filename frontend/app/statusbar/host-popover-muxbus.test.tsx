@@ -52,6 +52,7 @@ describe("the host popover's MuxBus Cloud block", () => {
         renderBlock();
         expect(screen.queryByRole("button", { name: tr("signin.signIn") })).toBeNull();
         expect(screen.queryByText(tr("hostPopover.keyringNotice"))).toBeNull();
+        expect(screen.getByRole("button", { name: tr("muxbusDelivery.unlock") }).closest("[data-operator-only]")).not.toBeNull();
         fireEvent.click(screen.getByRole("button", { name: tr("muxbusDelivery.unlock") }));
         expect(unlock).toHaveBeenCalledTimes(1);
         expect(connect).not.toHaveBeenCalled();

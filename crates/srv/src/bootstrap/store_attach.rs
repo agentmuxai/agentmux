@@ -220,20 +220,24 @@ pub(super) fn attach_wan_identity(mstore_raw: &Store) {
     // go unsigned (`TRUST=network-claimed` at the receiver).
     match backend::storage::wan_identity::resolve_wan_identity_path() {
         Some(path) => match crate::boot_timing::time("open_wan_db", || {
-            backend::storage::wan_identity::WanIdentityStore::open(&path)
-        })
-        .and_then(|store| {
-            let instance =
-                store.instance_ensure(&crate::backend::reactive::registry::local_host_label())?;
-            Ok((store, instance))
+            backend::storage::wan_identity::WanIdentityStore::open_for_start(
+                &path,
+                &crate::backend::reactive::registry::local_host_label(),
+            )
         }) {
             Ok((store, instance)) => {
-                tracing::info!(
-                    path = %path.display(),
-                    instance = %instance.instance_id,
-                    host_hint = %instance.host_hint,
-                    "wan identity: store attached"
-                );
+                match &instance {
+                    Some(instance) => tracing::info!(
+                        path = %path.display(),
+                        instance = %instance.instance_id,
+                        host_hint = %instance.host_hint,
+                        "wan identity: store attached"
+                    ),
+                    None => tracing::info!(
+                        path = %path.display(),
+                        "wan identity: store attached; its key waits for the keyring to be unlocked"
+                    ),
+                }
                 let store = Arc::new(store);
                 backend::storage::wan_identity::install_global(store.clone());
                 mstore_raw.set_wan_identity(store);

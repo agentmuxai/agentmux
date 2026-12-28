@@ -163,13 +163,13 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
  * stored sign-in is fine and recovers by itself; signing out deletes it, and
  * signing in again needs both to be reachable. It also says signing out ends
  * every other window's sign-in on this channel: the stored sign-in is the
- * channel's, shared by all its processes. A locked keyring is asked about
- * too: the sign-in in it is only out of reach, and signing out deletes it.
+ * channel's, shared by all its processes. A locked keyring is said too: the
+ * sign-in in it can't be deleted until it is unlocked.
  */
 export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined): string | null {
     const alsoEndsOtherWindows = ` ${t("muxbusSignOut.alsoEndsOtherWindows")}`;
     if (muxbusOnlyLocked(s)) {
-        return `${t("muxbusDelivery.signOutWhileLocked")}${alsoEndsOtherWindows}`;
+        return t("muxbusDelivery.signOutWhileLocked");
     }
     if (s?.state === "reconnecting") {
         return `${t("muxbusDelivery.signOutWhileDown", { time: clockTime(s.since_ms) })}${alsoEndsOtherWindows}`;

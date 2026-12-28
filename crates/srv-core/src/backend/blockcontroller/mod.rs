@@ -44,6 +44,8 @@ pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
 mod queued_from;
+pub mod waiting_others;
+mod waiting_prompt;
 pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
 pub mod one_live_pane;
@@ -143,7 +145,8 @@ fn refuse_removed_harness(meta: &MetaMapType) -> Result<(), String> {
 pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
     match crate::backend::storage::block_env_seal::unopened_var(meta) {
         Some(name) => Err(format!(
-            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now. Restore the Vault key and open it again"
+            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now; {}",
+            crate::identity::linux_keyring::vault_key_fix()
         )),
         None => Ok(()),
     }
@@ -369,6 +372,12 @@ pub trait Controller: Send + Sync {
     /// Take out of this controller's queue the messages the person typed that no turn has run, as they typed them
     /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
     fn take_waiting_typed(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Take out the messages of others that no turn has run, in the order they came ([`waiting_others`]). Move here carries
+    /// them to the pane the agent goes to.
+    fn take_waiting_others(&self) -> Vec<waiting_others::WaitingOther> {
         Vec::new()
     }
 
@@ -1202,7 +1211,7 @@ pub struct MessageQueuedEvent {
 
 /// Publish `agent-message-queued` for `message_id` on `block:<id>`: the agent's process is still alive, so the message
 /// waits for it, behind `ahead` others.
-pub(crate) fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
+pub fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
     let payload = MessageQueuedEvent { block_id: block_id.to_string(), message_id: message_id.to_string(), ahead };
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }

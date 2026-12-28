@@ -14,6 +14,7 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
+import { noteComposerDraftRead } from "../composer-restore";
 import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
 import { agentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
@@ -225,7 +226,7 @@ export function handleSend(c: ComposerCtx): boolean {
  */
 export function restoreDraftOnMount(c: ComposerCtx): void {
     if (!c.textarea()) return;
-    void restoreDraftFiles(c);
+    const files = restoreDraftFiles(c);
     const restore = (draft: string | undefined) => {
         const ta = c.textarea();
         if (!draft || !ta || ta.value) return;
@@ -235,7 +236,8 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
     };
     const draft = c.draftBlockId ? getComposerDraft(c.draftBlockId) : undefined;
     if (draft) restore(draft);
-    else if (c.historyAgent) void agentDraft(c.historyAgent).then(restore);
+    const text = !draft && c.historyAgent ? agentDraft(c.historyAgent).then(restore) : undefined;
+    if (c.draftBlockId) noteComposerDraftRead(c.draftBlockId, Promise.allSettled([files, text]));
 }
 
 /** The files of messages that never went, kept with the agent's draft, back into the tray. */
