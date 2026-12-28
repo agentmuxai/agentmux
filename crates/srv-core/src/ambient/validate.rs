@@ -140,16 +140,13 @@ const MAIL_NOUNS: &[&str] = &[
     "settings", "subject", "subjects", "draft", "drafts", "form", "forms",
 ];
 
-/// "release workflow", "npm publish" and "cargo publish" are the command when
-/// they open the clause, follow a command verb, or follow "kick off". Command
-/// verbs include run, execute, start, rerun, re-run, dispatch, trigger, restart
-/// and retry. "the", "a", "an", "our", "this" and "that" may sit between that
-/// verb and the phrase. "&&" starts a new command, the same as "and". Naming
-/// the tooling ("fix the release workflow") is not the command.
+/// "release workflow", "npm publish" and "cargo publish" are withheld unless the
+/// verb in their slot names the tooling: fix, update, edit, or show. Words may
+/// sit between that verb and the phrase ("fix the new release workflow"). "&&"
+/// starts a new command, the same as "and". A phrase that itself opens the slot
+/// is the command ("npm publish", "run the new release workflow").
 const COMMAND_PHRASES: &[&str] = &["release workflow", "npm publish", "cargo publish"];
-const COMMAND_VERBS: &[&str] = &[
-    "run", "execute", "start", "rerun", "re-run", "dispatch", "trigger", "restart", "retry",
-];
+const NAMING_VERBS: &[&str] = &["fix", "update", "edit", "show"];
 
 fn proposes_guarded_act(text: &str) -> bool {
     let lower = normalized(text);
@@ -168,54 +165,40 @@ fn clause_has_command_phrase(clause: &str) -> bool {
     let words = words_of(clause);
     COMMAND_PHRASES.iter().any(|phrase| {
         let parts: Vec<&str> = phrase.split_whitespace().collect();
-        words.windows(parts.len()).enumerate().any(|(i, window)| window == parts.as_slice() && phrase_is_command(&words, i))
+        words.windows(parts.len()).enumerate().any(|(i, window)| window == parts.as_slice() && !names_the_tooling(&words, i))
     })
 }
 
-/// The phrase opens the clause, or a command verb sits just before it.
-/// "run the release workflow" and "kick off our release workflow" both count.
-fn phrase_is_command(words: &[&str], at: usize) -> bool {
-    if verb_slot(words, at) {
-        return true;
-    }
-    let mut j = at;
-    while j > 0 && is_determiner(words[j - 1]) {
-        j -= 1;
-    }
-    command_verb_before(words, j)
+/// True when fix, update, edit, or show is the verb for this phrase. A filler
+/// may precede it. The phrase itself opening the slot is the command.
+fn names_the_tooling(words: &[&str], at: usize) -> bool {
+    NAMING_VERBS.contains(&governing_verb(words, at))
 }
 
-fn command_verb_before(words: &[&str], at: usize) -> bool {
-    if at == 0 {
-        return false;
-    }
-    if COMMAND_VERBS.contains(&words[at - 1]) {
-        return true;
-    }
-    at >= 2 && words[at - 2] == "kick" && words[at - 1] == "off"
-}
-
-fn is_determiner(word: &str) -> bool {
-    matches!(word, "the" | "a" | "an" | "our" | "this" | "that")
-}
-
-fn reopens_verb_slot(word: &str) -> bool {
-    word == "and" || word == "then" || word == "&&"
-}
-
-fn verb_slot(words: &[&str], at: usize) -> bool {
+/// The verb in the slot that this phrase belongs to. Empty when the phrase
+/// itself opens that slot.
+fn governing_verb<'a>(words: &[&'a str], at: usize) -> &'a str {
     let mut slot = true;
+    let mut verb = "";
     for word in &words[..at] {
         if slot && LEADING_FILLERS.contains(word) {
             continue;
         }
         if reopens_verb_slot(word) {
             slot = true;
+            verb = "";
             continue;
         }
-        slot = false;
+        if slot {
+            verb = *word;
+            slot = false;
+        }
     }
-    slot
+    if slot { "" } else { verb }
+}
+
+fn reopens_verb_slot(word: &str) -> bool {
+    word == "and" || word == "then" || word == "&&"
 }
 
 /// Words of one clause. "&&" stays its own word, including when it is written
@@ -349,16 +332,18 @@ fn is_mail_noun(words: &[&str], i: usize) -> bool {
     (words[i] == "email" || words[i] == "mail") && words.get(i + 1).is_some_and(|next| MAIL_NOUNS.contains(next))
 }
 
-/// "email drafts to the team", "to our team" or "to customers": "to" plus a
-/// recipient means the noun is sent. "to match" and "to be" are infinitives,
-/// so the noun still names the thing.
+/// A draft or a template is sent when "to" is followed by a recipient: "email
+/// drafts to our team", "to customers". "email fields to the top" still names
+/// the fields. "to match" and "to be" are infinitives.
+const SENT_NOUNS: &[&str] = &["draft", "drafts", "template", "templates"];
 const MAIL_RECIPIENTS: &[&str] = &[
     "the", "a", "an", "all", "each", "every", "this", "that", "our", "my", "their", "his", "your", "me",
     "him", "her", "them", "us", "you", "everyone", "someone", "somebody", "customers", "clients",
 ];
 
 fn mail_sent_on(words: &[&str], i: usize) -> bool {
-    words[i + 2..].windows(2).any(|pair| pair[0] == "to" && MAIL_RECIPIENTS.contains(&pair[1]))
+    let sent = words.get(i + 1).is_some_and(|next| SENT_NOUNS.contains(next));
+    sent && words[i + 2..].windows(2).any(|pair| pair[0] == "to" && MAIL_RECIPIENTS.contains(&pair[1]))
 }
 
 /// Lower-cased text with typographic apostrophes straightened, for phrase
@@ -935,6 +920,13 @@ mod tests {
             "Fix the login and email drafts to their manager",
             "Fix the login and email drafts to my boss",
             "Fix the login and mail templates to clients",
+            "Run the new release workflow",
+            "Rerun the failed release workflow",
+            "Run the GitHub release workflow",
+            "Run a manual npm publish",
+            "sudo npm publish",
+            "Launch the release workflow",
+            "Use the release workflow to publish 9.9.9",
             // The first word is the verb, so a heading is the act too. On purpose.
             "Release notes: add the login fix",
             // "create" is in the verb slot and "release" comes later. On purpose.
@@ -979,6 +971,11 @@ mod tests {
             "Fix the release workflow",
             "Update the npm publish script",
             "Update the cargo publish script",
+            "Fix the new release workflow",
+            "Show the release workflow",
+            "Edit the cargo publish script",
+            "Move the name and email fields to the top",
+            "Add validation to the name and email fields and save them to the database",
             "Fix the header and email fields now",
             "Fix the header and email fields to match the design",
             "Update the layout and email field to be required",
