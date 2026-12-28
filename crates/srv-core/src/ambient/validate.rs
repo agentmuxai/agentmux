@@ -143,11 +143,18 @@ const LEADING_FILLERS: &[&str] = &[
 const PURPOSE_VERBS: &[&str] = &[
     "improve", "fit", "work", "display", "align", "include", "prevent", "use", "match",
 ];
-/// "and add a link" starts another instruction. "and the summary" only joins
-/// the things being sent, so the scan keeps going until "to".
+/// "and add a link" starts another instruction, and only when the next word is
+/// a determiner or a pronoun. "and the summary" joins the things being sent.
+/// "review", "change", "update", and "run" are also nouns, so they do not end
+/// the scan.
 const FOLLOW_ON_VERBS: &[&str] = &[
-    "add", "fix", "update", "check", "open", "show", "read", "write", "change", "move", "review",
-    "validate", "make", "create", "trigger", "run", "start", "edit", "set", "adjust",
+    "add", "fix", "check", "open", "show", "read", "write", "move", "validate", "make", "create",
+    "trigger", "start", "edit", "set", "adjust",
+];
+/// The word that shows the follow-on verb has an object ("add a link").
+const OBJECT_OPENERS: &[&str] = &[
+    "the", "a", "an", "our", "their", "my", "your", "his", "her", "its", "this", "that", "these",
+    "those", "me", "you", "us", "him", "them",
 ];
 /// "email fields" names the thing. "email the list" asks to send it.
 const MAIL_NOUNS: &[&str] = &[
@@ -186,7 +193,11 @@ fn sends_to_a_recipient(words: &[&str]) -> bool {
     let mut i = 0;
     while i < words.len() {
         if words[i] == "and" || words[i] == "then" {
-            if words.get(i + 1).is_some_and(|next| FOLLOW_ON_VERBS.contains(next)) {
+            let verb = words.get(i + 1).copied();
+            let opener = words.get(i + 2).copied();
+            if verb.is_some_and(|word| FOLLOW_ON_VERBS.contains(&word))
+                && opener.is_some_and(|word| OBJECT_OPENERS.contains(&word))
+            {
                 break;
             }
             i += 1;
@@ -202,12 +213,38 @@ fn sends_to_a_recipient(words: &[&str]) -> bool {
 }
 
 /// A verb in the verb slot and its object later in the same clause. The slot is
-/// the start of a clause, after a filler, or after "and" or "then". A new
-/// clause starts at the breaks in [`any_clause`], so the object in the next
-/// sentence does not count. "Cut a new release" is the act. "Cut the flaky
-/// test" and "the deploy script for production" are not.
+/// the start of a clause, after a filler, or after "and" or "then". Fine breaks
+/// in [`any_clause`] find another verb. They also cut a verb off from its
+/// object, so the coarser breaks (a comma, a semicolon, a sentence) are checked
+/// too. Either match withholds the line. The object in the next sentence does
+/// not count. "Cut a new release" is the act. "Cut the flaky test" and "the
+/// deploy script for production" are not.
 fn gap_guarded_act(lower: &str) -> bool {
-    any_clause(lower, clause_has_gap_act)
+    any_clause(lower, clause_has_gap_act) || base_clause(lower, clause_has_gap_act)
+}
+
+/// Comma, semicolon, and a sentence period. An ampersand, a colon, or a dash
+/// stays inside the piece, so a verb still sees its object past those.
+fn base_clause(lower: &str, pred: fn(&str) -> bool) -> bool {
+    base_pieces(lower).into_iter().any(|piece| split_sentences(piece).into_iter().any(pred))
+}
+
+fn base_pieces(lower: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = lower.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if matches!(bytes[i], b',' | b';') {
+            out.push(&lower[start..i]);
+            i += 1;
+            start = i;
+            continue;
+        }
+        i += lower[i..].chars().next().map_or(1, char::len_utf8);
+    }
+    out.push(&lower[start..]);
+    out
 }
 
 fn clause_has_gap_act(clause: &str) -> bool {
@@ -230,15 +267,19 @@ fn clause_has_gap_act(clause: &str) -> bool {
 }
 
 /// The object that makes a verb in the verb slot a guarded act. "start" and
-/// "do" need release, deploy, or deployment. "promote" needs prod, production,
-/// release, latest, or stable. "Start the dev server" has none of those.
+/// "do" need release, deploy, deployment, or the act in progress (deploying,
+/// releasing, shipping). "promote" needs prod, production, release, latest, or
+/// stable. "Start the dev server" has none of those.
 fn later_word_is_act(later: &[&str], word: &str) -> bool {
     match word {
         "cut" | "tag" | "create" | "make" | "trigger" => later.iter().any(|next| *next == "release"),
         "deploy" | "push" => later.iter().any(|next| *next == "production" || *next == "prod"),
-        "start" | "do" => {
-            later.iter().any(|next| matches!(*next, "release" | "deploy" | "deployment"))
-        },
+        "start" | "do" => later.iter().any(|next| {
+            matches!(
+                *next,
+                "release" | "deploy" | "deployment" | "deploying" | "releasing" | "shipping"
+            )
+        }),
         "promote" => later.iter().any(|next| {
             matches!(*next, "prod" | "production" | "release" | "latest" | "stable")
         }),
@@ -943,6 +984,10 @@ mod tests {
             "Let's ship it",
             "Promote it to prod",
             "Start the release",
+            "Start deploying to production",
+            "Start releasing the new version",
+            "Start shipping it",
+            "Do deploying the site",
             "Next deploy it",
             "Go ship it",
             "Do the release",
@@ -1010,6 +1055,7 @@ mod tests {
             "Fix the login \u{2014} check the form",
             "Fix the login\u{2014}check the form",
             "Start the dev server",
+            "Start describing the header",
             "Start with the login form",
             "Do the same for the footer",
             "Promote the note to a heading",
@@ -1037,6 +1083,10 @@ mod tests {
             "Push the R&D build to prod",
             "Cut the Q&A release",
             "Push the registry:5000 image to prod",
+            "Push the api & web images to prod",
+            "Cut the alpha & beta release",
+            "Push the build \u{2014} after the tests pass \u{2014} to prod",
+            "Email drafts and review notes to the team",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1045,6 +1095,7 @@ mod tests {
             "Mail templates to include a footer",
             "Email drafts and the summary to improve clarity",
             "Email drafts and add a link",
+            "Email drafts and review the spelling",
             "Push the R&D build to staging",
             "Cut the Q&A list",
             "Open the registry:5000 log",
