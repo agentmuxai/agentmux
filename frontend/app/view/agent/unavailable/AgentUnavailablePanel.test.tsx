@@ -1,6 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createSignal } from "solid-js";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentUnavailablePanel } from "./AgentUnavailablePanel";
@@ -262,6 +263,32 @@ describe("AgentUnavailablePanel", () => {
         render(() => <AgentUnavailablePanel view={idle} />);
         expect(document.querySelector(".agent-unavailable-actions")).toBeTruthy();
         expect(screen.getByText("Send now")).toBeTruthy();
+    });
+
+    it("updates the primary button reactively when the view swaps one primary action for another", () => {
+        const stopClick = vi.fn();
+        const retryClick = vi.fn();
+        const stopAction = action("stop_retrying", "Stop retrying", { onClick: stopClick });
+        const retryAction = action("retry_now", "Retry now", { onClick: retryClick });
+        const [current, setCurrent] = createSignal(
+            view(
+                { actions: [stopAction], primary: stopAction },
+                { kind: "api_offline", primary: "stop_retrying", secondaries: [] }
+            )
+        );
+        render(() => <AgentUnavailablePanel view={current()} />);
+        fireEvent.click(screen.getByText("Stop retrying"));
+        expect(stopClick).toHaveBeenCalledTimes(1);
+
+        setCurrent(
+            view(
+                { actions: [retryAction], primary: retryAction },
+                { kind: "api_offline", primary: "retry_now", secondaries: [] }
+            )
+        );
+        expect(screen.queryByText("Stop retrying")).toBeNull();
+        fireEvent.click(screen.getByText("Retry now"));
+        expect(retryClick).toHaveBeenCalledTimes(1);
     });
 
     it("opens Details with the reset, the raw code and what Copy did", () => {

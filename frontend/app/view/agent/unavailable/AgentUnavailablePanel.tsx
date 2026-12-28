@@ -192,24 +192,24 @@ function PanelActions(props: {
         }))
     );
 
-    const buttonFor = (action: UnavailableAction, primary = false): JSX.Element => (
+    const buttonFor = (action: () => UnavailableAction, primary = false): JSX.Element => (
         <Button
             density="compact"
             tone={primary ? "accent" : "neutral"}
             class="agent-unavailable-action"
-            title={action.title ?? action.label}
-            aria-label={action.title ?? action.label}
-            disabled={action.disabled}
-            onClick={(e) => action.onClick(e)}
+            title={action().title ?? action().label}
+            aria-label={action().title ?? action().label}
+            disabled={action().disabled}
+            onClick={(e) => action().onClick(e)}
         >
-            <span class="agent-unavailable-action-text">{action.label}</span>
+            <span class="agent-unavailable-action-text">{action().label}</span>
         </Button>
     );
 
     return (
         <div class="agent-unavailable-actions">
-            <Show when={props.view.primary}>{(primary) => buttonFor(primary(), true)}</Show>
-            <For each={props.inline}>{(action) => buttonFor(action)}</For>
+            <Show when={props.view.primary}>{(primary) => buttonFor(primary, true)}</Show>
+            <For each={props.inline}>{(action) => buttonFor(() => action)}</For>
             <Show when={props.more.length > 0}>
                 <Button
                     density="compact"
