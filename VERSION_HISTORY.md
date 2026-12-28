@@ -7,7 +7,7 @@
 - Watch your agents from another of your computers on the same network, and drive them if you allow it, from its row in the network panel
 - Move here moves an agent to the pane you are in and brings along the messages that were waiting for it; an agent runs in one pane at a time
 - Fleet rows read as one wrapping line, with the status at the top right
-- Every account chip shows an email address or the API key's name, in every harness
+- Account chips show the email address or the API key's name, and you can add an address where a sign-in reports none
 - The status bar lists the tasks that need you; click one to open its card
 - Connectors has one Google tile for Gmail, Calendar, Drive, Gemini and Vertex AI
 - Opening a long agent history no longer freezes the window
