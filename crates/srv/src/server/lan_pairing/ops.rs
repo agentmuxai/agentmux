@@ -254,35 +254,70 @@ pub(crate) fn on_notice(state: &AppState, me: &Me, notice: &Signed) -> Response 
     ok(serde_json::json!({}))
 }
 
-/// The agents of mine with a key to give, by name, among `names`.
-fn shareable(state: &AppState, names: &[String]) -> Vec<SharedAgent> {
-    let mut out = Vec::new();
-    for name in names.iter().take(MAX_SHARED) {
-        let mut slugs = vec![name.trim().to_string()];
-        if let Ok(defs) = state.mstore.agent_defs_for_target(name) {
-            slugs.extend(defs.into_iter().map(|d| d.slug));
-        }
-        let Some(key) = slugs.iter().find_map(|s| state.mstore.agent_lan_public_key_load(s).ok().flatten()) else { continue };
-        out.push(SharedAgent { name: name.trim().to_string(), key });
+/// The agent of mine `asked` means (its id, the name it signs as, or its display name) and its key, under the name it signs
+/// as. `None` when no one agent is meant, or its key cannot be read.
+fn shared_agent(state: &AppState, asked: &str) -> Option<SharedAgent> {
+    let fold = |s: &str| s.trim().to_lowercase();
+    let mut defs: Vec<_> = state.mstore.agent_def_get(asked).ok().flatten().into_iter().collect();
+    if defs.is_empty() {
+        defs = state.mstore.agent_defs_for_target(asked).unwrap_or_default();
     }
-    out
+    if defs.is_empty() {
+        // A display name that is no route name, "Demo Ada".
+        defs = state.mstore.agent_def_list().unwrap_or_default();
+        defs.retain(|d| d.is_seeded == 0 && fold(&d.name) == fold(asked));
+    }
+    match defs.as_slice() {
+        [def] => {
+            let slug = def.slug.trim();
+            if slug.is_empty() || !crate::server::actor::uid_owns_name(&state.mstore, &def.id, slug) {
+                return None;
+            }
+            // Made now for an agent that has not run here yet, as its first launch would.
+            let key = state.mstore.agent_lan_key_ensure(slug).ok()?.public_key;
+            Some(SharedAgent { name: slug.to_string(), key })
+        }
+        // An agent with no definition: a key kept under the name.
+        [] => {
+            let key = state.mstore.agent_lan_public_key_load(asked).ok().flatten()?;
+            Some(SharedAgent { name: asked.to_string(), key })
+        }
+        _ => None,
+    }
+}
+
+/// What a share did: the agents shared, by the name each signs as, and what was asked for and could not be.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shares {
+    pub shared: Vec<String>,
+    pub not_shared: Vec<String>,
 }
 
 /// Share exactly `names` of my agents with the person behind the pairing `install_id`, and tell that install, which keeps their keys (the pins of
-/// another person's agents). Returns the names that were shared.
-pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[String]) -> Result<Vec<String>, String> {
+/// another person's agents).
+pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[String]) -> Result<Shares, String> {
     let wan = wan(state).ok_or("this machine has no identity store")?;
     let pairing = wan.lan_pairing_get(install_id).ok().flatten().ok_or("that machine is not paired with this one")?;
     if pairing.relation != Relation::Other {
         return Err("my own machines are not shared with: they are mine".to_string());
     }
-    let agents = shareable(state, names);
-    let shared: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
-    wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &shared, now()).map_err(|e| e.to_string())?;
+    let mut agents: Vec<SharedAgent> = Vec::new();
+    let mut out = Shares::default();
+    for asked in names.iter().take(MAX_SHARED).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        match shared_agent(state, asked) {
+            Some(agent) if out.shared.iter().any(|n| n.eq_ignore_ascii_case(&agent.name)) => {}
+            Some(agent) => {
+                out.shared.push(agent.name.clone());
+                agents.push(agent);
+            }
+            None => out.not_shared.push(asked.to_string()),
+        }
+    }
+    wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &out.shared, now()).map_err(|e| e.to_string())?;
     announce_with(state, me, install_id, agents).await;
     publish(state, install_id, &pairing.person_id, "shared", "the agents shared changed");
     people::changed(state, None);
-    Ok(shared)
+    Ok(out)
 }
 
 async fn announce_with(state: &AppState, me: &Me, install_id: &str, agents: Vec<SharedAgent>) {

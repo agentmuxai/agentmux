@@ -16,7 +16,7 @@ import { AccountComputers, createComputers } from "./lan-computers";
 import { createActor, type PairingActor } from "./lan-pairing-actor";
 import { LegacyPanel } from "./lan-pairing-legacy";
 import { activeSessions, failedSessions, incomingRequests, refusalLines, withPeerHost } from "./lan-pairing-model";
-import { PairedRow } from "./lan-pairing-row";
+import { PairedRow, type ShareAgent } from "./lan-pairing-row";
 import { FailedLine, RequestPanel, SessionPanel } from "./lan-pairing-session";
 import { createPairingState, pairingAvailable, type PairingState } from "./lan-pairing-state";
 
@@ -36,8 +36,8 @@ function Refusals(props: { state: PairingState; peers: () => readonly LanInstanc
 }
 
 export function LanPairingPanel(props: {
-    /** Names of this machine's agents, for Share. */
-    agentNames: () => string[];
+    /** This machine's agents, for Share. */
+    agents: () => ShareAgent[];
     /** The machines the network shows; the live list unless a test gives one. */
     peers?: () => readonly LanInstance[];
     state?: PairingState;
@@ -66,7 +66,7 @@ export function LanPairingPanel(props: {
                 <LegacyPanel peers={list().legacy} actor={actor} onNetwork={onNetwork} />
                 <Show when={list().pairings.length > 0}>
                     <div class="lan-pair-heading">{t("lanPairing.pairedHeading")}</div>
-                    <For each={list().pairings}>{(p) => <PairedRow p={p} actor={actor} agentNames={props.agentNames()} computers={computers} />}</For>
+                    <For each={list().pairings}>{(p) => <PairedRow p={p} actor={actor} agents={props.agents()} computers={computers} />}</For>
                 </Show>
                 <AccountComputers computers={computers} />
                 <Refusals state={state} peers={peers} />

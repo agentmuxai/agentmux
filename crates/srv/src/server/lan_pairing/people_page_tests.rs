@@ -239,3 +239,45 @@ async fn a_change_of_pairing_is_told_to_the_page_and_the_old_entry_removes_nothi
     assert!(listed(&state, KIT));
     assert!(wan.lan_pairing_get(&id).unwrap().is_some(), "the new pairing is not touched");
 }
+
+/// An agent of this computer named `name`, as the picker offers it. Returns its id and the name it signs as.
+fn agent(state: &AppState, id: &str, name: &str) -> (String, String) {
+    let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 1_700_000_000_000, "");
+    def.slug = String::new();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    (def.id, def.slug)
+}
+
+#[tokio::test]
+async fn an_agent_whose_name_has_a_space_is_shared_by_the_name_the_picker_shows() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let (id, _) = make_pairing(&state, Relation::Other, 193, PAT).await;
+    let (_, slug) = agent(&state, "uid-ada", "Demo Ada");
+    let me = crate::server::lan_pairing::me(&state).await.unwrap();
+
+    let done = ops::share(&state, &me, &id, &["Demo Ada".to_string()]).await.unwrap();
+
+    assert_eq!(done, ops::Shares { shared: vec![slug.clone()], not_shared: vec![] });
+    assert_eq!(wan.lan_shares_get(PAT, "agent").unwrap(), vec![slug.clone()]);
+    let pairing = wan.lan_pairing_get(&id).unwrap().unwrap();
+    assert!(shared_with(&state, &pairing, &slug), "the name it signs as is let through");
+}
+
+#[tokio::test]
+async fn what_cannot_be_shared_is_named_and_two_agents_of_one_name_are_shared_by_id() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let (id, _) = make_pairing(&state, Relation::Other, 194, PAT).await;
+    let (first, first_slug) = agent(&state, "uid-1", "Demo Cat");
+    let (_, second_slug) = agent(&state, "uid-2", "Demo Cat");
+    let me = crate::server::lan_pairing::me(&state).await.unwrap();
+
+    let asked = ["Demo Cat".to_string(), "Nobody Here".to_string()];
+    let done = ops::share(&state, &me, &id, &asked).await.unwrap();
+    assert_eq!(done, ops::Shares { shared: vec![], not_shared: asked.to_vec() });
+
+    let done = ops::share(&state, &me, &id, &[first, second_slug.clone(), first_slug.clone()]).await.unwrap();
+    assert_eq!(done, ops::Shares { shared: vec![first_slug, second_slug], not_shared: vec![] });
+    assert_eq!(wan.lan_shares_get(PAT, "agent").unwrap().len(), 2, "one share for each agent, however it was asked for");
+}

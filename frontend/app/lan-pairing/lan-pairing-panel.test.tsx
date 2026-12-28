@@ -64,7 +64,7 @@ function machine(over: Partial<PairingList> = {}, peers: Partial<LanInstance>[] 
         return args.action === "list" ? list : {};
     });
     const state = createPairingState(act, false);
-    render(() => <LanPairingPanel state={state} peers={() => peers as LanInstance[]} agentNames={() => agents} />);
+    render(() => <LanPairingPanel state={state} peers={() => peers as LanInstance[]} agents={() => agents.map((name) => ({ id: name.toLowerCase().replace(/ /g, "-"), name }))} />);
     return { calls, act };
 }
 
@@ -262,7 +262,7 @@ describe("a paired machine", () => {
         const row = await screen.findByTestId("lan-pair-row");
         expect(row.textContent).toContain("Pat's laptop");
         expect(row.textContent).toContain("Pat's computer");
-        expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share: clare");
+        expect(screen.getByTestId("lan-pair-shared").textContent).toContain("You share: Clare");
         expect(screen.getByTestId("lan-pair-shared").textContent).toContain("They share: iris@Pat's laptop");
     });
 
@@ -310,7 +310,7 @@ describe("a paired machine", () => {
         fireEvent.click(boxes[0]);
         fireEvent.click(boxes[1]);
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
-        await waitFor(() => expect(did(calls, "share")).toMatchObject({ install_id: "amx-pat", agents: ["Masty"] }));
+        await waitFor(() => expect(did(calls, "share")).toMatchObject({ install_id: "amx-pat", agents: ["masty"] }));
     });
 
     it("keeps an agent that is already shared but has no row (stopped) shared when only another is changed", async () => {
@@ -320,7 +320,28 @@ describe("a paired machine", () => {
         expect(boxes).toHaveLength(3);
         fireEvent.click(boxes[1]); // Masty
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
-        await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["Clare", "Masty", "gone"]));
+        await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["clare", "masty", "gone"]));
+    });
+
+    it("asks for an agent by its id and shows it by its name", async () => {
+        const { calls } = machine({ pairings: [pairing({ shared: ["demo-ada"] })] }, [], ["Demo Ada", "Demo Cat"]);
+        expect((await screen.findByTestId("lan-pair-shared")).textContent).toContain("You share: Demo Ada");
+        fireEvent.click(screen.getByRole("button", { name: "Share" }));
+        const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+        expect(boxes.map((b) => b.checked)).toEqual([true, false]);
+        fireEvent.click(boxes[1]);
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(did(calls, "share")?.agents).toEqual(["demo-ada", "demo-cat"]));
+    });
+
+    it("names on the row what could not be shared", async () => {
+        const { act } = machine({ pairings: [pairing()] }, [], ["Demo Ada"]);
+        fireEvent.click(await screen.findByRole("button", { name: "Share" }));
+        const answer = act.getMockImplementation()!;
+        act.mockImplementation(async (args: PairingAction) => (args.action === "share" ? { shared: [], not_shared: ["demo-ada"] } : answer(args)));
+        fireEvent.click(screen.getByRole("checkbox"));
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        expect(await screen.findByText("Couldn't share: Demo Ada")).toBeTruthy();
     });
 
     it("offers no Save when this machine has no agents to share and none is shared", async () => {
@@ -349,7 +370,7 @@ describe("a list that is read again", () => {
             return {};
         });
         const state = createPairingState(act, false);
-        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        render(() => <LanPairingPanel state={state} peers={() => []} agents={() => []} />);
         return { list, state };
     }
 
@@ -410,7 +431,7 @@ describe("the first-start panel", () => {
             throw new Error("that machine is not paired with this one");
         });
         const state = createPairingState(act, false);
-        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        render(() => <LanPairingPanel state={state} peers={() => []} agents={() => []} />);
         fireEvent.click(await screen.findByRole("button", { name: "Name" }));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         expect((await screen.findByText("that machine is not paired with this one")).textContent).toBeTruthy();
@@ -425,7 +446,7 @@ describe("the first-start panel", () => {
             throw new Error(`couldn't reach that machine: ${SEND_ERROR}`);
         });
         const state = createPairingState(act, false);
-        render(() => <LanPairingPanel state={state} peers={() => []} agentNames={() => []} />);
+        render(() => <LanPairingPanel state={state} peers={() => []} agents={() => []} />);
         fireEvent.click(await screen.findByRole("button", { name: "Name" }));
         fireEvent.click(screen.getByRole("button", { name: "Save" }));
         expect(

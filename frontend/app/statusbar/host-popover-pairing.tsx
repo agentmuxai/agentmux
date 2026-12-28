@@ -61,13 +61,13 @@ export function PairingBadge(props: { count: Accessor<number> }): JSX.Element {
 
 /** The popover's pairing block. */
 export function PairingRows(props: { p: HostPopoverPanelProps }): JSX.Element {
-    const agentNames = () => agentRoster().map((a) => a.name?.trim() || a.slug || a.id);
+    const agents = () => agentRoster().map((a) => ({ id: a.slug || a.id, name: a.name?.trim() || a.slug || a.id }));
     return (
         <Show when={props.p.pairing}>
             {(state) => {
-                // The names to choose from for Share: only a window that can pair needs them.
+                // The agents to choose from for Share: only a window that can pair needs them.
                 followAgentNames();
-                return <LanPairingPanel state={state()} peers={props.p.lanInstances} agentNames={agentNames} />;
+                return <LanPairingPanel state={state()} peers={props.p.lanInstances} agents={agents} />;
             }}
         </Show>
     );

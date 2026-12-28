@@ -21,23 +21,37 @@ import type { Pairing } from "./lan-pairing-state";
 
 type Open = "none" | "unpair" | "name" | "share" | "grants";
 
+/** An agent of this machine that can be shared: the id it is asked for by, and the name a person reads. */
+export type ShareAgent = { id: string; name: string };
+
+/** The agent `entry` of a share means: by id, else by name (a share kept before ids were). */
+function agentFor(agents: ShareAgent[], entry: string): ShareAgent | undefined {
+    const key = entry.toLowerCase();
+    return agents.find((a) => a.id.toLowerCase() === key) ?? agents.find((a) => a.name.toLowerCase() === key);
+}
+
+const nameOf = (agents: ShareAgent[], entry: string) => agentFor(agents, entry)?.name ?? entry;
+
 /** The agents of this machine to choose from, and Save: what this person's machine may reach. The whole list is sent, so it can also be emptied. */
-function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingActor; onDone: () => void }): JSX.Element {
-    const [chosen, setChosen] = createSignal<string[]>(props.p.shared.map((n) => n.toLowerCase()));
+function SharePanel(props: { p: Pairing; agents: ShareAgent[]; actor: PairingActor; onDone: (notShared: string[]) => void }): JSX.Element {
+    const [chosen, setChosen] = createSignal<string[]>(props.p.shared.map((n) => (agentFor(props.agents, n)?.id ?? n).toLowerCase()));
     // What can be ticked: this machine's agents the window shows, and every agent already shared (a stopped one may not be in the list). A share is
     // replaced whole on Save, so an agent already shared is always offered and stays shared unless the person unticks it.
     const offered = createMemo(() => {
-        const names = new Map(props.agentNames.map((n) => [n.toLowerCase(), n]));
-        for (const shared of props.p.shared) if (!names.has(shared.toLowerCase())) names.set(shared.toLowerCase(), shared);
-        return [...names.values()];
+        const all = new Map(props.agents.map((a) => [a.id.toLowerCase(), a]));
+        for (const shared of props.p.shared) if (!agentFor(props.agents, shared)) all.set(shared.toLowerCase(), { id: shared, name: shared });
+        return [...all.values()];
     });
-    const toggle = (name: string, on: boolean) => {
-        const key = name.toLowerCase();
+    /** Two agents of one name are told apart by their ids. */
+    const label = (agent: ShareAgent) => (offered().filter((a) => a.name === agent.name).length > 1 ? `${agent.name} (${agent.id})` : agent.name);
+    const toggle = (id: string, on: boolean) => {
+        const key = id.toLowerCase();
         setChosen((now) => (on ? [...new Set([...now, key])] : now.filter((n) => n !== key)));
     };
     const save = async () => {
-        const done = await props.actor.run({ action: "share", install_id: props.p.install_id, agents: offered().filter((n) => chosen().includes(n.toLowerCase())) });
-        if (done !== undefined) props.onDone();
+        const agents = offered().filter((a) => chosen().includes(a.id.toLowerCase())).map((a) => a.id);
+        const done = await props.actor.run<{ not_shared?: string[] }>({ action: "share", install_id: props.p.install_id, agents });
+        if (done !== undefined) props.onDone((done.not_shared ?? []).map((id) => nameOf(props.agents, id)));
     };
     return (
         <div class="lan-pair-panel" role="group" aria-label={t("lanPairing.shareAria", { name: pairingLabel(props.p) })}>
@@ -46,10 +60,10 @@ function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingAct
             <Show when={offered().length > 0} fallback={<div class="lan-pair-note">{t("lanPairing.noAgentsToShare")}</div>}>
                 <div class="lan-pair-checks">
                     <For each={offered()}>
-                        {(name) => (
+                        {(agent) => (
                             <label class="lan-pair-check">
-                                <input type="checkbox" checked={chosen().includes(name.toLowerCase())} onChange={(e) => toggle(name, e.currentTarget.checked)} />
-                                <span>{name}</span>
+                                <input type="checkbox" checked={chosen().includes(agent.id.toLowerCase())} onChange={(e) => toggle(agent.id, e.currentTarget.checked)} />
+                                <span>{label(agent)}</span>
                             </label>
                         )}
                     </For>
@@ -61,7 +75,7 @@ function SharePanel(props: { p: Pairing; agentNames: string[]; actor: PairingAct
                 </Notice>
             </Show>
             <div class="lan-pair-actions">
-                <Button onClick={props.onDone}>{t("lanPairing.cancel")}</Button>
+                <Button onClick={() => props.onDone([])}>{t("lanPairing.cancel")}</Button>
                 <Button tone="accent" disabled={props.actor.busy() || offered().length === 0} onClick={() => save()}>
                     {t("lanPairing.save")}
                 </Button>
@@ -105,13 +119,15 @@ function NamePanel(props: { p: Pairing; actor: PairingActor; onDone: () => void 
 export function PairedRow(props: {
     p: Pairing;
     actor: PairingActor;
-    /** Names of this machine's agents, for Share; without it there is no Share. */
-    agentNames?: string[];
+    /** This machine's agents, for Share; without them there is no Share. */
+    agents?: ShareAgent[];
     /** What my computers may do here; a row of my own computer opens its ticks. */
     computers?: Computers;
 }): JSX.Element {
     const [open, setOpen] = createSignal<Open>("none");
     const close = () => setOpen("none");
+    const [notShared, setNotShared] = createSignal<string[]>([]);
+    const shared = () => props.p.shared.map((entry) => nameOf(props.agents ?? [], entry));
     const own = () => props.p.relation === "own";
     const seen = () => formatRelativeTime(props.p.last_seen_at * 1000, Date.now());
     return (
@@ -137,7 +153,7 @@ export function PairedRow(props: {
                 <Button variant="link" onClick={() => setOpen(open() === "name" ? "none" : "name")}>
                     {t("lanPairing.rename")}
                 </Button>
-                <Show when={!own() && props.agentNames}>
+                <Show when={!own() && props.agents}>
                     <Button variant="link" onClick={() => setOpen(open() === "share" ? "none" : "share")}>
                         {t("lanPairing.share")}
                     </Button>
@@ -149,7 +165,7 @@ export function PairedRow(props: {
             <Show when={!own()}>
                 <div class="lan-pair-note" data-testid="lan-pair-shared">
                     {props.p.shared.length > 0
-                        ? t("lanPairing.youShare", { agents: props.p.shared.join(", ") })
+                        ? t("lanPairing.youShare", { agents: shared().join(", ") })
                         : t("lanPairing.youShareNone", { name: pairingLabel(props.p) })}
                     {props.p.shared_with_me.length > 0 ? ` · ${t("lanPairing.theyShare", { agents: props.p.shared_with_me.map((a) => `${a}@${pairingLabel(props.p)}`).join(", ") })}` : ""}
                 </div>
@@ -160,8 +176,21 @@ export function PairedRow(props: {
             <Show when={open() === "name"}>
                 <NamePanel p={props.p} actor={props.actor} onDone={close} />
             </Show>
-            <Show when={open() === "share" && props.agentNames}>
-                <SharePanel p={props.p} agentNames={props.agentNames ?? []} actor={props.actor} onDone={close} />
+            <Show when={open() === "share" && props.agents}>
+                <SharePanel
+                    p={props.p}
+                    agents={props.agents ?? []}
+                    actor={props.actor}
+                    onDone={(failed) => {
+                        setNotShared(failed);
+                        close();
+                    }}
+                />
+            </Show>
+            <Show when={notShared().length > 0}>
+                <Notice tone="danger" onDismiss={() => setNotShared([])}>
+                    {t("lanPairing.notShared", { agents: notShared().join(", ") })}
+                </Notice>
             </Show>
             <Show when={open() === "unpair"}>
                 <ConfirmPanel
