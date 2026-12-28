@@ -556,6 +556,28 @@ async fn a_sensitive_action_looks_the_agent_up_again_when_the_old_key_is_refused
     assert_eq!(peer.sent(), 0, "{out}");
 }
 
+/// The same setup holds a plain message (`when_the_second_try_fails_too_the_message_is_held_as_before`): an action is
+/// refused there instead, and nothing is kept to go later without its words.
+#[tokio::test]
+async fn a_sensitive_action_whose_second_try_fails_too_is_refused_and_not_held() {
+    let rig = rig();
+    let mut def = crate::backend::storage::agents::test_agent_def("uid-held", &rig.target, "claude", "host", 1, "");
+    def.slug = rig.target.clone();
+    rig.state.mstore.agent_def_insert(&mut def).unwrap();
+    let mut old = Machine::start("k").await;
+    rig.sees(&[old.announced("k", &rig.install)]);
+    rig.remembers_what_it_sees().await;
+
+    let mut new = Machine::start("k2").await;
+    old.shut_down().await;
+    new.shut_down().await;
+    rig.sees(&[new.announced("k2", &rig.install)]);
+    let out = rig.ask_for_a_release("action-held").await;
+    assert_eq!((out["success"].as_bool(), out["refused"].as_bool()), (Some(false), Some(true)), "{out}");
+    assert_ne!(out["held"], true, "{out}");
+    assert!(out["error"].as_str().unwrap_or("").contains("is not kept for later"), "{out}");
+}
+
 #[tokio::test]
 async fn a_machine_that_was_not_reached_is_not_said_to_take_words_only() {
     let rig = rig();
