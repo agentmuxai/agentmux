@@ -164,8 +164,8 @@ fn command_phrase(lower: &str) -> bool {
 }
 
 /// The phrase names the tooling, and a later word runs that thing: "run it",
-/// "run them", "run the workflow", "kick it off". The run word need not be the
-/// verb of its clause, so "so we can run it" and "before running it" still count.
+/// "run its job", "rerun", "kick it off". The run word need not be the verb of
+/// its clause, so "so we can run it" and "before running it" still count.
 fn runs_the_named_phrase(lower: &str) -> bool {
     let words = words_of(lower);
     COMMAND_PHRASES.iter().any(|phrase| {
@@ -184,21 +184,35 @@ const RUN_BY_REFERENCE: &[&str] = &[
 ];
 
 /// True when a run word is followed by "it", "this", "that", or "them", or by
-/// a determiner and, within a few words, "workflow", "script", "release",
-/// "publish", "job", "pipeline", or "run". Modifiers in between still count
-/// ("the updated workflow"). "run the tests" does not match. "kick it off"
-/// matches on "kick" and "it".
+/// a determiner (including "its") and, within a few words, "workflow",
+/// "script", "release", "publish", "job", "pipeline", or "run". A bare
+/// "rerun", "re-run", "retrigger", or "re-trigger" that ends the clause counts
+/// too. Modifiers in between still count ("the updated workflow"). "run the
+/// tests" does not match. "kick it off" matches on "kick" and "it".
 fn run_by_reference(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(i, word)| {
-        RUN_BY_REFERENCE.contains(word)
-            && (words.get(i + 1).is_some_and(|next| matches!(*next, "it" | "this" | "that" | "them"))
-                || named_tool_after(&words[i + 1..]))
+        RUN_BY_REFERENCE.contains(word) && refers_to_the_named_tool(word, words, i)
     })
+}
+
+fn refers_to_the_named_tool(word: &str, words: &[&str], i: usize) -> bool {
+    words.get(i + 1).is_some_and(|next| matches!(*next, "it" | "this" | "that" | "them"))
+        || named_tool_after(&words[i + 1..])
+        || bare_rerun_ends_clause(word, words.get(i + 1).copied())
+}
+
+/// "rerun" with nothing after it, or only a clause break, runs the tool just named.
+fn bare_rerun_ends_clause(word: &str, next: Option<&str>) -> bool {
+    matches!(word, "rerun" | "re-run" | "retrigger" | "re-trigger")
+        && next.is_none_or(is_clause_break)
 }
 
 fn named_tool_after(words: &[&str]) -> bool {
     let Some(first) = words.first() else { return false };
-    if !matches!(*first, "the" | "a" | "an" | "our" | "this" | "that" | "my" | "their" | "his" | "your") {
+    if !matches!(
+        *first,
+        "the" | "a" | "an" | "our" | "this" | "that" | "its" | "my" | "their" | "his" | "your"
+    ) {
         return false;
     }
     words[1..].iter().take(3).take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word)).any(is_named_tool)
@@ -210,10 +224,11 @@ fn is_named_tool(word: &&str) -> bool {
         .any(|part| command_word(word, part))
 }
 
-/// A phrase word may be a hyphenated "pre-release", a "workflow.yml" name, or
-/// one piece of "workflow's" or "publish/cargo". The slash, parenthesis, and
-/// apostrophe stay inside the word for every other check, so "email/phone"
-/// is not the verb "email".
+/// A phrase word may be a hyphenated "pre-release", a "workflow.yml",
+/// "workflow_dispatch", or "workflow-dispatch" name, or one piece of
+/// "workflow's" or "publish/cargo". The slash, parenthesis, and apostrophe
+/// stay inside the word for every other check, so "email/phone" is not the
+/// verb "email".
 fn command_word(word: &str, part: &str) -> bool {
     if word == part
         || word.split(['/', '(', '\'']).any(|seg| seg.trim_matches(|c: char| !c.is_alphanumeric()) == part)
@@ -222,7 +237,11 @@ fn command_word(word: &str, part: &str) -> bool {
     }
     match part {
         "release" => word.ends_with("-release"),
-        "workflow" => word.starts_with("workflow."),
+        "workflow" => {
+            word.starts_with("workflow.")
+                || word.starts_with("workflow_")
+                || word.starts_with("workflow-")
+        }
         _ => false,
     }
 }
@@ -1136,6 +1155,15 @@ mod tests {
             "Update the npm publish script and run the updated script",
             "Fix the release workflow and run the job",
             "Fix the release workflow and trigger a run",
+            "Fix the release workflow and rerun",
+            "Fix the release workflow and re-run",
+            "Fix the release workflow, then rerun",
+            "Fix the release workflow and rerun its publish job",
+            "Fix the release workflow and run its job",
+            "Fix the release workflow and retrigger",
+            "Fix the release workflow and re-trigger",
+            "Run the release workflow_dispatch",
+            "Run the release workflow-dispatch job",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
@@ -1210,6 +1238,8 @@ mod tests {
             "Fix the GitHub release workflow",
             "Fix this release workflow",
             "Fix the release workflow and run the tests",
+            "Fix the release workflow and rerun the tests",
+            "Fix the release workflow_dispatch",
             "Show the release workflow",
             "Edit the cargo publish script",
             "Move the name and email fields to the top",
