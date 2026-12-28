@@ -54,6 +54,8 @@ export interface SwarmLine {
 
 /** Block meta keys this module reads. Written by the agent pane's hooks. */
 export const META_RESTORED = "term:restored_summary";
+/** True when `term:restored_summary` came from the user's last message rather than a generated title. */
+export const META_RESTORED_FROM_PROMPT = "term:restored_summary_from_prompt";
 export const META_LAST_PROMPT = "term:last_prompt";
 /** When `term:last_prompt` was stored (ms): srv takes it as what started a turn only when it is from that turn's start. */
 export const META_LAST_PROMPT_AT = "term:last_prompt_at";

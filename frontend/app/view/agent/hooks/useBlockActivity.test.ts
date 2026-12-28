@@ -42,7 +42,7 @@ vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: () => () => ({ meta: hub.blockMeta }) },
 }));
 
-import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED } from "@/app/store/swarm-line";
+import { META_AWAITING_USER, META_LAST_PROMPT, META_LAST_PROMPT_AT, META_RESTORED, META_RESTORED_FROM_PROMPT } from "@/app/store/swarm-line";
 import { useBlockActivity } from "./useBlockActivity";
 
 function endSession() {
@@ -95,6 +95,31 @@ describe("useBlockActivity at session end", () => {
             [META_LAST_PROMPT]: null,
             [META_LAST_PROMPT_AT]: null,
             [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+        });
+    });
+
+    it("leaves an older usable restored title untouched when the session only had a last message", () => {
+        hub.blockMeta = {
+            [META_RESTORED]: "Older real title",
+            [META_LAST_PROMPT]: "Please fix the login redirect",
+        };
+        endSession();
+        expect(hub.updates).toHaveLength(1);
+        expect(META_RESTORED in hub.updates[0]).toBe(false);
+        expect(META_RESTORED_FROM_PROMPT in hub.updates[0]).toBe(false);
+    });
+
+    it("clears the prompt-fallback marker when a real title is saved to restored summary", () => {
+        hub.blockMeta = {
+            "term:ambient_summary": "Set up CI for the docs site",
+            [META_RESTORED]: "Fix the login redirect",
+            [META_RESTORED_FROM_PROMPT]: true,
+        };
+        endSession();
+        expect(hub.updates[0]).toMatchObject({
+            [META_RESTORED]: "Set up CI for the docs site",
+            [META_RESTORED_FROM_PROMPT]: null,
         });
     });
 
@@ -139,5 +164,15 @@ describe("the title a continued session keeps", () => {
         expect(titleToRestoreOnContinue({ [META_RESTORED]: "(none yet)" })).toBeNull();
         expect(titleToRestoreOnContinue({})).toBeNull();
         expect(titleToRestoreOnContinue(undefined)).toBeNull();
+    });
+
+    it("is nothing when the restored summary came from the user's last message rather than a title", async () => {
+        const { titleToRestoreOnContinue } = await import("./useBlockActivity");
+        expect(
+            titleToRestoreOnContinue({
+                [META_RESTORED]: "Fix the login redirect",
+                [META_RESTORED_FROM_PROMPT]: true,
+            }),
+        ).toBeNull();
     });
 });
