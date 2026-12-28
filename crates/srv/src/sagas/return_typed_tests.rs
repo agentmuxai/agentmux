@@ -180,16 +180,18 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
     for _ in 0..2 {
         hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", take_queued(&from));
     }
-    let message = |text: &str, files: Vec<AttachmentRef>| ReturnedMessage { text: text.into(), files };
+    let message = |text: &str, files: Vec<AttachmentRef>, held: bool| ReturnedMessage { text: text.into(), files, held };
+    let (stored, saved_at) = state.mstore.input_draft_saved("uid-r").unwrap().unwrap();
     let event = WordsReturnedEvent {
         from_block: from.clone(),
         to_block: "pane-to".into(),
         agent_id: "uid-r".into(),
-        messages: vec![message("first", vec![]), message("look", vec![a.clone()]), message("held", vec![b.clone()])],
+        messages: vec![message("first", vec![], false), message("look", vec![a.clone()], false), message("held", vec![b.clone()], true)],
         in_draft: true,
+        draft_saved_at: Some(saved_at),
     };
     assert_eq!(*told.lock().unwrap(), [(event, vec![format!("block:{from}"), "block:pane-to".to_string()])]);
-    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("half typed\n\nfirst\n\nlook\n\nheld"));
+    assert_eq!(stored, "half typed\n\nfirst\n\nlook\n\nheld");
     assert_eq!(state.mstore.input_draft_files_take("uid-r").unwrap(), [a, b]);
 }
 
@@ -230,6 +232,21 @@ async fn a_held_message_the_draft_cannot_take_stays_held_and_is_not_told() {
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("short"));
     let told = told.lock().unwrap();
     assert_eq!(told.iter().map(|(e, _)| (e.in_draft, e.messages[0].text.as_str(), e.messages.len())).collect::<Vec<_>>(), [(true, "short", 1)]);
+}
+
+/// A queued message and one held for an outage say the same, and the draft has no room for the held one.
+#[tokio::test]
+async fn a_held_message_that_stays_is_not_told_as_the_queued_one_with_its_words() {
+    let state = test_state();
+    define_agent(&state);
+    let words = "x".repeat(INPUT_HISTORY_MAX_TEXT / 2 + 1);
+    let from = block_holding(&state, serde_json::json!([{ "id": "m1", "text": words, "heldAt": 1 }]));
+    let told = told(&state);
+    let queued = Typed { text: words.clone(), ..Default::default() };
+    hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", vec![queued]);
+    assert_eq!(held_input::held_typed(&state.mstore.get::<Block>(&from).unwrap().unwrap().meta).len(), 1);
+    let told = told.lock().unwrap();
+    assert_eq!(told.iter().flat_map(|(e, _)| e.messages.iter().map(|m| m.held)).collect::<Vec<_>>(), [false]);
 }
 
 #[tokio::test]

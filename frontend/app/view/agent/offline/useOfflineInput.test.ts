@@ -77,8 +77,10 @@ describe("a stored value without the mark", () => {
 });
 
 describe("messages held in a pane its agent left", () => {
-    const returned = (to: string, ...texts: string[]) =>
-        hub.handlers.get("agent-words-returned block:b20")?.({ from_block: "b20", to_block: to, agent_id: "agent-a", in_draft: true, messages: texts.map((text) => ({ text, files: [] })) });
+    const words = (text: string, held: boolean) => ({ text, files: [], held });
+    const back = (to: string, messages: ReturnType<typeof words>[]) =>
+        hub.handlers.get("agent-words-returned block:b20")?.({ from_block: "b20", to_block: to, agent_id: "agent-a", in_draft: true, messages });
+    const returned = (to: string, ...texts: string[]) => back(to, texts.map((text) => words(text, true)));
 
     beforeEach(() => {
         hub.meta = {};
@@ -99,6 +101,15 @@ describe("messages held in a pane its agent left", () => {
         expect([storage.held(), hub.writes.length]).toEqual([[msg("too long")], writes]);
         stop();
         expect(hub.handlers.size).toBe(0);
+    });
+
+    it("stay when only a queued one with the same words went", () => {
+        const storage = blockMetaStorage("b20", () => "agent-a");
+        storage.saveHeld([msg("same"), msg("other")]);
+        const stop = dropReturnedHeld("b20", storage);
+        back("b21", [words("same", false), words("other", true)]);
+        expect(storage.held()).toEqual([msg("same")]);
+        stop();
     });
 });
 

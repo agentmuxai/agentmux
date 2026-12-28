@@ -60,7 +60,7 @@ async function putInBox(blockId: string, data: WordsReturnedEvent): Promise<void
     const words = data.messages.map((m) => m.text).filter((text) => text.trim());
     // The files first: a message sent before the tray has them would go without them.
     await putInTray(blockId, data);
-    if (words.length > 0) returnToComposer(blockId, words.join("\n\n"));
+    if (words.length > 0) returnToComposer(blockId, words.join("\n\n"), data.draft_saved_at);
 }
 
 /** Each file once; the draft holds them no more. */

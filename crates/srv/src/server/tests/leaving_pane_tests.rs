@@ -114,6 +114,37 @@ async fn a_message_kept_for_the_move_can_be_taken_back() {
     end(&[&here, &holder]);
 }
 
+/// The agent goes on to a third pane before the window of the first has sent what it held: the message is in the box of the
+/// third, also when the agent was stopped there. When that pane is closed, it is in the box of the second.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_two_moves_what_the_first_window_held_goes_to_the_last_pane() {
+    let state = test_state();
+    let told = told(&state);
+    for kind in KINDS {
+        let Some((agent, first, second)) = in_a_turn_there(&state, kind).await else { return };
+        in_a_turn(&first, false);
+        move_to(&state, &second).await.unwrap().unwrap();
+        if kind != "subprocess" {
+            assert_eq!(agent.starts(2).await, 2, "{kind}: it runs in the second pane");
+        }
+        let third = agent.pane(&state, Some(&second));
+        show(&state, &third);
+        move_to(&state, &third).await.unwrap().unwrap();
+        let starts = if kind == "subprocess" { 1 } else { 3 };
+        assert_eq!(agent.starts(starts).await, starts, "{kind}");
+        send(&state, &first, "one", true).await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert_eq!(boxes(&told), [(third.clone(), "one".to_string())], "{kind}");
+        end(&[&third]);
+        send(&state, &first, "two", true).await.unwrap_or_else(|e| panic!("{kind}, stopped: {e}"));
+        assert_eq!(boxes(&told), [(third.clone(), "two".to_string())], "{kind}, stopped");
+        state.mstore.delete::<Block>(&third).unwrap();
+        send(&state, &first, "three", true).await.unwrap_or_else(|e| panic!("{kind}, closed: {e}"));
+        assert_eq!(boxes(&told), [(second.clone(), "three".to_string())], "{kind}, closed");
+        assert_eq!(agent.starts(starts).await, starts, "{kind}: started nowhere else");
+        end(&[&first, &second]);
+    }
+}
+
 /// Moved to the second pane and back again: the first one is an ordinary pane, and a message there runs, held or not.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn back_in_its_first_pane_the_agent_takes_messages_there_again() {

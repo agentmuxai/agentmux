@@ -30,6 +30,8 @@ pub(crate) struct Returned {
     pub unsaved: usize,
     /// Some had files that are not with the draft.
     pub files: bool,
+    /// When the last of them was put in the draft, in Unix ms.
+    pub saved_at: Option<i64>,
 }
 
 /// Put what waits for the agent on `block_id` into its draft, and its files with it.
@@ -63,6 +65,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
     let held = left.map(|block| held_input::held_typed(&block.meta)).unwrap_or_default();
     let mut returned = save(mstore, agent_id, &queued);
     let mut messages = queued;
+    let from_queue = messages.len();
     if !held.is_empty() {
         let went = held_input::take_held(mstore, event_bus, from, held, |message| {
             let one = save(mstore, agent_id, std::slice::from_ref(message));
@@ -71,6 +74,7 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
             if there {
                 returned.saved += one.saved;
                 returned.files |= one.files;
+                returned.saved_at = one.saved_at.or(returned.saved_at);
             }
             there
         });
@@ -87,7 +91,8 @@ pub(crate) fn hand_over(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, broker: 
         to_block: to.to_string(),
         agent_id: agent_id.to_string(),
         in_draft: returned.unsaved == 0 && (!returned.files || gone),
-        messages: messages.into_iter().map(|m| ReturnedMessage { text: m.text, files: m.files }).collect(),
+        draft_saved_at: returned.saved_at,
+        messages: messages.into_iter().enumerate().map(|(i, m)| ReturnedMessage { text: m.text, files: m.files, held: i >= from_queue }).collect(),
     };
     let mut scopes = vec![format!("block:{from}")];
     if from != to {
@@ -123,21 +128,22 @@ fn add_to(mut draft: String, messages: &[Typed]) -> (String, Vec<&Typed>) {
 
 fn save(mstore: &Store, agent_id: &str, messages: &[Typed]) -> Returned {
     let typed = messages.iter().filter(|m| !m.text.is_empty()).count();
-    let saved = if agent_id.is_empty() || typed == 0 { Vec::new() } else { save_words(mstore, agent_id, messages) };
+    let now_ms = agentmux_common::time::now_ms();
+    let saved = if agent_id.is_empty() || typed == 0 { Vec::new() } else { save_words(mstore, agent_id, messages, now_ms) };
     // Words that are not in the draft keep their files out too: they would arrive without them.
     let (with_draft, left): (Vec<_>, Vec<_>) =
         messages.iter().partition(|m| m.text.is_empty() || saved.iter().any(|s| std::ptr::eq(*s, *m)));
     let files: Vec<_> = with_draft.iter().flat_map(|m| m.files.iter().cloned()).collect();
     let lost = messages.iter().any(|m| m.lost_files) || left.iter().any(|m| !m.files.is_empty());
-    Returned { saved: saved.len(), unsaved: typed - saved.len(), files: !save_files(mstore, agent_id, &files) || lost }
+    Returned { saved: saved.len(), unsaved: typed - saved.len(), files: !save_files(mstore, agent_id, &files) || lost, saved_at: (!saved.is_empty()).then_some(now_ms) }
 }
 
 /// The messages whose words are now in the agent's draft.
-fn save_words<'a>(mstore: &Store, agent_id: &str, messages: &'a [Typed]) -> Vec<&'a Typed> {
+fn save_words<'a>(mstore: &Store, agent_id: &str, messages: &'a [Typed], now_ms: i64) -> Vec<&'a Typed> {
     // A draft that can't be read is not written over.
     let Ok(draft) = mstore.input_draft_get(agent_id) else { return Vec::new() };
     let (draft, added) = add_to(draft.unwrap_or_default(), messages);
-    match mstore.input_draft_set(agent_id, &draft, agentmux_common::time::now_ms()) {
+    match mstore.input_draft_set(agent_id, &draft, now_ms) {
         Ok(true) => added,
         other => {
             tracing::warn!(agent_id, waiting = messages.len(), result = ?other, "couldn't keep the waiting messages");

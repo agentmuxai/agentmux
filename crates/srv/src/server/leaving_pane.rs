@@ -109,11 +109,22 @@ pub(crate) fn catch(deps: &AgentTurnDeps, cmd: &CommandAgentInputData) -> Option
     Some(Ok(()))
 }
 
-/// The pane the agent of `block_id` is in now, when it is not this one any more.
+/// The pane the agent of `block_id` is in now, when it is not this one any more: the one that runs it. When none does, the
+/// last one it went to: this pane names the pane it went to from here, and that one the next, if it went on since.
 fn went_to(deps: &AgentTurnDeps, block_id: &str) -> Option<String> {
     let runs_here = blockcontroller::get_controller(block_id).is_some_and(|c| c.get_runtime_status().shellprocstatus == blockcontroller::STATUS_RUNNING);
     let block = deps.mstore.get::<Block>(block_id).ok().flatten().filter(|_| !runs_here)?;
-    one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(&deps.mstore, &block))
+    let next = |block: &Block| one_live_pane::named_holder(&block.meta).filter(|_| !one_live_pane::mark_is_over(&deps.mstore, block));
+    let mut to = next(&block)?;
+    let agent = one_live_pane::agent_of(&deps.mstore, block_id, &block.meta);
+    if let Some(runs) = agent.and_then(|agent| one_live_pane::runs_in(&deps.mstore, &agent, block_id)) {
+        return Some(runs);
+    }
+    let mut seen = vec![block_id.to_string()];
+    while let Some(on) = deps.mstore.get::<Block>(&to).ok().flatten().and_then(|b| next(&b)).filter(|on| *on != to && !seen.contains(on)) {
+        seen.push(std::mem::replace(&mut to, on));
+    }
+    Some(to)
 }
 
 /// Take back the message sent as `message_id` that is kept for the pane the agent of `block_id` goes to.

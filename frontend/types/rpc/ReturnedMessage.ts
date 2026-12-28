@@ -4,4 +4,8 @@ import type { AttachmentRef } from "./AttachmentRef";
 /**
  * A message the person typed that nothing had run, as they typed it.
  */
-export type ReturnedMessage = { text: string, files: Array<AttachmentRef>, };
+export type ReturnedMessage = { text: string, files: Array<AttachmentRef>, 
+/**
+ * The pane held it for an outage. Not set: it waited in the agent's queue.
+ */
+held: boolean, };

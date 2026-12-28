@@ -925,6 +925,8 @@ pub struct ResumeRetryEvent {
 pub struct ReturnedMessage {
     pub text: String,
     pub files: Vec<crate::backend::rpc_types::AttachmentRef>,
+    /// The pane held it for an outage. Not set: it waited in the agent's queue.
+    pub held: bool,
 }
 
 /// The `agent-words-returned` event's payload (`mps_events::AgentWordsReturned`).
@@ -940,6 +942,10 @@ pub struct WordsReturnedEvent {
     pub messages: Vec<ReturnedMessage>,
     /// All of them are in the agent's stored draft too, which a message box reads when it opens.
     pub in_draft: bool,
+    /// When the last of them was put there, in Unix ms: a message box that read a draft stored before this has not all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub draft_saved_at: Option<i64>,
 }
 
 /// `schema()` and `per_id_schema()` as the JSON the event-schema export writes: one row per event,

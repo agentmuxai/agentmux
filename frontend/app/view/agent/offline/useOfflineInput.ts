@@ -148,7 +148,8 @@ export function dropReturnedHeld(blockId: string, storage: OfflineStorage): () =
         ({ from_block, to_block, messages }) => {
             // Still here: what the pane holds was left with it.
             if (from_block !== blockId || to_block === blockId) return;
-            const went = messages.map((m) => m.text);
+            // Not a queued one: a message held here can say the same and still be held.
+            const went = messages.filter((m) => m.held).map((m) => m.text);
             const held = untrack(storage.held);
             const rest = held.filter((m) => {
                 const at = went.indexOf(m.text);

@@ -512,9 +512,14 @@ impl Store {
 
     /// The agent's unsent draft, if it has one.
     pub fn input_draft_get(&self, agent_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self.input_draft_saved(agent_id)?.map(|(text, _)| text))
+    }
+
+    /// The agent's unsent draft and when it was stored, in Unix ms.
+    pub fn input_draft_saved(&self, agent_id: &str) -> Result<Option<(String, i64)>, StoreError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn
-            .query_row("SELECT text FROM db_agent_input_drafts WHERE agent_id = ?1", params![agent_id], |r| r.get(0))
+            .query_row("SELECT text, updated_at_ms FROM db_agent_input_drafts WHERE agent_id = ?1", params![agent_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?)
     }
 
