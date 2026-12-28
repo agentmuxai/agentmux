@@ -53,7 +53,13 @@ const result = {};
 for (const list of document.querySelectorAll('.list')) {
   const R = (el) => el.getBoundingClientRect();
   const all = [...list.querySelectorAll('*')].filter((el) => R(el).width > 0);
+  // How many lines each heading's number is drawn on.
+  const countLines = [...list.querySelectorAll('[class$="__count"]')].map((el) => {
+    const range = document.createRange(); range.selectNodeContents(el);
+    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+  });
   result[list.id] = {
+    countLines,
     sideways: list.scrollWidth - list.clientWidth,
     // Words an element of its own cuts off (the tags end in an ellipsis by design).
     cut: all.filter((el) => !el.classList.contains('ui-tag') && el.scrollWidth > el.clientWidth + 0.5 && getComputedStyle(el).display !== 'inline').map((el) => el.className),
@@ -63,6 +69,7 @@ for (const list of document.querySelectorAll('.list')) {
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Measured {
+    countLines: number[];
     sideways: number;
     cut: string[];
     height: number;
@@ -88,6 +95,13 @@ describe.skipIf(!BROWSER)("A Fleet section heading", () => {
         FONTS.forEach((font, f) => Object.keys(HEADINGS).forEach((name) => WIDTHS.forEach((w) => {
             const m = measured[`${name}-${f}-${w}`];
             expect([m.sideways, m.cut], `${name} at ${w}px, ${font}: ${JSON.stringify(m)}`).toEqual([0, []]);
+        })));
+    });
+
+    it("never breaks its number over two lines", () => {
+        FONTS.forEach((font, f) => Object.keys(HEADINGS).forEach((name) => WIDTHS.forEach((w) => {
+            const lines = measured[`${name}-${f}-${w}`].countLines;
+            expect(lines.filter((n) => n !== 1), `${name} at ${w}px, ${font}: ${lines}`).toEqual([]);
         })));
     });
 

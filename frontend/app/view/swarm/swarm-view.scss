@@ -1881,6 +1881,7 @@
 }
 
 .swarm-stopped__count {
+    flex: none; // the folding heading wraps its words, never its number
     font-weight: 400;
 }
 
