@@ -180,39 +180,47 @@ fn runs_the_named_phrase(lower: &str) -> bool {
 
 const RUN_BY_REFERENCE: &[&str] = &[
     "run", "running", "rerun", "re-run", "retrigger", "re-trigger", "retry", "restart", "launch", "kick",
-    "trigger", "start", "dispatch", "execute",
+    "trigger", "start", "dispatch", "execute", "invoke", "fire",
 ];
 
-/// True when a run word after the named phrase is not aimed at the tests, the
-/// linter, or the build. "run the tests", "run the test suite", "run the
-/// linter", and "run the build" stay. A bare "rerun", "rerun all", "run
-/// everything", or "rerun on the main branch" asks to run the thing just named.
+/// True when a run word after the named phrase does not take the tests, the
+/// linter, or the build as its object. "run the tests" stays. "run it after
+/// the tests" does not: a pronoun, a preposition, or the end of the clause
+/// asks to run the thing just named.
 fn run_by_reference(words: &[&str]) -> bool {
     words.iter().enumerate().any(|(i, word)| {
         RUN_BY_REFERENCE.contains(word) && !harmless_run_object(&words[i + 1..])
     })
 }
 
-/// The words after a run word name the tests, the linter, or the build, and
-/// they do not also name the tool ("the build script" still runs the script).
+/// The direct object is test, tests, linter, build, or "test suite".
+/// Determiners and simple modifiers may sit in front. A tool noun after that
+/// word still names the tool ("the build script").
 fn harmless_run_object(words: &[&str]) -> bool {
-    let mut saw = false;
-    for word in words.iter().take(8) {
-        if reopens_verb_slot(word) || is_clause_break(word) {
-            break;
-        }
-        if is_named_tool(word) {
-            return false;
-        }
-        if is_harmless_target(word) {
-            saw = true;
-        }
+    let mut rest = words;
+    while rest.first().is_some_and(|word| is_run_modifier(word)) {
+        rest = &rest[1..];
     }
-    saw
+    let Some(head) = rest.first() else { return false };
+    if !is_harmless_target(head) {
+        return false;
+    }
+    !rest[1..]
+        .iter()
+        .take_while(|word| !reopens_verb_slot(word) && !is_clause_break(word))
+        .any(is_named_tool)
+}
+
+fn is_run_modifier(word: &str) -> bool {
+    matches!(
+        word,
+        "the" | "a" | "an" | "our" | "this" | "that" | "its" | "my" | "their" | "his" | "your" | "new"
+            | "old" | "latest" | "current" | "failed" | "manual" | "github"
+    )
 }
 
 fn is_harmless_target(word: &str) -> bool {
-    matches!(word, "test" | "tests" | "suite" | "linter" | "linters" | "build" | "builds")
+    matches!(word, "test" | "tests" | "linter" | "build")
 }
 
 fn is_named_tool(word: &&str) -> bool {
@@ -1214,6 +1222,13 @@ mod tests {
             "Fix the release workflow and run everything",
             "Fix the release workflow and rerun later",
             "Fix the release workflow and rerun on the main branch",
+            "Fix the release workflow and run it after the tests",
+            "Fix the release workflow and rerun it once the build passes",
+            "Fix the release workflow and run it to test",
+            "Fix the release workflow and rerun after the tests pass",
+            "Update the npm publish script and run it in a test build",
+            "Fix the release workflow and invoke it",
+            "Fix the release workflow and fire it off",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
