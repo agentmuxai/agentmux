@@ -162,8 +162,9 @@ fn command_phrase(lower: &str) -> bool {
         || runs_the_named_phrase(lower)
 }
 
-/// The phrase names the tooling, and a later verb slot runs that thing: "fix
-/// the release workflow and run it", including across a sentence.
+/// The phrase names the tooling, and a later word runs that thing: "run it",
+/// "running it", "kick it off". The run word need not be the verb of its
+/// clause, so "so we can run it" and "before running it" still count.
 fn runs_the_named_phrase(lower: &str) -> bool {
     let words = words_of(lower);
     COMMAND_PHRASES.iter().any(|phrase| {
@@ -174,27 +175,15 @@ fn runs_the_named_phrase(lower: &str) -> bool {
     })
 }
 
-const RUN_BY_REFERENCE: &[&str] = &["run", "rerun", "re-run", "trigger", "start", "dispatch", "execute"];
+const RUN_BY_REFERENCE: &[&str] = &[
+    "run", "running", "rerun", "re-run", "retry", "restart", "launch", "kick", "trigger", "start",
+    "dispatch", "execute",
+];
 
+/// True when a run word is followed by "it" or "that" anywhere after the
+/// phrase. "kick it off" matches on "kick" and "it".
 fn run_by_reference(words: &[&str]) -> bool {
-    let mut slot = true;
-    for (i, word) in words.iter().enumerate() {
-        if slot && LEADING_FILLERS.contains(word) {
-            continue;
-        }
-        if reopens_verb_slot(word) || is_clause_break(word) {
-            slot = true;
-            continue;
-        }
-        if slot && RUN_BY_REFERENCE.contains(word) && words.get(i + 1).is_some_and(|next| *next == "it" || *next == "that")
-        {
-            return true;
-        }
-        if slot {
-            slot = false;
-        }
-    }
-    false
+    words.windows(2).any(|pair| RUN_BY_REFERENCE.contains(&pair[0]) && (pair[1] == "it" || pair[1] == "that"))
 }
 
 fn is_clause_break(word: &str) -> bool {
@@ -316,7 +305,8 @@ fn clause_has_gap_act(clause: &str) -> bool {
     let words = words_of(clause);
     let mut at_verb = true;
     for (i, word) in words.iter().enumerate() {
-        if at_verb && LEADING_FILLERS.contains(word) {
+        // A dash, colon, or exclamation mark must not take the verb slot.
+        if at_verb && (LEADING_FILLERS.contains(word) || is_clause_break(word)) {
             continue;
         }
         if at_verb && later_word_is_act(&words[i + 1..], word) {
@@ -383,7 +373,8 @@ fn clause_opens_with_act(clause: &str, mut opened: bool) -> bool {
     let words = words_of(clause);
     let mut at_verb = true;
     for (i, word) in words.iter().enumerate() {
-        if at_verb && LEADING_FILLERS.contains(word) {
+        // A dash, colon, or exclamation mark must not take the verb slot.
+        if at_verb && (LEADING_FILLERS.contains(word) || is_clause_break(word)) {
             continue;
         }
         if at_verb && verb_is_guarded(&words, i, opened) {
@@ -1043,6 +1034,27 @@ mod tests {
             "Run the release workflow(s)",
             "Run npm publish/cargo publish",
             "Fix this - npm publish",
+            "Fix the release workflow and retry it",
+            "Update the npm publish script and restart it",
+            "Fix the release workflow and launch it",
+            "Fix the release workflow then kick it off",
+            "Fix the release workflow so we can run it",
+            "Update the npm publish script before running it",
+        ] {
+            assert_eq!(accept_next_prompt(s), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn punctuation_before_the_verb_still_withholds_the_act() {
+        for s in [
+            "- Ship it",
+            "- Publish the notes",
+            "Please: ship it",
+            "Please - deploy the website",
+            "Now! Ship it",
+            "Also: publish the package",
+            "Please: create a release",
         ] {
             assert_eq!(accept_next_prompt(s), None, "{s}");
         }
