@@ -20,7 +20,7 @@ const BROWSER = findBrowser();
 if (!BROWSER) console.info(NO_BROWSER_HINT);
 
 const UI = join(__dirname, "../../element/ui");
-const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.scss"), join(__dirname, "swarm-tags.scss"), join(UI, "tag.scss"), join(UI, "pill.scss")]
+const css = [join(__dirname, "swarm-view.scss"), join(__dirname, "swarm-seats.scss"), join(__dirname, "swarm-tags.scss"), join(UI, "tag.scss"), join(UI, "pill.scss"), join(UI, "ui.scss")]
     .map((f) => sass.compile(f).css)
     .join("\n");
 
@@ -60,7 +60,14 @@ const EVERY_MARK = [
 // A stopped agent's status is itself a tag (AgentRuntimeChip), so it has to sit like the tags beside it.
 const stoppedPill = `<span class="ui-pill ui-pill--neutral agent-runtime-chip">${box(10)}Stopped</span>`;
 
-type State = "idle" | "question" | "quota" | "signed_out";
+type State = "idle" | "question" | "quota" | "signed_out" | "paused";
+
+/** A state's chip as swarm-status-chip.tsx builds it, and the age the card puts after it. */
+function chip(word: string, age = "", countdown = ""): string {
+    const mark = word === "working" || word === "question" ? `<span class="swarm-status-spinner">|</span>` : `<span class="swarm-status-dot"></span>`;
+    const after = countdown ? `<span class="swarm-status-countdown">${countdown}</span>` : "";
+    return `<span class="swarm-status-chip"><span class="swarm-status-word">${mark}<span class="swarm-status-label">${word}</span></span>${after}</span>${age ? `<span class="swarm-row-age">${age}</span>` : ""}`;
+}
 
 function status(state: State): string {
     if (state === "quota" || state === "signed_out") {
@@ -71,8 +78,9 @@ function status(state: State): string {
                 : "";
         return `<span class="swarm-unavailable-chip">${box(10)}<span class="swarm-unavailable-label">${words}</span></span>${check}`;
     }
-    const age = state === "idle" ? `<span class="swarm-row-age">11h</span>` : "";
-    return `<span class="swarm-status-chip">${box(6)}<span class="swarm-status-label">${state}</span></span>${age}`;
+    // A question's chip carries its countdown, or "paused", after the word.
+    if (state === "paused") return chip("question", "", "· paused");
+    return chip(state, state === "idle" ? "11h" : "");
 }
 
 interface Row {
@@ -83,15 +91,24 @@ interface Row {
     remote?: string;
     /** A stopped agent: no checkbox or Supervisor, and Start and Open. */
     stopped?: boolean;
+    /** The status box's own markup, instead of `state`'s. */
+    chip?: string;
+    /** Another computer's agent that can be opened: its name is `RemoteOpenName`'s control. */
+    opens?: boolean;
+    spinning?: boolean;
 }
 
+/** As `RemoteOpenName` draws it (swarm-remote-open-ui.tsx); `spinning` while a slow open runs. */
+const openName = (name: string, spinning = false) =>
+    `<span role="button" tabindex="0" class="ui-button ui-tone-quiet ui-button--link ui-button--opens swarm-remote-agent-open${spinning ? " ui-button--spin-over" : ""}">${spinning ? `<span class="ui-button-spinner">${box(10)}</span>` : ""}${name}</span>`;
+
 /** A row as `RowHead` lays it out. */
-function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false }: Row = {}, zoom = 1): string {
+function row(id: string, width: number, { name = "Quill", marks = "", state = "idle", remote, stopped = false, chip: own, opens = false, spinning = false }: Row = {}, zoom = 1): string {
     const remoteStatus = remote ? `<span class="swarm-remote-agent-status"><span class="swarm-unavailable-chip">${box(10)}<span class="swarm-unavailable-label">${remote}</span></span></span>` : "";
     const button = (label: string) => `<button style="padding:0 8px;height:20px;white-space:nowrap">${label}</button>`;
     return `<div class="pane" style="width:${width}px;zoom:${zoom}"><div class="swarm-tree" id="${id}"><div class="${stopped ? "swarm-stopped" : "swarm-agent-group"}"><div class="${stopped ? "swarm-stopped__row" : ""}"><div class="swarm-agent-row">
 <span class="swarm-row-lead"><span class="swarm-row-lead__select">${stopped ? "" : box(18)}</span><span class="swarm-row-lead__supervisor">${stopped ? "" : `<button class="swarm-supervisor-chip" style="height:20px">${box(12)}</button>`}</span><span class="swarm-row-lead__chevron"></span></span>
-<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || status(state)}</span><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${name}</span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
+<div class="swarm-row-line"><span class="swarm-row-status">${stopped ? stoppedPill : remoteStatus || own || status(state)}</span><span class="swarm-row-identity"><span class="swarm-agent-icon">${box(16)}</span><span class="swarm-agent-label">${opens ? openName(name, spinning) : name}</span></span><span class="swarm-row-marks">${seat}${model}${marks}</span></div>
 ${stopped ? `<span class="swarm-row-actions">${button("Start")}${button("Open")}</span>` : ""}
 </div><div class="swarm-activity-summary">Adding tests</div></div></div></div></div>`;
 }
@@ -103,7 +120,7 @@ const ZOOMED = [128, 280, 300, 520];
 const LONG_NAME = "Quillmaster-the-third-of-its-name";
 // From the narrowest a pane goes (128 px) up.
 const WIDTHS = [128, 160, 200, 240, 260, 280, 281, 300, 320, 360, 400, 440, 480, 520, 560, 700, 900];
-const STATES: readonly State[] = ["idle", "question", "quota", "signed_out"];
+const STATES: readonly State[] = ["idle", "question", "quota", "signed_out", "paused"];
 const SETS: Array<[string, Row]> = [
     ["plain", {}],
     ["every", { marks: EVERY_MARK }],
@@ -113,6 +130,40 @@ const SETS: Array<[string, Row]> = [
     ["remote-signed-out", { name: "Deephar", remote: "Signed out" }],
     ...STATES.map((state): [string, Row] => [state, { name: "Deephar", state }]),
 ];
+
+const CHIPS: Array<[string, string]> = [
+    ...["idle", "stopped", "working", "question", "error"].flatMap((word) => ["just now", "11h", "23s"].map((age): [string, string] => [`${word} ${age}`, chip(word, age)])),
+    ["question, counting down", chip("question", "", "23s")],
+    ["question, paused", chip("question", "", "· paused")],
+    // Another computer's row wraps its chip for the tooltip, and has no age.
+    ...["idle", "working", "question"].map((word): [string, string] => [`${word}, on another computer`, `<span class="swarm-remote-agent-status">${chip(word)}</span>`]),
+    // The states with no chip of their own, here and on another computer.
+    ...(["signed_out", "quota"] as const).flatMap((state): Array<[string, string]> => [
+        [state, status(state)],
+        [`${state}, on another computer`, `<span class="swarm-remote-agent-status">${status(state)}</span>`],
+    ]),
+];
+// The app's skins set sans and monospace faces, whose widths differ.
+const FONTS = ["Arial, sans-serif", "Menlo, monospace"];
+// The list widths of a 128 px pane (119) and a little narrower, then pane widths one step apart where rows change shape.
+const CHIP_WIDTHS = [56, 80, 100, 101, 104, 112, 119, ...Array.from({ length: 29 }, (_, i) => 128 + i * 4), 280, 281, 320, 440, 700];
+const chipRows = FONTS.flatMap((font, f) => CHIPS.flatMap(([, markup], c) => CHIP_WIDTHS.map((w) => `<div style="font-family:${font}">${row(`chip-${f}-${c}-${w}`, w, { name: "Wellington", chip: markup })}</div>`)));
+/** Every chip row from `from` px up: by default the narrowest a 100% zoom pane leaves. */
+const chips = (check: (m: Measured, where: string) => void, from = 101) => {
+    FONTS.forEach((font, f) => CHIPS.forEach(([name], c) => CHIP_WIDTHS.filter((w) => w >= from).forEach((w) => check(measured[`chip-${f}-${c}-${w}`], `${name} at ${w}px, ${font}`))));
+};
+
+// Another computer's long name, at the widths where the line still flows round the status (above 280 px).
+const FAR_NAME = "Rowan-Kensington-Assistant";
+const FAR_WIDTHS = [281, 290, 300, 310, 320, 330, 340, 350, 360, 370, 380, 390, 400];
+const FAR_STATES: readonly State[] = ["idle", "question", "signed_out", "quota"];
+const farRows = FONTS.flatMap((font, f) => FAR_STATES.flatMap((state) => FAR_WIDTHS.flatMap((w) => [false, true].map((opens) => {
+    const remote = `<span class="swarm-remote-agent-status">${status(state)}</span>`;
+    return `<div style="font-family:${font}">${row(`far-${f}-${state}-${w}-${opens}`, w, { name: FAR_NAME, chip: remote, opens })}</div>`;
+}))));
+
+const spinRows = FONTS.flatMap((font, f) => FAR_WIDTHS.flatMap((w) => [false, true].map((spinning) =>
+    `<div style="font-family:${font}">${row(`spin-${f}-${w}-${spinning}`, w, { name: FAR_NAME, opens: true, spinning })}</div>`)));
 
 const MEASURE = `
 // Tags that share a line must share its top and bottom.
@@ -137,7 +188,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
   const line = q('.swarm-row-line');
   const name = q('.swarm-agent-label');
   const statusBox = q('.swarm-row-status');
-  const items = [...line.querySelectorAll(':scope > :not(.swarm-row-marks), :scope > .swarm-row-marks > *')].filter((c) => c !== statusBox && shown(c));
+  const items = [...line.querySelectorAll(':scope > :not(.swarm-row-marks, .swarm-row-identity), :scope > .swarm-row-identity > *, :scope > .swarm-row-marks > *')].filter((c) => c !== statusBox && shown(c));
   const icon = q('.swarm-agent-icon');
   const nameRects = [...name.getClientRects()];
   const overlaps = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
@@ -151,7 +202,29 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     for (let p = el.parentElement; p && p !== r; p = p.parentElement) if (getComputedStyle(p).overflowX !== 'visible') return false;
     return shown(el);
   });
+  const mid = (el) => (R(el).top + R(el).bottom) / 2;
+  const mark = q('.swarm-status-dot, .swarm-status-spinner');
+  const said = [mark, status, q('.swarm-status-countdown'), q('.swarm-row-age')].filter((el) => el && shown(el));
+  const controls = [q('.swarm-row-lead__select > *'), q('.swarm-supervisor-chip'), q('.swarm-agent-icon > *'), q('.swarm-model-tag')].filter(Boolean).map(R);
+  const statusLines = [];
+  for (const el of said) if (!statusLines.some((t) => Math.abs(t - mid(el)) < 7)) statusLines.push(mid(el));
+  // What the status says on one line, with its gaps, and the room it has: the row's whole line, or from 160 to 280 px
+  // what the leading controls (and their 47 px) leave of it.
+  const treeWidth = tree.clientWidth;
+  const room = line.getBoundingClientRect().width - (treeWidth >= 160 && treeWidth <= 280 && !tree.querySelector('.swarm-stopped') ? 47 : 0);
+  const oneLine = said.reduce((sum, el) => sum + R(el).width, 0) + 4 * Math.max(0, said.length - 1) + 2;
   result[tree.id] = {
+    // Where the name starts, against its icon: 0 on the same line.
+    nameStart: +(nameRects[0].top - R(icon).top).toFixed(1),
+    nameRows: new Set([...nameRects].map((x) => Math.round(x.top))).size,
+    nameBoxes: [...nameRects].map((x) => [x.left - rr.left, x.top - rr.top, x.width, x.height].map(Math.round).join(' ')).join(', '),
+    // A spinning name's spinner: within the name's first line across, and centred on it.
+    spinnerIn: q('.ui-button-spinner > i') ? ((s) => s.left >= nameRects[0].left - 0.5 && s.right <= nameRects[0].right + 0.5 && Math.abs((s.top + s.bottom) - (nameRects[0].top + nameRects[0].bottom)) <= 3)(R(q('.ui-button-spinner > i'))) : null,
+    // The name below its icon although the line could hold the two side by side.
+    iconApart: nameRects[0].top - R(icon).top >= 8 && R(icon).width + 5 + nameRects[0].width + 5 <= line.getBoundingClientRect().width,
+    markApart: !!mark && !!status && Math.abs(mid(mark) - mid(status)) >= 7,
+    covers: said.some((el) => [...controls, ...nameRects].some((o) => overlaps(R(el), o))),
+    wrapsWithRoom: statusLines.length > 1 && oneLine <= room,
     height: +rr.height.toFixed(1),
     past: +Math.max(0, ...[...r.querySelectorAll('*')].filter(shown).map((el) => R(el).right - rr.right)).toFixed(1),
     scroll: r.scrollWidth - r.clientWidth,
@@ -159,6 +232,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     pastRight: +Math.max(0, ...inSight.map((el) => R(el).right - rr.right)).toFixed(1),
     pastBottom: +Math.max(0, ...inSight.map((el) => R(el).bottom - rr.bottom)).toFixed(1),
     iconTop: +(R(icon).top - R(line).top).toFixed(1),
+    firstTop: +(Math.min(R(icon).top, R(statusBox).top) - R(line).top).toFixed(1),
     nameCut: name.scrollWidth > name.clientWidth + 0.5 && getComputedStyle(name).display !== 'inline',
     nameLines: new Set(nameRects.map((x) => Math.round(x.top))).size,
     nameOverStatus: nameRects.some((a) => overlaps(a, R(statusBox))),
@@ -166,6 +240,7 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
     statusTop: +(R(statusBox).top - rr.top).toFixed(1),
     statusWhole: !status || (whole(status) && R(status).right <= rr.right + 0.5),
     statusSpill: +Math.max(0, ...inSight.filter((el) => statusBox.contains(el) && el !== statusBox).map((el) => R(statusBox).left - R(el).left)).toFixed(1),
+    dotLeft: q('.swarm-status-chip') ? +(R(q('.swarm-status-chip').firstElementChild).left - R(statusBox).left).toFixed(1) : 0,
     supervisor: q('.swarm-supervisor-chip') ? R(q('.swarm-supervisor-chip')).width >= 14 && R(q('.swarm-supervisor-chip')).right <= rr.right + 0.5 : null,
     cutTags: [...line.querySelectorAll('.ui-tag')].filter((el) => !whole(el)).map((el) => el.textContent),
     uneven: unevenTags(line),
@@ -178,6 +253,14 @@ for (const tree of document.querySelectorAll('.swarm-tree')) {
 const out = document.createElement('pre'); out.id = 'result'; out.textContent = JSON.stringify(result); document.body.appendChild(out);`;
 
 interface Measured {
+    markApart: boolean;
+    iconApart: boolean;
+    nameStart: number;
+    nameRows: number;
+    nameBoxes: string;
+    spinnerIn: boolean | null;
+    covers: boolean;
+    wrapsWithRoom: boolean;
     height: number;
     past: number;
     scroll: number;
@@ -185,6 +268,7 @@ interface Measured {
     pastRight: number;
     pastBottom: number;
     iconTop: number;
+    firstTop: number;
     nameCut: boolean;
     nameLines: number;
     nameOverStatus: boolean;
@@ -192,6 +276,7 @@ interface Measured {
     statusTop: number;
     statusWhole: boolean;
     statusSpill: number;
+    dotLeft: number;
     supervisor: boolean | null;
     cutTags: string[];
     uneven: string[];
@@ -211,6 +296,9 @@ if (BROWSER) beforeAll(async () => {
         ...SETS.flatMap(([set, options]) => WIDTHS.map((w) => row(`${set}-${w}`, w, options))),
         ...ZOOMED.map((w) => row(`zoomed-${w}`, w, { marks: EVERY_MARK }, 2)),
         ...SETS.flatMap(([set, options]) => NARROW.map((w) => row(`narrow-${set}-${w}`, w, options))),
+        ...chipRows,
+        ...farRows,
+        ...spinRows,
     ].join("");
     measured = await measureInBrowser<Record<string, Measured>>(
         BROWSER,
@@ -257,7 +345,7 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
 
     it("cuts a long state inside its own box, a local one's or another computer's, so it never lies over the name", () => {
         // A working or waiting word is never cut, so only the states that are.
-        for (const set of ["quota", "signed_out", "remote-quota", "remote-signed-out"]) {
+        for (const set of ["quota", "signed_out", "paused", "remote-quota", "remote-signed-out"]) {
             for (const w of WIDTHS) expect(measured[`${set}-${w}`].statusSpill, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
             for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].statusSpill, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
         }
@@ -310,8 +398,60 @@ describe.skipIf(!BROWSER)("A Fleet row's head", () => {
         }
     });
 
-    it("leaves no empty line above a stopped agent's icon", () => {
-        for (const w of [101, 119, 140, 160]) expect(measured[`narrow-stopped-${w}`].iconTop, `at ${w}px`).toBeLessThanOrEqual(2);
+    it("keeps the state's dot at the left of its word where the status has a line of its own", () => {
+        for (const set of ["idle", "question", "paused"]) {
+            for (const w of NARROW.filter((w) => w <= 100)) expect(measured[`narrow-${set}-${w}`].dotLeft, `${set} at ${w}px`).toBeLessThanOrEqual(0.5);
+        }
+    });
+
+    it("keeps the dot or spinner on the state word's line from a 128 px pane up, whatever follows the word", () => {
+        chips((m, where) => expect(m.markApart, where).toBe(false));
+    });
+
+    it("lays no part of a state or its age over the controls, the icon, the name or a tag", () => {
+        chips((m, where) => expect([m.covers, m.past <= 0.5, m.statusSpill <= 0.5], `${where}: ${JSON.stringify(m)}`).toEqual([false, true, true]), 0);
+    });
+
+    it("moves an age or a countdown off the state's line only where there is no room for both", () => {
+        chips((m, where) => expect(m.wrapsWithRoom, where).toBe(false));
+    });
+
+    it("keeps a state at the row's top right from 160 px up, whatever follows its word", () => {
+        chips((m, where) => {
+            if (Number(/at (\d+)px/.exec(where)![1]) >= 160) expect(m.statusTop, where).toBeLessThanOrEqual(9);
+        });
+    });
+
+    it("keeps the icon and the name on one line in a narrow pane, whatever the status leaves beside the controls", () => {
+        // Above 280 px the line wraps as it did.
+        chips((m, where) => {
+            if (Number(/at (\d+)px/.exec(where)![1]) <= 280) expect(m.iconApart, where).toBe(false);
+        }, 0);
+        for (const [set] of SETS) {
+            for (const w of WIDTHS.filter((w) => w <= 280)) expect(measured[`${set}-${w}`].iconApart, `${set} at ${w}px`).toBe(false);
+            for (const w of NARROW) expect(measured[`narrow-${set}-${w}`].iconApart, `${set} at ${w}px`).toBe(false);
+        }
+    });
+
+    it("wraps another computer's openable name like a local one, never leaving its icon on a line without it", () => {
+        FONTS.forEach((font, f) => FAR_STATES.forEach((state) => FAR_WIDTHS.forEach((w) => {
+            const local = measured[`far-${f}-${state}-${w}-false`];
+            const far = measured[`far-${f}-${state}-${w}-true`];
+            expect([far.nameStart < 8, far.nameRows, far.past <= 0.5], `${state} at ${w}px, ${font}`).toEqual([local.nameStart < 8, local.nameRows, true]);
+        })));
+    });
+
+    it("shows a slow open's spinner where that name starts, the name's own room unchanged", () => {
+        FONTS.forEach((font, f) => FAR_WIDTHS.forEach((w) => {
+            const still = measured[`spin-${f}-${w}-false`];
+            const spinning = measured[`spin-${f}-${w}-true`];
+            expect([spinning.nameBoxes, spinning.spinnerIn], `at ${w}px, ${font}`).toEqual([still.nameBoxes, true]);
+        }));
+    });
+
+    it("leaves no empty line at the top of a stopped agent's row", () => {
+        // Its state, or its icon and name, start it.
+        for (const w of [101, 119, 140, 160]) expect(measured[`narrow-stopped-${w}`].firstTop, `at ${w}px`).toBeLessThanOrEqual(2);
     });
 
     it("keeps the lines under the head on the tags' edge in the narrowest panes", () => {

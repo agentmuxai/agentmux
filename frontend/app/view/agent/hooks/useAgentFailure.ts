@@ -44,7 +44,7 @@
  * docs/specs/SPEC_OFFLINE_RESILIENCE_2026_10_20.md §4.3.
  */
 
-import { createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, type Accessor, type Setter } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import * as MOS from "@/app/store/mos";
@@ -649,6 +649,21 @@ function watchMoveHereAtOnce(s: FailureHookState) {
     });
 }
 
+// srv takes the stored refusal back when the pane that had the agent is gone: there is nothing to go to or to move, and the
+// next message starts the agent here. A move under way ends the row itself, and sends the message this pane refused.
+function watchHolderGone(s: FailureHookState) {
+    const stored = getBlockMetaKeyAtom(s.opts.blockId, "agent:last_failure");
+    createEffect(
+        on(
+            () => stored()?.code === "open_in_other_pane",
+            (elsewhere, was) => {
+                const shown = s.opts.failure()?.data;
+                if (was && !elsewhere && !s.takingOver() && shown?.code === "open_in_other_pane") dismissRow(s, shown);
+            },
+        ),
+    );
+}
+
 // The failure against what is true now (failure-verdict.ts).
 //
 // srv's account state can lag a failure that just arrived (the agent still reads idle for a moment
@@ -848,6 +863,7 @@ export function useAgentFailure(opts: UseAgentFailureOptions): UseAgentFailureRe
     watchNoAnswerRow(opts.blockId, opts.model, opts.failure);
     watchUnusableRouteRow(opts.blockId, opts.model, opts.failure);
     watchMoveHereAtOnce(s);
+    watchHolderGone(s);
     watchAccount(s);
     watchUsageResend(s);
     const verdict = createMemo((): FailureVerdict | null => {

@@ -154,3 +154,11 @@
     gap: var(--space-1);
     min-width: 0;
 }
+
+// One tick of a computer's list: its name, and the switch at the row's end.
+.lan-grant {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}

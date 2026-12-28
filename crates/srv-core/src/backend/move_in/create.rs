@@ -119,13 +119,13 @@ pub fn holds(ready: &ReadyState, proposed_id: &str) -> bool {
     ready.agents.iter().chain(&ready.removed).any(|agent| agent.proposed_id == proposed_id)
 }
 
-/// Of the agents a create could not make, those still wanted: not made since, and not left out of the team by
-/// the person.
+/// Of the agents a create could not make, those still wanted: not made since, and, when there is a team, still
+/// ticked in it. One the person unticked, or whose proposal is gone from a team proposed again, is not wanted.
 pub fn still_failed(failures: Vec<CreateFailure>, ready: Option<&ReadyState>, team: Option<&TeamState>) -> Vec<CreateFailure> {
-    let left_out = |id: &str| team.is_some_and(|team| team.agents.iter().any(|agent| agent.id == id && !agent.included));
+    let wanted = |id: &str| team.is_none_or(|team| team.agents.iter().any(|agent| agent.id == id && agent.included));
     failures
         .into_iter()
-        .filter(|failure| !ready.is_some_and(|ready| holds(ready, &failure.proposed_id)) && !left_out(&failure.proposed_id))
+        .filter(|failure| !ready.is_some_and(|ready| holds(ready, &failure.proposed_id)) && wanted(&failure.proposed_id))
         .collect()
 }
 
@@ -455,6 +455,24 @@ mod tests {
             sessions: vec![session("s1")],
             created_ms: 5,
         }
+    }
+
+    #[test]
+    fn a_failure_is_named_only_while_its_agent_is_still_wanted() {
+        let failure = |id: &str| CreateFailure { proposed_id: id.into(), name: id.into(), reason: "the name is taken".into() };
+        let failures = vec![failure("a-made"), failure("a-unticked"), failure("a-gone"), failure("a-wanted")];
+        let mut ready = new_ready("p1", 5);
+        record(&mut ready, created_of("a-made", "Webby"));
+        // The person skipped or merged away the domain of "a-gone" and had the team proposed again.
+        let proposed = team(vec![
+            agent("a-made", "Webby", "/w/site", true, true),
+            agent("a-unticked", "Finny", "/w/books", true, false),
+            agent("a-wanted", "Ada", "/w/new", false, true),
+        ]);
+        let ids = |left: Vec<CreateFailure>| left.into_iter().map(|f| f.proposed_id).collect::<Vec<_>>();
+        assert_eq!(ids(still_failed(failures.clone(), Some(&ready), Some(&proposed))), vec!["a-wanted"]);
+        // With no team to ask, only what has been made since is dropped.
+        assert_eq!(ids(still_failed(failures, Some(&ready), None)), vec!["a-unticked", "a-gone", "a-wanted"]);
     }
 
     #[test]

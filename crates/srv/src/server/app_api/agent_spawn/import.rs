@@ -535,6 +535,7 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         }
     }
     keep_instructions(state, &plan, &mut extra.warnings);
+    keep_look(state, &plan, &mut extra.warnings);
     extra.seat = set_seat(state, &plan, &mut extra.warnings);
     place_initiatives(state, &mut reader, &plan, &mut extra.warnings);
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
@@ -573,6 +574,18 @@ fn drop_rank_not_theirs_to_give(state: &AppState, plan: &mut Plan, by_uid: &str)
     if let Err(why) = crate::backend::agent_seat::may_give_rank(&state.mstore, &defs, Some(by_uid), current.as_deref(), &role) {
         plan.definition.seat = None;
         plan.warnings.push(format!("it arrives with no seat: {why}"));
+    }
+}
+
+/// Keeps the color and backdrop the archive carried, checked as the file was read.
+fn keep_look(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) {
+    let look = [("ui:color", &plan.definition.color), (crate::backend::agent_backdrop::CONTENT_TYPE, &plan.definition.backdrop)];
+    for (content_type, value) in look {
+        let Some(content) = value.clone() else { continue };
+        let row = crate::backend::storage::store::AgentContent { agent_id: plan.uid.clone(), content_type: content_type.to_string(), content, updated_at: agentmux_common::time::now_ms() };
+        if let Err(e) = state.mstore.agent_content_set(&row) {
+            warnings.push(format!("its {content_type} could not be kept: {e}"));
+        }
     }
 }
 

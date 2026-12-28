@@ -45,12 +45,15 @@ class FakeResizeObserver {
 }
 
 let rowsWidth = 0;
+/** Off while a line is compared without Next, which comes and goes. */
+let countNext = true;
 
 function textWidth(node: Node): number {
     if (node.nodeType === Node.TEXT_NODE) return (node.textContent?.length ?? 0) * CHAR_PX;
     if (!(node instanceof HTMLElement)) return 0;
     if (node.tagName === "I" || node.tagName.toLowerCase() === "svg") return ICON_PX;
     if (node.classList.contains("agent-composer-strip-auth-dot")) return ICON_PX;
+    if (!countNext && node.classList.contains("agent-jump-next-message")) return 0;
     const inside = [...node.childNodes].reduce((sum, child) => sum + textWidth(child), 0);
     const reserved = node.style.minWidth.endsWith("ch") ? parseFloat(node.style.minWidth) * CHAR_PX : 0;
     return Math.max(reserved, inside) + (node.tagName === "BUTTON" ? BUTTON_PADDING_PX : 0);
@@ -108,6 +111,7 @@ const SEATS = { worker: { role: "worker" }, leader: { role: "leader", qualifier:
 function renderStrip(role: keyof typeof SEATS) {
     const [figures, setFigures] = createSignal<Figures>(BASE);
     const [countdown, setCountdown] = createSignal<string>();
+    const [next, setNext] = createSignal(false);
     readout.read = () => ({ cpu: figures().cpu, mem: figures().mem, peak: 1, pids: 1 });
     const meta = { "agent:seat": SEATS[role], "agent:runtime": { model: "sonnet", permissionMode: "bypass", effort: "high" } };
     const { container } = render(() => (
@@ -127,6 +131,8 @@ function renderStrip(role: keyof typeof SEATS) {
             onCompact={() => {}}
             showJumpPrevious={() => true}
             onJumpPrevious={() => {}}
+            showJumpNext={next}
+            onJumpNext={() => {}}
             onOpenView={() => {}}
             prepCountdown={countdown()}
             onSwitchNow={() => {}}
@@ -161,7 +167,7 @@ function renderStrip(role: keyof typeof SEATS) {
             )
             .join(" / ");
     const lines = () => container.querySelectorAll(".agent-composer-strip-row").length;
-    return { container, resizeTo, show, tick, setCountdown, drawn, lines };
+    return { container, resizeTo, show, tick, setCountdown, setNext, drawn, lines };
 }
 
 describe("AgentComposerStrip — a changing figure", () => {
@@ -273,4 +279,26 @@ describe("AgentComposerStrip — what a tick reads", () => {
         await frames();
         expect(reads).toHaveBeenCalled();
     });
+});
+
+describe("AgentComposerStrip — Next, left of Up while the person is on an older message", () => {
+    it.each(["worker", "leader"] as const)("adds no line and changes no other item from 200 to 900 px (%s)", (role) => {
+        const strip = renderStrip(role);
+        const button = () => strip.container.querySelector<HTMLElement>(".agent-composer-strip-row .agent-jump-next-message");
+        const changed: string[] = [];
+        for (let width = 200; width <= 900; width += 7) {
+            strip.setNext(false);
+            strip.resizeTo(width);
+            const before = strip.drawn();
+            strip.setNext(true);
+            strip.show({});
+            vi.advanceTimersByTime(SETTLE_MS + 1);
+            expect(button()?.nextElementSibling?.classList.contains("agent-jump-last-message"), `${width}`).toBe(true);
+            countNext = false;
+            const after = strip.drawn();
+            countNext = true;
+            if (after !== before) changed.push(`${width}: ${before}  ->  ${after}`);
+        }
+        expect(changed).toEqual([]);
+    }, 60_000);
 });

@@ -55,6 +55,10 @@ pub struct Peer {
     /// pairing made before it was kept. What tells one instance of a host that runs several from the others.
     #[serde(default)]
     pub channel: String,
+    /// The host's install id, for a pairing made by that computer's list, with no code
+    /// (`backend::remote_panes::by_list`); empty for one made with a link.
+    #[serde(default)]
+    pub install_id: String,
 }
 
 impl Peer {
@@ -287,7 +291,7 @@ impl Peers {
     /// Record that a peer now answers at `host:port`, if it is still kept (it
     /// may have been forgotten while the request that found it was in
     /// flight: then nothing is written).
-    fn moved_to(&self, id: &str, host: &str, port: u16) {
+    pub(crate) fn moved_to(&self, id: &str, host: &str, port: u16) {
         let _g = self.lock.lock().unwrap();
         let Ok(mut all) = self.load_checked() else { return };
         let Some(peer) = all.iter_mut().find(|p| p.id == id) else { return };
@@ -326,6 +330,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         paired_ms: agentmux_common::time::now_ms(),
         computer: key.is_some(),
         channel: String::new(),
+        install_id: String::new(),
     };
     let mut body = serde_json::json!({ "code": link.code, "device_name": device_name });
     if let Some((_, public)) = &key {
@@ -348,7 +353,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
         if reason.as_deref() == Some("computers_off") {
             return Err(format!(
-                "{} doesn't let other computers watch its agents. Its person can turn on \u{201c}Allow other computers to watch agents here\u{201d} in its Settings.",
+                "{} doesn't let a computer paired by link watch its agents now. Its person can change that there in Settings \u{203a} Paired devices: \u{201c}Allow computers paired by link to watch agents here\u{201d} on, \u{201c}Block every computer\u{201d} off.",
                 if link.hostname.is_empty() { "The other computer" } else { &link.hostname }
             ));
         }
@@ -361,15 +366,23 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         channel: reply.channel,
         ..probe
     };
+    keep(peers, peer, reply.token, key.map(|(private, _)| private)).await
+}
+
+/// Keep a new pairing: its token and, for a computer, its signing key in the secret store, then the record. Nothing is
+/// left behind when any of them can't be written.
+pub(crate) async fn keep(peers: &'static Peers, peer: Peer, token: String, private_key: Option<String>) -> Result<Peer, String> {
     // The keychain writes may wait on the OS asking the user's consent, which
     // can't be cancelled: never on an async worker.
-    let token = reply.token;
     let kept = peer.clone();
     tokio::task::spawn_blocking(move || {
-        let mut secrets = vec![(peer.secret_key(), token)];
-        if let Some((private, _)) = key {
+        // The key before the token: an entry that is connected anew is read token first, so whoever sees the new
+        // token finds the new key.
+        let mut secrets = Vec::new();
+        if let Some(private) = private_key {
             secrets.push((peer.signing_key_secret(), private));
         }
+        secrets.push((peer.secret_key(), token));
         let mut written = Vec::new();
         let mut result = Ok(());
         for (name, value) in &secrets {
@@ -561,6 +574,7 @@ mod tests {
             paired_ms: 5,
             computer: false,
             channel: String::new(),
+            install_id: String::new(),
         };
         peers.put(peer.clone()).unwrap();
         // A pairing to watch a peer's agents is kept beside it, and is not Tower's.
@@ -594,6 +608,7 @@ mod tests {
             paired_ms: 5,
             computer: false,
             channel: String::new(),
+            install_id: String::new(),
         };
         // Missing means nothing paired yet, and the first pairing is saved.
         assert!(peers.list().is_empty());

@@ -79,10 +79,15 @@ describe("failureVerdict: a transient cause follows the pane's turns", () => {
 
 describe("failureVerdict: any other class", () => {
     it("stays until a turn completes", () => {
-        for (const code of ["killed", "no_output", "unknown_non_zero", "max_turns", "context_exceeded", "spawn_failure", "live_elsewhere", "open_in_other_pane", "agent_deleted"] as const) {
+        for (const code of ["killed", "no_output", "unknown_non_zero", "max_turns", "context_exceeded", "spawn_failure", "live_elsewhere", "agent_deleted"] as const) {
             expect(failureVerdict(fail(code), live({ account: "can_work", ladderEnded: true }), NOW)).toBe("active");
             expect(failureVerdict(fail(code), live({ completedTurnAt: AT + 1 }), NOW)).toBe("healed");
         }
+    });
+
+    it("an agent that is open in another pane still is when it completes a turn there: this pane reads the same conversation", () => {
+        const refused = fail("open_in_other_pane", { holderBlockId: "holder-1" });
+        expect(failureVerdict(refused, live({ completedTurnAt: AT + 1, account: "can_work", ladderEnded: true }), NOW)).toBe("active");
     });
 });
 

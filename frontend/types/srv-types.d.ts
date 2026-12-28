@@ -718,6 +718,8 @@ declare global {
         // A remote pane: the paired computer and its agent it shows (frontend/app/store/remote-pane-guard.ts).
         "remote:computer"?: string;
         "remote:agent"?: string;
+        // That computer's name, so an ended pane still says it after the pairing is no longer kept.
+        "remote:computer_name"?: string;
         "term:allowbracketedpaste"?: boolean;
         "term:shiftenternewline"?: boolean;
         "term:macoptionismeta"?: boolean;

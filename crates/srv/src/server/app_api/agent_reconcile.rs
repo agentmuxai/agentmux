@@ -133,6 +133,8 @@ pub(crate) fn reconcile_duplicate_panes(state: &AppState) -> usize {
 
 /// At startup, before any window shows the panes.
 pub(crate) fn install(state: &AppState) {
+    // Closing the pane that has the agent ends what its duplicates say about it.
+    blockcontroller::one_live_pane::spawn_holder_watch(state.srv_events_tx.subscribe(), state.mstore.clone(), state.event_bus.clone(), state.broker.clone());
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
         reconcile_duplicate_panes(&state);

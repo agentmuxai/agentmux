@@ -21,6 +21,7 @@ import { connectivity, loadConnectivity } from "@/app/store/connectivity";
 import { turnFailure } from "../failure/refused-message";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
+import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -246,6 +247,8 @@ function readFacts(args: {
             opts.providerId() === "agy" &&
             !routeChosenByHand(meta?.["cmd:env"]) &&
             (data?.title === STARTER_QUOTA_TITLE || googleAccountKind(opts.account.authEmail()) === "workspace"),
+        turnRunning: workingFromPhase(phase),
+        heldAutoReleases: opts.offline.willAutoRelease(),
     };
 }
 
@@ -593,10 +596,11 @@ function buildView(
         copyState: Accessor<AgentUnavailableView["copyState"]>;
         refused: Accessor<string | undefined>;
         cloud: { open: Accessor<boolean>; busy: Accessor<boolean>; submit: (project: string) => void; cancel: () => void };
+        turnRunning: boolean;
     },
     acts: UnavailableActs
 ): AgentUnavailableView {
-    const ids: UnavailableActionId[] = [d.primary, ...d.secondaries];
+    const ids: UnavailableActionId[] = [...(d.primary ? [d.primary] : []), ...d.secondaries];
     const actions: UnavailableAction[] = ids.map((id) => {
         const { label, title } = labelFor(d, id);
         return {
@@ -611,7 +615,7 @@ function buildView(
     return {
         descriptor: d,
         actions,
-        primary: actions[0],
+        ...(d.primary ? { primary: actions[0] } : {}),
         held: opts.offline.held(),
         waiting: d.waiting,
         expanded: state.expanded(),
@@ -621,7 +625,7 @@ function buildView(
         ...(ids.includes("use_cloud_project")
             ? { cloudProject: { open: state.cloud.open(), busy: state.cloud.busy(), onSubmit: state.cloud.submit, onCancel: state.cloud.cancel } }
             : {}),
-        onSendNow: () => void opts.offline.sendNow(),
+        ...(state.turnRunning && d.kind === "held_waiting" ? {} : { onSendNow: () => void opts.offline.sendNow() }),
         onCancelHeld: (id: string) => opts.offline.cancel(id),
         onDismiss: () => acts.dismissedWrite(d),
     };
@@ -717,7 +721,7 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         const d = descriptor();
         if (!d) return null;
         if (!armed() && !heldWaiting()) return null;
-        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud }, acts);
+        return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud, turnRunning: !!facts().turnRunning }, acts);
     });
 
     return { view, rawKind, absorbedRow };

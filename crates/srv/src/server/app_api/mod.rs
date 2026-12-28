@@ -205,6 +205,7 @@ pub(crate) mod app_update;
 mod host_facts;
 pub(crate) mod desktop;
 pub(crate) mod desktop_group;
+pub(crate) mod lan_computers;
 pub(crate) mod viewer;
 pub(crate) mod away;
 pub(crate) mod away_session;
@@ -285,6 +286,7 @@ pub fn register_app_api_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     fleet::register(engine, state);
     supervisor::register(engine, state);
     attachments::register(engine, state);
+    lan_computers::register(engine, state);
     sent_files::register(engine, state);
     connections::register(engine, state);
     crate::server::tmux_mirrors::register(engine, state);

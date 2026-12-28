@@ -5,8 +5,9 @@
 // popover's "Pair a mobile device"), when it paired and was last seen, whether it may
 // send messages to agents as you (off until turned on here; agentmux-mobile's
 // SPEC_SEND_FROM_THE_PHONE_2026_10_13 §4), and Revoke, which stops its token
-// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow other
-// computers to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). Below it,
+// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow computers
+// paired by link to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). "Block every
+// computer" refuses them all, and the computers ticked in the network panel. Below it,
 // MuxBus sign-in (muxbus-sign-in.tsx) and Cloud presence (cloud-presence.tsx).
 // agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §4.1.
 
@@ -66,7 +67,15 @@ export const DEVICES_SETTINGS = {
         descriptionKey: "settings.devices.allowComputers.description",
         section: "devices",
         groupKey: "settings.devices.group.pairedDevices",
-        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "viewer", "viewer:allowcomputers"],
+        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "link", "viewer", "viewer:allowcomputers"],
+    }),
+    blockComputers: settingEntry({
+        id: "devices.block_computers",
+        labelKey: "settings.devices.blockComputers.label",
+        descriptionKey: "settings.devices.blockComputers.description",
+        section: "devices",
+        groupKey: "settings.devices.group.pairedDevices",
+        keywords: ["computer", "block", "stop", "watch", "drive", "viewer", "viewer:blockcomputers"],
     }),
     shareTerminals: settingEntry({
         id: "devices.share_terminals",
@@ -158,6 +167,25 @@ function TokenlessJektsRow(): JSX.Element {
     );
 }
 
+/** Refuses every other computer, however it was let in, and keeps what was ticked and paired. */
+function BlockComputersRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="viewer:blockcomputers"
+            id={DEVICES_SETTINGS.blockComputers.id}
+            label={DEVICES_SETTINGS.blockComputers.label}
+            description={DEVICES_SETTINGS.blockComputers.description}
+            control={
+                <ToggleControl
+                    checked={!!settingsAtom()?.["viewer:blockcomputers"]}
+                    // Off is the absent key, not false: off by default.
+                    onChange={(v) => set("viewer:blockcomputers", v ? true : null)}
+                />
+            }
+        />
+    );
+}
+
 /** Whether the status bar shows AgentMux Cloud. */
 function StatusbarCloudRow(): JSX.Element {
     return (
@@ -243,6 +271,7 @@ function ReachableDevices(): JSX.Element {
                     />
                 }
             />
+            <BlockComputersRow />
             <SectionHeader label={DEVICES_SETTINGS.watchedComputers.label} />
             <WatchedComputersList id={DEVICES_SETTINGS.watchedComputers.id} description={DEVICES_SETTINGS.watchedComputers.description} />
             <SettingRow

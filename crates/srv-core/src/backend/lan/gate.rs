@@ -68,6 +68,8 @@ pub enum Surface {
     Chat,
     /// One of my agents sending to the install.
     Send,
+    /// An offer to watch a computer's agents (`server::lan_viewer_offer`): only between my own computers.
+    Watch,
 }
 
 /// What the table says for one state and one surface.
@@ -91,7 +93,7 @@ pub fn verdict(state: PeerState, surface: Surface) -> Verdict {
         PeerState::Account | PeerState::PairedOwn | PeerState::Legacy => Verdict::Allow,
         PeerState::PairedPerson => match surface {
             Jekt | Names | Chat | Send => Verdict::Allow,
-            Lookup | RemoteOp | Files | QuietNote | UrgentAsk | Broadcast | Vault => Verdict::Refuse(NOT_FOR_PEOPLE),
+            Lookup | RemoteOp | Files | QuietNote | UrgentAsk | Broadcast | Vault | Watch => Verdict::Refuse(NOT_FOR_PEOPLE),
         },
         PeerState::Unpaired => Verdict::Refuse(NOT_PAIRED),
     }
@@ -101,7 +103,7 @@ pub fn verdict(state: PeerState, surface: Surface) -> Verdict {
 mod tests {
     use super::*;
 
-    const ALL: [Surface; 11] = [
+    const ALL: [Surface; 12] = [
         Surface::Jekt,
         Surface::Names,
         Surface::Lookup,
@@ -113,6 +115,7 @@ mod tests {
         Surface::Vault,
         Surface::Chat,
         Surface::Send,
+        Surface::Watch,
     ];
 
     #[test]
@@ -130,7 +133,7 @@ mod tests {
         for surface in [Surface::Jekt, Surface::Names, Surface::Chat, Surface::Send] {
             assert_eq!(verdict(PeerState::PairedPerson, surface), Verdict::Allow, "{surface:?}");
         }
-        for surface in [Surface::Lookup, Surface::RemoteOp, Surface::Files, Surface::QuietNote, Surface::UrgentAsk, Surface::Broadcast, Surface::Vault] {
+        for surface in [Surface::Lookup, Surface::RemoteOp, Surface::Files, Surface::QuietNote, Surface::UrgentAsk, Surface::Broadcast, Surface::Vault, Surface::Watch] {
             assert_eq!(verdict(PeerState::PairedPerson, surface), Verdict::Refuse(NOT_FOR_PEOPLE), "{surface:?}");
         }
         assert!(!PeerState::PairedPerson.is_own_fleet());
