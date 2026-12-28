@@ -581,6 +581,12 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         slot.abandon(ambient::outcome::Outcome::EmptyDigest);
         return Ok(empty_suggestion_result());
     };
+    // A nudge or a short approval does not say what the work is. Skip the call:
+    // the prompt also says to skip, and this check does not depend on the model.
+    if !ambient::suggestion::shows_the_work(&requests.last) {
+        slot.abandon(ambient::outcome::Outcome::Gated);
+        return Ok(empty_suggestion_result());
+    }
     // The pane's running goal line, the session title: it moves on when the person moves to a new
     // request. A stored value that is not a real title is not used.
     let stored_goal = obj::meta_get_string(&block.meta, ambient::title::META_TITLE, "");

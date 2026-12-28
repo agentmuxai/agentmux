@@ -19,7 +19,7 @@ vi.mock("@/app/store/agent-names", async () => {
     return { followAgentNames: () => {}, agentRoster, setRoster };
 });
 vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ hostName: "niche" }) }));
-vi.mock("@/app/store/global", () => ({ pushNotification: notify }));
+vi.mock("@/app/store/global", () => ({ pushNotification: notify, lanInstancesAtom: () => [] }));
 vi.mock("@/app/store/float-modifier", () => ({ takeFloatRequest: () => false }));
 vi.mock("@/app/element/link-open", () => ({
     onLinkClick: (e: MouseEvent, href: string) => {

@@ -55,7 +55,7 @@ export function useFailureRow(opts: {
             log("agent", r.released ? `Take over — released by ${r.fromChannel ?? "the other instance"}` : "Take over — nobody else was running it");
             if (turnAttempted) opts.retryLastTurn();
         },
-        ...openInOtherPaneActions({ blockId: model.blockId, log, send: opts.send }),
+        ...openInOtherPaneActions({ blockId: model.blockId, model: paneModel, log, send: opts.send }),
         moveHereAtOnce: () => takeOpenHere(model.blockId),
         onOpenAccounts: () => void openConnectors("accounts"),
         // context_exceeded: archive the over-full session and return to the picker (resuming would re-fail).

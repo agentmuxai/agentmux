@@ -99,6 +99,7 @@ export function HistoryBar(props: { view: AgentHistoryViewProps; s: HistoryReade
                         onPrevious={props.jump.previous}
                         onNext={props.jump.next}
                         showNext={props.showNext}
+                        nextIsEnd={props.jump.nextIsEnd}
                         upRef={(el) => onCleanup(registerJumpArrow(props.view.blockId, el))}
                     />
                 </Show>
