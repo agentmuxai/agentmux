@@ -3095,6 +3095,17 @@ fn an_own_server_agent_is_watched_in_its_private_dir_not_the_accounts() {
     mstore
         .instance_create(&crate::backend::storage::agents::test_agent_instance("inst-1", "def-1", "block-1", 0))
         .unwrap();
+    // The pane's record, which names its agent: what the folder's name is found through.
+    let mut block = crate::backend::obj::Block {
+        oid: "block-1".to_string(),
+        parentoref: String::new(),
+        version: 0,
+        runtimeopts: None,
+        stickers: None,
+        meta: [("agentId".to_string(), serde_json::json!("def-1"))].into_iter().collect(),
+        subblockids: None,
+    };
+    mstore.insert(&mut block).unwrap();
 
     let meta = |env: serde_json::Value| -> crate::backend::obj::MetaMapType { [("cmd:env".to_string(), env)].into_iter().collect() };
     let bound = PathBuf::from("/h/shared/providers/claude");
