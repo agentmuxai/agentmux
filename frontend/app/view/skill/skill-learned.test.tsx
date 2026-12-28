@@ -188,4 +188,23 @@ describe("learned skills in Memory → Skills", () => {
             expect(rpc.SkillLearnedSetArchivedCommand).toHaveBeenCalledWith({}, { skill_id: "k2", archived: false }),
         );
     });
+
+    it("opens and archives a learned skill that is not in the global catalog", async () => {
+        rpc.SkillCatalogListCommand.mockResolvedValue([catalogSkill("k1", "pdf-extraction")]);
+        rpc.SkillLearnedSetArchivedCommand.mockResolvedValue({ changed: true });
+        render(() => <SkillManager />);
+        await screen.findByText("Learned");
+        fireEvent.click(screen.getByText("fix-ci"));
+        expect(await screen.findByText("Learned from finished tasks")).toBeTruthy();
+        expect(screen.getByText("When CI fails on a stale index")).toBeTruthy();
+
+        fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
+        await screen.findByText("Archive “fix-ci”?");
+        rpc.SkillLearnedListCommand.mockResolvedValue([learned({ state: "archived" })]);
+        fireEvent.click(screen.getAllByRole("button", { name: "Archive" }).at(-1)!);
+        await waitFor(() =>
+            expect(rpc.SkillLearnedSetArchivedCommand).toHaveBeenCalledWith({}, { skill_id: "k2", archived: true }),
+        );
+        expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
+    });
 });

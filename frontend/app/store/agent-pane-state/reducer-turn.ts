@@ -247,9 +247,13 @@ export function onTurnObserved(state: AgentPaneState, command: Extract<AgentPane
     const totals = state.sessionTotals;
     const sessionTotals = spent > 0 ? { ...totals, cost_usd: (totals?.cost_usd ?? 0) + spent } : totals;
     // A turn that failed or was stopped is not revived by a report that a turn runs (`ReconcileTurnActive`): that may still
-    // mean the same one. A later turn's id cannot, so a turn started from elsewhere is shown running.
-    const later = state.turnLedger != null && ledger.turnId !== state.turnLedger.turnId;
-    if (later && ledger.active && phase.kind === "Done" && phase.outcome !== "completed") {
+    // mean the same one. A later turn's id cannot, so a turn started from elsewhere is shown running. A follow-up pass under
+    // the same turn id (higher `passes`) also revives `Done.errored` — e.g. a queued message ran after an errored pass — while
+    // a late stray event for the same pass never does.
+    const laterTurn = state.turnLedger != null && ledger.turnId !== state.turnLedger.turnId;
+    const nextPass =
+        state.turnLedger != null && ledger.turnId === state.turnLedger.turnId && ledger.passes > state.turnLedger.passes;
+    if (ledger.active && phase.kind === "Done" && ((laterTurn && phase.outcome !== "completed") || (nextPass && phase.outcome === "errored"))) {
         return {
             state: { ...state, sessionTotals, turnLedger: ledger, turnPhase: { kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: nowMs } },
             events: [{ type: "turn-active-reconciled" }],

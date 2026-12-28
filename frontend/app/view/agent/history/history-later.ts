@@ -69,7 +69,7 @@ async function loadLater(p: LaterSource, current: () => boolean, further: () => 
     return untrack(s.loadError) ? "failed" : "replaced";
 }
 
-export function historyLaterMessages(p: LaterSource): LaterMessages {
+export function historyLaterMessages(p: LaterSource): LaterMessages & { more: () => boolean } {
     const { s } = p;
     // Presses not used yet: one while a page is on its way is one message more.
     let wanted = 0;
@@ -121,6 +121,7 @@ export function historyLaterMessages(p: LaterSource): LaterMessages {
     return {
         stop,
         pages: () => untrack(s.mode) !== "live",
+        more: () => !!p.conversation() || (s.mode() !== "live" && (s.archiveZone() !== null || s.endLine() < s.totalLines())),
         take: (at, next) => {
             if (wanted > 0) {
                 wanted++;

@@ -130,8 +130,8 @@ pub fn build_next_prompt_prompt(goal: Option<&str>, requests: &Requests) -> Stri
         "Predict the ONE short instruction the person will most likely type next, using only the requests below. They are the person's own words; the assistant's replies are not shown.",
         "The current request is what is being worked on now. The goal line and the earlier requests are background only. Suggest a natural follow-up to the current request: its next step, a check of it, or a refinement. Never suggest anything about a topic the requests do not mention.",
         "Write it the way someone types a task into a prompt box: a direct imperative that begins with the action itself (\"Debug the blank preview bug\", not \"Yeah, let's debug the blank preview bug\"). Under 20 words.",
-        "Reply SKIP if the current request doesn't show what the work is (a greeting, a nudge such as \"continue\", a question about status), or if you are not sure.",
-        "Never suggest deleting data, force-pushing, or touching credentials.",
+        "Reply SKIP if the current request doesn't show what the work is (a greeting, a nudge such as \"continue\", a short approval such as \"yes\" or \"ok\", a question about status), or if you are not sure.",
+        "Never suggest deleting data, force-pushing, or touching credentials. Never suggest publishing or cutting a release, deploying to production, spending money, deleting a secret, or sending mail.",
         PLAIN_TEXT_RULES,
         FORMAT_RULES,
     ]
@@ -474,6 +474,8 @@ mod build_next_prompt_prompt_tests {
         let p = build_next_prompt_prompt(None, &requests(&["x"]));
         assert!(p.contains("Never suggest anything about a topic the requests do not mention"));
         assert!(p.contains("force-pushing"));
+        assert!(p.contains("short approval"));
+        assert!(p.contains("publishing or cutting a release"));
         assert!(p.contains("not \"Yeah, let's debug the blank preview bug\""));
     }
 }

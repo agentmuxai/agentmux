@@ -186,6 +186,7 @@ interface AgentComposerStripProps {
     onJumpPrevious?: () => void;
     /** The person stands on an older message, so Next is there too. */
     showJumpNext?: Accessor<boolean>;
+    jumpNextIsEnd?: Accessor<boolean>;
     /** Go to the message after the one marked: the same action as Alt+Down. */
     onJumpNext?: () => void;
 }
@@ -585,6 +586,7 @@ function jumpInStrip(props: AgentComposerStripProps, forProbe: boolean): JSX.Ele
                 onPrevious={() => props.onJumpPrevious?.()}
                 onNext={props.onJumpNext && (() => props.onJumpNext?.())}
                 showNext={() => forProbe || !!props.showJumpNext?.()}
+                nextIsEnd={props.jumpNextIsEnd}
                 upRef={upRef}
             />
         </Show>
