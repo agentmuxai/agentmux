@@ -488,6 +488,23 @@ async fn a_failure_held_back_by_the_gap_is_told_on_a_later_try() {
     assert_eq!(notes_to(&w.lead_pane), 2, "once");
 }
 
+/// A note that could not be delivered told nobody: a later try tells the lead, once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_note_that_could_not_be_delivered_is_told_on_a_later_try() {
+    let w = stopped_worker().await;
+    crate::backend::reactive::get_global_handler().unregister_block(&w.lead_pane);
+    held_ask(&w, "unheard").await;
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 0, "nothing could reach the lead");
+    crate::backend::reactive::get_global_handler()
+        .register_agent_full(&w.lead, &w.lead_pane, None, 0, Some(&w.lead), Some(&w.lead), "registration.start")
+        .unwrap();
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "the next try tells the lead of the failure");
+    try_again(&w).await;
+    assert_eq!(notes_to(&w.lead_pane), 1, "once");
+}
+
 /// A held ask that gets through before its lead heard of any failed try: there is nothing to follow up.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

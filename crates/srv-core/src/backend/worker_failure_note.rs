@@ -90,24 +90,49 @@ pub(crate) fn held_try() -> Option<String> {
     HELD_TRY.with_borrow(Clone::clone)
 }
 
-/// The held messages whose lead has been told of a failed try: the tries after it say nothing.
-static TOLD_OF: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+/// The note about a held message's failed try, one copy per watcher.
+#[derive(Default)]
+struct Told {
+    /// Copies still on their way.
+    owed: usize,
+    /// A copy was delivered, or kept for its watcher's next turn.
+    reached: bool,
+}
 
-pub(crate) fn note_told(id: &str) {
+/// The held messages whose note about a failed try is on its way or arrived: the tries after it say nothing.
+static TOLD_OF: LazyLock<Mutex<std::collections::HashMap<String, Told>>> = LazyLock::new(Default::default);
+
+/// A note about a failed try of the held message `id` is leaving for `copies` watchers. Counted from here, not from
+/// its arrival, so a message that ends while the note still waits gets its closing note.
+pub(crate) fn note_queued(id: &str, copies: usize) {
+    if copies == 0 {
+        return;
+    }
     let mut told = TOLD_OF.lock();
     if told.len() > 4096 {
         told.clear();
     }
-    told.insert(id.to_string());
+    told.entry(id.to_string()).or_default().owed += copies;
+}
+
+/// What became of one copy. With none on its way and none arrived, nobody was told, so a later try says it again.
+pub(crate) fn note_sent(id: &str, reached: bool) {
+    let mut told = TOLD_OF.lock();
+    let Some(t) = told.get_mut(id) else { return };
+    t.owed = t.owed.saturating_sub(1);
+    t.reached |= reached;
+    if t.owed == 0 && !t.reached {
+        told.remove(id);
+    }
 }
 
 pub(crate) fn told_of(id: &str) -> bool {
-    TOLD_OF.lock().contains(id)
+    TOLD_OF.lock().contains_key(id)
 }
 
-/// The held message `id` is over: whether its lead was told of a failed try of it.
+/// The held message `id` is over: whether its lead was told of a failed try of it, or is about to be.
 pub fn take_told(id: &str) -> bool {
-    TOLD_OF.lock().remove(id)
+    TOLD_OF.lock().remove(id).is_some()
 }
 
 /// The block's stored failure, or `None` when it has none this build can read.

@@ -4,11 +4,11 @@
 use super::*;
 
 fn held(agent: &str, text: &str) -> Line {
-    Line { agent: agent.into(), text: text.into(), held_key: Some(format!("quiet:{agent}")) }
+    Line { agent: agent.into(), text: text.into(), held_key: Some(format!("quiet:{agent}")), about: None }
 }
 
 fn urgent(agent: &str, text: &str) -> Line {
-    Line { agent: agent.into(), text: text.into(), held_key: None }
+    Line { agent: agent.into(), text: text.into(), held_key: None, about: None }
 }
 
 #[test]
@@ -83,4 +83,33 @@ fn an_urgent_note_after_a_window_closed_goes_at_once_again() {
     o.push("leader", held("a", "A is quiet."), 0);
     o.take_due(WINDOW_MS);
     assert!(o.push("leader", urgent("b", "B failed."), WINDOW_MS + 1).is_some());
+}
+
+#[test]
+fn a_line_replaced_before_it_left_is_reported_as_read_by_nobody() {
+    let mut o = Outbox::default();
+    let failed = Line { about: Some("msg-1".into()), ..urgent("a", "A stopped.") };
+    let lone = o.push("other", failed.clone(), 0).expect("sent now");
+    assert_eq!(lone.about, ["msg-1"]);
+    o.push("leader", held("b", "B is quiet."), 0);
+    o.push("leader", failed, 1_000);
+    assert!(o.take_replaced().is_empty());
+    o.push("leader", held("a", "A is quiet."), 2_000);
+    assert_eq!(o.take_replaced(), ["msg-1"]);
+    assert!(o.take_due(WINDOW_MS)[0].about.is_empty());
+}
+
+#[test]
+fn a_held_message_counts_as_told_while_a_copy_is_on_its_way_or_arrived() {
+    use crate::backend::worker_failure_note::{note_queued, note_sent, told_of};
+    note_queued("one-of-two", 2);
+    assert!(told_of("one-of-two"), "on its way");
+    note_sent("one-of-two", true);
+    note_sent("one-of-two", false);
+    assert!(told_of("one-of-two"), "one watcher has it");
+    note_queued("none-of-two", 2);
+    note_sent("none-of-two", false);
+    assert!(told_of("none-of-two"), "the other copy is still on its way");
+    note_sent("none-of-two", false);
+    assert!(!told_of("none-of-two"), "nobody was told");
 }
