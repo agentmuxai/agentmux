@@ -181,9 +181,11 @@ mod tests {
         assert_ne!(unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as _) }, 0, "assign");
     }
 
-    fn running(pid: u32) -> Vec<agentmux_procstats::ProcKey> {
+    /// `pid` and its children that are in `job`. A hidden `cmd`'s console host is its child but is in no job.
+    fn running(job: HANDLE, pid: u32) -> Vec<agentmux_procstats::ProcKey> {
+        let members = pids(job).expect("the job");
         let all = agentmux_procstats::snapshot().expect("processes");
-        all.iter().filter(|p| p.pid == pid || p.ppid == Some(pid)).map(|p| p.key()).collect()
+        all.iter().filter(|p| (p.pid == pid || p.ppid == Some(pid)) && members.contains(&p.pid)).map(|p| p.key()).collect()
     }
 
     #[test]
@@ -200,7 +202,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(3));
         let listed = [agentmux_procstats::key_of(editor.id()).expect("the editor runs")];
         let listed = [Left { pid: listed[0].pid, started: listed[0].start_key }];
-        let (our_tree, browser_tree, editor_tree) = (running(ours.id()), running(browser.id()), running(editor.id()));
+        let (our_tree, browser_tree, editor_tree) = (running(job.0, ours.id()), running(job.0, browser.id()), running(job.0, editor.id()));
         assert_eq!((our_tree.len() >= 2, browser_tree.len() >= 2, editor_tree.len() >= 2), (true, true, true), "each has its child");
 
         let left = leave(job.0, Some(keep), &listed).expect("leave");
