@@ -73,8 +73,24 @@ fn operations_are_numbered_in_order_and_a_removal_says_the_file_goes() {
     assert!(p.text.contains("OPERATION id=1 op=rewrite file=tests.md"));
     assert!(p.text.contains("OPERATION id=2 op=remove file=MEMORY__conflict_1.md"));
     assert!(p.text.contains("(the file is removed)"));
-    assert!(p.text.contains("Files that exist: MEMORY.md, MEMORY__conflict_1.md, a.md, c.md, hidden.md, tests.md"), "{}", p.text);
+    assert_eq!(existing(&p), ["MEMORY.md", "a.md", "c.md", "hidden.md", "tests.md"], "the removed file is not one that exists");
     assert_eq!(p.expected.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+}
+
+/// The names on the prompt's line of files that exist.
+fn existing(p: &Prompt) -> Vec<String> {
+    let line = p.text.lines().find(|l| l.starts_with("Files that exist")).expect("the prompt lists the files that exist");
+    line.split_once(": ").unwrap().1.split(", ").map(str::to_string).collect()
+}
+
+#[test]
+fn the_files_that_exist_are_the_ones_there_once_the_operations_have_run() {
+    let w = world();
+    let add = op_of("d1-op0", op::ADD, "builds.md", &[], None, "Never run two builds.\n");
+    let remove = op_of("d1-op1", op::REMOVE, "c.md", &[], Some(&file("c.md", "C.\n")), "");
+    let merge = op_of("d1-op2", op::MERGE, "tests.md", &[&file("a.md", "A.\n")], Some(&w.tests), "Run cargo tests one at a time.\nNever run two builds.\nA.\n");
+    let p = build("d1", &[add, remove, merge], &w.files, &["hidden.md".to_string()]);
+    assert_eq!(existing(&p), ["MEMORY.md", "MEMORY__conflict_1.md", "builds.md", "hidden.md", "tests.md"]);
 }
 
 #[test]

@@ -23,7 +23,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::dream_index::{is_index, links};
-use super::dream_invariants::{enforce, Refusal};
+use super::dream_invariants::{after, enforce, Refusal};
 use super::dream_proposal::{needs_person, split_answer, MemoryFile, MIN_QUOTE_CHARS};
 use crate::backend::storage::dreams::{op, DreamOp};
 
@@ -48,7 +48,7 @@ For each OPERATION decide approve or reject. Reject it if, comparing BEFORE with
 Approve it when it only says the same things better, or merges duplicates without losing an entry or a fact.
 When you are not sure, reject.
 
-Files that exist: @EXIST@
+Files that exist once every operation has run: @EXIST@
 
 Answer: {"verdicts": [{"op": "<operation id>", "file": "<the operation's file>", "verdict": "approve|reject",
   "problems": [{"kind": "dropped_current_fact|invented_fact|lost_entries|other", "quote": "an exact quote of at least 12 characters from BEFORE or AFTER", "note": "one line"}]}]}
@@ -156,7 +156,9 @@ fn block(mark: &str, title: &str, body: &str) -> String {
 /// The prompt for the checker: the operations in the order given, each as its own block, numbered from 1.
 pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[String]) -> Prompt {
     let befores: Vec<Vec<(String, String)>> = ops.iter().map(before_of).collect();
-    let mut names: Vec<&str> = files.iter().map(|f| f.name.as_str()).chain(omitted.iter().map(String::as_str)).collect();
+    // The files the pass leaves, not the ones it found: an index is judged with the notes the same pass adds and takes away.
+    let end = after(files, ops);
+    let mut names: Vec<&str> = end.keys().map(String::as_str).chain(omitted.iter().map(String::as_str)).collect();
     names.sort_unstable();
     // Everything the prompt will carry between markers is worked out first, so the marker can be one that occurs in none of
     // it: the proposer's reason and quotes, which a note it read may have steered, count as much as the notes themselves.
