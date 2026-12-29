@@ -25,12 +25,13 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { accountState, type ConnectorEntry } from "./connector-entries";
 import "./google-details.scss";
 import { GOOGLE_ROWS, isGeminiAccount, serviceInfo, serviceOn, type GoogleRow } from "./google-tile";
+import type { OpenRow } from "./tile-parts";
 import { TileAccountWho, tileChevron, TileRow } from "./tile-parts";
 
 interface GoogleDetailsProps {
     entry: Accessor<ConnectorEntry>;
     model: IdentityViewModel;
-    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    openRows: Accessor<ReadonlySet<OpenRow>>;
     openRow: (row: GoogleRow) => void;
     toggleRow: (row: GoogleRow) => void;
 }

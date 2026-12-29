@@ -22,6 +22,7 @@ import { AgentMuxDetails } from "./agentmux-details";
 import type { ConnectorEntry } from "./connector-entries";
 import { GoogleDetails } from "./google-details";
 import type { GoogleRow } from "./google-tile";
+import type { OpenRow } from "./tile-parts";
 
 interface ConnectorDetailsProps {
     /** The connector, read live: its accounts change while its details are open (an account added, deleted or updated). */
@@ -33,10 +34,10 @@ interface ConnectorDetailsProps {
     /** The Connect section, to add another account, is open. */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
-    /** The rows open inside the tile (Google's services). */
-    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    /** What is open inside the tile: Google's services, or AgentMux's rows and Details. */
+    openRows: Accessor<ReadonlySet<OpenRow>>;
     openRow: (row: GoogleRow) => void;
-    toggleRow: (row: GoogleRow) => void;
+    toggleRow: (row: OpenRow) => void;
     /** Show another connector's tile (the AgentMux tile's GitHub row). */
     openTile: (key: string) => void;
     /** Show Connectors' Assistants section. */
@@ -124,6 +125,8 @@ export function ConnectorDetails(props: ConnectorDetailsProps): JSX.Element {
                         openGithub={() => props.openTile("github")}
                         openAssistants={props.openAssistants}
                         onScreen={props.onScreen}
+                        openRows={props.openRows}
+                        toggleRow={props.toggleRow}
                     />
                 </div>
             }

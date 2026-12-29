@@ -18,6 +18,7 @@ import { accountSignInOffered } from "@/app/store/server-caps";
 import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { connectorEntries, connectorMatches, type CloudSession, type ConnectorEntry } from "./connector-entries";
 import { connectWay, type GoogleRow } from "./google-tile";
+import type { OpenRow } from "./tile-parts";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
 export const CONNECTED_FLASH_MS = 2800;
@@ -41,10 +42,10 @@ export interface ConnectorsState {
     /** The open connected card's Connect section, to add another account, is showing (§4.10). */
     adding: Accessor<boolean>;
     setAdding: (open: boolean) => void;
-    /** The rows open inside the open tile (Google's services). */
-    openRows: Accessor<ReadonlySet<GoogleRow>>;
+    /** What is open inside the open tile. Held here: a change of the grid's columns rebuilds the tile's panel. */
+    openRows: Accessor<ReadonlySet<OpenRow>>;
     openRow: (row: GoogleRow) => void;
-    toggleRow: (row: GoogleRow) => void;
+    toggleRow: (row: OpenRow) => void;
     /** The latest link to a row: what a tile with nothing connected, which has no rows, opens its Connect at. */
     link: Accessor<{ way: Way } | null>;
     linkRow: (row: GoogleRow) => void;
@@ -133,19 +134,19 @@ function cloudAccount(muxbus: MuxBusController) {
     };
 }
 
-/** Which rows of the open tile are open. */
+/** What of the open tile is open. */
 function useOpenRows() {
-    const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
+    const [openRows, setOpenRows] = createSignal<ReadonlySet<OpenRow>>(new Set());
     return {
         openRows,
         openRow: (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row)),
-        toggleRow: (row: GoogleRow) =>
+        toggleRow: (row: OpenRow) =>
             setOpenRows((s) => {
                 const n = new Set(s);
                 if (!n.delete(row)) n.add(row);
                 return n;
             }),
-        closeRows: () => setOpenRows(new Set<GoogleRow>()),
+        closeRows: () => setOpenRows(new Set<OpenRow>()),
     };
 }
 
@@ -236,7 +237,8 @@ export function useConnectorsState(): ConnectorsState {
             // Not while one is waiting: a second would end the first, and take its Cancel with it.
             if (e.key === "agentmux" && !muxbus.loading()) void muxbus.connect();
             if (e.reconnect) requestReconnect(e.reconnect.id);
-            open(e);
+            // An AgentMux tile already open stays as it is: opening it again would fold its rows.
+            if (e.key !== "agentmux" || openKey() !== e.key) open(e);
             if (e.reconnect) model.setSelectedAccount(e.reconnect);
         },
         openCustom: () => {

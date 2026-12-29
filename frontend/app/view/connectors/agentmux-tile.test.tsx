@@ -353,6 +353,69 @@ describe("a workspace that gets its account from the Cloud", () => {
     });
 });
 
+describe("what is open in the tile", () => {
+    const toggles = () => [
+        ...["messages", "github", "assistants"].map((id) => row(id).querySelector("[aria-expanded]")!),
+        account().querySelector(".tile-account-details-toggle")!,
+    ];
+    const expanded = () => toggles().map((b) => b.getAttribute("aria-expanded"));
+    const unfoldAll = () => toggles().forEach((b) => fireEvent.click(b));
+    const ALL_OPEN = ["true", "true", "true", "true"];
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it("stays open when the grid drops a column and rebuilds the panel, and when it gets the column back", async () => {
+        let width = 900;
+        const resized: (() => void)[] = [];
+        vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(measure: () => void) {
+                    resized.push(measure);
+                }
+                observe() {}
+                disconnect() {}
+            }
+        );
+        // A second connected tile, so the panel moves to another place in the grid with one column.
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([brokeredGithub("one")]);
+        await openTile();
+        await waitFor(() => expect(state("github")).toBe("On for 1 account"));
+        unfoldAll();
+        for (const next of [300, 900]) {
+            const before = account();
+            width = next;
+            resized.forEach((measure) => measure());
+            expect(account(), `rebuilt at ${next}`).not.toBe(before);
+            expect(expanded(), `at ${next}`).toEqual(ALL_OPEN);
+        }
+    });
+
+    it("stays open when the open tile's Reconnect is pressed", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(LAPSED);
+        rpc.MuxBusLoginCommand.mockReturnValue(new Promise(() => {}));
+        await openTile();
+        unfoldAll();
+        fireEvent.click(screen.getByRole("button", { name: "Reconnect AgentMux" }));
+        await waitFor(() => expect(rpc.MuxBusLoginCommand).toHaveBeenCalledTimes(1));
+        expect(expanded()).toEqual(ALL_OPEN);
+    });
+
+    it("starts folded again after the tile is closed", async () => {
+        await openTile();
+        unfoldAll();
+        fireEvent.click(tile().querySelector(".connector-card-disclosure")!);
+        await waitFor(() => expect(document.querySelector(".tile-account")).toBeNull());
+        fireEvent.click(tile().querySelector(".connector-card-disclosure")!);
+        await waitFor(() => expect(account()).toBeTruthy());
+        expect(expanded()).toEqual(["false", "false", "false", "false"]);
+    });
+});
+
 describe("links and the filter", () => {
     function followLink() {
         const [meta, setMeta] = createSignal<Record<string, unknown>>({

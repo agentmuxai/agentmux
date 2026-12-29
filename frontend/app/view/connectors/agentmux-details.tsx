@@ -24,7 +24,7 @@ import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { ProviderLogo } from "@/element/ProviderLogo";
 import { accountState, type ConnectorEntry } from "./connector-entries";
 import "./agentmux-details.scss";
-import { TileAccountWho, tileChevron, TileRow, type TileRowAction } from "./tile-parts";
+import { TileAccountWho, tileChevron, TileRow, type OpenRow, type TileRowAction } from "./tile-parts";
 
 interface AgentMuxDetailsProps {
     /** The AgentMux tile, read live. */
@@ -36,12 +36,13 @@ interface AgentMuxDetailsProps {
     openAssistants: () => void;
     /** The section holding this tile is the one showing: the pane keeps its other sections mounted. */
     onScreen: Accessor<boolean>;
+    /** The rows and Details that are open, held by the pane so that a rebuilt panel keeps them. */
+    openRows: Accessor<ReadonlySet<OpenRow>>;
+    toggleRow: (row: OpenRow) => void;
 }
 
 /** What the one sign-in is like now. Every row and the account line read it, so they can't disagree. */
 type Phase = "ok" | "lapsed" | "locked" | "workspace";
-
-type RowId = "messages" | "github" | "assistants";
 
 const PHASE_WORDS = {
     ok: () => t("connectors.state.connected"),
@@ -82,8 +83,14 @@ function githubState(accounts: readonly Account[]): string {
 }
 
 /** The account: its address and state, what the sign-in is under Details, and Sign out. */
-function AccountBlock(props: { muxbus: MuxBusController; phase: Phase; who: string }): JSX.Element {
-    const [open, setOpen] = createSignal(false);
+function AccountBlock(props: {
+    muxbus: MuxBusController;
+    phase: Phase;
+    who: string;
+    /** Its Details are open. */
+    open: boolean;
+    onToggle: () => void;
+}): JSX.Element {
     const detailsId = createUniqueId();
     const tone = (): StatusTone => (props.phase === "ok" || props.phase === "workspace" ? "ok" : "warn");
     const gateway = () => props.muxbus.status()?.gateway?.label;
@@ -112,11 +119,11 @@ function AccountBlock(props: { muxbus: MuxBusController; phase: Phase; who: stri
                 <Button
                     variant="link"
                     class="tile-account-details-toggle"
-                    aria-expanded={open()}
+                    aria-expanded={props.open}
                     aria-controls={detailsId}
-                    onClick={() => setOpen(!open())}
+                    onClick={props.onToggle}
                 >
-                    {tileChevron(open())}
+                    {tileChevron(props.open)}
                     {t("connectors.google.details")}
                 </Button>
                 {/* A locked keyring can't delete the sign-in: Unlock stands here until it is open. */}
@@ -131,7 +138,7 @@ function AccountBlock(props: { muxbus: MuxBusController; phase: Phase; who: stri
                     <MuxBusKeyringUnlock withLine />
                 </div>
             </Show>
-            <Show when={open()}>
+            <Show when={props.open}>
                 <div class="identity-account-panel" id={detailsId}>
                     <Show when={gateway()}>{(g) => field(t("connectors.agentmux.gateway"), g())}</Show>
                     <Show when={endsOn()}>{(d) => field(t("connectors.agentmux.signInEnds"), d())}</Show>
@@ -146,13 +153,6 @@ function AccountBlock(props: { muxbus: MuxBusController; phase: Phase; who: stri
 
 /** A row per thing the account gives. */
 function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Element {
-    const [openRows, setOpenRows] = createSignal<ReadonlySet<RowId>>(new Set());
-    const toggle = (row: RowId) =>
-        setOpenRows((s) => {
-            const n = new Set(s);
-            if (!n.delete(row)) n.add(row);
-            return n;
-        });
     // The rows that read the sign-in say what is wrong with it, instead of what they hold.
     const broken = () => (props.phase === "lapsed" || props.phase === "locked" ? PHASE_WORDS[props.phase]() : null);
     // Not in a workspace: the list needs a person's sign-in, which it doesn't have. Asked again on coming back to the
@@ -200,8 +200,8 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
                 icon={<i class="fa-solid fa-envelopes-bulk" aria-hidden="true" />}
                 name={messages()}
                 state={messagesState()}
-                open={openRows().has("messages")}
-                onToggle={() => toggle("messages")}
+                open={props.openRows().has("messages")}
+                onToggle={() => props.toggleRow("messages")}
                 action={
                     props.phase === "workspace"
                         ? null
@@ -215,8 +215,8 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
                 icon={<i class="fa-solid fa-code-branch" aria-hidden="true" />}
                 name={github()}
                 state={broken() ?? githubState(props.accounts())}
-                open={openRows().has("github")}
-                onToggle={() => toggle("github")}
+                open={props.openRows().has("github")}
+                onToggle={() => props.toggleRow("github")}
                 action={action(github(), t("connectors.agentmux.open"), props.openGithub)}
             >
                 <div class="identity-detail-hint">{t("connectors.agentmux.githubAbout")}</div>
@@ -226,8 +226,8 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
                 icon={<i class="fa-solid fa-robot" aria-hidden="true" />}
                 name={assistantsName()}
                 state={assistantsState()}
-                open={openRows().has("assistants")}
-                onToggle={() => toggle("assistants")}
+                open={props.openRows().has("assistants")}
+                onToggle={() => props.toggleRow("assistants")}
                 action={
                     props.phase === "workspace"
                         ? null
@@ -258,6 +258,8 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
                 muxbus={props.muxbus}
                 phase={phase()}
                 who={props.muxbus.status()?.email || muxbusDelivery()?.account_email || "AgentMux Cloud"}
+                open={props.openRows().has("account")}
+                onToggle={() => props.toggleRow("account")}
             />
             {/* The ways in, and the wait with its Cancel: a row's Sign in starts the same one. */}
             <Show when={phase() === "lapsed"}>

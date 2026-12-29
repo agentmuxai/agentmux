@@ -8,11 +8,15 @@ import { Show, splitProps, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { Button, StatusDot, type StatusTone } from "@/app/element/ui";
+import type { GoogleRow } from "./google-tile";
 import "./tile-parts.scss";
 
 export const tileChevron = (open: boolean) => (
     <i class={`fa-solid ${open ? "fa-chevron-down" : "fa-chevron-right"} tile-chevron`} aria-hidden="true" />
 );
+
+/** What can be open inside a tile: a row of Google's or of AgentMux's, or the AgentMux account line's Details. */
+export type OpenRow = GoogleRow | "messages" | "github" | "assistants" | "account";
 
 /** A row's one button. */
 export interface TileRowAction {
