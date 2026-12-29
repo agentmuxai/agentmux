@@ -13,7 +13,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 
-import { columnOf } from "../kanban/kanban-columns";
+import { columnOf, type ColumnId } from "../kanban/kanban-columns";
 import { stageOfSource, stagesOfBoard, type KanbanStage } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo, KanbanTaskDetail, KanbanTaskGateMark } from "../kanban/kanban-types";
 import { duration, stepColours, type StepColour } from "../kanban/task-steps";
@@ -180,8 +180,16 @@ export function FactoryWork(props: { boards: KanbanBoardInfo[]; zoom: number | s
         )
     );
     const picked = createMemo(() => shown().find((r) => r.task.id === selected()) ?? null);
-    // Over every factory, so a step keeps its colour whatever is filtered.
-    const colours = createMemo(() => stepColours(props.boards.map(stagesOfBoard)));
+    // Over every factory and every task read, so a step keeps its colour whatever is filtered.
+    const reached = createMemo(() => {
+        const names = new Set<string>();
+        for (const item of work.items() ?? []) {
+            const stages = stagesOfBoard(item.board);
+            for (const row of item.task.steps ?? []) if (!row.ended) names.add(stageOfSource(stages, row.step as ColumnId).name);
+        }
+        return names;
+    });
+    const colours = createMemo(() => stepColours(props.boards.map(stagesOfBoard), reached()));
     const colourOf = (stage: KanbanStage) => colours().get(stage.name) ?? stage.colour;
     const rangeMs = () => RANGES.find((r) => r.id === range())?.ms ?? 0;
     const rangeWords: Record<string, () => string> = {
