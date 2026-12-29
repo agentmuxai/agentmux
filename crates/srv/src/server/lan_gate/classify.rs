@@ -42,6 +42,21 @@ static LOOKUPS_OUT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4
 /// after 10 s, so a longer wait only ends in a lost message (task #2512).
 const DIRECTORY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Why an install is refused while this machine can't read its own sign-in. It says so instead of asking for a new
+/// pairing, which would not help.
+pub(crate) const SIGN_IN_UNREADABLE: &str = "this computer can't read its AgentMux Cloud sign-in just now (its keyring is locked or not answering), so it can't check the account: unlock the keyring here; pairing again won't help";
+
+/// What the directory's answer is with no token to ask it with. A sign-in that can't be READ says nothing about the
+/// account: the directory could not be asked, and what it listed lately still stands. A sign-in the server refused, or
+/// none at all (signed out, deleted), ends that at once.
+pub(crate) fn without_a_token(refused: bool, unreadable: bool) -> Dir {
+    if unreadable && !refused {
+        Dir::Unknown
+    } else {
+        Dir::NoSignIn
+    }
+}
+
 /// What the account's directory said of an install.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Dir {
@@ -242,7 +257,10 @@ async fn ask(state: &AppState, install_id: &str, known: bool) -> Dir {
         Some(scheduler) => crate::muxbus::cloud_subscriber::load_valid_token(&state.id_store, &scheduler).await,
         None => None,
     };
-    let Some(token) = token.as_ref() else { return Dir::NoSignIn };
+    let Some(token) = token.as_ref() else {
+        let refused = crate::broker::get_global().is_some_and(|s| s.is_refused(crate::muxbus::CREDENTIAL_ID));
+        return without_a_token(refused, state.id_store.muxbus_unreadable().is_some());
+    };
     let base_url = crate::muxbus::relay::rest_base_url();
     let dir = Directory { base_url: &base_url, http: &state.http_client, token, budget: &GLOBAL_BUDGET };
     match instance_is_live_install(&dir, install_id).await {
@@ -345,6 +363,7 @@ async fn decide(state: &AppState, install_id: &str, from: Option<IpAddr>) -> Cla
     if let Some((_, by)) = unpaired_here {
         return Classified::unpaired(if by == "peer" { "it unpaired this machine" } else { "unpaired here" });
     }
+    let unread = dir == Dir::Unknown && state.id_store.muxbus_unreadable().is_some();
     if pinned {
         // An install this machine pinned before it took the gate keeps its grace whatever the directory says, even "not the account's": a
         // machine the person trusted before pairing existed (an install of another account, a host not signed in) stays usable for the 7 days
@@ -354,12 +373,15 @@ async fn decide(state: &AppState, install_id: &str, from: Option<IpAddr>) -> Cla
         if from_before && grace_open(&wan, now) {
             return Classified::of(PeerState::Legacy);
         }
+        if unread {
+            return Classified::unpaired(SIGN_IN_UNREADABLE);
+        }
         if dir == Dir::NotLive {
             return Classified::unpaired("it was pinned before pairing existed and is not on this account: pair it, or forget it");
         }
         return Classified::unpaired(if from_before { "it was pinned before pairing existed and its grace has ended: pair it" } else { "it was pinned after pairing existed and is not paired: pair it, or forget it" });
     }
-    Classified::unpaired("")
+    Classified::unpaired(if unread { SIGN_IN_UNREADABLE } else { "" })
 }
 
 /// Whether an unproven request (one with no envelope at all) is still covered by `legacy`: only while the grace runs and

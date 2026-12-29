@@ -168,6 +168,17 @@ impl RefreshScheduler {
         }
     }
 
+    /// Whether the server refused credential `id` (or there was none to renew) and nothing has worked since. Later
+    /// failures to reach the server or to read the store do not take a refusal back.
+    pub fn is_refused(&self, id: &str) -> bool {
+        let refused = |state: &CredentialState| matches!(state, CredentialState::NeedsReauth { rejected: true, .. });
+        match self.tables.lock().unwrap_or_else(|e| e.into_inner()).states.get(id) {
+            Some(CredentialState::Refreshing { prior_reauth: Some(prior), .. }) => refused(prior),
+            Some(state) => refused(state),
+            None => false,
+        }
+    }
+
     /// Whether a refusal (`said`) of credential `id` is news: the first since it was last fresh, or in other words than the last.
     fn refusal_is_news(&self, id: &str, said: String) -> bool {
         self.told.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), said.clone()) != Some(said)
@@ -485,6 +496,42 @@ mod tests {
         assert!(scheduler.refusal_is_news("other", "refused: invalid_grant".into()), "each credential has its own");
         scheduler.trace(&[Event::BecameFresh { id: "c".into() }]);
         assert!(scheduler.refusal_is_news("c", "refused: invalid_grant".into()), "a refresh that worked ended the last refusal");
+    }
+
+    #[tokio::test]
+    async fn a_refusal_stands_through_later_failures_until_the_credential_is_fresh() {
+        let scheduler = RefreshScheduler::new();
+        let fresh = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let refuse = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (is_fresh, refused) = (fresh.clone(), refuse.clone());
+        scheduler
+            .register(
+                "c",
+                move || {
+                    let fresh = is_fresh.load(Ordering::SeqCst);
+                    Box::pin(async move { fresh })
+                },
+                move || {
+                    let refused = refused.load(Ordering::SeqCst);
+                    Box::pin(async move {
+                        Err(if refused {
+                            RefreshErrorKind::PermanentAuthFailure("invalid_grant".into())
+                        } else {
+                            RefreshErrorKind::Transient("the sign-in could not be read".into())
+                        })
+                    })
+                },
+            )
+            .await;
+        assert!(!scheduler.is_refused("c"), "nothing has been asked yet");
+        assert!(scheduler.ensure_fresh("c").await.is_err());
+        assert!(scheduler.is_refused("c"));
+        refuse.store(false, Ordering::SeqCst);
+        assert!(scheduler.ensure_fresh("c").await.is_err());
+        assert!(scheduler.is_refused("c"), "a failed read does not take the refusal back");
+        fresh.store(true, Ordering::SeqCst);
+        assert!(scheduler.ensure_fresh("c").await.is_ok());
+        assert!(!scheduler.is_refused("c"));
     }
 
     #[tokio::test]
