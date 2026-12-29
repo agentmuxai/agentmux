@@ -346,3 +346,17 @@ fn a_prompt_built_within_a_number_of_bytes_is_never_longer() {
     let low = Caps { max_input_tokens: 2_000, ..Caps::default() };
     assert_eq!(low.within_bytes(36_000), low, "a lower cap of the person's stays");
 }
+
+#[test]
+fn a_note_that_looks_like_it_holds_a_secret_is_left_out_whole_and_named() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let files = [
+        file("keys.md", "h0", &format!("The build uses {token}.\n")),
+        file("tests.md", "h1", "See disk-usage-report-weekly-summary.md before a long run.\n"),
+    ];
+    let sessions = [session(label::PERSON, "s1", &format!("use {token} for this"))];
+    let b = build(&input(&files, &sessions, &[]), &Caps::default()).unwrap();
+    assert!(!b.prompt.contains(&token), "{}", b.prompt);
+    assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["tests.md"], "an ordinary word is no secret");
+    assert!(b.caps_hit.iter().any(|c| c == "file omitted: keys.md (it looks like it holds a secret)"), "{:?}", b.caps_hit);
+}

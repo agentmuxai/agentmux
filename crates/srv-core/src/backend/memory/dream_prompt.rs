@@ -18,6 +18,7 @@
 //! - the size of the prompt is counted at the measured rate of memory text (`BYTES_PER_TOKEN_TENTHS`), so the cap is a
 //!   count of real tokens, not a guess that a pass then overruns.
 
+use agentmux_common::redact::redact_secrets_at_word_starts;
 use super::dream_index;
 use super::dream_proposal::{can_be_changed, label, MemoryFile, Source};
 use super::pollination_give::Target;
@@ -359,6 +360,28 @@ fn carry_sessions(sessions: &[Source], mark: &str, budget: u64, bytes_per_token_
     (kept, used)
 }
 
+/// The notes a pass may read, and what it says of the others. A note no change could be applied to is not read, and nor is one
+/// that looks like it holds a secret: it is left out whole, since a scrubbed copy could be written back over the real text.
+fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
+    let mut read = Vec::new();
+    let mut left = Vec::new();
+    for f in files {
+        if !can_be_changed(&f.name) {
+            left.push(format!("file omitted: {} (its name is not one AgentMux writes)", f.name));
+        } else if redact_secrets_at_word_starts(&f.text) != f.text {
+            left.push(format!("file omitted: {} (it looks like it holds a secret)", f.name));
+        } else {
+            read.push(f);
+        }
+    }
+    (read, left)
+}
+
+/// Conversation text with its secrets blanked. It is never written back, so it is scrubbed rather than left out.
+fn scrubbed(sessions: &[Source]) -> Vec<Source> {
+    sessions.iter().map(|s| Source { text: redact_secrets_at_word_starts(&s.text), ..s.clone() }).collect()
+}
+
 /// Assemble the prompt, within `caps`.
 pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     for s in input.sessions {
@@ -366,16 +389,17 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
             return Err(Refused::UntrustedSource(s.label.to_string()));
         }
     }
-    // A note no change could be applied to is not read: it is named below, as one that does not fit is.
-    let (files, unwritable): (Vec<&MemoryFile>, Vec<&MemoryFile>) = input.files.iter().partition(|f| can_be_changed(&f.name));
-    if files.is_empty() && input.sessions.iter().all(|s| s.text.trim().is_empty()) {
+    // What is left out is named below, as a note that does not fit is.
+    let (files, left_out) = readable(input.files);
+    let sessions = scrubbed(input.sessions);
+    if files.is_empty() && sessions.iter().all(|s| s.text.trim().is_empty()) {
         return Err(Refused::Nothing);
     }
     let offered: Vec<String> = input.offers.iter().map(source_text).collect();
     let texts: Vec<&str> = files
         .iter()
         .map(|f| f.text.as_str())
-        .chain(input.sessions.iter().map(|s| s.text.as_str()))
+        .chain(sessions.iter().map(|s| s.text.as_str()))
         .chain(offered.iter().map(String::as_str))
         .collect();
     let mark = marker(input.dream_id, &texts);
@@ -387,7 +411,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
         return Err(Refused::HeadTooLarge);
     }
     let mut budget = caps.max_input_tokens - head_tokens;
-    let mut caps_hit: Vec<String> = unwritable.iter().map(|f| format!("file omitted: {} (its name is not one AgentMux writes)", f.name)).collect();
+    let mut caps_hit = left_out;
 
     // The offers come before the rest: they are few and short (an offer is at most 2,000 characters), and what is decided about
     // one is the reason the pass runs. An offer that does not fit is named and stays open for a later pass.
@@ -413,7 +437,7 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     // Session text yields to the pinned files: it takes its share, but never what they need.
     let session_budget = (budget * caps.session_share_pct.min(100) / 100).min(budget.saturating_sub(pin_cost));
 
-    let (kept, used) = carry_sessions(input.sessions, &mark, session_budget, caps.bytes_per_token_tenths, &mut caps_hit);
+    let (kept, used) = carry_sessions(&sessions, &mark, session_budget, caps.bytes_per_token_tenths, &mut caps_hit);
 
     // Files, in the order above, while the budget holds. A file that does not fit is named, and a later, smaller one may
     // still fit.

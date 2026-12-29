@@ -1150,3 +1150,28 @@ async fn an_index_line_srv_writes_is_applied_without_asking_the_checker() {
     let end = run_with(&s, &pass("d1", &files, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }, Some(checker)).await.unwrap();
     assert_eq!(end, End::Checked { approved: 1, refused: 0, dropped: 0 });
 }
+
+#[tokio::test]
+async fn neither_the_proposer_nor_the_checker_nor_an_assistant_is_sent_a_note_with_a_secret() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs.push(MemoryFile { name: "keys.md".into(), hash: "h9".into(), text: format!("The build uses {token}.\n") });
+    let short = Short::of(&pass("d1", &fs, &[], &[]), 20_000).unwrap();
+    assert!(!short.prompt().contains(&token), "the shorter prompt an assistant is shown");
+    let sent = std::sync::Mutex::new(Vec::new());
+    let checker = second(true, |p: String| {
+        sent.lock().unwrap().push(p);
+        async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) }
+    });
+    let propose = |p: String| {
+        sent.lock().unwrap().push(p);
+        async { Ok(answer(remove_conflict_copy())) }
+    };
+    run_with(&s, &pass("d1", &fs, &[], &[]), NOW, propose, Some(checker)).await.unwrap();
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert!(sent.iter().all(|p| !p.contains(&token)));
+}
