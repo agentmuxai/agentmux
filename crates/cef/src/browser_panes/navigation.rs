@@ -73,7 +73,19 @@ impl BrowserPaneManager {
         if let Some(b) = self.live_browser(state, block_id) { b.go_forward(); }
     }
     pub fn reload(&self, block_id: &str, state: &Arc<AppState>) {
+        if self.load_failed_address(block_id, state) {
+            return;
+        }
         if let Some(b) = self.live_browser(state, block_id) { b.reload(); }
+    }
+    /// On a "could not load", crash or stopped page, load the address it stands for and answer true: a reload
+    /// would load that page again, not the site.
+    pub fn load_failed_address(&self, block_id: &str, state: &Arc<AppState>) -> bool {
+        let Some(frame) = self.live_browser(state, block_id).and_then(|b| b.main_frame()) else { return false };
+        let shown = CefString::from(&frame.url()).to_string();
+        let Some(address) = crate::client::navigation::error_page_failed_url(&shown) else { return false };
+        frame.load_url(Some(&CefString::from(address.as_str())));
+        true
     }
     /// The toolbar's Stop button (Reload turns into it while the page loads).
     ///
