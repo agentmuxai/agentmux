@@ -33,6 +33,16 @@ impl WaitingPrompt {
         (!parts.is_empty()).then_some(Self { joined, parts })
     }
 
+    /// A queue holds these now, and will say when it writes them (`reactive::queued_copy`).
+    pub(super) fn queued(&self) {
+        self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.queued());
+    }
+
+    /// They are written to the agent's process.
+    pub(super) fn written(&self) {
+        self.parts.iter().filter_map(|p| p.record.as_ref()).for_each(|r| r.origin.copy.written());
+    }
+
     /// `earlier`, when something waits already, with `self` behind it.
     pub(super) fn behind(self, earlier: Option<Self>) -> Self {
         let Some(mut all) = earlier else { return self };

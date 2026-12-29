@@ -26,6 +26,8 @@ pub(super) struct Effects {
     pub turn_failed: bool,
     /// Lines to write to the host's stdin, in order.
     pub send: Vec<String>,
+    /// The waiting messages one of those lines carries, and which.
+    pub flushed: Option<(usize, WaitingPrompt)>,
     /// Keep the line out of the transcript: an error the client recovered
     /// from, or the answer to a command the pane didn't send.
     pub hide: bool,
@@ -227,7 +229,9 @@ impl MspSession {
         if self.failed {
             return Err("Muse Code couldn't open a session (see the error above). Fix that, then restart the agent.".to_string());
         }
-        self.pending = Some(WaitingPrompt::new(text.to_string(), from.cloned()).behind(self.pending.take()));
+        let waiting = WaitingPrompt::new(text.to_string(), from.cloned());
+        waiting.queued();
+        self.pending = Some(waiting.behind(self.pending.take()));
         Ok(PromptOutcome::Queued { reopen: self.reopen() })
     }
 
@@ -377,6 +381,7 @@ impl MspSession {
                         let sid = sid.to_string();
                         let (request, line) = self.turn_start(&sid, &text);
                         fx.expect = source.map(|source| Expect { text, source, request, line: fx.send.len() });
+                        fx.flushed = Some((fx.send.len(), waiting));
                         fx.send.push(line);
                         fx.turn_active = Some(true);
                     }

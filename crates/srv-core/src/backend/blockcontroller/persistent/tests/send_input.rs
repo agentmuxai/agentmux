@@ -3111,18 +3111,6 @@ async fn a_backlog_is_written_first_and_in_order() {
     assert!(c.inner.lock().unwrap().deferred_deliveries.is_empty());
 }
 
-/// A held message has its copy on disk: it is tried again later, not queued here in its place.
-#[tokio::test]
-async fn a_held_message_waits_on_disk_while_the_process_cannot_be_written_to() {
-    let (c, mut rx) = starting_controller();
-    let held = crate::backend::worker_failure_note::as_held_try("held-1", || c.send_user_message_outcome("held".to_string()));
-    let err = held.unwrap_err();
-    assert!(err.contains("try again shortly"), "{err}");
-    assert!(c.inner.lock().unwrap().deferred_deliveries.is_empty());
-    assert!(drain(&mut rx).is_empty());
-    assert_eq!(c.send_user_message_outcome("any other".to_string()).unwrap(), SendOutcome::Deferred, "others wait as before");
-}
-
 #[tokio::test]
 async fn a_note_on_a_queued_message_counts_as_delivered_only_once_written() {
     use crate::backend::reactive::held_notes;

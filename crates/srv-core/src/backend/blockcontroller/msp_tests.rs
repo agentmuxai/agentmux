@@ -1154,3 +1154,28 @@ async fn a_note_counts_as_delivered_only_once_muse_has_the_words() {
         assert!(seen.load(Ordering::SeqCst), "waits={waits}: written");
     }
 }
+
+/// A message waiting for the session says it is written only when its turn's line goes to the host.
+#[test]
+fn a_waiting_message_says_written_only_when_its_turn_is_sent() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let c = controller();
+    let (tx, _rx) = tokio::sync::mpsc::channel::<String>(8);
+    let mut inner = c.inner.lock().unwrap();
+    inner.stdin_tx = Some(tx);
+    let init = inner.session.begin("C:/a".into(), Map::new(), None);
+    inner.session.prompt("held", Some(&RecordOrigin::new(origin))).unwrap();
+    inner.session.prompt("live", None).unwrap();
+    assert!(ticket.is_queued());
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+    write_to_host("msp-test-block", &mut inner, &fx);
+    assert_eq!(ticket.end(), None, "the session is not open yet");
+    let start = id_of(&fx.send[1]);
+    let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+    write_to_host("msp-test-block", &mut inner, &fx);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}

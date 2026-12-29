@@ -155,7 +155,6 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     // Named, as a held message's try is: once the lead has been told why one failed, the next ones say nothing.
     let sent = std::future::poll_fn(|cx| as_held_try(&id, || turn.as_mut().poll(cx))).await;
     let Err(error) = sent else {
-        done_unless_it_reports(block_id, message);
         let failed_tries = waiting_others::given(uid, message).into();
         jekt_held::tell_end(state, &id, uid, false, HeldEnd::Delivered { failed_tries }).await;
         return true;
@@ -188,15 +187,6 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
         tracing::info!(uid, block_id, error, "a message that went with the agent waits: it can't take it now");
     }
     given_up
-}
-
-/// A given message's copy on disk is done with (`reactive::queued_copy`). Only the persistent controller says when it
-/// writes, so a message it has is left to say so itself.
-fn done_unless_it_reports(block_id: &str, message: &WaitingOther) {
-    use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController};
-    if !get_controller(block_id).is_some_and(|c| c.as_any().is::<PersistentSubprocessController>()) {
-        message.origin.copy.written();
-    }
 }
 
 /// What whoever watches the agent is told when a message is dropped unsent: a refusal only for a set-up no try changes. A

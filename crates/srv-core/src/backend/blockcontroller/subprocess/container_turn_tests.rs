@@ -323,6 +323,29 @@ async fn a_message_waiting_for_a_process_that_outlives_the_result_is_announced_w
     wait_done(&ctrl).await;
 }
 
+/// A held message takes its turn in the queue among live ones, and says it is written only when its prompt reaches the CLI.
+#[tokio::test]
+async fn a_held_message_queued_behind_a_turn_says_written_only_when_its_own_turn_starts() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let fake = FakeDocker::start().await;
+    fake.script((0..4).map(|_| Turn::says(&[INIT, RESULT_OK], 0)).collect());
+    let ctrl = controller(&unique("blk"), None);
+    let (cm, name) = (fake.manager(), unique("c"));
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    let held = SubprocessSpawnConfig { record: Some(RecordOrigin::new(origin)), ..config("held") };
+    for turn in [config("running"), config("live one"), held, config("live two")] {
+        ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), turn).unwrap();
+    }
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "queued, not written: its copy stays");
+    wait_for("the held message's turn", || ticket.end() == Some(QueuedEnd::Written)).await;
+    wait_for("the queue to empty", || ctrl.inner.lock().unwrap().pending_messages.is_empty()).await;
+    wait_done(&ctrl).await;
+}
+
 #[tokio::test]
 async fn a_failed_turn_still_hands_the_container_to_the_message_queued_behind_it() {
     let fake = FakeDocker::start().await;

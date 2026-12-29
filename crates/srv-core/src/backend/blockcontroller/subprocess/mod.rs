@@ -179,7 +179,10 @@ impl SubprocessController {
         let mut dropped = 0;
         for queue in [&mut inner.pending_messages, &mut inner.held_after_stop, &mut inner.queued_for_replacement] {
             let before = queue.len();
-            queue.retain(|c| !c.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+            queue.retain(|c| {
+                let theirs = c.record.as_ref().filter(|r| r.from_other_person_in(person_ids));
+                theirs.inspect(|r| r.origin.copy.discarded()).is_none()
+            });
             dropped += before - queue.len();
         }
         dropped
@@ -519,6 +522,7 @@ impl SubprocessController {
         let message_id = config.message_id.clone();
         let (ahead, jumped) = queue_position(&inner.pending_messages, &config);
         tracing::info!(block_id = %self.block_id, queue_depth = inner.pending_messages.len() + 1, jumped, "{what} — message queued");
+        config.record.iter().for_each(|r| r.origin.copy.queued());
         inner.pending_messages.insert(ahead, config);
         (message_id, ahead)
     }
@@ -542,6 +546,8 @@ impl SubprocessController {
     /// jekt, a broadcast, a schedule, the app API) is not on screen, so its
     /// record is published for the pane to show.
     pub(super) fn user_record_sink(&self, shown_by_pane: bool, record: Option<RecordOrigin>) -> UserRecordSink {
+        // Until the sink writes, the prompt is only in memory.
+        record.iter().for_each(|r| r.origin.copy.queued());
         UserRecordSink {
             shown_by_pane,
             record,
@@ -822,6 +828,8 @@ pub(super) struct UserRecordSink {
 
 impl UserRecordSink {
     pub(super) fn write(&self, message: &str) {
+        // The prompt has reached the CLI.
+        self.record.iter().for_each(|r| r.origin.copy.written());
         let Some(store) = self.mstore.as_ref() else {
             return;
         };

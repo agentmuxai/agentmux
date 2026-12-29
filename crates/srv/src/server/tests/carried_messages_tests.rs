@@ -271,21 +271,37 @@ async fn a_move_waits_for_a_turn_that_is_being_prepared_in_the_other_pane() {
     end(&[&first, &second]);
 }
 
-/// Given to a controller that never reports a write, a message is done with: its copy on disk is not delivered again.
+/// Given to an agent whose session is not open, a message waits in its queue: its copy on disk stays until it is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_message_given_to_a_pane_that_reports_no_write_is_done_with() {
-    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
-    let state = test_state();
-    let Some(agent) = Agent::new("acp") else { return };
-    let pane = agent.pane(&state, None);
-    assert_eq!(show(&state, &pane), "running");
-    assert_eq!(agent.starts(1).await, 1);
+async fn a_message_given_to_a_queue_keeps_its_copy_until_written() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    for kind in ["acp", "msp", "app-server"] {
+        let state = test_state();
+        let Some(agent) = Agent::new(kind) else { return };
+        let pane = agent.pane(&state, None);
+        assert_eq!(show(&state, &pane), "running", "{kind}");
+        assert_eq!(agent.starts(1).await, 1, "{kind}");
+        let (copy, ticket) = QueuedCopy::new();
+        let mut message = other("first");
+        message.origin.copy = copy;
+        waiting_others::carry(&agent.uid, vec![message], agentmux_common::time::now_ms());
+        deliver(&state, &agent.uid, &pane).await;
+        assert_eq!(next(&agent), None, "{kind}: given");
+        assert!(ticket.is_queued(), "{kind}");
+        assert_eq!(ticket.end(), None, "{kind}: not written, so its copy stays");
+        end(&[&pane]);
+    }
+}
+
+/// A message sent to a pane its agent is leaving waits in memory too.
+#[test]
+fn a_message_for_a_pane_being_left_keeps_its_copy() {
+    use crate::backend::reactive::queued_copy::QueuedCopy;
+    let _leaving = crate::server::leaving_pane::Leaving::start("copy-leaving-agent", "copy-leaving-block", "copy-leaving-to");
     let (copy, ticket) = QueuedCopy::new();
-    let mut message = other("first");
-    message.origin.copy = copy;
-    waiting_others::carry(&agent.uid, vec![message], agentmux_common::time::now_ms());
-    deliver(&state, &agent.uid, &pane).await;
-    assert_eq!(next(&agent), None, "given");
-    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
-    end(&[&pane]);
+    let mut origin = MessageOrigin::from_sender("an-agent");
+    origin.copy = copy;
+    assert!(crate::server::leaving_pane::keep("copy-leaving-block", "hi", &origin, &[], None, false));
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "not written, so its copy stays");
 }

@@ -465,6 +465,39 @@ fn prompt_sent(rx: &mut mpsc::Receiver<String>) -> (u64, String) {
     (sent["id"].as_u64().unwrap(), sent["params"]["prompt"][0]["text"].as_str().unwrap().to_string())
 }
 
+/// A held message takes its place in the queue like any other, so live messages that keep coming don't keep it out,
+/// and it says it is written only when its prompt goes.
+#[tokio::test]
+async fn a_held_message_among_live_ones_goes_at_the_turns_end_and_only_then_says_written() {
+    use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let c = AcpController::new("tab".into(), "held-queue-block".into(), None, None, None, None);
+    let (tx, mut rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    let r = reader_of(&c);
+    let live = |text: &str| c.submit_input(BlockInputUnion::data(text.as_bytes().to_vec())).unwrap();
+    live("first");
+    let (first_id, _) = prompt_sent(&mut rx);
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::system();
+    origin.copy = copy;
+    live("live one");
+    let held = c.send_message_from("held".to_string(), None, Some(&RecordOrigin::new(origin))).unwrap();
+    live("live two");
+    assert_eq!(held, SendOutcome::Deferred);
+    assert!(ticket.is_queued());
+    assert_eq!(ticket.end(), None, "queued, not written: its copy stays");
+
+    r.handle_line(json!({ "jsonrpc": "2.0", "id": first_id, "result": { "stopReason": "end_turn" } }).to_string());
+    let (_, text) = prompt_sent(&mut rx);
+    assert_eq!(text, "live one\n\nheld\n\nlive two");
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
+}
+
 /// An agent that takes one prompt at a time (dsh) refuses a second with "a prompt is already in flight", and the
 /// message was lost while the sender was told it was delivered: it waits for the turn's end instead (#49083).
 #[tokio::test]

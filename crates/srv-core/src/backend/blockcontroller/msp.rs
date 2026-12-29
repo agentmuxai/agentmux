@@ -740,8 +740,13 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
             if let Some(waited) = waited {
                 inner.unnote(waited.request);
             }
-        } else if let Some(waited) = waited {
-            crate::backend::reactive::held_notes::written_in(block_id, &waited.text);
+        } else {
+            if let Some((_, prompt)) = fx.flushed.as_ref().filter(|(carrier, _)| *carrier == line) {
+                prompt.written();
+            }
+            if let Some(waited) = waited {
+                crate::backend::reactive::held_notes::written_in(block_id, &waited.text);
+            }
         }
     }
 }

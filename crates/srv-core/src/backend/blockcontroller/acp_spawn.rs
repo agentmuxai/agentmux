@@ -1325,6 +1325,7 @@ fn flush_held_prompt(
     .to_string();
     if let Some(ref tx) = inner.stdin_tx {
         if tx.try_send(req).is_ok() {
+            prompt.written();
             crate::backend::reactive::held_notes::written_in(block_id, &prompt);
         } else {
             tracing::warn!(block_id = %block_id, "[acp] session/prompt send failed — channel full or closed");

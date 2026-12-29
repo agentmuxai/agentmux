@@ -50,8 +50,6 @@ pub(crate) fn route_agent_message_from(
     inline: &[serde_json::Value],
     expires_at_ms: Option<i64>,
 ) -> Result<AgentRoute, String> {
-    let waits = crate::server::leaving_pane::is_leaving(block_id) || turn_in_flight(block_id);
-    crate::backend::worker_failure_note::refuse_waiting_held_try(waits)?;
     // `inline` is not kept: each picture is a file the list in the text names as well.
     if crate::server::leaving_pane::keep(block_id, message, &from, &[], expires_at_ms, false) {
         return Ok(AgentRoute::Sent(reactive::SenderDelivery::Deferred));
@@ -362,18 +360,6 @@ mod route_agent_message_tests {
             panic!("an unregistered block has nowhere to go");
         };
         assert!(e.contains("no controller for block"), "{e}");
-    }
-
-    #[test]
-    fn a_held_message_waits_on_disk_while_the_agent_is_leaving_its_pane() {
-        let block = "route-test-held-leaving";
-        let _leaving = crate::server::leaving_pane::Leaving::start("held-leaving-agent", block, "route-test-held-to");
-        let from = backend::message_origin::MessageOrigin::from_sender("an-agent");
-        let routed = crate::backend::worker_failure_note::as_held_try("held-1", || route_agent_message_from(block, "hi", None, from, &[], None));
-        let Err(e) = routed else {
-            panic!("the held message was taken");
-        };
-        assert!(e.contains("try again shortly"), "{e}");
     }
 
     #[test]

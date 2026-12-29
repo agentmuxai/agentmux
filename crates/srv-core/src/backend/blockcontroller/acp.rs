@@ -384,7 +384,6 @@ fn check_confirmed(inner: &AcpInner) -> Result<(), String> {
 
 /// Refuses a message that would have to wait when it may not: one from another person is not kept waiting.
 fn kept(may_wait: bool) -> Result<(), String> {
-    crate::backend::worker_failure_note::refuse_waiting_held_try(true)?;
     let refusal = "the agent can't take a message right now, and one from another person is not kept waiting: send it again later";
     may_wait.then_some(()).ok_or_else(|| refusal.to_string())
 }
@@ -426,6 +425,7 @@ impl AcpInner {
         if is_compact_command(&message) {
             return Err(SESSION_NOT_OPEN.to_string());
         }
+        message.queued();
         self.pending_prompt = Some(self.joined_with_queue(message));
         Ok(())
     }
@@ -447,7 +447,8 @@ impl AcpInner {
         // queued copy as the text: joining would send the same words twice in one prompt. A prompt queued
         // any other way is the person's own message; identical words then are a second message.
         if self.pending_failed_write && self.pending_prompt.as_deref() == Some(&*message) {
-            self.pending_prompt = None;
+            // Its words go in this prompt.
+            self.pending_prompt.take().iter().for_each(WaitingPrompt::written);
         }
         let text = self.joined_with_queue(message);
         self.last_prompt = Some(text.to_string());
@@ -1015,6 +1016,7 @@ impl AcpController {
                 if reservation.is_some() {
                     inner.last_prompt = None;
                     if !is_compact_command(&message) {
+                        message.queued();
                         let queued_after_send_attempt = inner.pending_prompt.take();
                         inner.pending_prompt = Some(match queued_after_send_attempt {
                             Some(queued) => queued.behind(Some(message)),
@@ -1039,6 +1041,7 @@ impl AcpController {
             }
             return Err(e);
         }
+        message.written();
         crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
         Ok(SendOutcome::Sent)
     }

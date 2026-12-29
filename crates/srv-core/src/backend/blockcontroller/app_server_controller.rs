@@ -395,10 +395,12 @@ impl AppServerController {
         // Kept alongside `message` (which `start_turn` consumes) so a
         // `TurnAlreadyActive` rejection can be requeued instead of lost.
         let requeue_message = message.clone();
+        message.record.iter().for_each(|r| r.origin.copy.queued());
         tokio::spawn(async move {
             let started = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await;
             if started.is_ok() {
                 if let Some(controller) = weak.as_ref().and_then(Weak::upgrade) {
+                    requeue_message.record.iter().for_each(|r| r.origin.copy.written());
                     crate::backend::reactive::held_notes::written_in(&controller.block_id, &requeue_message.text);
                 }
             }
@@ -473,7 +475,10 @@ impl AppServerController {
     pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
         let mut inner = self.inner.lock().unwrap();
         let before = inner.pending_messages.len();
-        inner.pending_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+        inner.pending_messages.retain(|m| {
+            let theirs = m.record.as_ref().filter(|r| r.from_other_person_in(person_ids));
+            theirs.inspect(|r| r.origin.copy.discarded()).is_none()
+        });
         before - inner.pending_messages.len()
     }
 
@@ -483,6 +488,7 @@ impl AppServerController {
             match inner.session.clone() {
                 Some(session) => Some(session),
                 None if inner.process.is_some() => {
+                    message.record.iter().for_each(|r| r.origin.copy.queued());
                     inner.pending_messages.push_back(message.clone());
                     None
                 }

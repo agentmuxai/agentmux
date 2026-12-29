@@ -2,4 +2,4 @@
 type: patch
 ---
 
-A held message is tried again until its agent can take it
+A message waiting in any agent's queue keeps a copy on disk until it is written
