@@ -212,7 +212,28 @@ if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server le
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
 workflow="$HERE/../.github/workflows/ci-pr.yml"
-if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F "'[\"server\", \"core\"]'" "$workflow"; then ok "the workflow runs both halves in the queue"; else bad "the workflow runs both halves in the queue"; fi
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F 'half: [server, core]' "$workflow"; then ok "the workflow runs both halves"; else bad "the workflow runs both halves"; fi
+
+echo "a pull request's two legs"
+# With no half named: cargo's default targets. A half names its own, in every call, and the two share none.
+for half in all server core; do
+    case "$half" in
+        all) want="" ;;
+        server) want="--bins --test * --examples" ;;
+        core) want="--lib" ;;
+    esac
+    log="$TMP/pr-$half.log"
+    rm -f "$log"
+    env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=$half CI_BINDINGS_CHECK=/dev/null CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+    got=$(grep '^cargo nextest run' "$log" | sed -E 's/^cargo nextest run( --no-run)? --profile ci//; s/ -p [^ ]+//g; s/ -E .*//; s/^ //' | sort -u)
+    calls=$(grep -c '^cargo nextest run' "$log")
+    [ "$calls" -eq 3 ] && [ "$got" = "$want" ] && ok "pull request, $half: its targets, in the build and both runs" || bad "pull request, $half: its targets" "$calls calls: $(cat "$log")"
+done
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/pr-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+[ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
+# The steps that must run on exactly one of the two legs.
+grep -q -F "matrix.half == 'server'" <<< "$(grep -A1 -F -- "- name: srv tests in one process (the nightly's way)" "$workflow")" && ok "the one-process run is on the server leg alone" || bad "the one-process run is on the server leg alone"
+grep -q -F "matrix.half == 'core'" <<< "$(grep -A1 -F -- "- name: cargo test --doc (CEF-free crates)" "$workflow")" && ok "the doctests are on the core leg alone" || bad "the doctests are on the core leg alone"
 
 echo "the generated RPC types (said before the tests, not an hour later)"
 order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
