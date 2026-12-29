@@ -242,8 +242,7 @@ pub(super) async fn claim_and_deliver(
         if inject_or_release(base, http, &agent_token, agent_id, inj, &delivered_at, handler, req, mstore).await {
             delivered_count += 1;
             steps::record_delivered(&checked, &pr_flow);
-            steps::send_delivered(owed);
-            crate::backend::jekt_receipts::resend_landed(mstore, resent.as_deref());
+            steps::landed(hooks, mstore, owed, resent.as_deref());
         }
     }
 
