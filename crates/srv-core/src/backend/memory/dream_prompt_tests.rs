@@ -325,3 +325,10 @@ fn only_a_lessons_pass_allowed_to_route_is_told_of_global_memory_and_the_quote_i
     let base = input(&files, &sessions, &[]);
     assert!(!build(&Input { routing: true, ..base }, &Caps::default()).unwrap().prompt.contains("Global Memory instead"), "not a lessons pass");
 }
+
+#[test]
+fn a_pass_is_told_to_quote_the_note_that_keeps_a_removed_duplicates_facts() {
+    let files = [file("tests.md", "h0", "Never run two builds.\n"), file("tests__conflict_1.md", "h1", "Never run two builds.\n")];
+    let prompt = build(&input(&files, &[], &[]), &Caps::default()).unwrap().prompt;
+    assert!(prompt.contains("A remove of a duplicate quotes the note that stays"));
+}

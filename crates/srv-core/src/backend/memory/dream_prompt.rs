@@ -221,7 +221,8 @@ fn instructions_for(input: &Input, caps: &Caps, mark: &str, show_gives: bool) ->
            \"new_text\": \"the file's whole new text (empty for remove)\", \"reason\": \"one line\",\n\
            \"evidence\": [{{\"source\": \"the name after FILE or the id after SESSION id= that the quote is from\", \"quote\": \"an exact quote of at least {min_quote} characters\"}}]}}]}}\n\
          Every add, merge and rewrite needs at least one evidence quote copied letter for letter from the carried text;\n\
-         one that is not found there counts for nothing.\n\
+         one that is not found there counts for nothing. A remove of a duplicate quotes the note that stays and keeps its\n\
+         facts, with that note as the source: the reviewer is shown it, and refuses a removal when it can't see the facts kept.\n\
          \n\
          Each block starts with a line `{mark} FILE name=<name> version=<id>`, `{mark} SESSION id=<id> by=<person|agent>` or `{mark} OFFER id=<id> from=<agent> kind=<fact|pointer> note=<name> why=<their reason>`\n\
          and ends with a line `{mark} END`.\n",
