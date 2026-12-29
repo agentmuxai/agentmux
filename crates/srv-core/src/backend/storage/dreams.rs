@@ -312,6 +312,11 @@ impl OpCheck {
         Self { op_id: op_id.into(), outcome: verdict::REFUSED.into(), by: by.into(), why: why.into(), problems: problems.into(), checker_model: checker_model.into() }
     }
 
+    /// Approved with no checker: srv wrote the operation itself, so it says nothing about the model that proposed the pass.
+    pub fn srv_wrote(&self) -> bool {
+        self.outcome == verdict::APPROVED && self.checker_model.is_empty()
+    }
+
     pub fn unchecked(op_id: &str, why: &str) -> Self {
         Self { op_id: op_id.into(), outcome: verdict::UNCHECKED.into(), by: String::new(), why: why.into(), problems: "[]".into(), checker_model: String::new() }
     }

@@ -182,3 +182,11 @@ async fn an_assistants_revert_demotes_it_under_its_connection_and_every_row_of_i
     record_revert(&state, "d2", NOW);
     assert!(store.dream_trust_get("assistant", "", "claude-sonnet-5-5").unwrap().is_none(), "no row is kept under an empty connection");
 }
+
+#[test]
+fn a_line_srv_wrote_says_nothing_of_the_proposer() {
+    let srv = OpCheck::approved("o1", "[]", "");
+    let checked = OpCheck::approved("o2", "[]", "m");
+    assert!(srv.srv_wrote() && !checked.srv_wrote());
+    assert!(!ruled_on(&srv) && ruled_on(&checked));
+}
