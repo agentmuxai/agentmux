@@ -40,7 +40,8 @@ import {
     takeKeptIfSending,
 } from "../failure/refused-send";
 import { heldSend, registerReturnedWords, wentWithAgent } from "../returned-words";
-import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
+import { historyAgentId } from "../agent-input-history";
+import { keepForLeftAgent, registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { createRefusalRows, type RefusalRows } from "../failure/refusal-rows";
@@ -1152,10 +1153,11 @@ async function postToBackend(
         }
         // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
         // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
-        // Not if the pane has left that agent meanwhile: the next agent's Retry would send it.
+        // Not if the pane has left that agent meanwhile: the next agent's Retry would send it. It is that agent's draft then.
         const left = opts.block()?.meta?.["agentId"] !== sentTo;
         const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
         keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
+        if (left && !resend && !system) void keepForLeftAgent(opts.blockId, historyAgentId({ agentId: sentTo }), { text: message, attachments });
         const why = String(err?.message ?? err);
         // Open in another pane has its own row (Move here).
         if (!left && !isOpenInOtherPaneError(why)) {
