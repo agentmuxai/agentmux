@@ -1717,6 +1717,17 @@ fn collapse_cr(pending: &mut Vec<u8>) {
     *pending = out;
 }
 
+/// What a drained line publishes to the live log: whether it opened with a `\r` (a spinner frame,
+/// published without it), and its text as written, line break included. The pane joins chunks back
+/// into lines, since a chunk may be a partial flush, so a missing break glues two lines together.
+fn live_text(bytes: &[u8]) -> (bool, String) {
+    let text = String::from_utf8_lossy(bytes);
+    match text.strip_prefix('\r') {
+        Some(frame) => (true, frame.to_owned()),
+        None => (false, text.into_owned()),
+    }
+}
+
 /// Shared publisher loop — drains the LineEvent channel, has model_text.rs aggregate it
 /// into the model-visible buffer, and publishes each line via MPS.
 ///
@@ -1754,13 +1765,9 @@ fn spawn_publisher_loop(
 
         while let Some(event) = to_publish.recv().await {
             if let Some(client) = mps.as_ref() {
-                let mut line_bytes: &[u8] = &event.bytes;
-                if line_bytes.last() == Some(&b'\n') {
-                    line_bytes = &line_bytes[..line_bytes.len() - 1];
-                }
-                let line_str = String::from_utf8_lossy(line_bytes);
+                let (is_frame, line_str) = live_text(&event.bytes);
 
-                if let Some(stripped) = line_str.strip_prefix('\r') {
+                if is_frame {
                     // Leading-\r spinner frame: publish any prior pending frame
                     // before storing the new one, so consecutive \r-prefixed
                     // lines are not silently dropped from the live MPS log.
@@ -1789,7 +1796,7 @@ fn spawn_publisher_loop(
                             }
                         }
                     }
-                    pending_cr_line = Some((stripped.to_owned(), event.kind));
+                    pending_cr_line = Some((line_str, event.kind));
                 } else {
                     // Non-\r line: flush any pending spinner frame first.
                     if let Some((cr_text, cr_kind)) = pending_cr_line.take() {
@@ -2219,6 +2226,14 @@ mod tests {
         let mut v = input.to_vec();
         collapse_cr(&mut v);
         v
+    }
+
+    #[test]
+    fn live_text_keeps_the_line_break() {
+        assert_eq!(live_text(b"total 8\n"), (false, "total 8\n".to_string()));
+        assert_eq!(live_text(b"\n"), (false, "\n".to_string()), "a blank line stays");
+        assert_eq!(live_text(b"Building"), (false, "Building".to_string()), "a partial flush has none to keep");
+        assert_eq!(live_text(b"\rframe 2"), (true, "frame 2".to_string()));
     }
 
     #[test]
