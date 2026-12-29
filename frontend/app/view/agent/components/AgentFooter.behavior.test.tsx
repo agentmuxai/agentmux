@@ -99,7 +99,7 @@ vi.mock("../reload-persistence", () => ({
     getSentHistory: (blockId: string) => (log(`getSentHistory ${blockId}`), ["block one", "block two"]),
 }));
 vi.mock("../agent-input-history", () => ({
-    flushAgentDraft: () => Promise.resolve(),
+    flushAgentDraft: () => Promise.resolve(true),
     historyAgentId: (meta: any) => (log(`historyAgentId ${JSON.stringify(meta)}`), meta?.agent ?? null),
     agentHistory: (agent: string) => (log(`agentHistory ${agent}`), ["agent one", "agent two", "agent three"]),
     watchAgentHistory: (agent: string, cb: (where: string, n: number, at: number) => void) => {
@@ -318,7 +318,6 @@ describe("AgentFooter, pinned", () => {
         look("hint gone");
         key("h", "third");
         unmount();
-        // The one left is not the hint's: it checks, 5 s on, whether the pane left the window (composer-owner.ts).
         log(`timers pending after unmount: ${vi.getTimerCount()}`);
         return snapshot("send-hint");
     });

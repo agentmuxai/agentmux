@@ -276,34 +276,42 @@ export async function takeDraftFiles(agentId: string): Promise<AttachmentRef[]> 
 
 const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const draftPending = new Map<string, string>();
-/** The latest draft write sent to srv, per agent. */
-const draftWrites = new Map<string, Promise<unknown>>();
+/** The latest draft write sent to srv, per agent: true once srv has it. */
+const draftWrites = new Map<string, Promise<boolean>>();
+/** The agents whose draft is too long for srv to keep. */
+const tooLongDrafts = new Set<string>();
 
-function flushDraft(agentId: string): Promise<unknown> | undefined {
+function flushDraft(agentId: string): Promise<boolean> | undefined {
     clearTimeout(draftTimers.get(agentId));
     draftTimers.delete(agentId);
     const text = draftPending.get(agentId);
     draftPending.delete(agentId);
     if (text !== undefined) {
-        draftWrites.set(agentId, RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text }).catch(() => {}));
+        const write = RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text });
+        draftWrites.set(agentId, write.then(() => true, () => false));
     }
     return draftWrites.get(agentId);
 }
 
 /**
  * Make the draft write still waiting now, and resolve when srv has answered it. For what has srv write the draft next
- * (Shut down): a write of ours landing later would replace what srv put there.
+ * (Shut down): a write of ours landing later would replace what srv put there. False when srv does not have the draft
+ * as last typed (the write failed, or the draft is too long to keep).
  */
-export async function flushAgentDraft(agentId: string): Promise<void> {
+export async function flushAgentDraft(agentId: string): Promise<boolean> {
     // `/shutdown` runs from inside the send that then empties the box: let that write be queued first.
     await Promise.resolve();
-    await flushDraft(agentId);
+    const written = (await flushDraft(agentId)) ?? true;
+    return written && !tooLongDrafts.has(agentId);
 }
 
 /** Keep the agent's draft in srv, a moment after the last change; an empty one removes it. */
 export function saveAgentDraft(agentId: string, text: string): void {
     // srv keeps none over 64 KB (a pasted file); say so once, not every half second.
-    draftPending.set(agentId, text.length > DRAFT_MAX_CHARS ? "" : text);
+    const tooLong = text.length > DRAFT_MAX_CHARS;
+    if (tooLong) tooLongDrafts.add(agentId);
+    else tooLongDrafts.delete(agentId);
+    draftPending.set(agentId, tooLong ? "" : text);
     clearTimeout(draftTimers.get(agentId));
     draftTimers.set(agentId, setTimeout(() => flushDraft(agentId), DRAFT_WRITE_DELAY_MS));
 }
@@ -322,4 +330,5 @@ export function resetAgentInputHistoryForTests(): void {
     draftTimers.clear();
     draftPending.clear();
     draftWrites.clear();
+    tooLongDrafts.clear();
 }

@@ -6,9 +6,15 @@
 import { workspace } from "@/app/store/global";
 import * as MOS from "@/app/store/mos";
 
-/** Whether a window tab of this window still has the pane of `blockId`. */
-export function paneStillInWindow(blockId: string): boolean {
+/** Whether a window tab of this window still has the pane of `blockId`; undefined while a tab that may isn't loaded. */
+export function paneStillInWindow(blockId: string): boolean | undefined {
     const ws = workspace();
-    const tabIds = [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])];
-    return tabIds.some((tabId) => MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId));
+    if (!ws) return undefined;
+    let unknown = false;
+    for (const tabId of [...(ws.pinnedtabids ?? []), ...(ws.tabids ?? [])]) {
+        const tab = MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId));
+        if (tab?.blockids?.includes(blockId)) return true;
+        unknown ||= !tab;
+    }
+    return unknown ? undefined : false;
 }

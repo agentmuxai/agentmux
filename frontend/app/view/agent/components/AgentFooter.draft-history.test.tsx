@@ -25,7 +25,7 @@ vi.mock("@/app/store/rpc-api", async (orig) => {
 
 import { AgentFooter } from "./AgentFooter";
 import type { AgentViewModel } from "../agent-model";
-import { getComposerDraft } from "../reload-persistence";
+import { getComposerDraft, getStashedDraft } from "../reload-persistence";
 
 afterEach(() => cleanup());
 
@@ -82,6 +82,62 @@ describe("looking back with a message half written", () => {
         up(ta);
         cleanup();
         expect(mount().value).toBe(DRAFT);
+    });
+
+    const sends = (sent: ReturnType<typeof vi.fn>, text: string) => sent.mock.calls.filter(([m]) => m === text).length;
+
+    it("is sent once after the pane was shown again: Enter leaves the box empty", () => {
+        const { ta, sent, mount } = typed();
+        up(ta);
+        cleanup();
+        const back = mount();
+        fireEvent.keyDown(back, { key: "Enter" });
+        expect(back.value).toBe("");
+        fireEvent.keyDown(back, { key: "Enter" });
+        expect(sends(sent, DRAFT)).toBe(1);
+    });
+
+    it("is stored apart only once the sent message shown is edited", () => {
+        const { ta, blockId } = typed();
+        up(ta);
+        expect(getStashedDraft(blockId)).toBe("");
+        type(ta, "an older message, edited");
+        expect(getStashedDraft(blockId)).toBe(DRAFT);
+    });
+
+    it("comes back after an edited sent message is sent, also after the pane was shown again", () => {
+        const { ta, sent, mount } = typed();
+        up(ta);
+        type(ta, "an older message, edited");
+        cleanup();
+        const back = mount();
+        expect(back.value).toBe("an older message, edited");
+        fireEvent.keyDown(back, { key: "Enter" });
+        expect(sent).toHaveBeenLastCalledWith("an older message, edited");
+        expect(back.value).toBe(DRAFT);
+        fireEvent.keyDown(back, { key: "Enter" });
+        expect(back.value).toBe("");
+        expect(sends(sent, DRAFT)).toBe(1);
+    });
+
+    it("is not put back when it is what was just sent", () => {
+        const { ta, sent } = typed();
+        up(ta);
+        type(ta, DRAFT);
+        fireEvent.keyDown(ta, { key: "Enter" });
+        expect(ta.value).toBe("");
+        expect(sends(sent, DRAFT)).toBe(1);
+    });
+
+    it("is marked as a command again when it is one", () => {
+        const { ta } = typed();
+        type(ta, "!ls -l");
+        ta.setSelectionRange(0, 0);
+        up(ta);
+        expect(ta.classList.contains("bang-command")).toBe(false);
+        fireEvent.keyDown(ta, { key: "Enter" });
+        expect(ta.value).toBe("!ls -l");
+        expect(ta.classList.contains("bang-command")).toBe(true);
     });
 
     it("is still reachable after the sent message was edited", () => {

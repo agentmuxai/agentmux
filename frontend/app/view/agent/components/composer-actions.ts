@@ -48,6 +48,7 @@ export function writeComposerValue(c: ComposerCtx, text: string): void {
     const ta = c.textarea();
     if (!ta) return;
     ta.value = text;
+    storeStashBefore(c, text);
     if (c.draftBlockId) setComposerDraft(c.draftBlockId, text);
     if (c.historyAgent) saveAgentDraft(c.historyAgent, text);
 }
@@ -99,6 +100,7 @@ export function handleInput(c: ComposerCtx): void {
     // Any real keystroke supersedes the Esc-cleared snapshot, so Ctrl/Cmd+Z falls through to native undo.
     c.escClearedDraft = null;
     // Persist the draft synchronously (a Map.set needs no debounce, and must not depend on the optional onTyping).
+    if (ta) storeStashBefore(c, ta.value);
     if (c.draftBlockId && ta) setComposerDraft(c.draftBlockId, ta.value);
     if (c.historyAgent && ta) saveAgentDraft(c.historyAgent, ta.value);
     markStart("agent-keystroke");
@@ -149,10 +151,15 @@ export function composerUndoItems(c: ComposerCtx): ContextMenuItem[] {
     ];
 }
 
-/** Keep, or with "" forget, what was typed before a sent message was looked at. */
+/** Keep, or with "" forget, what was typed before a sent message was looked at. The stored draft still holds it. */
 export function stashDraft(c: ComposerCtx, text: string): void {
     c.hist.draft = text;
-    if (c.draftBlockId) setStashedDraft(c.draftBlockId, text);
+    if (c.draftBlockId) setStashedDraft(c.draftBlockId, "");
+}
+
+/** The stored draft is about to take `text`: what was left behind is stored apart, or a remount would lose it. */
+function storeStashBefore(c: ComposerCtx, text: string): void {
+    if (c.draftBlockId && c.hist.draft && text !== c.hist.draft) setStashedDraft(c.draftBlockId, c.hist.draft);
 }
 
 /** Record a sent message in the shell-style history, skipping a consecutive duplicate. */
@@ -214,13 +221,14 @@ export function handleSend(c: ComposerCtx): boolean {
     c.hist.pos = c.sentHistory.length;
     // Hide the suggestion that is current in meta right now (useComposerPlaceholder).
     c.maskCurrentSuggestion();
-    // What was being typed when an older message was taken to be sent again is back in the box.
-    writeComposerValue(c, c.hist.draft);
+    // What was being typed when an older message was taken to be sent again is back in the box, unless it just went.
+    const back = c.hist.draft === message ? "" : c.hist.draft;
+    writeComposerValue(c, back);
     stashDraft(c, "");
     // A sent message supersedes any pending Esc-cleared snapshot: the empty box must not resurrect old text via Ctrl/Cmd+Z.
     c.escClearedDraft = null;
     c.setAutocompletePrefix(null);
-    c.setIsBangCmd(false);
+    c.setIsBangCmd(isBangCommand(back));
     // Scroll the new user message into view (the document signal is flushed synchronously before this point).
     c.props.onTyping?.();
     markEnd("agent-submit", "sent");
