@@ -84,6 +84,14 @@ pub(super) fn source_key(state: &AppState, caller: &RemoteCaller) -> Result<[u8;
     agentmux_common::jekt_sign::decode_public_key_b64(&cert.instance_pubkey).ok_or_else(bad)
 }
 
+/// Who a row of a move names: the agent that signs it, or, for a move that its computer signs for, the one who asked there, as the offer says.
+fn by(caller: &RemoteCaller, summary: &OfferSummary) -> String {
+    if !crate::backend::lan::swarm_broadcast::is_sender_id(&caller.slug) {
+        return caller.slug.clone();
+    }
+    if summary.asker_kind == "person" { format!("a person at {}", caller.machine) } else { format!("{}@{}", summary.requester, caller.machine) }
+}
+
 fn status_json(status: &Status) -> Value {
     json!({
         "state": status.state,
@@ -137,14 +145,14 @@ pub(super) async fn offer(state: &AppState, caller: &RemoteCaller, params: Value
     let mut verified = None;
     let answer = receive(state, caller, params, &mut verified).await;
     if let Err(refusal) = &answer {
-        let (id, agent) = verified.unwrap_or_else(|| (uuid::Uuid::new_v4().to_string(), "(an agent on its way)".to_string()));
-        super::move_audit::row(state, "refused", &caller.actor(), &agent, &id, Some(&refusal.message), &format!("an offer from {}", caller.machine));
+        let (id, agent, who) = verified.unwrap_or_else(|| (uuid::Uuid::new_v4().to_string(), "(an agent on its way)".to_string(), caller.actor()));
+        super::move_audit::row(state, "refused", &who, &agent, &id, Some(&refusal.message), &format!("an offer from {}", caller.machine));
     }
     answer
 }
 
-/// `verified` is set to the move id and the agent name once the offer has verified, for the row of a refusal after that.
-async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verified: &mut Option<(String, String)>) -> RemoteResult {
+/// `verified` is set to the move id, the agent's name and who the row names once the offer has verified, for the row of a refusal after that.
+async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verified: &mut Option<(String, String, String)>) -> RemoteResult {
     let req: OfferReq = parse("agent.move.offer", params)?;
     let who = counterpart(caller)?;
     let staging = staging(state)?;
@@ -154,7 +162,8 @@ async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verifie
     if summary.source_install != who.source_install {
         return Err(RemoteRefusal::new("bad_offer", "the offer is signed for another source than the one asking"));
     }
-    *verified = Some((summary.move_id.clone(), summary.agent_name.clone()));
+    let shown = if crate::backend::lan::swarm_broadcast::is_sender_id(&caller.slug) { by(caller, &summary) } else { caller.actor() };
+    *verified = Some((summary.move_id.clone(), summary.agent_name.clone(), shown));
     // The move belongs to the agent that signs its operations. An offer an agent of the same install picked up cannot be
     // filed as that agent's own: the source named who sends it.
     if !summary.operator.eq_ignore_ascii_case(&who.requester) {
@@ -216,7 +225,7 @@ async fn receive(state: &AppState, caller: &RemoteCaller, params: Value, verifie
         }
     }
     let st = staging.status(&summary.move_id, &who).map_err(refuse)?;
-    super::move_audit::row(state, "received", &who.requester, &summary.agent_name, &summary.move_id, None, &format!("from {}: {}, asked by {} ({}), waits for the person here", caller.machine, super::move_audit::size_text(summary.total_bytes), summary.requester, summary.asker_kind));
+    super::move_audit::row(state, "received", &by(caller, &summary), &summary.agent_name, &summary.move_id, None, &format!("from {}: {}, asked by {} ({}), waits for the person here", caller.machine, super::move_audit::size_text(summary.total_bytes), summary.requester, summary.asker_kind));
     Ok(json!({ "move_id": summary.move_id, "status": "pending", "move": status_json(&st) }))
 }
 
@@ -257,8 +266,12 @@ pub(super) async fn status(state: &AppState, caller: &RemoteCaller, params: Valu
 pub(super) async fn abort(state: &AppState, caller: &RemoteCaller, params: Value) -> RemoteResult {
     let req: MoveReq = parse("agent.move.abort", params)?;
     let who = counterpart(caller)?;
-    staging(state)?.abort(&req.move_id, &who).map_err(refuse)?;
-    super::move_audit::row(state, "aborted", &caller.actor(), "(an agent on its way)", &req.move_id, None, &format!("the move was ended by {}", caller.machine));
+    let staging = staging(state)?;
+    staging.abort(&req.move_id, &who).map_err(refuse)?;
+    // Which agent it was and who had asked for the move, from the offer on file.
+    let offer = staging.summary_of(&req.move_id, &who).ok().and_then(|offer| serde_json::from_str::<OfferSummary>(&offer).ok());
+    let (agent, asked) = offer.map_or_else(|| ("(an agent on its way)".to_string(), String::new()), |o| (o.agent_name, format!("; {} ({}) had asked for it", o.requester, o.asker_kind)));
+    super::move_audit::row(state, "aborted", &caller.actor(), &agent, &req.move_id, None, &format!("the move was ended by {}{asked}", caller.machine));
     Ok(json!({ "move_id": req.move_id, "aborted": true }))
 }
 
@@ -266,6 +279,9 @@ pub(super) async fn abort(state: &AppState, caller: &RemoteCaller, params: Value
 struct CommitReq {
     move_id: String,
     attempt: u32,
+    /// Who the row of the registration names ([`by`]); never read from the request.
+    #[serde(skip)]
+    by: String,
 }
 
 /// The agent's LAN key here (made when there is none): the key peers will see it sign with from now on, which the source
@@ -424,7 +440,7 @@ fn commit_blocking(state: &AppState, who: &Counterpart, req: &CommitReq, was: Mo
         Ok(placed) => {
             staging.mark_committed(&req.move_id, who).map_err(refuse)?;
             tracing::info!(uid = %placed.uid, "agent move: registered here");
-            super::move_audit::row(state, "registered", &who.requester, &placed.name, &req.move_id, None, &format!("from {}: {}, manifest {}", summary.source_install, super::move_audit::size_text(summary.total_bytes), super::move_audit::short(&summary.manifest_hash)));
+            super::move_audit::row(state, "registered", &req.by, &placed.name, &req.move_id, None, &format!("from {}: {}, manifest {}", summary.source_install, super::move_audit::size_text(summary.total_bytes), super::move_audit::short(&summary.manifest_hash)));
             // A route whose key is not in this computer's Vault: the person gets the request for it, never a value from the source.
             if let Some(key) = &placed.needs_key {
                 super::move_key_request::ask(&state.broker, &placed.uid, &placed.name, key);
@@ -471,7 +487,7 @@ pub(super) async fn commit(state: &AppState, caller: &RemoteCaller, params: Valu
     }
     let me = me(state)?;
     let source_public = source_key(state, caller)?;
-    let (st2, who2, req2) = (state.clone(), who.clone(), CommitReq { move_id: req.move_id.clone(), attempt: req.attempt });
+    let (st2, who2, req2) = (state.clone(), who.clone(), CommitReq { move_id: req.move_id.clone(), attempt: req.attempt, by: by(caller, &summary) });
     let keys = (source_public, me.public_key, me.private_key);
     // The runtime the person decided on, asked again now: Docker may have stopped since.
     let at = runtime::Where::decide(state, summary.runtime == runtime::CONTAINER).await;

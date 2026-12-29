@@ -120,6 +120,10 @@ pub(crate) fn parse_event(event: &str, scopes: &[String], data: Option<&serde_js
     }
     if event == crate::backend::mps::EVENT_AGENT_FAILURE {
         let block_id = scopes.iter().find_map(|s| s.strip_prefix("block:"))?.to_string();
+        // A check AgentMux started that finds the limit still there is not the worker stopping (`limit_evidence`).
+        if d.get("code").and_then(|c| c.as_str()) == Some("usage_limit") && crate::backend::limit_evidence::is_checking(&block_id) {
+            return None;
+        }
         let title = d.get("title").and_then(|t| t.as_str()).unwrap_or("an error").to_string();
         return Some(WorkerEvent::Failed { block_id, title });
     }

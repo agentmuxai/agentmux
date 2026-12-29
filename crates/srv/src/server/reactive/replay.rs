@@ -335,3 +335,6 @@ pub(in crate::server) fn reserve(req: &mut InjectionRequest, now: i64) -> Reserv
 #[cfg(test)]
 #[path = "../tests/reactive/replay_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "../tests/reactive/replay_order_tests.rs"]
+mod order_tests;

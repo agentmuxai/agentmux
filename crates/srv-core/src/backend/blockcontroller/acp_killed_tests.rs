@@ -17,6 +17,7 @@ fn reply(result: &str) -> String {
 struct Pane {
     c: AcpController,
     broker: Arc<mps::Broker>,
+    filestore: Arc<FileStore>,
 }
 
 impl Pane {
@@ -28,12 +29,13 @@ impl Pane {
     /// The same on a pane of its own, for a test that reads what is kept by pane.
     fn named(block_id: &str, then: &str) -> Self {
         let broker = Arc::new(mps::Broker::new());
-        let c = AcpController::new("tab".to_string(), block_id.to_string(), Some(Arc::clone(&broker)), None, None, None);
+        let filestore = Arc::new(FileStore::open_in_memory().unwrap());
+        let c = AcpController::new("tab".to_string(), block_id.to_string(), Some(Arc::clone(&broker)), None, None, Some(Arc::clone(&filestore)));
         c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
         let script = reply(r#"{"protocolVersion":1,"agentCapabilities":{}}"#) + &reply(r#"{"sessionId":"s-stub"}"#) + then;
         let dir = std::env::temp_dir().to_string_lossy().to_string();
         c.spawn_process("sh".to_string(), vec!["-c".to_string(), script], dir, HashMap::new()).expect("the stub starts");
-        Pane { c, broker }
+        Pane { c, broker, filestore }
     }
 
     async fn until(&self, what: &str, done: impl Fn(&AcpController) -> bool) {
@@ -62,6 +64,11 @@ impl Pane {
             .iter()
             .map(|e| e.data.as_ref().unwrap()["code"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    /// What the pane was given to show.
+    fn output(&self) -> String {
+        String::from_utf8_lossy(&self.filestore.read_file(&self.c.block_id, ACP_OUTPUT_SUBJECT).unwrap().unwrap_or_default()).into_owned()
     }
 
     fn end(&self) -> Option<TurnEnd> {
@@ -140,4 +147,27 @@ async fn a_stop_in_a_turn_marks_the_turn_as_not_finished() {
     Controller::stop(&pane.c, true, STATUS_DONE).unwrap();
     pane.over().await;
     assert!(crate::backend::turn_failed::take("acp-stopped-mark"));
+}
+
+/// A harness in a container also says in the pane why it ended. It does so when it ends by itself, and not for a stop
+/// somebody asked for. A stop usually kills it before it says anything; this is the other order, where it leaves on the
+/// exit notice before the kill is asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_in_a_container_that_leaves_on_the_exit_notice_adds_no_error_line() {
+    // The first line it reads is the prompt, the second the notice.
+    let pane = Pane::named("acp-contained-told", "read l; read l; exit 1");
+    pane.working().await;
+    pane.c.inner.lock().unwrap().in_container = true;
+    pane.c.tell_harness_it_is_ending();
+    pane.over().await;
+    assert!(!pane.output().contains("The harness stopped"), "{}", pane.output());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_ends_by_itself_in_a_container_says_so_in_the_pane() {
+    let pane = Pane::named("acp-contained-exit", "read l; sleep 1; exit 3");
+    pane.working().await;
+    pane.c.inner.lock().unwrap().in_container = true;
+    pane.over().await;
+    assert!(pane.output().contains("The harness stopped with exit code 3."), "{}", pane.output());
 }

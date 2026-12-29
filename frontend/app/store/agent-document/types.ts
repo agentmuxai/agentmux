@@ -103,9 +103,11 @@ export type AgentDocumentCommand =
      * stream's RAF flush, but any frontend-local mutation that needs to
      * append or update document nodes (e.g. optimistic decision-update,
      * login-success row) routes through the same command so slot.state
-     * stays authoritative.
+     * stays authoritative. `reopensQuestion`: the updates put questions back
+     * whose answer or decline did not reach the agent; without it a resolved
+     * question keeps its answer, whatever update comes.
      */
-    | { type: "StreamFlush"; newNodes: DocumentNode[]; updatedNodes: DocumentNode[] }
+    | { type: "StreamFlush"; newNodes: DocumentNode[]; updatedNodes: DocumentNode[]; reopensQuestion?: boolean }
     /**
      * Append one streaming chunk to a tool's live-log buffer
      * (`ToolNode.log.chunks`). Append-only, idempotent on the timestamp

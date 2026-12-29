@@ -17,6 +17,7 @@ mod listener_itest;
 mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
+mod two_people_send_tests;
 pub(crate) mod two_srv;
 mod two_srv_attachment_tests;
 mod two_srv_audit_tests;

@@ -275,6 +275,24 @@ pub(crate) async fn classify(state: &AppState, install_id: &str) -> Classified {
 /// [`classify`] for a request that came from the address `from`: an install nobody here has any record of is asked of the directory only within
 /// that address's budget (`directory_from`).
 pub(crate) async fn classify_from(state: &AppState, install_id: &str, from: Option<IpAddr>) -> Classified {
+    let classified = decide(state, install_id, from).await;
+    if classified.state.is_own_fleet() {
+        keep_own_name(state, install_id);
+    }
+    classified
+}
+
+/// Keeps the name a computer of my own is announced under, so it is still known as mine when it is off (`address`).
+fn keep_own_name(state: &AppState, install_id: &str) {
+    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return };
+    let announced = state.lan_discovery.get_all_instances().into_iter().find(|p| p.install_id == install_id && !p.hostname.trim().is_empty());
+    if let Some(Err(e)) = announced.map(|p| wan.lan_own_name_set(install_id, p.hostname.trim())) {
+        tracing::warn!(instance = %install_id, error = %e, "lan gate: the name of a computer of my own could not be kept");
+    }
+}
+
+/// [`classify_from`], without what is kept of the answer.
+async fn decide(state: &AppState, install_id: &str, from: Option<IpAddr>) -> Classified {
     let now = agentmux_common::time::now_secs();
     let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else {
         // No identity store: nothing can be paired or pinned, and nothing is told apart. The directory still can.

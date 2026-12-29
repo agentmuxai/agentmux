@@ -256,13 +256,13 @@ pub fn is_cryptographically_verified(req: &InjectionRequest, delivery_tier: &str
     // ruled out, whatever made the message sensitive (a declared tier, or
     // a keyword in content a verified sender may legitimately discuss).
     //
-    // Any failed verdict vetoes the relaxation (`any_failed`), so it never
+    // Any failed verdict vetoes the relaxation (`failed_checks`), so it never
     // covers an active-forgery case and another tier's success can't
     // cancel a failure. A failed `channel_verified` is not a forcing rule
     // above, but it still blocks the relaxation. A revoked install is
     // forcing, above; a WAN verdict with no instance relaxes nothing.
     // (see https://docs.agentmux.ai/internals/jekt-protocol/)
-    let any_failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || req.wan_check().failed();
+    let any_failed = req.failed_checks().any();
     // A host-tier signature proves the sender only where `jekt_trust` reads it: on the host and channel tiers. On a LAN or WAN
     // delivery the label ignores it (`network-claimed`), so the stop rule must too, or the marker says nothing was checked
     // while `ESCALATE=none` says the sender is proven.

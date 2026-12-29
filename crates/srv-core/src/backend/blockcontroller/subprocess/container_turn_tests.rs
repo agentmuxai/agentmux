@@ -1673,6 +1673,7 @@ async fn a_message_the_person_typed_can_be_taken_back_while_it_waits_and_never_r
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), typed("take me back", "m-1")).unwrap();
     ctrl.spawn_container_turn(cm, name, cli(), typed("stay", "m-2")).unwrap();
 
+    assert_eq!((ctrl.ahead_of("m-0"), ctrl.ahead_of("m-1"), ctrl.ahead_of("m-2")), (None, Some(0), Some(1)));
     assert!(ctrl.withdraw_queued("m-1"), "it was still waiting");
     assert!(!ctrl.withdraw_queued("m-1"), "a second take-back finds nothing");
     assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1, "only the other message is left");

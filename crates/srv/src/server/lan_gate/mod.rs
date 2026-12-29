@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::server::AppState;
 
+pub(crate) mod address;
 pub(crate) mod classify;
 pub(crate) mod fleet;
 pub(crate) mod jekt;

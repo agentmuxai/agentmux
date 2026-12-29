@@ -149,7 +149,7 @@ async fn try_candidate(state: &AppState, row: &Row, req: &InjectionRequest, url:
         auth_key,
         kind: "lan-peer",
         channel: None,
-        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified },
+        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified, person: None },
     };
     let outcome = forward_inject_to_peer(state, req, &signed, peer).await;
     Some((signed, outcome))

@@ -254,6 +254,8 @@ async function restoreDraftFiles(c: ComposerCtx): Promise<void> {
     if (files.length === 0) return;
     // Gone while srv answered: a tray nobody shows would lose them, so they stay with the draft.
     if (!c.textarea()?.isConnected) return void (await keepDraftFiles(agent, files));
+    // Not waited for: words that come back to this box wait for this, and looking the files up can take until the
+    // connection is back.
     const has = tray.refs();
-    await tray.restoreRefs(files.filter((file) => !has.some((h) => h.id === file.id)));
+    void tray.restoreRefs(files.filter((file) => !has.some((h) => h.id === file.id)));
 }

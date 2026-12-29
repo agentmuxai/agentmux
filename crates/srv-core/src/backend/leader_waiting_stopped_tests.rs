@@ -22,10 +22,10 @@ use crate::test_support::ran_in_own_process;
 const WORKER_BLOCK: &str = "block-beeb";
 
 /// Beeb, whose message waits, in a pane with a running process.
-struct Worker(tokio::sync::mpsc::Receiver<String>);
+pub(super) struct Worker(tokio::sync::mpsc::Receiver<String>);
 
 impl Worker {
-    fn open() -> Worker {
+    pub(super) fn open() -> Worker {
         let controller = Arc::new(PersistentSubprocessController::new("tab-1".into(), WORKER_BLOCK.into(), None, None, None, None));
         controller.set_self_ref();
         let stdin = controller.take_stdin_for_test();
@@ -413,7 +413,7 @@ fn a_restart_of_agentmux_does_not_pass_a_waiting_message_to_the_person() {
     attach_desk(Box::new(Desk::default()));
     get_global_handler().unregister_agent("agenty");
     delete_controller(LEAD_BLOCK);
-    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "" };
+    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "", failed: Default::default() };
     store().unwrap().jekt_waiting_add(&waiting, agentmux_common::time::now_secs() as i64).unwrap();
 
     for _ in 0..3 {
@@ -533,4 +533,21 @@ fn a_running_lead_that_runs_out_of_quota_before_it_answers_passes_the_message_on
     assert_eq!(tick(&store().unwrap()), 1, "also with no known reset");
     assert_passed_on_once(&mut worker, "Out of quota");
     assert_eq!(STARTS.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_failure_in_the_millisecond_the_lead_was_told_in_is_of_the_turn_that_read_the_note() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = started_and_told();
+    lead_is_in_a_turn(false);
+    let (store, told_at) = (store().unwrap(), row().told_at_ms as u64);
+    lead_failed("auth", told_at - 1, None);
+    assert_eq!(tick(&store), 0, "one from before it");
+    lead_failed("auth", told_at, None);
+    assert_eq!(tick(&store), 1);
+    assert_passed_on_once(&mut worker, "Needs sign-in");
 }
