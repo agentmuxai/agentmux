@@ -244,6 +244,12 @@ function looksLikeRedraw(prev: string, next: string): boolean {
     return levenshteinRatio(stripPrev, stripNext) >= REDRAW_SIMILARITY_THRESHOLD;
 }
 
+/** Has this chunk ended its line? Such a line is output in its own right and
+ *  nothing redraws it: a redraw (spinner frame, progress text) arrives with its
+ *  line still open. Without this, neighbouring log lines that differ in a few
+ *  characters were merged, and only the last was shown. */
+const endsLine = (content: string): boolean => content.includes("\n");
+
 /** Does `anchorTrimmed` (a chunk with no accepted run yet) start a run, given
  *  the very next chunk's trimmed content? Note the asymmetry with
  *  `continuesRun` below: this checks SPINNER_CHARS against the ANCHOR itself
@@ -293,8 +299,8 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
         let lastTrimmed = capChars(chunk.content).trim();
         let last = chunk;
         const nextTrimmed = i + 1 < chunks.length ? capChars(chunks[i + 1].content).trim() : null;
-        if (startsRun(lastTrimmed, nextTrimmed)) {
-            while (i + 1 < chunks.length) {
+        if (!endsLine(chunk.content) && startsRun(lastTrimmed, nextTrimmed)) {
+            while (i + 1 < chunks.length && !endsLine(last.content)) {
                 const candidate = capChars(chunks[i + 1].content).trim();
                 if (!continuesRun(lastTrimmed, candidate)) break;
                 i++;
@@ -373,9 +379,9 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
             // docs) — mixing them up absorbs an unrelated chunk into a run
             // just because it's a bare spinner glyph, regardless of whether
             // the run's own last frame looked anything like it.
-            const matches = pending.length === 1
+            const matches = !endsLine(pending[pending.length - 1].content) && (pending.length === 1
                 ? startsRun(pendingLastTrimmed, nextTrimmed)
-                : continuesRun(pendingLastTrimmed, nextTrimmed);
+                : continuesRun(pendingLastTrimmed, nextTrimmed));
             if (matches) {
                 pending.push(next);
                 pendingLastTrimmed = nextTrimmed;
@@ -392,7 +398,7 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
         if (pending.length > 1) {
             spinnerSlot = { content: pendingLastTrimmed, kind: pending[pending.length - 1].kind };
         } else if (pending.length === 1) {
-            if (SPINNER_CHARS.has(pendingLastTrimmed)) {
+            if (SPINNER_CHARS.has(pendingLastTrimmed) && !endsLine(pending[0].content)) {
                 spinnerSlot = { content: pendingLastTrimmed, kind: pending[0].kind };
             } else {
                 // Not (yet) confirmed as a run — collapseSpinnerChunks would

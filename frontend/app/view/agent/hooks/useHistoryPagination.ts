@@ -988,41 +988,26 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     opts.onHistoryReady?.();
 }
 
-/** The stored mark, widened to the live count when another block wrote it; null when the pane closed meanwhile. */
+/** The stored mark, widened to the live count; null when the pane closed meanwhile. */
 async function widenedHighWaterMark(opts: UseHistoryPaginationOptions, s: HistoryState, snapshot: any): Promise<number | null> {
-    // needsHwmWidening: true whenever the stored highWaterMark was NOT
-    // captured by this exact block's own local line count — covers BOTH
-    // the agent-anchored case (sourceBlockId is "" /missing) AND a
-    // genuine cross-block continuation (sourceBlockId is a different
-    // concrete block id). Deliberately NOT `!sourceMatchesThisBlock`:
-    // that flag treats agent-anchored as "matches", which would skip
-    // this widening probe for the common same-block-reopen-after-
-    // agent-anchored-write case and let a stale highWaterMark cap
-    // restored history — reagent P1, caught after the first fix.
-    const needsHwmWidening = snapshot.sourceBlockId !== opts.blockId;
-    // The stored highWaterMark was written by something other than
-    // THIS exact block's own local line count and can be far smaller
-    // than the global zone (e.g. hwm=15 from a short accidental session
-    // while the real conversation has 5000+ lines). Re-derive the live
-    // count via line_count, which transparently returns the global-zone
-    // total. Only take the larger value so a genuinely new/short agent
-    // (hwm=5, live=5) isn't widened.
+    // The mark is where the transcript stood when the snapshot was saved, not where it stands now. It goes on growing
+    // after the last save (the agent works on while the pane is closed, or a reload lands between saves), and one
+    // written by another block or for the agent can be far short of the whole. So the live count is always read, and
+    // the larger of the two used: a mark this block wrote is not current either.
     let hwm: number = snapshot.highWaterMark;
-    if (needsHwmWidening) {
-        try {
-            const liveCount = await RpcApi.BlockfileLineCountCommand(TabRpcClient, {
-                block_id: opts.blockId,
-                filename: "output",
-            }, { timeout: 5000 });
-            if (!s.mounted) return null;
-            const liveHwm = liveCount?.count ?? 0;
-            if (liveHwm > hwm) {
-                opts.log("history", `v2 cross-channel: hwm ${hwm} → ${liveHwm} (global zone)`);
-                hwm = liveHwm;
-            }
-        } catch {
-            // soft fail — proceed with stored hwm
+    try {
+        const liveCount = await RpcApi.BlockfileLineCountCommand(TabRpcClient, {
+            block_id: opts.blockId,
+            filename: "output",
+        }, { timeout: 5000 });
+        if (!s.mounted) return null;
+        const liveHwm = liveCount?.count ?? 0;
+        if (liveHwm > hwm) {
+            opts.log("history", `v2 restore: hwm ${hwm} → ${liveHwm} (lines written since the snapshot, or by others)`);
+            hwm = liveHwm;
         }
+    } catch {
+        // soft fail — proceed with stored hwm
     }
     return hwm;
 }

@@ -107,7 +107,17 @@ export const GAP_FILL_MAX_LINES = 5_000;
 /** Lines per read while filling a gap. */
 const GAP_FILL_CHUNK_LINES = 1_000;
 
-type Item = { kind: "event"; ev: TranscriptFileEvent } | { kind: "count"; count: number; stream: string; gen: string };
+/** A line count of the served stream, as `BlockfileLineCountCommand` answers it. */
+export interface LineCount {
+    count: number;
+    stream?: string;
+    gen?: string;
+}
+
+type Item =
+    | { kind: "event"; ev: TranscriptFileEvent }
+    | { kind: "count"; count: number; stream: string; gen: string }
+    | { kind: "catchUp"; read: () => Promise<LineCount> };
 
 /**
  * What the cursor knows before its first positioned event, when the history
@@ -199,6 +209,17 @@ export class TranscriptCursor {
         this.requestDrain();
     }
 
+    /**
+     * The socket reconnected: events may have been lost. The line count is read and the gap filled before anything
+     * that arrives from now on is placed. Without this the fragments of the next reply, which carry no position, are
+     * drawn above the lines the pane missed, until the reply's complete line shows the gap.
+     */
+    catchUp(read: () => Promise<LineCount>): void {
+        if (this.disposed) return;
+        this.queue.push({ kind: "catchUp", read });
+        this.requestDrain();
+    }
+
     dispose(): void {
         this.disposed = true;
         this.queue = [];
@@ -242,7 +263,10 @@ export class TranscriptCursor {
                 const item = this.queue.shift()!;
                 let pending: Promise<void> | void;
                 try {
-                    pending = item.kind === "event" ? this.handleEvent(item.ev) : this.handleCount(item);
+                    pending =
+                        item.kind === "event" ? this.handleEvent(item.ev)
+                        : item.kind === "count" ? this.handleCount(item)
+                        : this.handleCatchUp(item.read);
                 } catch (err) {
                     // A parser throw mustn't wedge the queue: the item is consumed
                     // (its lines were counted before delivery), the rest go on.
@@ -354,6 +378,26 @@ export class TranscriptCursor {
         if (!pin || item.stream !== pin.stream || item.gen !== pin.gen) return;
         if (item.count <= pin.next) return;
         return this.fill(pin.next, item.count);
+    }
+
+    private async handleCatchUp(read: () => Promise<LineCount>): Promise<void> {
+        const { count, stream, gen } = await read();
+        if (this.disposed || !stream || !gen) return;
+        // A line a waiting event will bring is left to it. Filled now it would be drawn before the fragments queued
+        // ahead of that event, and then again from them.
+        await this.handleCount({ count: Math.min(count, this.firstQueuedLine(stream, gen)), stream, gen });
+    }
+
+    /** The first line of the stream that a queued append has still to bring; Infinity when none does. */
+    private firstQueuedLine(stream: string, gen: string): number {
+        // An append the cursor already has brings nothing, and must not hold back the lines after it.
+        const have = this.pin?.next ?? 0;
+        const lines = this.queue.map((item) => {
+            if (item.kind !== "event" || item.ev.fileop !== "append") return Infinity;
+            const p = item.ev.pos?.find((q) => q.stream === stream && q.gen === gen);
+            return p && p.lines > have ? p.line : Infinity;
+        });
+        return lines.reduce((first, line) => Math.min(first, line), Infinity);
     }
 
     /**
