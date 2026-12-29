@@ -42,6 +42,8 @@ pub mod auth_session;
 pub mod browser_credential_store;
 pub mod cleanup;
 pub mod linux_keyring;
+#[cfg(target_os = "linux")]
+pub(crate) mod secret_bus;
 mod keychain_names;
 pub mod credential_watch;
 pub mod sign_in_watch;
