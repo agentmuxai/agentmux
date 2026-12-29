@@ -334,6 +334,44 @@ fn a_task_moves_with_a_new_number_and_a_trail_on_both_sides() {
 }
 
 #[test]
+fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
+    let (s, _d) = store();
+    s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "a", "");
+    let recorded = [
+        ("db_work_prs", "INSERT INTO db_work_prs (work_id, merged_at) VALUES ('a', 1200)"),
+        ("db_work_card_prs", "INSERT INTO db_work_card_prs (work_id, repo, number) VALUES ('a', 'o/r', 7)"),
+        (
+            "db_work_spend",
+            "INSERT INTO db_work_spend (work_id, stage, agent, host, provider, model, cause, basis, first_at, last_at)
+             VALUES ('a', 's', 'n', 'h', 'p', 'm', 'c', 'b', 1, 1)",
+        ),
+        ("db_work_rounds", "INSERT INTO db_work_rounds (work_id, kind, key, at) VALUES ('a', 'k', '1', 1)"),
+        ("db_work_weight", "INSERT INTO db_work_weight (work_id, tool) VALUES ('a', 'Bash')"),
+        ("db_work_waste", "INSERT INTO db_work_waste (work_id, name, n) VALUES ('a', 'w', 1)"),
+    ];
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_work_events (work_id, at, actor, actor_kind, kind, body) VALUES ('a', 1100, 'n', 'agent', 'handed_back', 'not mine')",
+            [],
+        )
+        .unwrap();
+        for (_, insert) in &recorded {
+            conn.execute(insert, []).unwrap();
+        }
+    }
+    let moved = s.work_task_move("#1", "work", "Naki-2", false, 50).unwrap();
+    for (table, _) in &recorded {
+        let on: String = s.conn().lock().unwrap().query_row(&format!("SELECT work_id FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(on, moved.id, "{table}");
+    }
+    let kinds = |id: &str| s.work_events(id, 10).unwrap().into_iter().map(|e| e.kind).collect::<Vec<_>>();
+    assert!(kinds(&moved.id).contains(&"handed_back".to_string()), "{:?}", kinds(&moved.id));
+    assert_eq!(kinds("a"), ["moved"], "the closed card keeps only where it went");
+}
+
+#[test]
 fn a_claimed_task_or_one_with_dependencies_does_not_move_until_asked() {
     let (s, _d) = store();
     let work = s.work_board_create(&edit("Work"), "t", 1).unwrap();
