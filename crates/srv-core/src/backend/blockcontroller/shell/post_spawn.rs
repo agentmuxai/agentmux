@@ -38,6 +38,18 @@ impl ShellController {
             inner.is_agent_pane = is_agent;
             inner.agent_id = agent_id;
         }
+        if pid.is_some() && !is_agent && self.the_person_opened_it() {
+            if let Some(registry) = crate::backend::process_tracker::registry::global() {
+                registry.mark_persons_terminal(&self.block_id);
+            }
+        }
+    }
+
+    /// Whether this pane's terminal is the person's: no agent opened the pane. A pane that can't be read is not taken
+    /// for theirs.
+    fn the_person_opened_it(&self) -> bool {
+        let pane = self.mstore.as_ref().and_then(|s| s.get::<obj::Block>(&self.block_id).ok().flatten());
+        pane.is_some_and(|b| !b.meta.contains_key(crate::backend::host_grant::META_KEY_OPENED_BY_AGENT))
     }
 
     /// Maps `agent_id` to this pane in the jekt handler (and the cross-instance registry), so
