@@ -486,10 +486,17 @@ struct TurnActivityTrackerInner {
     /// The CLI reported a finished background task, so it will start a pass
     /// by itself to tell the model (J4). Cleared when any pass starts.
     cli_wake_pending: bool,
-    /// Input reached the CLI during the pass that just ended, which it may
-    /// answer in a pass of its own straight after (J2). Good only while that
-    /// turn settles: a later pass the CLI starts is something else's.
-    continuation_expected: bool,
+    /// srv wrote a note of its own into the running pass
+    /// (`note_written_into_pass`).
+    note_during_pass: bool,
+    /// Something written before this pass may still be unanswered after it: the
+    /// pass started while the CLI owed one. `owed_message`: and it was a
+    /// message, not only a note.
+    owed: bool,
+    owed_message: bool,
+    /// The CLI may answer what was written to it in a pass of its own (J2): a
+    /// `system/init` until then is one. After that, it is something else's.
+    continuation_until_ms: Option<u64>,
     /// What started that pass: a continuation answers the same input, so it
     /// carries the same provenance (self-quit gate, §6.3).
     continuation_provenance: Option<TurnProvenance>,
@@ -541,9 +548,14 @@ impl TurnActivityTrackerInner {
     fn begin_pass(&mut self, start: PassStart, trigger: Option<TurnTrigger>, now: u64) {
         crate::backend::message_digest::turn_started(); // what waits in a digest joins this turn
         self.pass_started_ms = now;
+        // Written while the CLI owed a pass, or started as that pass: one more
+        // may follow it.
+        self.owed = self.owes_a_pass(now);
+        self.owed_message = self.owed && self.continuation_provenance.is_some();
         self.input_during_pass = false;
+        self.note_during_pass = false;
         self.cli_wake_pending = false;
-        self.continuation_expected = false;
+        self.continuation_until_ms = None;
         self.continuation_provenance = None;
         // A join hint is good once, and only briefly: it names a message being
         // sent right now.
@@ -634,13 +646,26 @@ impl TurnActivityTrackerInner {
         }
     }
 
+    /// Whether a pass the CLI starts now may be for something written to it.
+    fn owes_a_pass(&self, now: u64) -> bool {
+        self.continuation_until_ms.is_some_and(|until| now <= until)
+    }
+
     /// The running pass ended (active→idle). The turn waits for a next pass
     /// when one is expected, and is over otherwise.
     fn end_pass(&mut self, now: u64, provenance: Option<TurnProvenance>) {
-        let expects_more = self.input_during_pass || self.cli_wake_pending;
-        self.continuation_expected = self.input_during_pass;
-        self.continuation_provenance = self.input_during_pass.then_some(provenance).flatten();
+        let written = self.input_during_pass || self.note_during_pass;
+        let expects_more = written || self.cli_wake_pending;
+        // The turn is held open only for what this pass was given. An earlier
+        // write it may not have answered gets its pass counted busy all the
+        // same, without the turn waiting for one that may not come.
+        self.continuation_until_ms = (written || self.owed).then_some(now + TURN_SETTLE_MS);
+        let message = self.input_during_pass || self.owed_message;
+        self.continuation_provenance = message.then_some(provenance).flatten();
         self.input_during_pass = false;
+        self.note_during_pass = false;
+        self.owed = false;
+        self.owed_message = false;
         let Some(ledger) = self.ledger.as_mut().filter(|l| l.active) else { return };
         ledger.active = false;
         ledger.last_pass_ended_at_ms = Some(now);
@@ -707,7 +732,10 @@ impl TurnActivityTracker {
                 process_gone: false,
                 input_during_pass: false,
                 cli_wake_pending: false,
-                continuation_expected: false,
+                note_during_pass: false,
+                owed: false,
+                owed_message: false,
+                continuation_until_ms: None,
                 continuation_provenance: None,
                 pending_join: None,
                 ledger_seq: 0,
@@ -825,7 +853,14 @@ impl TurnActivityTracker {
             (false, Some(i)) => {
                 let start = PassStart::Input { origin: i.origin(), joins_turn: i.joins_turn };
                 let trigger = TurnTrigger::from_message(&i.from);
-                inner.provenance = Some(TurnProvenance::from_input(i));
+                let mut provenance = TurnProvenance::from_input(i);
+                // Written while the CLI still owes a pass for earlier input:
+                // this pass may be that one, so it is trusted no more than it.
+                if let Some(earlier) = inner.continuation_provenance.as_ref().filter(|_| inner.owes_a_pass(now)) {
+                    provenance.absorb(earlier.origin);
+                    provenance.tainted |= earlier.tainted;
+                }
+                inner.provenance = Some(provenance);
                 inner.begin_pass(start, Some(trigger), now);
             }
             (false, None) => {
@@ -865,18 +900,27 @@ impl TurnActivityTracker {
         inner.pending_task_trigger = Some(TurnTrigger::task(summary));
     }
 
+    /// srv wrote a note of its own into the running pass. The CLI reads it
+    /// there when it can. A pass already past reading (writing its last answer,
+    /// or compacting) leaves it for a pass of the CLI's own, so one is expected:
+    /// without this the agent read idle while it worked on the note. A pass for
+    /// a note alone is automated, never the user's.
+    pub fn note_written_into_pass(&self) {
+        self.inner.lock().unwrap().note_during_pass = true;
+    }
+
     /// The CLI began a pass with no input from srv (`system/init` while idle).
     /// Marked active only when something explains it (a task notification, or
-    /// input that reached it during the last pass), so a stray line can never
-    /// leave the agent reported busy with nothing to end it.
+    /// something written to it that it still owes a pass for), so a stray line
+    /// can never leave the agent reported busy with nothing to end it.
     /// Returns whether the pass was marked (the caller then publishes status
     /// and re-arms the heartbeat).
     pub fn mark_turn_active_from_cli(&self) -> bool {
         let now = (self.clock)();
         let mut inner = self.inner.lock().unwrap();
-        // A continuation only while its turn still settles: after that, the
-        // input it would have answered is long dealt with (#4492).
-        let continuing = inner.continuation_expected && inner.ledger.as_ref().is_some_and(|l| l.settling_at(now));
+        // A continuation only for a short while: after that, the input it
+        // would have answered is long dealt with (#4492).
+        let continuing = inner.owes_a_pass(now);
         if inner.active_turn || !(inner.cli_wake_pending || continuing) {
             return false;
         }
@@ -887,7 +931,7 @@ impl TurnActivityTracker {
         // all). A task woke it, alone or as well: automated, never the user, so
         // the self-quit gate refuses in it, as for any automated turn.
         let continued = continuing && !inner.cli_wake_pending;
-        let carried = inner.continuation_provenance.take().filter(|_| continued);
+        let carried = inner.continuation_provenance.clone().filter(|_| continued);
         inner.provenance = Some(carried.unwrap_or(TurnProvenance {
             origin: TurnOrigin::Automated,
             tainted: false,
@@ -1031,8 +1075,11 @@ impl TurnActivityTracker {
         inner.provenance = None;
         inner.next_turn = None;
         inner.input_during_pass = false;
+        inner.note_during_pass = false;
+        inner.owed = false;
+        inner.owed_message = false;
         inner.cli_wake_pending = false;
-        inner.continuation_expected = false;
+        inner.continuation_until_ms = None;
         inner.continuation_provenance = None;
         inner.pending_join = None;
         inner.next_turn_trigger = None;
@@ -1109,7 +1156,9 @@ impl TurnActivityTracker {
         }
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;
-        for turn in [inner.provenance.as_mut(), inner.next_turn.as_mut()].into_iter().flatten() {
+        // Also what is kept for a pass the CLI still owes: it may read the message there.
+        let owed = inner.continuation_provenance.as_mut();
+        for turn in [inner.provenance.as_mut(), inner.next_turn.as_mut(), owed].into_iter().flatten() {
             turn.tainted = true;
         }
     }

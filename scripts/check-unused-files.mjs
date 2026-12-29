@@ -17,10 +17,11 @@ import { isMain } from "./lib/is-main.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const KNIP = "node_modules/knip/bin/knip.js";
 
-/** What is wrong, one line each: knip's JSON report less the unused files git does not track. */
+/** What is wrong, one line each: knip's JSON report less what it says about files git does not track. */
 export function findings(report, tracked) {
     const out = (report.files ?? []).filter((f) => tracked.has(f)).map((f) => `unused file: ${f}`);
     for (const issue of report.issues ?? []) {
+        if (!tracked.has(issue.file)) continue;
         for (const [kind, entries] of Object.entries(issue)) {
             if (!Array.isArray(entries)) continue;
             for (const e of entries.flat()) out.push(`${kind}: ${e.name ?? "?"} (${issue.file})`);

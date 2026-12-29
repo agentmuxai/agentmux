@@ -499,6 +499,40 @@ fn prepare_copies_the_previous_version_forward_migrates_and_backs_up_once() {
     assert!(!backup.join("objects.db").exists(), "no second copy of the carried-forward objects.db");
 }
 
+/// The update works and the new version runs, but the person goes back at once and works in the older one before taking the
+/// same update again.
+#[test]
+fn a_desktop_update_undone_at_once_and_taken_again_starts_from_the_work_done_since() {
+    let home = TempHome::new();
+    home.mark_as_existing_install();
+    let channel = home.home().join("channels").join("stable");
+    let data_dir = channel.join("versions").join("0.2.0").join("data");
+    // What a start does with the record and the marks (`upgrade_notice::init`).
+    let started = |version: &str, at_ms: i64| {
+        crate::backend::upgrade_notice::observe_start(&channel, version, at_ms);
+        super::carry_started::mark_started(&channel.join("versions").join(version).join("data"));
+    };
+    let old_db = channel.join("versions").join("0.1.0").join("data").join("db");
+    std::fs::create_dir_all(&old_db).unwrap();
+    drop(Store::open(&old_db.join("objects.db")).unwrap());
+    let old = Connection::open(old_db.join("objects.db")).unwrap();
+    old.execute_batch("CREATE TABLE work (v TEXT); INSERT INTO work VALUES ('before the update');").unwrap();
+    drop(Store::open_shared(&home.shared_store()).unwrap());
+    let update = || super::prepare::run_for_version(&data_dir, home.home(), &home.shared_store(), "0.2.0");
+
+    started("0.1.0", 0);
+    assert_eq!(update(), 0);
+    let now = agentmux_common::time::now_ms();
+    started("0.2.0", now);
+
+    started("0.1.0", now + 60_000);
+    old.execute("UPDATE work SET v = 'a week of work since'", []).unwrap();
+    assert_eq!(update(), 0);
+
+    let work: String = Connection::open(data_dir.join("db").join("objects.db")).unwrap().query_row("SELECT v FROM work", [], |r| r.get(0)).unwrap();
+    assert_eq!(work, "a week of work since", "0.2.0 opened what it held on the day of the first update");
+}
+
 /// A previous version whose data can't be copied is a failure, not a fresh
 /// start: the new version must not come up without the user's data.
 #[test]

@@ -290,6 +290,32 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
         expect(upgradeRestart).toHaveBeenLastCalledWith(true);
     });
 
+    it("asks about a command that still runs in a terminal: names what will stop, with Cancel and Restart anyway", async () => {
+        const command = { agent: "", why: "terminal_work" };
+        await openOn("waiting", { waiting_for: 1, waiting_on: [command], stopping: ['Terminal "Night job": `sleep 900`, running 2 min'] });
+        expect(screen.getByText("Waiting for a command in a terminal to end.")).toBeTruthy();
+        expect(screen.getByText("The restart starts by itself then. Restart anyway stops what runs in your terminals.")).toBeTruthy();
+        expect(screen.getByText("The restart also stops what still runs:")).toBeTruthy();
+        expect(screen.getByText('Terminal "Night job": `sleep 900`, running 2 min')).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
+        expect(upgradeRestart).toHaveBeenLastCalledWith(true);
+    });
+
+    it("names what will stop when files are unsaved too", async () => {
+        const waitingOn = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "terminal_work" }];
+        await openOn("waiting", { waiting_for: 2, waiting_on: waitingOn, stopping: ['Terminal "Night job": `sleep 900`, running 2 min'] });
+        expect(screen.getByText("Waiting for a command in a terminal to end.")).toBeTruthy();
+        expect(screen.getByText("The restart also stops what still runs:")).toBeTruthy();
+        expect(screen.getByText('Terminal "Night job": `sleep 900`, running 2 min')).toBeTruthy();
+    });
+
+    it("says three losses in one sentence", async () => {
+        const waitingOn = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "terminal_work" }, ...on("Vmer")];
+        await openOn("waiting", { waiting_for: 3, waiting_on: waitingOn });
+        expect(screen.getByText("The restart starts by itself then. Restart anyway loses unsaved changes, stops what runs in your terminals, and interrupts Vmer.")).toBeTruthy();
+    });
+
     it("an agent whose request is being retried is named with what holds it up", async () => {
         await openOn("waiting", { waiting_for: 2, waiting_on: [...on("Deke"), { agent: "Vmer", why: "network_retry" }] });
         expect(screen.getByText("Waiting for Deke to finish its turn.")).toBeTruthy();
@@ -392,7 +418,7 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
 
 describe("staged release helpers", () => {
     it("stagedRelease is the release once it is ready, waiting or restarting, never before", () => {
-        expect(stagedRelease(download("ready") as never)).toEqual({ version: "0.59.27", state: "ready", waitingFor: 0, waitingOn: [] });
+        expect(stagedRelease(download("ready") as never)).toEqual({ version: "0.59.27", state: "ready", waitingFor: 0, waitingOn: [], stopping: [] });
         const vmer = [{ agent: "Vmer", why: "turn" }];
         expect(stagedRelease(download("waiting", { waiting_for: 1, waiting_on: vmer }) as never)?.waitingOn).toEqual(vmer);
         expect(stagedRelease(download("waiting", { waiting_for: 3 }) as never)?.waitingFor).toBe(3);
@@ -535,7 +561,7 @@ describe("Maintenance: Upgrade & restart", () => {
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 2, waiting_on }));
         upgradeRestart.mockResolvedValue(download("restarting", FOLDER));
         render(() => <MaintenanceSection />);
-        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
+        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes and interrupts Vmer.";
         expect(await screen.findByText(said)).toBeTruthy();
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
@@ -546,14 +572,14 @@ describe("Maintenance: Upgrade & restart", () => {
         const stopping = ["Korp: an AgentMux instance (`task dev TITLE=KorpForms`), running 9 h", "Naki-2: `node server.js`"];
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 1, stopping }));
         render(() => <MaintenanceSection />);
-        expect(await screen.findByText("The restart also stops what agents left running:")).toBeTruthy();
+        expect(await screen.findByText("The restart also stops what still runs:")).toBeTruthy();
         for (const line of stopping) expect(screen.getByText(line)).toBeTruthy();
         cleanup();
         // Nothing left running: nothing said.
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 1, stopping: [] }));
         render(() => <MaintenanceSection />);
         expect(await screen.findByText("Waiting for 1 agent to finish…")).toBeTruthy();
-        expect(screen.queryByText("The restart also stops what agents left running:")).toBeNull();
+        expect(screen.queryByText("The restart also stops what still runs:")).toBeNull();
     });
 
     it("an install older than the release upgrades from gets the floor version first", async () => {
