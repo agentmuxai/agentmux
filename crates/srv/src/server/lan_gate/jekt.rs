@@ -68,7 +68,7 @@ pub(crate) fn address_shared(state: &AppState, req: &mut InjectionRequest) {
 }
 
 /// What another person is answered about a message of theirs: our agent by the name they wrote, and no id of this computer's.
-/// Every answer passes here once, so it holds for each refusal there is. A pane is not named at all, and an error that still
+/// Every answer passes here once, so it holds for each refusal there is. A pane is not named, and an error that still
 /// holds an id of something else here says only that the message was not taken.
 pub(crate) fn for_another_person(req: &InjectionRequest, answer: &mut Value) {
     if !req.person_other() {
@@ -79,12 +79,18 @@ pub(crate) fn for_another_person(req: &InjectionRequest, answer: &mut Value) {
         name_instead(answer, &req.target_agent, written);
     }
     let Some(fields) = answer.as_object_mut() else { return };
-    fields.remove("block_id");
+    // Kept as a fixed word: a sender's AgentMux calls a success that names no pane "queued at the cloud relay".
+    if let Some(pane) = fields.get_mut("block_id") {
+        *pane = THEIR_PANE.into();
+    }
     let asked = req.request_id.as_deref().unwrap_or_default();
     if fields.get("error").and_then(Value::as_str).is_some_and(|error| holds_an_id(&if asked.is_empty() { error.to_string() } else { error.replace(asked, " ") })) {
         fields.insert("error".into(), format!("agent {written} could not take the message").into());
     }
 }
+
+/// What another person is told in place of the id of the pane that took their message.
+const THEIR_PANE: &str = "their-pane";
 
 /// Every `id` in the strings of `value` replaced by `written`.
 fn name_instead(value: &mut Value, id: &str, written: &str) {
@@ -188,7 +194,7 @@ mod tests {
         let told = |error: String| {
             let mut answer = json!({ "success": false, "request_id": asked.to_string(), "block_id": pane.to_string(), "error": error });
             for_another_person(&req, &mut answer);
-            assert!(answer.get("block_id").is_none(), "{answer}");
+            assert_eq!(answer["block_id"], THEIR_PANE, "a pane took it, and theirs is not to know which: {answer}");
             answer["error"].as_str().unwrap().to_string()
         };
         assert_eq!(told(format!("identity mismatch: block {pane} resolved for uid '{mine}' but its own uid is '{other}'")), "agent bo could not take the message");

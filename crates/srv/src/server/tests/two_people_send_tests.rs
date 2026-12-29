@@ -257,6 +257,9 @@ async fn a_message_to_a_shared_agent_arrives_and_so_does_the_answer() {
     let answer = send(&two.a, &ada, &format!("{}@bea", bo.name), "hello bo", None).await;
 
     assert_eq!(answer["success"], true, "{answer}");
+    // The sender's message tool says "Delivered" only when a pane is named, and theirs is not to be told.
+    let pane = answer["block_id"].as_str().unwrap_or_default();
+    assert!(!pane.is_empty() && pane != two.bo.block, "{answer}");
     let got = line(&mut two.bo, "hello bo").await;
     assert!(got.contains(&format!("{}@ana", ada.name)) && got.contains("person-verified"), "{got}");
     let sent = two.reached_b.lock().unwrap()[0].clone();
