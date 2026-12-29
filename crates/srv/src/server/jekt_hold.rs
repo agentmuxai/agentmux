@@ -1185,3 +1185,6 @@ mod tests {
 #[cfg(test)]
 #[path = "jekt_hold_files_tests.rs"]
 mod files_tests;
+#[cfg(test)]
+#[path = "jekt_hold_proof_tests.rs"]
+mod proof_tests;
