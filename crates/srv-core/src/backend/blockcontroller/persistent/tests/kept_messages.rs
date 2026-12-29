@@ -398,6 +398,8 @@ async fn a_message_given_again_marks_the_turn_it_lands_in_by_whose_it_is() {
         };
         send("second", sender);
         p.gone().await;
+        // The exit gives up the process id before it ends the turn: what is sent in between would be ended with it.
+        until("the exit to end the turn", || !p.c.health_monitor.is_active_turn()).await;
         send("third", MessageOrigin::user());
         until("all to be read", || p.heard().len() >= 4).await;
         assert_eq!(p.heard(), ["die", "second", "second", "third"]);
