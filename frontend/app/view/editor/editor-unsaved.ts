@@ -80,6 +80,9 @@ export function registerUnsavedEditor(blockId: string, editor: UnsavedEditor): (
     };
 }
 
+/** Whether an Editor of this pane is there to be asked. */
+export const hasUnsavedEditor = (blockId: string): boolean => editors.has(blockId);
+
 /** Register an Editor pane's slot in the tab store, and what a close that would lose its unsaved text asks. */
 export function registerPaneSlot(blockId: string, question: UnsavedQuestion): () => void {
     registerEditorPane(blockId);

@@ -8,12 +8,12 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
-const h = vi.hoisted(() => ({ files: new Map<string, string>(), gone: false, reads: [] as string[], watched: [] as string[], written: [] as Record<string, unknown>[] }));
+const h = vi.hoisted(() => ({ inWindow: [] as string[], files: new Map<string, string>(), gone: false, reads: [] as string[], watched: [] as string[], written: [] as Record<string, unknown>[] }));
 
 vi.mock("@/app/store/global", () => ({
     pushNotification: () => {},
     setActiveTab: () => {},
-    workspace: () => null,
+    workspace: () => ({ tabids: ["tab-1"] }),
     useBlockAtom: (_blockId: string, _key: string, make: () => unknown) => createRoot(() => make()),
 }));
 vi.mock("@/app/store/rpc-api", () => ({
@@ -43,6 +43,7 @@ vi.mock("@/app/drag/file-drop-actions", () => ({ notifyDrop: { cantOpen: () => {
 vi.mock("@/app/util/reveal-block", () => ({ showBlockWithoutFocus: async () => {} }));
 vi.mock("@/app/store/mos", async (original) => ({
     ...(await original<typeof import("@/app/store/mos")>()),
+    getObjectValue: () => ({ blockids: h.inWindow }),
     reloadMuxObject: async (oref: string) => {
         if (h.gone) throw new Error(`not found: ${oref}`);
         return {};
@@ -105,6 +106,7 @@ beforeEach(() => {
     h.reads = [];
     h.watched = [];
     h.written = [];
+    h.inWindow = ["pane-1"];
 });
 afterEach(() => {
     for (const model of live) model.dispose();
@@ -227,8 +229,13 @@ describe("the kept text goes", () => {
         nothingKept();
     });
 
-    it("when the pane closes", async () => {
-        (await kept()).dispose();
+    it("once the pane has closed", async () => {
+        const model = await kept();
+        vi.useFakeTimers();
+        h.inWindow = [];
+        model.dispose();
+        await vi.advanceTimersByTimeAsync(10_000);
+        vi.useRealTimers();
         nothingKept();
     });
 
@@ -309,5 +316,37 @@ describe("a close after a reload", () => {
     it("goes ahead, and forgets the text, when the pane is not there any more", async () => {
         expect(await closedUnbuilt(true)).toBe(true);
         expect(unsavedTextOf("pane-1")).toEqual([]);
+    });
+});
+
+/** A minimize beside another pane, or a drag of its tab, builds the pane again in the same window. */
+describe("a pane that moves takes its unsaved text along", () => {
+    const moved = (model: EditorViewModel) => {
+        expect(model.contentAtom()).toBe("one, edited\n");
+        expect(tabs()).toMatchObject([{ filePath: A, dirty: true }]);
+    };
+
+    it("when the old Editor goes before the new one is built", async () => {
+        (await typed(A, "one, edited\n")).dispose();
+        moved(pane());
+    });
+
+    it("when the new Editor is built before the old one goes, as from a maximized pane", async () => {
+        const old = await typed(A, "one, edited\n");
+        const next = pane();
+        old.dispose();
+        moved(next);
+        next.onContentChange("one, edited again\n");
+        window.dispatchEvent(new Event("pagehide"));
+        expect(unsavedTextOf("pane-1")).toMatchObject([{ path: A, text: "one, edited again\n" }]);
+    });
+
+    it("also when its new Editor is built only later, as in a window tab not shown yet", async () => {
+        const old = await typed(A, "one, edited\n");
+        vi.useFakeTimers();
+        old.dispose();
+        await vi.advanceTimersByTimeAsync(60_000);
+        vi.useRealTimers();
+        moved(pane());
     });
 });

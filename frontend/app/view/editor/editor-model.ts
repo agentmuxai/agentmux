@@ -48,8 +48,8 @@ import { FileTreeModel } from "./file-tree-model";
 import { registerFileDropTarget } from "@/app/drag/file-drop";
 import { notifyDrop } from "@/app/drag/file-drop-actions";
 import { createEditorDropHook, openEmptyScratch } from "./editor-drop";
-import { registerPaneSlot, UnsavedQuestion } from "./editor-unsaved";
-import { checkRestored, restoreUnsavedText, unsavedTextKeeper } from "./editor-unsaved-restore";
+import { hasUnsavedEditor, registerPaneSlot, UnsavedQuestion } from "./editor-unsaved";
+import { checkRestored, paneStillInWindow, restoreUnsavedText, unsavedTextKeeper } from "./editor-unsaved-restore";
 import type { UnsavedTextKeeper } from "./editor-unsaved-text";
 import { encodingRead, encodingToWrite, type TabEncoding } from "./editor-encoding";
 import { openPendingFiles, pendingEntryKey } from "./pending-open-files";
@@ -1476,7 +1476,7 @@ export class EditorViewModel {
         this._docTabsSaver.flush();
         this._disposeFileDrop();
         this._disposeUnsaved();
-        this._unsavedText.dispose();
+        this._unsavedText.dispose(() => paneStillInWindow(this.blockId));
         this._unsubFileChanged();
         this._unsubReconnect();
         this._unsubRenamed();
@@ -1486,7 +1486,8 @@ export class EditorViewModel {
         this._eventSubscribers.clear();
         this._contentByTab.clear();
         this._encodingByTab.clear();
-        unregisterEditorPane(this.blockId);
+        // Not the slot of an Editor built for this pane before this one went.
+        if (!hasUnsavedEditor(this.blockId)) unregisterEditorPane(this.blockId);
     }
 }
 

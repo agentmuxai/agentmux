@@ -7,6 +7,9 @@
  * browser profile's folder and may leave it there after the window is closed. The text may hold a secret, so it is dropped
  * as soon as its tab is saved, discarded or closed. It is stored on a pause in the typing and, whatever is pending, on
  * `pagehide`, which a reload fires.
+ *
+ * A pane that only moves within its window (a minimize beside another pane, a drag of its tab) is torn down and built
+ * again: the stored text is how the new Editor gets it, so it goes only once the pane proves to be gone.
  */
 
 import { isHostApp } from "@/app/init/host-detect";
@@ -14,6 +17,8 @@ import type { TabEncoding } from "./editor-encoding";
 
 const PREFIX = "agentmux:editor-unsaved:";
 const WRITE_DELAY_MS = 500;
+/** How long after an Editor goes its pane has to still be in the window: the window hears of a close from srv. */
+const GONE_AFTER_MS = 5000;
 /** The storage is small and shared with the composer drafts: a longer text is not kept, and the page asks before it goes. */
 const MAX_CHARS = 2_000_000;
 
@@ -92,6 +97,8 @@ export class UnsavedTextKeeper {
         private readonly blockId: string,
         private readonly unsaved: () => UnsavedText[]
     ) {
+        // The Editor before this one may not be gone yet (a maximized pane): its last typing is stored first.
+        keepers.get(blockId)?.flush();
         this.stored = new Map(unsavedTextOf(blockId).map((kept) => [kept.path, kept]));
         keepers.set(blockId, this);
     }
@@ -141,12 +148,17 @@ export class UnsavedTextKeeper {
         this.stored.clear();
     }
 
-    /** The pane is gone, and its text with it. */
-    dispose(): void {
-        clearTimeout(this.timer);
+    /**
+     * The Editor is going. What it holds unsaved is stored for the one its pane may be built with next; if no pane of the
+     * window has this block a little later, it was closed or went to another window, and the text goes with it.
+     */
+    dispose(stillInWindow: () => boolean): void {
+        this.flush();
         if (keepers.get(this.blockId) !== this) return;
         keepers.delete(this.blockId);
-        dropUnsavedText(this.blockId);
+        setTimeout(() => {
+            if (!keepers.has(this.blockId) && !stillInWindow()) dropUnsavedText(this.blockId);
+        }, GONE_AFTER_MS);
     }
 }
 
