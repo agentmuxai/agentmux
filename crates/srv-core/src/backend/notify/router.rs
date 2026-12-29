@@ -1017,6 +1017,19 @@ impl Router {
         }));
     }
 
+    /// Messages from other computers wait, because the record of delivered messages can't be read
+    /// (`server::reactive::record_watch`). Fixed text; about no agent.
+    pub fn messages_waiting(&self, body: String) {
+        self.step(Input::Emit(Request {
+            kind: NotifyKind::MessagesWaiting,
+            block_id: "messages-waiting".to_string(),
+            agent_name: String::new(),
+            body: Some(body),
+            summary: None,
+            shutdown: None,
+        }));
+    }
+
     /// This channel's MuxBus sign-in stopped working
     /// (`muxbus::delivery_status`). Fixed text; about no agent. Taken down
     /// with `resolve("", Family::Cloud)`.

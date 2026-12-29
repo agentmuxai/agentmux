@@ -325,10 +325,14 @@ fn a_vault_reminder_is_not_folded_by_the_global_rate_cap() {
 }
 
 #[test]
-fn spent_cloud_messages_show_at_once_and_say_so_in_the_title() {
-    let k = NotifyKind::CloudMessagesSpent;
+fn notices_sent_once_show_at_once_and_say_so_in_the_title() {
+    shown_at_once_and_never_folded(NotifyKind::CloudMessagesSpent, "This month's free cloud messages are used up");
+    shown_at_once_and_never_folded(NotifyKind::MessagesWaiting, "Messages from other computers are waiting");
+}
+
+fn shown_at_once_and_never_folded(k: NotifyKind, title: &str) {
     assert_eq!(k.setting_suffix(), None, "only the master switch, pause and quiet hours hold it back");
-    assert_eq!(title_for(k, ""), "This month's free cloud messages are used up");
+    assert_eq!(title_for(k, ""), title);
     let s = Settings::default();
     let mut p = PolicyState::new();
     p.step(Input::Emit(Request { kind: k, block_id: "cloud-messages:2026-12".into(), agent_name: String::new(), body: Some("x".into()), summary: None, shutdown: None }), 0, &s);
