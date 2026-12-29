@@ -6,16 +6,18 @@
 
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 
-import { FilterInput, SectionHeader } from "@/app/element/ui";
+import { FilterInput, SectionHeader, Select } from "@/app/element/ui";
 import { Card } from "@/app/element/ui/Card";
 import { CardGrid } from "@/app/element/ui/CardGrid";
 import { t } from "@/app/i18n/i18n";
 import { TemplateArt } from "@/app/view/art/TemplateArt";
+import { matchesEveryWord } from "@/app/util/fuzzysearch";
 
 import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo } from "../kanban/kanban-types";
 import { stageEmoji } from "./factory-emoji";
 import { FactoryTemplateLook, useFactoryTemplates, type FactoryTemplateOption } from "./factory-templates";
+import { factoriesUsed } from "./factory-used";
 
 import "./factory-screens.scss";
 
@@ -23,9 +25,14 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
     const [query, setQuery] = createSignal("");
     const [looking, setLooking] = createSignal<string | null>(null);
     const { templates, failed } = useFactoryTemplates();
-    const matches = (text: string) => text.toLowerCase().includes(query().trim().toLowerCase());
-    const mine = createMemo(() => props.factories.filter((b) => matches(b.name)));
-    const offered = createMemo(() => templates().filter((x) => matches(`${x.name} ${x.purpose}`)));
+    const [sort, setSort] = createSignal("recent");
+    const mine = createMemo(() => {
+        const used = factoriesUsed();
+        return props.factories
+            .filter((b) => matchesEveryWord(query(), b.name))
+            .sort((a, b) => (sort() === "recent" ? (used[b.slug] ?? 0) - (used[a.slug] ?? 0) : 0) || a.name.localeCompare(b.name));
+    });
+    const offered = createMemo(() => templates().filter((x) => matchesEveryWord(query(), x.name, x.purpose)));
     const stepsOf = (board: KanbanBoardInfo) =>
         stagesOfBoard(board)
             .map((s) => stageEmoji(s.id, s.name))
@@ -33,7 +40,8 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
 
     const templateCard = (template: FactoryTemplateOption): JSX.Element => (
         <Card
-            icon={<TemplateArt id={template.id} class="factory-home__art" />}
+            // Blank has no picture, as the Drone's Blank card has none.
+            icon={template.id === "blank" ? undefined : <TemplateArt id={template.id} class="factory-home__art" />}
             title={template.name}
             subtitle={template.purpose}
             meta={[<span>{template.stages.length} steps</span>, <span>{template.gate_count} checks</span>]}
@@ -46,7 +54,19 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
         <div class="factory-home drone-landing">
             <div class="drone-landing-bar">
                 <FilterInput value={query()} onInput={setQuery} placeholder="Filter factories" />
+                <Select
+                    value={sort()}
+                    onChange={setSort}
+                    ariaLabel={t("drone.landing.sort")}
+                    options={[
+                        { value: "recent", label: t("drone.landing.sortRecent") },
+                        { value: "name", label: t("drone.landing.sortName") },
+                    ]}
+                />
             </div>
+            <p class="drone-landing-ask">
+                Ask any of your agents to <strong>make a factory</strong>, and it appears here.
+            </p>
             <section class="drone-landing-section" aria-label="My factories">
                 <SectionHeader variant="group" title="My factories" />
                 <Show when={props.factories.length > 0} fallback={<p class="factory-home__hint">{t("factory.what")}</p>}>

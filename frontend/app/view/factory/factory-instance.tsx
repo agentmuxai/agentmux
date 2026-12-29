@@ -47,6 +47,7 @@ import { FactoryPage } from "./factory-page";
 import { FactoryOfferReach } from "./factory-offer";
 import { FactoryRuns } from "./factory-runs";
 import { FACTORY_SECTIONS, type FactorySection } from "./factory-sections";
+import { markFactoryUsed } from "./factory-used";
 
 import "../drone/drone-view.scss";
 import "./factory.scss";
@@ -581,6 +582,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         if (typeof ctx.meta()?.["factory:board"] === "string") setHome(false);
     });
     const open = (next: string) => {
+        markFactoryUsed(next);
         // Switching to the board already shown would drop its ledger with nothing to read it again.
         if (next !== slug()) switchBoard(next);
         else void ctx.setMeta({ "factory:board": next });
@@ -590,7 +592,10 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setHome(true);
         void ctx.setMeta({ "factory:board": null });
     };
+    // A factory an agent makes is a new board: read the factories again when the work queue moves, so it appears here.
+    createEffect(on(changed, () => void factories.refresh(), { defer: true }));
     const made = (next: string, summary: string) => {
+        markFactoryUsed(next);
         onFactoryCreated(next, summary);
         say("Factory created.");
         setHome(false);
