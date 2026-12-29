@@ -32,7 +32,7 @@ export function sayIfRefused(title: string, asked: Promise<string | undefined>):
 /** A start or an open that srv refused, as a person reads it: without the command's name or `capacity:` in front,
  *  and with what to do when the limit on running agents is what refused. */
 export function refusalWords(message: string): string {
-    const bare = withoutErrorCode(message.replace(/^agent\.(start|open): /, ""));
+    const bare = withoutErrorCode(reasonText(message.replace(/^agent\.(start|open): /, "")));
     if (!bare.startsWith("capacity: ")) return bare;
     const why = bare.slice("capacity: ".length).replace(/\.$/, "");
     const reason = why.charAt(0).toUpperCase() + why.slice(1);

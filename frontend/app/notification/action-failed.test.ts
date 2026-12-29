@@ -29,5 +29,7 @@ describe("a start or an open that srv refused, as a person reads it", () => {
     it("leaves any other reason as srv worded it, without the command's name or code", () => {
         expect(refusalWords("agent.start: claude runs in a terminal pane and has no headless mode")).toBe("claude runs in a terminal pane and has no headless mode");
         expect(refusalWords("INVALID_PROVIDER: provider can't run here")).toBe("provider can't run here");
+        expect(refusalWords("EC-TIME: timeout waiting for response")).toBe("timeout waiting for response");
+        expect(refusalWords("agent.start: EC-TIME: timeout")).toBe("timeout");
     });
 });
