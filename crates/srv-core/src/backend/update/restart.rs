@@ -71,11 +71,15 @@ pub(super) fn if_current(run: u64, f: impl FnOnce()) -> bool {
 }
 
 /// While the restart waits or is asked for, `stopping` ([`stopping_now`]) is
-/// listed with it; the launcher's dialog lists it too. Gathered by the caller,
-/// outside [`RUN`]: it scans every agent's and terminal's processes.
+/// listed with it. Gathered by the caller, outside [`RUN`]: it scans every
+/// agent's and terminal's processes. The launcher's copy on disk holds command
+/// lines, so it is written only as the launcher is asked ([`run`]) and removed
+/// by every other state.
 fn set(d: &DownloadStatus, state: &str, waiting_on: Vec<WaitingOn>, error: Option<String>, stopping: Vec<String>) {
     let stopping = if matches!(state, "waiting" | "restarting") { stopping } else { Vec::new() };
-    crate::backend::background_work::write_for_launcher(&stopping);
+    if state != "restarting" {
+        crate::backend::background_work::write_for_launcher(&[]);
+    }
     check::set_download(Some(with_wait(d, state, waiting_on, error, stopping)));
 }
 
@@ -560,6 +564,7 @@ async fn run(run_id: u64, d: DownloadStatus, target: Handover, skip: Skip, asker
         if let Some(file) = declined.as_deref() {
             let _ = std::fs::remove_file(file);
         }
+        crate::backend::background_work::write_for_launcher(&listed);
         set(&d, "restarting", Vec::new(), None, listed);
         tracing::info!(version = %d.version, target = ?target, "upgrade: asking the launcher to restart");
         // Asked only once the restart is decided: the user's own click or turn, or an approved request's in-app
