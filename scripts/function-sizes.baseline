@@ -274,7 +274,7 @@
 185 frontend/app/view/agent/offline/offline-input.ts::createOfflineInput
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
 166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
-118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
+112 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease
