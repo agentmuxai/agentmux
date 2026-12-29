@@ -1336,6 +1336,9 @@ mod stopped_tests;
 #[path = "template_links_tests.rs"]
 mod template_links_tests;
 
+#[path = "put_right_tests.rs"]
+mod put_right_tests;
+
 #[path = "move_notice_tests.rs"]
 mod move_notice_tests;
 
@@ -1654,4 +1657,25 @@ async fn an_account_someone_switches_to_drops_the_route_a_moved_agent_waits_for(
 
     assert_eq!(linked_account(&state, "moved"), ["chosen"]);
     assert!(crate::backend::model_gateway::pending_route::pending_of(&state.mstore, "moved").is_none());
+}
+
+/// Unlinked, a send refused for want of an account, and the same account linked again: the pane ran on it last,
+/// but neither the refusal nor a launch that stopped is its failure.
+#[tokio::test]
+async fn linking_the_last_account_again_lifts_what_having_none_left() {
+    let state = test_state();
+    let tab = new_tab(&state).await;
+    let mut refused = failure("auth", None, None);
+    refused["title"] = json!(crate::agents::failure::NO_ACCOUNT_LINKED_TITLE);
+    let refused = pane(&state, &tab, "r1", "Refused", "acct-a", Some(refused), false).await;
+    let stopped = pane(&state, &tab, "r1", "Stopped", "acct-a", None, false).await;
+    mark_launch_blocked(&state, &stopped, json!({}));
+    let own = pane(&state, &tab, "r1", "Own", "acct-a", Some(failure("auth", None, None)), false).await;
+
+    let before = failed_panes(&state.mstore, &state.identity_store, "r1", "claude");
+    assert_eq!(after_rebind(&state.mstore, &state.event_bus, before, "acct-a"), 2);
+    assert_eq!(stored_failure(&state, &refused), None);
+    assert!(!marked(&state, &stopped));
+    assert!(stored_failure(&state, &own).is_some(), "the account refused this run itself");
+    cleanup(&[&refused, &stopped, &own]);
 }

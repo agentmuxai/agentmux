@@ -163,7 +163,8 @@ fn watch_subagents(state: &AppState, req: &RegisterRequest) {
     // SPEC_SUBAGENT_WATCHER_IDENTITY_BOUND_CONFIG_DIR_2026_08_22.md).
     let bound_dir = bound_dir_now();
     crate::identity::foreign_dir::heal_block_config_dir_env(&state.mstore, block.as_ref(), bound_dir.as_deref());
-    let Some(config_dir) = subagent_watcher::resolve_claude_config_dir(meta(), &req.agent_id, bound_dir) else { return };
+    let run_dir = |bound| subagent_watcher::resolve_run_config_dir(&state.mstore, &req.block_id, meta(), &req.agent_id, bound);
+    let Some(config_dir) = run_dir(bound_dir) else { return };
     state.subagent_watcher.watch_agent(&req.agent_id, &req.block_id, config_dir.clone());
 
     // Re-resolve now that the watch is installed (#2980): an `agent_identity_link`
@@ -173,7 +174,7 @@ fn watch_subagents(state: &AppState, req: &RegisterRequest) {
     // is a no-op when nothing changed. Here, not in `watch_agent`, because this is the
     // one site that derives `config_dir` from identity binding (baking it into
     // `watch_agent` broke its other callers).
-    if let Some(fresh_dir) = subagent_watcher::resolve_claude_config_dir(meta(), &req.agent_id, bound_dir_now()) {
+    if let Some(fresh_dir) = run_dir(bound_dir_now()) {
         state.subagent_watcher.recheck_config_dir(&req.agent_id, fresh_dir);
     }
 

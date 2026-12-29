@@ -171,8 +171,9 @@ fn runs_elsewhere(uid: &str, slug: &str) -> bool {
 /// nothing keeps it, or every run's copy would arrive together when the agent is started. One that is stopped here and runs
 /// elsewhere misses nothing: the message goes to it there. BLOCKING.
 pub(super) fn misses_a_stopped_agent(state: &AppState, req: &InjectionRequest) -> bool {
+    let agent = || super::jekt_hold::meant_here(&state.mstore, super::jekt_hold::pane_uid(state, &req.target_agent).as_deref(), &req.target_agent);
     from_a_job_run(req)
-        && super::reactive::defined_here(&state.mstore, &req.target_agent).is_some_and(|(uid, slug)| {
+        && agent().is_some_and(|(uid, slug)| {
             wanted_stopped(state, &uid) && (state.reactive_handler.has_uid_registration(&uid) || !runs_elsewhere(&uid, &slug))
         })
 }
@@ -416,7 +417,8 @@ fn name_the_proof(state: &AppState, req: &mut InjectionRequest) {
 async fn start_stopped_local_target(state: &AppState, target: &str, sender_key: &str) {
     let mstore = state.mstore.clone();
     let name = target.to_string();
-    let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::reactive::defined_here(&mstore, &name)).await.ok().flatten() else {
+    let pane = super::jekt_hold::pane_uid(state, target);
+    let Some((uid, slug)) = tokio::task::spawn_blocking(move || super::jekt_hold::meant_here(&mstore, pane.as_deref(), &name)).await.ok().flatten() else {
         return;
     };
     if state.reactive_handler.has_uid_registration(&uid) || runs_elsewhere(&uid, &slug) {

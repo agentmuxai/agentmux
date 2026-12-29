@@ -663,6 +663,7 @@ pub(crate) const AGENTS_TOOL: &str = r#"{
       "auto_start":       { "type": "boolean", "description": "update: start it when AgentMux starts" },
       "restart_on_crash": { "type": "boolean", "description": "update: start it again when it crashes" },
       "message_digest":   { "type": "boolean", "description": "update: true: statuses sent to it (kind info, status or result, reply none, not urgent) wait up to 10 minutes while it is idle and reach it together, so each does not start a turn (default false)" },
+      "compact_at":       { "type": ["integer", "string"], "description": "update: the context size, in tokens, at which AgentMux compacts it (ACP harnesses, not Claude Code): at least 50000; 0: the harness's own point; \"default\": drop the agent's own value. Its leader or the agent itself sets it" },
       "idle_timeout_minutes": { "type": "integer", "description": "update: stop it after this many idle minutes when no pane shows it (-1: never; 0: the host setting, the default; at most 10080)" },
       "spend_cap_usd":    { "type": ["number", "string"], "description": "update: the most the agent may use through its model route in a UTC day, in dollars (default 50, set in Settings); 0 or \"none\" for no cap. Its leader sets it; an agent may only lower its own" },
       "reset_spend_today": { "type": "boolean", "description": "update: zero the spend counted for the agent today, for a figure that was wrong (its leader only)" },

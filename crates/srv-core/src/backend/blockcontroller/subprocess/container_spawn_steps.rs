@@ -95,10 +95,10 @@ pub(super) struct Read {
 }
 
 /// Run one container turn to its end.
-pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwLockReadGuard<()>) {
-    let _update_guard = update_guard;
-    // To the end: a CLI that ignores the stop is still there when the turn reads as done (`wait_exec_gone`).
-    let _runs = crate::backend::blockcontroller::one_live_pane::Process::started_in(&turn.block_id);
+///
+/// `runs` is held to the end: a CLI that ignores the stop is still there when the turn reads as done (`wait_exec_gone`).
+pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwLockReadGuard<()>, runs: crate::backend::blockcontroller::one_live_pane::Process) {
+    let _held = (update_guard, runs);
 
     let mut kill_rx = turn.begin();
     // Whose key a turn on an API key is for, before readying the container: that can recreate it, which ends the spawn's token.

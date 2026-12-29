@@ -85,19 +85,16 @@ describe.skipIf(process.platform === "win32")("release-lto.sh", () => {
     });
 });
 
-describe.skipIf(process.platform === "win32")("the macOS server's own settings (build_srv in package-macos.sh)", () => {
+describe.skipIf(process.platform === "win32")("the server's own settings (build_srv in release-lto.sh)", () => {
     const UNITS = "CARGO_PROFILE_RELEASE_CODEGEN_UNITS";
     const SPEED = "CARGO_PROFILE_RELEASE_OPT_LEVEL";
 
     /** What the server's build sees, and what a build after it (the host) sees, as "units level". */
     function seen(env = {}) {
-        const script = read("scripts", "package-macos.sh");
-        const from = script.indexOf("\nbuild_srv() {\n");
-        expect(from).toBeGreaterThan(0);
-        const body = script.slice(from, script.indexOf("\n}\n", from) + 3);
         const { [UNITS]: _u, [SPEED]: _s, ...clean } = process.env;
         const task = `task() { bash -c 'echo "$1 \${${UNITS}-unset} \${${SPEED}-unset}"' _ "$1"; }`;
-        const r = spawnSync("bash", ["-euo", "pipefail", "-c", `${task}\n${body}\nbuild_srv\ntask build:host`], {
+        const r = spawnSync("bash", ["-euo", "pipefail", "-c", `${task}; . scripts/release-lto.sh; build_srv; task build:host`], {
+            cwd: ROOT,
             env: { ...clean, ...env },
             encoding: "utf8",
         });
@@ -113,9 +110,11 @@ describe.skipIf(process.platform === "win32")("the macOS server's own settings (
         expect(seen({ [UNITS]: "1" })).toEqual(["build:backend 1 unset", "build:host 1 unset"]);
     });
 
-    it("every server build of the script goes through it", () => {
-        const script = read("scripts", "package-macos.sh");
-        expect(script.match(/^\s*build_srv$/gm)).toHaveLength(2);
-        expect(script.match(/^[^#\n]*\btask build:backend\b/gm)).toHaveLength(1);
+    it("every server build of the two packages goes through it", () => {
+        for (const [name, builds] of [["package.sh", 1], ["package-macos.sh", 2]]) {
+            const script = read("scripts", name);
+            expect(script.match(/^\s*build_srv$/gm), name).toHaveLength(builds);
+            expect(script, name).not.toMatch(/^[^#\n]*\btask build:backend\b/m);
+        }
     });
 });

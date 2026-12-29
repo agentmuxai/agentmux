@@ -18,7 +18,7 @@
 //! 4. Anything else with the one-time shape is withheld. When in doubt, withhold.
 
 use agentmux_common::secret_shape::{has_known_key, WITHHELD};
-use agentmux_common::shown_once::looks_shown_once;
+use agentmux_common::shown_once::may_be_shown_once;
 
 /// `text` with every word that may be a key replaced by the withheld note, and the rest, with its spacing, as it was.
 pub fn scrub(text: &str) -> String {
@@ -47,7 +47,7 @@ fn judge_word(word: &str) -> String {
     if is_pathlike(word) {
         return judge_parts(word);
     }
-    if looks_shown_once(word) && !is_ordinary_whole(core_of(word)) {
+    if may_be_shown_once(word) && !is_ordinary_whole(core_of(word)) {
         return WITHHELD.to_string();
     }
     word.to_string()
@@ -123,7 +123,7 @@ fn split_judge(word: &str, sep: impl Fn(char) -> bool, judge: impl Fn(&str) -> S
 }
 
 fn judge_part(part: &str) -> String {
-    if has_known_key(part) || (looks_shown_once(part) && !is_ordinary_whole(core_of(part))) {
+    if has_known_key(part) || (may_be_shown_once(part) && !is_ordinary_whole(core_of(part))) {
         WITHHELD.to_string()
     } else {
         part.to_string()

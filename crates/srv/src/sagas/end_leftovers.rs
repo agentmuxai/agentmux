@@ -31,7 +31,8 @@ pub(super) struct StoppedCli {
 
 impl StoppedCli {
     pub(super) fn of(registry: &AgentProcessRegistry, block_id: &str) -> Self {
-        Self { running: registry.roots_running(block_id), all: registry.roots(block_id) }
+        let (running, all) = registry.roots(block_id);
+        Self { running, all }
     }
 }
 
@@ -75,8 +76,9 @@ fn look_for_newer(registry: &AgentProcessRegistry, block_id: &str, cli: &Stopped
     if since.is_some() {
         return;
     }
-    let running: Vec<ProcKey> = registry.roots_running(block_id).into_iter().filter(|k| !cli.running.contains(k)).collect();
-    let gone = registry.roots(block_id).into_iter().any(|pid| !cli.all.contains(&pid) && !running.iter().any(|k| k.pid == pid));
+    let (mut running, all) = registry.roots(block_id);
+    running.retain(|k| !cli.running.contains(k));
+    let gone = all.into_iter().any(|pid| !cli.all.contains(&pid) && !running.iter().any(|k| k.pid == pid));
     if gone {
         *since = Some(0);
     } else if !running.is_empty() {
@@ -88,7 +90,7 @@ fn look_for_newer(registry: &AgentProcessRegistry, block_id: &str, cli: &Stopped
 
 /// What is running in the tracker of `block_id` and was not started by a CLI newer than `cli`.
 fn left_by(registry: &AgentProcessRegistry, block_id: &str, cli: &StoppedCli, newer_since: &mut Option<u64>) -> Vec<ProcInfo> {
-    let list = || registry.list_block(block_id).into_iter().map(|p| p.pid).collect::<HashSet<u32>>();
+    let list = || registry.list_block_now(block_id).into_iter().map(|p| p.pid).collect::<HashSet<u32>>();
     // In this order: a new CLI is on record before it can start anything that is in the list.
     let listed = list();
     look_for_newer(registry, block_id, cli, newer_since);
@@ -136,6 +138,36 @@ mod tests {
         assert_eq!(pids(None), [1, 2, 3], "4 is not the agent's");
         assert_eq!(pids(Some(150)), [1], "2 may be the new CLI's, and of 3 nobody knows");
         assert!(pids(Some(0)).is_empty(), "a new CLI that is gone again: nothing says what is its");
+    }
+
+    /// Where the tracker reads a process table that the panes share, that table may be from just before the stop.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_the_cli_started_just_before_its_stop_ends_too() {
+        use std::io::{BufRead as _, Write as _};
+        use std::process::{Command, Stdio};
+        let registry = AgentProcessRegistry::new(None);
+        let block = format!("just-before-the-stop-{}", std::process::id());
+        let mut cli = Command::new("sh")
+            .args(["-c", "read go; sleep 4771 > /dev/null & echo $!; wait"])
+            .env("AGENTMUX_BLOCKID", &block)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        registry.assign_kind(&block, cli.id(), true).unwrap();
+        let stopped = StoppedCli::of(&registry, &block);
+        let _ = registry.list_block(&block); // what a pane that is shown has read
+        cli.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(cli.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        let program = agentmux_procstats::key_of(line.trim().parse().unwrap()).unwrap();
+        cli.kill().unwrap();
+        cli.wait().unwrap();
+        let ended = end_all_blocking(&registry, &block, &stopped);
+        let goes_on = agentmux_procstats::is_running(program);
+        kill_tree_if_same_process(program.pid, 0);
+        assert!(ended >= 1 && !goes_on, "ended {ended}, it goes on: {goes_on}");
     }
 
     #[cfg(windows)]

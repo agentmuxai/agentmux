@@ -53,9 +53,44 @@
     gap: var(--space-2);
     padding-bottom: var(--space-1);
 
+    // The box sits beside its heading with an error under the box, however wide the pane: the heading, the box and the
+    // info mark are three columns of the Field, and the box is as wide as an address needs, not as the pane.
     > .ui-field {
         flex: 1 1 200px;
         min-width: 0;
+        display: grid;
+        grid-template-columns: auto minmax(0, 36ch) auto;
+        // An `auto` column would otherwise stretch and take the box back to the far side.
+        justify-content: start;
+        column-gap: var(--space-3);
+
+        > .ui-field-compact-anchor,
+        .ui-field-compact-row {
+            display: grid;
+            grid-column: 1 / -1;
+            grid-template-columns: subgrid;
+            align-items: center;
+        }
+
+        .ui-field-compact-row > .ui-field-control {
+            align-items: stretch;
+        }
+
+        .ui-input {
+            width: 100%;
+            min-width: 0;
+        }
+
+        > .ui-field-error {
+            grid-column: 2 / -1;
+        }
+    }
+
+    // The buttons stay level with the box when an error makes the Field taller.
+    > :not(.ui-field) {
+        align-self: flex-start;
+        min-height: var(--ui-height);
+        margin-top: var(--space-1);
     }
 }
 

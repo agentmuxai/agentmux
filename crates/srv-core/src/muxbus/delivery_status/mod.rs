@@ -409,9 +409,18 @@ mod tests {
         Note { agent: agent.to_string(), text: text.to_string(), kind }
     }
 
+    /// What was seen of the lock is the process's own: a test of it starts from a keyring nobody has seen locked.
+    fn start_unlocked() {
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        fake::set_locked(false);
+        refuse_while_locked().expect("unlocked");
+        set_keyring_locked(false);
+    }
+
     /// A read refused for the lock shows with the next thing the subscriber says, not up to a tick later.
     #[test]
     fn a_refused_read_shows_as_soon_as_the_sign_in_is_seen() {
+        start_unlocked();
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
         fake::set_locked(true);
         let _ = refuse_while_locked();
@@ -421,6 +430,7 @@ mod tests {
 
     #[test]
     fn a_refused_read_shows_as_soon_as_the_link_changes() {
+        start_unlocked();
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
         saw_session(None);
         assert!(!status().keyring_locked);
@@ -434,6 +444,7 @@ mod tests {
     /// read: noticing the unlock reads it again.
     #[test]
     fn an_unlock_reads_the_vault_key_again() {
+        start_unlocked();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
         seal::forget_cached();
@@ -456,6 +467,7 @@ mod tests {
 
     #[test]
     fn a_call_refused_for_a_locked_keyring_is_said_at_once() {
+        start_unlocked();
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
         // The status shows a lock only where there is a sign-in for it to hold up.
         saw_session(Some("me@example.com".to_string()));
@@ -469,6 +481,7 @@ mod tests {
 
     #[test]
     fn an_unlock_reads_again_what_was_left_out_for_want_of_the_vault_key() {
+        start_unlocked();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
         seal::forget_cached();
@@ -492,6 +505,7 @@ mod tests {
     /// The subscriber is told all the same.
     #[test]
     fn an_unlock_another_read_saw_first_still_reaches_the_subscriber() {
+        start_unlocked();
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
         let told = std::cell::Cell::new(0);
         let tick = || look_at_keyring_with(|| told.set(told.get() + 1));

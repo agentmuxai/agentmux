@@ -35,6 +35,8 @@ pub(crate) struct Line {
     pub held_key: Option<String>,
     /// The held message whose failed try this line tells of: what becomes of the note is recorded for it.
     pub about: Option<String>,
+    /// How a held message ended. No later line replaces it: another message of the same agent may end in the window.
+    pub closing: bool,
 }
 
 /// A note ready to be delivered.
@@ -67,7 +69,7 @@ impl Outbox {
     pub fn push(&mut self, leader: &str, line: Line, now_ms: u64) -> Option<Out> {
         match self.windows.get_mut(leader) {
             Some(w) => {
-                match w.lines.iter_mut().find(|l| l.agent == line.agent) {
+                match w.lines.iter_mut().find(|l| l.agent == line.agent && !l.closing) {
                     Some(have) => self.replaced.extend(std::mem::replace(have, line).about),
                     None => w.lines.push(line),
                 }
@@ -101,14 +103,20 @@ impl Outbox {
 }
 
 /// The note for `lines` (at least one) to `leader`, whose window opened at `opened_ms`. One line is today's note
-/// unchanged; several are a heading and a line each. It waits for a cold leader's next turn only when every line
+/// unchanged; several are a heading and a line each. An agent can have more than one line, so the heading then counts
+/// updates, not agents. It waits for a cold leader's next turn only when every line
 /// can, under a key of its own, so a later note never replaces the lines of an earlier one.
 pub(crate) fn compose(leader: &str, opened_ms: u64, lines: &[Line]) -> Out {
     if let [only] = lines {
         let about = only.about.iter().cloned().collect();
         return Out { leader: leader.to_string(), text: format!("[AgentMux] {}", only.text), wait_key: only.held_key.clone(), about };
     }
-    let mut text = format!("[AgentMux] {} of your agents need a look:", lines.len());
+    let agents: std::collections::HashSet<&str> = lines.iter().map(|l| l.agent.as_str()).collect();
+    let mut text = if agents.len() == lines.len() {
+        format!("[AgentMux] {} of your agents need a look:", lines.len())
+    } else {
+        format!("[AgentMux] {} updates about your agents:", lines.len())
+    };
     for l in lines {
         text.push_str("\n- ");
         text.push_str(&l.text);
@@ -150,6 +158,11 @@ fn send(mstore: &Store, config: &ConfigState, notes: Vec<Out>) {
         let reached = super::worker_notes::deliver(mstore, config, &n.leader, &n.text, n.wait_key.as_deref());
         for id in &n.about {
             super::worker_failure_note::note_sent(id, reached);
+            if reached {
+                if let Err(e) = mstore.jekt_held_mark_failed_note(id, true) {
+                    tracing::warn!(error = %e, "worker note: could not record that a note about a failed try arrived");
+                }
+            }
         }
     }
 }

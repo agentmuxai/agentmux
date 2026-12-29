@@ -312,6 +312,8 @@ struct AcpInner {
     /// What the running turn has used so far, from the last `usage_update` (agy reports it there as the turn goes), so a turn
     /// that is stopped before it answers settles with it and not with its estimate.
     vertex_last_usage: Option<crate::backend::agy_vertex::usage::TurnUsage>,
+    /// Where a Vertex launch's harness writes its logs (`agy_vertex::refused`).
+    agy_log_dir: Option<std::path::PathBuf>,
 }
 
 /// Book `reservation` for prompt `prompt_id`. When no other prompt is open this one starts a new turn, so what the last turn
@@ -330,6 +332,21 @@ fn take_resolved_booking(inner: &mut AcpInner, id: u64) -> (Option<u64>, Option<
     let reservation = inner.vertex_reservations.remove(&id);
     let usage = reservation.and_then(|_| inner.vertex_last_usage.take());
     (reservation, usage)
+}
+
+/// What [`stopped_unanswered`] reads once the lock is let go: the harness's logs and process, when the one turn open
+/// (of `open`) has reported no usage. With more than one open the log can't say which was refused. A container's logs are
+/// not on this disk, so its booking stays.
+fn refusal_check(inner: &AcpInner, open: usize, usage: Option<&crate::backend::agy_vertex::usage::TurnUsage>) -> Option<(std::path::PathBuf, u32)> {
+    if open != 1 || usage.is_some() || inner.in_container {
+        return None;
+    }
+    inner.agy_log_dir.clone().zip(inner.current_pid)
+}
+
+/// Whether the turn that is being stopped got nothing but 429s, so its booking is given back.
+fn stopped_unanswered(check: Option<(std::path::PathBuf, u32)>) -> bool {
+    check.is_some_and(|(logs, pid)| crate::backend::agy_vertex::refused::only_refused(&logs, pid))
 }
 
 fn reserve_vertex_prompt(inner: &AcpInner, block_id: &str, prompt: &str) -> Result<Option<u64>, String> {
@@ -394,6 +411,13 @@ pub(super) struct AnnouncedCommand {
 }
 
 impl AcpInner {
+    /// A launch's Vertex route: its token endpoint, the project it bills, and where its harness writes its logs.
+    fn set_vertex(&mut self, vertex: Option<crate::backend::agy_vertex::Running>, project: Option<String>, args: &[String]) {
+        self.agy_log_dir = project.as_ref().and_then(|_| crate::backend::agy_vertex::refused::log_dir(args));
+        self.agy_vertex = vertex;
+        self.vertex_project = project;
+    }
+
     /// `message` waits in the queue (`pending_prompt`) behind what is already there. A command is refused, not queued:
     /// what waits is joined into one prompt, and the person's `/compact` carries no mark. Decided here, under the lock
     /// the message is queued with, so the process or a model choice cannot change between the two.
@@ -564,6 +588,7 @@ impl AcpController {
                 option_switches: HashMap::new(),
                 vertex_reservations: HashMap::new(),
                 vertex_last_usage: None,
+                agy_log_dir: None,
             })),
             broker,
             event_bus,
@@ -588,6 +613,21 @@ impl AcpController {
         inner.proc_status = status.to_string();
         inner.status_version += 1;
         inner.stop_asked &= status != STATUS_RUNNING;
+    }
+
+    /// Tells the process it is ending, before it is killed. ACP has no `shutdown` request (that is LSP's): a harness answers
+    /// it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
+    /// `exit` notification has no answer. The harness may leave as soon as it reads it, so the turn it cuts off and the
+    /// stop that was asked for are on record first.
+    fn tell_harness_it_is_ending(&self) {
+        self.health_monitor.note_turn_cut_off();
+        let mut inner = self.inner.lock().unwrap();
+        inner.stop_asked |= inner.kill_tx.is_some();
+        if let Some(ref tx) = inner.stdin_tx {
+            if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
+                tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
+            }
+        }
     }
 
     pub(crate) fn exit_was_asked_for(&self) -> bool {
@@ -1220,7 +1260,7 @@ impl Controller for AcpController {
         if let Some(pi) = crate::backend::providers::pi_beside_pi_acp(&cmd) {
             env_vars.entry("PI_ACP_PI_COMMAND".to_string()).or_insert(pi);
         }
-        super::acp_prelaunch::prepare_env(&provider, &mut env_vars)?;
+        let compact_at = super::acp_prelaunch::prepare_env_and_point(&provider, &mut env_vars, self.mstore.as_deref(), &block_meta)?;
         // A Hermes agent signed in to the Nous Portal, with no model picked, is given Hermes's own default (it sends an empty one).
         if provider == "hermes" {
             super::hermes_default_model::at_launch(&cmd, &env_vars);
@@ -1231,7 +1271,7 @@ impl Controller for AcpController {
         crate::backend::run_identity::note(&self.mstore, &self.event_bus, &self.block_id, signs_in_with.as_ref());
         let own = meta_string_map(&block_meta, super::META_KEY_CMD_ENV);
         let args = super::agy_home::launch_args(&provider, &env_vars, &own, args)?;
-        super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd));
+        super::acp_prelaunch::prepare(&provider, &env_vars, &session_cwd(&cwd), compact_at);
         super::acp_prelaunch::check_runtime(&provider, &env_vars)?;
         // DeepSeek Harness signs in with a key, not an account: the Vault's key goes into the harness's own credential
         // store before it starts, so it runs signed in without the key in the agent's environment or definition.
@@ -1243,8 +1283,7 @@ impl Controller for AcpController {
             let mut inner = self.inner.lock().unwrap();
             inner.mcp_json = mcp_json;
             inner.mcp_env = env_vars.clone();
-            inner.agy_vertex = vertex;
-            inner.vertex_project = vertex_project;
+            inner.set_vertex(vertex, vertex_project, &args);
         }
 
         let started = self.spawn_process(cmd, args, cwd, env_vars);
@@ -1256,21 +1295,10 @@ impl Controller for AcpController {
     }
 
     fn stop(&self, _graceful: bool, _new_status: &str) -> Result<(), String> {
-        // Tell the process it is ending, before killing it. ACP has no `shutdown` request (that is LSP's): a harness answers
-        // it "Method not found", and the pane keeps that line and shows it as an error at the next open (Hermes does). The
-        // `exit` notification has no answer.
-        {
-            let inner = self.inner.lock().unwrap();
-            if let Some(ref tx) = inner.stdin_tx {
-                if tx.try_send(self.make_notification("exit", serde_json::json!({}))).is_err() {
-                    tracing::debug!(block_id = %self.block_id, "[acp] exit notice dropped — process likely already gone");
-                }
-            }
-        }
+        self.tell_harness_it_is_ending();
 
         // Kill the process
-        self.health_monitor.note_turn_cut_off();
-        let (kill_tx, vertex_reservations, vertex_usage) = {
+        let (kill_tx, vertex_reservations, vertex_usage, refusal) = {
             let mut inner = self.inner.lock().unwrap();
             inner.stdin_tx = None;
             inner.pending_model_choice = None;
@@ -1279,9 +1307,11 @@ impl Controller for AcpController {
             inner.option_switches.clear();
             let usage = inner.vertex_last_usage.take();
             inner.stop_asked |= inner.kill_tx.is_some();
-            (inner.kill_tx.take(), inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>(), usage)
+            let reservations = inner.vertex_reservations.drain().map(|(_, reservation)| reservation).collect::<Vec<_>>();
+            let refusal = refusal_check(&inner, reservations.len(), usage.as_ref());
+            (inner.kill_tx.take(), reservations, usage, refusal)
         };
-        spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage);
+        spawn_steps::settle_vertex_reservations(vertex_reservations, vertex_usage, stopped_unanswered(refusal));
         self.write_model_choice(None);
         if let Some(tx) = kill_tx {
             let _ = tx.send(true);

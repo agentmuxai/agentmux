@@ -201,6 +201,12 @@ pub trait TrackerHandle: Send + Sync {
     /// read `cgroup.procs` and scan sysctl respectively.
     fn list_members(&self) -> Vec<TrackedProcess>;
 
+    /// [`list_members`](Self::list_members) from a read made no earlier than `asked`, for what is about to be decided from
+    /// it. A tracker that asks the system each time answers with that.
+    fn list_members_since(&self, _asked: std::time::Instant) -> Vec<TrackedProcess> {
+        self.list_members()
+    }
+
     /// Forcibly terminate every process in this tracked tree.
     fn kill_tree(&self);
 

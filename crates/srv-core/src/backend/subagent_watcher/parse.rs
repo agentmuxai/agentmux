@@ -612,6 +612,19 @@ pub fn resolve_claude_config_dir(
     resolve_claude_config_dir_with(meta, agent_id, bound_dir, crate::identity::foreign_dir::is_foreign_to_this_channel)
 }
 
+/// The config dir the pane `block_id`'s Claude runs in: the private one of an agent with its own model server, else
+/// [`resolve_claude_config_dir`]'s answer.
+pub fn resolve_run_config_dir(
+    mstore: &crate::backend::storage::store::Store,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+    agent_id: &str,
+    bound_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    crate::backend::spawn_env::endpoint::private_config_dir_of_block(mstore, block_id, meta)
+        .or_else(|| resolve_claude_config_dir(meta, agent_id, bound_dir))
+}
+
 /// [`resolve_claude_config_dir`] with the "another channel's dir" test given (the process's own
 /// channel is not something a unit test can set).
 pub(crate) fn resolve_claude_config_dir_with(

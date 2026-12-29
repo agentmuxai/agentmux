@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use crate::backend::leader_waiting::LeadDesk;
 
-use super::{app_api::agent_block, jekt_hold, jekt_start, AppState};
+use super::{account_episodes::process_runs, app_api::agent_block, jekt_hold, jekt_start, AppState};
 
 pub(super) struct Desk(pub AppState);
 
@@ -46,7 +46,10 @@ impl LeadDesk for Desk {
 
     fn cannot_work(&self, block_id: &str) -> Option<String> {
         let mstore = &self.0.mstore;
-        jekt_hold::holding_unavailable(mstore, block_id).or_else(|| jekt_hold::limit_if_started(mstore, block_id)).map(|unavailable| unavailable.reason())
+        // A refusal counts for a process that runs with it. Of one that has ended only its controller is left, and the next start finds
+        // out whether the refusal still holds.
+        let refused_or_limited = jekt_hold::holding_unavailable(mstore, block_id).filter(|u| u.resets_at_ms.is_some() || process_runs(block_id));
+        refused_or_limited.or_else(|| jekt_hold::limit_if_started(mstore, block_id)).map(|unavailable| unavailable.reason())
     }
 
     fn start(&self, uid: &str) -> Result<(), String> {

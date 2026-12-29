@@ -181,12 +181,12 @@ async fn another_agents_messages_that_wait_for_claude_go_with_it() {
 
     assert_eq!(state.mstore.input_draft_get(&f.uid).unwrap().as_deref(), Some("typed"));
     for text in sent {
-        let next = waiting_others::next_for(&f.uid, 0).unwrap_or_else(|| panic!("{text} is gone"));
+        let next = waiting_others::next_for(&f.uid).unwrap_or_else(|| panic!("{text} is gone"));
         assert_eq!((next.text.as_str(), next.origin.from.as_deref()), (text, Some("agent1")));
         assert_eq!(next.notes, [("a-key".to_string(), "[AgentMux] a note".to_string())]);
         waiting_others::given(&f.uid, &next);
     }
-    assert_eq!(waiting_others::next_for(&f.uid, 0), None);
+    assert_eq!(waiting_others::next_for(&f.uid), None);
 }
 
 /// Claude's pane holds what the person typed during a turn in its window, which sends it once the turn is over: one as Claude's

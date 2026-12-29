@@ -581,7 +581,7 @@ pub(super) fn tidy_click_error(error: &str) -> String {
         out.push_str(&rest[..start]);
         let after = &rest[start + 1..];
         let (text, tail) = after.find('\u{2}').map_or((after, ""), |end| (&after[..end], &after[end + 1..]));
-        let masked = agentmux_common::shown_once::mask(text);
+        let masked = agentmux_common::shown_once::mask_all(text);
         match masked.char_indices().nth(KEPT) {
             Some((cut, _)) => {
                 out.push_str(&masked[..cut]);

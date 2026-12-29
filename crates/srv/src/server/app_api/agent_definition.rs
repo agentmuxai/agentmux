@@ -7,14 +7,16 @@
 //! `agentdefhide`/`agentdefunhide` run.
 //!
 //! - update: only the fields given change, and only ones that say how the agent is listed or when it runs:
-//!   description, icon, auto_start, restart_on_crash, idle_timeout_minutes, the model route's model and the agent's
-//!   daily spend cap (spend_cap_usd, and reset_spend_today for a spend that was wrong; see below). What decides what an agent runs, or
+//!   description, icon, auto_start, restart_on_crash, idle_timeout_minutes, compact_at, the model route's model and the
+//!   agent's daily spend cap (spend_cap_usd, and reset_spend_today for a spend that was wrong; see below). What decides what an agent runs, or
 //!   where its traffic goes or which project files it reads (shell, provider_flags, working_directory,
 //!   model_vendor_base_url) is not taken, as `env_set` refuses the same: the operator sets those in My Agents. The
 //!   name has its own action (`rename`), the provider is fixed when an agent is made, and environment variables,
 //!   accounts, container settings and the seat have their own actions.
 //! - spend cap: the agent's leader may set or reset another agent's cap; an agent may only lower its own. Each change
 //!   is recorded with the cap before and after (`docs/specs/SPEC_ROUTE_AGENT_BRAKES_2026_11_10.md` section 3.2).
+//! - compact_at: where AgentMux compacts an agent on an ACP harness (`backend::compact_point`), set by the agent itself
+//!   or its leader.
 //! - bundles: with `bundle_ids`, replaces the agent's picked bundles, in order; without, reads them.
 //! - hide, unhide: a seeded picker template; an agent you made is removed with `delete`.
 //!
@@ -63,6 +65,9 @@ pub(crate) struct UpdateRequest {
     reset_spend_today: Option<bool>,
     /// Statuses sent to the agent wait up to ten minutes while it is idle and reach it together (`backend::message_digest`).
     message_digest: Option<bool>,
+    /// Where AgentMux compacts it, in tokens; `0` leaves the harness's own point, `"default"` takes the agent's own
+    /// value away.
+    compact_at: Option<Value>,
     /// With `route` or `model` on a model route: start a new session on the new model instead of resuming the
     /// conversation, with `handoff` as its first message.
     fresh: Option<bool>,
@@ -126,9 +131,10 @@ fn route_change(state: &AppState, agent: &AgentDefinition, req: &UpdateRequest) 
         switch::agent_switch_allowed(&agent.id).map_err(bad)?;
         // Before the agent moves: a fresh session that can't be started must not leave it moved.
         let fresh = fresh_message(state, agent, req, &harness, "", "")?;
-        switch::move_to(&state.mstore, &agent.id, &harness, Target::OwnLogin, |_| true).map_err(bad)?;
+        let moved = switch::move_to(&state.mstore, &agent.id, &harness, Target::OwnLogin, |_| true).map_err(bad)?;
         switch::count_agent_switch(&agent.id);
-        restart_on_new_model(state, agent, fresh);
+        let relaunched = restart_on_new_model(state, agent, fresh);
+        crate::server::account_episodes::after_route_change(state, &agent.id, &moved, relaunched);
         return Ok(vec!["route"]);
     }
     let Some(current) = current else {
@@ -165,15 +171,16 @@ fn fresh_message(state: &AppState, agent: &AgentDefinition, req: &UpdateRequest,
 
 /// The choice is read at every launch, so the agent's panes are restarted, with their conversation, at the end of
 /// the turn they are in. A pane that cannot be restarted starts on it the next time it opens. With `fresh_message` they
-/// start a new session instead, its first message that one.
-fn restart_on_new_model(state: &AppState, agent: &AgentDefinition, fresh_message: Option<String>) {
+/// start a new session instead, its first message that one. Whether every running pane was sent there.
+fn restart_on_new_model(state: &AppState, agent: &AgentDefinition, fresh_message: Option<String>) -> bool {
     let (_, failed) = match fresh_message {
         Some(message) => super::agent_model::start_fresh_panes(state, &agent.id, &message),
         None => super::agent_model::restart_panes(state, &agent.id),
     };
-    for why in failed {
+    for why in &failed {
         tracing::warn!(agent = %agent.slug, why, "Agents update: a pane was not restarted on the new model");
     }
+    failed.is_empty()
 }
 
 /// What `spend_cap_usd` and `reset_spend_today` of `Agents update` ask for, once allowed.
@@ -231,6 +238,31 @@ fn spend_apply(state: &AppState, target_uid: &str, plan: &SpendPlan) -> Result<V
     Ok(done)
 }
 
+/// Checks `compact_at` before anything else in the request changes: `None` when it isn't given, `Some(None)` to take
+/// the agent's own point away.
+fn compact_plan(state: &AppState, actor_uid: &str, target_uid: &str, agent: &AgentDefinition, req: &UpdateRequest) -> Result<Option<Option<u64>>, Refusal> {
+    use crate::backend::compact_point as point;
+    let Some(value) = req.compact_at.as_ref().filter(|v| !v.is_null()) else { return Ok(None) };
+    let harness = state.id_store.resolve_effective_provider_id(agent);
+    if !point::takes(&harness) {
+        return Err(bad(format!("compact_at is for agents on an ACP harness, which AgentMux compacts itself; a {harness} agent is not one (Claude Code agents follow agent:compactat)")));
+    }
+    if actor_uid != target_uid && !crate::backend::agent_seat::lead_relation(&state.mstore, actor_uid, target_uid).is_primary() {
+        return Err(refuse(StatusCode::FORBIDDEN, "only an agent's leader sets another agent's compact_at (Agents set_seat names the lead)"));
+    }
+    if value.as_str() == Some("default") {
+        return Ok(Some(None));
+    }
+    match value.as_u64() {
+        Some(at) if point::valid(at) => Ok(Some(Some(at))),
+        Some(at) => Err(bad(format!(
+            "compact_at {at} is too low: under {} tokens a harness compacts again before it gets anywhere; give at least that, 0 for the harness's own point, or \"default\"",
+            point::MIN_COMPACT_AT
+        ))),
+        None => Err(bad("compact_at is a whole number of tokens, or \"default\"")),
+    }
+}
+
 /// What `update` did: the agent, the definition fields changed, what the spend change did, and what a model or effort
 /// pick did.
 struct Updated {
@@ -259,6 +291,7 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         .into_iter()
         .find(|a| a.id == target.agent_id)
         .ok_or_else(|| refuse(StatusCode::NOT_FOUND, format!("no agent '{}' on this machine", req.agent)))?;
+    let compact = compact_plan(state, actor_uid, &target.agent_id, &agent, req)?;
     let mut changed: Vec<&'static str> = Vec::new();
     let mut set = |field: &'static str, slot: &mut String, value: &Option<String>| -> Result<(), Refusal> {
         if let Some(v) = value {
@@ -322,8 +355,11 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
         crate::backend::reactive::held_jekt_wake().notify_one();
         digest_set = true;
     }
-    if changed.is_empty() && spend_done.is_empty() && !digest_set {
-        return Err(bad("nothing to change; give at least one of description, icon, auto_start, restart_on_crash, idle_timeout_minutes, route, model, effort, spend_cap_usd, reset_spend_today, message_digest (name: rename; environment: env_set)"));
+    if let Some(at) = compact {
+        crate::backend::compact_point::set(&state.mstore, &target.agent_id, at).map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents update: {e}")))?;
+    }
+    if changed.is_empty() && spend_done.is_empty() && !digest_set && compact.is_none() {
+        return Err(bad("nothing to change; give at least one of description, icon, auto_start, restart_on_crash, idle_timeout_minutes, route, model, effort, spend_cap_usd, reset_spend_today, message_digest, compact_at (name: rename; environment: env_set)"));
     }
     // A request that only changes the spend cap leaves the definition as it is.
     if !changed.is_empty() {
@@ -334,6 +370,9 @@ fn update(state: &AppState, actor_uid: &str, req: &UpdateRequest) -> Result<Upda
     }
     if digest_set {
         changed.push("message_digest");
+    }
+    if compact.is_some() {
+        changed.push("compact_at");
     }
     Ok(Updated { agent_id: target.agent_id, changed, spend_done, applied, warning })
 }
@@ -406,13 +445,18 @@ where
 
 /// When what `update` changed, with no model or effort pick among it, takes effect.
 fn when_it_applies(changed: &[String]) -> String {
-    let digest_at_once = "the message digest applies at once: a running agent needs no relaunch";
+    // The fields that do not wait for a launch.
+    const OWN_TIMING: [(&str, &str); 2] = [
+        ("message_digest", "the message digest applies at once: a running agent needs no relaunch"),
+        ("compact_at", "compact_at applies to AgentMux's own /compact from the next turn that ends, and to the point Antigravity or DeepSeek Harness holds itself at the next launch"),
+    ];
     let at_launch = "a running agent keeps what it launched with until it is launched again; a spend cap applies at its next request";
-    match changed.iter().any(|c| c == "message_digest") {
-        true if changed.len() == 1 => digest_at_once.to_string(),
-        true => format!("{at_launch}; {digest_at_once}"),
-        false => at_launch.to_string(),
+    let mut parts = Vec::new();
+    if changed.iter().any(|c| !OWN_TIMING.iter().any(|(field, _)| c == field)) {
+        parts.push(at_launch);
     }
+    parts.extend(OWN_TIMING.iter().filter(|(field, _)| changed.iter().any(|c| c == field)).map(|(_, when)| *when));
+    parts.join("; ")
 }
 
 /// `Agents update`: the change, and what the answer and the audit row say about it.
