@@ -68,14 +68,20 @@ export type PaneQueue = StreamFlushQueue & {
     placeWaiting?(): void;
 };
 
+/** The transcript cursor, as far as the inbox needs it: what it holds, and placing that. */
+interface Holder {
+    queued(): number;
+    release(): void;
+}
+
 /** What `createPaneInbox` hands the hook: the pane's flush queue (chunks hand the inbox on first) and the subscription. */
 interface PaneInbox<T> {
     queue: PaneQueue;
     /**
-     * Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. `release` places what
-     * `deliver` holds back (the cursor of a hidden pane). Returns the teardown.
+     * Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. `cursor` is what may hold
+     * them back after that (a hidden pane's). Returns the teardown.
      */
-    subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void, release?: () => void): () => void;
+    subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void, cursor?: Holder): () => void;
 }
 
 /**
@@ -84,19 +90,24 @@ interface PaneInbox<T> {
  */
 export function createPaneInbox<T>(blockId: string, rawQueue: StreamFlushQueue, hide: () => boolean): PaneInbox<T> {
     let inbox: StreamInbox<T> | undefined;
-    let releaseHeld: (() => void) | undefined;
+    let held: Holder | undefined;
     const queue: PaneQueue = {
         ...createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide),
         placeWaiting: () => {
             inbox?.flushNow();
-            releaseHeld?.();
+            held?.release();
         },
     };
     return {
         queue,
-        subscribe(subject, deliver, release) {
-            releaseHeld = release;
-            inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), () => rawQueue.flushNow());
+        subscribe(subject, deliver, cursor) {
+            held = cursor;
+            rawQueue.placeRowsFirst?.(() => held?.release());
+            // While the cursor holds what was handed on, nothing new is parsed: the queue keeps its slow slot.
+            const landParsed = () => {
+                if (!held?.queued()) rawQueue.flushNow();
+            };
+            inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), landParsed);
             const mine = inbox;
             const subscription = subject.subscribe((msg) => mine.push(msg));
             return () => {

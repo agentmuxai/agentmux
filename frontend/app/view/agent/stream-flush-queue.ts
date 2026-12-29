@@ -166,6 +166,11 @@ export interface StreamFlushQueue {
      * queues and no-ops, so no empty StreamFlushObserved is ever dispatched.
      */
     flushNow(): void;
+    /**
+     * `place` runs before a flush that writes a command's output or a shell. The rows those belong to may still be held
+     * (a hidden pane's cursor), and the reducer drops a line whose row is not there.
+     */
+    placeRowsFirst?(place: () => void): void;
     /** Cancel any in-flight RAF and clear every pending queue (nodes, chunks, shell state). Used by the truncate-reset path. */
     resetAll(): void;
     /**
@@ -217,6 +222,77 @@ function isTurnRelevant(model: AgentPaneModel, added: DocumentNode[], updated: D
     return (added.length > 0 || updated.length > 0 || others > 0) && !idleNoticeOnly(model, added, updated, others);
 }
 
+/** One flush's writes, in the documented order. */
+function writeBatch(
+    model: AgentPaneModel,
+    {
+        batchNew,
+        batchUpdates,
+        batchChunks,
+        batchShellCreates,
+        batchShellChunks,
+        batchShellExits,
+    }: {
+        batchNew: DocumentNode[];
+        batchUpdates: DocumentNode[];
+        batchChunks: PendingChunk[];
+        batchShellCreates: PendingShellCreate[];
+        batchShellChunks: PendingShellChunk[];
+        batchShellExits: PendingShellExit[];
+    },
+) {
+    // Wrap every store write in a single Solid batch so all reactive
+    // effects (partition memo → <Index> reconciler, DocumentRow
+    // re-renders, pane-state observers) settle together in one
+    // synchronous pass. Without batch(), the sequential writes below
+    // can interleave reactive re-renders: the first write triggers
+    // the <Index> outer reconciler, which starts inserting new DOM
+    // rows; a later write (or a concurrent DocumentRow update
+    // triggered by an earlier one) then mutates the same DOM subtree
+    // mid-reconcile, causing reconcileArrays to call replaceChild on
+    // a node that was just moved — the confirmed crash root cause
+    // (render_trail 2026-06-05: replaceChild / reconcileArrays /
+    // insertExpression in solid-js/web). See this module's top doc
+    // comment: this batch() call is the ONLY one for the whole hook.
+    batch(() => {
+        // Document mutation first — the reducer owns dedup, in-place
+        // updates, and the markdown-content merge. StreamFlush must run
+        // BEFORE ToolChunkAppend so that any ToolNode created by this
+        // flush exists before we try to append chunks to it. Chunks that
+        // arrive before their ToolNode is created (the MPS late-subscribe
+        // case) are dropped by the reducer's findToolIndex guard; ordering
+        // StreamFlush first is the narrowest window possible.
+        model.dispatchDoc({
+            type: "StreamFlush",
+            newNodes: batchNew,
+            updatedNodes: batchUpdates,
+        });
+        // Tool-chunk appends after StreamFlush has committed the ToolNode.
+        for (const { toolId, chunk } of batchChunks) {
+            model.dispatchDoc({ type: "ToolChunkAppend", toolId, chunk });
+        }
+        // Shell: create nodes first, then chunks, then exits —
+        // same ordering guarantee as the tool_chunk/StreamFlush pair.
+        for (const { node } of batchShellCreates) {
+            model.dispatchDoc({ type: "ShellNodeCreate", node });
+        }
+        for (const { shellId, chunk } of batchShellChunks) {
+            model.dispatchDoc({ type: "ShellChunkAppend", shellId, chunk });
+        }
+        for (const { shellId, status, exitCode, exitedAt } of batchShellExits) {
+            model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt });
+        }
+        // Lifecycle counter bump — agent-pane-state owns streaming
+        // metadata (active flag + bufferSize + lastEventTime).
+        model.dispatchPane({
+            type: "StreamFlushObserved",
+            addedCount: batchNew.length,
+            at: Date.now(),
+            turnRelevant: isTurnRelevant(model, batchNew, batchUpdates, batchChunks.length, batchShellCreates.length),
+        });
+    });
+}
+
 /**
  * Build one flush queue for a mounted `useAgentStream` instance. `model` is
  * the per-pane dispatch handle — all six pending buffers below are wrapped
@@ -232,74 +308,39 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
     let pendingShellChunks: PendingShellChunk[] = [];
     let pendingShellExits: PendingShellExit[] = [];
     const schedulerId = `${model.blockId}#${++queueSeq}`;
+    let placeRows: (() => void) | undefined;
+    let placing = false;
 
     function flushPendingNodes() {
+        if (!placing && placeRows && pendingChunks.length + pendingShellCreates.length + pendingShellChunks.length + pendingShellExits.length > 0) {
+            placing = true;
+            try {
+                placeRows();
+            } finally {
+                placing = false;
+            }
+        }
+        // A flush made while placing writes rows only: the lines follow them, in the flush that asked for them.
+        if (placing && pendingNew.length === 0 && pendingUpdates.length === 0) return;
         if (pendingNew.length === 0 && pendingUpdates.length === 0 && pendingChunks.length === 0
             && pendingShellCreates.length === 0 && pendingShellChunks.length === 0 && pendingShellExits.length === 0) return;
 
         const batchNew = pendingNew;
         const batchUpdates = pendingUpdates;
-        const batchChunks = pendingChunks;
-        const batchShellCreates = pendingShellCreates;
-        const batchShellChunks = pendingShellChunks;
-        const batchShellExits = pendingShellExits;
+        const batchChunks = placing ? [] : pendingChunks;
+        const batchShellCreates = placing ? [] : pendingShellCreates;
+        const batchShellChunks = placing ? [] : pendingShellChunks;
+        const batchShellExits = placing ? [] : pendingShellExits;
         pendingNew = [];
         pendingUpdates = [];
-        pendingChunks = [];
-        pendingShellCreates = [];
-        pendingShellChunks = [];
-        pendingShellExits = [];
+        if (!placing) {
+            pendingChunks = [];
+            pendingShellCreates = [];
+            pendingShellChunks = [];
+            pendingShellExits = [];
+        }
 
-        // Wrap every store write in a single Solid batch so all reactive
-        // effects (partition memo → <Index> reconciler, DocumentRow
-        // re-renders, pane-state observers) settle together in one
-        // synchronous pass. Without batch(), the sequential writes below
-        // can interleave reactive re-renders: the first write triggers
-        // the <Index> outer reconciler, which starts inserting new DOM
-        // rows; a later write (or a concurrent DocumentRow update
-        // triggered by an earlier one) then mutates the same DOM subtree
-        // mid-reconcile, causing reconcileArrays to call replaceChild on
-        // a node that was just moved — the confirmed crash root cause
-        // (render_trail 2026-06-05: replaceChild / reconcileArrays /
-        // insertExpression in solid-js/web). See this module's top doc
-        // comment: this batch() call is the ONLY one for the whole hook.
-        batch(() => {
-            // Document mutation first — the reducer owns dedup, in-place
-            // updates, and the markdown-content merge. StreamFlush must run
-            // BEFORE ToolChunkAppend so that any ToolNode created by this
-            // flush exists before we try to append chunks to it. Chunks that
-            // arrive before their ToolNode is created (the MPS late-subscribe
-            // case) are dropped by the reducer's findToolIndex guard; ordering
-            // StreamFlush first is the narrowest window possible.
-            model.dispatchDoc({
-                type: "StreamFlush",
-                newNodes: batchNew,
-                updatedNodes: batchUpdates,
-            });
-            // Tool-chunk appends after StreamFlush has committed the ToolNode.
-            for (const { toolId, chunk } of batchChunks) {
-                model.dispatchDoc({ type: "ToolChunkAppend", toolId, chunk });
-            }
-            // Shell: create nodes first, then chunks, then exits —
-            // same ordering guarantee as the tool_chunk/StreamFlush pair.
-            for (const { node } of batchShellCreates) {
-                model.dispatchDoc({ type: "ShellNodeCreate", node });
-            }
-            for (const { shellId, chunk } of batchShellChunks) {
-                model.dispatchDoc({ type: "ShellChunkAppend", shellId, chunk });
-            }
-            for (const { shellId, status, exitCode, exitedAt } of batchShellExits) {
-                model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt });
-            }
-            // Lifecycle counter bump — agent-pane-state owns streaming
-            // metadata (active flag + bufferSize + lastEventTime).
-            model.dispatchPane({
-                type: "StreamFlushObserved",
-                addedCount: batchNew.length,
-                at: Date.now(),
-                turnRelevant: isTurnRelevant(model, batchNew, batchUpdates, batchChunks.length, batchShellCreates.length),
-            });
-        });
+        writeBatch(model, { batchNew, batchUpdates, batchChunks, batchShellCreates, batchShellChunks, batchShellExits });
     }
 
     // THE single flush-scheduling call site for the whole useAgentStream hook
@@ -321,6 +362,9 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
         pushShellChunk(shellId, chunk) { pendingShellChunks.push({ shellId, chunk }); },
         pushShellExit(shellId, status, exitCode, exitedAt) { pendingShellExits.push({ shellId, status, exitCode, exitedAt }); },
         scheduleFlush,
+        placeRowsFirst(place) {
+            placeRows = place;
+        },
         flushNow() {
             // Withdraw the pending request too (not just rely on its
             // empty-queue no-op), so the scheduler doesn't hold a slot for it.
