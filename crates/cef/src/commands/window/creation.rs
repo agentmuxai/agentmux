@@ -330,16 +330,22 @@ pub(super) fn open_new_window_now(state: &Arc<AppState>, args: &serde_json::Valu
     );
     #[cfg(not(target_os = "windows"))]
     let (pos_x, pos_y) = new_window_origin(win_w, win_h, None);
-    if let Some(label) = crate::commands::window_pool::promote_pool_window_for_new_window(
-        state,
-        pos_x,
-        pos_y,
-        win_w,
-        win_h,
-        initial_view.clone(),
-        initial_meta.clone(),
-        workspace_id.as_deref(),
-    ) {
+    // A pool window is shown by its promotion, past the hold: while a login start holds "main", the window a
+    // session restore brings back is built cold, so its first reveal can be held too (`crate::start_hidden`).
+    let warm = !state.start_hidden.is_holding();
+    let promoted = warm.then(|| {
+        crate::commands::window_pool::promote_pool_window_for_new_window(
+            state,
+            pos_x,
+            pos_y,
+            win_w,
+            win_h,
+            initial_view.clone(),
+            initial_meta.clone(),
+            workspace_id.as_deref(),
+        )
+    });
+    if let Some(label) = promoted.flatten() {
         tracing::info!(
             target: "pool:new-window",
             label = %label,
