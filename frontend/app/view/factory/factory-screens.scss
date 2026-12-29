@@ -58,11 +58,12 @@
     }
 }
 
-// The Runs section uses the Drone's run list with one column more.
-.factory-runs {
-    .drone-runs-list-head,
-    .drone-runs-row {
-        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.1fr);
+// The Runs section uses the Drone's run list with one column more, at the widths where that list is a table
+// (drone-runs.scss); narrower, its rows wrap as the Drone's do.
+@container (min-width: 62.0625rem) {
+    .factory-runs .drone-runs-list-head,
+    .factory-runs .drone-runs-row {
+        grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1.7fr) minmax(0, 1.1fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.3fr);
     }
 }
 

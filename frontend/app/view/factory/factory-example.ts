@@ -37,9 +37,9 @@ export interface ExampleRun {
 }
 
 export const EXAMPLE_RUNS: ExampleRun[] = [
-    { id: "r1", factory: 0, what: "Add a dark mode switch", step: 3, who: "You", by: "manual", result: "needs_attention", started: "12 minutes ago", took: "12m" },
-    { id: "r2", factory: 0, what: "Fix the sign-in loop", step: 2, who: "Moss", by: "agent", result: "running", started: "1 hour ago", took: "1h 4m" },
-    { id: "r3", factory: 1, what: "Write the October notes", step: 1, who: "Juno", by: "triggers", result: "running", started: "3 hours ago", took: "3h 10m" },
+    { id: "r1", factory: 0, what: "Add a dark mode switch", step: 3, who: "You", by: "manual", result: "needs_attention", started: "12 min ago", took: "12m" },
+    { id: "r2", factory: 0, what: "Fix the sign-in loop", step: 2, who: "Moss", by: "agent", result: "running", started: "1 hr ago", took: "1h 4m" },
+    { id: "r3", factory: 1, what: "Write the October notes", step: 1, who: "Juno", by: "triggers", result: "running", started: "3 hr ago", took: "3h 10m" },
     { id: "r4", factory: 0, what: "Tidy the settings page", step: 9, who: "Pip", by: "manual", result: "done", started: "yesterday", took: "2h 41m" },
     { id: "r5", factory: 1, what: "Update the price table", step: 2, who: "Tansy", by: "agent", result: "failed", started: "2 days ago", took: "18m" },
 ];
