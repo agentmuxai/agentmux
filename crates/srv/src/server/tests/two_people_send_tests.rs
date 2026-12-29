@@ -1094,7 +1094,12 @@ async fn my_own_copy_of_a_message_to_a_persons_agent_says_whose_it_went_to() {
     assert_eq!(answer["success"], true, "{answer}");
     line(&mut two.bo, "a copy for me").await;
 
-    let stored = two.a.state.filestore.read_file(&two.ada.block, crate::backend::agent_session::OUTPUT_FILE).unwrap().unwrap();
+    // Where a defined agent's transcript is kept turns on whether another test of this process has installed the shared store.
+    let output = crate::backend::agent_session::OUTPUT_FILE;
+    let zone = crate::backend::transcript::append::resolve_global_output_zone(&Some(two.a.state.mstore.clone()), &two.ada.block);
+    let shared = crate::backend::agent_session::global_transcript_store().zip(zone).and_then(|(store, zone)| store.read_file(&zone, output).unwrap());
+    let own = two.a.state.filestore.read_file(&two.ada.block, output).unwrap();
+    let stored = [shared.unwrap_or_default(), own.unwrap_or_default()].concat();
     let stored = String::from_utf8_lossy(&stored);
     let copy = stored.lines().find(|l| l.contains("a copy for me")).expect("my copy");
     assert!(copy.contains("TRUST=person-verified") && !copy.contains("network-claimed"), "{copy}");
