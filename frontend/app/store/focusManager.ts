@@ -361,7 +361,7 @@ function dropHiddenCaret(blockId: string): void {
  * asks on every other path, doesn't run, and what the person types for this pane goes to the web page (a terminal
  * opened from a menu over the page). Not while the person is in another window.
  */
-function bringKeysToCaret(blockId: string): void {
+export function bringKeysToCaret(blockId: string): void {
     if (document.hasFocus() || !inputOwnerReport()?.active) return;
     if (document.activeElement?.closest<HTMLElement>("[data-blockid]")?.dataset.blockid !== blockId) return;
     const windowLabel = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
