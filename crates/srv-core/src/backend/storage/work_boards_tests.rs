@@ -350,6 +350,7 @@ fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
         ("db_work_weight", "INSERT INTO db_work_weight (work_id, tool) VALUES ('a', 'Bash')"),
         ("db_work_waste", "INSERT INTO db_work_waste (work_id, name, n) VALUES ('a', 'w', 1)"),
         ("db_work_closed", "INSERT INTO db_work_closed (work_id, how, at) VALUES ('a', 'failed', 1)"),
+        ("db_work_steps", "INSERT INTO db_work_steps (work_id, at, step) VALUES ('a', 1, 'backlog')"),
     ];
     {
         let conn = s.conn().lock().unwrap();
