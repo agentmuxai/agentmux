@@ -166,16 +166,29 @@ pub fn refusal(store: &Store, block_id: &str, meta: &MetaMapType) -> Option<Stri
     runs_in(store, &agent, block_id).map(|other| persistent::held_elsewhere_error(&other, false))
 }
 
-/// The agents being started now, and the pane each is started in: between a start's check and its process being up, a second
-/// start of the agent finds it here.
-static STARTING: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+/// The agents being started now, and the pane each is started in, with how many starts there: between a start's check and its
+/// process being up, a second start of the agent finds it here.
+static STARTING: LazyLock<Mutex<HashMap<String, (String, usize)>>> = LazyLock::new(Default::default);
+
+/// The pane, other than `except`, that is starting `agent` now or preparing a turn of it. It has no process yet, so [`runs_in`]
+/// does not know it.
+pub fn starting_in(agent: &str, except: &str) -> Option<String> {
+    let starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    starting.get(agent).map(|(pane, _)| pane.clone()).filter(|pane| pane != except)
+}
 
 /// Held by a controller's `start` until its process runs (its status says so from then on) or did not start.
 pub struct Claim(String);
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        STARTING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+        let mut starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, starts)) = starting.get_mut(&self.0) {
+            *starts -= 1;
+            if *starts == 0 {
+                starting.remove(&self.0);
+            }
+        }
     }
 }
 
@@ -183,18 +196,31 @@ impl Drop for Claim {
 /// whose agent is not known: nothing can be said about a second one. A controller starts once at a time, so a start this pane
 /// has already is by the controller that is replacing the one that asks: refused, and not as open in another pane.
 pub fn claim(store: &Option<Arc<Store>>, block_id: &str, meta: &MetaMapType) -> Result<Option<Claim>, String> {
-    let Some(store) = store else { return Ok(None) };
+    store.as_ref().map_or(Ok(None), |store| claim_for(store, block_id, meta, false))
+}
+
+/// [`claim`] for a turn of an agent that runs one process per turn, held until the turn has its process. A second message in the
+/// same pane is not refused: its controller queues it behind the first.
+pub fn claim_turn(store: &Store, block_id: &str, meta: &MetaMapType) -> Result<Option<Claim>, String> {
+    claim_for(store, block_id, meta, true)
+}
+
+fn claim_for(store: &Store, block_id: &str, meta: &MetaMapType, again: bool) -> Result<Option<Claim>, String> {
     let Some(agent) = agent_of(store, block_id, meta) else { return Ok(None) };
     let mut starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
-    if starting.get(&agent).is_some_and(|pane| pane == block_id) {
-        return Err("This pane is starting its agent. Try again in a few seconds.".to_string());
+    if let Some((_, starts)) = starting.get_mut(&agent).filter(|(pane, _)| pane == block_id) {
+        if !again {
+            return Err("This pane is starting its agent. Try again in a few seconds.".to_string());
+        }
+        *starts += 1;
+        return Ok(Some(Claim(agent)));
     }
-    let other = starting.get(&agent).cloned().or_else(|| runs_in(store, &agent, block_id));
+    let other = starting.get(&agent).map(|(pane, _)| pane.clone()).or_else(|| runs_in(store, &agent, block_id));
     if let Some(other) = other {
         tracing::warn!(block_id, agent, holder_block = %other, "the agent is not started: it is open in another pane");
         return Err(persistent::held_elsewhere_error(&other, false));
     }
-    starting.insert(agent.clone(), block_id.to_string());
+    starting.insert(agent.clone(), (block_id.to_string(), 1));
     Ok(Some(Claim(agent)))
 }
 

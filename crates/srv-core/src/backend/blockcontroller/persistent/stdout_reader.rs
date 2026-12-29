@@ -368,7 +368,10 @@ impl StdoutReader {
     /// Everything a parsed line sets in motion: control frames, observers, turn end, session-id
     /// capture, resume tracking and failure classification.
     fn handle_frame(&mut self, line: &str, parsed: &serde_json::Value) -> FrameOutcome {
-        self.cli_native.observe(parsed, &crate::backend::cli_native::live::LiveEnv);
+        use crate::backend::cli_native::{live::LiveEnv, reader::Disposition};
+        if self.cli_native.observe(parsed, &LiveEnv) == Disposition::Drop {
+            return FrameOutcome { skip: true, ..FrameOutcome::default() };
+        }
         // Control-protocol frames (can_use_tool / AskUserQuestion) are
         // NOT conversation output — handle them and skip the blockfile
         // so the frontend stream never sees them.

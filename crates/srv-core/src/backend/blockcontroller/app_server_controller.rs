@@ -375,6 +375,17 @@ impl AppServerController {
         self.set_status(STATUS_DONE);
     }
 
+    /// The process a stop took out has ended. Not told once a message sent right after the stop started another: the turn is that one's.
+    fn on_stopped_process_exit(&self, exit_code: i32) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.process.is_some() {
+            return;
+        }
+        inner.proc_exit_code = exit_code;
+        drop(inner);
+        self.health_monitor.set_exited(exit_code);
+    }
+
     fn spawn_turn(&self, session: Arc<CodexAppServerSession>, message: QueuedMessage) {
         let health = self.health_monitor.clone();
         let weak = self.self_ref.lock().unwrap().clone();
@@ -523,8 +534,7 @@ impl AppServerController {
                     _ => 0,
                 };
                 if let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) {
-                    controller.health_monitor.set_exited(exit_code);
-                    controller.inner.lock().unwrap().proc_exit_code = exit_code;
+                    controller.on_stopped_process_exit(exit_code);
                 }
             });
         }
