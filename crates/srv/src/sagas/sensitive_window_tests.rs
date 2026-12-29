@@ -204,7 +204,7 @@ async fn it_cannot_be_vetoed_once_it_is_under_way() {
     let id = reg.request("u-asker", "asker", "vault_always_allow", &facts(&[("entry", &unique), ("kind", "login")]), "", now_ms()).unwrap().id;
     reg.approve(&id, "super", now_ms()).unwrap();
     open(&state, &id, Duration::from_millis(10)).unwrap();
-    started.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), started.notified()).await.expect("the operation never started");
     assert_eq!(status(&id).unwrap().status, "proceeding");
     assert_eq!(veto(&state, &id), "too_late");
     release.notify_one();
@@ -447,6 +447,10 @@ mod decide {
     /// is the same veto.
     #[tokio::test]
     async fn a_veto_shows_while_the_database_is_locked() {
+        // The registry keeps the file for good, and from then on no agent of another test's request is found in it.
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let mut h = harness(RpcContext::operator_for_tests());
         let state = h.state.clone();
         // Kept: the registry is this process's, and goes on using the file.

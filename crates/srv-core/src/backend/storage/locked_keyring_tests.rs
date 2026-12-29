@@ -11,6 +11,7 @@ use crate::identity::linux_keyring::fake;
 use crate::identity::secret_store;
 
 fn same_after_unlock<T: PartialEq + std::fmt::Debug>(ensure: impl Fn(&Store) -> Result<T, StoreError>) {
+    if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
     seal::forget_cached();
     secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
     let store = Store::open_in_memory().unwrap();

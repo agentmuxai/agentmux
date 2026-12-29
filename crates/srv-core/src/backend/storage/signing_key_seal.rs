@@ -919,6 +919,7 @@ mod tests {
     /// it is unlocked, with no restart.
     #[test]
     fn a_locked_keyring_at_start_does_not_leave_the_signing_keys_unavailable() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::identity::linux_keyring::fake;
         seal::use_test_key();
