@@ -64,15 +64,15 @@ async function putBackReturned(blockId: string, message: Unconfirmed): Promise<v
     await putBack(blockId, { ...message, attachments: [...(message.attachments ?? []), ...kept] });
 }
 
-/** The files first: words sent before the tray has them would go without them. */
+/**
+ * The words at once: srv can't say what the files are until the connection is back, and a reload before that would lose
+ * them. The files are in the tray as being processed by then, so a send waits for them.
+ */
 async function putBack(blockId: string, { text, attachments }: Unconfirmed): Promise<void> {
     if (attachments?.length) {
         // Loaded here, as in `shutdown/return-unsent.ts`: the tray brings the app's global store with it.
         const { getAttachmentDraft } = await import("../attachments/attachment-draft");
-        const tray = getAttachmentDraft(blockId);
-        // Each file once: the agent's draft can name the ones the message has.
-        const has = new Set(tray.refs().map((f) => f.id));
-        await tray.restoreRefs(attachments.filter((f) => !has.has(f.id) && has.add(f.id)));
+        void getAttachmentDraft(blockId).restoreRefs(attachments);
     }
     restoreToComposer(blockId, text);
 }

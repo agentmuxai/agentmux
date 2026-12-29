@@ -34,14 +34,16 @@ const SHOWN: [&str; 14] = [
 pub(crate) struct Answer {
     pub text: String,
     pub is_error: bool,
+    /// The mail this answer carries, to leave the inbox once the answer has been accepted.
+    pub(super) handed: Option<super::mail::Handed>,
 }
 
 impl Answer {
     pub(super) fn ok(text: String) -> Self {
-        Self { text, is_error: false }
+        Self { text, is_error: false, handed: None }
     }
     pub fn refused(why: impl Into<String>) -> Self {
-        Self { text: why.into(), is_error: true }
+        Self { text: why.into(), is_error: true, handed: None }
     }
 }
 

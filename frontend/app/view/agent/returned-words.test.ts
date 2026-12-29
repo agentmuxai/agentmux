@@ -186,6 +186,23 @@ describe("the message box of the pane that has the agent now", () => {
         expect(ta.value).toBe("half a line\n\none\n\ntwo");
     });
 
+    it("gets them while their files are still being looked up", async () => {
+        const ta = openBox();
+        await settled();
+        hub.tray_answer = new Promise(() => {});
+        await returned([], { messages: [{ text: "one", files: [{ id: "a", name: "a.txt" }], held: false }] });
+        expect(ta.value).toBe("one");
+    });
+
+    it("gets them while the files its own draft had are still being looked up", async () => {
+        hub.draftFiles = [{ id: "a", name: "a.txt" }];
+        hub.tray_answer = new Promise(() => {});
+        const ta = openBox();
+        await settled();
+        await returned(["first"]);
+        expect(ta.value).toBe("first");
+    });
+
     it("is left to the agent's draft while it is closed", async () => {
         hub.draft = "typed earlier\n\nfirst";
         await returned(["first"]);

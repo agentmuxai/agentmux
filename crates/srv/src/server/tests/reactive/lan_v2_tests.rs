@@ -42,6 +42,37 @@ fn signed(name_private: &[u8; 32], v2: Option<(&str, &[u8; 32])>) -> InjectionRe
     req
 }
 
+/// A LAN jekt from `korp` to `lark`, signed `age` seconds ago, with nothing else wrong.
+fn signed_ago(name_private: &[u8; 32], age: i64) -> InjectionRequest {
+    let ts = now() - age;
+    let lan_sig = sign_lan_jekt(name_private, "req-lan-v2", "korp", "lark", ts, "hello");
+    InjectionRequest { ts_secs: Some(ts), lan_sig, ..signed(name_private, None) }
+}
+
+#[tokio::test]
+async fn a_lan_signature_older_than_600_seconds_fails() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    // 20 seconds on either side of the limit, for a slow test machine.
+    for (age, holds) in [(0, true), (580, true), (620, false), (86_400, false)] {
+        let mut req = signed_ago(&name_private, age);
+        verify_lan_signature(&state, &mut req).await;
+        assert_eq!(req.lan_verified, Some(holds), "signed {age} seconds ago");
+    }
+}
+
+#[tokio::test]
+async fn a_lan_signature_made_for_another_receiver_fails() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = signed(&name_private, None);
+    req.target_agent = "someoneelse".into();
+    verify_lan_signature(&state, &mut req).await;
+    assert_eq!(req.lan_verified, Some(false), "signed for lark, delivered to someone else");
+}
+
 #[tokio::test]
 async fn a_valid_v2_from_the_answering_peers_uid_is_recorded_as_claimed_only() {
     let state = test_state();
