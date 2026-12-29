@@ -310,6 +310,12 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
         expect(screen.getByText('Terminal "Night job": `sleep 900`, running 2 min')).toBeTruthy();
     });
 
+    it("says three losses in one sentence", async () => {
+        const waitingOn = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "terminal_work" }, ...on("Vmer")];
+        await openOn("waiting", { waiting_for: 3, waiting_on: waitingOn });
+        expect(screen.getByText("The restart starts by itself then. Restart anyway loses unsaved changes, stops what runs in your terminals, and interrupts Vmer.")).toBeTruthy();
+    });
+
     it("an agent whose request is being retried is named with what holds it up", async () => {
         await openOn("waiting", { waiting_for: 2, waiting_on: [...on("Deke"), { agent: "Vmer", why: "network_retry" }] });
         expect(screen.getByText("Waiting for Deke to finish its turn.")).toBeTruthy();
@@ -555,7 +561,7 @@ describe("Maintenance: Upgrade & restart", () => {
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 2, waiting_on }));
         upgradeRestart.mockResolvedValue(download("restarting", FOLDER));
         render(() => <MaintenanceSection />);
-        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
+        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes and interrupts Vmer.";
         expect(await screen.findByText(said)).toBeTruthy();
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
