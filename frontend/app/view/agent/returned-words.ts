@@ -54,7 +54,7 @@ function unlist(model: Pick<AgentPaneModel, "state" | "dispatchPane">, { message
     }
 }
 
-async function putInBox(blockId: string, data: WordsReturnedEvent): Promise<void> {
+export async function putInBox(blockId: string, data: WordsReturnedEvent): Promise<void> {
     // A box that is opening may read these words from the draft just now.
     await composerDraftRead(blockId);
     // Closed, with nothing of its own that would hide the draft: it finds them there.

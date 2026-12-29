@@ -16,6 +16,11 @@ export function joinDraft(current: string, restored: string): string {
     return current.trim() ? `${current.replace(/\s+$/, "")}\n\n${restored}` : restored;
 }
 
+/** Whether `draft` has `words` as whole paragraphs: "no" is not in one that holds "not yet". */
+export function holdsWords(draft: string, words: string): boolean {
+    return `\n\n${draft}\n\n`.includes(`\n\n${words}\n\n`);
+}
+
 /** `returned`: words srv gave back while the person may be typing ({@link returnToComposer}). */
 type Write = (restored: string, returned?: boolean) => void;
 
@@ -85,7 +90,7 @@ export function noteComposerOpenedWith(blockId: string, draft: StoredDraft): voi
 function tookFromDraft(blockId: string, words: string, savedAt: number | undefined): boolean {
     const draft = openedWith.get(blockId);
     if (!draft || savedAt == null || draft.savedAt < savedAt) return false;
-    return `\n\n${draft.text}\n\n`.includes(`\n\n${words}\n\n`);
+    return holdsWords(draft.text, words);
 }
 
 /** The footer of `blockId` reads the agent's stored draft. */
