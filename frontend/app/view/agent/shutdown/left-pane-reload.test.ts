@@ -22,12 +22,15 @@ const hub = vi.hoisted(() => ({
     /** srv no longer has the agent: it keeps nothing for it. */
     gone: false,
     socketOpen: true,
+    /** Draft calls are answered once this resolves. */
+    held: undefined as Promise<void> | undefined,
 }));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentInputCommand: (_c: unknown, d: unknown) => hub.agentInput(d),
-        AgentInputDraftCommand: async (_c: unknown, d: { agent_id: string; text?: string; add_files?: { id: string; name: string }[] }) => {
+        AgentInputDraftCommand: async (_c: unknown, d: { agent_id: string; text?: string; add_files?: { id: string; name: string }[]; take_files?: boolean }) => {
             if (hub.offline) return new Promise(() => {});
+            await hub.held;
             if (hub.gone) return {};
             if (d.text !== undefined) {
                 hub.drafts.set(d.agent_id, d.text);
@@ -38,7 +41,8 @@ vi.mock("@/app/store/rpc-api", () => ({
             }
             let files = hub.files.get(d.agent_id) ?? [];
             if (d.add_files) hub.files.set(d.agent_id, (files = [...files, ...d.add_files.filter((f) => !files.some((h) => h.id === f.id))]));
-            return { text: hub.drafts.get(d.agent_id), files: d.add_files ? files : undefined };
+            if (d.take_files) hub.files.delete(d.agent_id);
+            return { text: hub.drafts.get(d.agent_id), saved_at: 1, files: d.add_files || d.take_files ? files : undefined };
         },
         SetMetaCommand: async () => {},
     },
@@ -53,6 +57,7 @@ vi.mock("@/app/store/ws", async (original) => ({
 vi.mock("@/app/store/mos", async (original) => ({
     ...(await original<typeof import("@/app/store/mos")>()),
     getMuxObjectAtom: () => () => ({ meta }),
+    reloadMuxObject: async () => ({ meta }),
 }));
 
 const BLOCK = "left-for-good";
@@ -64,7 +69,7 @@ const CUT = "EC-LOST: the connection to AgentMux closed before the answer came";
 async function page() {
     const { useAgentCommands } = await import("../hooks/useAgentCommands");
     const { registerPane, unregisterPane } = await import("@/app/store/agent-pane-registration");
-    const { getComposerDraft } = await import("../reload-persistence");
+    const { getComposerDraft, setComposerDraft } = await import("../reload-persistence");
     const { handOverOwedDrafts } = await import("./return-unsent");
     const model = registerPane(BLOCK, { agentId: "agent-1" });
     model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
@@ -79,7 +84,7 @@ async function page() {
         }),
     }));
     const busy = () => model.dispatchPane({ type: "TurnStart", at: Date.now() }, "user");
-    return { model, commands, close, busy, handOverOwedDrafts, getComposerDraft, unregisterPane };
+    return { model, commands, close, busy, handOverOwedDrafts, getComposerDraft, setComposerDraft, unregisterPane };
 }
 type Page = Awaited<ReturnType<typeof page>>;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
@@ -111,6 +116,7 @@ async function closedWithHeld(p: Page): Promise<void> {
 
 /** The window is reloaded, and srv answers again. */
 async function reloaded(): Promise<Page> {
+    window.dispatchEvent(new Event("pagehide"));
     vi.resetModules();
     hub.offline = false;
     hub.socketOpen = true;
@@ -121,7 +127,7 @@ async function reloaded(): Promise<Page> {
 
 beforeEach(() => {
     vi.resetModules();
-    Object.assign(hub, { offline: false, loseAnswer: false, gone: false, socketOpen: true });
+    Object.assign(hub, { offline: false, loseAnswer: false, gone: false, socketOpen: true, held: undefined });
     hub.drafts.clear();
     hub.files.clear();
     hub.agentInput.mockReset().mockResolvedValue(undefined);
@@ -177,6 +183,49 @@ describe("the draft write itself", () => {
         hub.gone = true;
         const next = await reloaded();
         expect(next.getComposerDraft(BLOCK)).toBe("see the plan");
+    });
+});
+
+describe("a box of the pane with something typed in it", () => {
+    async function typedThenCut(): Promise<void> {
+        const p = await page();
+        p.setComposerDraft(BLOCK, "half typed");
+        await cutAfterLeaving(p);
+    }
+
+    it("has the words behind it after a reload, as it hides the agent's draft", async () => {
+        await typedThenCut();
+        const next = await reloaded();
+        expect(next.getComposerDraft(BLOCK)).toBe("half typed\n\nsee the plan");
+    });
+
+    it("gets the words and files also when it opened before the draft had them", async () => {
+        await cutAfterLeaving(await page());
+        meta = { agentId: "agent-1" };
+        window.dispatchEvent(new Event("pagehide"));
+        vi.resetModules();
+        hub.offline = false;
+        let answer = () => {};
+        hub.held = new Promise((resolve) => (answer = resolve));
+        const next = await page();
+        const handedOver = next.handOverOwedDrafts();
+        const { registerComposerRestore } = await import("../composer-restore");
+        const { getAttachmentDraft } = await import("../attachments/attachment-draft");
+        const box: string[] = [];
+        registerComposerRestore(BLOCK, (words) => box.push(words));
+        answer();
+        await handedOver;
+        await tick();
+        expect(box).toEqual(["see the plan"]);
+        expect(getAttachmentDraft(BLOCK).items().map((i) => i.name)).toEqual(["plan.md"]);
+    });
+
+    it("is left alone when another agent has the pane by then", async () => {
+        await typedThenCut();
+        meta = { agentId: "agent-2" };
+        const next = await reloaded();
+        expect(next.getComposerDraft(BLOCK)).toBe("half typed");
+        expect(hub.drafts.get("agent-1")).toBe("see the plan");
     });
 });
 

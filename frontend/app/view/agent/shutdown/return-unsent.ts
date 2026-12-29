@@ -15,9 +15,10 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { addDraftFiles, flushAgentDraft, historyAgentId, keepDraftFiles, takeDraftFiles } from "../agent-input-history";
-import { holdsWords, joinDraft, restoreToComposer } from "../composer-restore";
+import { composerDraftRead, composerHoldsItsOwn, holdsWords, joinDraft, restoreToComposer } from "../composer-restore";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
+import { putInBox } from "../returned-words";
 
 /** srv keeps no draft longer than this (`INPUT_HISTORY_MAX_TEXT`, bytes). */
 const DRAFT_MAX_BYTES = 64 * 1024;
@@ -51,6 +52,8 @@ export interface OwedDraft {
     attachments?: AttachmentRef[];
     /** The words have been sent to be written: srv may have them. */
     writing?: boolean;
+    /** When srv stored the draft with them in it, in Unix ms. */
+    savedAt?: number;
 }
 
 const OWED_KEY = "agentmux:owed-drafts";
@@ -160,11 +163,40 @@ export async function saveOwed(owed: OwedDraft): ReturnType<typeof saveUnsent> {
 export async function handOverOwedDrafts(): Promise<void> {
     for (const owed of allOwed()) {
         const saved = await saveOwed(owed);
+        if (saved.returned_typed > 0 || saved.kept_files) await intoBoxAfterReload(owed);
         const text = saved.unsaved_typed > 0 ? owed.text : "";
         const attachments = saved.returned_files ? owed.attachments : undefined;
         // srv keeps nothing for it: into the box of the pane it was typed in, so it is not lost.
         if (text || attachments) await putBackUnsent(owed.blockId, { agentId: owed.agentId, messages: [{ text, attachments }] });
     }
+}
+
+/**
+ * For a new page, once srv has `owed` in the draft. A box that will read the draft finds it there. One with a stored
+ * draft of its own would hide it, and one that opened meanwhile has read the draft already: those are given it.
+ */
+async function intoBoxAfterReload({ blockId, agentId, text, attachments, savedAt }: OwedDraft): Promise<void> {
+    // A box that is opening may read these words from the draft just now.
+    await composerDraftRead(blockId);
+    if (!composerHoldsItsOwn(blockId)) return;
+    const block = await MOS.reloadMuxObject<Block>(MOS.makeORef("block", blockId)).catch(() => null);
+    if (!block) return;
+    const now = block.meta?.["agentId"];
+    // No agent in the pane: the words go behind its stored draft, and the files stay with the agent's.
+    if (!now) return behindOwnDraft(blockId, agentId, now, text);
+    if (historyAgentId({ agentId: now }) !== agentId) return;
+    const messages = [{ text, files: attachments ?? [], held: false }];
+    await putInBox(blockId, { from_block: blockId, to_block: blockId, agent_id: agentId, messages, in_draft: true, draft_saved_at: savedAt });
+}
+
+/**
+ * The pane's own draft is read before the agent's: what is typed there would hide `text`, so it goes behind that too.
+ * Not when another agent has the pane (`now`) by then: what is in its box is that one's.
+ */
+function behindOwnDraft(blockId: string, agentId: string | null, now: unknown, text: string): void {
+    if (now && (agentId === null || historyAgentId({ agentId: now }) !== agentId)) return;
+    const typed = getComposerDraft(blockId);
+    if (typed) setComposerDraft(blockId, joinDraft(typed, text));
 }
 
 /** The agent in the pane of `blockId` that has a draft. */
@@ -183,12 +215,7 @@ export async function keepForLeftAgent(blockId: string, agentId: string | null, 
     const words = saved.unsaved_typed > 0 ? message.text : "";
     const files = saved.returned_files ? message.attachments : undefined;
     if (words || files) return putBackUnsent(blockId, { agentId, messages: [{ text: words, attachments: files }] });
-    // Another agent may have the pane by now: what is in its box is that one's.
-    const now = paneAgent(blockId);
-    if (now && (agentId === null || historyAgentId({ agentId: now }) !== agentId)) return;
-    // The pane's own draft is read before the agent's: words still typed there would hide this one.
-    const typed = getComposerDraft(blockId);
-    if (typed) setComposerDraft(blockId, joinDraft(typed, message.text));
+    behindOwnDraft(blockId, agentId, paneAgent(blockId), message.text);
 }
 
 /** The messages whose words are now in the agent's draft; nothing when the draft could not be written. */
@@ -209,7 +236,8 @@ async function saveTexts(agentId: string, messages: UnsentMessage[], owed?: Owed
             saved.push(message);
         }
         if (owed) keepOwed(Object.assign(owed, { writing: true }));
-        const stored = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text: draft })).text;
+        const { text: stored, saved_at } = await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text: draft });
+        if (owed) owed.savedAt = saved_at;
         return stored === draft ? saved : undefined;
     } catch (e) {
         if (owed && isConnectionLost(e)) throw e;
