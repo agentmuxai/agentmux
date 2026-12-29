@@ -13,6 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
+import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
 import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
@@ -309,7 +310,9 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
     const decide = async (decision: UseDecision) => {
         setBusy(true);
         try {
-            await answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
+            const sent = answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
+            // Only a Deny races the countdown; the host would wait for a hung srv longer than it lasts.
+            await (decision === "deny" ? answeredInTime(sent) : sent);
             // The typed value doesn't outlive the answer.
             setTyped("");
             setAnswered(true);
@@ -321,7 +324,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(message);
+            setError(isNoAnswer(e) ? t("vaultDeny.noAnswer") : message);
             setBusy(false);
         }
     };

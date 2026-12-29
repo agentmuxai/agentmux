@@ -125,6 +125,26 @@ describe("an agent's Vault requests as cards in its pane", () => {
         await waitFor(() => expect(screen.queryByTestId("pane-request-dock")).toBeNull());
     });
 
+    it("says after a few seconds that a Deny has no answer, and takes another press", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        // A server that hangs: the answer never comes.
+        vault.mockImplementationOnce(() => new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(deny);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(screen.getByTestId("pane-request-dock").textContent).toContain("No answer to Deny yet, so it may still go ahead.");
+            fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(calls("answer_use")).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("says an ID entry waits for a yes, with no countdown", async () => {
         uses = [use({ kind: "ssn", entry_label: "Alex", what: "Social Security number", goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN" })];
         await refreshVault();
