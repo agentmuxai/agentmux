@@ -263,3 +263,34 @@ describe("reducer: the pane's own carry of each pass's figures", () => {
         expect(end(initialState("a"), 100).turnCarry).toBeNull();
     });
 });
+
+describe("reducer: a pass's end that arrives after srv started the next one", () => {
+    type State = ReturnType<typeof initialState>;
+    const observed = (s: State, over: Partial<TurnLedger>) => update(s, { type: "TurnObserved", ledger: ledger(over) }).state;
+    const init = (s: State) => update(s, { type: "StreamSessionStarted" }).state;
+    const end = (s: State) => update(s, { type: "TurnEnd", stats: { output_tokens: 5 } }).state;
+    /** A pass runs, and the stream has reached its `init`. */
+    const running = (): State => {
+        const streaming = { kind: "Streaming" as const, bufferSize: 0, toolsActive: 0, lastEventMs: 1_000 };
+        return init(observed({ ...initialState("a"), turnPhase: streaming }, { seq: 1 }));
+    };
+
+    it.each([
+        ["the same turn's next pass", { seq: 2, passes: 2 }],
+        ["a new turn", { seq: 1, turnId: 2_000 }],
+    ])("leaves the pane working through %s", (_name, next) => {
+        const s = end(observed(running(), next));
+        expect(s.turnPhase.kind).toBe("Streaming");
+        expect(s.sessionStats).toMatchObject({ output_tokens: 5 });
+    });
+
+    it("settles at that next pass's own end", () => {
+        let s = end(observed(running(), { seq: 2, passes: 2 }));
+        s = observed(init(s), { seq: 3, passes: 2, active: false });
+        expect(end(s).turnPhase).toMatchObject({ kind: "Done", outcome: "completed" });
+    });
+
+    it("settles at the end of the pass srv still runs, as before", () => {
+        expect(end(running()).turnPhase).toMatchObject({ kind: "Done", outcome: "completed" });
+    });
+});

@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{claim_and_deliver, origin_msg_id, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
+use super::{claim_and_deliver, given_back_undecided, origin_msg_id, steps, taken_ids, wan_request, AgentSyncOutcome, PendingInj, PendingResp};
 use crate::backend::reactive::handler::ReactiveHandler;
 use crate::backend::reactive::types::JektTier;
 use crate::backend::storage::store::Store;
@@ -574,6 +574,25 @@ async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
     assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
 }
 
+/// Whether it was delivered before can't be read: the message goes back to the relay, and is not delivered on a guess.
+#[tokio::test]
+async fn a_message_that_cannot_be_checked_now_gives_its_claim_back() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let mstore = Store::open_in_memory().unwrap();
+    let inj = pulled(serde_json::json!({ "id": "inj-1" }));
+    let back = |checked: steps::Checked| {
+        let (base, inj, mstore) = (&base, &inj, &mstore);
+        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &checked, mstore).await }
+    };
+    assert!(!back(steps::Checked::with_verdict(WanVerdict::default())).await, "nothing to wait for");
+    assert!(!back(steps::Checked::with_verdict(WanVerdict::unchecked("wan_key_unavailable", "503"))).await, "delivered unproven, as before");
+    assert!(lines(&asked).is_empty());
+    assert!(back(steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"))).await);
+    assert_eq!(lines(&asked), ["POST /reactive/release"]);
+    assert_eq!(body_of(&asked, "POST /reactive/release")[0]["injection_id"], "inj-1");
+}
+
 #[tokio::test]
 async fn a_manifest_the_cloud_limits_refuse_is_delivered_and_the_claim_kept() {
     let agent = agent_name();
@@ -802,4 +821,19 @@ async fn a_relayed_message_that_waits_for_a_start_is_given_back_once_and_no_note
     notes.delivered();
     assert_eq!(message, "hi", "nothing to tell: the message only waited");
     global.unregister_block(&block);
+}
+
+/// A relayed message that only waits in its agent's queue has not landed: the copies it replaced are told when it is written.
+#[tokio::test]
+async fn a_relayed_message_that_only_waits_in_a_queue_is_not_called_delivered() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    crate::muxbus::server_hooks::TEST_QUEUED.lock().unwrap().push("inj-queued-1".to_string());
+    let owed = Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() };
+    tell_when_resent("inj-queued-1", vec![owed]);
+    let (base, _asked) = relay(vec![won(&["inj-queued-1"])]).await;
+    claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-queued-1", "message": "hello" }])), true).await;
+    assert_eq!(typed.lock().unwrap().join("").matches("hello").count(), 1);
+    assert_eq!(take_waiting("inj-queued-1").len(), 1, "not told while it waits");
 }

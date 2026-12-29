@@ -33,9 +33,9 @@ waiting_for: number,
  */
 waiting_on?: Array<WaitingOn>, 
 /**
- * While `waiting` or `restarting`: what agents left running that the
- * restart stops, a line each ("Agent-1: an AgentMux instance (`task
- * dev`), running 9 h"; `background_work`).
+ * While `waiting` or `restarting`: what agents left running and what runs
+ * in terminals that the restart stops, a line each ("Agent-1: an AgentMux
+ * instance (`task dev`), running 9 h"; `background_work`, `terminal_work`).
  */
 stopping: Array<string>, 
 /**
