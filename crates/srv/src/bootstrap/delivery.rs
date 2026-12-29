@@ -363,6 +363,18 @@ mod route_agent_message_tests {
     }
 
     #[test]
+    fn a_held_message_waits_on_disk_while_the_agent_is_leaving_its_pane() {
+        let block = "route-test-held-leaving";
+        let _leaving = crate::server::leaving_pane::Leaving::start("held-leaving-agent", block, "route-test-held-to");
+        let from = backend::message_origin::MessageOrigin::from_sender("an-agent");
+        let routed = crate::backend::worker_failure_note::as_held_try("held-1", || route_agent_message_from(block, "hi", None, from, &[], None));
+        let Err(e) = routed else {
+            panic!("the held message was taken");
+        };
+        assert!(e.contains("try again shortly"), "{e}");
+    }
+
+    #[test]
     fn a_subprocess_agent_gets_a_turn_not_keystrokes() {
         let block_id = "route-test-subprocess";
         register_controller(

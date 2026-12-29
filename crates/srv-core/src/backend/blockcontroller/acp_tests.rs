@@ -1027,3 +1027,20 @@ async fn another_persons_message_is_refused_where_it_would_wait() {
     assert!(c.inner.lock().unwrap().pending_prompt.is_none());
     assert!(rx.try_recv().is_err());
 }
+
+/// A held message has its copy on disk: it is tried again after the turn, not kept here to follow it.
+#[tokio::test]
+async fn a_held_message_waits_on_disk_while_a_turn_runs() {
+    let c = AcpController::new("tab".into(), "held-waits-block".into(), None, None, None, None);
+    let (tx, _rx) = mpsc::channel(32);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session_id = Some("sess-1".into());
+    }
+    c.submit_input(BlockInputUnion::data(b"first".to_vec())).unwrap();
+    let held = crate::backend::worker_failure_note::as_held_try("held-1", || c.submit_input(BlockInputUnion::data(b"held".to_vec())));
+    let err = held.unwrap_err();
+    assert!(err.contains("try again shortly"), "{err}");
+    assert!(c.inner.lock().unwrap().pending_prompt.is_none());
+}
