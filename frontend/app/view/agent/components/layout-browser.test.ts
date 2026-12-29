@@ -170,6 +170,9 @@ describe("layout test skip guard", () => {
             if (/findBrowser\s*\(/.test(text) && !/skipIf\(!BROWSER\)/.test(text)) {
                 offenders.push(`${rel}: uses findBrowser without describe.skipIf(!BROWSER)`);
             }
+            if (/findBrowser\s*\(/.test(text) && !/console\.info\(NO_BROWSER_HINT\)/.test(text)) {
+                offenders.push(`${rel}: skips without saying how to run it (console.info(NO_BROWSER_HINT))`);
+            }
         }
         expect(offenders).toEqual([]);
     });

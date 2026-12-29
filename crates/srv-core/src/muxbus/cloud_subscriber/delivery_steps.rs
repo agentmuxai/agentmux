@@ -487,6 +487,17 @@ pub(super) fn send_delivered(owed: Option<Owed>) {
     }
 }
 
+/// A relayed message went to its agent: its sender is told it arrived, as are the copies a resend replaced. One that only
+/// waits in the agent's queue is told when it is written; until then its sender hears `accepted`.
+pub(super) fn landed(hooks: &dyn crate::muxbus::server_hooks::ServerHooks, mstore: &Store, owed: Option<Owed>, id: Option<&str>) {
+    if id.is_some_and(|id| hooks.waits_in_a_queue(mstore, id)) {
+        send_accepted(owed);
+    } else {
+        send_delivered(owed);
+        crate::backend::jekt_receipts::resend_landed(mstore, id);
+    }
+}
+
 /// The message was kept here for its agent to receive later: send its sender the `accepted` receipt (a message delivered at
 /// once gets `delivered` and no `accepted`). The held row carries the receipt on, so how it ends is told too.
 pub(super) fn send_accepted(owed: Option<Owed>) {

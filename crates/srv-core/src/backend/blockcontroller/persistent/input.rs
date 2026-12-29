@@ -86,6 +86,9 @@ impl PersistentSubprocessController {
             }
             format!("stdin send failed: {e}")
         })?;
+        if let Some((record, _)) = whose {
+            record.origin.copy.written();
+        }
         // codex P1 + reagent P1 on PR #3523, found independently by both:
         // track this into the CURRENT generation's retry batch, exactly as
         // `send_message`'s `DeliverDirect` branch does. That fix covered the
@@ -250,7 +253,7 @@ impl PersistentSubprocessController {
             // message was taken back (#4401).
             let label = if failure.is_none() && written.len() == 1 { origin } else { None };
             let was_active = (!written.is_empty()).then(|| self.mark_turn_active_locked_from(label));
-            (written, was_active, !inner.deferred_deliveries.is_empty(), failure)
+            (written, was_active, inner.still_queued(), failure)
         };
         // Anything still queued needs a guaranteed way out. Called after EVERY
         // enqueue that leaves the queue non-empty, so it cannot miss a watchdog
@@ -301,7 +304,10 @@ impl PersistentSubprocessController {
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
             let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
-            if !joined {
+            if joined {
+                // Under `inner` still, so the turn can't end before this is known.
+                self.health_monitor.note_written_into_pass();
+            } else {
                 crate::backend::reactive::held_notes::hold(&self.block_id, key, text);
             }
             joined
