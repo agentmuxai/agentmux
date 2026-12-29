@@ -126,9 +126,12 @@ function cloudAccount(muxbus: MuxBusController) {
     return (): CloudSession | null => {
         // A workspace's server has its account from AgentMux Cloud: no person signs in or out here.
         if (!accountSignInOffered()) return { connected: true, valid: true, workspace: true, email: muxbus.status()?.email };
-        return muxbusOnlyLocked(muxbusDelivery())
-            ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
-            : muxbus.status();
+        if (muxbusOnlyLocked(muxbusDelivery())) {
+            return { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined };
+        }
+        const status = muxbus.status();
+        // Delivery can learn that the sign-in was refused before the status does: the tile says it everywhere at once.
+        return status && muxbusDelivery()?.state === "needs_sign_in" ? { ...status, needsReauth: true } : status;
     };
 }
 
@@ -232,7 +235,8 @@ export function useConnectorsState(): ConnectorsState {
         // Reconnect runs in the account's details, which show the browser prompt.
         reconnect: (e) => {
             // AgentMux has one sign-in and no account to pick: Reconnect starts it.
-            if (e.key === "agentmux") void muxbus.connect();
+            // Not while one is waiting: a second would end the first, and take its Cancel with it.
+            if (e.key === "agentmux" && !muxbus.loading()) void muxbus.connect();
             if (e.reconnect) requestReconnect(e.reconnect.id);
             open(e);
             if (e.reconnect) model.setSelectedAccount(e.reconnect);

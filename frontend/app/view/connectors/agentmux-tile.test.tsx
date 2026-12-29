@@ -126,6 +126,11 @@ describe("signed in", () => {
         expect(tile().closest("body")!.textContent).not.toMatch(/review/i);
     });
 
+    it("sits in the same padded panel as the other tiles, so nothing touches its border", async () => {
+        await openTile();
+        expect(document.querySelector(".connector-details > .agentmux-details")).toBeTruthy();
+    });
+
     it("shows the address with the signed-in dot, the gateway and the sign-in's end under Details, and Sign out", async () => {
         rpc.MuxBusStatusCommand.mockResolvedValue({
             ...SIGNED_IN,
@@ -224,6 +229,49 @@ describe("the sign-in has lapsed", () => {
     });
 });
 
+describe("the sign-in, as srv reports it", () => {
+    it("starts one sign-in however often the tile's Reconnect is pressed", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(LAPSED);
+        rpc.MuxBusLoginCommand.mockReturnValue(new Promise(() => {}));
+        render(() => <ConnectorsList />);
+        const reconnect = await screen.findByRole("button", { name: "Reconnect AgentMux" });
+        fireEvent.click(reconnect);
+        await waitFor(() => expect(rpc.MuxBusLoginCommand).toHaveBeenCalledTimes(1));
+        fireEvent.click(screen.queryByRole("button", { name: "Reconnect AgentMux" }) ?? reconnect);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(rpc.MuxBusLoginCommand).toHaveBeenCalledTimes(1);
+    });
+
+    it("says it needs a sign-in everywhere when only message delivery says so", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_IN, delivery: { state: "needs_sign_in", since_ms: 4 } });
+        await openTile();
+        await waitFor(() => expect(line()).toContain(`Needs sign-in again · ${EMAIL}`));
+        for (const id of ["messages", "github", "assistants"]) {
+            expect(state(id), id).toBe("Needs sign-in again");
+            expect(button(id)!.textContent, id).toBe("Sign in");
+        }
+        expect(dot()).toBe("Needs sign-in again");
+    });
+
+    it("asks for no new sign-in when a token has only expired and can renew itself", async () => {
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_IN, valid: false });
+        await openTile();
+        expect(line()).toContain(`Connected · ${EMAIL}`);
+        expect(state("messages")).toBe("Reconnecting");
+        expect(button("messages")!.textContent).toBe("Manage");
+        expect(screen.queryByRole("button", { name: "Reconnect AgentMux" })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();
+    });
+
+    it("asks for the assistants once, however often the status is read again", async () => {
+        await openTile();
+        await waitFor(() => expect(state("assistants")).toBe("Claude, ChatGPT"));
+        for (const since_ms of [10, 11, 12]) acceptMuxbusDelivery({ state: "connected", since_ms });
+        await new Promise((r) => setTimeout(r, 20));
+        expect(rpc.ListAssistantsCommand).toHaveBeenCalledTimes(1);
+    });
+});
+
 describe("the keyring is locked", () => {
     beforeEach(() => {
         const delivery = { state: "keyring_locked", keyring_locked: true, account_email: EMAIL, since_ms: 3 };
@@ -247,12 +295,14 @@ describe("a workspace that gets its account from the Cloud", () => {
         signInOffered.now = false;
     });
 
-    it("offers no sign-in or sign-out, and says messages aren't available", async () => {
+    it("offers no sign-in or sign-out, and says messages and assistants aren't available", async () => {
         await openTile();
         expect(line()).toContain("From this workspace");
         expect(state("messages")).toBe("Not available in this workspace");
         expect(button("messages")).toBeNull();
-        await waitFor(() => expect(state("assistants")).toBe("Claude, ChatGPT"));
+        expect(state("assistants")).toBe("Not available in this workspace");
+        expect(button("assistants")).toBeNull();
+        expect(rpc.ListAssistantsCommand).not.toHaveBeenCalled();
         expect(button("github")!.textContent).toBe("Open");
         expect(signOut()).toBeNull();
         expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();

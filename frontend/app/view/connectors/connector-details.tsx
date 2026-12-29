@@ -113,13 +113,16 @@ export function ConnectorDetails(props: ConnectorDetailsProps): JSX.Element {
         <Show
             when={props.entry().tile.id !== "agentmux"}
             fallback={
-                <AgentMuxDetails
-                    entry={props.entry}
-                    muxbus={props.muxbus}
-                    accounts={props.model.accountsAtom}
-                    openGithub={() => props.openTile("github")}
-                    openAssistants={props.openAssistants}
-                />
+                // The other tiles' panel: the same space inside its border, and the same width.
+                <div class="connector-details">
+                    <AgentMuxDetails
+                        entry={props.entry}
+                        muxbus={props.muxbus}
+                        accounts={props.model.accountsAtom}
+                        openGithub={() => props.openTile("github")}
+                        openAssistants={props.openAssistants}
+                    />
+                </div>
             }
         >
             <div class="connector-details">

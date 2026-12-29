@@ -51,6 +51,8 @@ The App stays in the GitHub tile and Assistants stays a section: the rows state 
 
 No row has its own sign-in. When the sign-in lapses, every row says "Needs sign-in again", and any row's button, like the tile's Reconnect, starts the one sign-in (the rows' buttons read "Sign in" until then). When it succeeds, all rows update together. Sign out is on the account line only, and says what stops: messages, GitHub access for agents, and assistants.
 
+A sign-in needs doing again only when it can no longer work: it was refused, by the status or by message delivery. An access token that has merely expired renews itself; the tile stays connected and Messages says "Reconnecting".
+
 The account line shows the same state as the rows, its dot and word included: a lapsed or locked sign-in never keeps the signed-in dot.
 
 | Case | Rows | Account line |
@@ -59,7 +61,7 @@ The account line shows the same state as the rows, its dot and word included: a 
 | Signed in | As in §3 | Signed-in dot |
 | Needs sign-in again | Each says so | Warning dot, "Needs sign-in again" |
 | Keyring locked | Each says "Keyring locked" | Locked dot, "Keyring locked", and the one Unlock |
-| Workspace account | Messages says it is not available here; GitHub and Assistants show what the workspace has | No Sign out |
+| Workspace account | Messages and Assistants say they are not available here, with no button; GitHub shows what the workspace has | No Sign out |
 
 ## 5. Pull request review
 

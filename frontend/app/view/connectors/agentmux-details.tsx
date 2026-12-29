@@ -5,7 +5,7 @@
 // AgentMux account gives, each with its state and one button, then the account. No row has a sign-in of its own: there
 // is one, and a row that waits on it starts it. The rows state and point; each thing is set up where it already is.
 
-import { createEffect, createSignal, createUniqueId, on, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, on, Show, type Accessor, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { Button, type StatusTone } from "@/app/element/ui";
@@ -51,12 +51,17 @@ const PHASE_WORDS = {
 /** The assistants connected to this AgentMux, read when the rows can say them: `null` before, `false` if unreadable. */
 function useAssistantNames(wanted: Accessor<boolean>): Accessor<string[] | false | null> {
     const [names, setNames] = createSignal<string[] | false | null>(null);
+    // A memo: each read of the status is a new object, and only a change of the answer asks the Cloud again.
+    const asked = createMemo(wanted);
+    let latest = 0;
     createEffect(
-        on(wanted, (yes) => {
+        on(asked, (yes) => {
             if (!yes) return;
+            const mine = ++latest;
+            const show = (next: string[] | false) => mine === latest && setNames(next);
             void RpcApi.ListAssistantsCommand(TabRpcClient, null)
-                .then((list) => setNames([...new Set(list.assistants.map((a) => a.name))]))
-                .catch(() => setNames(false));
+                .then((list) => show([...new Set(list.assistants.map((a) => a.name))]))
+                .catch(() => show(false));
         })
     );
     return names;
@@ -148,7 +153,8 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
         });
     // The rows that read the sign-in say what is wrong with it, instead of what they hold.
     const broken = () => (props.phase === "lapsed" || props.phase === "locked" ? PHASE_WORDS[props.phase]() : null);
-    const assistants = useAssistantNames(() => props.phase === "ok" || props.phase === "workspace");
+    // Not in a workspace: the list needs a person's sign-in, which it doesn't have.
+    const assistants = useAssistantNames(() => props.phase === "ok");
 
     const signInAction = (row: string): TileRowAction => ({
         text: t("connectors.agentmux.signIn"),
@@ -163,14 +169,16 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
             ? signInAction(row)
             : { text, name: t("connectors.agentmux.actionName", { action: text, service: row }), onPress: press };
 
-    const delivery = () => muxbusDelivery()?.state;
+    /** The link is on its way back: srv says so, or the token has expired and renews itself. */
+    const reconnecting = () =>
+        muxbusDelivery()?.state === "reconnecting" || props.muxbus.status()?.valid === false;
     const messagesState = () => {
         if (props.phase === "workspace") return t("connectors.agentmux.notHere");
         if (broken()) return broken()!;
-        if (delivery() === "needs_sign_in") return t("connectors.state.needsSignIn");
-        return delivery() === "reconnecting" ? t("connectors.agentmux.reconnecting") : t("connectors.agentmux.on");
+        return reconnecting() ? t("connectors.agentmux.reconnecting") : t("connectors.agentmux.on");
     };
     const assistantsState = () => {
+        if (props.phase === "workspace") return t("connectors.agentmux.notHere");
         if (broken()) return broken()!;
         const names = assistants();
         if (names === null) return t("connectors.state.checking");
@@ -217,7 +225,11 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
                 state={assistantsState()}
                 open={openRows().has("assistants")}
                 onToggle={() => toggle("assistants")}
-                action={action(assistantsName(), t("connectors.agentmux.open"), props.openAssistants)}
+                action={
+                    props.phase === "workspace"
+                        ? null
+                        : action(assistantsName(), t("connectors.agentmux.open"), props.openAssistants)
+                }
             >
                 <div class="identity-detail-hint">{t("connectors.agentmux.assistantsAbout")}</div>
             </TileRow>

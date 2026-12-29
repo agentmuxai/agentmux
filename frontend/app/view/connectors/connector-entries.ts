@@ -9,7 +9,7 @@ import type { StatusTone } from "@/app/element/ui";
 import { matchesEveryWord } from "@/app/util/fuzzysearch";
 import { accountSearchText, accountStatus, cardStatus, sortAccounts } from "@/app/view/accounts/account-card";
 import { SERVICE_CATALOG, type ServiceTile } from "@/app/view/accounts/accounts-catalog";
-import { isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
+import { muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
 import { googleAddress } from "@/app/view/accounts/google-services";
 import { canReconnect } from "@/app/view/accounts/oauth-account-state";
 import { brandForProvider } from "@/app/view/accounts/provider-brand";
@@ -162,8 +162,11 @@ const withWho = (word: string, who: string | undefined) => (who ? t("connectors.
 
 function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn: boolean } {
     if (s.workspace) return { tone: "ok", state: t("connectors.state.fromWorkspace"), signIn: false };
-    if (isMuxBusSessionOk(s)) return { tone: "ok", state: withWho(t("connectors.state.connected"), s.email), signIn: false };
-    return { tone: "warn", state: withWho(t("connectors.state.needsSignIn"), s.email), signIn: muxbusNeedsSignInAgain(s) || !s.valid };
+    // An expired token that renews itself is still a sign-in: only one that can't work anymore asks for a new one.
+    if (muxbusNeedsSignInAgain(s)) {
+        return { tone: "warn", state: withWho(t("connectors.state.needsSignIn"), s.email), signIn: true };
+    }
+    return { tone: "ok", state: withWho(t("connectors.state.connected"), s.email), signIn: false };
 }
 
 /**
