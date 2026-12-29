@@ -277,6 +277,11 @@ impl PersistentSubprocessController {
         inner.stdin_tx.is_none() && !inner.spawning_in_progress && !inner.drain_claim
     }
 
+    /// Whether a message is held here: written and not begun with, or still to be written.
+    pub(super) fn holds_messages_locked(inner: &PersistentInner) -> bool {
+        inner.sent.has_unbegun() || !inner.deferred_deliveries.is_empty() || !inner.pending_send_messages.is_empty()
+    }
+
     /// Ask this controller to restart itself once the current turn ends,
     /// instead of being torn down and replaced right now.
     ///
@@ -323,8 +328,7 @@ impl PersistentSubprocessController {
         if !self.health_monitor.is_active_turn() {
             // The pane reads as idle between an answer and the CLI's start on what waits.
             let live = inner.stdin_tx.is_some() && !inner.stop_pending;
-            let holds = inner.sent.has_unbegun() || !inner.deferred_deliveries.is_empty() || !inner.pending_send_messages.is_empty();
-            if !live || !holds {
+            if !live || !Self::holds_messages_locked(&inner) {
                 return false;
             }
             drop(inner);

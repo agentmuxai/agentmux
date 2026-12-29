@@ -61,6 +61,8 @@ struct Sent {
     going_back: bool,
     /// The process is being ended with turns still to begin with: what it says from now does not make one of them begun.
     ending: bool,
+    /// The process was ended for a restart srv asked for: see [`SentPrompts::ended_for_restart`].
+    restarted: bool,
 }
 
 impl Sent {
@@ -224,7 +226,13 @@ impl SentPrompts {
         let mut g = self.sent();
         let unbegun = g.unbegun();
         g.ending |= unbegun;
+        g.restarted = true;
         unbegun
+    }
+
+    /// Whether this process was ended for a restart ([`Self::end_for_unbegun`]): what it had not begun with did not end it.
+    pub fn ended_for_restart(&self) -> bool {
+        self.sent().restarted
     }
 
     /// True, and forgotten, if `uuid` is a turn srv wrote.

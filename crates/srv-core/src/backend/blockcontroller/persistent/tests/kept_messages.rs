@@ -13,7 +13,7 @@ use crate::backend::obj::Block;
 /// - "die": ends in the middle of its turn 200 ms after the second message. "begin": so too, but says first that it began with that.
 /// - "end": its turn ends 400 ms after the second message, and it begins with that one right after, in the same write, as Claude
 ///   Code does. "end2": so with two, after the third. "end-tool": and calls a tool. "end-begun": it says that it began before
-///   its turn ends.
+///   its turn ends. "hold2": as "hold", after the third.
 /// - "hold": its turn ends 100 ms after the second message, and it says nothing of that one.
 ///
 /// An interrupt ends the running command: it logs "interrupt" and begins with what waits, as Claude Code does.
@@ -42,10 +42,10 @@ rl.on("line", (line) => {
   if (starting) return;
   uuids.push(m.uuid); life(m.uuid, "queued");
   if (uuids.length === 1) { first = text; life(m.uuid, "started"); }
-  if (uuids.length !== (first === "end2" ? 3 : 2)) return;
+  if (uuids.length !== (first === "end2" || first === "hold2" ? 3 : 2)) return;
   if (first === "begin") life(m.uuid, "started");
   if (first === "die" || first === "begin") setTimeout(() => process.exit(3), 200);
-  if (first === "hold") setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" }), 100);
+  if (first.startsWith("hold")) setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" }), 100);
   if (first.startsWith("end")) setTimeout(() => {
     const line = (o) => JSON.stringify(o) + "\n";
     const began = uuids.slice(1).map((u) => line({ type: "command_lifecycle", command_uuid: u, state: "started" })).join("");
@@ -334,6 +334,47 @@ async fn a_restart_asked_before_the_next_process_can_be_written_to_replaces_noth
     assert!(p.c.request_restart_when_idle(), "installed, and not yet written to");
     p.c.stop_process(false).unwrap();
     assert!(!p.c.request_restart_when_idle(), "a Stop ends the restart");
+}
+
+/// The resend that is given once is for a message that ends its processes. A restart srv asked for neither uses it up nor
+/// is stopped by it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_one_restart_gave_the_next_process_survives_another() {
+    let mut p = Pane::with_resume(true);
+    p.args = vec!["none".into()];
+    p.given(&["hold2"]).await;
+    p.given(&["hold2", "hold"]).await;
+    p.type_in("third");
+    until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
+    p.set("one");
+    assert!(p.c.request_restart_when_idle(), "restarted in place");
+    // The next process begins with "hold", ends that turn, and has not begun with "third".
+    until("the next process to be given both", || p.heard().len() >= 5).await;
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    until("its turn to end", || !p.c.health_monitor.is_active_turn()).await;
+    p.set("two");
+    assert!(p.c.request_restart_when_idle(), "restarted again");
+    until("the last process to be given it", || p.heard().len() >= 6).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(p.heard(), ["hold2", "hold", "third", "hold", "third", "third"]);
+    p.c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
+    crate::backend::blockcontroller::remove_controller_entry_only(&p.c.block_id);
+}
+
+/// A message starts the process in a restart's place, and that start fails: with nothing held, nothing is under way.
+#[test]
+fn a_start_that_fails_in_a_restarts_place_leaves_nothing_under_way() {
+    let p = Pane::new();
+    {
+        let mut inner = p.c.inner.lock().unwrap();
+        inner.restart_pending = true;
+        inner.config_restart_generation = Some(0);
+        inner.stop_watch.restart_under_way = true;
+    }
+    assert!(p.c.request_restart_when_idle(), "under way");
+    let own_seq = p.claim("first");
+    p.c.release_spawn_claim_and_drain_queue(false, p.config(), own_seq);
+    assert!(!p.c.request_restart_when_idle(), "nothing is coming");
 }
 
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.

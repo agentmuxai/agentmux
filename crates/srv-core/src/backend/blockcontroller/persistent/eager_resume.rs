@@ -376,6 +376,19 @@ impl PersistentSubprocessController {
         }
     }
 
+    /// A message's own start failed. In a restart's place, with the old process gone and nothing held, no replacement is coming
+    /// and none is needed here: the window closes, and a later restart may replace the controller. With something held it
+    /// stays, as replacing the controller would lose that; the next start gives it.
+    pub(super) fn close_restart_window_after_failed_start(&self) {
+        let nothing_to_keep = {
+            let inner = self.inner.lock().unwrap();
+            inner.current_pid.is_none() && !Self::holds_messages_locked(&inner)
+        };
+        if nothing_to_keep {
+            self.close_restart_window_without_process();
+        }
+    }
+
     /// End a config restart's quiesce window when no replacement is coming:
     /// with `restart_pending` (and the restart's own `stop_pending`) left set,
     /// `deferred_must_wait_locked` holds every queued delivery forever and the
