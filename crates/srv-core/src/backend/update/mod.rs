@@ -20,6 +20,7 @@ pub mod rollback;
 pub mod signature;
 pub mod signed_source;
 pub mod unpack;
+pub mod unsaved_files;
 
 /// Get the updater ready and start its background check (`check::init`, `auto::spawn`).
 pub fn init(event_bus: std::sync::Arc<crate::backend::eventbus::EventBus>, config: std::sync::Arc<crate::backend::wconfig::ConfigState>) {
