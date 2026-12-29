@@ -38,6 +38,11 @@ export function updateAutocomplete(c: ComposerCtx): void {
     }
 }
 
+/** Keep what the box holds as the agent's draft in srv; not while the stored one is unread, which that would replace. */
+function keepDraft(c: ComposerCtx, text: string): void {
+    if (c.historyAgent && !c.storedUnread) saveAgentDraft(c.historyAgent, text);
+}
+
 /**
  * Every programmatic composer write goes through here (Esc-clear, undo-restore, history recall,
  * ghost-text accept, autocomplete accept, voice). Persisting here, not just on input, means an
@@ -49,7 +54,7 @@ export function writeComposerValue(c: ComposerCtx, text: string): void {
     if (!ta) return;
     ta.value = text;
     if (c.draftBlockId) setComposerDraft(c.draftBlockId, text);
-    if (c.historyAgent) saveAgentDraft(c.historyAgent, text);
+    keepDraft(c, text);
 }
 
 export function acceptCompletion(c: ComposerCtx, cmd: SlashCommand): void {
@@ -98,7 +103,7 @@ export function handleInput(c: ComposerCtx): void {
     c.escClearedDraft = null;
     // Persist the draft synchronously (a Map.set needs no debounce, and must not depend on the optional onTyping).
     if (c.draftBlockId && ta) setComposerDraft(c.draftBlockId, ta.value);
-    if (c.historyAgent && ta) saveAgentDraft(c.historyAgent, ta.value);
+    if (ta) keepDraft(c, ta.value);
     markStart("agent-keystroke");
     updateAutocomplete(c);
     c.setIsBangCmd(isBangCommand(ta?.value ?? ""));
@@ -237,12 +242,17 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
         updateAutocomplete(c);
     };
     const fromAgent = async (agent: string, own: string) => {
+        c.storedUnread = true;
         // A write of this window's still waiting goes first: read before it, the stored draft would be behind the box.
         await flushAgentDraft(agent);
         const stored = await agentDraft(agent);
+        c.storedUnread = false;
         const ta = c.textarea();
         // A box that is gone leaves it to the one that is there now, and would write over what that one holds.
-        if (!stored || !ta?.isConnected) return;
+        if (!ta?.isConnected) return;
+        // What was typed or sent while the answer was out is written now.
+        if (ta.value !== own) saveAgentDraft(agent, ta.value);
+        if (!stored) return;
         // Beside text of this window's own, only what stands behind that text in the stored draft is new.
         const kept = own.trimEnd();
         const added = !kept ? stored.text : stored.text.startsWith(`${kept}\n\n`) ? stored.text.slice(kept.length + 2) : "";

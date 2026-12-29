@@ -52,9 +52,9 @@ vi.mock("./attachments/attachment-draft", () => ({
     }),
 }));
 
-import { resetAgentInputHistoryForTests } from "./agent-input-history";
+import { flushAgentDraft, resetAgentInputHistoryForTests } from "./agent-input-history";
 import { noteComposerOpenedWith, useComposerRestore } from "./composer-restore";
-import { restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
+import { handleInput, restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
 import type { ComposerCtx } from "./components/composer-context";
 import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "./reload-persistence";
 import { registerReturnedWords } from "./returned-words";
@@ -83,6 +83,7 @@ function openBox(): HTMLTextAreaElement {
     } as unknown as ComposerCtx;
     createRoot((dispose) => {
         useComposerRestore(HERE, () => (ta.isConnected ? ta : undefined), (text) => setComposerValue(c, text));
+        ta.addEventListener("input", () => handleInput(c));
         restoreDraftOnMount(c);
         cleanups.push(() => (dispose(), ta.remove()));
     });
@@ -260,6 +261,27 @@ describe("the message box of a pane that comes back with its own copy", () => {
         expect(ta.value).toBe(after);
         expect([ta.selectionStart, ta.selectionEnd]).toEqual([1, 1]);
         expect(getComposerDraft(HERE)).toBe(after);
+    });
+
+    it.each([
+        ["first", "X\n\nfirst"],
+        ["", "X"],
+    ])("writes nothing over the stored draft before it has read it: %j", async (stored, after) => {
+        let answer = () => {};
+        hub.answer = new Promise((r) => (answer = r));
+        hub.draft = stored;
+        const ta = openBox();
+        await settled();
+        ta.value = "X";
+        ta.dispatchEvent(new Event("input"));
+        // What the timer of a draft write does, half a second later.
+        void flushAgentDraft("uid-a");
+        await settled();
+        expect(hub.draft).toBe(stored);
+        answer();
+        await settled();
+        await flushAgentDraft("uid-a");
+        expect(hub.draft).toBe(after);
     });
 
     it.each(["half typed", "half typed and more", "something else"])("stays as it is when nothing was added to it: %s", async (copy) => {
