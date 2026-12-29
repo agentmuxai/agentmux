@@ -19,6 +19,7 @@
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { clearUpgradeStarted, noteUpgradeStarted } from "@/app/store/headless-upgrade";
+import { isOperatorProofSettled, operatorProofReady } from "@/app/store/operator-proof";
 import { serverCapIs } from "@/app/store/server-caps";
 import { createEffect, createSignal, onCleanup } from "solid-js";
 
@@ -110,6 +111,8 @@ export function clearStaleRestarting(): void {
 
 /** Ask srv for the status now (a window opened after the last event). */
 export async function loadAppUpdate(): Promise<void> {
+    // srv tells only the proven window what a restart stops, so an answer asked for before the proof would leave it out.
+    if (!isOperatorProofSettled()) await operatorProofReady();
     try {
         acceptAppUpdate(await RpcApi.AppUpdateStatusCommand(TabRpcClient));
     } catch {

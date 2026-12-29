@@ -18,18 +18,29 @@
 use super::*;
 
 pub fn register(engine: &Arc<WshRpcEngine>, _state: &AppState) {
-    engine.register_typed(COMMAND_APP_UPDATE_STATUS, move |_req: Option<NoArgsReq>, _ctx| async move {
-        Ok::<_, String>(crate::backend::update::check::current_status())
+    engine.register_typed(COMMAND_APP_UPDATE_STATUS, move |_req: Option<NoArgsReq>, ctx: RpcContext| async move {
+        Ok::<_, String>(as_seen_by(crate::backend::update::check::current_status(), &ctx).await)
     });
     // Read-only, and rate-limited inside: anyone may ask.
-    engine.register_typed(COMMAND_APP_UPDATE_CHECK, move |_req: Option<NoArgsReq>, _ctx| async move {
-        crate::backend::update::check::check_now().await
+    engine.register_typed(COMMAND_APP_UPDATE_CHECK, move |_req: Option<NoArgsReq>, ctx: RpcContext| async move {
+        let status = crate::backend::update::check::check_now().await?;
+        Ok::<_, String>(as_seen_by(status, &ctx).await)
     });
     engine.register_typed(COMMAND_APP_UPGRADE_REQUESTS, move |_req: Option<NoArgsReq>, _ctx| async move {
         Ok::<_, String>(crate::backend::upgrade_request::UpgradeRequestsEvent {
             requests: crate::backend::upgrade_request::list(),
         })
     });
+}
+
+/// `status` as the connection may see it: the person's window gets all of it, any other connection (an agent's, or one that
+/// only holds the instance key) what an agent is told, without the person's terminal commands.
+async fn as_seen_by(status: crate::backend::update::check::AppUpdateStatus, ctx: &RpcContext) -> crate::backend::update::check::AppUpdateStatus {
+    if ctx.operator_only("read what a restart stops").is_ok() {
+        status
+    } else {
+        crate::backend::update::restart::for_an_agent(status).await
+    }
 }
 
 /// The user's click in the version panel, relayed by the host.
@@ -254,6 +265,38 @@ mod tests {
         let status = resp.status();
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
         (status, serde_json::from_slice(&body).unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn only_the_persons_window_is_answered_with_what_a_restart_stops() {
+        use super::as_seen_by;
+        use crate::backend::rpc_types::RpcContext;
+        use crate::backend::update::check::{current_status, DownloadStatus};
+        const TYPED: &str = "Terminal: `deploy --token abc`";
+        let waiting = || {
+            let mut status = current_status();
+            status.download = Some(DownloadStatus {
+                version: "0.60.55".into(),
+                state: "waiting".into(),
+                received: 0,
+                total: 0,
+                error: None,
+                folder: None,
+                installer: None,
+                waiting_for: 1,
+                waiting_on: Vec::new(),
+                stopping: vec![TYPED.to_string()],
+                not_confirmed_at: None,
+                not_confirmed: None,
+                ready_at: None,
+            });
+            status
+        };
+        let told = |status: crate::backend::update::check::AppUpdateStatus| status.download.unwrap().stopping.iter().any(|l| l == TYPED);
+        let agent = RpcContext { agent_id: "agent9".to_string(), ..Default::default() };
+        assert!(!told(as_seen_by(waiting(), &agent).await), "an agent's connection");
+        assert!(!told(as_seen_by(waiting(), &RpcContext::default()).await), "a connection that only holds the instance key");
+        assert!(told(as_seen_by(waiting(), &RpcContext::operator_for_tests()).await), "the person's window");
     }
 
     // §4.1: the version panel's clicks come only through the host. The
