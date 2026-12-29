@@ -15,3 +15,11 @@ pub fn opening(what: &str) {
     #[cfg(not(any(test, feature = "test-support")))]
     let _ = what;
 }
+
+/// [`opening`], for a socket at `ip`: one at an address of this computer only is nobody else's to reach.
+#[inline]
+pub fn opening_at(ip: std::net::IpAddr, what: &str) {
+    if !ip.is_loopback() {
+        opening(what);
+    }
+}

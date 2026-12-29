@@ -355,8 +355,7 @@ fn query_peers_concurrently<'a>(
 }
 
 pub struct LanDiscovery {
-    /// None only in tests, which need the rest of it and no sockets.
-    daemon: Option<ServiceDaemon>,
+    daemon: Option<ServiceDaemon>, // None only in tests, which need the rest of it and no sockets
     instances: Arc<RwLock<HashMap<String, LanInstance>>>,
     instance_id: String,
     event_bus: Arc<EventBus>,
@@ -922,8 +921,7 @@ impl LanDiscovery {
     /// requires no special socket option on the receiving end) and replies
     /// with a plain unicast send back to the probe's source address.
     async fn udp_responder_loop(self: Arc<Self>, cancel_rx: oneshot::Receiver<()>) {
-        self.udp_responder_loop_on((Ipv4Addr::UNSPECIFIED, UDP_DISCOVERY_PORT), UDP_RESPONDER_RETRY, cancel_rx)
-            .await;
+        self.udp_responder_loop_on((Ipv4Addr::UNSPECIFIED, UDP_DISCOVERY_PORT), UDP_RESPONDER_RETRY, cancel_rx).await;
     }
 
     /// [`Self::udp_responder_loop`] on a given address, port and retry interval, so a
@@ -935,9 +933,7 @@ impl LanDiscovery {
         mut cancel_rx: oneshot::Receiver<()>,
     ) {
         let mut retrying = false;
-        if !ip.is_loopback() {
-            super::reachable::opening("the UDP discovery responder");
-        }
+        super::reachable::opening_at(ip.into(), "the UDP discovery responder");
         let socket = loop {
             match UdpSocket::bind((ip, port)).await {
                 Ok(s) => break s,

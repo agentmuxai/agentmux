@@ -623,9 +623,7 @@ impl LanListenerSupervisor {
     }
 
     fn bind_std(ip: std::net::IpAddr, port: u16) -> std::io::Result<std::net::TcpListener> {
-        if !ip.is_loopback() {
-            super::reachable::opening("a LAN listener");
-        }
+        super::reachable::opening_at(ip, "a LAN listener");
         let l = std::net::TcpListener::bind((ip, port))?;
         l.set_nonblocking(true)?;
         Ok(l)
