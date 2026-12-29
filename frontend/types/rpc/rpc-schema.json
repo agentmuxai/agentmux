@@ -2581,6 +2581,25 @@
     }
   },
   {
+    "command": "bookmarks.add",
+    "request": "agentmux_srv_core::backend::rpc_types::misc::CommandBookmarksAddData",
+    "requestName": "CommandBookmarksAddData",
+    "requestTs": {
+      "imports": [
+        "CommandBookmarksAddData"
+      ],
+      "name": "CommandBookmarksAddData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::misc::BookmarksResult",
+    "responseName": "BookmarksResult",
+    "responseTs": {
+      "imports": [
+        "BookmarksResult"
+      ],
+      "name": "BookmarksResult"
+    }
+  },
+  {
     "command": "bookmarks.list",
     "request": "agentmux_srv_core::backend::rpc_types::misc::CommandBookmarksListData",
     "requestName": "CommandBookmarksListData",
@@ -2600,14 +2619,14 @@
     }
   },
   {
-    "command": "bookmarks.set",
-    "request": "agentmux_srv_core::backend::rpc_types::misc::CommandBookmarksSetData",
-    "requestName": "CommandBookmarksSetData",
+    "command": "bookmarks.remove",
+    "request": "agentmux_srv_core::backend::rpc_types::misc::CommandBookmarksRemoveData",
+    "requestName": "CommandBookmarksRemoveData",
     "requestTs": {
       "imports": [
-        "CommandBookmarksSetData"
+        "CommandBookmarksRemoveData"
       ],
-      "name": "CommandBookmarksSetData"
+      "name": "CommandBookmarksRemoveData"
     },
     "response": "agentmux_srv_core::backend::rpc_types::misc::BookmarksResult",
     "responseName": "BookmarksResult",
