@@ -73,8 +73,9 @@ async fn a_person_paired_here_is_on_the_people_page_and_leaves_it_on_unpair() {
 #[tokio::test]
 async fn what_someone_sent_to_an_agent_on_its_way_is_dropped_on_unpair_and_on_remove() {
     let _turn = TURN.lock().await;
-    let (state, _d, _wan) = install();
     for (n, remove) in [(186, false), (187, true)] {
+        // A machine of its own for each: here, another computer paired after the first would be a person of its own.
+        let (state, _d, _wan) = install();
         let (id, _) = make_pairing(&state, Relation::Other, n, PAT).await;
         let (agent, pane) = (format!("uid-{id}"), format!("pane-{id}"));
         let leaving = Leaving::start(&agent, &pane, "new-pane");
@@ -238,7 +239,7 @@ async fn a_message_that_waited_is_refused_once_the_person_is_removed() {
     assert!(still_stands(&state, &req).is_err());
 }
 
-/// Paired again, a computer can come back as a new entry. The open page is told of each change to a pairing, and Remove
+/// A computer paired afterwards is an entry of its own. The open page is told of each change to a pairing, and Remove
 /// on the old entry answers that it removed nothing.
 #[tokio::test]
 async fn a_change_of_pairing_is_told_to_the_page_and_the_old_entry_removes_nothing() {
@@ -261,11 +262,11 @@ async fn a_change_of_pairing_is_told_to_the_page_and_the_old_entry_removes_nothi
     ops::end(&state, &id, "peer").unwrap();
     assert!(count() > 0, "the end of a pairing");
 
-    make_pairing(&state, Relation::Other, 192, KIT).await;
+    let (other, _) = make_pairing(&state, Relation::Other, 193, KIT).await;
     let out = call(&state, COMMAND_PEOPLE_REMOVE, json!({ "person_id": PAT })).await.unwrap();
     assert_eq!(out["done"], false);
     assert!(listed(&state, KIT));
-    assert!(wan.lan_pairing_get(&id).unwrap().is_some(), "the new pairing is not touched");
+    assert!(wan.lan_pairing_get(&other).unwrap().is_some(), "the new pairing is not touched");
 }
 
 /// An agent of this computer named `name`, as the picker offers it. Returns its id and the name it signs as.

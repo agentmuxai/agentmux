@@ -430,9 +430,12 @@ jobs:
     # which a stalled one cannot). A runner that is gone ignores the step's limit too, and the service ends the job about
     # 10 minutes after this one (2026-12-21 and 22: four queue runs at 55 minutes), so keep this as low as the step allows.
     # 2026-11-13: nine stalls ran to 50 + 5 minutes, the queue 19 deep behind them.
+    # The core half of the Ubuntu leg gets 27 in the queue, not 38 (2026-12-29: its 29 queue runs since the compile's
+    # memory ceiling became 12 GB took 14.0 minutes at most, compiling 7.1 to 12.7, everything else 2 at most). It is over
+    # its build step's 21 and its tests' 4, and a runner that is gone is given up about 11 minutes sooner.
     # Windows leg: 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
     # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && 38 || 155) || 25 }}
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && (needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 27 || 38) || 155) || 25 }}
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -648,10 +651,11 @@ jobs:
           # whole 13; a retry after a first attempt that ran its full 25 gets about 6 and is ended by the step, because an
           # entry that slow is better taken out of the queue than left in front of it. The step's limit is over the first
           # attempt and the job's (above) is over both steps', so a stall is ended by the script or a step and not by the
-          # job.
-          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 1500 || 2400 }}
+          # job. The core half in the queue compiles less: its first attempt is ended at 17, a third over the slowest of
+          # 29 queue runs (12.7 minutes, 2026-12-29), and its step at 21.
+          CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 1020 || 1500) || 2400 }}
           CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 780 || 1800 }}
-        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && 31 || 72 }}
+        timeout-minutes: ${{ needs.changes.outputs.queue == 'true' && (matrix.half == 'core' && 21 || 31) || 72 }}
         # The build's warnings go to a file for the ts-rs check below, which used
         # to read them off a separate `cargo check`; pipefail keeps a failing
         # build or test failing the step.
