@@ -18,6 +18,7 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { playShutdownPendingTone } from "@/app/notification/sound/sound-service";
 import { PaneRow } from "../components/PaneRow";
 import { createLostPresses } from "../lost-presses";
+import { PRESS_ANSWER_MS } from "@/app/util/press-answer";
 import {
     EVENT_SHUTDOWN_PENDING,
     EVENT_SHUTDOWN_PENDING_CLEARED,
@@ -109,7 +110,7 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
         if (!p || keeping() || closing()) return;
         setKeeping(true);
         lost.clear(p.request_id);
-        RpcApi.AgentShutdownKeepCommand(TabRpcClient, { blockid: props.blockId, request_id: p.request_id })
+        RpcApi.AgentShutdownKeepCommand(TabRpcClient, { blockid: props.blockId, request_id: p.request_id }, { timeout: PRESS_ANSWER_MS })
             .then((res) => {
                 // `too_late`: the shutdown has begun; the close log takes over.
                 if (res?.outcome === "kept_by_user" || res?.outcome === "too_late") setPending(null);
@@ -126,7 +127,7 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
         if (!p || keeping() || closing()) return;
         setClosing(true);
         lost.clear(p.request_id);
-        RpcApi.AgentShutdownNowCommand(TabRpcClient, { blockid: props.blockId, request_id: p.request_id })
+        RpcApi.AgentShutdownNowCommand(TabRpcClient, { blockid: props.blockId, request_id: p.request_id }, { timeout: PRESS_ANSWER_MS })
             .then((res) => {
                 // `too_late`: it was kept or has begun; the cleared event settles the banner.
                 if (res?.outcome === "too_late") setClosing(false);

@@ -19,6 +19,8 @@ import { Clipped, secondsLeft } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { Slotted } from "./slotted";
 import "./vault-request-card.scss";
+import { reasonText } from "@/app/util/error-code";
+import { isNoAnswer } from "@/app/util/press-answer";
 import { t } from "@/app/i18n/i18n";
 
 function Countdown(props: { use: UseRequest }): JSX.Element {
@@ -36,14 +38,14 @@ export function VaultRowAsks(props: { agent?: string }): JSX.Element {
     const first = () => uses()[0]?.entry_label ?? asks()[0]?.label ?? "";
     // Only what this line shows: a request asked in a pane on screen is answered there.
     // What a Deny that did not arrive was about, and why. Shown while any of it still waits.
-    const [lost, setLost] = createSignal<{ why: string; ids: string[] }>();
+    const [lost, setLost] = createSignal<{ line: string; ids: string[] }>();
     const deny = async () => {
         setLost(undefined);
         const ids = [...uses(), ...asks()].map((r) => r.id);
-        const why = await denyAsks(uses(), asks());
-        if (why) setLost({ why, ids });
+        const failure = await denyAsks(uses(), asks());
+        if (failure) setLost({ line: isNoAnswer(failure) ? t("vaultDeny.noAnswer") : t("vaultDeny.failed", { reason: reasonText(failure) }), ids });
     };
-    const notDenied = () => ([...uses(), ...asks()].some((r) => lost()?.ids.includes(r.id)) ? lost()!.why : undefined);
+    const notDenied = () => ([...uses(), ...asks()].some((r) => lost()?.ids.includes(r.id)) ? lost()!.line : undefined);
     return (
         <Show when={count() > 0}>
             <span class="vault-row-asks" data-operator-only data-testid="vault-row-asks">
@@ -69,9 +71,9 @@ export function VaultRowAsks(props: { agent?: string }): JSX.Element {
                     {t("vaultRowAsks.answer")}
                 </Button>
                 <Show when={notDenied()}>
-                    {(why) => (
+                    {(line) => (
                         <span class="vault-row-asks-failed" role="alert">
-                            {t("vaultDeny.failed", { reason: why() })}
+                            {line()}
                         </span>
                     )}
                 </Show>

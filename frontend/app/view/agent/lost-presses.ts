@@ -6,6 +6,7 @@
 import { createSignal } from "solid-js";
 import { t } from "@/app/i18n/i18n";
 import { reasonText } from "@/app/util/error-code";
+import { isNoAnswer } from "@/app/util/press-answer";
 
 export function createLostPresses() {
     // By request id: the line its row shows.
@@ -15,6 +16,9 @@ export function createLostPresses() {
         clear: (id: string) => setLines(({ [id]: _gone, ...rest }) => rest),
         /** `action` is the label of the button that was pressed. */
         say: (id: string, action: string, e: unknown) =>
-            setLines((all) => ({ ...all, [id]: t("countdown.didNotGoThrough", { action, reason: reasonText(e) }) })),
+            setLines((all) => ({
+                ...all,
+                [id]: isNoAnswer(e) ? t("countdown.noAnswer", { action }) : t("countdown.didNotGoThrough", { action, reason: reasonText(e) }),
+            })),
     };
 }

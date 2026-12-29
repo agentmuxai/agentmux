@@ -21,6 +21,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { PaneRow } from "../components/PaneRow";
 import { createLostPresses } from "../lost-presses";
+import { PRESS_ANSWER_MS } from "@/app/util/press-answer";
 import { countdownText, dropCountdown, secondsLeft, useSensitiveCountdowns } from "./sensitive-pending";
 import { useSensitiveNotes, type SensitiveNote } from "./sensitive-unknown";
 import { t } from "@/app/i18n/i18n";
@@ -70,7 +71,7 @@ export const SensitiveBanner = (): JSX.Element => {
         if (deciding().includes(requestId)) return;
         setDeciding((ids) => [...ids, requestId]);
         lost.clear(requestId);
-        RpcApi.SensitiveDecideCommand(TabRpcClient, { request_id: requestId, decision })
+        RpcApi.SensitiveDecideCommand(TabRpcClient, { request_id: requestId, decision }, { timeout: PRESS_ANSWER_MS })
             .then((res) => {
                 // `too_late`: it has begun or ended. After a veto srv's events say when it is recorded, here as in every pane.
                 if (res?.outcome === "too_late") dropCountdown(requestId);

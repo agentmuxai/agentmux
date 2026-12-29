@@ -24,6 +24,8 @@ const vault = async (op: string): Promise<unknown> => {
     if (op === "list") return { entries: [], problem: null, requests: [], uses: [use], accounts: {}, backend: "keychain" };
     if (op === "answer_use") {
         h.denied++;
+        // A server that hangs: the call never ends.
+        if (!h.refusal) return new Promise(() => {});
         throw new Error(h.refusal);
     }
     return {};
@@ -55,4 +57,22 @@ it("a Deny that did not arrive says so while the countdown runs", async () => {
 it("a use already answered elsewhere is not a lost Deny", async () => {
     await deny("that request is no longer waiting");
     expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("a Deny with no answer says the use may still go ahead, and can be pressed again", async () => {
+    h.refusal = "";
+    await refreshVault();
+    render(() => <VaultRowAsks agent="Builder" />);
+    vi.useFakeTimers();
+    try {
+        fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+        expect(screen.queryByRole("alert")).toBeNull();
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(screen.getByRole("alert").textContent).toBe("No answer to Deny yet, so it may still go ahead. Press it again.");
+        fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(h.denied).toBe(2);
+    } finally {
+        vi.useRealTimers();
+    }
 });

@@ -367,4 +367,14 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         await flush();
         expect(screen.getByText(/“Don't upgrade” didn't go through\. Press it again\. \(the backend went away\)/)).toBeTruthy();
     });
+
+    it("waits a few seconds for a veto, then says there is no answer yet", async () => {
+        decide.mockRejectedValue(new Error("EC-TIME: timeout waiting for response"));
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Don't upgrade"));
+        await flush();
+        expect(decide.mock.calls[0][2]).toEqual({ timeout: 5_000 });
+        expect(screen.getByText(/No answer to “Don't upgrade” yet\. Press it again\./)).toBeTruthy();
+    });
 });
