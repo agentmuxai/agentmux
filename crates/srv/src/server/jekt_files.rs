@@ -597,7 +597,13 @@ pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
     if let Err(answer) = super::lan_gate::jekt::late(state, auth_via, &mut req).await { return answer; }
     moved_sender::settle(state, auth_via, &mut req);
     verify_cross_channel_signature(state, &mut req);
-    let mut replay = replay::reserve(&mut req, agentmux_common::time::now_secs());
+    let mut replay = match Box::pin(replay::reserve_in_turn(&mut req)).await {
+        Ok(replay) => replay,
+        Err(answer) => return answer,
+    };
+    if replay.is_redelivery() {
+        return already_delivered(&req); // sent again by a sender that did not hear how it ended: not delivered again
+    }
     req.route_unsigned_target();
     resolve_transcript_request_tier_fields(&state.mstore, &mut req);
 
