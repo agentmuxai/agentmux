@@ -233,7 +233,8 @@ fn redo_after_unlock(mstore: &Arc<Store>, identity_store: &Arc<Store>, transcrip
     });
 }
 
-/// After seeding, before anything can sign in: a shared database that is there and did not open.
+/// After seeding, before anything can sign in: a shared database that is there and did not open, or a shared folder this srv
+/// has given up, whose databases have no path here.
 fn guard_missing_shared_stores(mstore: &Arc<Store>, shared_store: &Option<Arc<Store>>, identity_store: &Arc<Store>) {
     guard_stand_in(
         mstore,
@@ -502,6 +503,26 @@ mod tests {
         std::fs::create_dir_all(root.path().join("shared")).unwrap();
         let (work, _, hosts) = open_host_work_stores(&own, Some(own_jobs));
         assert!(hosts && !Arc::ptr_eq(&work, &own), "the machine's queue");
+    }
+
+    /// A second AgentMux of another version runs without the shared folder until it is restarted alone. A sign-in saved in its
+    /// channel's own store is not in the database the next start opens, so it is refused with the reason, not taken.
+    #[test]
+    fn an_account_is_not_taken_by_a_srv_that_gave_the_shared_folder_up() {
+        let _guard = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = tempfile::tempdir().unwrap();
+        let _env = EnvRestore::set(&[("AGENTMUX_HOME_OVERRIDE", Some(root.path()))]);
+        let refusal = |deferred: bool| {
+            let channel = Arc::new(Store::open_in_memory().unwrap());
+            registry::shared_guard::FORCE_DEFERRED.with(|f| f.set(deferred));
+            // What a start has when neither shared database was opened.
+            guard_missing_shared_stores(&channel, &None, &channel);
+            registry::shared_guard::FORCE_DEFERRED.with(|f| f.set(false));
+            let saved = channel.agent_credential_save("agent", "client", "secret", "https://example.com/token");
+            saved.expect_err("the sign-in would be gone at the next start").to_string()
+        };
+        assert!(refusal(false).contains("could not open your accounts database"), "databases that did not open");
+        assert!(refusal(true).contains("another version is using your accounts"), "a folder given up");
     }
 
     /// `migrate` works on the folder whose `db/` the daemon opens, so the

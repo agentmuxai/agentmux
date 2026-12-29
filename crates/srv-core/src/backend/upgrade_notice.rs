@@ -302,6 +302,7 @@ pub fn init(store: Arc<crate::backend::storage::store::Store>) {
         let dir = paths.instance_dir.clone();
         let now = agentmux_common::time::now_ms();
         let upgraded = observe_start(&dir, env!("CARGO_PKG_VERSION"), now);
+        crate::migrations::carry_started::mark_started(&paths.data_dir);
         let _ = STARTED.set(Started {
             version: env!("CARGO_PKG_VERSION").to_string(),
             upgraded_from: upgraded.as_ref().filter(|u| u.at_ms == now).map(|u| u.from.clone()),
