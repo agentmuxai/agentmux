@@ -40,6 +40,7 @@
 use serde::Serialize;
 
 use crate::backend::blockcontroller;
+use crate::backend::process_tracker::registry::AgentProcessRegistry;
 pub(crate) use crate::backend::work_claims::release_claims;
 use crate::backend::storage::work_queue::work_state;
 use crate::backend::work_claims::claims_held_by;
@@ -813,25 +814,10 @@ async fn close_cli(
     // 4b. What it started gets the same chance: SIGTERM to its whole tree,
     //     then a short wait, before the release below kills what's left.
     terminate_members(state, block_id, deadline).await;
-    // 5. Only now drop the process tracker — anything the agent itself
-    //    started dies with it, but the agent got to exit first. Whatever is
-    //    still alive at this point is what the release kills.
-    let alive: std::collections::HashSet<u32> =
-        state.process_tracker.list_block(block_id).into_iter().map(|p| p.pid).collect();
-    blockcontroller::release_block_processes(block_id);
-    for p in &before.processes {
-        let killed = alive.contains(&p.pid);
-        publish_shutdown(
-            state,
-            block_id,
-            "process",
-            process_line(&p.command, p.pid, killed),
-            process_extra(p.pid, &p.command, if killed { "killed" } else { "stopped" }),
-        );
-    }
-    // 5b. Verify: everything in the snapshot is gone, else force it once
-    //     more and report what's left.
-    let mut survivors = verify_gone(&before.processes).await;
+    let ending = release_processes(state, block_id, before);
+    // 5b. Verify: everything in the snapshot that was to end is gone, else
+    //     force it once more and report what's left.
+    let mut survivors = verify_gone(&ending, &state.process_tracker).await;
     for p in &survivors {
         publish_shutdown(
             state,
@@ -845,6 +831,9 @@ async fn close_cli(
     //     (started through systemd or launchd, or a best-effort miss).
     //     Reported, not killed: it may be an app the agent opened for the user.
     for p in escaped(block_id, &survivors, before.container.is_some()).await {
+        if state.process_tracker.was_left_running(p.pid) {
+            continue;
+        }
         publish_shutdown(
             state,
             block_id,
@@ -881,6 +870,32 @@ async fn close_cli(
         "agent_shutdown"
     );
     survivors
+}
+
+/// Step 5 of [`close_cli`]: release the block's processes and say what that
+/// ended. Returns what was to end, for the verify step.
+fn release_processes(state: &AppState, block_id: &str, before: &AgentResources) -> Vec<agent_resources::ProcessEntry> {
+    // 5. Only now drop the process tracker — anything the agent itself
+    //    started dies with it, but the agent got to exit first. Whatever is
+    //    still alive at this point is what the release kills.
+    let alive: std::collections::HashSet<u32> =
+        state.process_tracker.list_block(block_id).into_iter().map(|p| p.pid).collect();
+    // From a terminal the person opened, this leaves the programs with windows running: what it left is no survivor,
+    // to be ended below or listed.
+    state.process_tracker.remove(block_id);
+    blockcontroller::release_block_processes(block_id);
+    let ending: Vec<_> = before.processes.iter().filter(|p| !state.process_tracker.was_left_running(p.pid)).cloned().collect();
+    for p in &ending {
+        let killed = alive.contains(&p.pid);
+        publish_shutdown(
+            state,
+            block_id,
+            "process",
+            process_line(&p.command, p.pid, killed),
+            process_extra(p.pid, &p.command, if killed { "killed" } else { "stopped" }),
+        );
+    }
+    ending
 }
 
 /// The longest wait after SIGTERM to what an agent started; never past the
@@ -956,19 +971,27 @@ const VERIFY_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 /// Spec §6.2 step 8: wait for every process in the snapshot to be gone. Any
 /// still running (same PID and start time) gets one forced kill of its tree;
 /// whatever is left after that is returned. Never kills a PID the OS has
-/// reused: `survivors` re-checks the start time right before the kill.
-async fn verify_gone(before: &[agent_resources::ProcessEntry]) -> Vec<agent_resources::ProcessEntry> {
+/// reused: `survivors` re-checks the start time right before the kill. Nor one
+/// a closed terminal left running, or what that started: the kill's tree stops
+/// there. It asks at the kill, so a second teardown of the pane, which finds the
+/// tracker already taken, learns of them too.
+async fn verify_gone(before: &[agent_resources::ProcessEntry], registry: &std::sync::Arc<AgentProcessRegistry>) -> Vec<agent_resources::ProcessEntry> {
     if before.is_empty() {
         return Vec::new();
     }
     let mut left = wait_gone(before.to_vec()).await;
+    left.retain(|p| !registry.was_left_running(p.pid));
     if left.is_empty() {
         return left;
     }
     for p in &left {
         tracing::warn!(pid = p.pid, command = %p.command, "agent_teardown: forcing a survivor");
         let (pid, started) = (p.pid, p.started_at_ms);
-        let _ = tokio::task::spawn_blocking(move || agent_resources::kill_tree_if_same_process(pid, started)).await;
+        let registry = registry.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            agent_resources::kill_tree_sparing(pid, started, &|pid| registry.was_left_running(pid))
+        })
+        .await;
     }
     left = wait_gone(left).await;
     left
