@@ -48,6 +48,16 @@ impl Store {
         }
         Ok(())
     }
+
+    /// The words an account save is refused with here, once [`refuse_account_saves`](Self::refuse_account_saves) has been
+    /// asked. For a save that writes something else first, and would fail there with words of its own.
+    pub fn account_save_refusal(&self) -> Option<&'static str> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let trigger: String = conn
+            .query_row("SELECT sql FROM sqlite_temp_master WHERE name = 'stand_in_INSERT_db_accounts'", [], |row| row.get(0))
+            .ok()?;
+        [STAND_IN_REFUSAL, GIVEN_UP_REFUSAL].into_iter().find(|why| trigger.contains(why))
+    }
 }
 
 #[cfg(test)]
@@ -82,6 +92,18 @@ mod tests {
         );
         store.agent_credential_delete("kept").unwrap();
         assert!(store.agent_credential_load("kept").unwrap().is_none());
+    }
+
+    /// A stand-in has no Vault tables, so an API key would fail on the Vault's write before it reached the refusal.
+    #[test]
+    fn an_api_key_is_refused_with_the_same_words() {
+        for why in [STAND_IN_REFUSAL, GIVEN_UP_REFUSAL] {
+            let store = Store::open_in_memory().unwrap();
+            assert_eq!(store.account_save_refusal(), None);
+            store.refuse_account_saves(why).unwrap();
+            let refused = crate::backend::vault::account_key::create(&store, "acct", "openai", "work", "sk-test");
+            assert_eq!(refused.err().as_deref(), Some(why));
+        }
     }
 
     #[test]
