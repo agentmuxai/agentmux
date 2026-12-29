@@ -272,13 +272,15 @@ fn busy_now() -> Vec<Busy> {
 pub(super) struct Skip {
     pub agents: bool,
     pub unsaved: bool,
+    /// Commands in terminals are asked about only for a person's own press of Upgrade & restart.
     pub terminals: bool,
 }
 
-/// What `now` (Restart anyway) skips, clicked while `shown` was waited for. Unsaved files only when the person was told of
-/// them: a file changed since, or a first request that says `now`, is waited for and shown.
-fn skipped(_by_person: bool, now: bool, shown: &[WaitingOn]) -> Skip {
-    Skip { agents: now, unsaved: now && shown.iter().any(|w| w.why == unsaved_files::WHY), terminals: true }
+/// What `now` (Restart anyway) skips, clicked while `shown` was waited for. Unsaved files, and commands in terminals, only
+/// when the person was told of them: one that appeared since, or a first request that says `now`, is waited for and shown.
+fn skipped(by_person: bool, now: bool, shown: &[WaitingOn]) -> Skip {
+    let told = |why: &str| now && shown.iter().any(|w| w.why == why);
+    Skip { agents: now, unsaved: told(unsaved_files::WHY), terminals: !by_person || told(terminal_work::WHY) }
 }
 
 /// The agents in a turn and the unsaved files now, but for what is skipped.
@@ -287,14 +289,16 @@ fn held_by(skip: Skip) -> (Vec<Busy>, Option<WaitingOn>) {
     (busy, if skip.unsaved { None } else { unsaved_files::waiting_on() })
 }
 
-/// The list a window is told. While files are waited for no harness's turn is cancelled, so none is said to be.
-fn waited_for(busy: &[Busy], unsaved: Option<WaitingOn>, _command: bool) -> Vec<WaitingOn> {
-    let held = unsaved.is_some();
+/// The list a window is told: the files, the command in a terminal (`command`), the agents. While the person is asked about
+/// either of the first two no harness's turn is cancelled, so none is said to be.
+fn waited_for(busy: &[Busy], unsaved: Option<WaitingOn>, command: bool) -> Vec<WaitingOn> {
+    let held = unsaved.is_some() || command;
+    let command = command.then(|| WaitingOn { agent: String::new(), why: terminal_work::WHY.into(), cancel_in_s: None, files: None });
     let agents = busy.iter().map(|b| match b.on.why.as_str() {
         "acp_turn" if held => WaitingOn { why: "turn".into(), ..b.on.clone() },
         _ => b.on.clone(),
     });
-    unsaved.into_iter().chain(agents).collect()
+    unsaved.into_iter().chain(command).chain(agents).collect()
 }
 
 /// How the new version is put in place once the agents are out of their turns.
@@ -383,8 +387,20 @@ fn staged(status: &AppUpdateStatus) -> Result<(DownloadStatus, UpgradeTarget), S
 }
 
 /// Start "Upgrade & restart". `askers` are the panes of the agents that asked for it: they are told if the restart
-/// is not confirmed (the user's own click has none).
+/// is not confirmed (the user's own click has none). A person's own press goes through [`start_pressed`].
 pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
+    begin(false, now, askers)
+}
+
+/// "Upgrade & restart", "Restart now" or "Restart anyway" pressed by the person: a command still running in a terminal is
+/// asked about first.
+pub fn start_pressed(now: bool) -> Result<AppUpdateStatus, String> {
+    begin(true, now, Vec::new())
+}
+
+fn begin(by_person: bool, now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> {
+    // Before the lock: it reads the process table.
+    let command = by_person && terminal_work::runs();
     let mut current = run_lock();
     // A rollback that waits for agents or has handed over is the one restart under way: an upgrade does not supersede it.
     if let Some(why) = super::rollback::busy() {
@@ -399,11 +415,11 @@ pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> 
     }
     *current += 1;
     let run_id = *current;
-    let skip = skipped(false, now, &d.waiting_on);
+    let skip = skipped(by_person, now, &d.waiting_on);
     let (busy, unsaved) = held_by(skip);
     // With nothing to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
     // What the restart stops follows from `run`, off the async threads.
-    set(&d, "waiting", waited_for(&busy, unsaved, false), None, Vec::new());
+    set(&d, "waiting", waited_for(&busy, unsaved, command && !skip.terminals), None, Vec::new());
     drop(current);
     tokio::spawn(run(run_id, d, target, skip, askers));
     Ok(check::current_status())
@@ -527,21 +543,23 @@ pub(super) async fn wait_for_agents(run_id: u64, skip: Skip, version: &str, mut 
     let mut acp_turns = restart_acp::AcpTurns::default();
     loop {
         let (mut busy, unsaved) = held_by(skip);
-        if busy.is_empty() && unsaved.is_none() {
+        let command = !skip.terminals && tokio::task::spawn_blocking(terminal_work::runs).await.unwrap_or(false);
+        if busy.is_empty() && unsaved.is_none() && !command {
             return true;
         }
-        // A person may take hours to save a file: a harness's turn is not cancelled before that.
-        if unsaved.is_none() && !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
+        // A person may take hours to save a file or to answer for a command: a harness's turn is not cancelled before that.
+        if unsaved.is_none() && !command && !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
             return false;
         }
         let files = unsaved.iter().map(|u| format!("unsaved files: {:?}", u.files));
-        let lines: Vec<String> = files.chain(busy.iter().map(|b| b.log.clone())).collect();
+        let terminal = command.then(|| "a command in a terminal".to_string());
+        let lines: Vec<String> = files.chain(terminal).chain(busy.iter().map(|b| b.log.clone())).collect();
         if last_busy.as_ref() != Some(&lines) {
-            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents to finish their turn or for files to be saved");
+            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents, for files to be saved or for the person's word on a command in a terminal");
             last_busy = Some(lines);
         }
         let listed = stopping_now().await;
-        if !if_current(run_id, || waiting(waited_for(&busy, unsaved, false), listed)) {
+        if !if_current(run_id, || waiting(waited_for(&busy, unsaved, command), listed)) {
             return false;
         }
         tokio::time::sleep(POLL).await;

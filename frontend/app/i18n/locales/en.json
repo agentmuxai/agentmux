@@ -8754,6 +8754,8 @@
     "restartPopover.unsaved.other": "{{count}} files have unsaved changes. Save them first.",
     "restartPopover.unsavedUnknown": "AgentMux can't tell whether files have unsaved changes. Check your Editor panes first.",
     "restartPopover.losesUnsaved": "Restart anyway loses unsaved changes.",
+    "restartPopover.terminalWait": "Waiting for a command in a terminal to end.",
+    "restartPopover.stopsTerminals": "Restart anyway stops what runs in your terminals.",
     "upgradeNotice.label": "AgentMux did not update",
     "upgradeNotice.tryAgain": "Try again",
     "upgradeNotice.tryAgainIn": "Try again in {{seconds}} s",

@@ -167,11 +167,11 @@ async fn a_command_typed_in_a_terminal_is_told_to_the_person_and_not_to_an_agent
     };
     let run = *run_lock();
     let skip = Skip { agents: true, unsaved: true, terminals: false };
-    let went_on = wait_for_agents(run, skip, "0.59.27", |on, _| {
+    let wait = wait_for_agents(run, skip, "0.59.27", |on, _| {
         asked.push(on.into_iter().map(|w| w.why).collect());
         end_the_command(shell.id());
-    })
-    .await;
+    });
+    let went_on = tokio::time::timeout(std::time::Duration::from_secs(30), wait).await == Ok(true);
     end_the_command(shell.id());
     drop(typed);
     let _ = shell.wait();

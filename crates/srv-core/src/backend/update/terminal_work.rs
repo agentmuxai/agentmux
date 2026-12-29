@@ -44,9 +44,34 @@ pub(super) fn lines(now_ms: u64) -> Vec<String> {
     lines_of(&terminals, table.ok().as_deref(), now_ms)
 }
 
-/// Whether a command in `terminals` still runs, as far as the process `table` shows.
-fn runs_in(_terminals: &[Terminal], _table: Option<&[ProcInfo]>) -> bool {
-    false
+/// Whether a command still runs in a terminal pane. Blocking: reads the process table.
+pub(super) fn runs() -> bool {
+    let terminals = open_terminals();
+    !terminals.is_empty() && runs_in(&terminals, agentmux_procstats::snapshot().ok().as_deref())
+}
+
+/// Whether a command in `terminals` still runs, as far as the process `table` shows: what cannot be seen is said beside
+/// the restart ([`lines_of`]) and holds nothing.
+fn runs_in(terminals: &[Terminal], table: Option<&[ProcInfo]>) -> bool {
+    table.is_some_and(|table| terminals.iter().any(|t| !t.is_remote() && !t.work(table).is_empty()))
+}
+
+impl Terminal {
+    fn is_remote(&self) -> bool {
+        !self.own_command && REMOTE.contains(&self.program.as_str())
+    }
+
+    /// The processes of this pane in `table` that are work.
+    fn work(&self, table: &[ProcInfo]) -> Vec<TrackedProcess> {
+        let mut tree: Vec<&ProcInfo> = table.iter().filter(|p| p.pid == self.pid).collect();
+        let mut i = 0;
+        while i < tree.len() {
+            let parent = tree[i];
+            tree.extend(table.iter().filter(|p| p.is_child_of(parent)));
+            i += 1;
+        }
+        work_in(tree.into_iter().map(tracked_process).collect(), self.pid, self.own_command)
+    }
 }
 
 fn open_terminals() -> Vec<Terminal> {
@@ -78,20 +103,13 @@ fn lines_of(terminals: &[Terminal], table: Option<&[ProcInfo]>, now_ms: u64) -> 
         return vec!["Terminals: AgentMux can't see whether a command runs in them. Check them first.".to_string()];
     };
     let mut out = Vec::new();
-    for Terminal { label, pid, program, own_command } in terminals {
-        if !own_command && REMOTE.contains(&program.as_str()) {
+    for terminal in terminals {
+        let (label, program) = (&terminal.label, &terminal.program);
+        if terminal.is_remote() {
             out.push(format!("{label}: connected through `{program}`. AgentMux can't see what runs there."));
             continue;
         }
-        let mut tree: Vec<&ProcInfo> = table.iter().filter(|p| p.pid == *pid).collect();
-        let mut i = 0;
-        while i < tree.len() {
-            let parent = tree[i];
-            tree.extend(table.iter().filter(|p| p.is_child_of(parent)));
-            i += 1;
-        }
-        let work = work_in(tree.into_iter().map(tracked_process).collect(), *pid, *own_command);
-        out.extend(trees(label, "", &work).iter().map(|w| describe(w, now_ms)));
+        out.extend(trees(label, "", &terminal.work(table)).iter().map(|w| describe(w, now_ms)));
     }
     out
 }

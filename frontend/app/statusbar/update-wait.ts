@@ -4,7 +4,8 @@
 /**
  * What a restart into a staged release says while it waits: who it waits for,
  * in words a person can act on, and what "Restart anyway" would cut short.
- * srv waits for agents in the middle of a turn and for Editor files with unsaved changes
+ * srv waits for agents in the middle of a turn, for Editor files with unsaved changes and, for a person's press, for
+ * a command still running in a terminal
  * (`crates/srv-core/src/backend/update/restart.rs`), and says so for each one.
  */
 
@@ -32,6 +33,8 @@ interface UpdateWait {
     interrupts: string;
     /** Set when files must be saved first: going ahead now loses their changes. */
     unsaved?: true;
+    /** Set when a command still runs in a terminal: going ahead now stops it. */
+    terminal?: true;
 }
 
 /** "Vmer", "Vmer and Deke", "Vmer, Deke and Posa". */
@@ -74,6 +77,15 @@ export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: n
             lines: [files, ...(agents?.lines ?? [])],
             interrupts: [t("restartPopover.losesUnsaved"), ...(agents ? [agents.interrupts] : [])].join(" "),
             unsaved: true,
+        };
+    }
+    const command = on.find((w) => w.why === "terminal_work");
+    if (command) {
+        const agents = updateWait(on.filter((w) => w !== command), 0);
+        return {
+            lines: [t("restartPopover.terminalWait"), ...(agents?.lines ?? [])],
+            interrupts: [t("restartPopover.stopsTerminals"), ...(agents ? [agents.interrupts] : [])].join(" "),
+            terminal: true,
         };
     }
     const n = on.length || count;

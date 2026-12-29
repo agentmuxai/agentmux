@@ -67,7 +67,7 @@ fn app_update_action(body: &HostAppUpdateAction) -> axum::response::Response {
     use axum::Json;
     let result = match body.action.as_str() {
         "download" => crate::backend::update::download::start(),
-        "restart" => crate::backend::update::restart::start(body.now, Vec::new()),
+        "restart" => crate::backend::update::restart::start_pressed(body.now),
         "cancel" => crate::backend::update::restart::cancel(),
         // The notice of an upgrade that did not finish (`update::desktop_notice`): Dismiss takes it, and its record, away.
         "dismiss_notice" => {

@@ -481,10 +481,10 @@ export function releaseNotesUrl(version: string | null | undefined): string {
  */
 export function stagedRelease(
     s: AppUpdateStatus | null = appUpdate(),
-): { version: string; state: "ready" | "waiting" | "restarting"; waitingFor: number; waitingOn: WaitingOn[] } | null {
+): { version: string; state: "ready" | "waiting" | "restarting"; waitingFor: number; waitingOn: WaitingOn[]; stopping: string[] } | null {
     const d = availableRelease(s) ? releaseDownload(s) : null;
     if (!d || (d.state !== "ready" && d.state !== "waiting" && d.state !== "restarting")) return null;
-    return { version: d.version, state: d.state, waitingFor: d.waiting_for ?? 0, waitingOn: d.waiting_on ?? [] };
+    return { version: d.version, state: d.state, waitingFor: d.waiting_for ?? 0, waitingOn: d.waiting_on ?? [], stopping: d.stopping ?? [] };
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
