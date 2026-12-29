@@ -161,6 +161,15 @@ describe("a reply joined part way", () => {
         expect(rows(begin("m1"), piece(0, "Hello"), first, piece(1, "Hello"), second)).toEqual(["Hello world. Hello"]);
     });
 
+    // The first block's own fragments were lost, so its line is tied to no block when the second one starts.
+    it("draws a later block whole when the earlier one's fragments never arrived", () => {
+        const first = line("m1", "tool_use", text("Hello world. "));
+        const short = line("m1", "end_turn", text("Hello"));
+        expect(rows(begin("m1"), first, piece(1, "Hello"), short)).toEqual(["Hello world. Hello"]);
+        const long = line("m1", "end_turn", text("Hello there"));
+        expect(rows(begin("m1"), first, piece(1, "Hello"), piece(1, " there"), long)).toEqual(["Hello world. Hello there"]);
+    });
+
     it("does not draw two blocks again from fragments that arrive after both their lines", () => {
         const first = line("m1", "tool_use", text("One. "));
         const second = line("m1", "end_turn", text("Two."));

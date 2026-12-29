@@ -16,7 +16,8 @@ interface Line {
  * its fragments arrive. Those are not drawn again.
  *
  * A line holds one block's words, so only that block's fragments can repeat them: a later block of the same message
- * may well say some of them again.
+ * may well say some of them again. Where a line's block is not known yet, a later block's fragment can still be
+ * taken for one of its words; it is not lost, because its own complete line draws the whole of it.
  */
 export class DrawnWords {
     private id: string | null = null;
