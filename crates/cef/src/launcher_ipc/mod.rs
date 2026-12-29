@@ -505,6 +505,11 @@ pub(crate) fn apply_shadow_projection(state: &std::sync::Arc<crate::state::AppSt
 fn apply_event_to_shadow(state: &std::sync::Arc<crate::state::AppState>, event: &Event) {
     apply_shadow_projection(state, event);
     match event {
+        // The window's row exists now: keep the place it is at, which is otherwise written only when it moves.
+        #[cfg(target_os = "windows")]
+        Event::BackendWindowIdRegistered { label, .. } => {
+            crate::commands::window::position_persist::report_initial_position(state, label);
+        }
         Event::CorrectiveWindowMove { hwnd, target_rect, reason, .. } => {
             // Phase B.9.2 — pure-reducer self-heal. Reducer detected
             // an off-monitor / sentinel-parked window that the user
@@ -806,5 +811,63 @@ mod shadow_projection_tests {
             Some(&7),
             "projection failed to mutate shadow_instance_registry"
         );
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod initial_place_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP};
+
+    /// A window nobody moves must still have its place in its row: it is written when the window registers, so the
+    /// next start (or an upgrade's quit record) can reopen it there.
+    #[test]
+    fn a_window_that_is_never_moved_has_its_place_written_when_it_registers() {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        srv.set_nonblocking(true).unwrap();
+        let state = Arc::new(crate::state::AppState::default());
+        state.backend_endpoints.lock().web_endpoint = format!("http://{}", srv.local_addr().unwrap());
+
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        let hwnd = unsafe {
+            CreateWindowExW(0, class.as_ptr(), std::ptr::null(), WS_POPUP, 120, 90, 640, 480,
+                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null())
+        };
+        assert!(!hwnd.is_null(), "no test window");
+        state.bind_window_hwnd("window-unmoved", hwnd as isize);
+
+        apply_event_to_shadow(&state, &Event::BackendWindowIdRegistered {
+            label: "window-unmoved".into(),
+            window_id: "row-1".into(),
+            version: 1,
+        });
+
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut conn = loop {
+            match srv.accept() {
+                Ok((conn, _)) => break conn,
+                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+                Err(e) => panic!("no place was written for the unmoved window: {e}"),
+            }
+        };
+        conn.set_nonblocking(false).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while !String::from_utf8_lossy(&request).contains("\"height\"") {
+            let n = conn.read(&mut chunk).expect("the request");
+            assert!(n > 0, "the request ended early: {}", String::from_utf8_lossy(&request));
+            request.extend_from_slice(&chunk[..n]);
+        }
+        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        unsafe { DestroyWindow(hwnd) };
+
+        let request = String::from_utf8_lossy(&request).into_owned();
+        for part in ["SetWindowPosAndSize", "row-1", "\"x\":120", "\"y\":90", "\"width\":640", "\"height\":480"] {
+            assert!(request.contains(part), "{part} is missing from {request}");
+        }
     }
 }

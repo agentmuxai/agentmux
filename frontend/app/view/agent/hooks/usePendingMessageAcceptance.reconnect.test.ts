@@ -14,15 +14,11 @@ const hub = vi.hoisted(() => ({
     handlers: new Map<string, (d: any) => void>(),
     states: vi.fn(),
     agentInput: vi.fn(),
-    tray: [] as { id: string; name: string }[],
     draftFiles: [] as { id: string; name: string }[],
 }));
 vi.mock("../shutdown/return-unsent", async (original) => ({
     ...(await original<typeof import("../shutdown/return-unsent")>()),
     draftAgentOf: () => "a",
-}));
-vi.mock("../attachments/attachment-draft", () => ({
-    getAttachmentDraft: () => ({ refs: () => hub.tray, restoreRefs: async (refs: { id: string; name: string }[]) => void hub.tray.push(...refs) }),
 }));
 vi.mock("@/app/store/mps", async (original) => ({
     ...(await original<typeof import("@/app/store/mps")>()),
@@ -36,6 +32,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         AgentMessageStatesCommand: (_c: unknown, d: unknown) => hub.states(d),
         AgentInputCommand: (...a: unknown[]) => hub.agentInput(...a),
         SetMetaCommand: async () => {},
+        AttachmentsInfoCommand: async (_c: unknown, d: { ids: string[] }) => ({ items: d.ids.map((id) => ({ id, bytes: 10, kind: "image" })) }),
         AgentInputDraftCommand: async () => ({ files: hub.draftFiles }),
     },
 }));
@@ -45,6 +42,7 @@ import { __resetAllSlots as resetDoc } from "@/app/store/agent-document-store";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { __resetAllSlots as resetPane, addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
 import { WSControl } from "@/app/store/ws";
+import { getAttachmentDraft } from "../attachments/attachment-draft";
 import { rememberAnswerNote, resetRefusedAnswersForTests } from "../failure/refused-answer";
 import { isRefusedMessage } from "../failure/refused-message";
 import { followSend } from "../offline/held-sends";
@@ -60,7 +58,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     hub.states.mockReset();
     hub.agentInput.mockReset();
-    hub.tray = [];
+    getAttachmentDraft(BLOCK).removeAll();
     hub.draftFiles = [];
     nodes = [];
     model = registerPane(BLOCK, { agentId: "a" });
@@ -257,7 +255,7 @@ describe("a waiting message over a reconnect", () => {
         waitsWithFiles("r3", text, [file]);
         setComposerDraft(BLOCK, text);
         await returned();
-        expect(hub.tray).toEqual([file]);
+        expect(getAttachmentDraft(BLOCK).refs()).toEqual([file]);
         expect(getComposerDraft(BLOCK) ?? "").toBe(text);
     });
 
@@ -267,15 +265,15 @@ describe("a waiting message over a reconnect", () => {
         hub.draftFiles = [file, other];
         waitsWithFiles("r6", "", [file]);
         await returned();
-        expect(hub.tray).toEqual([file, other]);
+        expect(getAttachmentDraft(BLOCK).refs()).toEqual([file, other]);
     });
 
     it("adds no file the tray holds already", async () => {
         const file = { id: "f1", name: "a.png" };
-        hub.tray.push(file);
+        await getAttachmentDraft(BLOCK).restoreRefs([file]);
         waitsWithFiles("r4", "", [file]);
         await returned();
-        expect(hub.tray).toEqual([file]);
+        expect(getAttachmentDraft(BLOCK).refs()).toEqual([file]);
     });
 
     it("asks nothing when nothing waits", async () => {

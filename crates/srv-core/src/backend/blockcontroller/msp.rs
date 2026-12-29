@@ -201,7 +201,7 @@ fn apply_effects(block_id: &str, fx: &Effects, broker: Option<&mps::Broker>, mst
         cr::hold_hint_for_kind(block_id, cr::HintFor::acp(true));
         // An answered turn ends a stored sign-in refusal: the pane is no longer signed out.
         core::persist_last_failure(block_id, None, mstore, event_bus);
-        crate::backend::agent_state::clear_launch_mark(block_id, mstore, event_bus);
+        crate::backend::limit_evidence::clean_turn(block_id, mstore, event_bus);
     }
     if let Some(said) = &fx.sign_in_refused {
         super::persistent::surface_failure(block_id, &sign_in_failure(said), broker, mstore, event_bus);
@@ -687,7 +687,8 @@ impl MspController {
             // sends the message once the process is up (delivery.rs).
             return Err("Muse Code is not running".to_string());
         };
-        match inner.session.prompt(&message, record)? {
+        let outcome = inner.session.prompt(&message, record)?;
+        match outcome {
             PromptOutcome::Send { id, line } => {
                 // Marked before the send: the lock is held until it is
                 // queued, so the reader can't report the turn's end first.
@@ -703,6 +704,8 @@ impl MspController {
                     }
                     return Err(format!("Muse Code stdin send failed: {e}"));
                 }
+                drop(inner);
+                crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
             }
             PromptOutcome::Queued { reopen } => {
                 self.set_turn(&inner, true);
@@ -731,11 +734,14 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
         inner.noted.insert(waited.request, entry);
     }
     for (line, msg) in fx.send.iter().enumerate() {
+        let waited = fx.expect.as_ref().filter(|w| w.line == line);
         if tx.try_send(msg.clone()).is_err() {
             tracing::warn!(block_id = %block_id, "[msp] a message to muse serve was dropped — channel full or closed");
-            if let Some(waited) = fx.expect.as_ref().filter(|w| w.line == line) {
+            if let Some(waited) = waited {
                 inner.unnote(waited.request);
             }
+        } else if let Some(waited) = waited {
+            crate::backend::reactive::held_notes::written_in(block_id, &waited.text);
         }
     }
 }

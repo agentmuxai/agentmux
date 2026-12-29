@@ -437,8 +437,12 @@ impl Store {
                     )
                 )
                 AND (?3 = '' OR c.board_id = ?3)
-              ORDER BY q.updated_at DESC
-              LIMIT ?2",
+                AND (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.id IN (
+                    SELECT f.id FROM db_work_queue f JOIN db_work_cards fc ON fc.work_id = f.id
+                     WHERE f.state IN ('{done}', '{cancelled}', '{failed}') AND f.updated_at >= ?1
+                       AND (?3 = '' OR fc.board_id = ?3)
+                     ORDER BY f.updated_at DESC LIMIT ?2))
+              ORDER BY q.updated_at DESC",
             q = q_cols(),
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
@@ -539,7 +543,6 @@ impl Store {
         super::work_spend::attach_tokens(&conn, &mut out)?;
         Ok((out, more))
     }
-
 
     /// Whether any finished task last changed before `before_ms` (for the "show older" control).
     pub fn work_board_has_finished_before(&self, board_id: Option<&str>, before_ms: i64) -> Result<bool, StoreError> {

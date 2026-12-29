@@ -42,6 +42,37 @@ fn signed(name_private: &[u8; 32], v2: Option<(&str, &[u8; 32])>) -> InjectionRe
     req
 }
 
+/// A LAN jekt from `korp` to `lark`, signed `age` seconds ago, with nothing else wrong.
+fn signed_ago(name_private: &[u8; 32], age: i64) -> InjectionRequest {
+    let ts = now() - age;
+    let lan_sig = sign_lan_jekt(name_private, "req-lan-v2", "korp", "lark", ts, "hello");
+    InjectionRequest { ts_secs: Some(ts), lan_sig, ..signed(name_private, None) }
+}
+
+#[tokio::test]
+async fn a_lan_signature_older_than_600_seconds_fails() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    // 20 seconds on either side of the limit, for a slow test machine.
+    for (age, holds) in [(0, true), (580, true), (620, false), (86_400, false)] {
+        let mut req = signed_ago(&name_private, age);
+        verify_lan_signature(&state, &mut req).await;
+        assert_eq!(req.lan_verified, Some(holds), "signed {age} seconds ago");
+    }
+}
+
+#[tokio::test]
+async fn a_lan_signature_made_for_another_receiver_fails() {
+    let state = test_state();
+    let (name_public, name_private) = generate_lan_keypair([1u8; 32]);
+    seed_pinned(&state, "korp", name_public.to_vec(), None);
+    let mut req = signed(&name_private, None);
+    req.target_agent = "someoneelse".into();
+    verify_lan_signature(&state, &mut req).await;
+    assert_eq!(req.lan_verified, Some(false), "signed for lark, delivered to someone else");
+}
+
 #[tokio::test]
 async fn a_valid_v2_from_the_answering_peers_uid_is_recorded_as_claimed_only() {
     let state = test_state();
@@ -257,6 +288,16 @@ mod origin {
         assert!(receipt_note(&lan(None, Some("korp"), None)).unwrap().contains("no signature came with it"));
         assert!(receipt_note(&lan(Some("s"), None, None)).unwrap().contains("names no sender"));
         assert!(receipt_note(&lan(Some("s"), Some("korp"), None)).unwrap().contains("no key for the sender"));
+        // Another person's agent: the gate checked its signature before it marked the message as theirs.
+        let person = crate::backend::reactive::types::LanPerson {
+            id: "loc:bbbbbbbbbbbbbbbb".into(),
+            name: "Bea".into(),
+            handle: "bea".into(),
+            relation: crate::backend::message_origin::OriginRelation::Other,
+            paired: true,
+        };
+        let theirs = InjectionRequest { lan_person: Some(person), ..lan(Some("s"), Some("korp@bea"), None) };
+        assert_eq!(receipt_note(&theirs), Some("signature verified, another person's agent"));
     }
 
     #[test]
@@ -657,7 +698,7 @@ fn the_install_a_message_came_from_is_kept_for_its_receipt_and_never_set_by_a_bo
         message: "hello".into(),
         v2: Some(crate::backend::jekt_v2::Delivery {
             chain: None, kind: "work", reply: "optional", priority: "normal", expires: None, quote: None, order: None, service: None,
-            due: Some(Box::new(crate::backend::jekt_v2::Due { msg: "msg-1".into(), env: "hash".into(), digest: "d".into() })),
+            due: Some(Box::new(crate::backend::jekt_v2::Due { msg: "msg-1".into(), env: "hash".into(), digest: "d".into(), to: "lark".into() })),
         }),
         ..Default::default()
     };

@@ -29,17 +29,12 @@ describe("restoreRefusedSend", () => {
         expect(refusedSendOf("b1")).toBeUndefined();
     });
 
-    it("gives the text back only once the tray holds the files, so a quick send takes them along", async () => {
-        let filled: () => void = () => {};
-        restoreRefs.mockImplementationOnce(() => new Promise<void>((resolve) => (filled = resolve)));
+    it("gives the text back while the tray is still looking the files up, which holds a send by then", async () => {
+        restoreRefs.mockImplementationOnce(() => new Promise<void>(() => {}));
         rememberRefusedSend("b1", { text: "see the plan", attachments: [att] });
-        const restoring = restoreRefusedSend("b1");
-        await Promise.resolve();
-        expect(restoreToComposer).not.toHaveBeenCalled();
-        expect(refusedSendOf("b1")).toBeUndefined();
-        filled();
-        await restoring;
+        void restoreRefusedSend("b1");
         expect(restoreToComposer).toHaveBeenCalledWith("b1", "see the plan");
+        expect(restoreRefs.mock.invocationCallOrder[0]).toBeLessThan(restoreToComposer.mock.invocationCallOrder[0]);
     });
 
     it("does not hand AgentMux's own message to the composer, where the person would send it as theirs", async () => {

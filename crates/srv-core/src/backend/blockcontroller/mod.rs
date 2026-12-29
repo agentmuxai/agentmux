@@ -934,16 +934,22 @@ pub fn deliver_agent_message_from(
     {
         let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
-        held.delivered();
         return Ok(match outcome {
-            SendOutcome::Sent => AgentDelivery::Structured,
-            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
+            SendOutcome::Sent => {
+                held.delivered();
+                AgentDelivery::Structured
+            }
+            SendOutcome::Deferred => {
+                held.queued();
+                AgentDelivery::StructuredDeferred
+            }
         });
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
         let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        // A session agent says when it has written the words (`held_notes::written_in`).
+        held.queued();
         return Ok(match outcome {
             SendOutcome::Sent => AgentDelivery::Structured,
             SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
@@ -955,7 +961,7 @@ pub fn deliver_agent_message_from(
         .downcast_ref::<app_server_controller::AppServerController>()
     {
         app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        held.queued();
         return Ok(AgentDelivery::Structured);
     }
 

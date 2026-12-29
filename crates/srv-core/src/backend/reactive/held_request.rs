@@ -35,11 +35,9 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
     // A message from a Chat conversation is never replayed as proven, whatever the row says: it comes back as an ordinary
     // jekt from a sender that only names itself (the chat fact is not stored, and nothing else proves the sender).
     req.sig_verified = if row.source_agent == crate::backend::reactive::types::CHAT_SENDER { None } else { row.sig_verified };
-    // Not restored: reagent verification is WAN-only and no held row carries a
-    // real reagent verdict (a verified WAN peer is held on its `wan_verified`
-    // verdict, restored above), and a replayed `Some(true)` without its key id
-    // would read as a failed verification.
-    req.reagent_verified = None;
+    // A review signature that failed comes back as failed. One that held does not come back: without its key id it would read as
+    // a failed one, and a held message has its sender's own proof (`wan_verified`, restored above).
+    req.reagent_verified = row.reagent_verified.filter(|held| !held);
     req.drone_run = drone_of(row);
     req.lan_verified = row.lan_verified;
     req.channel_verified = row.channel_verified;
@@ -278,6 +276,24 @@ mod tests {
         held.wan_json = r#"{"digest":{"kind":"result","expires":null}}"#.into();
         let marker = held_marker(&held, None).marker;
         assert!(marker.contains("V=2") && marker.contains("KIND=result") && marker.contains("REPLY=none"), "{marker}");
+    }
+
+    /// A review signature's result comes back only when it failed. One that passed comes back as not checked, because the row does
+    /// not keep its key id, and a row that has no result has none to give.
+    #[test]
+    fn a_held_message_keeps_a_failed_review_signature_and_not_a_passed_one() {
+        let back = |stored: Option<bool>| {
+            let mut held = row("", None, "the build is green");
+            held.delivery_tier = "wan".into();
+            held.wan_json = r#"{"verified":true,"instance":{"id":"I1","label":"host~I1","status":"approved"}}"#.into();
+            held.reagent_verified = stored;
+            let req = request_from_held(&held);
+            assert_eq!(req.wan_verified, Some(true), "the sender's own proof is kept beside it");
+            (req.reagent_verified, held_requires_stop(&held))
+        };
+        assert_eq!(back(Some(false)), (Some(false), true), "failed");
+        assert_eq!(back(Some(true)), (None, false), "passed");
+        assert_eq!(back(None), (None, false), "a row without a result");
     }
 
     /// A released message's inbox marker is the one a delivery renders: same tag, same TRUST, body included.

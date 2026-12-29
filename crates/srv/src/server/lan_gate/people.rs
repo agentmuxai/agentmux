@@ -7,6 +7,7 @@
 
 use crate::backend::message_origin::OriginRelation;
 use crate::backend::reactive::types::LanPerson;
+use crate::backend::storage::{AgentDefinition, StoreError};
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
 use crate::server::AppState;
 
@@ -46,7 +47,7 @@ fn names_a_local_agent(state: &AppState, handle: &str) -> bool {
 }
 
 /// `name`, as a handle: lower case letters, digits and hyphens, cut short; `person` when nothing is left.
-fn plain(name: &str) -> String {
+pub(crate) fn plain_name(name: &str) -> String {
     let mut out: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     while out.contains("--") {
         out = out.replace("--", "-");
@@ -60,8 +61,8 @@ fn plain(name: &str) -> String {
 /// name `handle_ok` refuses, or another pairing already has it, the first characters of the install id are added, so
 /// the handle is unique on this machine and never an agent's.
 pub(crate) fn handle_for(state: &AppState, pairing: &Pairing, others: &[Pairing]) -> String {
-    let base = plain(if pairing.nickname.trim().is_empty() { &pairing.person_name } else { &pairing.nickname });
-    let taken = |h: &str| others.iter().any(|o| o.install_id != pairing.install_id && plain(if o.nickname.trim().is_empty() { &o.person_name } else { &o.nickname }).eq_ignore_ascii_case(h));
+    let base = plain_name(if pairing.nickname.trim().is_empty() { &pairing.person_name } else { &pairing.nickname });
+    let taken = |h: &str| others.iter().any(|o| o.install_id != pairing.install_id && plain_name(if o.nickname.trim().is_empty() { &o.person_name } else { &o.nickname }).eq_ignore_ascii_case(h));
     if handle_ok(state, &base).is_ok() && !taken(&base) {
         return base;
     }
@@ -87,16 +88,76 @@ pub(crate) fn person_of(state: &AppState, pairing: &Pairing) -> LanPerson {
 /// The kind of share the agents I share with a person are stored under (`lan_person_shares`).
 pub(crate) const SHARE_AGENT: &str = "agent";
 
-/// Whether `target` (a name, a slug or an id of one of my agents) is shared with the person behind `pairing`. Fails
-/// closed: a store that cannot be read shares nothing.
+/// Which of my agents a name means.
+pub(crate) enum Meant {
+    One(Box<AgentDefinition>),
+    /// No agent is defined under it: it is only a name.
+    NoDefinition,
+    /// More than one agent goes by it, or the definitions cannot be read: it means none of them.
+    Several,
+}
+
+/// The one agent `asked` means: by its id or the name it signs as, which always win, else by a display name that only one
+/// agent has.
+pub(crate) fn meant(state: &AppState, asked: &str) -> Meant {
+    try_meant(state, asked).unwrap_or(Meant::Several)
+}
+
+fn try_meant(state: &AppState, asked: &str) -> Result<Meant, StoreError> {
+    let fold = |s: &str| s.trim().to_lowercase();
+    let want = fold(asked);
+    if let Some(def) = state.mstore.agent_def_get(asked.trim())? {
+        return Ok(Meant::One(Box::new(def)));
+    }
+    let defs = state.mstore.agent_def_list()?;
+    if let Some(def) = defs.iter().find(|d| fold(&d.slug) == want) {
+        return Ok(Meant::One(Box::new(def.clone())));
+    }
+    let mut found: Vec<AgentDefinition> = defs
+        .into_iter()
+        .filter(|d| d.is_seeded == 0 && (fold(&d.name) == want || fold(&agentmux_common::slug::agent_route_name(&d.name)) == want))
+        .collect();
+    if found.is_empty() {
+        // A name it went by before.
+        found = state.mstore.agent_defs_for_target(asked)?;
+        found.retain(|d| d.is_seeded == 0);
+    }
+    Ok(match found.len() {
+        0 => Meant::NoDefinition,
+        1 => Meant::One(Box::new(found.remove(0))),
+        _ => Meant::Several,
+    })
+}
+
+/// Whether `target` (a name, a slug or an id of one of my agents) is shared with the person behind `pairing`: a share
+/// covers the one agent it means, and no other. Fails closed: a store that cannot be read shares nothing.
 pub(crate) fn shared_with(state: &AppState, pairing: &Pairing, target: &str) -> bool {
-    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return false };
-    let mut names = vec![target.trim().to_string()];
-    if let Ok(defs) = state.mstore.agent_defs_for_target(target) {
-        for d in defs {
-            names.push(d.slug);
-            names.push(d.name);
+    try_shared_with(state, pairing, target).unwrap_or(false)
+}
+
+/// [`shared_with`], or that it cannot be read now.
+pub(crate) fn try_shared_with(state: &AppState, pairing: &Pairing, target: &str) -> Result<bool, StoreError> {
+    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return Ok(false) };
+    let shared = wan.lan_shares_get(&pairing.person_id, SHARE_AGENT)?;
+    let wanted = try_meant(state, target)?;
+    for share in &shared {
+        let covers = match (&wanted, try_meant(state, share)?) {
+            (Meant::One(wanted), Meant::One(one)) => wanted.id == one.id,
+            (Meant::NoDefinition, Meant::NoDefinition) => share.eq_ignore_ascii_case(target.trim()),
+            _ => false,
+        };
+        if covers {
+            return Ok(true);
         }
     }
-    names.iter().any(|n| wan.lan_share_has(&pairing.person_id, SHARE_AGENT, n).unwrap_or(false))
+    Ok(false)
+}
+
+/// The shares with `person_id` that mean no one agent, because more than one goes by the name: they cover nothing until
+/// the person chooses again.
+pub(crate) fn unclear_shares(state: &AppState, person_id: &str) -> Vec<String> {
+    let Some(wan) = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global) else { return Vec::new() };
+    let mut shared = wan.lan_shares_get(person_id, SHARE_AGENT).unwrap_or_default();
+    shared.retain(|s| matches!(meant(state, s), Meant::Several));
+    shared
 }

@@ -32,7 +32,8 @@ impl Store {
         self.work_board_list_in(None, finished_since_ms, limit, now_ms)
     }
 
-    /// [`Self::work_board_list`] for one board (by id), or every board when `None`.
+    /// [`Self::work_board_list`] for one board (by id), or every board when `None`. `limit` bounds the finished
+    /// tasks only: an unfinished one never drops off behind newer ones.
     pub fn work_board_list_in(
         &self,
         board_id: Option<&str>,
@@ -40,7 +41,7 @@ impl Store {
         limit: usize,
         now_ms: i64,
     ) -> Result<Vec<BoardTask>, StoreError> {
-        self.work_board_read(board_id, &TaskMatch::default(), finished_since_ms, limit, now_ms)
+        self.work_board_read(board_id, None, finished_since_ms, limit, now_ms)
     }
 
     /// The tasks of [`Self::work_board_list`] that `wanted` keeps, on every board, newest first (longest-unchanged first
@@ -52,13 +53,14 @@ impl Store {
         limit: usize,
         now_ms: i64,
     ) -> Result<Vec<BoardTask>, StoreError> {
-        self.work_board_read(None, wanted, finished_since_ms, limit, now_ms)
+        self.work_board_read(None, Some(wanted), finished_since_ms, limit, now_ms)
     }
 
+    /// `wanted` of `None` is the list itself, whose limit is on finished tasks alone.
     fn work_board_read(
         &self,
         board_id: Option<&str>,
-        wanted: &TaskMatch<'_>,
+        wanted: Option<&TaskMatch<'_>>,
         finished_since_ms: i64,
         limit: usize,
         now_ms: i64,
@@ -72,9 +74,22 @@ impl Store {
         for id in &missing {
             ensure_card(&conn, id, now_ms)?;
         }
+        let closed = format!("'{}', '{}', '{}'", work_state::DONE, work_state::CANCELLED, work_state::FAILED);
+        let (shown, most) = if wanted.is_some() {
+            (format!("q.state NOT IN ({closed}) OR q.updated_at >= ?1"), "?2")
+        } else {
+            let newest_finished = format!(
+                "SELECT f.id FROM db_work_queue f JOIN db_work_cards fc ON fc.work_id = f.id
+                  WHERE f.state IN ({closed}) AND f.updated_at >= ?1 AND (?3 = '' OR fc.board_id = ?3)
+                  ORDER BY f.updated_at DESC LIMIT ?2"
+            );
+            // A negative limit is none.
+            (format!("q.state NOT IN ({closed}) OR q.id IN ({newest_finished})"), "-1")
+        };
+        let wanted = wanted.copied().unwrap_or_default();
         let sql = format!(
             "SELECT {q}, {CARD_COLS} FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
+              WHERE ({shown})
                 AND (?3 = '' OR c.board_id = ?3)
                 AND (?4 = '' OR q.state = ?4)
                 AND (?5 = '' OR q.claimed_by = ?5)
@@ -82,12 +97,9 @@ impl Store {
                 AND q.updated_at <= ?7
                 AND (?8 IS NULL OR q.updated_at > ?8 OR (q.updated_at = ?8 AND q.id > ?9))
               ORDER BY {order}
-              LIMIT ?2",
+              LIMIT {most}",
             q = q_cols(),
             order = if wanted.updated_at_most.is_some() { "q.updated_at ASC, q.id ASC" } else { "q.updated_at DESC" },
-            done = work_state::DONE,
-            cancelled = work_state::CANCELLED,
-            failed = work_state::FAILED,
         );
         let mut stmt = conn.prepare(&sql)?;
         let updated_at_most = wanted.updated_at_most.unwrap_or(i64::MAX);

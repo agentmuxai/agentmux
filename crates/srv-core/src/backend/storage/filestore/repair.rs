@@ -37,7 +37,7 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use super::FileStore;
-use super::reclaim::{free_disk_bytes, open_gate_file, opens, read_json, remove_with_sidecars, rename_with_sidecars, sidecar, write_json};
+use super::reclaim::{free_disk_bytes, is_aside, move_aside, open_gate_file, opens, original_state, read_json, remove_with_sidecars, rename_with_sidecars, sidecar, write_json};
 
 /// Failed attempts before a request is dropped and its error shown.
 const MAX_FAILURES: u32 = 2;
@@ -255,11 +255,11 @@ pub fn status(db: &Path) -> (Option<Marker>, Option<Last>) {
     (read_json(&paths.marker), read_json(&paths.last))
 }
 
-/// Whether [`run_at_start`] has work: a repair was asked for, or an earlier one still has
-/// conversations to put back. What a given-up repair owes waits for one that works.
+/// Whether [`run_at_start`] has work: a repair was asked for, an earlier one could not move the
+/// original back, or it still has conversations to put back. What a given-up repair owes waits for one that works.
 pub fn needs_start(db: &Path) -> bool {
     let paths = Paths::for_db(db);
-    paths.marker.exists() || read_json::<Last>(&paths.last).is_some_and(|l| l.restore_pending && l.error.is_none())
+    paths.marker.exists() || is_aside(db) || read_json::<Last>(&paths.last).is_some_and(|l| l.restore_pending && l.error.is_none())
 }
 
 /// Put back the conversations an earlier repair left pending, if any, in the store at `paths.db`
@@ -464,7 +464,7 @@ pub fn run_at_start(db: &Path, others: impl Fn() -> Option<String>, restore: imp
             marker.failures += 1;
             marker.last_error = Some(e.clone());
             marker.waiting_for = None;
-            tracing::warn!(error = %e, failures = marker.failures, "history repair: failed; the original store is unchanged");
+            tracing::warn!(error = %e, failures = marker.failures, "history repair: failed; {}", original_state(&paths.db));
             if marker.failures >= MAX_FAILURES {
                 write_json(&paths.last, &given_up(read_json(&paths.last), marker.requested_at_ms, e.clone(), now_ms)).ok();
                 cancel(db).ok();
@@ -574,7 +574,7 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, asked_a
     }
     // Before the swap, so that a start after a crash right past it still knows what to put back.
     write_json(&paths.last, &last).map_err(fail("recording what to put back"))?;
-    rename_with_sidecars(&paths.db, &paths.pre).map_err(fail("moving the original aside"))?;
+    move_aside(&paths.db, &paths.pre).map_err(fail("moving the original aside"))?;
     if let Err(e) = std::fs::rename(&paths.new, &paths.db) {
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
         return Err(Step::Fail(format!("moving the rebuilt store in: {e}")));
@@ -582,7 +582,7 @@ fn rebuild_and_swap(paths: &Paths, others: &impl Fn() -> Option<String>, asked_a
     if !opens(&paths.db) {
         remove_with_sidecars(&paths.db);
         let _ = rename_with_sidecars(&paths.pre, &paths.db);
-        return Err(Step::Fail("the rebuilt store didn't open; the original is back".to_string()));
+        return Err(Step::Fail(format!("the rebuilt store didn't open; {}", original_state(&paths.db))));
     }
     // Past the swap: a copy that read every row makes the original redundant, so it is erased; one that
     // lost rows keeps it. If the rename fails the original stays as `.pre-repair`, which `recover` keeps.

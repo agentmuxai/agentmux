@@ -229,7 +229,10 @@ mod live {
         let (x, y, w, h) = place(&state)?;
         *NORMAL.lock().unwrap() = Some(MainWindowState { x, y, width: w, height: h, maximized: false });
         START_MAXIMIZED.store(state.maximized, Ordering::Relaxed);
-        // A new window is placed in DIP; on Windows the rect is physical on the monitor it is on.
+        // A new window is placed in DIP; on Windows the rect is physical on the monitor it is on. That division is not
+        // always that monitor's DIP place, so the window is put in pixels once it exists (`placement`).
+        #[cfg(target_os = "windows")]
+        crate::commands::window::placement::place_when_created("main", (x, y, w, h));
         let scale = dip_scale(x, y);
         let dip = |v: i32| (v as f32 / scale).round() as i32;
         tracing::info!(x, y, w, h, scale, maximized = state.maximized, "[window] opening the main window where it was");

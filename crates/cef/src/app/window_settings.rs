@@ -138,6 +138,25 @@ pub static SELECTED_OZONE_PLATFORM: std::sync::OnceLock<String> = std::sync::Onc
 pub static WINDOW_ALPHA_ENABLED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+/// Put a window the delegate has just created at `bounds` (DIP), and on Windows then at its place in pixels, if it
+/// has one (`commands::window::placement`).
+pub(super) fn place_new_window(window: &cef::Window, bounds: Option<(i32, i32, i32, i32)>, label: Option<&str>) {
+    use cef::ImplView;
+    if let Some((x, y, width, height)) = bounds.map(agentmux_common::test_offscreen::place_rect) {
+        window.set_bounds(Some(&cef::Rect { x, y, width, height }));
+    }
+    #[cfg(target_os = "windows")]
+    if let Some(label) = label {
+        use cef::ImplWindow;
+        let hwnd = window.window_handle().0 as *mut std::ffi::c_void;
+        if !hwnd.is_null() {
+            crate::commands::window::placement::place_created_window(label, hwnd);
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = label;
+}
+
 /// CEF's `CefViewView::OnThemeChanged` clears a view's background and, unless
 /// the delegate sets one, re-applies an opaque `kColorPrimaryBackground` fill
 /// (`#303030` under a dark GTK theme). On the Window and BrowserView that fill
