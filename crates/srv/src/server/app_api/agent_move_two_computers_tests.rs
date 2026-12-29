@@ -28,6 +28,9 @@ struct Computer {
 }
 
 async fn computer(host: &str) -> Computer {
+    // As the app does when it builds its routes, which this router is not: the time this server began is otherwise
+    // first read when the first request arrives, and one signed in the second before is refused as older than it.
+    crate::server::remote_ops::receive::mark_started();
     let (mut state, keep) = seated_state();
     state.hostname = host.to_string();
     state.lan_key = format!("lan-key-of-{host}");
