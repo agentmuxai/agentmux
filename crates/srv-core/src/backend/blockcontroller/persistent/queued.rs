@@ -129,7 +129,11 @@ impl PersistentInner {
         self.sent.take_unread(&mut unread, |u| Some(u.clone()));
         let now_ms = agentmux_common::time::now_ms();
         unread.retain(|u| u.expires_at_ms.is_none_or(|at| at > now_ms));
-        for queued in &self.pending_send_messages {
+        for queued in &mut self.pending_send_messages {
+            // A resume that failed queued it again without saying whose it is, and without that it is not kept as it goes.
+            if queued.record.is_none() {
+                queued.record = unread.iter().find(|u| u.seq == queued.seq).map(|u| u.record.clone());
+            }
             unread.retain(|u| u.seq != queued.seq);
             let Some(record) = queued.record.as_ref().filter(|record| record.resend) else { continue };
             let again = words(&queued.json_str, record);
@@ -137,6 +141,8 @@ impl PersistentInner {
                 unread.remove(at);
             }
         }
+        // Once: a message that ends every process that reads it would otherwise come back with every start.
+        unread.retain(|u| self.sent.give_again_once(u.seq));
         for u in unread.into_iter().rev() {
             let again = QueuedMessage { seq: u.seq, json_str: u.line, already_persisted: true, record: Some(u.record) };
             self.pending_send_messages.push_front(again);

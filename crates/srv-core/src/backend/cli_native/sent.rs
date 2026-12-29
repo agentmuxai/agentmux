@@ -15,7 +15,7 @@
 //! it too. A turn that never started is lost when the process ends, so its line is kept here until then ([`SentPrompts::take_unread`]).
 //! Not longer than it waits, or it would come a second time: what the CLI had read when it says that it is idle does not wait.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::Value;
@@ -49,6 +49,8 @@ struct Sent {
     tells: bool,
     /// It has written something. Before that it is still starting, and has begun with nothing.
     wrote: bool,
+    /// The turns given again after a process ended without beginning with them, by [`Unread::seq`].
+    given_again: HashSet<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -96,6 +98,17 @@ impl SentPrompts {
         if let Some((_, uuid)) = with_uuid(tagged) {
             self.sent().unread.retain(|u| u.uuid != uuid);
         }
+    }
+
+    /// The store for the next process: empty, but for what has been given again.
+    pub fn successor(&self) -> SentPrompts {
+        let given_again = self.sent().given_again.clone();
+        SentPrompts(Arc::new(Mutex::new(Sent { given_again, ..Sent::default() })))
+    }
+
+    /// Whether the turn `seq` has not been given again before. From now on it has.
+    pub fn give_again_once(&self, seq: u64) -> bool {
+        self.sent().given_again.insert(seq)
     }
 
     /// The turns `theirs` answers for are not to be given again, whatever becomes of the process that has them.
@@ -175,6 +188,17 @@ mod tests {
 
     fn uuid_of(line: &str) -> String {
         serde_json::from_str::<Value>(line).unwrap()["uuid"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_next_process_s_store_remembers_only_what_was_given_again() {
+        let first = SentPrompts::default();
+        kept(&first, "hello");
+        assert!(first.give_again_once(7));
+        let next = first.successor();
+        assert!(!next.any_unread());
+        assert!(!next.give_again_once(7), "it was, in the process before");
+        assert!(next.give_again_once(8));
     }
 
     #[test]
