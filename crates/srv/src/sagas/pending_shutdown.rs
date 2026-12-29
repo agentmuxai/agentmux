@@ -1159,4 +1159,23 @@ mod tests {
         assert_eq!(toast_body(&PendingView { effect: "close_pane", ..stop.clone() }), "Settings asked to close it.");
         assert!(toast_body(&PendingView { effect: "close_tab", ..stop }).contains("My Agents"));
     }
+
+    /// What the computer sleeping, or srv being suspended, looks like to a countdown's task: it runs long after its time,
+    /// and before whatever the person pressed meanwhile is read.
+    async fn stand_still() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        std::thread::sleep(std::time::Duration::from_millis(2_500));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+
+    #[tokio::test]
+    async fn keep_running_pressed_while_srv_stood_still_wins() {
+        let state = test_state();
+        let v = request_within(&state, "blk-stall", "asker", "FleetBulkStop", "", Action::Stop { signal: None, stop_background: None }, std::time::Duration::from_millis(100));
+        stand_still().await;
+        let waiting = status(&v.request_id).unwrap();
+        assert_eq!(waiting.status, "pending", "nobody has had the chance to keep it");
+        assert!(waiting.deadline_ms >= now_ms() + 10_000, "a new countdown, which the banner shows");
+        assert_eq!(keep(&state, "blk-stall", &v.request_id), "kept_by_user");
+    }
 }
