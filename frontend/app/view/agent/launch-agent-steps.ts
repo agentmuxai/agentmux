@@ -32,13 +32,14 @@ import { isContainerAgentMode } from "@/util/runtime-kind";
 import type { LaunchOverrides } from "./launch-overrides";
 import type { ProviderDefinition } from "./providers/types";
 
-/** The agent's saved content (soul, agentmd, mcp, env, color, zoom) by content type. A failed load is logged and leaves it empty. */
-export async function loadAgentContent(agentId: string): Promise<Record<string, string>> {
-    let contents: AgentContent[] = [];
+/** The agent's saved content (soul, agentmd, mcp, env, color, zoom) by content type. A failed load is logged and null: not "nothing saved". */
+export async function loadAgentContent(agentId: string): Promise<Record<string, string> | null> {
+    let contents: AgentContent[];
     try {
         contents = (await RpcApi.GetAllAgentContentCommand(TabRpcClient, { agent_id: agentId })) ?? [];
     } catch (e: any) {
         Logger.error("agent", "Failed to load agent content", { error: String(e) });
+        return null;
     }
     const contentMap: Record<string, string> = {};
     for (const c of contents) {
@@ -156,22 +157,37 @@ export async function allocateLaunchWorkDir(opts: {
     return writeResult?.working_dir || writeWorkDir;
 }
 
+/** How long a launch waits to hear the color in force. The save goes on past it. */
+const COLOR_SAVE_WAIT_MS = 1500;
+
 /**
- * The agent's border color: its saved `ui:color`, else one picked from its id and saved
- * (assign-if-missing, for an agent that predates the color migration).
+ * The agent's border color: its saved `ui:color`, else one picked from its id (an agent that predates the color
+ * migration). The pick is saved as a default: srv adds only the color, and answers with the one the agent's shared
+ * definition already has, if any, which is then the one shown. After a failed load (`saved` null) nothing is saved.
+ * A slow save does not hold the launch: the pick is shown, and the next open reads what was saved.
  */
-export function launchAgentColor(agent: AgentDefinition, contentMap: Record<string, string>): string {
-    const rawColor = contentMap["ui:color"]?.trim();
+export async function launchAgentColor(agent: AgentDefinition, saved: Record<string, string> | null): Promise<string> {
+    const rawColor = saved?.["ui:color"]?.trim();
     if (isValidAgentColor(rawColor)) return rawColor;
-    const agentColor = pickAgentColor(agent.id);
-    RpcApi.SetAgentContentCommand(TabRpcClient, {
-        agent_id: agent.id,
-        content_type: "ui:color",
-        content: agentColor,
-    }).catch((e: any) => {
-        Logger.warn("agent", "Failed to persist assigned agent color", { error: String(e) });
-    });
-    return agentColor;
+    const picked = pickAgentColor(agent.id);
+    if (saved == null) return picked;
+    const save = async () =>
+        (
+            await RpcApi.SetAgentContentCommand(TabRpcClient, {
+                agent_id: agent.id,
+                content_type: "ui:color",
+                content: picked,
+                only_if_missing: true,
+            })
+        )?.content?.trim();
+    const inForce = await Promise.race([
+        save().catch((e: any) => {
+            Logger.warn("agent", "Failed to persist assigned agent color", { error: String(e) });
+            return undefined;
+        }),
+        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), COLOR_SAVE_WAIT_MS)),
+    ]);
+    return isValidAgentColor(inForce) ? inForce : picked;
 }
 
 /**

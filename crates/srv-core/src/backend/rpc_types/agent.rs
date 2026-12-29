@@ -841,6 +841,11 @@ pub struct CommandSetAgentContentData {
     pub agent_id: String,
     pub content_type: String,
     pub content: String,
+    /// A default the app gives on its own, not someone's choice: added to the agent's shared definition only where it
+    /// has none of this type, with nothing else in it touched. The answer holds the content in force.
+    #[serde(default)]
+    #[ts(optional)]
+    pub only_if_missing: Option<bool>,
 }
 
 /// Input for undoagentendpoint
