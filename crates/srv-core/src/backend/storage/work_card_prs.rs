@@ -398,6 +398,62 @@ pub fn github_repo(repo: &str) -> Option<String> {
     (ok(owner) && ok(name)).then(|| repo.to_ascii_lowercase())
 }
 
+/// `owner/repo` from what a card stores: exactly that form, or a github.com address of it (with or
+/// without a scheme, and with `www.`). The path is taken apart only for github.com. Anything else,
+/// including `host/group/project` and another host, is none. A trailing `.git` does not count.
+pub fn owner_and_repo(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    match github_com_path(raw) {
+        Some(path) => owner_name_from_path(path),
+        None => owner_name_exact(raw),
+    }
+}
+
+/// The path after `github.com/` when `raw` names that host.
+fn github_com_path(raw: &str) -> Option<&str> {
+    let rest = without_scheme(raw);
+    let lower = rest.to_ascii_lowercase();
+    let after = lower.strip_prefix("www.github.com/").or_else(|| lower.strip_prefix("github.com/"))?;
+    Some(&rest[rest.len() - after.len()..])
+}
+
+fn without_scheme(raw: &str) -> &str {
+    for prefix in ["https://", "http://"] {
+        // A byte index inside a letter is no scheme. The slice below is then on a character boundary.
+        let Some(head) = raw.get(..prefix.len()) else {
+            continue;
+        };
+        if head.eq_ignore_ascii_case(prefix) {
+            return &raw[prefix.len()..];
+        }
+    }
+    raw
+}
+
+/// The first two parts of a github.com path.
+fn owner_name_from_path(path: &str) -> Option<String> {
+    let mut parts = path.split(['/', '?', '#']).filter(|part| !part.is_empty());
+    let owner = parts.next()?;
+    owner_name(owner, parts.next()?)
+}
+
+/// `owner/name` and nothing after it.
+fn owner_name_exact(raw: &str) -> Option<String> {
+    let (owner, name) = raw.split_once('/')?;
+    if name.contains('/') {
+        return None;
+    }
+    owner_name(owner, name)
+}
+
+fn owner_name(owner: &str, name: &str) -> Option<String> {
+    let name = name.trim_end_matches(".git");
+    if name.is_empty() {
+        return None;
+    }
+    github_repo(&format!("{owner}/{name}"))
+}
+
 /// The pull request a card's link names (repository and number): a GitHub PR address, `owner/repo#12`, or
 /// `#12` / `12` in the card's repository.
 pub fn parse_pr_ref(link: &str, card_repo: &str) -> Option<(String, u64)> {

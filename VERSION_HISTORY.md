@@ -30,6 +30,9 @@
 - Agents get their new backdrop, at the upgrade or when launched from the app, without an older copy of an agent being written over its shared settings
 - Move here: the message the pane had not sent goes out at once, also when the move cuts off a turn that runs in the other pane
 
+### Known limits
+- If you use Move here while the agent is working, a message you typed during that turn may not come along; it stays visible in the old pane. Fixed in the next version.
+
 ## 0.60.101 — 2026-12-28
 
 - An agent with no sign-in to use is said to be not signed in, not refused

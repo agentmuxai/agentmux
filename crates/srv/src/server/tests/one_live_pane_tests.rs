@@ -643,7 +643,7 @@ async fn messages_from_other_agents_that_wait_go_to_the_agent_in_its_new_pane() 
             let mut there = Vec::new();
             for _ in 0..200 {
                 there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default());
-                if there.len() >= waits_there && (signed_out || waiting_others::next_for(&agent.uid, 0).is_none()) {
+                if there.len() >= waits_there && (signed_out || waiting_others::next_for(&agent.uid).is_none()) {
                     break;
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -654,12 +654,12 @@ async fn messages_from_other_agents_that_wait_go_to_the_agent_in_its_new_pane() 
             assert_eq!(texts, sent[2 - waits_there..], "{case}");
             if signed_out {
                 for text in sent {
-                    let next = waiting_others::next_for(&agent.uid, 0).unwrap_or_else(|| panic!("{case}: {text} is gone"));
+                    let next = waiting_others::next_for(&agent.uid).unwrap_or_else(|| panic!("{case}: {text} is gone"));
                     assert_eq!(next.text, text, "{case}: it waits for the agent");
                     waiting_others::given(&agent.uid, &next);
                 }
             }
-            assert_eq!(waiting_others::next_for(&agent.uid, 0), None, "{case}: each once");
+            assert_eq!(waiting_others::next_for(&agent.uid), None, "{case}: each once");
             assert_eq!(told.lock().unwrap().len(), 0, "{case}");
             end(&[&here, &holder]);
         }

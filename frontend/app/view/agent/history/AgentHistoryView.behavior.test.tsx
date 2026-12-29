@@ -131,6 +131,7 @@ vi.mock("./HistoryNavigator", async (orig) => ({
 const [following, setFollowing] = createSignal(true);
 
 import { AgentHistoryView, HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 const flush = async (ms = 0) => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -174,6 +175,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();

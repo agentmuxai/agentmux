@@ -808,6 +808,31 @@ async fn after_a_fresh_start_every_recorded_harness_is_asked_for_a_new_session()
     }
 }
 
+/// Asking for a new session clears what the pane's last one held, so its first reading is not taken for a compaction;
+/// asking to take the old one back keeps it.
+#[tokio::test]
+async fn a_new_session_clears_the_context_reading_and_a_saved_one_keeps_it() {
+    let lines = include_str!("acp_fixtures/grok-1.0.92-signed-out.jsonl");
+    let initialized = lines.lines().find(|l| l.contains("\"agentCapabilities\"")).expect("the initialize answer");
+    for (saved, kept) in [(None, None), (Some("old-sid"), Some(200_000))] {
+        let block = format!("acp-new-{}", uuid::Uuid::new_v4());
+        let c = AcpController::new("tab".into(), block.clone(), None, None, None, None);
+        let (tx, mut rx) = mpsc::channel(8);
+        {
+            let mut inner = c.inner.lock().unwrap();
+            inner.stdin_tx = Some(tx);
+            inner.init_request_id = Some(1);
+            inner.resume_session_id = saved.map(str::to_string);
+        }
+        let r = reader_for(&c, &block);
+        r.handle_line(usage(200_000));
+        r.handle_line(initialized.to_string());
+        rx.try_recv().expect("a session request");
+        assert_eq!(crate::backend::context_reading::get(&block).unwrap().tokens, kept, "saved: {saved:?}");
+        crate::backend::context_reading::forget(&block);
+    }
+}
+
 /// An agent that asks for Application Default Credentials (`AGY_ADC_AUTH`) is asked to `authenticate` once `initialize` is
 /// answered, and its session request goes only after that answer; a refusal opens no session. One that asks for nothing
 /// goes straight to the session request.
@@ -1096,6 +1121,21 @@ fn the_prompts_open_when_the_agent_stops_hand_over_the_last_usage_its_turn_repor
         assert_eq!((open, usage), (vec![101], Some(last)));
         assert!(inner.vertex_reservations.is_empty() && inner.vertex_last_usage.is_none(), "taken once, not twice");
     }
+}
+
+#[test]
+fn a_stopped_turn_is_looked_up_in_the_harness_log_only_when_it_is_the_one_open_and_reported_nothing() {
+    let c = AcpController::new("tab".into(), "refused-block".into(), None, None, None, None);
+    let used = crate::backend::agy_vertex::usage::TurnUsage { input_tokens: 9, cached_read_tokens: 1, cached_write_tokens: 0, output_tokens: 2 };
+    let mut inner = c.inner.lock().unwrap();
+    inner.current_pid = Some(77);
+    assert_eq!(refusal_check(&inner, 1, None), None, "not a Vertex launch: no log to read");
+    inner.agy_log_dir = Some(std::path::PathBuf::from("logs"));
+    assert_eq!(refusal_check(&inner, 1, None), Some((std::path::PathBuf::from("logs"), 77)));
+    assert_eq!(refusal_check(&inner, 1, Some(&used)), None, "a call was answered");
+    assert_eq!(refusal_check(&inner, 2, None), None, "the log can't say which of two was refused");
+    inner.in_container = true;
+    assert_eq!(refusal_check(&inner, 1, None), None, "a container's logs are not on this disk");
 }
 
 #[test]

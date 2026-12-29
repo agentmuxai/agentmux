@@ -76,6 +76,7 @@ vi.mock("./HistoryNavigator", async (importOriginal) => ({
 }));
 
 import { AgentHistoryView, HISTORY_PAGE } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 const flush = async (ms = 0) => {
     await vi.advanceTimersByTimeAsync(ms);
@@ -100,6 +101,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     vi.useRealTimers();
 });
 

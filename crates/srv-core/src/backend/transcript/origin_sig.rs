@@ -670,6 +670,7 @@ mod tests {
     /// A locked start: no other key stands in for the stored one, so nothing is signed until the unlock brings it.
     #[test]
     fn a_locked_start_signs_with_no_key_and_the_unlock_brings_the_same_one() {
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::identity::linux_keyring::{fake, seen_locked};
         let before = stored_key().unwrap();
         let kept = OnceLock::new();

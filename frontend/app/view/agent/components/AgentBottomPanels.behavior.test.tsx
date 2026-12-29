@@ -418,6 +418,15 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         expect(failureRows().some((p) => p.includes("Can't reach the API"))).toBe(false);
     });
 
+    it("the panel leaves the row that says where the agent is, with Move here", () => {
+        const row = { sigil: "⇄", title: "Open in another pane", meta: "open_in_other_pane", accent: "warning", actions: [], expanded: false, detail: "" };
+        const c = mount({ failureRow: row, state: { failure: { data: { code: "open_in_other_pane" } } } });
+        c.setUnavailable({ descriptor: { kind: "api_offline" } });
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).not.toBeNull();
+        const rows = Array.from(document.querySelectorAll("[data-stand=PaneRow]")).map((n) => n.getAttribute("data-props") ?? "");
+        expect(rows.filter((p) => p.includes("Open in another pane"))).toHaveLength(1);
+    });
+
     it("hands the recovery notices to their own line", () => {
         const c = mount();
         c.setNotices([{ id: "n-1", text: "sent after reconnect" }]);

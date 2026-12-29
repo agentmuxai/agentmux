@@ -7,7 +7,7 @@
 239 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 135 crates/bashwrap/src/bash_wrap.rs::run_command
 155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
-208 crates/bashwrap/src/bash_wrap.rs::run_via_pty
+202 crates/bashwrap/src/bash_wrap.rs::run_via_pty
 133 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 132 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
@@ -129,7 +129,7 @@
 186 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::move_zone
 139 crates/srv-core/src/backend/attachments/extract.rs::rtf_text
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
-115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
+114 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
 130 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
@@ -277,7 +277,7 @@
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
 166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
-138 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
+121 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease

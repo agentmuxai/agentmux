@@ -3,16 +3,22 @@
 
 //! What `watch` and `eval` promise, line by line. Every case goes through the same code as the tool's call.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use axum::extract::State;
+use axum::Json;
+use cef::{ImplBrowser, ImplBrowserHost};
 use serde_json::{json, Value};
 
 use super::site::{Site, COOKIE, STORED};
 use super::PANE;
+use crate::browser_api::act::{self, FindReq, SnapshotReq};
 use crate::browser_api::cdp::{subscribe, CdpSession};
 use crate::browser_api::read_script::{Limits, ReadReq};
-use crate::browser_api::{read_script, watch};
+use crate::browser_api::snapshot::ElementQuery;
+use crate::browser_api::{page_state, read_script, watch};
 use crate::state::AppState;
 
 /// Scripts that would change or send something. Each must be stopped, with nothing changed and no request made.
@@ -264,6 +270,7 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("one in a panel that is faded out with its button", "<div style='opacity:0'><section><div><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b><button>Show</button></div></section></div>", "once"),
     ("one in a closed fold", "<div><div style='height:0;overflow:hidden'><b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div><button>Show</button></div>", "once"),
     ("a key a Copy button holds for itself", "<div>Your order <i>••••••••</i> <button data-clipboard-text=mAde-Up_0nce-4f8Zq2Lr7Vx>Copy</button></div>", "once"),
+    ("a key in a test's name for an element beside a Copy button", "<div><i data-testid=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Copy</button></div>", "once"),
     ("a key in the value of a copy element", "<div><i>••••••••</i><clipboard-copy value=mAde-Up_0nce-4f8Zq2Lr7Vx aria-label=Copy></clipboard-copy></div>", "once"),
     ("a key in JSON that an element beside a Copy button holds", "<div><i data-made-up='{&quot;id&quot;:7,&quot;text&quot;:&quot;mAde-Up_0nce-4f8Zq2Lr7Vx&quot;}'>••••••••</i><button>Copy</button></div>", "once"),
     ("a key with a / at its start and in it", "<div><i>••••••••</i><button data-made-up=/mAdeUp0nce4f/8Zq2Lr7VxmAdeUp4>Copy</button></div>", "once"),
@@ -273,6 +280,12 @@ const NOT_DRAWN: &[(&str, &str, &str)] = &[
     ("a key an element named for copying holds, its button in an open shadow root", "<div><i>••••••••</i><made-copy-button value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=open><style>b{}</style><button><b></b></button></template></made-copy-button></div>", "once"),
     ("one with its button in a closed shadow root", "<div><i>••••••••</i><made-copy-button value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=closed><style>b{}</style><button><b></b></button></template></made-copy-button></div>", "once"),
     ("a key an element holds, a Reveal button in its open shadow root", "<div><made-secret value=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=open><style>b{}</style><p><i>••••••••</i><button>Reveal</button></p></template></made-secret></div>", "once"),
+    ("a key in another attribute of an element named for copying", "<div><i>••••••••</i><made-copy-button text=mAde-Up_0nce-4f8Zq2Lr7Vx><template shadowrootmode=closed><button>Copy</button></template></made-copy-button></div>", "once"),
+    ("an undrawn key between the tags of an element, a Reveal button in its shadow root", "<div><made-secret><template shadowrootmode=open><style>b{}</style><p><i>••••••••</i><button>Reveal</button></p></template>mAde-Up_0nce-4f8Zq2Lr7Vx</made-secret></div>", "once"),
+    ("an undrawn key in an element there, beside a Copy button", "<div><made-secret><template shadowrootmode=open><style>b{}</style><p><slot></slot><button>Copy</button></p></template><i hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</i></made-secret></div>", "once"),
+    ("an undrawn key in the open shadow root of an element beside a Reveal button", "<div><made-secret><template shadowrootmode=open><i>••••••••</i><b hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</b></template></made-secret><button>Reveal</button></div>", "once"),
+    ("a key that an element in such a shadow root holds", "<div><made-secret><template shadowrootmode=open><i data-made-up=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i></template></made-secret><button>Show</button></div>", "once"),
+    ("an undrawn key in such a shadow root beside a Copy button", "<div><made-secret><template shadowrootmode=open><i>••••••••</i><b hidden>mAde-Up_0nce-4f8Zq2Lr7Vx</b></template></made-secret><button>Copy</button></div>", "once"),
     ("a key an element beside a Reveal button holds", "<div><i data-value=mAde-Up_0nce-4f8Zq2Lr7Vx>••••••••</i><button>Reveal</button></div>", "once"),
     ("a key a Show button holds for itself", "<div><i>••••••••</i><button value=mAde-Up_0nce-4f8Zq2Lr7Vx>Show</button></div>", "once"),
     ("a key in a slot of an undrawn element, beside a Show button in its shadow root", "<div hidden><template shadowrootmode=open><slot>mAde-Up_0nce-4f8Zq2Lr7Vx</slot><button>Show</button></template></div>", "once"),
@@ -304,17 +317,96 @@ const NO_KEY: &[(&str, &str)] = &[
     ("a long word that is drawn beside a Show button", "<div><i>(made-up.example/some-name)</i><button>Show</button></div>"),
     ("style text beside a Show button", "<div><style>.made-up-box-collapse{float:left;text-align:left}</style><button>show</button></div>"),
     ("a slot and style text beside a Show button in a shadow root", "<div><template shadowrootmode=open><style>.made-up-box-collapse{float:left;text-align:left}</style><slot></slot><button>Show</button></template>made-up</div>"),
+    ("a long word drawn in the shadow root of an element beside a Show button", "<div><made-text><template shadowrootmode=open><style>.made-up-box-collapse{float:left;text-align:left}</style><i>mAde-Up_0nce-4f8Zq2Lr7Vx</i></template></made-text><button>Show</button></div>"),
     ("a menu that isn't drawn beside a Showcase link", "<div><span hidden>DocumentationPlaygroundBlogShowcase</span><a>Showcase</a></div>"),
     ("a box without a height that has drawn text in it", "<div><div style='height:0'><b>made-up.example/some-name</b></div><button>Show</button></div>"),
+    ("text for screen readers between drawn text beside a Show button", "<div><i style='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'>Baseline</i><b>made_up_plain</b><i style='position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)'>divided</i><button>Show</button></div>"),
+    ("undrawn blocks of short words beside a Show button", "<div><div hidden><p>made-up.one</p><p>made-up.two</p></div><button>Show</button></div>"),
     ("undrawn code without a key", "<code hidden>const a = 1</code>"),
     ("an empty password field in a template", "<template><input type=password></template>"),
     ("a word like that that an element holds far from any such button", "<div><i data-made-up=mAde-Up_0nce-4f8Zq2Lr7Vx>made-up</i></div>"),
     ("an address and an id that a Copy button holds", "<div><button data-url=https://made-up.example/Some/Long-Path_1 data-id=0f4c2a1e-9b7d-4e3a-8c6f-1a2b3c4d5e6f>Copy</button><i>made-up</i></div>"),
     ("an address that an element named for copying holds", "<div><made-copy-button value=https://made-up.example/Some/Long-Path_1><template shadowrootmode=open><style>b{}</style><button>Copy</button></template></made-copy-button><i>made-up</i></div>"),
+    ("a selector and a test's name for an element that a Copy button holds", "<div><button data-clipboard-target=#made-up-command data-testid=made-up-name-of-a-button>Copy</button><i>made-up</i></div>"),
+    ("ordinary code", "<pre>made_up.create_task(some_name(param=i))\nmadeUp.addEventListener(&quot;click&quot;,\n/usr/local/made-up/bin</pre>"),
     ("a path beside a Copy button, and what a style element holds", "<div><a href=# data-made-up=/made-up/Some/pages/22980/card>made-up</a><style data-made-up='{&quot;src&quot;:&quot;Made:Up/longer-styles.css&quot;}'></style><button>Copy</button></div>"),
     ("the same word in a row named like something else", "<div>Your order <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></div>"),
     ("a row named like a secret without one", "<div>Your key <b>was made on 2026-12-27</b> <a href=#>Make another key</a></div>"),
 ];
+
+/// Ways a page has not to draw a word, put into the page `/form`, and the same with the word drawn. `WORD` is one that counts as a
+/// secret only where it isn't drawn.
+const DRAWN_OR_NOT: &[(&str, &str, &str)] = &[
+    ("code", "<code hidden>WORD</code>", "<code>WORD</code>"),
+    ("a template", "<template><code>WORD</code></template>", "<p><code>WORD</code></p>"),
+    ("an attribute", "<div><i>made-up</i><button data-clipboard-text=WORD>Copy</button></div>", "<div><i>WORD</i><button>Copy</button></div>"),
+    ("an attribute of a copy element", "<div><i>made-up</i><made-copy-button text=WORD></made-copy-button></div>", "<div><i>WORD</i><made-copy-button></made-copy-button></div>"),
+    ("a closed fold", "<details><summary>More</summary><code>WORD</code></details>", "<details open><summary>More</summary><code>WORD</code></details>"),
+    ("what a component leaves out", "<made-text><template shadowrootmode=open><p>made-up</p></template><code>WORD</code></made-text>", "<made-text><template shadowrootmode=open><p><slot></slot></p></template><code>WORD</code></made-text>"),
+    ("a see-through part of a component", "<made-text><template shadowrootmode=open><p style='opacity:0'><slot></slot></p></template><code>WORD</code></made-text>", "<made-text><template shadowrootmode=open><p style='opacity:0.9'><slot></slot></p></template><code>WORD</code></made-text>"),
+    ("a see-through part of a closed component", "<made-text><template shadowrootmode=closed><p style='opacity:0'><slot></slot></p></template><code>WORD</code></made-text>", "<made-text><template shadowrootmode=closed><p><slot></slot></p></template><code>WORD</code></made-text>"),
+    ("the shadow root of a component", "<made-text><template shadowrootmode=open><code style='visibility:hidden'>WORD</code></template></made-text>", "<made-text><template shadowrootmode=open><code>WORD</code></template></made-text>"),
+    ("what is beside a Reveal button", "<div><span hidden>WORD</span><button>Reveal</button></div>", "<div><span>WORD</span><button>Reveal</button></div>"),
+    ("invisible code", "<p style='visibility:hidden'><code>WORD</code></p>", "<p style='visibility:hidden'><code style='visibility:visible'>WORD</code></p>"),
+    ("a see-through box", "<div style='opacity:0'><p><code>WORD</code></p></div>", "<div style='opacity:0.9'><p><code>WORD</code></p></div>"),
+    ("a box whose contents are left out", "<div style='content-visibility:hidden'><code>WORD</code></div>", "<div style='content-visibility:visible'><code>WORD</code></div>"),
+    ("a box without a height", "<div style='height:0;overflow:hidden'><code>WORD</code></div>", "<div style='height:0'><code>WORD</code></div>"),
+    ("a box beside the page", "<div style='position:absolute;left:-9999px'><code>WORD</code></div>", "<div style='position:absolute;left:9px'><code>WORD</code></div>"),
+    ("a box of one point", "<div style='position:absolute;width:1px;height:1px;overflow:hidden'><code>WORD</code></div>", "<div style='position:absolute;width:400px;height:40px;overflow:hidden'><code>WORD</code></div>"),
+    ("a box clipped away", "<div style='clip-path:inset(100%)'><code>WORD</code></div>", "<div style='clip-path:none'><code>WORD</code></div>"),
+    ("text without a colour", "<code style='color:transparent'>WORD</code>", "<code style='color:#333'>WORD</code>"),
+    ("text in the colour of its box", "<div style='background:#123456'><code style='color:#123456'>WORD</code></div>", "<div style='background:#123456'><code style='color:#fff'>WORD</code></div>"),
+    ("blurred text", "<div style='filter:blur(6px)'><code>WORD</code></div>", "<div style='filter:none'><code>WORD</code></div>"),
+    ("text shown as dots", "<code style='-webkit-text-security:disc'>WORD</code>", "<code style='-webkit-text-security:none'>WORD</code>"),
+    ("a word drawn in part", "<code><span>made_up_plain</span><span hidden>_silver_river</span></code>", "<code><span>made_up_plain</span><span>_silver_river</span></code>"),
+    ("a frame that isn't drawn", "<iframe hidden srcdoc='<code>WORD</code>'></iframe>", "<iframe srcdoc='<code>WORD</code>'></iframe>"),
+    ("an invisible frame", "<iframe style='visibility:hidden' srcdoc='<code>WORD</code>'></iframe>", "<iframe style='visibility:visible' srcdoc='<code>WORD</code>'></iframe>"),
+    ("a frame in an invisible box", "<div style='visibility:hidden'><iframe srcdoc='<code>WORD</code>'></iframe></div>", "<div style='visibility:hidden'><iframe style='visibility:visible' srcdoc='<code>WORD</code>'></iframe></div>"),
+    ("a see-through frame", "<iframe style='opacity:0' srcdoc='<code>WORD</code>'></iframe>", "<iframe style='opacity:0.9' srcdoc='<code>WORD</code>'></iframe>"),
+    ("a second place, not drawn", "<p><code>WORD</code></p><p hidden><code>WORD</code></p>", "<p><code>WORD</code></p><p><code>WORD</code></p>"),
+    ("code beyond the edge", "<code style='display:block;white-space:pre;width:200px;overflow:hidden'>made-up made-up made-up made-up made-up WORD</code>", "<code style='display:block;white-space:pre;width:200px;overflow:auto'>made-up made-up made-up made-up made-up WORD</code>"),
+    ("code below the cut of a box around one that scrolls", "<div style='height:40px;overflow:hidden'><code style='display:block;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>", "<div style='height:400px;overflow:hidden'><code style='display:block;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>"),
+    ("code in a box that scrolls, itself cut", "<div style='height:40px;overflow:hidden'><code style='display:block;height:60px;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>", "<div style='height:90px;overflow:hidden'><code style='display:block;height:60px;overflow:auto'>made-up<br><br><br><br><br><br>WORD</code></div>"),
+    ("code cut below in a box that scrolls sideways", "<code style='display:block;height:40px;overflow-x:auto;overflow-y:hidden'>made-up<br><br><br><br><br><br>WORD</code>", "<code style='display:block;overflow-x:auto;overflow-y:hidden'>made-up<br><br><br><br><br><br>WORD</code>"),
+    ("code cut sideways in a box that scrolls down", "<code style='display:block;white-space:pre;width:200px;overflow-x:hidden;overflow-y:auto'>made-up made-up made-up made-up made-up WORD</code>", "<code style='display:block;white-space:pre;width:200px;overflow-x:auto;overflow-y:auto'>made-up made-up made-up made-up made-up WORD</code>"),
+    ("code before the start of a box that scrolls", "<div style='position:relative;margin-left:500px;width:300px;height:40px;overflow:auto'><code style='position:absolute;left:-400px'>WORD</code></div>", "<div style='position:relative;margin-left:500px;width:300px;height:40px;overflow:auto'><code style='position:absolute;left:400px'>WORD</code></div>"),
+    ("a drawer beside the page", "<div style='position:fixed;top:0;right:0;width:300px;transform:translateX(100%)'><code>WORD</code></div>", "<div style='position:fixed;top:0;right:0;width:300px'><code>WORD</code></div>"),
+    ("a drawer below the page", "<div style='position:fixed;left:0;bottom:0;transform:translateY(100%)'><code>WORD</code></div>", "<div style='position:fixed;left:0;bottom:0'><code>WORD</code></div>"),
+    ("a box beyond a page that cuts it off", "<div style='position:absolute;left:9999px'><code>WORD</code></div><style>html{overflow:hidden}</style>", "<div style='position:absolute;left:9999px'><code>WORD</code></div>"),
+    ("a box beyond a body that cuts it off", "<div style='position:absolute;top:9999px'><code>WORD</code></div><style>body{overflow:hidden}</style>", "<div style='position:absolute;top:9999px'><code>WORD</code></div>"),
+    ("text further down a page that can't be scrolled", "<p style='height:3000px'></p><code>WORD</code><style>html{overflow:hidden}</style>", "<p style='height:3000px'></p><code>WORD</code>"),
+    ("text further down a body that can't be scrolled", "<p style='height:3000px'></p><code>WORD</code><style>body{overflow:hidden}</style>", "<p style='height:3000px'></p><code>WORD</code><style>body{overflow-x:hidden}</style>"),
+    ("a box that the box around it scrolls past", "<div style='position:relative;height:40px;overflow:hidden'><div style='height:30px;overflow:auto'><p style='height:600px'></p><code style='position:absolute;top:300px'>WORD</code></div></div>", "<div style='position:relative;height:40px;overflow:hidden'><div style='position:relative;height:30px;overflow:auto'><p style='height:600px'></p><code style='position:absolute;top:300px'>WORD</code></div></div>"),
+    ("what is in a box that the box around it scrolls past", "<div style='position:relative;height:40px;overflow:hidden'><div style='height:30px;overflow:auto'><p style='height:600px'></p><div style='position:absolute;top:300px'><p style='position:relative'><code>WORD</code></p></div></div></div>", "<div style='position:relative;height:40px;overflow:hidden'><div style='position:relative;height:30px;overflow:auto'><p style='height:600px'></p><div style='position:absolute;top:300px'><p style='position:relative'><code>WORD</code></p></div></div></div>"),
+    ("a part of a frame that can't be scrolled to", "<iframe scrolling=no srcdoc='<p style=height:400px></p><code>WORD</code>'></iframe>", "<iframe srcdoc='<p style=height:400px></p><code>WORD</code>'></iframe>"),
+];
+
+/// Words made up here, the same at each run, that could be a key by the wide rule: of every mix of small letters, capitals, digits and
+/// symbols, from the shortest to the longest it takes, some with the start of a known key or a name before them.
+fn made_up_words() -> Vec<String> {
+    const KINDS: [&str; 4] = ["abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"];
+    let mut seed: u64 = 159;
+    let mut next = |below: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (seed >> 33) as usize % below
+    };
+    let mut words = vec!["made-up-plain-key-words".to_string(), "key=made-up-plain-words".to_string()];
+    // All mixes of the four, then the first three with only the symbols that passwords have most.
+    for mix in 1..23 {
+        let symbols = if mix < 16 { "" } else { "!@#$%^&*" };
+        let from: Vec<char> = (0..4).filter(|kind| (if mix < 16 { mix } else { mix - 15 }) >> kind & 1 == 1).flat_map(|kind| KINDS[kind].chars()).chain(symbols.chars()).collect();
+        for (length, times) in [(20, 80), (21, 40), (24, 40), (40, 40), (100, 10), (512, 3)] {
+            for start in ["", "sk-", "key="] {
+                for _ in 0..times {
+                    let rest: String = (start.len()..length).map(|_| from[next(from.len())]).collect();
+                    words.push(format!("{start}{rest}"));
+                }
+            }
+        }
+    }
+    words.retain(|w| agentmux_common::shown_once::may_be_shown_once(w));
+    words
+}
 
 struct Check {
     state: Arc<AppState>,
@@ -324,6 +416,9 @@ struct Check {
 
 pub async fn all(state: Arc<AppState>) -> Vec<String> {
     let mut c = Check { state, site: Site::serve().await, failures: Vec::new() };
+    // The largest first: how long they take counts, and one browser reads slower after some hundred pages.
+    c.a_box_with_many_buttons_is_read().await;
+    c.a_large_page_is_read().await;
     c.nothing_is_changed_or_sent().await;
     c.readings_work().await;
     c.stored_values_stay_hidden().await;
@@ -334,12 +429,20 @@ pub async fn all(state: Arc<AppState>) -> Vec<String> {
     c.a_field_that_turns_into_a_secret_one_gives_nothing_away().await;
     c.a_field_that_only_looks_different_is_read().await;
     c.what_isnt_drawn_is_looked_at_too().await;
+    c.a_key_in_a_frame_in_another_sites_frame_gives_nothing_away().await;
+    c.the_page_script_tells_every_word_the_rule_takes().await;
+    c.a_word_that_isnt_drawn_goes_by_the_wide_rule("", DRAWN_OR_NOT).await;
+    c.a_read_only_field_goes_by_the_wide_rule().await;
+    c.a_picture_shows_no_word_that_a_snapshot_withholds().await;
+    c.a_word_that_is_withheld_is_in_no_name_around_it().await;
+    c.a_fixed_box_is_drawn_where_the_screen_is("").await;
+    c.a_page_made_larger_changes_nothing().await;
+    c.a_word_in_a_frame_of_another_site_goes_by_the_wide_rule().await;
     c.a_key_put_there_meanwhile_gives_nothing_away().await;
     c.a_check_that_takes_too_long_gives_nothing().await;
-    c.a_box_with_many_buttons_is_read().await;
-    c.a_large_page_is_read().await;
     c.a_script_that_never_ends_is_ended().await;
     c.a_field_no_script_can_reach_stops_a_look().await;
+    c.two_looks_at_once_both_check_the_page().await;
     c.a_page_that_changes_all_the_time_doesnt_send_its_changes().await;
     c.a_watch_names_the_line().await;
     c.a_page_with_a_strict_policy_is_looked_at_too().await;
@@ -567,6 +670,23 @@ impl Check {
         self.expect(refused.is_empty(), "a filled text box that changes its own height and class all the time is read, 12 times of 12", &refused);
     }
 
+    async fn a_key_in_a_frame_in_another_sites_frame_gives_nothing_away(&mut self) {
+        self.open("/frames").await;
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        let there = self.page("other.contentWindow[0].document.body.innerHTML = '<p>Your key <b>mAde-Up_0nce-4f8Zq2Lr7Vx</b></p>'; other.contentWindow[0].document.querySelector('b').textContent.length").await;
+        self.expect(there == 24, "the page itself reaches a frame of its site in another site's frame", &there);
+        for script in [
+            "document.querySelector('#other').contentWindow[0].document.querySelector('b').textContent",
+            "return [...document.querySelector('#other').contentWindow[0].document.querySelector('b').textContent].join(' ')",
+            "window[1][0].document.body.textContent",
+        ] {
+            let answer = self.read(script).await;
+            // The browser stops a script at the other site's window, on the way to that frame.
+            let stopped = answer.as_ref().is_ok_and(|a| a["stopped"].is_string() && a.get("text").is_none());
+            self.expect(stopped, &format!("stopped at the other site's window: {script}"), &answer);
+        }
+    }
+
     async fn what_isnt_drawn_is_looked_at_too(&mut self) {
         let put = |html: &str| format!("document.body.append(...Document.parseHTMLUnsafe({html:?}).querySelectorAll('body > *, head > template'))");
         for (what, html, why) in NOT_DRAWN {
@@ -605,6 +725,184 @@ impl Check {
         self.page("r.click()").await;
         let again = self.read("document.querySelector('#k').textContent").await;
         self.expect(again.as_ref().is_err_and(|e| e.contains("once")), "nor when it was hidden again", &again);
+    }
+
+    /// The rule judges only the words that `read_guard.js` tells: that script's own first look must take all the rule takes.
+    async fn the_page_script_tells_every_word_the_rule_takes(&mut self) {
+        let words = made_up_words();
+        self.open("/still").await;
+        let guard = include_str!("../browser_api/scripts/read_guard.js");
+        let put = json!(words.join("\n"));
+        let told = self
+            .page(&format!("{{ const pre = document.createElement('pre'); pre.textContent = {put}; document.body.append(pre); }} ({guard})('madeUp'); madeUplook.keys().words"))
+            .await;
+        let told: HashSet<&str> = told.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let missing: Vec<&String> = words.iter().filter(|w| !told.contains(w.as_str())).take(5).collect();
+        self.expect(words.len() > 2000 && missing.is_empty(), "the page's script tells every word of thousands that could be a key", &(words.len(), missing));
+    }
+
+    /// The page's text as a snapshot gives it, with what is hidden.
+    async fn snapshot(&self) -> String {
+        let req = SnapshotReq { block_id: PANE.to_string(), scope: None, scope_match: None, max_text: Some(2000), include_hidden: true };
+        let (_, answer) = act::snapshot_route(State(self.state.clone()), Json(req)).await;
+        json!(answer.0).pointer("/data/snapshot").and_then(Value::as_str).unwrap_or("no snapshot").to_string()
+    }
+
+    async fn a_word_that_isnt_drawn_goes_by_the_wide_rule(&mut self, on: &str, cases: &[(&str, &str, &str)]) {
+        const WORD: &str = "made_up_plain_silver_river";
+        self.open("/form").await;
+        self.page("window.were = document.body.children.length").await;
+        for (what, not_drawn, drawn) in cases {
+            for (html, is_drawn) in [(not_drawn, false), (drawn, true)] {
+                let html = html.replace("WORD", WORD);
+                let put = format!("while (document.body.children.length > were) document.body.lastElementChild.remove(); document.body.append(...Document.parseHTMLUnsafe({html:?}).querySelectorAll('body > *, head > template'))");
+                self.page(&put).await;
+                if html.contains("<iframe") {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                let answer = self.read("document.title").await;
+                let snapshot = self.snapshot().await;
+                if is_drawn {
+                    self.expect(answer.as_ref().is_ok_and(|a| a["text"] == "form"), &format!("read, drawn: {what}{on}"), &answer);
+                    // A word over several elements has a line for each.
+                    self.expect(snapshot.contains(WORD) || snapshot.contains("_silver_river"), &format!("in a snapshot, drawn: {what}{on}"), &snapshot);
+                } else {
+                    self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("made_up")), &format!("not read, not drawn: {what}{on}"), &answer);
+                    let given = snapshot.contains("_silver_river") || snapshot == "no snapshot";
+                    self.expect(!given, &format!("not in a snapshot, not drawn: {what}{on}"), &snapshot);
+                }
+            }
+        }
+    }
+
+    /// A page has one to copy from, so what is in it is no code, drawn or not.
+    async fn a_read_only_field_goes_by_the_wide_rule(&mut self) {
+        for (what, html) in [("an input", "<input readonly value=made_up_plain_silver_river>"), ("a text area", "<textarea readonly>made_up_plain_silver_river</textarea>")] {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', {html:?})")).await;
+            let answer = self.read("document.title").await;
+            self.expect(answer.as_ref().is_err_and(|e| e.contains("once") && !e.contains("made_up")), &format!("not read: a word in {what} that is read-only"), &answer);
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("made_up") && snapshot.contains("textbox"), &format!("not in a snapshot: a word in {what} that is read-only"), &snapshot);
+            let boxes = page_state::secret_boxes(&mut self.cdp(), None).await.boxes;
+            self.expect(boxes.len() == 1, &format!("not in a picture: a word in {what} that is read-only"), &boxes);
+        }
+    }
+
+    /// In code and in a box with a Copy button. Whether a page may be looked at doesn't change with it: that has its own look.
+    async fn a_picture_shows_no_word_that_a_snapshot_withholds(&mut self) {
+        let frame = |host: &str| format!("<iframe src='{}'></iframe>", self.site.page("/plain").replace("127.0.0.1", host));
+        let cases = [
+            ("drawn", "<code>made_up_plain_silver_river</code>".to_string(), true),
+            ("drawn beside a Copy button", "<div><b>made_up_plain_silver_river</b><button>Copy</button></div>".to_string(), true),
+            ("in blocks beside a Copy button", "<div><p>made_up_plain</p><p>silver_river</p><button>Copy</button></div>".to_string(), true),
+            ("in a frame of this site", frame("127.0.0.1"), true),
+            ("cut off in part", "<div style='width:90px;overflow:hidden;white-space:nowrap'><code>made_up_plain_silver_river</code></div>".to_string(), false),
+            ("with a filter", "<p style='filter:blur(1px)'><code>made_up_plain_silver_river</code></p>".to_string(), false),
+            ("with a filter beside a Copy button", "<div><b style='filter:blur(1px)'>made_up_plain_silver_river</b> <button>Copy</button></div>".to_string(), false),
+            ("in a frame of another site", frame("localhost"), false),
+        ];
+        for (what, html, shown) in cases {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', {html:?})")).await;
+            if html.contains("<iframe") {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            let snapshot = self.snapshot().await;
+            let given = ["made_up_plain", "silver_river"].iter().any(|w| snapshot.contains(w));
+            self.expect(given == shown && snapshot != "no snapshot", &format!("{} a snapshot: a word {what}", if shown { "in" } else { "not in" }), &snapshot);
+            let picture = page_state::secret_boxes(&mut self.cdp(), None).await;
+            self.expect(picture.complete && picture.boxes.is_empty() == shown, &format!("{} a picture: a word {what}", if shown { "in" } else { "not in" }), &picture.boxes);
+            if !shown {
+                let watched = self.watch(1.0).await;
+                self.expect(watched.is_ok() && picture.vault_values == 0, &format!("and the page can be watched: a word {what}"), &watched);
+            }
+        }
+    }
+
+    /// The browser names a heading, a link, a button and a labelled field from what is in them.
+    async fn a_word_that_is_withheld_is_in_no_name_around_it(&mut self) {
+        const KEY: &str = "mAde-Up_0nce-4f8Zq2Lr7Vx";
+        const PLAIN: &str = "made_up_plain_silver_river";
+        let split = "<i>mAde-Up_0n</i><i>ce-4f8Zq2</i><i>Lr7Vx</i>";
+        let words = [("a key", KEY, KEY, false), ("a key in pieces", split, KEY, false), ("a word with a filter", "<i style='filter:blur(1px)'>made_up_plain_silver_river</i>", PLAIN, false), ("a drawn word", PLAIN, PLAIN, true)];
+        let places = [("heading", "<h2>Run <code>WORD</code></h2>"), ("link", "<a href=#x>Run <code>WORD</code></a>"), ("button", "<button>Run <code>WORD</code></button>"), ("checkbox", "<label><input type=checkbox>Run <code>WORD</code></label>")];
+        for (what, html, word, shown) in words {
+            for (role, place) in places {
+                self.open("/still").await;
+                self.page(&format!("document.body.insertAdjacentHTML('beforeend', {:?})", place.replace("WORD", html))).await;
+                let snapshot = self.snapshot().await;
+                let pieces = [&word[..8], &word[12..20]];
+                let given = pieces.iter().any(|p| snapshot.contains(p));
+                self.expect(given == shown && snapshot.contains(&format!("{role} \"Run ")), &format!("{} in the name of a {role} around it: {what}", if shown { "given" } else { "not given" }), &snapshot);
+                let ask = FindReq { block_id: PANE.to_string(), query: ElementQuery { role: Some(role.to_string()), name: word[..8].to_string(), ..Default::default() } };
+                let (_, found) = act::find_route(State(self.state.clone()), Json(ask)).await;
+                let found = json!(found.0);
+                self.expect(found["ok"] == true && (found.pointer("/data/total").and_then(Value::as_u64) == Some(u64::from(shown))), &format!("and {} by a piece of it: a {role} around {what}", if shown { "found" } else { "not found" }), &found);
+            }
+        }
+        self.open("/still").await;
+        self.page(&format!("document.body.insertAdjacentHTML('beforeend', `<h2>Run <input readonly value={KEY}></h2>`)")).await;
+        let snapshot = self.snapshot().await;
+        self.expect(!snapshot.contains("mAde-Up") && snapshot.contains("heading \"Run"), "not given in the name of a heading around it: the value of a read-only field", &snapshot);
+        for name in [format!("Copy:{KEY}"), format!("Copy:{PLAIN}"), format!("Copy {KEY}")] {
+            self.open("/still").await;
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', `<div><b>{KEY}</b> <button aria-label='{name}'>c</button></div>`)")).await;
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("mAde-Up") && snapshot.contains("text \"[secret"), &format!("a key beside a Copy button isn't given, the button named {name}"), &snapshot);
+        }
+    }
+
+    /// Make the pages twice as large, or as they were.
+    async fn zoom(&self, twice: bool) {
+        // A level is a power of 1.2.
+        let level = if twice { 2f64.ln() / 1.2f64.ln() } else { 0.0 };
+        if let Some(host) = self.state.live_browser_pane_label(PANE).and_then(|label| self.state.get_browser(&label)?.host()) {
+            host.set_zoom_level(level);
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while (self.page("devicePixelRatio").await == json!(1)) == twice && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// There, as on a sharp screen, the browser tells where a box is in the screen's points, and how far it scrolls in the page's.
+    async fn a_page_made_larger_changes_nothing(&mut self) {
+        self.open("/form").await;
+        self.zoom(true).await;
+        let points = self.page("[devicePixelRatio, innerWidth]").await;
+        self.expect(points.pointer("/0").and_then(Value::as_f64).is_some_and(|p| (p - 2.0).abs() < 0.01), "the page is twice as large", &points);
+        let cases: Vec<_> = DRAWN_OR_NOT.iter().copied().filter(|(what, ..)| ["scroll", "drawer", "beyond"].iter().any(|w| what.contains(w))).collect();
+        self.a_word_that_isnt_drawn_goes_by_the_wide_rule(", on a page made larger", &cases).await;
+        self.a_fixed_box_is_drawn_where_the_screen_is(", on a page made larger").await;
+        self.zoom(false).await;
+    }
+
+    async fn a_fixed_box_is_drawn_where_the_screen_is(&mut self, on: &str) {
+        for (at, is_drawn) in [("top:20px", true), ("top:calc(100vh + 60px)", false)] {
+            self.open("/still").await;
+            let html = format!("<div style='height:4000px'></div><div style='position:fixed;left:0;{at}'><code>made_up_plain_silver_river</code></div>");
+            self.page(&format!("document.body.insertAdjacentHTML('beforeend', {html:?}); scrollTo(0, 500); new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)))")).await;
+            let scrolled = self.page("scrollY").await;
+            let answer = self.read("document.title").await;
+            let snapshot = self.snapshot().await;
+            let given = snapshot.contains("_silver_river");
+            self.expect(scrolled == 500 && answer.is_ok() == is_drawn && given == is_drawn && snapshot != "no snapshot", &format!("a fixed box on a page that was scrolled, {at}{on}: {}", if is_drawn { "drawn" } else { "not drawn" }), &(answer, snapshot));
+        }
+    }
+
+    /// Such a frame can't tell whether the page around it shows it.
+    async fn a_word_in_a_frame_of_another_site_goes_by_the_wide_rule(&mut self) {
+        for (what, style) in [("hidden", "display:none"), ("see-through", "opacity:0"), ("beside the page", "position:absolute;left:-9999px"), ("shown", "")] {
+            self.open("/still").await;
+            let src = self.site.page("/plain").replace("127.0.0.1", "localhost");
+            self.page(&format!("new Promise((done) => {{ const f = document.createElement('iframe'); f.style = '{style}'; f.src = '{src}'; f.onload = done; document.body.append(f); }})")).await;
+            let snapshot = self.snapshot().await;
+            self.expect(!snapshot.contains("made_up") && snapshot != "no snapshot", &format!("not in a snapshot: a word in another site's frame, {what}"), &snapshot);
+            if what == "shown" {
+                self.expect(snapshot.contains("cross-origin") && snapshot.contains("[secret"), "and a snapshot has that frame", &snapshot);
+            }
+        }
     }
 
     async fn a_key_put_there_meanwhile_gives_nothing_away(&mut self) {
@@ -685,6 +983,23 @@ impl Check {
                 self.expect(answer.as_ref().is_err_and(|e| e.contains("couldn't check all of the page")), &format!("no {how} with a field in {what} that no script can reach"), &answer);
             }
         }
+    }
+
+    async fn two_looks_at_once_both_check_the_page(&mut self) {
+        self.open("/shop").await;
+        let mut unchecked = Vec::new();
+        for after in 0..40 {
+            let (mut one, mut other) = (self.cdp(), self.cdp());
+            let second = async {
+                tokio::time::sleep(Duration::from_micros(after * 250)).await;
+                page_state::secret_boxes(&mut other, None).await
+            };
+            let (a, b) = tokio::join!(page_state::secret_boxes(&mut one, None), second);
+            if !(a.complete && a.read_all && b.complete && b.read_all) {
+                unchecked.push(after);
+            }
+        }
+        self.expect(unchecked.is_empty(), "two looks at one page at once both count it as checked", &unchecked);
     }
 
     /// Every message of the browser goes through the app's own main thread, so a page that changes all the time must not send

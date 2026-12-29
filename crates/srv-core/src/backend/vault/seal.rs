@@ -361,6 +361,7 @@ mod tests {
     /// refusal isn't kept, so the key reads as before once the keyring is unlocked.
     #[test]
     fn a_locked_keyring_is_not_read_for_the_vault_key_and_the_key_is_back_once_unlocked() {
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::identity::linux_keyring::fake;
         forget_cached();
         secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).unwrap();
@@ -460,6 +461,8 @@ mod tests {
     /// A locked keyring is never taken for an empty one: a provider may hide locked items, so no key is made.
     #[test]
     fn no_vault_key_is_made_while_the_keyring_is_locked() {
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
+        secret_store::delete(KEY_ID).unwrap();
         use crate::identity::linux_keyring::fake;
         forget_cached();
 
