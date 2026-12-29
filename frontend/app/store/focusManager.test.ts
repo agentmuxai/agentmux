@@ -826,6 +826,20 @@ describe("focusManager", () => {
             }
         });
 
+        it("leaves no caret in a browser pane's hidden field once its page has the keys", () => {
+            document.body.innerHTML = `<div data-blockid="block-1"><input id="block-1-dummy-focus" class="dummy-focus" /></div>`;
+            const anchor = document.body.querySelector<HTMLInputElement>("input")!;
+            anchor.focus();
+            bcmForBlockId = { "block-1": { viewModel: { viewType: "browser", giveFocus } } };
+
+            focusManager.ensureSelectionFocused("selection");
+            runFrames(2);
+
+            expect(document.activeElement).toBe(document.body);
+            // Our own blur is not a caret that fell: the page is asked once.
+            expect(giveFocus).toHaveBeenCalledTimes(1);
+        });
+
         it("does not drop a real return because an earlier window focus asked for nothing", () => {
             vi.useFakeTimers({ toFake: ["setTimeout"] });
             try {

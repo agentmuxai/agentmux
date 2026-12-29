@@ -330,8 +330,24 @@ function focusBlockTarget(blockId: string): boolean {
  *  the caret in this document. */
 function viewTookFocus(blockId: string, giveFocus: () => boolean): boolean {
     if (!giveFocus()) return false;
-    if (blockComponentModelMap.get(blockId)?.viewModel?.viewType !== "browser") bringKeysToCaret(blockId);
+    if (blockComponentModelMap.get(blockId)?.viewModel?.viewType === "browser") dropHiddenCaret(blockId);
+    else bringKeysToCaret(blockId);
     return true;
+}
+
+/** Set while our own blur below runs: the page has the keys, so nothing fell to <body>. */
+let handingCaretToPage = false;
+
+/**
+ * The page of pane `blockId` took the keys. A caret left in the pane's hidden anchor (the pane was selected before its
+ * page existed) would stop them from being given back to the page after a shortcut or a dialog.
+ */
+function dropHiddenCaret(blockId: string): void {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement) || el.id !== `${blockId}-dummy-focus`) return;
+    handingCaretToPage = true;
+    el.blur();
+    handingCaretToPage = false;
 }
 
 /**
@@ -511,7 +527,7 @@ export function installFocusFollowsSelection(): void {
         "focusout",
         (e) => {
             const from = e.target as Element | null;
-            if (e.relatedTarget != null || !from?.closest?.("[data-blockid]")) return;
+            if (handingCaretToPage || e.relatedTarget != null || !from?.closest?.("[data-blockid]")) return;
             requestAnimationFrame(() => {
                 const active = document.activeElement;
                 if (active != null && active !== document.body) return;
