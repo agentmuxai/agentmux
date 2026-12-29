@@ -57,6 +57,14 @@ pub type StartAfterLimit = Box<dyn Fn(String) -> std::pin::Pin<Box<dyn std::futu
 
 static START: OnceLock<StartAfterLimit> = OnceLock::new();
 
+/// Whether words a person sent wait for the agent of a pane (by block id).
+static PERSON_WAITS: OnceLock<fn(&str) -> bool> = OnceLock::new();
+
+/// The first call stands.
+pub fn set_person_waits(waits: fn(&str) -> bool) {
+    let _ = PERSON_WAITS.set(waits);
+}
+
 /// Say what starts such an agent: nothing here can start one. The first call stands.
 pub fn install_start(start: StartAfterLimit) {
     let _ = START.set(start);
@@ -172,9 +180,9 @@ async fn wake(block_id: &str, resets_at_ms: u64) {
 }
 
 /// The note to continue, for a pane whose limit was just cleared (by the reset or by a clean turn on its
-/// account, `limit_evidence`, or by its own check): `delay_ms` from now, so the agents of one account don't all start at once.
+/// account, `limit_evidence`): `delay_ms` from now, so the agents of one account don't all start at once.
 /// Nothing before [`install`].
-pub fn nudge_after(block_id: &str, delay_ms: u64) {
+pub(crate) fn nudge_after(block_id: &str, delay_ms: u64) {
     let Some(ctx) = CONTEXT.get() else { return };
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     let (mstore, identity, block) = (ctx.mstore.clone(), ctx.identity.clone(), block_id.to_string());
@@ -201,8 +209,11 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
     // A message held for the agent replays the moment it registers and deletes its row, so what is held is
     // noted at every look: a replay is the nudge and the note is not sent on top of it.
     let mut held_while_waiting: HashSet<String> = HashSet::new();
+    // A person's kept words are a turn of their own too, and are noted the same way.
+    let mut person_waited = false;
     let found = until_registered(
         || {
+            person_waited |= PERSON_WAITS.get().is_some_and(|waits| waits(&block));
             held_while_waiting.extend(mstore.jekt_held_targets().unwrap_or_default());
             registered_agent(&block)
         },
@@ -218,7 +229,7 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
         let block = block.clone();
         tokio::task::spawn_blocking(move || nudge_for(&mstore, &identity, &block, &agent, &held_while_waiting)).await.ok().flatten()
     };
-    let Some((target, text)) = note else { return };
+    let Some((target, text)) = note.filter(|_| !person_waited) else { return };
     match crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
         Ok(()) => tracing::info!(block_id = %block_id, "limit wake: told the agent to continue"),
         Err(e) => tracing::info!(block_id = %block_id, error = %e, "limit wake: the note wasn't delivered"),

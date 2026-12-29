@@ -191,6 +191,7 @@ pub fn install(state: AppState) {
     crate::identity::sign_in_hook::set_after_sign_in(after_sign_in);
     // An agent that was moved off a limited account may go back once a turn has run on it.
     crate::backend::limit_evidence::set_on_clean_turn(|account| failover::worked(account, agentmux_common::time::now_ms_u64()));
+    crate::backend::limit_wake::set_person_waits(|block_id| crate::server::person_hold::kept_count(block_id) > 0);
     crate::backend::account_availability::set_covers_block(covers_block);
     let baseline = baseline(&state.mstore);
     let broker = state.broker.clone();

@@ -3,9 +3,9 @@
 
 //! A limit lifted before its reset (the person reset their usage, or the plan was raised) says nothing by
 //! itself. A clean turn on the account clears its panes (`limit_evidence`), but when every agent on it is
-//! limited there is no turn to be clean. So now and then AgentMux starts one small check on one limited
-//! agent of the account (`limit_probe::check_limited`): one that works clears the limit, and one that
-//! fails leaves things as they were.
+//! limited there is no turn to be clean. So now and then AgentMux starts one check on one limited agent of
+//! the account (`limit_probe::check_lifted`): a turn that runs clears the limit and is that agent carrying
+//! on, and one that fails leaves things as they were.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
@@ -47,17 +47,10 @@ fn due<'a>(checked: &mut HashMap<String, u64>, panes: &'a [BlockedPane], now_ms:
 /// Run at each refresh of the episodes, with the panes blocked now. BLOCKING.
 pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
     let now_ms = agentmux_common::time::now_ms_u64();
-    // A check that worked cleared its own pane: that agent is told to carry on, as the account's others are.
-    for block_id in crate::server::limit_probe::take_succeeded(&state.mstore, now_ms) {
-        crate::backend::limit_wake::nudge_after(&block_id, 0);
-    }
     let mut checked = CHECKED.lock().unwrap_or_else(|e| e.into_inner());
     for (account, panes) in due(&mut checked, panes, now_ms) {
         // The first of its panes a check can start on; with none, it is tried again at the next refresh.
-        let started = panes.iter().any(|pane| {
-            let answers = crate::server::limit_probe::check_limited(&state.mstore, std::slice::from_ref(&pane.block_id));
-            answers.iter().any(|(_, answer)| answer.is_ok())
-        });
+        let started = panes.iter().any(|pane| crate::server::limit_probe::check_lifted(&state.mstore, &pane.block_id, now_ms));
         if started {
             tracing::info!(account_id = %account, "limit check: started one to see whether the limit was lifted early");
             checked.insert(account.to_string(), now_ms);

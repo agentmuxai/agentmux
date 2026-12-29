@@ -53,7 +53,7 @@ fn holds_plan_limit(block: &Block) -> bool {
 
 /// Whether a limit's window (`seven_day_opus`) covers one model alone, which a clean turn says nothing about: it may have
 /// run another model.
-fn limit_is_on_one_model(window: &str) -> bool {
+pub fn limit_is_on_one_model(window: &str) -> bool {
     window.strip_prefix("seven_day_").is_some_and(|model| model != "overage_included")
 }
 

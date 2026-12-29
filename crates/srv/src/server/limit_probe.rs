@@ -29,7 +29,13 @@ pub(super) const PROBE_EVERY_MS: u64 = 15 * 60 * 1000;
 
 /// What the agent is asked; any reply is a clean turn.
 pub(super) const PROBE_NOTE: &str =
-    "[AgentMux] Checking whether your account can run again after its usage limit. Reply with the single word: ok";
+    "[AgentMux] A message for you is waiting while your account was out of quota. Reply with the single word: ok";
+
+/// What an agent is asked by the check AgentMux starts by itself (`account_episodes::early_lift`). A turn that runs
+/// is the agent carrying on: no second note follows it.
+const LIFT_NOTE: &str = "[AgentMux] Checking whether your account's usage limit was lifted early. If you can read \
+    this, it was. Your last step may not have finished: check git status and your PR first, then carry on. With \
+    nothing to carry on, reply with the single word: ok";
 
 /// How long after it started a probe's turn is taken to still be running.
 const PROBE_WINDOW_MS: u64 = 10 * 60 * 1000;
@@ -136,6 +142,18 @@ pub(super) enum Check {
 /// not wait for the 15-minute slot a message between agents does, but one turn runs at a time and a
 /// new one starts no sooner than a minute after the last. The message itself never rides the turn.
 pub(super) fn check_now(block_id: &str, now_ms: u64) -> Check {
+    start_turn(block_id, PROBE_NOTE, now_ms)
+}
+
+/// The check AgentMux starts by itself on `block_id`, if it is a pane a check can change. `true` when one started
+/// or already runs.
+pub(super) fn check_lifted(mstore: &Store, block_id: &str, now_ms: u64) -> bool {
+    let unavailable = crate::backend::agent_state::unavailable_of_block(mstore, None, block_id, now_ms);
+    unavailable.is_some_and(|u| super::person_hold::is_kept_for_check(&u))
+        && !matches!(start_turn(block_id, LIFT_NOTE, now_ms), Check::NotStarted(_))
+}
+
+fn start_turn(block_id: &str, note: &str, now_ms: u64) -> Check {
     let handler = crate::backend::reactive::get_global_handler();
     let Some(target) = handler
         .list_agents()
@@ -148,7 +166,7 @@ pub(super) fn check_now(block_id: &str, now_ms: u64) -> Check {
     if !take_person_check(block_id, now_ms) {
         return Check::Running;
     }
-    match handler.deliver_system_note(&target, PROBE_NOTE) {
+    match handler.deliver_system_note(&target, note) {
         Ok(()) => Check::Started,
         Err(e) => {
             PROBING.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
@@ -167,23 +185,6 @@ fn take_person_check(block_id: &str, now_ms: u64) -> bool {
     }
     probing.insert(block_id.to_string(), now_ms);
     true
-}
-
-/// The panes whose check turn cleared their limit, each said once: a turn that worked is what clears it.
-pub(super) fn take_succeeded(mstore: &Store, now_ms: u64) -> Vec<String> {
-    let mut probing = PROBING.lock().unwrap_or_else(|e| e.into_inner());
-    let cleared: Vec<String> = probing
-        .iter()
-        .filter(|(id, started)| {
-            now_ms.saturating_sub(**started) < PROBE_WINDOW_MS
-                && mstore.get::<Block>(id).ok().flatten().is_some_and(|b| failure_of_block(&b).is_none())
-        })
-        .map(|(id, _)| id.clone())
-        .collect();
-    for id in &cleared {
-        probing.remove(id);
-    }
-    cleared
 }
 
 /// The pause between the starts of the check turns of one account.
@@ -331,17 +332,20 @@ mod tests {
     }
 
     #[test]
-    fn a_check_that_cleared_its_panes_limit_is_said_once() {
+    fn the_check_agentmux_starts_by_itself_needs_a_limited_pane_with_its_agent() {
         let store = Store::open_in_memory().unwrap();
-        let now = 9_000_000;
-        limited_block(&store, "succeeded-test-still", now, true);
-        limited_block(&store, "succeeded-test-cleared", now, false);
-        for id in ["succeeded-test-still", "succeeded-test-cleared"] {
-            PROBING.lock().unwrap().insert(id.to_string(), now);
-        }
-        assert_eq!(take_succeeded(&store, now + 1), vec!["succeeded-test-cleared".to_string()]);
-        assert_eq!(take_succeeded(&store, now + 2), Vec::<String>::new());
-        PROBING.lock().unwrap().remove("succeeded-test-still");
+        let now = agentmux_common::time::now_ms_u64();
+        limited_block(&store, "lift-test-limited", now, true);
+        limited_block(&store, "lift-test-healthy", now, false);
+        assert!(!check_lifted(&store, "lift-test-healthy", now), "not out of quota");
+        crate::backend::agent_state::test_support::register_stub(
+            "lift-test-limited",
+            crate::backend::blockcontroller::BLOCK_CONTROLLER_PERSISTENT,
+            crate::backend::blockcontroller::STATUS_RUNNING,
+            false,
+        );
+        assert!(!check_lifted(&store, "lift-test-limited", now), "no agent is registered on it");
+        crate::backend::blockcontroller::delete_controller("lift-test-limited");
     }
 
     #[test]
