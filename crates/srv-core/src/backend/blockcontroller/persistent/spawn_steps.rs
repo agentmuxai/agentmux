@@ -446,7 +446,7 @@ impl PersistentSubprocessController {
         }
 
         // The user turns the stdin writer sends, by uuid: the CLI echoes them back (`cli_native::sent`).
-        let sent_prompts = crate::backend::cli_native::sent::SentPrompts::default();
+        let sent_prompts = self.inner.lock().unwrap().sent.successor();
         self.inner.lock().unwrap().sent = sent_prompts.clone();
         Self::spawn_stdin_writer(
             stdin,
