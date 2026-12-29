@@ -10,7 +10,8 @@
 //!   for a merge into it and for the removal of an index file alike. (The first real test: a model removed an older index
 //!   of 55 notes, 54 of which the current index did not name, without merging it.)
 //! - **A rewrite does not shrink silently.** A rewrite or merge whose text is under 60% of what it replaces is refused.
-//!   (The same test: a rewritten index came back with 22 current entries gone.)
+//!   (The same test: a rewritten index came back with 22 current entries gone.) What a merge replaces is measured with a line
+//!   that several of its sources say counted once, so copies of a note can become one.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -83,7 +84,8 @@ pub fn lost_entries(files: &[MemoryFile], omitted: &[String], ops: &[DreamOp]) -
     lost
 }
 
-/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces.
+/// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces. A line of a merged file that an earlier
+/// source already has is not counted again.
 pub fn shrinks(o: &DreamOp) -> bool {
     if o.op != op::REWRITE && o.op != op::MERGE {
         return false;
@@ -93,12 +95,13 @@ pub fn shrinks(o: &DreamOp) -> bool {
     if o.op == op::MERGE && is_index(&o.filename) && merged_from(o).iter().all(|m| is_index(m)) {
         return false;
     }
-    let merged: usize = serde_json::from_str::<Vec<serde_json::Value>>(&o.merged_bases)
-        .unwrap_or_default()
-        .iter()
-        .map(|b| b["text"].as_str().map_or(0, str::len))
-        .sum();
-    let replaced = o.base_text.len() + merged;
+    let merged: Vec<serde_json::Value> = serde_json::from_str(&o.merged_bases).unwrap_or_default();
+    let mut seen: HashSet<&str> = o.base_text.lines().map(str::trim).collect();
+    let mut replaced = o.base_text.len();
+    for text in merged.iter().filter_map(|b| b["text"].as_str()) {
+        replaced += text.split_inclusive('\n').filter(|l| !seen.contains(l.trim())).map(str::len).sum::<usize>();
+        seen.extend(text.lines().map(str::trim));
+    }
     replaced > 0 && o.new_text.len() * 100 < replaced * MIN_KEPT_PERCENT
 }
 

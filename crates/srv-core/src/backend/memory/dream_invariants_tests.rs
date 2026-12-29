@@ -185,3 +185,25 @@ fn a_merge_of_notes_into_an_index_file_is_still_measured() {
     let merge = op_of("d1-op0", op::MERGE, "MEMORY.md", &[&note], Some(&current), "short\n");
     assert!(shrinks(&merge));
 }
+
+#[test]
+fn merging_copies_of_a_note_may_write_one_of_them() {
+    let text = "Run cargo tests one at a time.\n\nNever run two builds.\n";
+    let (note, copy, third) = (file("tests.md", text), file("tests__conflict_1.md", text), file("tests__conflict_2.md", text.trim_end()));
+    let files = vec![note.clone(), copy.clone(), third.clone()];
+    let into_one = op_of("d1-op0", op::MERGE, "tests.md", &[&copy, &third], Some(&note), text);
+    let (kept, refused) = enforce(&files, &[], vec![into_one]).unwrap();
+    assert_eq!((kept.len(), refused.len()), (1, 0), "{refused:?}");
+    // The same under a new name, where no file is written over: the first copy is what counts.
+    let renamed = op_of("d1-op0", op::MERGE, "cargo.md", &[&note, &copy], None, text);
+    assert!(!shrinks(&renamed));
+}
+
+#[test]
+fn a_merge_that_loses_what_only_one_source_says_is_still_refused() {
+    let shared = "Run cargo tests one at a time.\n";
+    let own = "The nightly build runs at four and nobody may push while it does.\n".repeat(2);
+    let (note, copy) = (file("tests.md", shared), file("tests__conflict_1.md", &format!("{shared}{own}")));
+    let merge = op_of("d1-op0", op::MERGE, "tests.md", &[&copy], Some(&note), shared);
+    assert!(shrinks(&merge), "the copy's own lines count, each time it says them");
+}
