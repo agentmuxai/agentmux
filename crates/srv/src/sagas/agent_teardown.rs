@@ -115,9 +115,9 @@ impl Policy {
         Self { cli: CliStop::Graceful, release_claims: true, stop_shell_sessions: true, stop_background: false, stop_container: true, close_drawers: false, dock_floaters: false, keeps_sessions: false, keep_typed: true }
     }
     /// Shut down with the agent's programs kept: a Stop that keeps them, of an agent whose pane goes too, so its
-    /// drawers close and no pane is docked beside it.
+    /// drawers close, no pane is docked beside it, and what the person typed goes to its message box.
     pub const fn shut_down_keeping() -> Self {
-        Self { dock_floaters: false, close_drawers: true, ..Self::stop(true, false) }
+        Self { dock_floaters: false, close_drawers: true, keep_typed: true, ..Self::stop(true, false) }
     }
     /// Stop (`agent.stop`, `FleetBulkStop`): the CLI, and its background
     /// work only if asked: all of it then, its `Shell()` sessions too. Its
@@ -488,7 +488,9 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     // Stop: the CLI first. If it fails the agent is still running, so its
     // claims and background tasks must stay too (ReAgent P1 on #4174).
     let asked_at_ms = agentmux_common::time::now_ms();
+    let mut kept = None;
     if let CliStop::StopOnly { graceful } = policy.cli {
+        kept = keep_waiting_typed(state, &policy, block_id);
         if let Err(e) = stop_cli(state, block_id, graceful, by_agentmux) {
             tracing::warn!(block_id = %block_id, error = %e, "agent_teardown: stop failed; nothing else touched");
             report.stop_error = Some(e);
@@ -510,7 +512,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     close_drawers_without_a_pane(state, &policy, only_leftovers, &before, deadline).await;
 
     match policy.cli {
-        CliStop::StopOnly { .. } => {} // done first, above
+        CliStop::StopOnly { .. } => keep_left_typed(state, block_id, kept, &mut report).await, // stopped first, above
         CliStop::Replace => {
             if let Some(ctrl) = blockcontroller::get_controller(block_id) {
                 if let Err(e) = replace_now(ctrl.as_ref()) {
@@ -519,9 +521,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             }
         }
         CliStop::Graceful => {
-            // Before the CLI goes: its queue goes with it. What it was given and never began with shows only once it is gone.
-            let waited = policy.keep_typed.then(|| super::return_typed::return_waiting_typed(state, block_id));
-            let ctrl = blockcontroller::get_controller(block_id);
+            let kept = keep_waiting_typed(state, &policy, block_id);
             // PtyShell drawers first (spec §6.6), so teardown doesn't depend on
             // the pane being mounted to send `deletesubblock`.
             close_sub_blocks(state, &before.sub_blocks, deadline).await;
@@ -533,9 +533,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
                 Vec::new()
             };
             report.survivors = close_cli(state, block_id, &who, &before, policy.keeps_sessions, deadline, started).await;
-            if let Some(waited) = waited {
-                report.typed = super::return_typed::return_left_by_process(state, block_id, ctrl, waited).await;
-            }
+            keep_left_typed(state, block_id, kept, &mut report).await;
             super::park_agents::forget_unheld_names(state, &dropped);
             if policy.stop_container {
                 report.stopped_container = stop_container(state, block_id, &before, deadline).await;
@@ -544,6 +542,25 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         }
     }
     report
+}
+
+/// What waited for the agent, in its message box now, and the controller that says once the process is gone what that
+/// was given and never began with. `None` where the policy keeps nothing.
+type KeptTyped = Option<(Option<std::sync::Arc<dyn blockcontroller::Controller>>, super::return_typed::Returned)>;
+
+/// To be asked before the CLI is ended: its queue goes with it.
+fn keep_waiting_typed(state: &AppState, policy: &Policy, block_id: &str) -> KeptTyped {
+    policy.keep_typed.then(|| {
+        let waited = super::return_typed::return_waiting_typed(state, block_id);
+        (blockcontroller::get_controller(block_id), waited)
+    })
+}
+
+/// The rest of [`keep_waiting_typed`], once the CLI is ended.
+async fn keep_left_typed(state: &AppState, block_id: &str, kept: KeptTyped, report: &mut TeardownReport) {
+    if let Some((ctrl, waited)) = kept {
+        report.typed = super::return_typed::return_left_by_process(state, block_id, ctrl, waited).await;
+    }
 }
 
 /// The agent's claims, floating panes and shell sessions, as `policy` has it.
@@ -1088,7 +1105,7 @@ mod tests {
         assert!(!Policy::stop(true, false).stop_shell_sessions && !Policy::stop(true, false).stop_background);
         assert!(Policy::stop(true, true).stop_shell_sessions && Policy::stop(true, true).stop_background);
         // Shut down with its programs kept: what a Stop keeps, without the drawers.
-        assert_eq!(Policy::shut_down_keeping(), Policy { dock_floaters: false, close_drawers: true, ..Policy::stop(true, false) });
+        assert_eq!(Policy::shut_down_keeping(), Policy { dock_floaters: false, close_drawers: true, keep_typed: true, ..Policy::stop(true, false) });
         // Containers stop with a closing agent, never on Stop or a restart.
         assert!(Policy::close().stop_container && Policy::quit().stop_container && Policy::app_exit().stop_container);
         assert!(!Policy::stop(true, true).stop_container && !Policy::replace().stop_container);
