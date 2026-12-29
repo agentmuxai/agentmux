@@ -54,8 +54,18 @@ static FOLLOW_ASKED: AtomicBool = AtomicBool::new(false);
 /// Set once the person has been told this start that the shared files are newer than this build.
 static TOLD_TOO_NEW: AtomicBool = AtomicBool::new(false);
 
+/// Lets a test act as a srv that gave the shared folder up, on its own thread.
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    pub static FORCE_DEFERRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Whether this srv gave the shared folder up to an earlier srv of another version.
-pub(crate) fn deferred() -> bool {
+pub fn deferred() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if FORCE_DEFERRED.with(|f| f.get()) {
+        return true;
+    }
     DEFERRED.load(Ordering::Relaxed)
 }
 
@@ -350,7 +360,7 @@ pub(crate) fn deferred_incident(me: &Writer, owner: &Writer, asked: bool) -> age
     );
     i.cause = Some("Two AgentMux installs of different versions must not write the same files at the same time.".to_string());
     i.did = vec!["This AgentMux left your shared files alone.".to_string()];
-    i.lost = vec!["Until it is restarted alone, it shows only its own channel's agents and history.".to_string()];
+    i.lost = vec!["Until it is restarted alone, it shows only its own channel's agents and history, and saves no account or sign-in.".to_string()];
     i
 }
 

@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! A database standing in for one that did not open. Accounts and credentials saved there are never
+//! A database standing in for one that did not open, or that this srv left to another version's. Accounts and credentials saved there are never
 //! copied back, so the next start, which opens the real database, would not have them: saving one is
 //! refused instead.
 
@@ -12,6 +12,10 @@ use super::store::Store;
 pub const STAND_IN_REFUSAL: &str =
     "Nothing was saved: AgentMux could not open your accounts database. Restart AgentMux and try again.";
 
+/// The same when this srv has given the shared folder up to an AgentMux of another version.
+pub const GIVEN_UP_REFUSAL: &str =
+    "Nothing was saved: an AgentMux of another version is using your accounts. Close it, restart this one and try again.";
+
 /// The tables that hold accounts and credentials, in a database that has them.
 const ACCOUNT_TABLES: [&str; 4] = [
     "db_accounts",
@@ -21,9 +25,10 @@ const ACCOUNT_TABLES: [&str; 4] = [
 ];
 
 impl Store {
-    /// From now until this srv stops, this connection adds and changes no account or credential.
+    /// From now until this srv stops, this connection adds and changes no account or credential; each try fails with
+    /// `refusal`, which goes into the database's own words as it is (no apostrophe).
     /// Reading and removing still work: an agent that is deleted takes its rows with it.
-    pub fn refuse_account_saves(&self) -> Result<(), StoreError> {
+    pub fn refuse_account_saves(&self, refusal: &str) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         for table in ACCOUNT_TABLES {
             let exists: bool = conn.query_row(
@@ -37,7 +42,7 @@ impl Store {
             for change in ["INSERT", "UPDATE"] {
                 conn.execute_batch(&format!(
                     "CREATE TEMP TRIGGER IF NOT EXISTS stand_in_{change}_{table} BEFORE {change} ON main.{table} \
-                     BEGIN SELECT RAISE(ABORT, '{STAND_IN_REFUSAL}'); END;"
+                     BEGIN SELECT RAISE(ABORT, '{refusal}'); END;"
                 ))?;
             }
         }
@@ -56,8 +61,8 @@ mod tests {
             .agent_credential_save("kept", "client", "secret", "https://example.com/token")
             .unwrap();
 
-        store.refuse_account_saves().unwrap();
-        store.refuse_account_saves().unwrap(); // asked twice is fine
+        store.refuse_account_saves(STAND_IN_REFUSAL).unwrap();
+        store.refuse_account_saves(STAND_IN_REFUSAL).unwrap(); // asked twice is fine
 
         let new =
             store.agent_credential_save("new", "client", "secret", "https://example.com/token");
