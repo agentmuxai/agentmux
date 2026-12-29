@@ -34,6 +34,8 @@ interface AgentMuxDetailsProps {
     accounts: Accessor<Account[]>;
     openGithub: () => void;
     openAssistants: () => void;
+    /** The section holding this tile is the one showing: the pane keeps its other sections mounted. */
+    onScreen: Accessor<boolean>;
 }
 
 /** What the one sign-in is like now. Every row and the account line read it, so they can't disagree. */
@@ -153,8 +155,9 @@ function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Elemen
         });
     // The rows that read the sign-in say what is wrong with it, instead of what they hold.
     const broken = () => (props.phase === "lapsed" || props.phase === "locked" ? PHASE_WORDS[props.phase]() : null);
-    // Not in a workspace: the list needs a person's sign-in, which it doesn't have.
-    const assistants = useAssistantNames(() => props.phase === "ok");
+    // Not in a workspace: the list needs a person's sign-in, which it doesn't have. Asked again on coming back to the
+    // tile, where an assistant may have been connected or removed meanwhile.
+    const assistants = useAssistantNames(() => props.phase === "ok" && props.onScreen());
 
     const signInAction = (row: string): TileRowAction => ({
         text: t("connectors.agentmux.signIn"),

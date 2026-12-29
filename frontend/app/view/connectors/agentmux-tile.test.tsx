@@ -175,9 +175,29 @@ describe("signed in", () => {
         await waitFor(() => expect(state("assistants")).toBe("Couldn't check"));
     });
 
+    it("reads the assistants again on coming back from another section, keeping the old answer until then", async () => {
+        rpc.ListAssistantsCommand.mockResolvedValue({ assistants: [] });
+        const [section, selectSection] = createSignal("accounts");
+        const [meta] = createSignal<Record<string, unknown>>({});
+        const pane = { blockId: "conn", meta, setMeta: vi.fn(), selectSection, sectionAtom: section };
+        render(() => <ConnectorsList pane={pane as never} />);
+        await waitFor(() => expect(tile()?.querySelector(".connector-card-disclosure")).toBeTruthy());
+        fireEvent.click(tile().querySelector(".connector-card-disclosure")!);
+        await waitFor(() => expect(state("assistants")).toBe("None connected"));
+        fireEvent.click(button("assistants")!);
+        expect(section()).toBe("assistants");
+        let answer = (_: unknown) => {};
+        rpc.ListAssistantsCommand.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+        selectSection("accounts");
+        await waitFor(() => expect(rpc.ListAssistantsCommand).toHaveBeenCalledTimes(2));
+        expect(state("assistants")).toBe("None connected");
+        answer({ assistants: [{ id: "a", name: "Claude" }] });
+        await waitFor(() => expect(state("assistants")).toBe("Claude"));
+    });
+
     it("leads each row's button to where that thing is set up", async () => {
         const [meta] = createSignal<Record<string, unknown>>({});
-        const pane = { blockId: "conn", meta, setMeta: vi.fn(), selectSection: vi.fn() };
+        const pane = { blockId: "conn", meta, setMeta: vi.fn(), selectSection: vi.fn(), sectionAtom: () => "accounts" };
         render(() => <ConnectorsList pane={pane as never} />);
         await waitFor(() => expect(tile()?.querySelector(".connector-card-disclosure")).toBeTruthy());
         fireEvent.click(tile().querySelector(".connector-card-disclosure")!);
@@ -315,7 +335,12 @@ describe("links and the filter", () => {
             "connectors:card": "agentmux",
             "deeplink:focus": true,
         });
-        const pane = { blockId: "conn", meta, setMeta: (p: Record<string, unknown>) => setMeta({ ...meta(), ...p }) };
+        const pane = {
+            blockId: "conn",
+            meta,
+            setMeta: (p: Record<string, unknown>) => setMeta({ ...meta(), ...p }),
+            sectionAtom: () => "accounts",
+        };
         render(() => (
             <div data-blockid="conn">
                 <ConnectorsList pane={pane as never} />

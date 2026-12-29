@@ -41,6 +41,8 @@ interface ConnectorDetailsProps {
     openTile: (key: string) => void;
     /** Show Connectors' Assistants section. */
     openAssistants: () => void;
+    /** Connectors' Accounts section is the one showing. */
+    onScreen: Accessor<boolean>;
 }
 
 /** The connector's accounts, or one group of them: a card each, with the details under the selected one. */
@@ -121,6 +123,7 @@ export function ConnectorDetails(props: ConnectorDetailsProps): JSX.Element {
                         accounts={props.model.accountsAtom}
                         openGithub={() => props.openTile("github")}
                         openAssistants={props.openAssistants}
+                        onScreen={props.onScreen}
                     />
                 </div>
             }
