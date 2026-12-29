@@ -415,12 +415,15 @@ async fn five_versions_since_the_last_pass_queue_one_and_not_again_over_the_same
     assert_eq!(queue_by_activity_at(&state, NOW, |_| None), 0, "four versions are not enough");
 
     rewrite_note(&state, "a-busy", 4);
-    assert_eq!(queue_by_activity_at(&state, NOW, |_| None), 1);
+    // The clock the versions are stamped with, so that the pass is queued after every one of them.
+    let now = agentmux_common::time::now_ms();
+    assert_eq!(queue_by_activity_at(&state, now, |_| None), 1);
     assert_eq!(queued_triggers(&state, "a-busy"), [trigger::BUILT_UP]);
 
-    let queued = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some("a-busy"), Some(dstate::QUEUED), 1).unwrap();
-    assert!(state.id_store.dream_move(&queued[0].id, dstate::QUEUED, dstate::HELD, "held by the test", "", NOW).unwrap());
-    assert_eq!(queue_by_activity_at(&state, NOW + 1, |_| Some(0)), 0, "nothing was written since that pass was queued");
+    let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some("a-busy"), None, 50).unwrap();
+    let queued = dreams.iter().find(|d| d.state == dstate::QUEUED).expect("the pass just queued");
+    assert!(state.id_store.dream_move(&queued.id, dstate::QUEUED, dstate::HELD, "held by the test", "", now).unwrap());
+    assert_eq!(queue_by_activity_at(&state, now + 1, |_| Some(0)), 0, "nothing was written since that pass was queued");
 }
 
 #[tokio::test]
@@ -429,10 +432,12 @@ async fn a_changed_memory_queues_a_pass_once_its_agent_has_been_idle_for_half_an
     let _t = agent_with_memory(&state, "a-rest");
     passed(&state, "p-rest", "a-rest", trigger::NIGHTLY, 1, 2);
     let idle = crate::backend::memory::dream_schedule::IDLE_AFTER_MS;
-    assert_eq!(queue_by_activity_at(&state, NOW, |_| Some(NOW - idle + 1)), 0);
-    assert_eq!(queue_by_activity_at(&state, NOW, |_| Some(NOW - idle)), 1);
+    // Queued a minute before the note was written, so the note still counts as new and only the queued pass stops a second.
+    let at = agentmux_common::time::now_ms() - 60_000;
+    assert_eq!(queue_by_activity_at(&state, at, |_| Some(at - idle + 1)), 0);
+    assert_eq!(queue_by_activity_at(&state, at, |_| Some(at - idle)), 1);
     assert_eq!(queued_triggers(&state, "a-rest"), [trigger::IDLE]);
-    assert_eq!(queue_by_activity_at(&state, NOW + 1, |_| Some(0)), 0, "one is queued already");
+    assert_eq!(queue_by_activity_at(&state, at + 1, |_| Some(0)), 0, "one is queued already");
 }
 
 #[tokio::test]
