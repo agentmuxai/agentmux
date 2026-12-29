@@ -148,7 +148,15 @@ describe("a tile's details and the keyboard", () => {
         expect(document.activeElement).toBe(page());
     });
 
-    it("a tile opened while the caret is in a text field leaves it there", async () => {
+    it("take the focus on open although the pane has just put the caret in its filter", async () => {
+        await mount();
+        // Clicking a card selects the pane, and a selected pane with no caret gives it to its filter.
+        fireEvent.click(disclosure("github")!);
+        filter().focus();
+        await waitFor(() => expect(document.activeElement).toBe(details()));
+    });
+
+    it("a tile opened while the caret is in another pane's text field leaves it there", async () => {
         await mount();
         composer().focus();
         // As an agent's click on the card does: the click, with no focus of its own.

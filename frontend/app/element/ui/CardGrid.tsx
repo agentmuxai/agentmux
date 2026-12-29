@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { caretInTextEntryOutside } from "@/util/focusutil";
+import { typingOutsidePaneOf } from "@/util/focusutil";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, type JSX, on, onCleanup, onMount, Show, untrack } from "solid-js";
 
@@ -36,7 +36,7 @@ interface CardGridProps<T> {
     /** Names the details panel as a region ("GitHub details"); without it the panel has no role. */
     detailLabel?: (item: T) => string;
     /** Move focus to the details panel when a card opens, so Tab continues in them (the panel follows the card's row).
-     *  Not while the caret is in a text field elsewhere. */
+     *  Not while the caret is in another pane's text field. */
     focusDetails?: boolean;
     class?: string;
     ariaLabel?: string;
@@ -93,7 +93,7 @@ function useDetailReveal<T>(props: CardGridProps<T>, columns: () => number, cell
             const card = cellOf(key);
             if (!detailRef || !card) return;
             revealDetail(detailRef, card);
-            if (focus && props.focusDetails && !caretInTextEntryOutside(detailRef)) detailRef.focus({ preventScroll: true });
+            if (focus && props.focusDetails && !typingOutsidePaneOf(detailRef)) detailRef.focus({ preventScroll: true });
         });
     };
     // A memo: the getter behind `selectedKey` may read the list, and an effect on it alone would run on every new list.
