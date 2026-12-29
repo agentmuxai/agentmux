@@ -291,8 +291,7 @@ fn delivered_without_the_hold(auth_via: super::ReactiveAuthVia, req: &InjectionR
     false
 }
 
-/// [`hold_decision`]; `assistant` for a message of an outside assistant that [`waits_as_assistant_message`] has taken. With the held
-/// row, whether it was stored now (not one already held).
+/// [`hold_decision`]; `assistant` for a message of an outside assistant that [`waits_as_assistant_message`] has taken.
 async fn hold_decision_for(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
@@ -390,7 +389,7 @@ async fn hold_decision_for(
         reason = held.row.hold_reason.as_str(),
         "reactive inject: holding a routine message until the agent is next active"
     );
-    Some((held, kept))
+    Some(held)
 }
 
 /// The answer to a routine message held because the target's session is cold (`Idle`), or because
