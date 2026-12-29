@@ -636,6 +636,8 @@ mod tests {
         let error = result_error(&up).unwrap();
         let steps = ["systemctl --user stop agentmux.service", "sudo apt install", "systemctl --user start agentmux.service"].map(|s| error.find(s));
         assert!(steps.iter().all(Option::is_some) && steps.is_sorted(), "{error}");
+        // Where systemd can't be reached the waiter's own failure names the same steps, so the reason tells the two apart.
+        assert!(error.contains("before the new version is installed"), "{error}");
     }
 
     /// systemd ends every process of a service with its main one, the waiter included.
