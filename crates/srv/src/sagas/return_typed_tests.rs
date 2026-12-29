@@ -84,21 +84,24 @@ async fn a_close_returns_what_srv_held_and_app_exit_leaves_it_on_the_block() {
 }
 
 /// The agent on block `0`, with messages still in its queue, and those its process never began with.
-struct Queue(String, std::sync::Mutex<Vec<String>>, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+struct Queue(String, std::sync::Mutex<Vec<String>>, std::sync::Arc<std::sync::Mutex<Vec<String>>>, std::sync::atomic::AtomicBool);
 
 impl blockcontroller::Controller for Queue {
     fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
         Ok(())
     }
     fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+        // As the real one: the queue goes with the process.
+        self.1.lock().unwrap().clear();
+        self.3.store(true, std::sync::atomic::Ordering::SeqCst);
         Ok(())
     }
     fn take_waiting_typed(&self) -> Vec<String> {
         std::mem::take(&mut *self.1.lock().unwrap())
     }
     fn take_typed_left_by_process(&self) -> blockcontroller::TypedFuture {
-        // Still in the registry: its process has not been ended.
-        let ended = blockcontroller::get_controller(&self.0).is_none();
+        // Still in the registry and never stopped: its process has not been ended.
+        let ended = blockcontroller::get_controller(&self.0).is_none() || self.3.load(std::sync::atomic::Ordering::SeqCst);
         Box::pin(std::future::ready(if ended { std::mem::take(&mut *self.2.lock().unwrap()) } else { Vec::new() }))
     }
     fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
@@ -128,13 +131,29 @@ async fn what_the_process_never_began_with_comes_back_once_and_in_its_order() {
         let block = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "third", "heldAt": 1 }]));
         state.mstore.input_draft_set("uid-r", "half typed", 1).unwrap();
         let left = std::sync::Arc::new(std::sync::Mutex::new(vec!["first".to_string()]));
-        blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(vec!["second".into()]), left)));
+        blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(vec!["second".into()]), left, Default::default())));
         let report = run(&state, &block, policy).await;
         assert_eq!((report.typed.saved, report.typed.unsaved), (3, 0));
         run(&state, &block, policy).await;
         assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("half typed\n\nfirst\n\nsecond\n\nthird"));
         blockcontroller::unmark_closing(&block);
     }
+}
+
+/// Shut down that keeps the agent's programs stops it and does not close it, and its message box gets the same.
+#[tokio::test]
+async fn a_shut_down_that_keeps_programs_returns_what_was_typed_too() {
+    use crate::sagas::agent_teardown::stop_keeping_programs;
+    let state = test_state();
+    define_agent(&state);
+    let block = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "third", "heldAt": 1 }]));
+    let left = std::sync::Arc::new(std::sync::Mutex::new(vec!["first".to_string()]));
+    let queue = Queue(block.clone(), std::sync::Mutex::new(vec!["second".into()]), left, Default::default());
+    blockcontroller::register_controller(&block, std::sync::Arc::new(queue));
+    let report = stop_keeping_programs(&state, &block).await.expect("stopped");
+    assert_eq!((report.typed.saved, report.typed.unsaved), (3, 0));
+    assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("first\n\nsecond\n\nthird"));
+    blockcontroller::delete_controller(&block);
 }
 
 fn file(id: char, name: &str) -> AttachmentRef {
@@ -160,7 +179,7 @@ fn returned(queued: Vec<String>, held: serde_json::Value) -> (Returned, String, 
     let state = test_state();
     define_agent(&state);
     let block = block_holding(&state, held);
-    blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(queued), Default::default())));
+    blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(queued), Default::default(), Default::default())));
     let returned = return_waiting_typed(&state, &block);
     let draft = state.mstore.input_draft_get("uid-r").unwrap().unwrap_or_default();
     (returned, draft, state.mstore.input_draft_files_take("uid-r").unwrap())
