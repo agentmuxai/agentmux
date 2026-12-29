@@ -208,7 +208,8 @@ async fn a_restart_between_turns_keeps_what_the_process_still_holds() {
         p.type_in("second");
         until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
         if queued_too {
-            queue(&p.c, "queued");
+            // As the process reads it: the stub drops a line that is no message.
+            queue(&p.c, &crate::backend::attachments::prompt::claude_user_line("queued".into(), Vec::new()));
         }
         assert_eq!(p.c.request_restart_when_idle(), kept, "{first} {queued_too}");
         if !kept {
