@@ -962,7 +962,7 @@ describe("an older sign-in beside the address's own Gmail connection", () => {
         fireEvent.click(within(region).getByRole("button", { name: "Manage Gmail" }));
         await waitFor(() => expect(google).toHaveBeenCalled());
         await new Promise((r) => setTimeout(r, 50));
-        return row("gmail").querySelectorAll(".google-row-account").length;
+        return row("gmail").querySelectorAll(".tile-row-account").length;
     }
 
     it("is left out once no agent reads Gmail through it", async () => {
@@ -972,7 +972,7 @@ describe("an older sign-in beside the address's own Gmail connection", () => {
     it("stays listed while an agent does, so the person can turn it off", async () => {
         expect(await gmailSignIns({ gmail: "read" })).toBe(2);
         // Two sign-ins, one address: the row names it once.
-        const state = row("gmail").querySelector(".google-row-state")!.textContent!;
+        const state = row("gmail").querySelector(".tile-row-state")!.textContent!;
         expect(state.split("me@example.com").length - 1).toBe(1);
     });
 });
