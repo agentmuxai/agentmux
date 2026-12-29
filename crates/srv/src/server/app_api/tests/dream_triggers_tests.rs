@@ -428,7 +428,7 @@ async fn an_empty_pass_left_waiting_is_settled_and_holds_up_nothing() {
     for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::CHECKING), (dstate::CHECKING, dstate::READY)] {
         assert!(state.id_store.dream_move("p-empty", from, to, "", "", 2).unwrap());
     }
-    on_compaction(&state, "a-empty", 3);
+    queue_nightly_at(&state, 3, LocalTime { day: 10, hour: 2 });
     let d = state.id_store.dream_get("p-empty").unwrap().unwrap();
     assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::APPLIED, "auto"));
 }
