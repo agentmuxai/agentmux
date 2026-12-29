@@ -36,7 +36,7 @@ export function refusalWords(message: string): string {
     if (!bare.startsWith("capacity: ")) return bare;
     const why = bare.slice("capacity: ".length).replace(/\.$/, "");
     const reason = why.charAt(0).toUpperCase() + why.slice(1);
-    // Some of srv's refusals already say to stop agents.
-    if (/\bStop some agents\b/.test(reason)) return `${reason}.`;
+    // Some of srv's refusals already say what to do.
+    if (/\b(Stop some agents|Free memory)\b/.test(reason)) return `${reason}.`;
     return t(reason.startsWith("Memory") ? "refusal.memory" : "refusal.agents", { reason });
 }
