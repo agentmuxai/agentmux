@@ -357,7 +357,7 @@ impl Store {
         conn.execute(
             "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
              SELECT request_id, lower(source_agent), target_agent, 'expired', ?1 FROM db_jekt_held
-              WHERE target_uid LIKE 'peer:%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+              WHERE target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
                 AND (hold_reason NOT IN (?2, ?4, ?5) OR expires_at_ms + ?3 <= ?1 OR sender_expires_at_ms <= ?1)",
             params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
         )?;
