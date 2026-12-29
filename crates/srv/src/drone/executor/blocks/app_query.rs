@@ -193,7 +193,11 @@ impl TaskFilter {
 
 pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, String> {
     match plan(node, scope)? {
-        Query::MuxBus => Ok(muxbus_answer(&crate::muxbus::delivery_status::status())),
+        Query::MuxBus => {
+            use crate::muxbus::delivery_status::{status, with_sign_in};
+            let unreadable = crate::drone::host::state().ok().and_then(|state| state.id_store.muxbus_unreadable());
+            Ok(muxbus_answer(&with_sign_in(status(), unreadable)))
+        }
         Query::Agents => {
             let state = crate::drone::host::state()?.clone();
             let now = agentmux_common::time::now_ms_u64();
