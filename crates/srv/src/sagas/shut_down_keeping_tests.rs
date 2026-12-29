@@ -4,6 +4,7 @@
 //! Shut down with the person's answer to "stop its background tasks too?", with real programs: a stand-in for the agent's
 //! CLI leaves one running and waits for another.
 
+use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
@@ -93,12 +94,16 @@ impl Agent {
         #[cfg(unix)]
         let mut cmd = {
             let mut cmd = Command::new("bash");
-            // In a process group of its own, as a background call's program is.
-            cmd.args(["-c", if leaves_a_program { "(set -m; sleep 4781 &); sleep 4782; true" } else { "read x; true" }]);
+            // In a process group of its own, as a background call's program is. It starts nothing before it is told to: what
+            // a real CLI starts is the agent's from its first moment, and this one is made the agent's after its start.
+            cmd.args(["-c", if leaves_a_program { "read go; (set -m; sleep 4781 &); sleep 4782; true" } else { "read x; true" }]);
             cmd
         };
-        let child = cmd.env("AGENTMUX_BLOCKID", block_id).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let mut child = cmd.env("AGENTMUX_BLOCKID", block_id).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         state.process_tracker.assign_kind(block_id, child.id(), true).unwrap();
+        if leaves_a_program && cfg!(unix) {
+            child.stdin.take().unwrap().write_all(b"go\n").unwrap();
+        }
         blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
         let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None };
         if leaves_a_program {
