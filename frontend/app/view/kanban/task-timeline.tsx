@@ -68,11 +68,17 @@ export function StepSwatch(props: { colour: StageColour; waiting?: boolean }): J
     );
 }
 
-export function TaskTime(props: { steps: KanbanTaskStep[]; stages: KanbanStage[]; now: number }): JSX.Element {
+export function TaskTime(props: {
+    steps: KanbanTaskStep[];
+    stages: KanbanStage[];
+    now: number;
+    /** The colours of a view that shows more than this task's board. */
+    colourOf?: (stage: KanbanStage) => StageColour;
+}): JSX.Element {
     const end = () => endedAt(props.steps) ?? props.now;
     const segments = createMemo(() => segmentsOf(props.steps, props.stages, props.now));
     const colours = createMemo(() => stepColours([props.stages]));
-    const colourOf = (stage: KanbanStage) => colours().get(stage.name) ?? stage.colour;
+    const colourOf = (stage: KanbanStage) => props.colourOf?.(stage) ?? colours().get(stage.name) ?? stage.colour;
     return (
         <Show when={segments().length > 0} fallback={<p class="task-time__note">{tr("kanban.time.none")}</p>}>
             <div class="task-time">

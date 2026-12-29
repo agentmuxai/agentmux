@@ -1,73 +1,89 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// PROTOTYPE: the Factory pane's Work section, laid out as the Drone's Runs (drone-runs-section.tsx): filters, a list with
-// a row for each piece of work going through a factory, and one item's detail with its steps and gates. Nothing answers
-// for these yet, so the rows are example data put on the factories there are.
+// The Factory pane's Work tab, laid out as the Drone's Runs (drone-runs-section.tsx): filters, the tasks of the
+// factories' boards as a list or a timeline, and one task's detail with its gates and its time in each step.
 
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 
 import { Button, Field, Pill, SegmentedControl, Select, type PillTone } from "@/app/element/ui";
+import { t as tr } from "@/app/i18n/i18n";
+import { openLink } from "@/app/store/misc-utils";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 
-import { stagesOfBoard } from "../kanban/kanban-stages";
-import type { KanbanBoardInfo } from "../kanban/kanban-types";
+import { columnOf } from "../kanban/kanban-columns";
+import { stageOfSource, stagesOfBoard, type KanbanStage, type StageColour } from "../kanban/kanban-stages";
+import type { KanbanBoardInfo, KanbanTaskDetail, KanbanTaskGateMark } from "../kanban/kanban-types";
+import { duration, stepColours } from "../kanban/task-steps";
+import { TaskTime } from "../kanban/task-timeline";
 import { stageEmoji } from "./factory-emoji";
-import { EXAMPLE_WORK, type ExampleWork, type GateState, type WorkResult } from "./factory-example";
-import { FactoryTaskTime, FactoryTimeline } from "./factory-timeline";
+import { FactoryTimeline } from "./factory-timeline";
+import { RANGES, useFactoryWorkItems, type WorkItem, type WorkResult } from "./factory-work-data";
 
 import "../drone/drone-runs.scss";
 import "./factory-screens.scss";
 
-type Item = ExampleWork & { board: KanbanBoardInfo };
+const RESULTS: readonly WorkResult[] = ["queued", "running", "needs_attention", "done", "failed"];
 
-const RESULT_WORDS: Record<WorkResult, string> = {
-    running: "Working",
-    needs_attention: "Waiting for you",
-    done: "Finished",
-    failed: "Stopped",
-};
+const RESULT_TONES: Record<WorkResult, PillTone> = { queued: "neutral", running: "accent", needs_attention: "warn", done: "ok", failed: "error" };
 
-const RESULT_TONES: Record<WorkResult, PillTone> = { running: "accent", needs_attention: "warn", done: "ok", failed: "error" };
-
-const BY_WORDS: Record<ExampleWork["by"], string> = { manual: "You", agent: "An agent", triggers: "A drone" };
-
-const GATE_PILLS: Record<GateState, { words: string; tone: PillTone; glyph: string }> = {
-    passed: { words: "Passed", tone: "ok", glyph: "done" },
-    failed: { words: "Failed", tone: "error", glyph: "failed" },
-    waiting: { words: "Waiting", tone: "warn", glyph: "waiting" },
-};
-
-/** Where a piece of work is: its step's place among the factory's steps, and that step. Finished work is at the last one. */
-function placeOf(item: Item): { index: number; stages: { id: string; name: string }[] } {
-    const stages = stagesOfBoard(item.board);
-    const last = Math.max(0, stages.length - 1);
-    return { index: item.result === "done" ? last : Math.min(item.step, last), stages };
+function resultWords(result: WorkResult): string {
+    switch (result) {
+        case "queued":
+            return tr("factory.work.queued");
+        case "running":
+            return tr("factory.work.working");
+        case "needs_attention":
+            return tr("kanban.time.waiting");
+        case "done":
+            return tr("factory.work.finished");
+        case "failed":
+            return tr("factory.work.stopped");
+    }
 }
 
-function stepLabel(stage: { id: string; name: string } | undefined): string {
-    return stage ? `${stageEmoji(stage.id, stage.name)} ${stage.name}` : "";
+/** The step a task is in now, as its board names it. */
+function stepOf(item: WorkItem): string {
+    const stage = stageOfSource(stagesOfBoard(item.board), columnOf(item.task));
+    return `${stageEmoji(stage.id, stage.name)} ${stage.name}`;
 }
 
-function ResultPill(props: { item: Item }): JSX.Element {
+/** Who asked for it: the person, the agent by name, or nobody at a keyboard. */
+function askedBy(item: WorkItem): string {
+    const { requested_by: name, filed_by: filer } = item.task.card;
+    if (item.by === "manual") return tr("factory.work.you");
+    if (item.by === "agent") return name || filer;
+    return item.by === "automatic" ? tr("factory.work.automatic") : filer;
+}
+
+function when(at: number | null, now: number): string {
+    return at === null ? tr("factory.work.notStarted") : tr("factory.work.ago", { time: duration(now - at) });
+}
+
+function took(item: WorkItem, now: number): string {
+    return item.startedAt === null ? "" : duration((item.endedAt ?? now) - item.startedAt);
+}
+
+function ResultPill(props: { item: WorkItem }): JSX.Element {
     return (
         <Pill tone={RESULT_TONES[props.item.result]}>
-            <OutcomeGlyph result={props.item.result} animateKey={`factory-work:${props.item.id}:${props.item.result}`} />
-            {RESULT_WORDS[props.item.result]}
+            <OutcomeGlyph result={props.item.result} animateKey={`factory-work:${props.item.task.id}:${props.item.result}`} />
+            {resultWords(props.item.result)}
         </Pill>
     );
 }
 
-function WorkRow(props: { item: Item; selected: boolean; select: () => void }): JSX.Element {
-    const place = () => placeOf(props.item);
+function WorkRow(props: { item: WorkItem; now: number; selected: boolean; select: () => void }): JSX.Element {
     return (
         <Button density="compact" pressed={props.selected} class={`drone-runs-row${props.selected ? " drone-runs-row--selected" : ""}`} onClick={() => props.select()}>
-            <span class="drone-runs-cell drone-runs-when">{props.item.started}</span>
+            <span class="drone-runs-cell drone-runs-when">{when(props.item.startedAt, props.now)}</span>
             <span class="drone-runs-cell drone-runs-drone">{props.item.board.name}</span>
-            <span class="drone-runs-cell">{props.item.what}</span>
-            <span class="drone-runs-cell">{stepLabel(place().stages[place().index])}</span>
+            <span class="drone-runs-cell">{props.item.task.title}</span>
+            <span class="drone-runs-cell">{stepOf(props.item)}</span>
             <span class="drone-runs-cell">{props.item.who}</span>
-            <span class="drone-runs-cell">{props.item.took}</span>
+            <span class="drone-runs-cell">{took(props.item, props.now)}</span>
             <span class="drone-runs-cell">
                 <ResultPill item={props.item} />
             </span>
@@ -75,50 +91,77 @@ function WorkRow(props: { item: Item; selected: boolean; select: () => void }): 
     );
 }
 
-function WorkDetail(props: { item: Item; onOpen: () => void; onClose: () => void }): JSX.Element {
-    const field = (label: string, value: string) => (
-        <div class="drone-runs-detail-field">
-            <span class="drone-runs-detail-label">{label}</span>
-            <span class="drone-runs-detail-value">{value}</span>
-        </div>
-    );
+function Gates(props: { marks: KanbanTaskGateMark[] }): JSX.Element {
     return (
-        <section class="drone-runs-detail" aria-label="Work">
+        <Show when={props.marks.length > 0}>
+            <div class="drone-runs-steps">
+                <span class="drone-runs-detail-label">{tr("factory.work.gates")}</span>
+                <For each={props.marks}>
+                    {(mark) => (
+                        <div class="drone-runs-step">
+                            <span class="drone-runs-step-id">{mark.label}</span>
+                            <Pill tone={mark.state === "passed" ? "ok" : "error"}>
+                                <OutcomeGlyph result={mark.state === "passed" ? "done" : "failed"} animateKey={`factory-gate:${mark.task}:${mark.gate}`} />
+                                {mark.state === "passed" ? tr("factory.work.passed") : tr("factory.work.failed")}
+                            </Pill>
+                        </div>
+                    )}
+                </For>
+            </div>
+        </Show>
+    );
+}
+
+function WorkDetail(props: {
+    item: WorkItem;
+    now: number;
+    colourOf: (stage: KanbanStage) => StageColour;
+    onOpen: () => void;
+    onClose: () => void;
+}): JSX.Element {
+    // The gates come with the task's own read; keyed on the task, so it runs once a task picked.
+    const [detail, setDetail] = createSignal<KanbanTaskDetail | null>(null);
+    void RpcApi.KanbanTaskCommand(TabRpcClient, { id: props.item.task.id })
+        .then(setDetail)
+        .catch(() => undefined);
+    const field = (label: string, value: string) => (
+        <Show when={value}>
+            <div class="drone-runs-detail-field">
+                <span class="drone-runs-detail-label">{label}</span>
+                <span class="drone-runs-detail-value">{value}</span>
+            </div>
+        </Show>
+    );
+    const card = () => props.item.task.card;
+    return (
+        <section class="drone-runs-detail" aria-label={tr("factory.work.detail")}>
             <div class="drone-runs-detail-head">
                 <strong>
-                    {props.item.what} · {RESULT_WORDS[props.item.result]}
+                    {props.item.task.title} · {resultWords(props.item.result)}
                 </strong>
+                <Button density="compact" onClick={() => void openLink(`agentmux://kanban/board/${props.item.board.slug}/task/${card().num}`)}>
+                    {tr("factory.work.openTask")}
+                </Button>
                 <Button density="compact" onClick={() => props.onOpen()}>
-                    Open factory
+                    {tr("factory.work.openFactory")}
                 </Button>
                 <Button density="compact" tone="quiet" onClick={() => props.onClose()}>
-                    Close
+                    {tr("factory.work.close")}
                 </Button>
             </div>
             <div class="drone-runs-detail-grid">
-                {field("Factory", props.item.board.name)}
-                {field("Started by", props.item.drone ? `The drone "${props.item.drone}"` : BY_WORDS[props.item.by])}
-                {field("Started", props.item.started)}
-                {field("Took", props.item.took)}
-                {field("Worked by", props.item.workers)}
+                {field(tr("factory.work.factory"), props.item.board.name)}
+                {field(tr("factory.work.step"), stepOf(props.item))}
+                {field(tr("factory.work.with"), props.item.who)}
+                {field(tr("factory.work.askedBy"), askedBy(props.item))}
+                {field(tr("factory.work.started"), when(props.item.startedAt, props.now))}
+                {field(tr("factory.work.took"), took(props.item, props.now))}
             </div>
-            <Show when={props.item.gates.length > 0}>
-                <div class="drone-runs-steps">
-                    <span class="drone-runs-detail-label">Gates</span>
-                    <For each={props.item.gates}>
-                        {(gate) => (
-                            <div class="drone-runs-step">
-                                <span class="drone-runs-step-id">{gate.name}</span>
-                                <Pill tone={GATE_PILLS[gate.state].tone}>
-                                    <OutcomeGlyph result={GATE_PILLS[gate.state].glyph} animateKey={`factory-gate:${props.item.id}:${gate.name}`} />
-                                    {GATE_PILLS[gate.state].words}
-                                </Pill>
-                            </div>
-                        )}
-                    </For>
-                </div>
-            </Show>
-            <FactoryTaskTime item={props.item} />
+            <Gates marks={detail()?.gate_marks ?? []} />
+            <div class="drone-runs-steps">
+                <span class="drone-runs-detail-label">{tr("kanban.time.title")}</span>
+                <TaskTime steps={props.item.task.steps ?? []} stages={stagesOfBoard(props.item.board)} now={props.now} colourOf={props.colourOf} />
+            </div>
         </section>
     );
 }
@@ -127,83 +170,114 @@ export function FactoryWork(props: { boards: KanbanBoardInfo[]; zoom: number | s
     const [factory, setFactory] = createSignal("");
     const [by, setBy] = createSignal("all");
     const [result, setResult] = createSignal("all");
+    const [range, setRange] = createSignal("7d");
     const [selected, setSelected] = createSignal<string | null>(null);
     const [view, setView] = createSignal("list");
-    const all = createMemo<Item[]>(() =>
-        props.boards.length === 0 ? [] : EXAMPLE_WORK.map((r) => ({ ...r, board: props.boards[r.factory % props.boards.length] }))
-    );
+    const work = useFactoryWorkItems(() => props.boards, range);
     const shown = createMemo(() =>
-        all().filter(
+        (work.items() ?? []).filter(
             (r) => (factory() === "" || r.board.slug === factory()) && (by() === "all" || r.by === by()) && (result() === "all" || r.result === result())
         )
     );
-    const picked = createMemo(() => shown().find((r) => r.id === selected()) ?? null);
+    const picked = createMemo(() => shown().find((r) => r.task.id === selected()) ?? null);
+    // Over every factory, so a step keeps its colour whatever is filtered.
+    const colours = createMemo(() => stepColours(props.boards.map(stagesOfBoard)));
+    const colourOf = (stage: KanbanStage) => colours().get(stage.name) ?? stage.colour;
+    const rangeMs = () => RANGES.find((r) => r.id === range())?.ms ?? 0;
+    const rangeWords: Record<string, () => string> = {
+        "24h": () => tr("factory.work.range24h"),
+        "7d": () => tr("factory.work.range7d"),
+        "30d": () => tr("factory.work.range30d"),
+        all: () => tr("factory.work.all"),
+    };
 
     return (
         <div class="drone-runs-container factory-work">
             <div class="drone-runs" style={{ zoom: props.zoom }}>
-                <p class="drone-runs-note">
-                    <Pill tone="warn">Example data</Pill> This work is made up.
-                </p>
                 <div class="drone-runs-filters">
-                    <Field label="Factory" layout="compact">
+                    <Field label={tr("factory.work.factory")} layout="compact">
                         <Select
                             value={factory()}
-                            options={[{ value: "", label: "All factories" }, ...props.boards.map((b) => ({ value: b.slug, label: b.name }))]}
+                            options={[{ value: "", label: tr("factory.work.allFactories") }, ...props.boards.map((b) => ({ value: b.slug, label: b.name }))]}
                             onChange={setFactory}
                         />
                     </Field>
-                    <Field label="Started by" layout="compact">
+                    <Field label={tr("factory.work.askedBy")} layout="compact">
                         <SegmentedControl
                             value={by()}
                             options={[
-                                { value: "all", label: "All" },
-                                { value: "manual", label: "You" },
-                                { value: "agent", label: "Agents" },
-                                { value: "triggers", label: "Drones" },
+                                { value: "all", label: tr("factory.work.all") },
+                                { value: "manual", label: tr("factory.work.you") },
+                                { value: "agent", label: tr("factory.work.agents") },
+                                { value: "automatic", label: tr("factory.work.automatic") },
                             ]}
                             onChange={setBy}
                         />
                     </Field>
-                    <Field label="Result" layout="compact">
+                    <Field label={tr("factory.work.result")} layout="compact">
                         <Select
                             value={result()}
-                            options={[{ value: "all", label: "All" }, ...Object.entries(RESULT_WORDS).map(([value, label]) => ({ value, label }))]}
+                            options={[{ value: "all", label: tr("factory.work.all") }, ...RESULTS.map((value) => ({ value, label: resultWords(value) }))]}
                             onChange={setResult}
                         />
+                    </Field>
+                    <Field label={tr("factory.work.range")} layout="compact">
+                        <Select value={range()} options={RANGES.map((r) => ({ value: r.id, label: rangeWords[r.id]() }))} onChange={setRange} />
                     </Field>
                     <SegmentedControl
                         value={view()}
                         options={[
-                            { value: "list", label: "List" },
-                            { value: "timeline", label: "Timeline" },
+                            { value: "list", label: tr("factory.work.list") },
+                            { value: "timeline", label: tr("factory.work.timeline") },
                         ]}
                         onChange={setView}
                     />
                 </div>
-                <Show when={picked()} keyed>
-                    {(item) => <WorkDetail item={item} onOpen={() => props.onOpen(item.board.slug)} onClose={() => setSelected(null)} />}
+                <Show when={work.error()}>
+                    <p class="drone-runs-note" role="alert">
+                        {tr("factory.work.readFailed", { why: work.error() })}
+                    </p>
                 </Show>
-                <Show when={view() === "list"} fallback={<FactoryTimeline items={shown()} selected={selected()} select={setSelected} />}>
-                    <div class="drone-runs-list-head" aria-hidden="true">
-                        <span>Started</span>
-                        <span>Factory</span>
-                        <span>Task</span>
-                        <span>Step</span>
-                        <span>With</span>
-                        <span>Took</span>
-                        <span>Result</span>
-                    </div>
+                <Show when={picked()?.task.id} keyed>
+                    {(_id) => (
+                        <WorkDetail
+                            item={picked()!}
+                            now={work.now()}
+                            colourOf={colourOf}
+                            onOpen={() => props.onOpen(picked()!.board.slug)}
+                            onClose={() => setSelected(null)}
+                        />
+                    )}
+                </Show>
+                <Show when={work.items() !== null} fallback={<p class="drone-runs-note">{tr("kanban.drawer.loading")}</p>}>
                     <Show
-                        when={shown().length > 0}
+                        when={view() === "list"}
                         fallback={
-                            <div class="drone-runs-empty">
-                                <ArtPicture />
-                                <p class="drone-runs-note">No work yet. It appears here when a task starts through a factory.</p>
-                            </div>
+                            <FactoryTimeline items={shown()} now={work.now()} rangeMs={rangeMs()} colourOf={colourOf} selected={selected()} select={setSelected} />
                         }
                     >
-                        <For each={shown()}>{(item) => <WorkRow item={item} selected={selected() === item.id} select={() => setSelected(item.id)} />}</For>
+                        <div class="drone-runs-list-head" aria-hidden="true">
+                            <span>{tr("factory.work.started")}</span>
+                            <span>{tr("factory.work.factory")}</span>
+                            <span>{tr("factory.work.task")}</span>
+                            <span>{tr("factory.work.step")}</span>
+                            <span>{tr("factory.work.with")}</span>
+                            <span>{tr("factory.work.took")}</span>
+                            <span>{tr("factory.work.result")}</span>
+                        </div>
+                        <Show
+                            when={shown().length > 0}
+                            fallback={
+                                <div class="drone-runs-empty">
+                                    <ArtPicture />
+                                    <p class="drone-runs-note">{tr("factory.work.empty")}</p>
+                                </div>
+                            }
+                        >
+                            <For each={shown()}>
+                                {(item) => <WorkRow item={item} now={work.now()} selected={selected() === item.task.id} select={() => setSelected(item.task.id)} />}
+                            </For>
+                        </Show>
                     </Show>
                 </Show>
             </div>
