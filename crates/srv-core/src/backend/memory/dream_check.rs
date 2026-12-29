@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use super::dream_index::{is_index, links};
-use super::dream_index_repair::srv_lines;
+use super::dream_index_repair::{srv_lines, with_new};
 use super::dream_invariants::{after, enforce, says_done, Refusal};
 use super::dream_proposal::{label, needs_person, split_answer, MemoryFile, MIN_QUOTE_CHARS};
 use crate::backend::storage::dreams::{op, DreamOp};
@@ -211,7 +211,7 @@ pub fn build(dream_id: &str, ops: &[DreamOp], files: &[MemoryFile], omitted: &[S
     names.sort_unstable();
     let kept: Vec<Vec<String>> = ops.iter().map(|o| kept_by(o, &end)).collect();
     let notes = kept_notes(&kept, files, &end);
-    let own = srv_lines(files);
+    let own = srv_lines(&with_new(files, ops));
     // Everything the prompt will carry between markers is worked out first, so the marker can be one that occurs in none of
     // it: the proposer's reason and quotes, which a note it read may have steered, count as much as the notes themselves.
     let counted: Vec<(Vec<String>, Vec<String>, Vec<String>, String)> = ops

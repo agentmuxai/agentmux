@@ -53,10 +53,18 @@ pub fn with_new(files: &[MemoryFile], ops: &[DreamOp]) -> Vec<MemoryFile> {
     all
 }
 
-/// Whether every note that the lines `o` adds point to is among `there`.
-pub fn names_what_is_there(o: &DreamOp, there: &BTreeMap<String, String>) -> bool {
+/// What `o` writes, without the lines srv added to it for notes that are not among `there`. `notes` are the notes whose
+/// lines are srv's.
+pub fn without_absent(o: &DreamOp, notes: &[MemoryFile], there: &BTreeMap<String, String>) -> String {
+    let ours = srv_lines(notes);
     let before: HashSet<&str> = o.base_text.lines().collect();
-    o.new_text.lines().filter(|l| !before.contains(l)).flat_map(links).all(|to| there.contains_key(&to))
+    o.new_text
+        .split_inclusive('\n')
+        .filter(|part| {
+            let line = part.trim_end_matches(['\r', '\n']);
+            before.contains(line) || !ours.contains(line) || links(line).iter().all(|to| there.contains_key(to))
+        })
+        .collect()
 }
 
 /// The notes no index names that are there after `ops`, each with its line: one the pass read that no index named, or one

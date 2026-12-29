@@ -115,9 +115,10 @@ fn a_note_the_pass_adds_and_does_not_index_gets_a_line_too() {
     assert_eq!(ops.len(), 2);
     assert!(ops[1].new_text.contains("- [C note](c.md) \u{2014} what c holds"), "{}", ops[1].new_text);
     assert!(only_adds_srv_lines(&ops[1], &with_new(&files, &ops)));
-    let there = after(&files, &ops);
-    assert!(names_what_is_there(&ops[1], &there));
-    assert!(!names_what_is_there(&ops[1], &after(&files, &ops[1..])), "its note was not added");
+    let notes = with_new(&files, &ops);
+    assert_eq!(without_absent(&ops[1], &notes, &after(&files, &ops)), ops[1].new_text);
+    let refused = without_absent(&ops[1], &notes, &after(&files, &ops[1..]));
+    assert!(!refused.contains("c.md") && refused.contains(B_LINE), "{refused}");
 }
 
 #[test]

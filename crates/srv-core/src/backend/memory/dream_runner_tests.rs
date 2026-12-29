@@ -1233,3 +1233,26 @@ async fn with_no_second_check_a_line_srv_wrote_is_marked_as_srvs() {
     assert_eq!(checks.len(), 1);
     assert!(checks[0].srv_wrote());
 }
+
+#[tokio::test]
+async fn srvs_line_leaves_the_passes_own_index_change_with_the_note_the_checker_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let ops = json!([
+        { "op": "add", "file": "gates.md", "new_text": "Run the gates before a push.\n", "reason": "said in a session",
+          "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] },
+        { "op": "rewrite", "file": "MEMORY.md", "new_text": "- [Tests](tests.md)\nNotes of the build.\n", "reason": "a heading",
+          "evidence": [{ "source": "MEMORY.md", "quote": "[Tests](tests.md)" }] },
+    ]);
+    let sent = std::sync::Mutex::new(String::new());
+    let checker = second(true, |p: String| {
+        *sent.lock().unwrap() = p;
+        async { Ok(said(verdicts(&[("gates.md", "reject"), ("MEMORY.md", "approve")]))) }
+    });
+    let end = run_with(&s, &pass("d1", &files(), &[], &[]), NOW, |_| async { Ok(answer(ops)) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Checked { approved: 1, refused: 1, dropped: 0 });
+    assert!(sent.lock().unwrap().contains("LINES-WRITTEN-BY-SRV (1)"), "the added note's line is shown as srv's");
+    let index = s.dream_ops("d1").unwrap().into_iter().find(|o| o.filename == "MEMORY.md").unwrap();
+    assert!(index.new_text.contains("Notes of the build.") && !index.new_text.contains("gates.md"), "{}", index.new_text);
+}

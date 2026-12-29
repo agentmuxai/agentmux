@@ -619,21 +619,30 @@ fn mark_srv_ops(store: &Store, id: &str, read: &[MemoryFile], ops: &[DreamOp]) -
     store.dream_checks_insert(id, &own).map_err(|e| e.to_string())
 }
 
-/// What is said of srv's own lines once the rest is ruled on: approved, unless one names a note the pass will not add
-/// because its operation was refused. Added to `checks`; returns the number approved.
-fn srv_checks(own: &[DreamOp], all: &[DreamOp], read: &[MemoryFile], checks: &mut Vec<OpCheck>) -> usize {
+/// Once the rest is ruled on: a line srv added to the index for a note whose operation was refused is taken out, wherever it
+/// stands, and srv's own operations are approved, or refused when nothing of them is left. Added to `checks`; returns the
+/// number approved.
+fn srv_checks(store: &Store, own: &[DreamOp], all: &[DreamOp], read: &[MemoryFile], checks: &mut Vec<OpCheck>) -> Result<usize, String> {
     let applies: Vec<DreamOp> = all.iter().filter(|o| !checks.iter().any(|c| c.op_id == o.id && c.outcome == verdict::REFUSED)).cloned().collect();
     let there = dream_invariants::after(read, &applies);
+    let notes = dream_index_repair::with_new(read, all);
     let mut approved = 0;
-    for o in own {
-        if dream_index_repair::names_what_is_there(o, &there) {
+    for o in all.iter().filter(|o| o.filename == dream_prompt::INDEX_NAME) {
+        let text = dream_index_repair::without_absent(o, &notes, &there);
+        let srvs = own.iter().any(|x| x.id == o.id);
+        if srvs && text.trim_end() == o.base_text.trim_end() {
+            checks.push(OpCheck::refused(&o.id, verdict::BY_RULE, "it names a note the pass did not add", "[]", ""));
+            continue;
+        }
+        if text != o.new_text {
+            store.dream_op_set_new_text(&o.id, &text).map_err(|e| e.to_string())?;
+        }
+        if srvs {
             approved += 1;
             checks.push(OpCheck::approved(&o.id, "[]", ""));
-        } else {
-            checks.push(OpCheck::refused(&o.id, verdict::BY_RULE, "it names a note the pass did not add", "[]", ""));
         }
     }
-    approved
+    Ok(approved)
 }
 
 /// The proposal is valid: record its operations, have them checked and record what each check said. The dream is `running`
@@ -714,7 +723,7 @@ where
             checks.push(if autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
         }
     } else {
-        approved += srv_checks(&own, &all, &built.included, &mut checks);
+        approved += srv_checks(store, &own, &all, &built.included, &mut checks)?;
     }
     // The record keeps the operations in the order they were proposed.
     checks.sort_by_key(|c| all.iter().position(|o| o.id == c.op_id).unwrap_or(usize::MAX));

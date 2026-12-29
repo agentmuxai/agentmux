@@ -573,6 +573,13 @@ impl Store {
         Ok(n == 1)
     }
 
+    /// Change what an operation not yet applied will write: srv takes a line of its own back out before the apply.
+    pub fn dream_op_set_new_text(&self, op_id: &str, new_text: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        conn.execute("UPDATE db_dream_ops SET new_text = ?2 WHERE id = ?1 AND applied_version_id = ''", params![op_id, new_text])?;
+        Ok(())
+    }
+
     /// Record what the checks decided about a dream's operations, all or none. An operation has one decision: a second
     /// call naming the same operation fails.
     pub fn dream_checks_insert(&self, dream_id: &str, checks: &[OpCheck]) -> Result<(), StoreError> {
