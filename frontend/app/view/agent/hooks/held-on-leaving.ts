@@ -30,7 +30,7 @@ import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
 import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
 import { isConnectionLost } from "@/app/store/connection-lost";
-import { globalWS } from "@/app/store/ws";
+import { addWSCloseHandler, globalWS } from "@/app/store/ws";
 import { answerNoteRefused } from "../failure/refused-answer";
 import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
 import { isFollowed } from "../offline/held-sends";
@@ -106,6 +106,9 @@ const panes = new Set<Pane>();
 const leaving = new Set<Promise<unknown>>();
 /** Blocks srv has said it is shutting down, wherever the close was asked for. */
 const ending = new Set<string>();
+/** What the panes being put away keep if the connection closes while they wait. */
+const onCut = new Set<() => void>();
+let watchingCut = false;
 
 /** Whether the agent of `blockId` is being shut down: this pane has asked for it, or srv says so. */
 export function agentEnding(blockId: string): boolean {
@@ -218,8 +221,8 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         s.systemMessages.delete(item.id);
         s.resendMessages.delete(item.id);
     }
-    // With the connection down nothing of this leaves the window yet, and a reload would take it.
-    if (!newer && globalWS?.open === false) oweAll(opts.blockId, taken, agentNow);
+    const waiting = new Set(taken);
+    const stopWatching = newer ? undefined : whileCut(() => oweAll(opts.blockId, [...waiting], agentNow));
 
     let open = keepsRunning && !isAuthFailure(snap.failure);
     await draining;
@@ -234,6 +237,7 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         if (open && sameAgent && !bad && !stale) {
             sending = await send(opts, held, turn, rows);
             if (sending === "sent") {
+                waiting.delete(held);
                 forgetOwed(held.owed);
                 continue;
             }
@@ -258,9 +262,26 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
             unsent.push(held);
             continue;
         }
+        waiting.delete(held);
         forgetOwed(held.owed);
     }
+    stopWatching?.();
     return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
+}
+
+/**
+ * With the connection down nothing leaves the window, and a reload would take what waits in it. Runs `keep` for that:
+ * now if it is down, and each time it closes until the answer is called, as a send of an earlier message can still be
+ * waited for.
+ */
+function whileCut(keep: () => void): () => void {
+    if (!watchingCut) {
+        watchingCut = true;
+        addWSCloseHandler(() => onCut.forEach((run) => run()));
+    }
+    if (globalWS?.open === false) keep();
+    onCut.add(keep);
+    return () => void onCut.delete(keep);
 }
 
 /**
