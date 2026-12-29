@@ -11,9 +11,11 @@
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import { takeDraftFiles } from "../agent-input-history";
 import { restoreToComposer } from "../composer-restore";
 import { isFollowed } from "../offline/held-sends";
 import { getComposerDraft } from "../reload-persistence";
+import { draftAgentOf } from "../shutdown/return-unsent";
 import { raiseFailure } from "./failure-writer";
 import { answerNoteRefused } from "./refused-answer";
 import { oweUnconfirmedDocument } from "./refused-send";
@@ -50,7 +52,16 @@ export function giveBackUnconfirmed(pane: { blockId: string; model: Pick<AgentPa
 export function takeReturned(blockId: string, message: Unconfirmed): void {
     if (message.answerFor) answerNoteRefused(blockId, message.answerFor);
     if (message.system || isFollowed(message.id)) return;
-    if (!(getComposerDraft(blockId) ?? "").includes(message.text)) void putBack(blockId, message);
+    // Whole paragraphs: "no" is not in a box that holds "not yet".
+    const there = `\n\n${getComposerDraft(blockId) ?? ""}\n\n`.includes(`\n\n${message.text}\n\n`);
+    void putBackReturned(blockId, { ...message, text: there ? "" : message.text });
+}
+
+/** srv keeps the files with the draft too: taken from it here, so the box that next opens does not add them again. */
+async function putBackReturned(blockId: string, message: Unconfirmed): Promise<void> {
+    const agent = message.attachments?.length ? draftAgentOf(blockId) : null;
+    const kept = agent ? await takeDraftFiles(agent) : [];
+    await putBack(blockId, { ...message, attachments: [...(message.attachments ?? []), ...kept] });
 }
 
 /** The files first: words sent before the tray has them would go without them. */
@@ -58,7 +69,10 @@ async function putBack(blockId: string, { text, attachments }: Unconfirmed): Pro
     if (attachments?.length) {
         // Loaded here, as in `shutdown/return-unsent.ts`: the tray brings the app's global store with it.
         const { getAttachmentDraft } = await import("../attachments/attachment-draft");
-        await getAttachmentDraft(blockId).restoreRefs(attachments);
+        const tray = getAttachmentDraft(blockId);
+        // Each file once.
+        const has = new Set(tray.refs().map((f) => f.id));
+        await tray.restoreRefs(attachments.filter((f) => !has.has(f.id)));
     }
     restoreToComposer(blockId, text);
 }

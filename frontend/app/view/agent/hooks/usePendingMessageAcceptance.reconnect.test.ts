@@ -14,6 +14,10 @@ const hub = vi.hoisted(() => ({
     handlers: new Map<string, (d: any) => void>(),
     states: vi.fn(),
     agentInput: vi.fn(),
+    tray: [] as { id: string; name: string }[],
+}));
+vi.mock("../attachments/attachment-draft", () => ({
+    getAttachmentDraft: () => ({ refs: () => hub.tray, restoreRefs: async (refs: { id: string; name: string }[]) => void hub.tray.push(...refs) }),
 }));
 vi.mock("@/app/store/mps", async (original) => ({
     ...(await original<typeof import("@/app/store/mps")>()),
@@ -50,6 +54,7 @@ beforeEach(() => {
     vi.useFakeTimers();
     hub.states.mockReset();
     hub.agentInput.mockReset();
+    hub.tray = [];
     nodes = [];
     model = registerPane(BLOCK, { agentId: "a" });
     model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
@@ -209,6 +214,41 @@ describe("a waiting message over a reconnect", () => {
         expect(model.state.failure).toBeNull();
         expect(hub.agentInput).not.toHaveBeenCalled();
         expect(hub.states).toHaveBeenCalledTimes(1);
+    });
+
+    /** As `waits`, for a message with files. */
+    function waitsWithFiles(id: string, text: string, attachments: { id: string; name: string }[]): void {
+        model.dispatchPane({ type: "PendingMessageQueued", id, text, attachments, at: Date.now(), enqueuedWhileBusy: true }, "user");
+        hub.handlers.get("agent-message-queued")!({ message_id: id, ahead: 0 });
+    }
+    const returned = async () => {
+        hub.states.mockResolvedValue({ states: [{ kind: "returned" }] });
+        reconnect();
+        await vi.advanceTimersByTimeAsync(60_000);
+    };
+
+    it("takes back a short one that is only part of a word in the box", async () => {
+        waits("r2", "no", 0);
+        setComposerDraft(BLOCK, "not yet");
+        await returned();
+        expect(getComposerDraft(BLOCK)).toBe("not yet\n\nno");
+    });
+
+    it.each([[""], ["look at this"]])("puts the files of one that srv put back into the tray once, with the words %j", async (text) => {
+        const file = { id: "f1", name: "a.png" };
+        waitsWithFiles("r3", text, [file]);
+        setComposerDraft(BLOCK, text);
+        await returned();
+        expect(hub.tray).toEqual([file]);
+        expect(getComposerDraft(BLOCK) ?? "").toBe(text);
+    });
+
+    it("adds no file the tray holds already", async () => {
+        const file = { id: "f1", name: "a.png" };
+        hub.tray.push(file);
+        waitsWithFiles("r4", "", [file]);
+        await returned();
+        expect(hub.tray).toEqual([file]);
     });
 
     it("asks nothing when nothing waits", async () => {
