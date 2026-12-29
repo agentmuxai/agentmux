@@ -225,7 +225,9 @@ async fn a_background_call_nobody_knows_the_pid_of_ends_with_the_stop_and_one_ma
         let made = tokio::spawn(async move {
             // Once the stop has said that the agent's work ended with it, or is over where it doesn't say so.
             if ends {
+                let until = std::time::Instant::now() + Duration::from_secs(10);
                 while !ended_with_its_cli(&again, before) {
+                    assert!(std::time::Instant::now() < until, "the stop never said that the agent's work ended with it");
                     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
                 }
             } else {
