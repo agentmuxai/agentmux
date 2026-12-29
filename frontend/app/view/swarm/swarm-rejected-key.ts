@@ -4,11 +4,13 @@
 /** A signed-out row whose API key was refused says so, not that someone must sign in: the pane's own rule. */
 
 import { type AgentUnavailable, keyWasRefused } from "@/app/store/agent-unavailable";
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { linkedAccountFor } from "@/app/view/agent/flows/login-and-confirm";
 import { keyServiceLabel } from "@/app/view/agent/flows/login-key-label";
-import { type Accessor, createMemo, createResource } from "solid-js";
+import { type Accessor, createEffect, createMemo, createResource, onCleanup } from "solid-js";
 
 /** The key the agent is on: who issued it ("Anthropic") and its account's status. Undefined when its account is not a key. */
 async function keyOf([agentId, provider]: readonly [string, string]): Promise<{ issuer: string; status: string } | undefined> {
@@ -36,11 +38,20 @@ export function withRejectedKey(
         undefined,
         { equals: (a, b) => String(a) === String(b) },
     );
-    const [onKey] = createResource(asked, keyOf);
+    const [onKey, { refetch }] = createResource(asked, keyOf);
+    // The account can be checked, replaced or swapped for another while the row shows.
+    createEffect(() => {
+        const who = asked();
+        if (!who) return;
+        const again = () => void refetch();
+        onCleanup(onMuxEvent(WpsEvent.IdentityAccountsChanged, again));
+        onCleanup(onMuxEvent(`agentidentities:changed:${who[0]}`, again));
+    });
     return createMemo(() => {
         const u = unavailable();
-        // `latest`, not the call: a row must not suspend while it asks.
-        const key = asked() ? onKey.latest : undefined;
+        // `state` first: `onKey()`, and `latest` before the first answer, would suspend the pane while the row asks.
+        const answered = onKey.state === "ready" || onKey.state === "refreshing";
+        const key = asked() && answered ? onKey.latest : undefined;
         const failure = meta()?.["agent:last_failure"] as { code?: unknown; title?: unknown } | null | undefined;
         return u && key && keyWasRefused(key.status, failure) ? { ...u, key: key.issuer } : u;
     });

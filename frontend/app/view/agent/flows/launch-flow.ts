@@ -44,6 +44,7 @@
  */
 
 import { translateError } from "@/app/errors/translate";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { serverCapIs } from "@/app/store/server-caps";
@@ -123,6 +124,8 @@ interface LaunchFlowOptions {
      * those already have their own explicit outcome.
      */
     onAuthCheckResult?: (confirmed: boolean) => void;
+    /** The launch stopped because the linked key was rejected: no controller was registered. */
+    onStoppedOnKey?: () => void;
 }
 
 type LaunchFlowResult = "success" | "auth_failed" | "fatal";
@@ -535,13 +538,14 @@ async function runsOnRejectedKey(rejected: boolean, provider: ProviderDefinition
 
 /** A key already known to be refused starts nothing: the start-up turn would only come back refused. */
 async function stopOnRejectedKey(
-    { blockId, provider, onAuthCheckResult }: LaunchFlowOptions,
+    { blockId, provider, onAuthCheckResult, onStoppedOnKey }: LaunchFlowOptions,
     log: LaunchFlowOptions["log"],
     notify: NonNullable<LaunchFlowOptions["onNotify"]>,
     keyService: string,
 ): Promise<LaunchFlowResult> {
     onAuthCheckResult?.(false);
-    notify(`The ${keyServiceLabel(keyService || provider.id)} API key was rejected. Replace it in Connectors › Accounts.`, "info", "sign-in");
+    onStoppedOnKey?.();
+    notify(t("login.keyRejectedAtLaunch", { provider: keyServiceLabel(keyService || provider.id) }), "info", "sign-in");
     log("auth", "the linked key was rejected: nothing is started");
     await markLaunchBlockedOnSignIn(blockId);
     return "auth_failed";

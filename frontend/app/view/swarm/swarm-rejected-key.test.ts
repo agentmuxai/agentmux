@@ -1,12 +1,24 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createRoot, createSignal } from "solid-js";
+// @vitest-environment jsdom
+import { createComponent, createRoot, createSignal, type JSX, Suspense } from "solid-js";
+import { render } from "solid-js/web";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentUnavailable } from "@/app/store/agent-unavailable";
 
-const hub = vi.hoisted(() => ({ account: { kind: "api_key", provider: "anthropic", status: "valid" } as { kind: string; provider: string; status: string } }));
-vi.mock("@/app/view/agent/flows/login-and-confirm", () => ({ linkedAccountFor: async () => "acct" }));
+const hub = vi.hoisted(() => ({
+    account: { kind: "api_key", provider: "anthropic", status: "valid" } as { kind: string; provider: string; status: string },
+    listening: new Map<string, () => void>(),
+    linked: (): Promise<string> => Promise.resolve("acct"),
+}));
+vi.mock("@/app/store/mps", () => ({
+    onMuxEvent: (event: string, handler: () => void) => {
+        hub.listening.set(event, handler);
+        return () => hub.listening.delete(event);
+    },
+}));
+vi.mock("@/app/view/agent/flows/login-and-confirm", () => ({ linkedAccountFor: () => hub.linked() }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { GetIdentityAccountCommand: async () => hub.account } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
@@ -64,5 +76,40 @@ describe("a signed-out row on an API key", () => {
         const limited = await row({ reason: "limited" });
         expect(limited.read()).toEqual({ reason: "limited" });
         limited.dispose();
+    });
+
+    it("reads the account again when it or the agent's link changes, while the row is signed out", async () => {
+        hub.account = key("valid");
+        const r = await row(signedOut);
+        expect(r.read()?.key).toBeUndefined();
+        hub.account = key("invalid");
+        hub.listening.get("identityaccounts:changed")?.();
+        await settle();
+        expect(r.read()?.key).toBe("Anthropic");
+        hub.account = key("valid");
+        hub.listening.get("agentidentities:changed:a1")?.();
+        await settle();
+        expect(r.read()?.key).toBeUndefined();
+        r.setState(null);
+        await settle();
+        expect(hub.listening.size).toBe(0);
+        r.dispose();
+    });
+
+    it("does not suspend the pane while it asks the first time", async () => {
+        hub.linked = () => new Promise<string>(() => {});
+        const host = document.createElement("div");
+        const Row = (): JSX.Element => {
+            const read = withRejectedKey(() => signedOut, () => ({ agentId: "a1", agentProvider: "claude" }));
+            return (() => read()?.reason) as unknown as JSX.Element;
+        };
+        const stop = render(
+            () => createComponent(Suspense, { fallback: "pane suspended", get children() { return createComponent(Row, {}); } }),
+            host,
+        );
+        await settle();
+        expect(host.textContent).toBe("signed_out");
+        stop();
+        hub.linked = () => Promise.resolve("acct");
     });
 });

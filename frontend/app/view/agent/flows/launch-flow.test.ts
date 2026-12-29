@@ -1008,6 +1008,7 @@ describe("boundAccountDir", () => {
         const phases: string[] = [];
         const notices: Array<{ text: string; style: string }> = [];
         let authConfirmed: boolean | undefined;
+        const onStoppedOnKey = vi.fn();
         const result = await runLaunchFlow({
             blockId: "block-1",
             provider: claude,
@@ -1015,6 +1016,7 @@ describe("boundAccountDir", () => {
             setLaunchPhase: (p) => { if (p) phases.push(p.kind); },
             onNotify: (text, style) => notices.push({ text, style }),
             onAuthCheckResult: (confirmed) => { authConfirmed = confirmed; },
+            onStoppedOnKey,
         });
 
         expect(result).toBe("auth_failed");
@@ -1023,6 +1025,7 @@ describe("boundAccountDir", () => {
         expect(phases).not.toContain("first-login");
         expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
         expect(authConfirmed).toBe(false);
+        expect(onStoppedOnKey).toHaveBeenCalledTimes(1);
         expect(notices.map((n) => n.text).join(" ")).toMatch(/The Anthropic API key was rejected.*Connectors/);
         expect(hub.setMeta).toHaveBeenCalledWith(
             expect.anything(),
