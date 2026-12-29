@@ -17,6 +17,20 @@
 
 pub static ISOLATED_AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The switch for the tests that open a socket other computers can reach (a listener on every address or on this computer's own,
+/// mDNS). Windows Firewall asks the person at the screen about every program that does, and each build of the tests is a new
+/// program to it, so a plain run opens none. `AGENTMUX_TEST_NETWORK=1` runs them; CI sets it.
+pub const NETWORK_SWITCH: &str = "AGENTMUX_TEST_NETWORK";
+
+/// Whether this run may open such sockets. A test that needs one returns when it may not.
+pub fn real_network() -> bool {
+    let on = std::env::var(NETWORK_SWITCH).is_ok_and(|v| v == "1");
+    if !on {
+        eprintln!("skipping: it opens a socket other computers can reach ({NETWORK_SWITCH}=1 runs it)");
+    }
+    on
+}
+
 /// The values some environment variables had, put back when dropped. Take [`ISOLATED_AUTH_ENV_LOCK`] first.
 #[cfg(test)]
 pub(crate) struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);

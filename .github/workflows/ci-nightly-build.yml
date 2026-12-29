@@ -54,6 +54,11 @@ concurrency:
 permissions:
   contents: read
 
+# The tests that open a socket other computers can reach run only when asked (srv-core's test_support::real_network): on a
+# person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
+env:
+  AGENTMUX_TEST_NETWORK: "1"
+
 jobs:
   build-and-test:
     name: cargo ${{ matrix.mode }} (${{ matrix.os }}${{ matrix.group && format(', {0}', matrix.group) || '' }})

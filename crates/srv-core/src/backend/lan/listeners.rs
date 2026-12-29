@@ -623,6 +623,9 @@ impl LanListenerSupervisor {
     }
 
     fn bind_std(ip: std::net::IpAddr, port: u16) -> std::io::Result<std::net::TcpListener> {
+        if !ip.is_loopback() {
+            super::reachable::opening("a LAN listener");
+        }
         let l = std::net::TcpListener::bind((ip, port))?;
         l.set_nonblocking(true)?;
         Ok(l)
@@ -733,6 +736,9 @@ mod tests {
     /// failing there would be noise, not signal.
     #[test]
     fn loopback_and_specific_ip_can_share_a_port() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(lan_ip) = primary_lan_ipv4() else {
             eprintln!("skipping: no non-loopback IPv4 on this host");
             return;
@@ -783,6 +789,9 @@ mod tests {
     /// changes.
     #[test]
     fn wildcard_vs_loopback_conflict_is_platform_dependent() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let loopback = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let port = loopback.local_addr().unwrap().port();
         let wildcard = TcpListener::bind(("0.0.0.0".parse::<std::net::IpAddr>().unwrap(), port));
@@ -834,6 +843,9 @@ mod tests {
     /// per-platform behaviour so a change in either direction is visible.
     #[test]
     fn wildcard_then_specific_conflict_is_platform_dependent() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(lan_ip) = primary_lan_ipv4() else {
             eprintln!("skipping: no non-loopback IPv4 on this host");
             return;
@@ -946,6 +958,9 @@ mod supervisor_tests {
     /// ordering isn't guaranteed, and the sweep is expected to recover.
     #[tokio::test]
     async fn enabling_before_the_router_exists_is_safe() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let (w, s) = free_port_pair();
         let sup = LanListenerSupervisor::new(w, s);
         sup.apply(true); // no router yet
@@ -965,6 +980,9 @@ mod supervisor_tests {
     /// exposure half of the original bug.
     #[tokio::test]
     async fn toggling_on_then_off_binds_then_releases() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         if lan_bind_addresses().is_empty() {
             eprintln!("skipping: host has no non-loopback address");
             return;
@@ -1001,6 +1019,9 @@ mod supervisor_tests {
     /// than churning listeners.
     #[tokio::test]
     async fn apply_is_idempotent() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         if lan_bind_addresses().is_empty() {
             eprintln!("skipping: host has no non-loopback address");
             return;
@@ -1026,6 +1047,9 @@ mod supervisor_tests {
     /// steps.
     #[tokio::test]
     async fn a_bound_listener_actually_serves_requests() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(ip) = primary_lan_ipv4() else {
             eprintln!("skipping: host has no non-loopback IPv4");
             return;
@@ -1064,6 +1088,9 @@ mod supervisor_tests {
     /// address, advertises its port while up, and goes down with LAN.
     #[tokio::test]
     async fn the_viewer_listener_serves_tls_while_lan_is_on() {
+        if !crate::test_support::real_network() {
+            return;
+        }
         let Some(ip) = primary_lan_ipv4() else {
             eprintln!("skipping: host has no non-loopback IPv4");
             return;
