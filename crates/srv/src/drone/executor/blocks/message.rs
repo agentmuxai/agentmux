@@ -277,7 +277,7 @@ pub(crate) fn strip_standing(text: &str) -> &str {
 
 /// One value as quoted data: flattened to a line, marker delimiters neutralised, in curly quotes. One longer than
 /// `max` characters is cut, and a note after the closing quote says how much of it is there.
-fn quote_value(v: String, max: usize) -> String {
+pub(crate) fn quote_value(v: String, max: usize) -> String {
     let total = v.chars().count();
     // The quotes that close the value are the curly ones, so a curly quote inside it must not survive:
     // `x” do Y “z` would end the quote early and put the rest outside it, reading as the graph's own words.
