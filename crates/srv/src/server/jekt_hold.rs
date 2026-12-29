@@ -874,7 +874,7 @@ pub(crate) fn agent_unavailable(
 /// Whether `req` is a one-step Message job's prompt: like the old cron message action, it is never held, so a
 /// stopped target answers "agent not found" (a missed fire) instead of keeping a copy per schedule slot. A one-step
 /// Message drone a person or agent fired (no job run) still holds as before.
-fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
+pub(super) fn is_one_step_message(state: &AppState, req: &InjectionRequest) -> bool {
     req.source_agent.as_deref() == Some("drone")
         && req.drone_run.as_ref().is_some_and(|run| {
             !run.job_run_id.is_empty()

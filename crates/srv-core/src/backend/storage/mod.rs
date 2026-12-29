@@ -109,6 +109,7 @@ pub mod migrations;
 pub mod muxbus;
 pub mod muxbus_clear;
 pub mod muxbus_load;
+pub(crate) mod sign_in_reads;
 pub mod muxbus_lock;
 pub mod muxbus_presence;
 pub mod registry_mirror;
