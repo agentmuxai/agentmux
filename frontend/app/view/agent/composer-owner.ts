@@ -7,6 +7,8 @@
  * agent-input-history.ts) and the files are set aside until that agent is back in this pane.
  */
 
+import { PANE_GONE_AFTER_MS, paneStillInWindow } from "@/app/util/pane-in-window";
+import { flushAgentDraft } from "./agent-input-history";
 import { getAttachmentDraft } from "./attachments/attachment-draft";
 import { readSession, setComposerDraft, setStashedDraft, writeSession } from "./reload-persistence";
 
@@ -24,4 +26,18 @@ export function claimComposer(blockId: string, agentId: string): void {
     setComposerDraft(blockId, "");
     setStashedDraft(blockId, "");
     getAttachmentDraft(blockId).handOver(previous, agentId);
+}
+
+/**
+ * Call when the composer of `blockId` goes. The text is written to the agent's draft; if the pane then turns out to have
+ * left this window (torn off, moved away), the window's own copy is forgotten. Kept, it would be shown when the pane comes
+ * back, hiding what was written meanwhile and saving over it with the next key.
+ */
+export function forgetDraftIfPaneLeaves(blockId: string, agentId: string): void {
+    void flushAgentDraft(agentId);
+    setTimeout(() => {
+        if (paneStillInWindow(blockId)) return;
+        setComposerDraft(blockId, "");
+        setStashedDraft(blockId, "");
+    }, PANE_GONE_AFTER_MS);
 }

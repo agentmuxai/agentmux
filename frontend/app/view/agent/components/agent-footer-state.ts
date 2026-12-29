@@ -9,7 +9,7 @@ import { createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import type { AgentViewModel } from "../agent-model";
 import type { SlashCommand } from "../commands/types";
 import { getAttachmentDraft } from "../attachments/attachment-draft";
-import { claimComposer } from "../composer-owner";
+import { claimComposer, forgetDraftIfPaneLeaves } from "../composer-owner";
 import { useComposerRestore } from "../composer-restore";
 import { getSentHistory, getStashedDraft } from "../reload-persistence";
 import { agentHistory, historyAgentId, movedCursor, watchAgentHistory } from "../agent-input-history";
@@ -172,6 +172,9 @@ export function createAgentFooter(props: AgentFooterProps) {
     });
     useComposerRestore(draftBlockId, () => textareaRef, (text) => setComposerValue(c, text));
     onMount(() => restoreDraftOnMount(c));
+    onCleanup(() => {
+        if (c.draftBlockId && c.historyAgent) forgetDraftIfPaneLeaves(c.draftBlockId, c.historyAgent);
+    });
 
     useComposerVoiceHandle(props.viewModel, () => textareaRef, () => {
         // Only a message that went is said to have: an empty box, or a send held back, keeps its own hint.

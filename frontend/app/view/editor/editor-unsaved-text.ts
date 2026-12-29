@@ -13,12 +13,11 @@
  */
 
 import { isHostApp } from "@/app/init/host-detect";
+import { PANE_GONE_AFTER_MS } from "@/app/util/pane-in-window";
 import type { TabEncoding } from "./editor-encoding";
 
 const PREFIX = "agentmux:editor-unsaved:";
 const WRITE_DELAY_MS = 500;
-/** How long after an Editor goes its pane has to still be in the window: the window hears of a close from srv. */
-const GONE_AFTER_MS = 5000;
 /** The storage is small and shared with the composer drafts: a longer text is not kept, and the page asks before it goes. */
 const MAX_CHARS = 2_000_000;
 
@@ -158,7 +157,7 @@ export class UnsavedTextKeeper {
         keepers.delete(this.blockId);
         setTimeout(() => {
             if (!keepers.has(this.blockId) && !stillInWindow()) dropUnsavedText(this.blockId);
-        }, GONE_AFTER_MS);
+        }, PANE_GONE_AFTER_MS);
     }
 }
 

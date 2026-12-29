@@ -4,8 +4,6 @@
 /** Puts the unsaved text a reload left (editor-unsaved-text.ts) back into its tabs. */
 
 import { canonicalizePath, dispatch, snapshot } from "@/app/store/editor-pane-state-store";
-import { workspace } from "@/app/store/global";
-import * as MOS from "@/app/store/mos";
 import { detectLanguage } from "./editor-language";
 import type { EditorViewModel } from "./editor-model";
 import { UnsavedTextKeeper, type UnsavedText } from "./editor-unsaved-text";
@@ -18,13 +16,6 @@ export function unsavedTextKeeper(model: EditorViewModel): UnsavedTextKeeper {
             return text === undefined ? [] : [{ path: tab.filePath, text, hash: tab.contentHash, encoding: model._encodingByTab.get(tab.id) }];
         })
     );
-}
-
-/** Whether a window tab of this window still has the pane of `blockId`. */
-export function paneStillInWindow(blockId: string): boolean {
-    const ws = workspace();
-    const tabIds = [...(ws?.pinnedtabids ?? []), ...(ws?.tabids ?? [])];
-    return tabIds.some((tabId) => MOS.getObjectValue<Tab>(MOS.makeORef("tab", tabId))?.blockids?.includes(blockId));
 }
 
 const tabOn = (blockId: string, path: string) => snapshot(blockId)?.tabs.find((tab) => tab.filePath === path);
