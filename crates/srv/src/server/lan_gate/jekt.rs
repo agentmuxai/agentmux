@@ -67,6 +67,40 @@ pub(crate) fn address_shared(state: &AppState, req: &mut InjectionRequest) {
     }
 }
 
+/// What another person is answered about a message of theirs: our agent by the name they wrote, and no id of this computer's.
+/// Every answer passes here once, so it holds for each refusal there is. A pane is not named at all, and an error that still
+/// holds an id of something else here says only that the message was not taken.
+pub(crate) fn for_another_person(req: &InjectionRequest, answer: &mut Value) {
+    if !req.person_other() {
+        return;
+    }
+    let written = req.target_for_sender();
+    if written != req.target_agent {
+        name_instead(answer, &req.target_agent, written);
+    }
+    let Some(fields) = answer.as_object_mut() else { return };
+    fields.remove("block_id");
+    let asked = req.request_id.as_deref().unwrap_or_default();
+    if fields.get("error").and_then(Value::as_str).is_some_and(|error| holds_an_id(&if asked.is_empty() { error.to_string() } else { error.replace(asked, " ") })) {
+        fields.insert("error".into(), format!("agent {written} could not take the message").into());
+    }
+}
+
+/// Every `id` in the strings of `value` replaced by `written`.
+fn name_instead(value: &mut Value, id: &str, written: &str) {
+    match value {
+        Value::String(text) if text.contains(id) => *text = text.replace(id, written),
+        Value::Array(items) => items.iter_mut().for_each(|item| name_instead(item, id, written)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| name_instead(field, id, written)),
+        _ => {}
+    }
+}
+
+/// Whether `text` holds something shaped like the ids agents and panes go by.
+fn holds_an_id(text: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_hexdigit() || c == '-')).any(|word| word.len() == 36 && uuid::Uuid::parse_str(word).is_ok())
+}
+
 /// Which surface a jekt is, from what it is.
 fn surface_of(req: &InjectionRequest) -> Surface {
     let sender = req.source_agent.as_deref().unwrap_or("");
@@ -138,4 +172,27 @@ pub(crate) async fn late(state: &AppState, auth_via: ReactiveAuthVia, req: &mut 
     // Nothing that needs my own fleet's proof reads this as proof: the label is `person-verified` and the tier is capped.
     req.lan_verified = None;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::message_origin::OriginRelation;
+    use crate::backend::reactive::types::LanPerson;
+
+    #[test]
+    fn an_error_holding_any_other_id_of_this_computer_says_only_that_the_message_was_not_taken() {
+        let person = LanPerson { id: "loc:person".into(), name: "Bea".into(), handle: "bea".into(), relation: OriginRelation::Other, paired: true };
+        let (mine, pane, other, asked) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        let req = InjectionRequest { target_agent: mine.to_string(), marker_target: Some("bo".into()), lan_person: Some(person), request_id: Some(asked.to_string()), ..Default::default() };
+        let told = |error: String| {
+            let mut answer = json!({ "success": false, "request_id": asked.to_string(), "block_id": pane.to_string(), "error": error });
+            for_another_person(&req, &mut answer);
+            assert!(answer.get("block_id").is_none(), "{answer}");
+            answer["error"].as_str().unwrap().to_string()
+        };
+        assert_eq!(told(format!("identity mismatch: block {pane} resolved for uid '{mine}' but its own uid is '{other}'")), "agent bo could not take the message");
+        assert_eq!(told(format!("agent {mine} is not running")), "agent bo is not running");
+        assert_eq!(told(format!("message {asked} expired")), format!("message {asked} expired"), "their own id is theirs to see");
+    }
 }

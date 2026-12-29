@@ -545,6 +545,7 @@ pub(crate) async fn deliver(
     let mut answer = deliver_settled(state, auth_via, caller_uid, &mut req).await;
     // Read after `settle_terms`: only a deadline it applied is one a held copy keeps.
     super::jekt_terms::say_deadline(&mut answer, super::jekt_terms::own_deadline_s(&req, began_ms));
+    super::lan_gate::jekt::for_another_person(&req, &mut answer);
     answer
 }
 
@@ -595,7 +596,7 @@ async fn deliver_settled(
     // A message from another person's computer is answered here, never passed on: a forwarded copy would arrive without the fact of
     // whose it is (`PERSON`, the cap on its tier), and weaker for it.
     if is_not_found && req.person_other() {
-        return not_running_here(&resp.request_id, req.marker_target.as_deref().unwrap_or(&req.target_agent));
+        return not_running_here(&resp.request_id, req.target_for_sender());
     }
 
     if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, req, &resp)).await { return answer; }

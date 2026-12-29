@@ -128,6 +128,11 @@ fn share(from: &Computer, person: &str, to: &Computer, names: &[&str]) {
 
 /// The address `there` answers at, for requests of `from`. What it received is kept in the returned list.
 async fn address_of(there: &Computer, from: &Computer) -> (LanInstance, Arc<Mutex<Vec<Value>>>) {
+    door_of(there, from, Arc::default()).await
+}
+
+/// [`address_of`], keeping in `answered` what `there` answered on the wire.
+async fn door_of(there: &Computer, from: &Computer, answered: Arc<Mutex<Vec<Value>>>) -> (LanInstance, Arc<Mutex<Vec<Value>>>) {
     let app = crate::server::build_router(there.state.clone());
     let (seed, to, lan_key) = (from.seed, there.id.clone(), there.state.lan_key.clone());
     let got: Arc<Mutex<Vec<Value>>> = Arc::default();
@@ -135,7 +140,7 @@ async fn address_of(there: &Computer, from: &Computer) -> (LanInstance, Arc<Mute
     let door = axum::Router::new().route(
         "/agentmux/reactive/inject",
         axum::routing::post(move |body: axum::body::Bytes| {
-            let (app, to, lan_key, kept) = (app.clone(), to.clone(), lan_key.clone(), kept.clone());
+            let (app, to, lan_key, kept, answered) = (app.clone(), to.clone(), lan_key.clone(), kept.clone(), answered.clone());
             async move {
                 kept.lock().unwrap().push(serde_json::from_slice(&body).unwrap_or_default());
                 let mut request = Request::builder()
@@ -150,6 +155,7 @@ async fn address_of(there: &Computer, from: &Computer) -> (LanInstance, Arc<Mute
                 let answer = app.oneshot(request.body(Body::from(body)).unwrap()).await.unwrap();
                 let status = answer.status();
                 let bytes = axum::body::to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+                answered.lock().unwrap().push(serde_json::from_slice(&bytes).unwrap_or_default());
                 (status, [("Content-Type", "application/json")], bytes)
             }
         }),
@@ -222,6 +228,9 @@ struct Two {
     ada: Agent,
     bo: Agent,
     reached_b: Arc<Mutex<Vec<Value>>>,
+    /// What b answered, and what b sent to a of its own: all that b's computer tells a's.
+    answered_by_b: Arc<Mutex<Vec<Value>>>,
+    reached_a: Arc<Mutex<Vec<Value>>>,
 }
 
 async fn two_people(prefix: &str) -> Two {
@@ -232,11 +241,12 @@ async fn two_people(prefix: &str) -> Two {
     let bo = agent(&b, &format!("{prefix}-bo"), true);
     share(&a, BEA, &b, &[&ada.name]);
     share(&b, ANA, &a, &[&bo.name]);
-    let (at_b, reached_b) = address_of(&b, &a).await;
+    let answered_by_b: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let (at_b, reached_b) = door_of(&b, &a, answered_by_b.clone()).await;
     a.state.lan_discovery.seed_peers_for_test(vec![at_b]);
-    let (at_a, _) = address_of(&a, &b).await;
+    let (at_a, reached_a) = address_of(&a, &b).await;
     b.state.lan_discovery.seed_peers_for_test(vec![at_a]);
-    Two { a, b, ada, bo, reached_b }
+    Two { a, b, ada, bo, reached_b, answered_by_b, reached_a }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -926,4 +936,97 @@ async fn a_caller_with_an_id_no_agent_has_cannot_write_as_a_shared_one() {
     assert_ne!(answer["success"], true, "{answer}");
     assert!(two.reached_b.lock().unwrap().is_empty(), "{answer}");
     assert!(nothing_came(&mut two.bo));
+}
+
+/// Ada writes to `theirs`, an agent bo's person shares with her: what their computer answers on the wire, and what she is told.
+async fn told_about(two: &Two, theirs: &Agent) -> (String, Value) {
+    share(&two.b, ANA, &two.a, &[&theirs.name]);
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", theirs.name), "are you there", None).await;
+    let wire = Value::Array(two.answered_by_b.lock().unwrap().clone()).to_string();
+    assert!(wire.len() > 2, "their computer was asked: {answer}");
+    (wire, answer)
+}
+
+/// Sets `key` of the meta of `agent`'s pane on `here`.
+fn set_meta(here: &Computer, agent: &Agent, key: &str, value: Value) {
+    let mut block = here.state.mstore.must_get::<crate::backend::obj::Block>(&agent.block).unwrap();
+    block.meta.insert(key.into(), value);
+    here.state.mstore.update(&mut block).unwrap();
+}
+
+/// `theirs` is refused, and nothing said of it holds the id their computer knows it by.
+fn refused_by_name_only(theirs: &Agent, wire: &str, answer: &Value) {
+    assert_ne!(answer["success"], true, "{answer}");
+    assert!(!wire.contains(&theirs.uid), "{wire}");
+    assert!(!answer.to_string().contains(&theirs.uid), "{answer}");
+    assert!(wire.contains(&theirs.name), "it is named as it was written: {wire}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stopped_agent_is_refused_to_another_person_without_its_id() {
+    use crate::server::app_api::agent_attach::{DESIRED_STOPPED, META_DESIRED};
+    let two = two_people("p2-stop").await;
+    let off = agent(&two.b, "p2-stop-off", false);
+    set_meta(&two.b, &off, META_DESIRED, json!(DESIRED_STOPPED));
+
+    let (wire, answer) = told_about(&two, &off).await;
+
+    refused_by_name_only(&off, &wire, &answer);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_out_of_quota_is_refused_to_another_person_without_its_id() {
+    let two = two_people("p2-quota").await;
+    let out = agent(&two.b, "p2-quota-out", true);
+    let until = agentmux_common::time::now_ms() + 3_600_000;
+    let failure = json!({ "code": "usage_limit", "title": "t", "detail": "", "retryable": false, "resetsAtMs": until });
+    set_meta(&two.b, &out, "agent:last_failure", failure);
+
+    let (wire, answer) = told_about(&two, &out).await;
+
+    refused_by_name_only(&out, &wire, &answer);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_to_an_agent_whose_model_api_is_offline_says_nothing_of_its_id() {
+    use crate::connectivity::{model_api_of, report, service_for, track, Outcome};
+    let two = two_people("p2-offline").await;
+    let cut = agent(&two.b, "p2-offline-cut", true);
+    let url = format!("https://{}.invalid", cut.name);
+    set_meta(&two.b, &cut, "agent:api_endpoint", json!({ "url": url }));
+    let api = service_for(model_api_of("claude").unwrap(), Some(&url));
+    track(api.clone());
+    for _ in 0..3 {
+        report(api.clone(), Outcome::Unreachable("down".into()));
+    }
+    let (net, now) = (crate::connectivity::status(), agentmux_common::time::now_ms_u64());
+    assert!(crate::server::jekt_hold::api_is_offline_for(&two.b.state.mstore, &cut.block, &net, now), "set up as offline");
+
+    let (wire, answer) = told_about(&two, &cut).await;
+
+    eprintln!("offline: {wire} / {answer}");
+    assert!(!wire.contains(&cut.uid), "{wire}");
+    assert!(!answer.to_string().contains(&cut.uid), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_another_persons_computer_is_sent_after_a_delivery_does_not_hold_the_id() {
+    let mut two = two_people("p2-receipt").await;
+    let (ada, bo) = (two.ada.by(), two.bo.name.clone());
+
+    let answer = send(&two.a, &ada, &format!("{bo}@bea"), "hello bo", None).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    line(&mut two.bo, "hello bo").await;
+    for _ in 0..30 {
+        if !two.reached_a.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let sent_back = Value::Array(two.reached_a.lock().unwrap().clone()).to_string();
+    let wire = Value::Array(two.answered_by_b.lock().unwrap().clone()).to_string();
+    eprintln!("sent back after delivery: {sent_back}");
+    assert!(!wire.contains(&two.bo.uid), "{wire}");
+    assert!(!sent_back.contains(&two.bo.uid), "{sent_back}");
 }
