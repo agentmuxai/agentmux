@@ -51,6 +51,15 @@ describe("a reply joined part way", () => {
         ]);
     });
 
+    // After lines are lost, an older reply's complete line can be read after a newer reply's fragments.
+    it("does not let an older reply's line overwrite the newer fragments", () => {
+        const older = { type: "assistant", message: { id: "m0", content: [text("I will run the build first.")], stop_reason: "tool_use" } };
+        const olderCall = { type: "assistant", message: { id: "m0", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }], stop_reason: "tool_use" } };
+        expect(rows(delta("The build "), delta("is green."), older, complete(text("The build is green.")))).toEqual(["The build is green."]);
+        expect(rows(delta("is green."), older, complete(text("The build is green.")))).toEqual(["The build is green."]);
+        expect(rows(delta("The build is green."), olderCall, complete(text("The build is green.")))).toEqual(["The build is green."]);
+    });
+
     it("leaves a reply that arrived whole alone", () => {
         expect(rows(start("text"), delta("one "), delta("two"), complete(text("one two")))).toEqual(["one two"]);
     });

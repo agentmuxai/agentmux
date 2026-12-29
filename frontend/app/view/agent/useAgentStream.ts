@@ -58,7 +58,7 @@ import { getBlockMetaKeyAtom } from "@/app/store/global";
 import { CATCH_UP_META_KEY, clearCatchUpRequest, parseCatchUpRequest } from "./catch-up-request";
 import { markTitleStale } from "@/app/store/title-stale";
 import { createStreamMemoryReinjection, watchReinjectionTurns } from "./stream-memory-reinjection";
-import { createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
+import { catchUpOnReconnect, createToolOutputNoter, startSharedZonePoll } from "./stream-side-channels";
 import { FALLBACK_CONTEXT_WINDOW } from "./memory-reinjection";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { contextWindowForModel } from "@/app/store/agent-pane-state/context-window";
@@ -187,9 +187,14 @@ function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined
     return remote ? remote.subject : getFileSubject(blockId, OutputFileName);
 }
 
-/** The shared-zone poll. A remote pane's lines all come through its feed: it has no shared zone here to poll. */
+/**
+ * The shared-zone poll, and the catch-up after a reconnect. A remote pane's lines all come through its feed: it has
+ * no shared zone here to poll, and no count of its own to read.
+ */
 function sharedZonePoll(blockId: string, remote: RemotePaneSource | undefined, cursor: TranscriptCursor): () => void {
-    return remote ? () => {} : startSharedZonePoll(blockId, OutputFileName, cursor);
+    if (remote) return () => {};
+    const stops = [startSharedZonePoll(blockId, OutputFileName, cursor), catchUpOnReconnect(blockId, OutputFileName, cursor)];
+    return () => stops.forEach((stop) => stop());
 }
 
 /** Reads transcript lines `[offset, offset + limit)` of one generation, for the cursor's gap fills: a remote pane's from its feed. */

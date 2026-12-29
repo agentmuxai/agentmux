@@ -10,6 +10,7 @@
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { createTestProgressTracker } from "./status/test-progress";
 import { startCadencedPoll, type PollOutcome } from "./shared-zone-cadence";
 import type { TranscriptCursor } from "./transcript-cursor";
@@ -39,6 +40,16 @@ export function createToolOutputNoter(model: AgentPaneModel): (toolId: string, c
         const text = track(content);
         if (text) model.dispatchPane({ type: "ToolProgress", id: toolId, text });
     };
+}
+
+/**
+ * After the socket reconnects, reads what was written while it was down before anything newer is placed.
+ * Returns the function that stops it.
+ */
+export function catchUpOnReconnect(blockId: string, filename: string, cursor: Pick<TranscriptCursor, "catchUp">): () => void {
+    return onReconnectRefresh(() =>
+        cursor.catchUp(() => RpcApi.BlockfileLineCountCommand(TabRpcClient, { block_id: blockId, filename }, { timeout: 5_000 }))
+    );
 }
 
 /**

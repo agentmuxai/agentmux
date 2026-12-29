@@ -136,6 +136,16 @@ export interface ResultFileFacts {
 
 const finite = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
+/** Whether `whole` holds every piece, in order, as a reply holds its own fragments. */
+function holdsInOrder(whole: string, pieces: string[]): boolean {
+    let at = 0;
+    return pieces.every((piece) => {
+        const found = whole.indexOf(piece, at);
+        at = found + piece.length;
+        return found >= 0;
+    });
+}
+
 /**
  * A result whose content blocks include an image or a document: a Read of an
  * image or PDF, or an MCP tool's screenshot. Returns its text, the images to
@@ -215,8 +225,8 @@ export class ClaudeTranslator implements OutputTranslator {
     private textPending = false;
     private thinkingPending = false;
     /** The words drawn from fragments since the message started, or since its last complete line of that kind. */
-    private fragmentText = "";
-    private fragmentThinking = "";
+    private textFragments: string[] = [];
+    private thinkingFragments: string[] = [];
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -400,18 +410,29 @@ export class ClaudeTranslator implements OutputTranslator {
     }
 
     private forgetFragments(): void {
-        this.fragmentText = "";
-        this.fragmentThinking = "";
+        this.textFragments = [];
+        this.thinkingFragments = [];
     }
 
     /**
      * Whether the fragments drawn are short of a complete block's words: the pane joined the reply part way (a window
      * reloaded mid-reply; the transcript it loads has none of the reply in progress), or lost some of them. Only a line
-     * with one block of the kind can say which words the fragments were.
+     * with one block of the kind can say which words the fragments were, and only when they are its words: after lines
+     * were lost, an older reply's line can follow a newer reply's fragments.
      */
-    private isShort(content: any[], kind: "text" | "thinking", whole: unknown, drawn: string): whole is string {
-        return drawn !== "" && typeof whole === "string" && whole.length > drawn.length
-            && content.filter((b) => b?.type === kind).length === 1;
+    private isShort(content: any[], kind: "text" | "thinking", whole: unknown, drawn: string[]): whole is string {
+        return drawn.length > 0 && typeof whole === "string" && whole.length > drawn.join("").length
+            && content.filter((b) => b?.type === kind).length === 1 && holdsInOrder(whole, drawn);
+    }
+
+    /**
+     * Whether a complete line is of an older message than the fragments drawn: another id, and no block of it holds
+     * them. After lines are lost such a line is read after newer fragments, which then wait for their own.
+     */
+    private isOlderThanFragments(content: any[], kind: "text" | "thinking", id: string | null): boolean {
+        const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
+        return drawn.length > 0 && id !== this.streamingMessageId
+            && !content.some((b) => b?.type === kind && typeof b[kind] === "string" && holdsInOrder(b[kind], drawn));
     }
 
     private isStreamEvent(event: any): boolean {
@@ -485,11 +506,11 @@ export class ClaudeTranslator implements OutputTranslator {
         const textStreamed = this.textPending || (id !== null && this.streamedText.has(id));
         const thinkingStreamed = this.thinkingPending || (id !== null && this.streamedThinking.has(id));
         for (const block of message.content) {
-            if (mainThread && block.type === "text" && this.isShort(message.content, "text", block.text, this.fragmentText)) {
-                events.push({ type: "text", content: block.text, replaces: this.fragmentText });
+            if (mainThread && block.type === "text" && this.isShort(message.content, "text", block.text, this.textFragments)) {
+                events.push({ type: "text", content: block.text, replaces: this.textFragments.join("") });
             }
-            if (mainThread && block.type === "thinking" && this.isShort(message.content, "thinking", block.thinking, this.fragmentThinking)) {
-                events.push({ type: "thinking", content: block.thinking, replaces: this.fragmentThinking });
+            if (mainThread && block.type === "thinking" && this.isShort(message.content, "thinking", block.thinking, this.thinkingFragments)) {
+                events.push({ type: "thinking", content: block.thinking, replaces: this.thinkingFragments.join("") });
             }
             if (block.type === "text" && mainThread && !textStreamed) {
                 if (typeof block.text === "string") {
@@ -525,9 +546,13 @@ export class ClaudeTranslator implements OutputTranslator {
                 hasText = true;
             }
         }
-        if (mainThread && message.content.some((b: any) => b?.type === "text")) this.fragmentText = "";
-        if (mainThread && message.content.some((b: any) => b?.type === "thinking")) this.fragmentThinking = "";
-        if (hasToolUse || hasText) {
+        const older = mainThread
+            && (this.isOlderThanFragments(message.content, "text", id) || this.isOlderThanFragments(message.content, "thinking", id));
+        if (mainThread && !older) {
+            if (message.content.some((b: any) => b?.type === "text")) this.textFragments = [];
+            if (message.content.some((b: any) => b?.type === "thinking")) this.thinkingFragments = [];
+        }
+        if ((hasToolUse || hasText) && !older) {
             this.textPending = false;
             this.thinkingPending = false;
         }
@@ -785,14 +810,14 @@ export class ClaudeTranslator implements OutputTranslator {
         switch (delta.type) {
             case "text_delta":
                 if (delta.text) {
-                    this.fragmentText += delta.text;
+                    this.textFragments.push(delta.text);
                     return [{ type: "text", content: delta.text }];
                 }
                 break;
 
             case "thinking_delta":
                 if (delta.thinking) {
-                    this.fragmentThinking += delta.thinking;
+                    this.thinkingFragments.push(delta.thinking);
                     return [{ type: "thinking", content: delta.thinking }];
                 }
                 break;
