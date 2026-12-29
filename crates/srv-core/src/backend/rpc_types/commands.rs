@@ -899,7 +899,8 @@ pub const COMMAND_MEMORY_WRITE: &str = "memory.write";
 // Browser-pane bookmarks — a global (shared_dir-backed, not settings.json)
 // flat list. See docs/specs/SPEC_BROWSER_PANE_BOOKMARKS_AND_GO_ICON_2026_08_22.md.
 pub const COMMAND_BOOKMARKS_LIST: &str = "bookmarks.list";
-pub const COMMAND_BOOKMARKS_SET: &str = "bookmarks.set";
+pub const COMMAND_BOOKMARKS_ADD: &str = "bookmarks.add";
+pub const COMMAND_BOOKMARKS_REMOVE: &str = "bookmarks.remove";
 
 // Named browser profiles (SPEC_BROWSER_PANE_PROFILES_MENU_2026_10_09.md §6).
 pub const COMMAND_BROWSER_PROFILES_LIST: &str = "browser_profiles.list";

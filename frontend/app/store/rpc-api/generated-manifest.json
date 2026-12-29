@@ -1911,8 +1911,12 @@
             "method": "SetAgentContentCommand"
         },
         {
-            "command": "bookmarks.set",
-            "method": "SetBookmarksCommand"
+            "command": "bookmarks.add",
+            "method": "AddBookmarkCommand"
+        },
+        {
+            "command": "bookmarks.remove",
+            "method": "RemoveBookmarkCommand"
         },
         {
             "command": "browser_start_page.set",
