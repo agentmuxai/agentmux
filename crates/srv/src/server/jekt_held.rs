@@ -448,8 +448,14 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     if !claimed {
         return ReplayOutcome::Taken;
     }
-    if removed_as_delivered(state, &row).await {
-        return ReplayOutcome::Taken;
+    match removed_as_delivered(state, &row).await {
+        Ok(true) => return ReplayOutcome::Taken,
+        Ok(false) => {}
+        Err(e) => {
+            tracing::warn!(target_uid = %row.target_uid, error = %e, "durable jekt: the record of delivered messages can't be read; the message waits");
+            release_claim(state, &row.request_id).await;
+            return ReplayOutcome::Deferred;
+        }
     }
     // The transcript-request fields are restored as accepted, never
     // recomputed: the replay addresses the target by UID, and the slug-keyed
@@ -552,14 +558,14 @@ pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &st
 const DELIVERED_DIGEST: &str = "!digest";
 
 /// AgentMux may have stopped between a delivery and the removal of its row: a digest row recorded as delivered is
-/// removed, not delivered again. `true` when it was one.
-async fn removed_as_delivered(state: &AppState, row: &HeldJekt) -> bool {
+/// removed, not delivered again. `true` when it was one, `Err` when the record can't be read.
+async fn removed_as_delivered(state: &AppState, row: &HeldJekt) -> Result<bool, crate::backend::storage::error::StoreError> {
     let now = agentmux_common::time::now_secs();
-    if !row.is_digest() || !state.mstore.jekt_seen_contains(DELIVERED_DIGEST, &row.target_uid, &row.request_id, now).unwrap_or(false) {
-        return false;
+    if !row.is_digest() || !state.mstore.jekt_seen_contains(DELIVERED_DIGEST, &row.target_uid, &row.request_id, now)? {
+        return Ok(false);
     }
     remove_row(state, &row.request_id).await;
-    true
+    Ok(true)
 }
 
 async fn remove_row(state: &AppState, request_id: &str) {

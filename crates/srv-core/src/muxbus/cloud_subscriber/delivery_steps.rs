@@ -38,6 +38,18 @@ pub(super) enum ClaimStep {
     GivenBack,
 }
 
+impl Checked {
+    /// Nothing can be said of the message now, because a record it is checked against can't be read.
+    pub(super) fn must_wait(&self) -> bool {
+        self.wan_verdict.must_wait()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_verdict(wan_verdict: crate::muxbus::wan_verify::WanVerdict) -> Self {
+        Self { reagent_verified: None, reagent_expired: false, reagent_delivery: None, repeat_of: None, wan_row: Default::default(), wan_store: None, wan_verdict }
+    }
+}
+
 impl ClaimStep {
     fn word(self) -> &'static str {
         match self {
