@@ -5,7 +5,12 @@
 //! helpers they rely on. Extracted verbatim from client/mod.rs.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 use std::time::Instant;
+
+use cef::{Browser, CefString};
+
+use crate::state::AppState;
 
 use super::host_page::{card_style, CardStyle};
 use super::{CRASH_BUDGET_WINDOW, MEMORY_PAUSE_BUDGET, MEMORY_PAUSE_WINDOW};
@@ -80,7 +85,7 @@ pub(crate) fn crash_loop_terminal_page(reason: &str, error_code: i32, crashes_in
 Auto-recovery is disabled to prevent a crash loop.</p>
 <p>Your other AgentMux windows and your saved sessions are not affected —
 they remain available. Close this window and open a fresh one to continue.</p>
-<button onclick="window.close()">Close this window</button>
+<button onclick="location.href='agentmux-recovery-page:close'">Close this window</button>
 <p class="countdown">Auto-closing in <span id="countdown">{auto_close_secs}</span> s
 (any keypress or click cancels)</p>
 <div class="footer">error_code={error_code}</div>
@@ -100,7 +105,7 @@ document.addEventListener('mousedown', cancel, {{ once: true }});
 const tick = () => {{
     if (cancelled) return;
     secs -= 1;
-    if (secs <= 0) {{ window.close(); return; }}
+    if (secs <= 0) {{ location.href='agentmux-recovery-page:close'; return; }}
     el.textContent = String(secs);
     setTimeout(tick, 1000);
 }};
@@ -114,6 +119,37 @@ setTimeout(tick, 1000);
         error_code = error_code,
         auto_close_secs = CRASH_LOOP_AUTO_CLOSE_SECS,
     )
+}
+
+/// Where a recovery page goes to have its window closed: the host cancels the load and closes it. `window.close()`
+/// does nothing on these pages, which are a second history entry in a window no script opened.
+pub(crate) const CLOSE_WINDOW_URL: &str = "agentmux-recovery-page:close";
+
+/// From `RequestHandler::on_before_browse`: a recovery page asks for its window to be closed. True (cancel the
+/// navigation) when this was it. Only a host-made `data:` page may ask, not the frontend or a web page.
+pub(crate) fn close_requested(
+    state: &Arc<AppState>,
+    browser: Option<&Browser>,
+    frame: Option<&cef::Frame>,
+    request: Option<&cef::Request>,
+) -> bool {
+    use cef::{ImplFrame, ImplRequest};
+    if !request.is_some_and(|r| CefString::from(&r.url()).to_string() == CLOSE_WINDOW_URL) {
+        return false;
+    }
+    if !frame.is_some_and(|f| f.is_main() == 1 && CefString::from(&f.url()).to_string().starts_with("data:")) {
+        return false;
+    }
+    if let Some(label) = browser.cloned().and_then(|mut b| super::window_label_for_state(state, &mut b)) {
+        let state = Arc::clone(state);
+        std::thread::spawn(move || {
+            tracing::info!(label = %label, "[recovery] the page asked for its window to be closed");
+            if let Err(e) = crate::commands::window::close_window(&state, &serde_json::json!({ "label": label })) {
+                tracing::warn!(label = %label, error = %e, "[recovery] the window could not be closed");
+            }
+        });
+    }
+    true
 }
 
 /// True when `url` is on the same origin as `base_url` (i.e. a live app URL we
@@ -200,7 +236,7 @@ pause again.</p>
   var r = document.getElementById('amx-resume');
   if (r) r.addEventListener('click', function () {{ location.href = {app_url_js}; }});
   var q = document.getElementById('amx-quit');
-  if (q) q.addEventListener('click', function () {{ window.close(); }});
+  if (q) q.addEventListener('click', function () {{ location.href='agentmux-recovery-page:close'; }});
 }})();
 </script>
 </body></html>"#,
@@ -248,7 +284,7 @@ pub(crate) fn crash_recovery_page(reason: &str, error_code: i32, detail: &str, a
         <p>Your open sessions are saved on disk. Reloading will bring you back where you left off.</p>
         <div class="actions">
             <button class="primary" id="reload-btn">Reload window</button>
-            <button onclick="window.close()">Quit</button>
+            <button onclick="location.href='agentmux-recovery-page:close'">Quit</button>
         </div>
         <div class="footer">error_code={error_code}</div>
     </div>
@@ -348,6 +384,17 @@ mod gated_recovery_tests {
             &crash_loop_terminal_page(REASON, -1073741819, 4),
             include_str!("host_page_golden/crash_loop.html"),
         );
+    }
+
+    #[test]
+    fn a_page_that_closes_its_window_asks_the_host() {
+        for page in [
+            crash_loop_terminal_page(REASON, 1, 4),
+            memory_paused_page(REASON, 1, 1, APP_URL),
+            crash_recovery_page(REASON, 1, "", APP_URL),
+        ] {
+            assert!(page.contains(super::CLOSE_WINDOW_URL) && !page.contains("window.close()"));
+        }
     }
 
     #[test]

@@ -30,7 +30,7 @@ button:hover { background: #45475a; border-color: #585b70; }
 Auto-recovery is disabled to prevent a crash loop.</p>
 <p>Your other AgentMux windows and your saved sessions are not affected —
 they remain available. Close this window and open a fresh one to continue.</p>
-<button onclick="window.close()">Close this window</button>
+<button onclick="location.href='agentmux-recovery-page:close'">Close this window</button>
 <p class="countdown">Auto-closing in <span id="countdown">30</span> s
 (any keypress or click cancels)</p>
 <div class="footer">error_code=-1073741819</div>
@@ -50,7 +50,7 @@ document.addEventListener('mousedown', cancel, { once: true });
 const tick = () => {
     if (cancelled) return;
     secs -= 1;
-    if (secs <= 0) { window.close(); return; }
+    if (secs <= 0) { location.href='agentmux-recovery-page:close'; return; }
     el.textContent = String(secs);
     setTimeout(tick, 1000);
 };

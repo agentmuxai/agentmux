@@ -895,10 +895,10 @@ wrap_request_handler! {
             is_redirect: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
             let (b, f) = (browser.as_deref().cloned(), frame.as_deref().cloned());
-            // The load-error page's Quit button (an app window's, never a browser pane's).
+            // The Quit button of the load-error page, or a recovery page's (an app window's, never a browser pane's).
             // No lock is held for the check: it may start a quit.
             let (state, is_pane) = (self.state.clone(), self.is_browser_pane);
-            if !is_pane && super::page_unreachable::quit_requested(&state, f.as_ref(), request.as_deref()) {
+            if !is_pane && (super::page_unreachable::quit_requested(&state, f.as_ref(), request.as_deref()) || super::recovery_pages::close_requested(&state, b.as_ref(), f.as_ref(), request.as_deref())) {
                 return 1;
             }
             // An app window's main-frame address, for the boot watchdog once the navigation goes ahead.
