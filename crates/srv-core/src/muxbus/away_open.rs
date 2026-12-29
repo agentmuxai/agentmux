@@ -6,9 +6,12 @@
 
 use std::sync::OnceLock;
 
+use serde::Deserialize;
 use tokio::sync::broadcast;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The body of the cloud's `remote.session.open`: a paired browser asks to watch an agent on one of the account's computers.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AwayOpen {
     pub session_id: String,
     pub computer_id: String,
@@ -31,6 +34,12 @@ pub fn listen() -> broadcast::Receiver<AwayOpen> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_reads_the_clouds_field_names() {
+        let open: AwayOpen = serde_json::from_str(r#"{"type":"remote.session.open","sessionId":"s","computerId":"c"}"#).unwrap();
+        assert_eq!(open, AwayOpen { session_id: "s".to_string(), computer_id: "c".to_string() });
+    }
 
     #[tokio::test]
     async fn a_listener_hears_what_is_announced_after_it_began() {
