@@ -15,6 +15,9 @@ use crate::backend::notify::pane_label::one_line;
 use crate::backend::obj::{meta_get_string, Block, MetaMapType};
 use crate::backend::process_tracker::{registry, TrackedProcess, TrackingConfidence};
 
+/// Why a person's press of Upgrade & restart is held (`WaitingOn.why`): a command still runs in a terminal pane.
+pub(super) const WHY: &str = "terminal_work";
+
 /// Shells, and what opens one as somebody else.
 const SHELLS: [&str; 15] = ["bash", "sh", "dash", "zsh", "fish", "ksh", "tcsh", "nu", "cmd", "powershell", "pwsh", "sudo", "doas", "login", "su"];
 /// A pane's program that is only the way to a shell elsewhere: this computer's process table ends there.
@@ -39,6 +42,11 @@ pub(super) fn lines(now_ms: u64) -> Vec<String> {
     }
     let table = agentmux_procstats::snapshot().map_err(|e| tracing::warn!(error = %e, "upgrade: couldn't read what runs in terminals"));
     lines_of(&terminals, table.ok().as_deref(), now_ms)
+}
+
+/// Whether a command in `terminals` still runs, as far as the process `table` shows.
+fn runs_in(_terminals: &[Terminal], _table: Option<&[ProcInfo]>) -> bool {
+    false
 }
 
 fn open_terminals() -> Vec<Terminal> {

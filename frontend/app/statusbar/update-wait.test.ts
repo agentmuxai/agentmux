@@ -36,6 +36,20 @@ describe("updateWait: what a restart says while it waits for agents", () => {
         });
     });
 
+    it("asks about a command that still runs in a terminal, beside the agents when there are some", () => {
+        const command = { agent: "", why: "terminal_work" };
+        expect(updateWait([command], 1)).toEqual({
+            lines: ["Waiting for a command in a terminal to end."],
+            interrupts: "Restart anyway stops what runs in your terminals.",
+            terminal: true,
+        });
+        expect(updateWait([command, ...turn("Vmer")], 2)).toEqual({
+            lines: ["Waiting for a command in a terminal to end.", "Waiting for Vmer to finish its turn."],
+            interrupts: "Restart anyway stops what runs in your terminals. Restart anyway interrupts Vmer.",
+            terminal: true,
+        });
+    });
+
     it("counts more than three", () => {
         expect(updateWait(turn("A", "B", "C", "D"), 4)).toEqual({
             lines: ["Waiting for 4 agents to finish their turn."],

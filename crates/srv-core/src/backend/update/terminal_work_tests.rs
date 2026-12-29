@@ -54,6 +54,23 @@ fn what_cannot_be_seen_is_said() {
 }
 
 #[test]
+fn only_a_command_that_runs_counts_not_an_idle_shell_or_what_belongs_to_it() {
+    let quiet = [terminal("Quiet", 1, "zsh", false)];
+    let idle = [p(1, 0, "zsh"), p(2, 1, "gitstatusd-linux"), p(3, 1, "bash"), p(4, 3, "conhost")];
+    assert!(!runs_in(&quiet, Some(&idle)));
+    assert!(runs_in(&quiet, Some(&[p(1, 0, "zsh"), p(7, 1, "sleep")])));
+    // A pane that runs a command of its own is that command.
+    assert!(runs_in(&[terminal("Dev", 10, "npm", true)], Some(&[p(10, 0, "npm")])));
+}
+
+#[test]
+fn what_cannot_be_read_or_seen_holds_no_restart() {
+    // It is still said beside the restart (`lines_of`).
+    assert!(!runs_in(&[terminal("web", 1, "ssh", false)], Some(&[p(1, 0, "ssh")])));
+    assert!(!runs_in(&[terminal("Quiet", 1, "zsh", false)], None));
+}
+
+#[test]
 fn a_shell_started_with_options_alone_is_no_work() {
     let waits = |exe: &str, command: &str| is_no_work(&TrackedProcess { exe: exe.into(), command: command.into(), ..tracked_process(&p(1, 0, exe)) });
     for (exe, command) in [
@@ -92,7 +109,7 @@ fn a_shell_that_starts_itself_once_more_is_one_idle_shell() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_command_typed_in_a_terminal_is_told_to_the_person_and_not_to_an_agent() {
     use crate::backend::blockcontroller::{delete_controller, register_controller, BlockControllerRuntimeStatus, BlockInputUnion, Controller};
-    use crate::backend::update::restart::{stopping_now, stopping_of_agents_now};
+    use crate::backend::update::restart::{run_lock, stopping_now, stopping_of_agents_now, wait_for_agents, Skip};
     use std::io::Write;
 
     struct Pane(u32);
@@ -139,11 +156,23 @@ async fn a_command_typed_in_a_terminal_is_told_to_the_person_and_not_to_an_agent
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
     let told = stopping_of_agents_now().await;
-    let table = agentmux_procstats::snapshot().unwrap();
-    for child in table.iter().filter(|c| c.ppid == Some(shell.id())) {
-        // SAFETY: ends the command this test started.
-        unsafe { libc::kill(child.pid as i32, libc::SIGKILL) };
-    }
+    // The restart waits while the command runs, and goes on by itself once it has ended.
+    let mut asked: Vec<Vec<String>> = Vec::new();
+    let end_the_command = |pid: u32| {
+        let table = agentmux_procstats::snapshot().unwrap();
+        for child in table.iter().filter(|c| c.ppid == Some(pid)) {
+            // SAFETY: ends the command this test started.
+            unsafe { libc::kill(child.pid as i32, libc::SIGKILL) };
+        }
+    };
+    let run = *run_lock();
+    let skip = Skip { agents: true, unsaved: true, terminals: false };
+    let went_on = wait_for_agents(run, skip, "0.59.27", |on, _| {
+        asked.push(on.into_iter().map(|w| w.why).collect());
+        end_the_command(shell.id());
+    })
+    .await;
+    end_the_command(shell.id());
     drop(typed);
     let _ = shell.wait();
     delete_controller("terminal-work");
@@ -151,4 +180,6 @@ async fn a_command_typed_in_a_terminal_is_told_to_the_person_and_not_to_an_agent
     assert!(idle.is_empty(), "an idle shell is no work: {idle:?}");
     assert_eq!(busy, ["Terminal: `sleep 47.25`, running a moment"]);
     assert!(told.is_empty(), "{told:?}");
+    assert!(went_on);
+    assert_eq!(asked, [["terminal_work"]]);
 }
