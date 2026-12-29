@@ -183,10 +183,11 @@ impl PersistentSubprocessController {
     }
 
     /// Whether the process is to be ended at once: it has not begun with words of the person's that are going back to them
-    /// ([`Self::take_typed`]), and an interrupt, or its input closing, would let it begin with them.
+    /// ([`Self::take_typed`]), and an interrupt, or its input closing, would let it begin with them. Asking decides it: from
+    /// then, that it takes one up does not count (`SentPrompts::end_to_give_back`).
     pub(super) fn ends_at_once(inner: &PersistentInner) -> bool {
         use crate::backend::blockcontroller::waiting_typed::typed_words_of_line;
-        inner.sent.waits_to_go_back(|u| typed_words_of_line(&u.line, &u.record.notes, Some(&u.record.origin)).is_some())
+        inner.sent.end_to_give_back(|u| typed_words_of_line(&u.line, &u.record.notes, Some(&u.record.origin)).is_some())
     }
 
     /// [`crate::backend::blockcontroller::Controller::take_typed_left_by_process`]. `shutdown` answers before what the process

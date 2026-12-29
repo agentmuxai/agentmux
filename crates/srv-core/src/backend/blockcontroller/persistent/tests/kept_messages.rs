@@ -11,7 +11,9 @@ use crate::backend::obj::Block;
 /// Logs each user text it reads. It says "queued" of all, and "started" of the first. The first text says what it does next:
 /// - "late": says that it began with the second message once its stdin is closed.
 /// - "die": ends in the middle of its turn 200 ms after the second message. "begin": so too, but says first that it began with that.
-/// - "end": its turn ends 400 ms after the second message.
+/// - "end": its turn ends 400 ms after the second message, and it begins with that one right after, in the same write, as Claude
+///   Code does. "end2": so with two, after the third. "end-tool": and calls a tool. "end-begun": it says that it began before
+///   its turn ends.
 ///
 /// An interrupt ends the running command: it logs "interrupt" and begins with what waits, as Claude Code does.
 /// It leaves 800 ms after its stdin is closed.
@@ -38,10 +40,16 @@ rl.on("line", (line) => {
   if (starting) return;
   uuids.push(m.uuid); life(m.uuid, "queued");
   if (uuids.length === 1) { first = text; life(m.uuid, "started"); }
-  if (uuids.length !== 2) return;
+  if (uuids.length !== (first === "end2" ? 3 : 2)) return;
   if (first === "begin") life(m.uuid, "started");
   if (first === "die" || first === "begin") setTimeout(() => process.exit(3), 200);
-  if (first === "end") setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" }), 400);
+  if (first.startsWith("end")) setTimeout(() => {
+    const line = (o) => JSON.stringify(o) + "\n";
+    const began = uuids.slice(1).map((u) => line({ type: "command_lifecycle", command_uuid: u, state: "started" })).join("");
+    const result = line({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" });
+    const tool = line({ type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }] } });
+    process.stdout.write(first === "end-begun" ? began + result : result + began + (first === "end-tool" ? tool : ""));
+  }, 400);
 });
 rl.on("close", () => { if (first === "late") life(uuids[1], "started"); setTimeout(() => process.exit(0), 800); });
 "#;
@@ -268,15 +276,20 @@ async fn after_a_crash_a_retry_of_what_was_not_begun_with_does_not_send_it_twice
     assert_eq!(p.heard_after("third", 4).await, ["die", "second", "second", "third"]);
 }
 
-/// A new model waits for the turn to end; the process is ended there with a message it had not begun with.
+/// A new model waits for the turn to end; the process is ended there with messages it had not begun with. That it says it
+/// takes them up after that was decided does not count, unless it has called a tool: the new one gets them, once, in order.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_model_at_the_end_of_a_turn_keeps_what_was_not_begun_with() {
-    let p = Pane::new();
-    p.given(&["end"]).await;
-    assert!(p.c.request_restart_when_idle());
-    p.type_in("second");
-    p.gone().await;
-    assert_eq!(p.heard_after("third", 4).await, ["end", "second", "second", "third"]);
+async fn a_new_model_at_the_end_of_a_turn_gets_what_was_not_begun_with_by_then() {
+    for (first, waits, again) in [("end", 1, 1), ("end2", 2, 2), ("end-tool", 1, 0), ("end-begun", 1, 0)] {
+        let p = Pane::new();
+        p.given(&[first]).await;
+        assert!(p.c.request_restart_when_idle());
+        let waiting = &["second", "third"][..waits];
+        waiting.iter().for_each(|text| p.type_in(text));
+        p.gone().await;
+        let all: Vec<&str> = [first].iter().chain(waiting).chain(&waiting[..again]).chain(&["last"]).copied().collect();
+        assert_eq!(p.heard_after("last", all.len()).await, all, "{first}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

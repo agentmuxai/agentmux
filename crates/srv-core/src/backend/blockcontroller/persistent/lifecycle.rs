@@ -84,13 +84,18 @@ impl PersistentSubprocessController {
     /// Stop that landed between the boundary and this call already cleared it
     /// and took the kill channel, and must stay in force (codex P1 on #3990).
     pub(super) fn stop_for_config_restart(&self) {
-        // What it has not begun with goes to the replacement, so its input closing must not let it begin here.
-        let request = if self.inner.lock().unwrap().sent.has_unbegun() {
-            KillRequest::Force
-        } else {
-            KillRequest::Graceful(std::time::Instant::now() + super::super::SHUTDOWN_GRACE)
+        // What it has not begun with goes to the replacement. With such a turn it is ended at once, as its input closing would
+        // let it begin, and what it says of that turn from now does not count: decided in the stop's own acquisition.
+        let (kill_tx, unbegun) = {
+            let mut inner = self.inner.lock().unwrap();
+            let (kill_tx, _) = Self::stop_locked(&mut inner, false, true);
+            let unbegun = kill_tx.is_some() && inner.sent.end_for_unbegun();
+            (kill_tx, unbegun)
         };
-        Self::request_stop_inner(&self.inner, request, false, true);
+        if let Some(tx) = kill_tx {
+            let request = if unbegun { KillRequest::Force } else { KillRequest::Graceful(std::time::Instant::now() + super::super::SHUTDOWN_GRACE) };
+            let _ = tx.send(request);
+        }
     }
 
     /// `Agents fresh` (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.3): end

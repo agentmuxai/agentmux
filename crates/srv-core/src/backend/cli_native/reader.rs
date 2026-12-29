@@ -131,6 +131,7 @@ impl CliNativeReader {
         if let Some((uuid, state)) = frame::lifecycle(v) {
             match state {
                 Lifecycle::Read => self.sent.read(uuid),
+                Lifecycle::Started => self.sent.started(uuid),
                 _ => self.sent.done_with(uuid),
             }
             if state == Lifecycle::Completed {
@@ -146,6 +147,9 @@ impl CliNativeReader {
             }
             // Asked for by srv, for itself.
             return Disposition::Drop;
+        }
+        if frame::calls_a_tool(v) {
+            self.sent.acted();
         }
         for call in frame::send_calls(v) {
             self.sends.insert(call.tool_use_id.clone(), call);
