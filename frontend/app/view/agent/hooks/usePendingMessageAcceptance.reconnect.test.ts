@@ -15,6 +15,11 @@ const hub = vi.hoisted(() => ({
     states: vi.fn(),
     agentInput: vi.fn(),
     tray: [] as { id: string; name: string }[],
+    draftFiles: [] as { id: string; name: string }[],
+}));
+vi.mock("../shutdown/return-unsent", async (original) => ({
+    ...(await original<typeof import("../shutdown/return-unsent")>()),
+    draftAgentOf: () => "a",
 }));
 vi.mock("../attachments/attachment-draft", () => ({
     getAttachmentDraft: () => ({ refs: () => hub.tray, restoreRefs: async (refs: { id: string; name: string }[]) => void hub.tray.push(...refs) }),
@@ -31,6 +36,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         AgentMessageStatesCommand: (_c: unknown, d: unknown) => hub.states(d),
         AgentInputCommand: (...a: unknown[]) => hub.agentInput(...a),
         SetMetaCommand: async () => {},
+        AgentInputDraftCommand: async () => ({ files: hub.draftFiles }),
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -55,6 +61,7 @@ beforeEach(() => {
     hub.states.mockReset();
     hub.agentInput.mockReset();
     hub.tray = [];
+    hub.draftFiles = [];
     nodes = [];
     model = registerPane(BLOCK, { agentId: "a" });
     model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
@@ -216,6 +223,17 @@ describe("a waiting message over a reconnect", () => {
         expect(hub.states).toHaveBeenCalledTimes(1);
     });
 
+    it("takes nothing back of one that went after the agent to another pane", async () => {
+        waits("r5", "look at this", 0);
+        hub.states.mockResolvedValue({ states: [{ kind: "moved" }] });
+        reconnect();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(listed()).toEqual([]);
+        expect(getComposerDraft(BLOCK) ?? "").toBe("");
+        expect(model.state.failure).toBeNull();
+        expect(hub.states).toHaveBeenCalledTimes(1);
+    });
+
     /** As `waits`, for a message with files. */
     function waitsWithFiles(id: string, text: string, attachments: { id: string; name: string }[]): void {
         model.dispatchPane({ type: "PendingMessageQueued", id, text, attachments, at: Date.now(), enqueuedWhileBusy: true }, "user");
@@ -241,6 +259,15 @@ describe("a waiting message over a reconnect", () => {
         await returned();
         expect(hub.tray).toEqual([file]);
         expect(getComposerDraft(BLOCK) ?? "").toBe(text);
+    });
+
+    it("puts a file that the agent's draft holds too into the tray once", async () => {
+        const file = { id: "f1", name: "a.png" };
+        const other = { id: "f2", name: "b.png" };
+        hub.draftFiles = [file, other];
+        waitsWithFiles("r6", "", [file]);
+        await returned();
+        expect(hub.tray).toEqual([file, other]);
     });
 
     it("adds no file the tray holds already", async () => {

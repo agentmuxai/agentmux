@@ -177,6 +177,11 @@ function askAfterReconnect(
     getPending: Accessor<PendingMessage[]>,
     accept: (messageId: string, startTurn: boolean) => void,
 ): void {
+    const unlist = (id: string) => {
+        // Not `Rejected`, after which what sends by itself would send it again: it is in a box or a draft now.
+        opts.model.dispatchPane({ type: "PendingMessageExpired", id, connectionLost: true });
+        opts.onPendingLeft?.();
+    };
     askSrvAfterReconnect({
         blockId: opts.blockId,
         pending: getPending,
@@ -184,11 +189,10 @@ function askAfterReconnect(
         accepted: (id) => accept(id, false),
         waiting: (id, ahead) => opts.model.dispatchPane({ type: "PendingMessageWaiting", id, ahead }),
         returned: (message) => {
-            // Not `Rejected`, after which what sends by itself would send it again: it is in a box or a draft now.
-            opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });
-            opts.onPendingLeft?.();
+            unlist(message.id);
             takeReturned(opts.blockId, message);
         },
+        moved: unlist,
         unconfirmed: (message) => {
             // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
             opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });

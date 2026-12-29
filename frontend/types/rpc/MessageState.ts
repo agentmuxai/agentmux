@@ -3,4 +3,4 @@
 /**
  * Where a message a pane sent is now.
  */
-export type MessageState = { "kind": "waiting", ahead: number, } | { "kind": "starting" } | { "kind": "accepted" } | { "kind": "returned" } | { "kind": "unknown" };
+export type MessageState = { "kind": "waiting", ahead: number, } | { "kind": "starting" } | { "kind": "accepted" } | { "kind": "returned" } | { "kind": "moved" } | { "kind": "unknown" };

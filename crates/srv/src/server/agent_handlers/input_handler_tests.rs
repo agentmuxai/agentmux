@@ -4,6 +4,7 @@
 //! The `subprocessspawn`, `agentinput` and `agentstop` handlers, called without the RPC engine.
 
 use super::*;
+use crate::backend::rpc_types::MessageState;
 use crate::server::tests::test_state;
 
 fn input(block_id: &str) -> CommandAgentInputData {

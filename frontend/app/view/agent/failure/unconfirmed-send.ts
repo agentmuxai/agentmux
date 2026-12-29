@@ -70,9 +70,9 @@ async function putBack(blockId: string, { text, attachments }: Unconfirmed): Pro
         // Loaded here, as in `shutdown/return-unsent.ts`: the tray brings the app's global store with it.
         const { getAttachmentDraft } = await import("../attachments/attachment-draft");
         const tray = getAttachmentDraft(blockId);
-        // Each file once.
+        // Each file once: the agent's draft can name the ones the message has.
         const has = new Set(tray.refs().map((f) => f.id));
-        await tray.restoreRefs(attachments.filter((f) => !has.has(f.id)));
+        await tray.restoreRefs(attachments.filter((f) => !has.has(f.id) && has.add(f.id)));
     }
     restoreToComposer(blockId, text);
 }
