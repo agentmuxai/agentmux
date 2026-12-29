@@ -151,7 +151,8 @@ fn end_exec(g: &mut SubprocessControllerInner, block_id: &str, key: &str, note: 
     if let Some(first) = g.pending_messages.iter_mut().find(|m| !is_agentmux_compaction(m)) {
         let (full, attached) = crate::backend::reactive::held_notes::attach_under_lock(block_id, &first.message);
         first.message = full;
-        attached.delivered();
+        // It has not started: what waits for the note runs when its prompt is given.
+        attached.queued();
     }
     Some(kill_tx)
 }

@@ -378,16 +378,6 @@ impl Attached {
         self.queued();
     }
 
-    /// The message carrying the notes was handed to `ctrl`. A per-turn process has the words once it is started; the other
-    /// controllers say when they have written them ([`written_in`]).
-    pub fn handed_to(self, ctrl: &dyn crate::backend::blockcontroller::Controller) {
-        if ctrl.as_any().is::<crate::backend::blockcontroller::subprocess::SubprocessController>() {
-            self.delivered();
-        } else {
-            self.queued();
-        }
-    }
-
     /// The message carrying the notes was taken to be written later: they go with it, and what waits for their delivery runs when
     /// it is written ([`note_delivered`]).
     pub fn queued(mut self) {
