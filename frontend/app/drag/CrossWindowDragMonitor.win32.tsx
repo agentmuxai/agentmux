@@ -22,6 +22,7 @@
 
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal";
 import { isSelfRelease } from "./pane-self-release";
 import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
@@ -322,15 +323,7 @@ async function handleCrossWindowDragEnd(
         const targetWindow = dragType === "tab" || isSelfRelease(payload) ? null : hitWindow;
 
         if (targetWindow && targetWindow !== src) {
-            // The pane lands in that window: its picture goes now.
-            endLiveFollow(api);
-            // Brief delay to allow native drop handlers to run first. Only a
-            // drop on another window can have any; a tear-off (no window under
-            // the cursor) doesn't wait. SPEC_TEAROFF_PAINT_LATENCY_2026_09_30.md
-            // phase 1.
-            await sleep(50);
-            await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
-            await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
+            await dropOnOtherWindow(api, dragId, { type: dragType, payload: dragPayloadForApi, members: tearOffMembers }, targetWindow, cursorPoint, workspace.oid, activeTabId);
         } else if (!targetWindow && !isTabHeldInWindow(payload)) {
             await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
@@ -351,6 +344,32 @@ async function handleCrossWindowDragEnd(
         // tear-off with "drag session already active" until restart.
         if (dragId) { try { await api.cancelCrossDrag(dragId); } catch {} }
     }
+}
+
+/**
+ * The dragged pane or tab lands in another window. A pane is built again there from what is saved, so what is not is asked
+ * about first, as before a tear-off; keeping it cancels the drag.
+ */
+async function dropOnOtherWindow(
+    api: ReturnType<typeof getApi>,
+    dragId: string,
+    dragged: { type: "pane" | "tab"; payload: { blockId?: string; tabId?: string }; members: string[] },
+    targetWindow: string,
+    cursorPoint: { x: number; y: number },
+    workspaceId: string,
+    activeTabId: string
+): Promise<void> {
+    // The pane lands in that window: its picture goes now.
+    endLiveFollow(api);
+    if (dragged.type === "pane" && !(await askBeforeMoving(dragged.members))) {
+        await api.cancelCrossDrag(dragId);
+        return;
+    }
+    // Brief delay to allow native drop handlers to run first. Only a drop on another window can have any; a tear-off (no
+    // window under the cursor) doesn't wait. SPEC_TEAROFF_PAINT_LATENCY_2026_09_30.md phase 1.
+    await sleep(50);
+    await performCrossWindowDrop(dragged.type, dragged.payload, workspaceId, activeTabId);
+    await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
 }
 
 async function performCrossWindowDrop(
