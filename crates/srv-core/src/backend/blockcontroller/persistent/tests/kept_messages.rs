@@ -383,3 +383,37 @@ fn a_process_ended_for_good_leaves_nothing_to_give_again() {
     inner.give_unread_again();
     assert!(inner.pending_send_messages.is_empty());
 }
+
+/// A message given again is written into the turn that the next message starts. One of another sender's there leaves that turn
+/// not the person's alone, as it would if it arrived while the turn ran.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_given_again_marks_the_turn_it_lands_in_by_whose_it_is() {
+    use crate::backend::blockcontroller::health::{TurnInput, TurnOrigin};
+    for (sender, tainted) in [(MessageOrigin::from_agent("other"), true), (MessageOrigin::user(), false)] {
+        let p = Pane::new();
+        p.given(&["die"]).await;
+        let send = |text: &str, from: MessageOrigin| {
+            let input = TurnInput { from: from.clone(), text: text.into(), joins_turn: None };
+            p.c.send_message_from(text.into(), p.config(), Some(input), RecordOrigin::new(from)).unwrap();
+        };
+        send("second", sender);
+        p.gone().await;
+        send("third", MessageOrigin::user());
+        until("all to be read", || p.heard().len() >= 4).await;
+        assert_eq!(p.heard(), ["die", "second", "second", "third"]);
+        let turn = p.c.health_monitor.provenance().expect("a turn is running");
+        assert_eq!((turn.origin, turn.tainted), (TurnOrigin::User, tainted), "{turn:?}");
+    }
+}
+
+/// A retry of a resume that failed claims a start as a message does: a Stop then finds one in flight, and does not leave that
+/// start with nothing to send.
+#[test]
+fn a_stop_while_a_retry_is_starting_keeps_what_the_retry_is_to_send() {
+    let (c, _) = idle_with_a_line("blk-stop-retry");
+    let first = persistent_resume::QueuedRetryEntry { seq: 1, json: "first".into() };
+    let action = c.decide_retry_batch_action(1, &first, &[]);
+    assert!(matches!(action, RetryBatchAction::BecomeSpawner { .. }));
+    c.stop_process(false).unwrap();
+    assert_eq!(queued(&c), ["first"]);
+}
