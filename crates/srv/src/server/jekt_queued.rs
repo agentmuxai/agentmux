@@ -115,6 +115,13 @@ pub(super) async fn settle(state: &AppState) {
             },
             QueuedEnd::Lost => state.mstore.jekt_held_release_claim(&id),
             QueuedEnd::Discarded => state.mstore.jekt_held_delete(&id),
+            // Whoever gave it up writes the notes; the receipt goes from the row, which only the copy has.
+            QueuedEnd::Undelivered(why) => {
+                if let Ok(Some(row)) = state.mstore.jekt_held_unread_get(&uid, &id) {
+                    super::undelivered::receipt(&row, why);
+                }
+                state.mstore.jekt_held_delete(&id)
+            }
         };
         if let Err(e) = done {
             tracing::warn!(target_uid = %uid, error = %e, "could not finish a queued message's copy");

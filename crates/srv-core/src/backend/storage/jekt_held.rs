@@ -393,6 +393,18 @@ impl Store {
         Ok((dropped, owed, unread))
     }
 
+    /// Who sent the unread messages for agents here that are past a time limit at `now_ms`: each row's id, its sender, and
+    /// whether that is an agent here, proven. Which of them the expiry drops, it says itself.
+    pub fn jekt_held_expiring_senders(&self, now_ms: i64) -> Result<Vec<(String, String, bool)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT request_id, source_agent, delivery_tier = 'host' AND unproven = 0 FROM db_jekt_held
+              WHERE read_at_ms = 0 AND target_uid NOT LIKE 'peer:%' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)",
+        )?;
+        let rows = stmt.query_map(params![now_ms], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// How many of `target_uid`'s unread messages wait in a digest, and when the oldest of them was sent.
     pub fn jekt_held_digest_waiting(&self, target_uid: &str) -> Result<Option<(i64, i64)>, StoreError> {
         let conn = self.conn().lock().unwrap();

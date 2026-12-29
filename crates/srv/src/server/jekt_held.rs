@@ -11,6 +11,7 @@ use crate::backend::agent_availability::WaitReason;
 use crate::backend::agent_status::{decide, Decision, Intent};
 use crate::backend::obj::Block;
 use crate::backend::storage::jekt_held::HeldJekt;
+use crate::backend::reactive::queued_copy::Undelivered;
 use crate::backend::reactive::InjectionRequest;
 use crate::backend::worker_notes::HeldEnd;
 
@@ -263,8 +264,10 @@ pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     // What waits for another person's agent is told to its sender, which the sweep below does not do.
     super::reactive::peer_hold::drop_spent_for_people(state, now).await;
     let mstore = state.mstore.clone();
-    let (targets, expired) = tokio::task::spawn_blocking(move || {
+    let (targets, expired, senders) = tokio::task::spawn_blocking(move || {
         let mut expired = Vec::new();
+        // Read before the rows go.
+        let senders = mstore.jekt_held_expiring_senders(now).unwrap_or_default();
         match mstore.jekt_held_delete_expired_owed(now) {
             Ok((n, owed, unread)) if n > 0 => {
                 expired = unread;
@@ -277,11 +280,14 @@ pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "durable jekt: expiry failed"),
         }
-        (mstore.jekt_held_targets().unwrap_or_default(), expired)
+        (mstore.jekt_held_targets().unwrap_or_default(), expired, senders)
     })
     .await
     .unwrap_or_default();
     for (request_id, target_uid, digest) in expired {
+        if let Some((_, from, here)) = senders.iter().find(|(id, ..)| *id == request_id) {
+            super::undelivered::say(state, from, *here, &target_uid, &request_id, Undelivered::Expired);
+        }
         tell_end(state, &request_id, &target_uid, digest, HeldEnd::Expired).await;
     }
     targets
@@ -474,6 +480,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
             owed.send(crate::backend::jekt_receipts::State::Expired);
         }
         if removed {
+            super::undelivered::row_note(state, &row, Undelivered::Expired);
             tell_how_it_ended(state, &row, HeldEnd::Expired).await;
         }
         tracing::info!(
@@ -542,9 +549,8 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     // twenty tries and a log line.
     if no_try_changes(&error) {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
-        if let Some(owed) = row.owed() {
-            owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);
-        }
+        super::undelivered::receipt(&row, Undelivered::Refused);
+        super::undelivered::row_note(state, &row, Undelivered::Refused);
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: refused, the agent can't run as it is set up; dropped");
         tell_how_it_ended(state, &row, HeldEnd::Refused).await;
         return ReplayOutcome::Dropped;
@@ -568,6 +574,8 @@ async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> Re
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_failed");
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: dropped after repeated failures");
+        super::undelivered::receipt(row, Undelivered::Failed);
+        super::undelivered::row_note(state, row, Undelivered::Failed);
         tell_how_it_ended(state, &row, HeldEnd::GivenUp { tries: attempts, last_error: error }).await;
         return ReplayOutcome::Dropped;
     }
