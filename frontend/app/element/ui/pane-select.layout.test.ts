@@ -17,10 +17,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { findBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 import { driveInBrowser, type DrivenPage } from "@/app/view/agent/components/layout-drive";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 // The guard's own source, compiled to a script that leaves its exports on `PS` (its stylesheet import is the rules below).
 const compile = (file: string) =>
     ts.transpileModule(readFileSync(join(__dirname, file), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;

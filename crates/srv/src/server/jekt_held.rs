@@ -198,6 +198,8 @@ pub(crate) fn install(state: &AppState) {
     super::person_hold::install(state);
     // And so is what another agent sent that goes with an agent to another pane.
     super::carried_messages::install(state);
+    // A message an agent's queue holds has its copy here while it waits.
+    super::jekt_queued::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
@@ -231,6 +233,8 @@ pub(crate) fn restore_failed_notes(state: &AppState) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReplayOutcome {
     Delivered,
+    /// In the agent's queue: its row stays until it is written (`jekt_queued`).
+    Queued,
     /// Still absent, rate-limited, or its queue full — try again later, no
     /// attempt counted.
     Deferred,
@@ -291,6 +295,7 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
 
 /// [`replay_pass`]; `files_pending` while older versions' attachments are still to be brought forward.
 async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String, ReplayOutcome)> {
+    super::jekt_queued::settle(state).await;
     let now = agentmux_common::time::now_ms();
     let targets = drop_expired(state, now).await;
 
@@ -364,7 +369,7 @@ async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String
                 // with a backlog of expired notices cannot crowd the pass.
                 // A row the inbox took (or another pass claimed) likewise
                 // spends its slot and does not stop the target's other rows.
-                ReplayOutcome::Expired | ReplayOutcome::Delivered | ReplayOutcome::Taken => spent += 1,
+                ReplayOutcome::Expired | ReplayOutcome::Delivered | ReplayOutcome::Queued | ReplayOutcome::Taken => spent += 1,
             }
         }
     }
@@ -469,8 +474,10 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
-        finish_delivered(state, &row).await;
-        tell_how_it_ended(state, &row, HeldEnd::Delivered { failed_tries: row.attempts }).await;
+        if super::jekt_queued::is_waiting(&state.mstore, &row.request_id) {
+            return ReplayOutcome::Queued;
+        }
+        finish_queued(state, &row).await;
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
@@ -554,14 +561,14 @@ pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &st
     let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &uid, end)).await;
 }
 
-/// The name the delivered digest rows are recorded under, apart from every sender's: no agent name starts with `!`.
-const DELIVERED_DIGEST: &str = "!digest";
+/// The name delivered held rows are recorded under, apart from every sender's: no agent name starts with `!`.
+const DELIVERED_HELD: &str = "!digest";
 
-/// AgentMux may have stopped between a delivery and the removal of its row: a digest row recorded as delivered is
-/// removed, not delivered again. `true` when it was one, `Err` when the record can't be read.
+/// AgentMux may have stopped between a delivery and the removal of its row: a row recorded as delivered is removed, not
+/// delivered again. `true` when it was one, `Err` when the record can't be read.
 async fn removed_as_delivered(state: &AppState, row: &HeldJekt) -> Result<bool, crate::backend::storage::error::StoreError> {
     let now = agentmux_common::time::now_secs();
-    if !row.is_digest() || !state.mstore.jekt_seen_contains(DELIVERED_DIGEST, &row.target_uid, &row.request_id, now)? {
+    if !state.mstore.jekt_seen_contains(DELIVERED_HELD, &row.target_uid, &row.request_id, now)? {
         return Ok(false);
     }
     remove_row(state, &row.request_id).await;
@@ -574,11 +581,15 @@ async fn remove_row(state: &AppState, request_id: &str) {
     let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
 }
 
+/// [`finish_delivered`], and whoever watches the target is told how it ended.
+pub(super) async fn finish_queued(state: &AppState, row: &HeldJekt) {
+    finish_delivered(state, row).await;
+    tell_how_it_ended(state, row, HeldEnd::Delivered { failed_tries: row.attempts }).await;
+}
+
 /// A held row was delivered: remove it and tell whoever is owed a receipt.
 async fn finish_delivered(state: &AppState, row: &HeldJekt) {
-    if row.is_digest() {
-        record_delivered(state, row);
-    }
+    record_delivered(state, row);
     remove_row(state, &row.request_id).await;
     crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
     if let Some(owed) = row.owed() {
@@ -592,8 +603,8 @@ async fn finish_delivered(state: &AppState, row: &HeldJekt) {
 fn record_delivered(state: &AppState, row: &HeldJekt) {
     let now = agentmux_common::time::now_secs();
     let until = now + 3 * agentmux_common::jekt_windows::HELD_TTL_MS / 1000;
-    if let Err(e) = state.mstore.jekt_seen_record(DELIVERED_DIGEST, &row.target_uid, &row.request_id, until, now) {
-        tracing::warn!(error = %e, "durable jekt: could not record a delivered digest message");
+    if let Err(e) = state.mstore.jekt_seen_record(DELIVERED_HELD, &row.target_uid, &row.request_id, until, now) {
+        tracing::warn!(error = %e, "durable jekt: could not record a delivered held message");
     }
 }
 

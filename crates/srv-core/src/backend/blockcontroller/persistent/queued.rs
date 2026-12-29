@@ -117,6 +117,12 @@ pub(super) enum QueueDrainClaim {
 }
 
 impl PersistentInner {
+    /// Whether anything waits in the deferred queue. What does, says when it is written (`reactive::queued_copy`).
+    pub(super) fn still_queued(&self) -> bool {
+        // The newest is what was just added, or was told already.
+        self.deferred_deliveries.back().inspect(|newest| newest.record.origin.copy.queued()).is_some()
+    }
+
     /// Before a new process takes the place of one: what that one was given and never began with goes in front of the queue, as it
     /// was sent before what waits there. Not after a stop, which ends it. Not again what is queued already: the same message (a
     /// resume that failed is tried again with all it had), or the person's Retry of it.
@@ -141,8 +147,11 @@ impl PersistentInner {
                 unread.remove(at);
             }
         }
-        // Once: a message that ends every process that reads it would otherwise come back with every start.
-        unread.retain(|u| self.sent.give_again_once(u.seq));
+        // Once: a message that ends every process that reads it would otherwise come back with every start. A process ended for
+        // a restart did not end on its message: what it held neither uses that once up nor is stopped by it.
+        if !self.sent.ended_for_restart() {
+            unread.retain(|u| self.sent.give_again_once(u.seq));
+        }
         for u in unread.into_iter().rev() {
             let again = QueuedMessage { seq: u.seq, json_str: u.line, already_persisted: true, record: Some(u.record) };
             self.pending_send_messages.push_front(again);

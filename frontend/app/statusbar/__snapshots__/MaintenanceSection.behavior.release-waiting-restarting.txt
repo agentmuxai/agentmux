@@ -20,7 +20,7 @@ rpc AppUpdateStatus
     <div class="maintenance-row">
       <div class="maintenance-message">
         <span class="maintenance-row-text maintenance-row-text--warn">
-          "The restart also stops what agents left running:"
+          "The restart also stops what still runs:"
     <div class="maintenance-row">
       <div class="maintenance-message">
         <span class="maintenance-row-text maintenance-row-text--dim">
@@ -59,7 +59,7 @@ host appUpdate cancel
     <div class="maintenance-row">
       <div class="maintenance-message">
         <span class="maintenance-row-text maintenance-row-text--warn">
-          "The restart also stops what agents left running:"
+          "The restart also stops what still runs:"
     <div class="maintenance-row">
       <div class="maintenance-message">
         <span class="maintenance-row-text maintenance-row-text--dim">
@@ -148,7 +148,7 @@ rpc AppUpdateStatus
     <div class="maintenance-row">
       <div class="maintenance-message">
         <span class="maintenance-row-text maintenance-row-text--warn">
-          "The restart also stops what agents left running:"
+          "The restart also stops what still runs:"
     <div class="maintenance-row">
       <div class="maintenance-message">
         <span class="maintenance-row-text maintenance-row-text--dim">

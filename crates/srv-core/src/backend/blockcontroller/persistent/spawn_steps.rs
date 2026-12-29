@@ -309,6 +309,7 @@ impl PersistentSubprocessController {
             crate::identity::token_warmup::started(&self.block_id);
             inner.kill_tx = Some(kill_tx);
             inner.stdin_tx = Some(msg_tx);
+            inner.stop_watch.restart_under_way = false;
             // The same `Arc` when an earlier generation's lease was reused
             // (see `acquire_agent_lease`), so no release happens here.
             inner.agent_lease = agent_lease.clone();

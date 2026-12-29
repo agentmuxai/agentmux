@@ -371,6 +371,9 @@ pub struct AgentProcessRegistry {
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
     /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
     limit_hook: Mutex<Option<MemoryLimitHook>>,
+    /// Where what closed terminals left running is written for the launcher (`agentmux_common::left_running`). Held
+    /// while the file is rewritten.
+    left_list: Mutex<Option<std::path::PathBuf>>,
     /// What closed terminals left running on purpose: no teardown is to end it.
     left: Mutex<Vec<agentmux_procstats::ProcKey>>,
 }
@@ -423,6 +426,7 @@ impl AgentProcessRegistry {
             broker,
             config: Mutex::new(None),
             limit_hook: Mutex::new(None),
+            left_list: Mutex::new(None),
             left: Mutex::new(Vec::new()),
         }
     }
@@ -610,15 +614,45 @@ impl AgentProcessRegistry {
         }
     }
 
+    /// Writes what closed terminals leave running to `list`, for the launcher to leave at a quit too.
+    pub fn write_left_running_to(&self, list: std::path::PathBuf) {
+        *self.left_list.lock() = Some(list);
+    }
+
     fn note_left(&self, pids: &[u32]) {
-        let mut left = self.left.lock();
-        left.retain(|key| agentmux_procstats::is_running(*key));
-        left.extend(pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)));
+        let keys: Vec<_> = pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)).collect();
+        {
+            let mut left = self.left.lock();
+            left.retain(|key| agentmux_procstats::is_running(*key));
+            left.extend_from_slice(&keys);
+        }
+        let new: Vec<_> = keys.iter().map(|key| agentmux_common::left_running::Left { pid: key.pid, started: key.start_key }).collect();
+        let list = self.left_list.lock();
+        let Some(path) = list.as_ref().filter(|_| !new.is_empty()) else { return };
+        let running = |l: agentmux_common::left_running::Left| {
+            agentmux_procstats::is_running(agentmux_procstats::ProcKey { pid: l.pid, start_key: l.started })
+        };
+        if let Err(e) = agentmux_common::left_running::add(path, &new, running) {
+            tracing::warn!(err = %e, "[process-tracker] what was left running ends at a quit: its list can't be written");
+        }
     }
 
     /// Whether a closed terminal left `pid` running.
     pub fn was_left_running(&self, pid: u32) -> bool {
         self.left.lock().iter().any(|key| key.pid == pid && agentmux_procstats::is_running(*key))
+    }
+
+    /// The blocks that are terminals the person opened.
+    pub fn persons_terminals(&self) -> Vec<String> {
+        self.inner.lock().iter().filter(|(_, e)| e.persons && !e.agent).map(|(id, _)| id.clone()).collect()
+    }
+
+    /// Closes every terminal the person opened as a pane close does. For the app's exit, where their programs with
+    /// windows are to go on; ending srv without this ends them with their jobs.
+    pub fn release_persons_terminals(&self) {
+        for block_id in self.persons_terminals() {
+            self.remove(&block_id);
+        }
     }
 
     /// Drop a block's tracker — call when the pane closes. The tracker's
