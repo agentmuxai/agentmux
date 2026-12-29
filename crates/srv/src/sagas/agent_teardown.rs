@@ -498,25 +498,7 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
     let stopped = StoppedAgent::note(block_id, &policy, &before, asked_at_ms);
 
     // Step 3: non-process resources, so nothing new reaches a dying agent.
-    if policy.release_claims {
-        let reason = if matches!(policy.cli, CliStop::StopOnly { .. }) { "agent stopped" } else { "agent quit" };
-        let (released, crons, given_up) = release_claims_and_list_crons(state, &who, reason).await;
-        crate::server::agent_status_handlers::claims_given_up(state, block_id, &given_up).await;
-        report.released_claims = released;
-        report.crons_targeting = crons;
-    }
-    if let (true, Some(uid)) = (policy.dock_floaters, who.uid.as_deref()) {
-        // Its background sessions close with it: the dock below takes only the floaters the person sees.
-        crate::server::browser_session_close::close_for_stop(block_id);
-        crate::server::pane_dock::dock_all(state, uid, block_id).await;
-    }
-    if policy.stop_shell_sessions {
-        report.stopped_shells = before
-            .shell_sessions
-            .iter()
-            .filter(|s| state.shell_sessions.stop(&s.shell_id))
-            .count();
-    }
+    release_resources(state, &who, &policy, &mut report).await;
 
     if policy.stop_background {
         report.stopped_background = stop_background_tasks(&before).await;
@@ -562,6 +544,31 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
         }
     }
     report
+}
+
+/// The agent's claims, floating panes and shell sessions, as `policy` has it.
+async fn release_resources(state: &AppState, who: &AgentIdentity, policy: &Policy, report: &mut TeardownReport) {
+    let block_id = report.block_id.clone();
+    if policy.release_claims {
+        let reason = if matches!(policy.cli, CliStop::StopOnly { .. }) { "agent stopped" } else { "agent quit" };
+        let (released, crons, given_up) = release_claims_and_list_crons(state, who, reason).await;
+        crate::server::agent_status_handlers::claims_given_up(state, &block_id, &given_up).await;
+        report.released_claims = released;
+        report.crons_targeting = crons;
+    }
+    if let (true, Some(uid)) = (policy.dock_floaters, who.uid.as_deref()) {
+        // Its background sessions close with it: the dock below takes only the floaters the person sees.
+        crate::server::browser_session_close::close_for_stop(&block_id);
+        crate::server::pane_dock::dock_all(state, uid, &block_id).await;
+    }
+    if policy.stop_shell_sessions {
+        report.stopped_shells = report
+            .before
+            .shell_sessions
+            .iter()
+            .filter(|s| state.shell_sessions.stop(&s.shell_id))
+            .count();
+    }
 }
 
 /// Whether `policy` is a stop with background work of an agent that is stopped already: it is about what that agent left
