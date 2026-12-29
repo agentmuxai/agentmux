@@ -118,6 +118,7 @@ pub(super) fn a_message_for_beeb() -> Arrival {
         asks_credential: false,
         origin: String::new(),
         digest: String::new(),
+        failed: Default::default(),
     }
 }
 
