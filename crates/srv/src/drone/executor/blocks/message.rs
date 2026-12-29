@@ -20,7 +20,8 @@
 //! Output: `{ "delivered": bool, "held": bool, "to": "<agent>", "id": "<message id>" }`, with
 //! `held_reason` when held and `tier` when it was forwarded. A message the cloud relay only queued is
 //! `delivered: false, queued: true` with `expires_in_s`. A message nothing took fails the block, and so
-//! does one queued for a name no agent of the account has signed in with.
+//! does one queued for a name no agent of the account has signed in with. A one-step Message job's run also
+//! fails when its message is only held or queued ([`delivered_for_job`]).
 
 use serde_json::{json, Value};
 
@@ -52,11 +53,26 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         req.message = with_scheduled_run_line(req.message, scope);
     }
     let answer = send(state, scope, req).await;
-    if job_message && answer.get("held").and_then(Value::as_bool) == Some(true) {
-        let why = answer.get("held_reason").and_then(Value::as_str).unwrap_or("not_running");
+    let out = outcome(&answer, &to, &id)?;
+    if job_message {
+        return delivered_for_job(out, &to);
+    }
+    Ok(out)
+}
+
+/// A one-step Message job's run ends well only when its message reached the agent: the job's ledger takes a block that
+/// ended well as delivered. One that is held, or that only the cloud relay has, fails the run and says which.
+fn delivered_for_job(out: Value, to: &str) -> Result<Value, String> {
+    if out["held"].as_bool() == Some(true) {
+        let why = out["held_reason"].as_str().unwrap_or("not_running");
         return Err(format!("message to {to} wasn't delivered: held ({why})"));
     }
-    outcome(&answer, &to, &id)
+    if out["queued"].as_bool() == Some(true) {
+        return Err(format!(
+            "message to {to} wasn't delivered yet: only the cloud relay has it, and drops it if nothing picks it up"
+        ));
+    }
+    Ok(out)
 }
 
 /// Sends a drone's request ([`drone_request`]) the way an ordinary message goes, and gives what delivery answered.
@@ -357,6 +373,22 @@ mod tests {
         }
         let err = outcome(&queued_answer("inj-2".into(), Some(false), vec![], Some(1800), 0), "agnty", "m8").unwrap_err();
         assert!(err.starts_with("message to agnty wasn't delivered: no agent of that name"), "{err}");
+    }
+
+    #[test]
+    fn a_jobs_message_only_held_or_queued_is_not_recorded_as_delivered() {
+        use crate::muxbus::relay_watch::queued_answer;
+        let queued = outcome(&queued_answer("inj-1".into(), Some(true), vec![], Some(1800), 0), "klon", "m9").unwrap();
+        let err = delivered_for_job(queued, "klon").unwrap_err();
+        assert!(err.starts_with("message to klon wasn't delivered yet: only the cloud relay has it"), "{err}");
+        // The relay may still deliver it, so the job must not send it again by itself.
+        use crate::backend::storage::job_runs::{infra, JobRun};
+        let run = JobRun { infra: infra::ERROR.to_string(), summary: err, ..Default::default() };
+        assert!(!crate::backend::jobs::policy::infra_retryable(&run));
+        let held = outcome(&json!({ "success": false, "held": true, "held_reason": "limited" }), "klon", "m10").unwrap();
+        assert_eq!(delivered_for_job(held, "klon").unwrap_err(), "message to klon wasn't delivered: held (limited)");
+        let delivered = outcome(&json!({ "success": true }), "klon", "m11").unwrap();
+        assert_eq!(delivered_for_job(delivered.clone(), "klon"), Ok(delivered));
     }
 
     #[test]
