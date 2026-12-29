@@ -14,9 +14,9 @@ import { TabRpcClient } from "@/app/store/rpc-util";
 import { ArtPicture, OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 
 import { columnOf } from "../kanban/kanban-columns";
-import { stageOfSource, stagesOfBoard, type KanbanStage, type StageColour } from "../kanban/kanban-stages";
+import { stageOfSource, stagesOfBoard, type KanbanStage } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo, KanbanTaskDetail, KanbanTaskGateMark } from "../kanban/kanban-types";
-import { duration, stepColours } from "../kanban/task-steps";
+import { duration, stepColours, type StepColour } from "../kanban/task-steps";
 import { TaskTime } from "../kanban/task-timeline";
 import { stageEmoji } from "./factory-emoji";
 import { FactoryTimeline } from "./factory-timeline";
@@ -115,7 +115,7 @@ function Gates(props: { marks: KanbanTaskGateMark[] }): JSX.Element {
 function WorkDetail(props: {
     item: WorkItem;
     now: number;
-    colourOf: (stage: KanbanStage) => StageColour;
+    colourOf: (stage: KanbanStage) => StepColour;
     onOpen: () => void;
     onClose: () => void;
 }): JSX.Element {

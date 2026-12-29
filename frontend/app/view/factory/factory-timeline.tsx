@@ -10,8 +10,8 @@ import { Button } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 import { OutcomeGlyph } from "@/app/view/art/ArtGlyph";
 
-import { stagesOfBoard, type KanbanStage, type StageColour } from "../kanban/kanban-stages";
-import { duration, segmentsOf, within, type TaskSegment } from "../kanban/task-steps";
+import { stagesOfBoard, type KanbanStage } from "../kanban/kanban-stages";
+import { duration, segmentsOf, within, type StepColour, type TaskSegment } from "../kanban/task-steps";
 import { StepSwatch, TimeTrack } from "../kanban/task-timeline";
 import { stageEmoji } from "./factory-emoji";
 import type { WorkItem } from "./factory-work-data";
@@ -37,7 +37,7 @@ export function FactoryTimeline(props: {
     now: number;
     /** How far back to draw, at most; 0 for all. */
     rangeMs: number;
-    colourOf: (stage: KanbanStage) => StageColour;
+    colourOf: (stage: KanbanStage) => StepColour;
     selected: string | null;
     select: (id: string) => void;
 }): JSX.Element {
