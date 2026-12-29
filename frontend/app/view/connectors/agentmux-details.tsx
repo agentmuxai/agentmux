@@ -120,7 +120,9 @@ function AccountBlock(props: { muxbus: MuxBusController; phase: Phase; who: stri
                 </Show>
             </div>
             <Show when={props.phase === "locked"}>
-                <MuxBusKeyringUnlock withLine />
+                <div class="agentmux-block">
+                    <MuxBusKeyringUnlock withLine />
+                </div>
             </Show>
             <Show when={open()}>
                 <div class="identity-account-panel" id={detailsId}>
@@ -244,7 +246,9 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
             />
             {/* The ways in, and the wait with its Cancel: a row's Sign in starts the same one. */}
             <Show when={phase() === "lapsed"}>
-                <MuxBusSignIn muxbus={props.muxbus} label={t("signin.signInAgain")} />
+                <div class="agentmux-block">
+                    <MuxBusSignIn muxbus={props.muxbus} label={t("signin.signInAgain")} />
+                </div>
             </Show>
         </div>
     );
