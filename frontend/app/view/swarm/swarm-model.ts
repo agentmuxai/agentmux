@@ -32,8 +32,9 @@ import { createSignal, untrack, type Accessor, type Setter } from "solid-js";
 import { sameList, traced } from "@/app/util/select-trace";
 import { countdownCandidates, filterRetired, pruneRetiredEntries, withRetiredEntry } from "./swarm-retire";
 import { loadRetiredRowKeysFromStorage, saveRetiredRowKeysToStorage } from "./swarm-retired-rows";
+import type { AgentLeftRunning } from "@/types/rpc/AgentLeftRunning";
 import { groupBackgroundTasks, type AgentBackgroundTasks } from "./swarm-background";
-import { toolDetail } from "@/app/agent-model/tool-descriptors";
+export { subagentToolDetail } from "./subagent-tool-detail";
 import { onSubagentNamed, withSubagentName } from "./subagent-naming";
 import { withAgentProgress, withAgentStatus } from "./swarm-updates";
 import { askOnce, dropReloads, reloadSoon } from "./swarm-reload";
@@ -133,19 +134,6 @@ type SubagentEventType =
     | { type: "result"; content: string };
 
 /**
- * A subagent tool call's detail line: the agent pane's own header detail
- * (`toolDetail`), so both show the same thing for the same call. A tool with
- * no detail shows its input as compact JSON instead, since this feed has
- * nothing else to show for it.
- */
-export function subagentToolDetail(name: string, input: unknown): string {
-    if (input == null) return "";
-    const params = typeof input === "object" && !Array.isArray(input) ? (input as Record<string, any>) : undefined;
-    const detail = toolDetail(name, params);
-    return typeof detail === "string" && detail ? detail : JSON.stringify(input);
-}
-
-/**
  * One row for a Workflow-kind `AgentDispatch` (SPEC §7): never one row per member, however many
  * (one run spawned 1,030+; docs/retro/retro-subagent-backfill-storm-oom-2026-07-17.md). It does NOT
  * carry the member list: a dispatch this large can't hold its members' event histories in the tree
@@ -231,6 +219,8 @@ export interface AgentTreeNode {
      *  swarm-background.ts). Unfiltered by time: the view applies the
      *  finished-row retention on its own clock. */
     backgroundTasks: AgentBackgroundTasks;
+    /** What else runs of an agent that is stopped or has no pane; absent for any other. */
+    leftRunning?: AgentLeftRunning;
 }
 
 /** One checklist entry, as published by the backend progress watcher. */
@@ -713,6 +703,10 @@ export class SwarmViewModel {
     private _trackedBlockIds = createSignal<string[]>([]);
     trackedBlockIdsAtom: Accessor<string[]> = this._trackedBlockIds[0];
     private setTrackedBlockIds: Setter<string[]> = traced("tracked-ids", this._trackedBlockIds);
+    // Read with the tracked ids: the same events change it.
+    private _leftRunning = createSignal<AgentLeftRunning[]>([], { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
+    leftRunningAtom: Accessor<AgentLeftRunning[]> = this._leftRunning[0];
+    private setLeftRunning: Setter<AgentLeftRunning[]> = traced("left-running", this._leftRunning);
 
     // Fleet control (SPEC_MULTI_AGENT_FLEET_CONTROL_2026_08_20.md) — which
     // top-level agent blockIds are currently checked for a bulk action.
@@ -975,6 +969,7 @@ export class SwarmViewModel {
             onMuxEvent(WpsEvent.AgentReactiveRegistered, reload),
             onMuxEvent(WpsEvent.AgentReactiveUnregistered, reload),
             onMuxEvent(WpsEvent.ProcessBrokerTrackedBlocksChanged, reload),
+            onMuxEvent(WpsEvent.ContainerStatusChanged, reload), // a stopped agent's container is listed while it runs
         ]) {
             if (unsub) this.unsubs.push(unsub);
         }
@@ -984,8 +979,8 @@ export class SwarmViewModel {
     private startTrackedBlocksPoll(): void {
         // Bounded self-healing safety net: re-poll whether or not any of the five event triggers
         // above fired, so a gap in event wiring not yet discovered can't leave this list stale
-        // forever. Cheap: the RPC is a HashMap clone + Vec filter server-side, not a per-block
-        // probe.
+        // forever. Cheap: srv copies its list of panes, and looks up what the agents that are stopped or
+        // have no pane left running, without reading all processes again for each of them.
         this.trackedBlocksPollTimer = setInterval(() => {
             void this.loadTrackedBlocks();
             void this.loadOtherInstances();
@@ -1024,7 +1019,8 @@ export class SwarmViewModel {
 
     loadTrackedBlocks = async (): Promise<void> => {
         try {
-            const { block_ids } = await askOnce("tracked-blocks", () => RpcApi.AgentTrackedBlocksCommand(TabRpcClient, {}));
+            const { block_ids, left_running } = await askOnce("tracked-blocks", () => RpcApi.AgentTrackedBlocksCommand(TabRpcClient, {}));
+            this.setLeftRunning(left_running ?? []);
             const ids = refetchAbsentWindowBlocks(block_ids ?? []); // also reads again a block this window holds as missing
             if (!sameList(untrack(this.trackedBlockIdsAtom), ids)) this.setTrackedBlockIds(ids);
             // subscribeToBlockStatuses rebuilds every per-block status subscription (each unsub/sub
@@ -1572,6 +1568,7 @@ export class SwarmViewModel {
         const shells = this.shellsAtom();
         const crons = this.cronsAtom();
         const backgroundTasks = this.backgroundTasksAtom();
+        const leftRunning = this.leftRunningAtom();
         const statuses = this.agentStatusesAtom();
         const progressByBlock = this.progressAtom();
 
@@ -1655,6 +1652,7 @@ export class SwarmViewModel {
                 // so nothing else clears it on stop).
                 currentTool: agentStatus === "running" ? (progress?.currentTool ?? null) : null,
                 backgroundTasks: backgroundRows,
+                leftRunning: leftRunning.find((left) => left.block_id === blockId),
             };
         });
 
