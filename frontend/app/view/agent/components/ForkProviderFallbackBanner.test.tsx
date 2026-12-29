@@ -62,7 +62,7 @@ describe("ForkProviderFallbackBanner", () => {
         const [meta, setMeta] = createSignal<MetaType | undefined>(about);
         render(() => <ForkProviderFallbackBanner meta={meta} />);
         expect(screen.getByRole("status")).toHaveTextContent(
-            "This pane doesn't show the earlier conversation, which wasn't copied: The keyring is locked. Unlock it first, then fork.",
+            "The earlier conversation wasn't copied into this pane: The keyring is locked. Unlock it first, then fork.",
         );
 
         setMeta({ ...about, agentId: "another-agent" });
