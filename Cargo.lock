@@ -235,6 +235,7 @@ version = "0.60.102"
 dependencies = [
  "agentmux-common",
  "agentmux-lan-firewall",
+ "agentmux-procstats",
  "agentmux-tray",
  "base64 0.22.1",
  "chrono",
