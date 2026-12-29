@@ -34,6 +34,8 @@ pub struct Unread {
     pub line: String,
     pub record: RecordOrigin,
     pub expires_at_ms: Option<i64>,
+    /// Its number in the controller's queue (`QueuedMessage::seq`).
+    pub seq: u64,
     /// The CLI has it, and has said nothing of it but that.
     read: bool,
 }
@@ -77,13 +79,13 @@ impl SentPrompts {
 
     /// `line`, about to be sent to the CLI: as it is to go, and kept until the CLI begins with it. Before it goes, as the CLI
     /// can be faster than its sender.
-    pub fn keep(&self, line: &str, record: &RecordOrigin, expires_at_ms: Option<i64>) -> String {
+    pub fn keep(&self, line: &str, record: &RecordOrigin, expires_at_ms: Option<i64>, seq: u64) -> String {
         let Some((tagged, uuid)) = with_uuid(line) else { return line.to_string() };
         let mut g = self.sent();
         if g.unread.len() >= REMEMBERED {
             g.unread.pop_front();
         }
-        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, read: false });
+        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, seq, read: false });
         tagged
     }
 
@@ -214,7 +216,7 @@ mod tests {
 
     fn kept(sent: &SentPrompts, text: &str) -> String {
         let line = json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
-        sent.keep(&line, &RecordOrigin::new(MessageOrigin::user()), None)
+        sent.keep(&line, &RecordOrigin::new(MessageOrigin::user()), None, 0)
     }
 
     fn unread(sent: &SentPrompts) -> Vec<String> {

@@ -8,6 +8,8 @@
 //! record written when it is delivered. [`QueueDrainClaim`] says who may empty the first.
 
 use super::PersistentInner;
+use crate::backend::blockcontroller::waiting_typed::{text_of_line, typed_words_of_line};
+use crate::backend::cli_native::sent::Unread;
 use crate::backend::message_origin::RecordOrigin;
 
 /// A single entry in `pending_send_messages`: the formatted stdin JSON
@@ -30,8 +32,8 @@ pub(super) struct QueuedMessage {
     pub(super) json_str: String,
     pub(super) already_persisted: bool,
     /// Where the message came from, for the record written when it is
-    /// delivered. `None` only for an `already_persisted` entry, whose record
-    /// was written on its first attempt.
+    /// delivered. `None` only for an `already_persisted` entry a failed resume
+    /// had, whose record was written on its first attempt.
     pub(super) record: Option<RecordOrigin>,
 }
 
@@ -115,6 +117,32 @@ pub(super) enum QueueDrainClaim {
 }
 
 impl PersistentInner {
+    /// Before a new process takes the place of one: what that one was given and never began with goes in front of the queue, as it
+    /// was sent before what waits there. Not after a stop, which ends it. Not again what is queued already: the same message (a
+    /// resume that failed is tried again with all it had), or the person's Retry of it.
+    pub(super) fn give_unread_again(&mut self) {
+        if self.stop_watch.stopped_since_install() {
+            return;
+        }
+        let words = |line: &str, record: &RecordOrigin| typed_words_of_line(line, &record.notes, Some(&record.origin)).or_else(|| text_of_line(line));
+        let mut unread: Vec<Unread> = Vec::new();
+        self.sent.take_unread(&mut unread, |u| Some(u.clone()));
+        let now_ms = agentmux_common::time::now_ms();
+        unread.retain(|u| u.expires_at_ms.is_none_or(|at| at > now_ms));
+        for queued in &self.pending_send_messages {
+            unread.retain(|u| u.seq != queued.seq);
+            let Some(record) = queued.record.as_ref().filter(|record| record.resend) else { continue };
+            let again = words(&queued.json_str, record);
+            if let Some(at) = unread.iter().rposition(|u| words(&u.line, &u.record) == again) {
+                unread.remove(at);
+            }
+        }
+        for u in unread.into_iter().rev() {
+            let again = QueuedMessage { seq: u.seq, json_str: u.line, already_persisted: true, record: Some(u.record) };
+            self.pending_send_messages.push_front(again);
+        }
+    }
+
     /// The process is ending because it was asked to: what was queued when a stop asked goes with it, and so does the claim it was
     /// started under. What was sent since waits for the next start (a restart ends no queue), and a claim on that start is not
     /// this process's to release.

@@ -398,6 +398,7 @@ pub(super) struct StopWatch {
     /// How many starts a message or an eager resume has claimed, and how many when the current process was installed.
     pub(super) starts: u64,
     starts_at_install: u64,
+    stops_at_install: u64,
     /// The last message that was queued when a process was last asked to go, by its number.
     pub(super) last_before_stop: u64,
 }
@@ -409,6 +410,12 @@ impl StopWatch {
 
     pub(super) fn installed(&mut self) {
         self.starts_at_install = self.starts;
+        self.stops_at_install = self.stops;
+    }
+
+    /// Not true of a restart: that is no stop.
+    pub(super) fn stopped_since_install(&self) -> bool {
+        self.stops != self.stops_at_install
     }
 
     /// The start after the current process, which is still leaving, is claimed.

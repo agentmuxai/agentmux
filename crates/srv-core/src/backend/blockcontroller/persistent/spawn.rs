@@ -250,6 +250,7 @@ impl PersistentSubprocessController {
             );
             return Err(e);
         }
+        inner.give_unread_again();
         // The replacement process is here, so the quiesce window is over —
         // messages may take `DeliverDirect` against this new `stdin_tx`
         // again. Cleared unconditionally rather than only when set: any

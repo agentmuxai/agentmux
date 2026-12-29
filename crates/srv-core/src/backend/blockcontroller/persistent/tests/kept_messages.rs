@@ -10,6 +10,8 @@ use crate::backend::obj::Block;
 
 /// Logs each user text it reads. It says "queued" of all, and "started" of the first. The first text says what it does next:
 /// - "late": says that it began with the second message once its stdin is closed.
+/// - "die": ends in the middle of its turn 200 ms after the second message. "begin": so too, but says first that it began with that.
+/// - "end": its turn ends 400 ms after the second message.
 ///
 /// It leaves 800 ms after its stdin is closed.
 const STUB: &str = r#"
@@ -26,6 +28,10 @@ rl.on("line", (line) => {
   fs.appendFileSync(log, text + "\n");
   uuids.push(m.uuid); life(m.uuid, "queued");
   if (uuids.length === 1) { first = text; life(m.uuid, "started"); }
+  if (uuids.length !== 2) return;
+  if (first === "begin") life(m.uuid, "started");
+  if (first === "die" || first === "begin") setTimeout(() => process.exit(3), 200);
+  if (first === "end") setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" }), 400);
 });
 rl.on("close", () => { if (first === "late") life(uuids[1], "started"); setTimeout(() => process.exit(0), 800); });
 "#;
@@ -177,4 +183,66 @@ async fn a_stop_ends_the_queue_it_finds_and_a_new_model_does_not() {
         p.gone().await;
         assert_eq!(p.c.inner.lock().unwrap().pending_send_messages.len(), left, "restart {restart}");
     }
+}
+
+impl Pane {
+    /// Sends `text` and gives what the stub heard over all its processes, once nothing more comes.
+    async fn heard_after(&self, text: &str, at_least: usize) -> Vec<String> {
+        self.type_in(text);
+        until("the message to be heard", || self.heard().len() >= at_least).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        self.heard()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_crash_the_next_process_gets_what_was_not_begun_with_once_and_first() {
+    let p = Pane::new();
+    p.given(&["die"]).await;
+    p.type_in("second");
+    p.gone().await;
+    assert_eq!(p.heard_after("third", 4).await, ["die", "second", "second", "third"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_crash_what_the_process_had_begun_with_is_not_sent_again() {
+    let p = Pane::new();
+    p.given(&["begin"]).await;
+    p.type_in("second");
+    p.gone().await;
+    assert_eq!(p.heard_after("third", 3).await, ["begin", "second", "third"]);
+}
+
+/// Retry sends the last message again, which is the one that waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn after_a_crash_a_retry_of_what_was_not_begun_with_does_not_send_it_twice() {
+    let p = Pane::new();
+    p.given(&["die"]).await;
+    p.type_in("second");
+    p.gone().await;
+    let words = format!("{}2]\nsecond", crate::backend::reactive::sanitize::USER_MARK_HEAD);
+    let record = RecordOrigin { resend: true, ..RecordOrigin::new(MessageOrigin::user()) };
+    p.c.send_message_from(words, p.config(), None, record).unwrap();
+    assert_eq!(p.heard_after("third", 4).await, ["die", "second", "second", "third"]);
+}
+
+/// A new model waits for the turn to end; the process is ended there with a message it had not begun with.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_model_at_the_end_of_a_turn_keeps_what_was_not_begun_with() {
+    let p = Pane::new();
+    p.given(&["end"]).await;
+    assert!(p.c.request_restart_when_idle());
+    p.type_in("second");
+    p.gone().await;
+    assert_eq!(p.heard_after("third", 4).await, ["end", "second", "second", "third"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_stop_sends_nothing_again() {
+    let p = Pane::new();
+    p.given(&["work"]).await;
+    p.given(&["work", "second"]).await;
+    p.leaving(false).await;
+    p.gone().await;
+    assert_eq!(p.heard_after("third", 3).await, ["work", "second", "third"]);
 }

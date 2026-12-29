@@ -77,7 +77,9 @@ impl PersistentSubprocessController {
             .stdin_tx
             .as_ref()
             .ok_or("persistent process not running")?;
-        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms));
+        let tx = tx.clone();
+        let seq = inner.take_next_message_seq();
+        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms, seq));
         tx.try_send(kept.clone().unwrap_or_else(|| line.to_string())).map_err(|e| {
             if let Some(kept) = &kept {
                 inner.sent.not_sent(kept);
@@ -104,7 +106,6 @@ impl PersistentSubprocessController {
         // event carry a stale generation that `update()`'s catch-all silently
         // ignores. A no-op when no unconfirmed resume is in flight.
         let generation = inner.spawn_generation;
-        let seq = inner.take_next_message_seq();
         inner.apply_resume_event(persistent_resume::ResumeEvent::MessageAppendedToRetryBatch {
             generation,
             entry: persistent_resume::QueuedRetryEntry { seq, json: line.to_string() },

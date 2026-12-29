@@ -301,7 +301,7 @@ mod tests {
     fn the_clis_state_is_for_srv_only_and_ends_what_it_had_read() {
         let sent = SentPrompts::default();
         let record = crate::backend::message_origin::RecordOrigin::new(crate::backend::message_origin::MessageOrigin::user());
-        let [read, written] = ["read", "written"].map(|text| sent.keep(&json!({"type":"user","uuid":text,"message":{"role":"user","content":text}}).to_string(), &record, None));
+        let [read, written] = ["read", "written"].map(|text| sent.keep(&json!({"type":"user","uuid":text,"message":{"role":"user","content":text}}).to_string(), &record, None, 0));
         assert!(read.contains("read") && written.contains("written"));
         let (env, mut r) = (Fake::new(), CliNativeReader::new("block-me", sent.clone()));
         r.observe(&json!({"type":"command_lifecycle","command_uuid":"before","state":"started"}), &env);
