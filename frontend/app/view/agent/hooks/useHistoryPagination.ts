@@ -31,6 +31,7 @@
  *                       user scrolls near the top
  */
 
+import { isConnectionLost } from "@/app/store/connection-lost";
 import { batch, createSignal, onCleanup, onMount, type Accessor, type Setter, untrack } from "solid-js";
 import { hasScrolledUpMemo, noteOlderHistoryLoaded } from "../virtualization/scroll-memo";
 import { msSinceLastInput } from "@/app/store/last-input";
@@ -192,7 +193,7 @@ export const HISTORY_RETRY_MS = [1_000, 3_000, 8_000] as const;
  * connection closed is read again on the next.
  */
 export function isRetriableHistoryError(reason: string): boolean {
-    return /\bretry\b|unavailable right now|timed? ?out|^EC-LOST/i.test(reason);
+    return isConnectionLost(reason) || /\bretry\b|unavailable right now|timed? ?out/i.test(reason);
 }
 
 const whenIdle = (): Promise<void> =>
