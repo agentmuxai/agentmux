@@ -90,8 +90,34 @@ fn copy_stores(shared_store_path: &Path, identity_store: &Path, data_dir: &Path,
     // and a file copy misses their -wal. Global migrations write identity-store.db.
     let objects_db = data_dir.join("db").join("objects.db");
     for (src, name) in [(shared_store_path, "store.db"), (objects_db.as_path(), "objects.db"), (identity_store, "identity-store.db")] {
-        if src.exists() && !(skip_objects && name == "objects.db") {
-            crate::backend::storage::db_copy::copy_database(src, &backup_dir.join(name)).map_err(std::io::Error::other)?;
+        if !src.exists() || (skip_objects && name == "objects.db") {
+            continue;
+        }
+        match crate::backend::storage::db_copy::try_copy_database(src, &backup_dir.join(name)) {
+            // srv starts without this one when it can't open it, and no later try could copy it.
+            Err(e) if e.damaged && name == "identity-store.db" => {
+                copy_bytes(src, &backup_dir.join(DAMAGED_IDENTITY_STORE))?;
+                tracing::warn!(error = %e.why, "backup: identity-store.db is damaged; it was copied as it is and the update goes on");
+            }
+            copied => copied.map_err(|e| std::io::Error::other(e.why))?,
+        }
+    }
+    Ok(())
+}
+
+/// The name in a backup of an `identity-store.db` that SQLite can't copy: its bytes, with its `-wal` and `-shm` beside it.
+const DAMAGED_IDENTITY_STORE: &str = "identity-store-damaged.db";
+
+/// The files of the database `src` as they are, as `dst`.
+fn copy_bytes(src: &Path, dst: &Path) -> std::io::Result<()> {
+    for ext in ["", "-wal", "-shm"] {
+        let with = |path: &Path| {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(ext);
+            std::path::PathBuf::from(name)
+        };
+        if with(src).exists() {
+            std::fs::copy(with(src), with(dst))?;
         }
     }
     Ok(())
@@ -150,6 +176,11 @@ mod tests {
     fn db(path: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         rusqlite::Connection::open(path).unwrap().execute_batch("CREATE TABLE t (v);").unwrap();
+    }
+
+    fn damage(path: &Path) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "not a database, and long enough to be read as one").unwrap();
     }
 
     fn backed_up(home: &Path) -> Vec<String> {
@@ -274,7 +305,7 @@ mod tests {
     fn a_backup_that_fails_prunes_nothing() {
         let old = vec![format!("pre-migration-0.1.0-{}", secs_ago(40 * 24 * 60 * 60))];
         let (home, data) = home_with(&old);
-        std::fs::write(home.path().join("shared/identity-store.db"), "not a database, and long enough to be read as one").unwrap();
+        damage(&home.path().join("shared/store.db"));
         assert!(backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).is_err());
         assert!(there(home.path(), &old[0]), "it may be the only backup there is");
     }
@@ -283,8 +314,7 @@ mod tests {
     fn a_backup_that_fails_leaves_no_partial_folder() {
         let home = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
-        db(&home.path().join("shared/store.db"));
-        std::fs::write(home.path().join("shared/identity-store.db"), "not a database, and long enough to be read as one").unwrap();
+        damage(&home.path().join("shared/store.db"));
         assert!(backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).is_err());
         assert_eq!(std::fs::read_dir(home.path().join("shared/backups")).unwrap().count(), 0);
     }
@@ -297,5 +327,32 @@ mod tests {
         db(&data.path().join("db/objects.db"));
         backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), true).unwrap();
         assert_eq!(backed_up(home.path()), vec![SOURCE, "store.db"]);
+    }
+    /// srv starts without an accounts database it can't open, so one that can't be copied either stops no update. Its bytes are
+    /// kept, those of its log too.
+    #[test]
+    fn a_damaged_identity_store_is_backed_up_as_it_is() {
+        let (home, data) = home_with(&[]);
+        let identity = home.path().join("shared/identity-store.db");
+        damage(&identity);
+        std::fs::write(home.path().join("shared/identity-store.db-wal"), "its log").unwrap();
+        std::fs::write(home.path().join("shared/identity-store.db-shm"), vec![0u8; 32768]).unwrap();
+        backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
+        let damaged = ["", "-wal", "-shm"].map(|ext| format!("{DAMAGED_IDENTITY_STORE}{ext}"));
+        let names = backed_up(home.path());
+        assert!(damaged.iter().chain([&"store.db".to_string()]).all(|name| names.contains(name)), "{names:?}");
+        assert!(!names.contains(&"identity-store.db".to_string()), "it is not taken for a whole copy");
+        let backup = std::fs::read_dir(home.path().join("shared/backups")).unwrap().next().unwrap().unwrap().path();
+        assert_eq!(std::fs::read(backup.join(&damaged[0])).unwrap(), std::fs::read(&identity).unwrap());
+        assert_eq!(std::fs::read_to_string(backup.join(&damaged[1])).unwrap(), "its log");
+    }
+
+    /// Only damage is passed over: a copy that fails for another reason may work at the next try.
+    #[test]
+    fn an_identity_store_that_cannot_be_copied_for_another_reason_still_stops_the_backup() {
+        let (home, data) = home_with(&[]);
+        // A folder: it can't be opened, which says nothing of damage.
+        std::fs::create_dir(home.path().join("shared/identity-store.db")).unwrap();
+        assert!(backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).is_err());
     }
 }
