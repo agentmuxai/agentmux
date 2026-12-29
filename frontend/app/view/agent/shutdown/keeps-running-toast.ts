@@ -10,6 +10,9 @@
  *     -> "Shutting down Quen…"  (no buttons, no expiry while it works; "2 of 3 done" for several)
  *     -> "Quen was shut down"  (expires as any toast)  |  "Couldn't shut down Quen" with the reason  [Retry]
  *
+ * What the agent runs in the background goes on, as with the box of the other question left unticked: the toast has no
+ * box, so its question says so.
+ *
  * Shutdown is the person's own click, so it takes the path their Shut down elsewhere takes
  * (`AgentShutdownPreviewCommand` / `AgentShutdownCommand`, shut-down-agent.ts) with no agent-stop countdown. An agent
  * that was opened again, or is already stopped, by the time of the click is told so instead of failing.
@@ -26,7 +29,8 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import * as MOS from "@/store/mos";
 import { quitNoticeDetails, quitNoticeMessage, type QuitSummary } from "../commands/global/quit";
-import { needsConfirm, shutdownConfirmText, type ShutdownPreview } from "./shut-down-agent";
+import { keptProgramsActions } from "./kept-programs";
+import { hasPrograms, needsConfirm, shutdownConfirmText, type ShutdownPreview } from "./shut-down-agent";
 import {
     KEEPS_RUNNING_NOTE,
     keepsRunningTitle,
@@ -39,8 +43,9 @@ import {
 
 export type ParkedAgent = { agentId: string; name: string };
 
-/** An agent the Shutdown goes to: still parked, with the block srv shuts it down by. */
-type Target = ParkedAgent & { blockId: string };
+/** An agent the Shutdown goes to: still parked, with the block srv shuts it down by, and, once asked, whether it runs
+ *  something in the background. */
+type Target = ParkedAgent & { blockId: string; hasPrograms?: boolean };
 
 /** How long a finished toast stays (a result with crons to look at stays longer, as the shut down notice does). */
 const RESULT_MS = 6000;
@@ -123,7 +128,7 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
     const outcomes = await Promise.all(
         targets.map(async (t) => {
             try {
-                const summary = (await RpcApi.AgentShutdownCommand(TabRpcClient, { blockid: t.blockId, stop_background: false })) as QuitSummary;
+                const summary = (await RpcApi.AgentShutdownCommand(TabRpcClient, { blockid: t.blockId, stop_background: t.hasPrograms ? false : undefined })) as QuitSummary;
                 return { target: t, summary };
             } catch (e) {
                 return { target: t, error: e };
@@ -145,6 +150,7 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
     }
     if (failed.length === 0) {
         const crons = ok.some((o) => (o.summary?.crons_targeting?.length ?? 0) > 0);
+        const keeper = ok.find((o) => o.summary?.kept_programs?.length);
         // What each quit left behind (processes, containers, crons) is said for the agent it belongs to.
         const detail =
             ok.length === 1 && ok[0].summary
@@ -155,8 +161,9 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
             title: shutDownTitle(ok.map((o) => o.target.name)),
             message: [detail, ...underWayNote, ...left].join(" "),
             type: "info",
-            expiration: Date.now() + (crons ? RESULT_WITH_CRONS_MS : RESULT_MS),
+            expiration: Date.now() + (crons || keeper ? RESULT_WITH_CRONS_MS : RESULT_MS),
             history: false,
+            actions: keptProgramsActions(keeper?.target.blockId ?? "", keeper?.summary),
         });
         return;
     }
@@ -180,14 +187,17 @@ async function ask(all: ParkedAgent[], targets: Target[], left: string[]): Promi
     const previews = await Promise.all(targets.map((t) => previewOf(t.blockId)));
     const risky = targets.map((t, i) => ({ t, p: previews[i] })).filter(({ p }) => needsConfirm(p));
     if (risky.length === 0) return shutDown(all, targets, left);
-    const lines = risky.map(({ t, p }) => (risky.length === 1 ? shutdownConfirmText(t.name, p).description : `${t.name}: ${shutdownConfirmText(t.name, p).description}`));
+    const keeping = new Set(targets.filter((_, i) => hasPrograms(previews[i])).map((t) => t.agentId));
+    const go = (all: ParkedAgent[], now: Target[], left: string[]) => shutDown(all, now.map((t) => ({ ...t, hasPrograms: keeping.has(t.agentId) })), left);
+    const text = (name: string, p: ShutdownPreview) => [shutdownConfirmText(name, p).description, ...(p.programs?.length ? [tr("keepsRunning.programsGoOn")] : [])].join(" ");
+    const lines = risky.map(({ t, p }) => (risky.length === 1 ? text(t.name, p) : `${t.name}: ${text(t.name, p)}`));
     show(all, {
         icon: "fa-power-off",
         title: targets.length === 1 ? shutdownConfirmText(targets[0].name, previews[0]).title : tr("shutDownAgent.confirmTitle", { name: targets.map((t) => t.name).join(", ") }),
         message: lines.join(" "),
         type: "warning",
         history: false,
-        actions: [button(all, "confirm", tr("keepsRunning.shutdown"), () => void recheck(all, targets, left, shutDown)), button(all, "keep", tr("workspaceStop.keep"), () => {})],
+        actions: [button(all, "confirm", tr("keepsRunning.shutdown"), () => void recheck(all, targets, left, go)), button(all, "keep", tr("workspaceStop.keep"), () => {})],
     });
 }
 

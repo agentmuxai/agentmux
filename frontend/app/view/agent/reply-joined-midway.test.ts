@@ -51,8 +51,81 @@ describe("a reply joined part way", () => {
         ]);
     });
 
+    // After lines are lost, an older reply's complete line can be read after a newer reply's fragments.
+    it("shows an older reply's words above the newer ones, without overwriting or doubling either", () => {
+        const older = { type: "assistant", message: { id: "m0", content: [text("I will run the build first.")], stop_reason: "tool_use" } };
+        const olderCall = { type: "assistant", message: { id: "m0", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }], stop_reason: "tool_use" } };
+        const both = ["I will run the build first.", "The build is green."];
+        expect(rows(delta("The build "), delta("is green."), older, complete(text("The build is green.")))).toEqual(both);
+        expect(rows(delta("is green."), older, complete(text("The build is green.")))).toEqual(both);
+        // After the older call closed the open row, the words come late rather than not at all.
+        expect(rows(delta("The build is green."), olderCall, older, complete(text("The build is green.")))).toEqual([...both].reverse());
+        expect(rows(delta("The build is green."), olderCall, complete(text("The build is green.")))).toEqual(["The build is green."]);
+    });
+
+    // m0 was drawn from its own fragments, a tool call closed its row, m1 is streaming, and only then is m0's complete
+    // line read (lost at first, read again from the transcript).
+    const begin = (id: string) => ({ type: "stream_event", event: { type: "message_start", message: { id, role: "assistant" } } });
+    const line = (id: string, stop_reason: string, ...content: object[]) => ({ type: "assistant", message: { id, content, stop_reason } });
+    const call = line("m0", "tool_use", { type: "tool_use", id: "t1", name: "Bash", input: {} });
+    const late = (of: (value: string) => object, block: (value: string) => object) => [
+        begin("m0"), of("I will run the build first."), call, begin("m1"), of("The build is green."),
+        line("m0", "tool_use", block("I will run the build first.")), line("m1", "end_turn", block("The build is green.")),
+    ];
+    const thinking = (value: string) => ({ type: "thinking", thinking: value });
+    const twice = ["I will run the build first.", "The build is green."];
+
+    it("does not draw an older reply again when its own fragments already did, in text", () => {
+        expect(rows(...late(delta, text))).toEqual(twice);
+    });
+
+    it("does not draw it again in thinking either", () => {
+        expect(rows(...late(thought, thinking))).toEqual(twice);
+    });
+
+    it("still shows above an older reply that had no fragments, and replaces one that shares the open row", () => {
+        const older = line("m0", "tool_use", text("I will run the build first."));
+        const newer = line("m1", "end_turn", text("The build is green."));
+        expect(rows(begin("m1"), delta("The build is green."), older, newer)).toEqual(twice);
+        expect(rows(begin("m0"), delta("I will run "), begin("m1"), delta("The build is green."), older, newer)).toEqual(twice);
+    });
+
+    it("shows the CLI's own error line, and the reply after it that comes only as a complete line", () => {
+        const error = { type: "assistant", isApiErrorMessage: true, message: { id: "e1", model: "<synthetic>", content: [text("API Error: overloaded")], stop_reason: "stop_sequence" } };
+        const next = { type: "assistant", message: { id: "m2", content: [text("Trying again: it is green.")], stop_reason: "end_turn" } };
+        expect(rows(delta("The build "), error, next)).toEqual(["The build ", "API Error: overloaded", "Trying again: it is green."]);
+    });
+
     it("leaves a reply that arrived whole alone", () => {
         expect(rows(start("text"), delta("one "), delta("two"), complete(text("one two")))).toEqual(["one two"]);
+    });
+
+    it("does not take an older reply's line for the newer one's because both start with the same words", () => {
+        const newer = line("m1", "end_turn", text("Let me check the log."));
+        const older = line("m0", "tool_use", text("Let me run the build first."));
+        expect(rows(begin("m1"), delta("Let me "), older, delta("check the log."), newer)).toEqual([
+            "Let me run the build first.",
+            "Let me check the log.",
+        ]);
+        const oneWord = line("m0", "tool_use", text("I will run it."));
+        expect(rows(begin("m1"), delta("I "), oneWord, delta("am done."), line("m1", "end_turn", text("I am done.")))).toEqual([
+            "I will run it.",
+            "I am done.",
+        ]);
+        const thoughtFirst = line("m0", "tool_use", thinking("Let me run the build first."));
+        expect(rows(begin("m1"), thought("Let me "), thoughtFirst, thought("check the log."), line("m1", "end_turn", thinking("Let me check the log.")))).toEqual([
+            "Let me run the build first.",
+            "Let me check the log.",
+        ]);
+    });
+
+    // The next reply's message_start was lost, so the last id seen is not the fragments' own.
+    it("does not hold a reply to the last id once that message's line was read, or it stopped", () => {
+        const next = line("m2", "end_turn", text("Now it passes."));
+        const first = line("m1", "tool_use", text("Alpha. "));
+        expect(rows(begin("m1"), delta("Alpha. "), first, delta("Now "), next)).toEqual(["Alpha. Now it passes."]);
+        const stopped = { type: "stream_event", event: { type: "message_stop" } };
+        expect(rows(begin("m1"), stopped, delta("Now "), next)).toEqual(["Now it passes."]);
     });
 
     it("does not guess when a line holds several text blocks", () => {
@@ -63,6 +136,6 @@ describe("a reply joined part way", () => {
 
     it("does not carry an earlier message's fragments into the next one", () => {
         const next = { type: "stream_event", event: { type: "message_start", message: { id: "m2", role: "assistant" } } };
-        expect(rows(delta("cut off"), next, delta("short"), complete(text("short")))).toEqual(["cut offshort"]);
+        expect(rows(delta("cut off"), next, delta("short"), line("m2", "end_turn", text("short")))).toEqual(["cut offshort"]);
     });
 });

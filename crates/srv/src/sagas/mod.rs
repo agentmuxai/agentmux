@@ -70,6 +70,8 @@ mod late_blocks_tests;
 #[cfg(test)]
 mod stop_record_tests;
 #[cfg(test)]
+mod shut_down_keeping_tests;
+#[cfg(test)]
 mod run_saga_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;

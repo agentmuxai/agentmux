@@ -42,6 +42,7 @@
 
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
+use crate::live_text::live_text;
 use anyhow::{Context, Result, anyhow};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::path::PathBuf;
@@ -1665,7 +1666,7 @@ fn strip_ansi(chunk: &mut Vec<u8>) {
 /// immediately would discard the line's content before the `\n` arrives,
 /// causing silent data loss. The caller suppresses the eager partial-line
 /// flush when `pending` ends with `\r` so the next read can disambiguate.
-fn collapse_cr(pending: &mut Vec<u8>) {
+pub(crate) fn collapse_cr(pending: &mut Vec<u8>) {
     if !pending.contains(&b'\r') {
         return; // fast-path: no CR at all
     }
@@ -1754,13 +1755,9 @@ fn spawn_publisher_loop(
 
         while let Some(event) = to_publish.recv().await {
             if let Some(client) = mps.as_ref() {
-                let mut line_bytes: &[u8] = &event.bytes;
-                if line_bytes.last() == Some(&b'\n') {
-                    line_bytes = &line_bytes[..line_bytes.len() - 1];
-                }
-                let line_str = String::from_utf8_lossy(line_bytes);
+                let (is_frame, line_str) = live_text(&event.bytes);
 
-                if let Some(stripped) = line_str.strip_prefix('\r') {
+                if is_frame {
                     // Leading-\r spinner frame: publish any prior pending frame
                     // before storing the new one, so consecutive \r-prefixed
                     // lines are not silently dropped from the live MPS log.
@@ -1789,7 +1786,7 @@ fn spawn_publisher_loop(
                             }
                         }
                     }
-                    pending_cr_line = Some((stripped.to_owned(), event.kind));
+                    pending_cr_line = Some((line_str, event.kind));
                 } else {
                     // Non-\r line: flush any pending spinner frame first.
                     if let Some((cr_text, cr_kind)) = pending_cr_line.take() {

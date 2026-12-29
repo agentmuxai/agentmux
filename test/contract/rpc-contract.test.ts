@@ -215,7 +215,6 @@ const KNOWN_REGISTERED_UNDECLARED = [
     "agent.project_instructions",
     "agent.send",
     "agent.status",
-    "agent.stop",
     "bundle.delete",
     "bundle.export",
     "bundle.export_for_agent",
