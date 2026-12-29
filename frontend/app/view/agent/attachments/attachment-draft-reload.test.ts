@@ -230,6 +230,23 @@ describe("files on their way back to the tray", () => {
         expect(draft.refs()).toEqual([one]);
     });
 
+    it("come back with Undo to the place they had, which is the number the agent gets", async () => {
+        const two = { id: "a2", name: "two.png" };
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        void draft.restoreRefs([one]);
+        const first = answer;
+        void draft.restoreRefs([two]);
+        answer({ items: [info("a2")] });
+        await vi.waitFor(() => expect(draft.refs()).toEqual([two]));
+        draft.restore([draft.remove(draft.items()[0].key)!]);
+        expect(draft.items().map((i) => i.name)).toEqual(["one.png", "two.png"]);
+        first({ items: [info("a1")] });
+        answer({ items: [info("a1")] });
+        await vi.waitFor(() => expect(draft.refs()).toEqual([one, two]));
+        expect(stored("b3")).toEqual([one, two]);
+    });
+
     it("come back with Undo", async () => {
         const { AttachmentDraft } = await freshModule();
         const draft = new AttachmentDraft("b3");

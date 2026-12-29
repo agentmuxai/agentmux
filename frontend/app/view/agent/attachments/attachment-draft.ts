@@ -348,16 +348,22 @@ export class AttachmentDraft {
         return { item, position };
     }
 
-    /** Undo a removal. A finished (ready or failed) item comes back as it was, one that was on its way is asked for again. */
+    /** Undo a removal: each item back in its place. One that was on its way is asked for again. */
     restore(removed: RemovedAttachment[]): void {
-        void this.restoreRefs(removed.flatMap((r) => r.item.restoring ?? []));
-        const back = removed.filter((r) => r.item.status !== "processing").sort((a, b) => a.position - b.position);
+        const has = new Set(this.items().map((i) => i.info?.id ?? i.restoring?.id));
+        // An upload that the removal stopped can't come back.
+        const back = removed
+            .filter((r) => (r.item.restoring ? !has.has(r.item.restoring.id) : r.item.status !== "processing"))
+            .sort((a, b) => a.position - b.position);
         if (back.length === 0) return;
+        const asked = back.flatMap((r) => r.item.restoring ?? []);
+        this.restoring = [...this.restoring, ...asked];
         this.setItems((prev) => {
             const next = [...prev];
             for (const r of back) next.splice(Math.min(r.position, next.length), 0, r.item);
             return next;
         });
+        if (asked.length > 0) void this.lookUpInto(asked);
     }
 
     removeAll(): RemovedAttachment[] {
@@ -432,12 +438,17 @@ export class AttachmentDraft {
         const has = new Set(this.items().map((i) => i.info?.id ?? i.restoring?.id));
         const add = refs.filter((r) => !has.has(r.id) && has.add(r.id));
         if (add.length === 0) return;
-        const asked = this.handOvers;
         this.restoring = [...this.restoring, ...add];
         this.setItems((prev) => [
             ...prev,
             ...add.map((r): DraftAttachment => ({ key: nextKey(), name: r.name, bytes: 0, status: "processing", stage: "processing", doneBytes: 0, restoring: r })),
         ]);
+        await this.lookUpInto(add);
+    }
+
+    /** Ask srv what the files of the waiting items of `add` are, and fill those items in where they stand. */
+    private async lookUpInto(add: AttachmentRef[]): Promise<void> {
+        const asked = this.handOvers;
         const res = await this.lookUp(add);
         // Another agent took the pane meanwhile: `handOver` has set these aside for the one they belong to.
         if (asked !== this.handOvers) return;
