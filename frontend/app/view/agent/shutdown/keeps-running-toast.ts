@@ -53,7 +53,7 @@ const RESULT_WITH_CRONS_MS = 15_000;
 
 const toastId = (agents: ParkedAgent[]) => `keeps-running:${agents.map((a) => a.agentId).join(",")}`;
 
-type Face = Pick<NotificationType, "icon" | "title" | "message" | "type" | "expiration" | "actions" | "debug" | "history">;
+type Face = Pick<NotificationType, "icon" | "title" | "message" | "type" | "expiration" | "expiresWithActions" | "actions" | "debug" | "history">;
 
 /**
  * Put `face` on the agents' toast. A click on a toast action removes the toast right after its handler runs, so a
@@ -163,6 +163,7 @@ async function shutDown(all: ParkedAgent[], targets: Target[], left: string[]): 
             type: "info",
             expiration: Date.now() + (crons || keeper ? RESULT_WITH_CRONS_MS : RESULT_MS),
             history: false,
+            expiresWithActions: true,
             actions: keptProgramsActions(keeper?.target.blockId ?? "", keeper?.summary),
         });
         return;
