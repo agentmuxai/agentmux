@@ -219,10 +219,11 @@ impl Ids {
         }
     }
 
-    /// The principal of a person id as this machine keeps it.
+    /// The principal of a person id as this machine keeps it. The peer's person is me only when the peer's machine is
+    /// mine: another person's computer is never me, whatever its id.
     fn at_home(&self, person: &str, name: &str) -> Option<ChatPrincipal> {
-        let had = person != self.peer && self.held.iter().any(|id| id == person);
-        if person == self.me || (self.peer_is_me && person == self.peer) || had {
+        let mine = if person == self.peer { self.peer_is_me } else { person == self.me || self.held.iter().any(|id| id == person) };
+        if mine {
             return Some(super::rules::local_person());
         }
         let id = person.replacen(':', "_", 1);
@@ -384,5 +385,16 @@ mod tests {
         assert!(text.contains("\"op\":\"post\""));
         assert_eq!(serde_json::from_str::<WireOp>(&text).unwrap(), op);
         assert!(serde_json::from_str::<WireOp>("{\"op\":\"rm\"}").is_err());
+    }
+
+    #[test]
+    fn another_persons_computer_is_never_me_whatever_its_id() {
+        let theirs = Ids { me: "acct:aaaa".into(), peer: "acct:aaaa".into(), peer_says: "acct:aaaa".into(), peer_is_me: false, held: vec![] };
+        assert_eq!(theirs.author("Pat").unwrap().key(), "person:acct_aaaa");
+        assert_eq!(theirs.to_local("acct:aaaa", "Pat").unwrap().key(), "person:acct_aaaa");
+        // Nor when their computer is kept under an id this machine once had.
+        let earlier = Ids { me: "loc:now".into(), peer: "loc:then".into(), peer_says: "loc:then".into(), peer_is_me: false, held: vec!["loc:then".into()] };
+        assert_eq!(earlier.author("Pat").unwrap().key(), "person:loc_then");
+        assert_eq!(earlier.to_local("loc:then", "Pat").unwrap().key(), "person:loc_then");
     }
 }

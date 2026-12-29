@@ -388,6 +388,41 @@ async fn a_delivered_signature_replayed_is_an_active_failure() {
     assert_eq!(w.verify(&s, &row, "agent2", "hello", last).await, WanVerdict::failed("wan_sig_replay"));
 }
 
+/// The record of delivered signatures can't be read: a replay is not shown as proven, and a first delivery is not shown as a forgery.
+/// The message waits.
+#[tokio::test]
+async fn a_message_waits_while_the_record_of_delivered_signatures_cannot_be_read() {
+    let w = world();
+    let s = stub(Serve::Record(w.record.clone()), false).await;
+    let row = w.row("msg-1", "hello");
+    let first = w.verify(&s, &row, "agent2", "hello", NOW).await;
+    assert!(!first.must_wait());
+    record_delivered(&w.receiver, &first, &row, NOW);
+
+    let sql = |sql: &str| w.receiver.conn_for_test().execute_batch(sql).unwrap();
+    sql("ALTER TABLE wan_seen_sigs RENAME TO out_of_reach");
+    let v = w.verify(&s, &row, "agent2", "hello", NOW).await;
+    assert!(v.must_wait(), "{v:?}");
+    assert_eq!((v.verified, v.reason), (None, Some(SEEN_UNREADABLE)));
+
+    sql("ALTER TABLE out_of_reach RENAME TO wan_seen_sigs");
+    assert_eq!(w.verify(&s, &row, "agent2", "hello", NOW).await, WanVerdict::failed("wan_sig_replay"));
+}
+
+/// A record that can be read again a moment later costs the message nothing.
+#[tokio::test]
+async fn a_record_that_can_be_read_again_a_moment_later_is_read_again() {
+    let w = world();
+    let sql = |sql: &str| w.receiver.conn_for_test().execute_batch(sql).unwrap();
+    sql("ALTER TABLE wan_seen_sigs RENAME TO out_of_reach");
+    let read = seen_before(&w.receiver, "instance", "camper", "msg-1");
+    let repaired = async {
+        tokio::time::sleep(READ_AGAIN[0] / 2).await;
+        sql("ALTER TABLE out_of_reach RENAME TO wan_seen_sigs");
+    };
+    assert_eq!(tokio::join!(read, repaired).0, Ok(false));
+}
+
 #[tokio::test]
 async fn a_revoked_instance_verifies_but_reads_revoked_and_stays_revoked() {
     let w = world();

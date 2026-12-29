@@ -189,7 +189,8 @@ impl Store {
 
     /// Whether `who` may read the file `hash`: it is attached to a message of a conversation they are in, after the point they joined at (the rule reads and syncs use), and not deleted.
     /// For a person of another machine the message must also be one they did not write, and in a conversation another machine keeps, one written here.
-    pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal) -> Result<bool, ChatError> {
+    /// A file in a conversation another machine keeps is read only from that machine: `asking` is the install that asks.
+    pub fn chat_file_visible(&self, hash: &str, who: &ChatPrincipal, asking: &str) -> Result<bool, ChatError> {
         let me = local_person();
         let conn = self.conn().lock().unwrap();
         Ok(conn.query_row(
@@ -198,9 +199,10 @@ impl Store {
                               JOIN chat_conversation c ON c.id = m.conversation
                               JOIN chat_member cm ON cm.conversation = m.conversation
                              WHERE a.hash = ?1 AND cm.kind = ?2 AND cm.id = ?3 AND m.seq > cm.join_seq
+                               AND (c.home_instance = '' OR c.home_instance = ?7)
                                AND (?4 OR (NOT (m.author_kind = ?2 AND m.author_id = ?3)
                                            AND (c.home_instance = '' OR (m.author_kind = ?5 AND m.author_id = ?6)))))",
-            params![hash, who.kind.as_str(), who.id, who.key() == me.key(), me.kind.as_str(), me.id],
+            params![hash, who.kind.as_str(), who.id, who.key() == me.key(), me.kind.as_str(), me.id, asking],
             |r| r.get::<_, bool>(0),
         )?)
     }

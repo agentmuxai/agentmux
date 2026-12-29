@@ -936,3 +936,43 @@ describe("early-access Gmail with a second sign-in", () => {
         expect(rpc.AccountOAuthCancelCommand).not.toHaveBeenCalled();
     });
 });
+
+describe("an older sign-in beside the address's own Gmail connection", () => {
+    const signIn = (id: string, client: string) =>
+        account(id, "google", "me@example.com", {
+            context: { email: "me@example.com", granted_scopes: scopes(["gmail"]), oauth_client: { client_id: client } },
+        });
+    afterEach(() => {
+        delete (window as unknown as { api?: unknown }).api;
+    });
+
+    async function gmailSignIns(levels: Record<string, string>) {
+        rpc.AccountOAuthClientGetCommand.mockResolvedValue({
+            saved: false,
+            hasSecret: false,
+            builtinAvailable: true,
+            offeredServices: ["gmail"],
+            gmailEarly: { available: true, open: true, clientId: "early" },
+        });
+        const panel = { agents: [{ agentId: "d1", name: "Naki", levels }], calls: [], services: ["gmail"] };
+        const google = vi.fn(async () => panel);
+        (window as unknown as { api: unknown }).api = { approvals: { google } };
+        rpc.ListIdentityAccountsCommand.mockResolvedValue([signIn("g1", "early"), signIn("g9", "main")]);
+        const region = await openTile();
+        fireEvent.click(within(region).getByRole("button", { name: "Manage Gmail" }));
+        await waitFor(() => expect(google).toHaveBeenCalled());
+        await new Promise((r) => setTimeout(r, 50));
+        return row("gmail").querySelectorAll(".google-row-account").length;
+    }
+
+    it("is left out once no agent reads Gmail through it", async () => {
+        expect(await gmailSignIns({})).toBe(0);
+    });
+
+    it("stays listed while an agent does, so the person can turn it off", async () => {
+        expect(await gmailSignIns({ gmail: "read" })).toBe(2);
+        // Two sign-ins, one address: the row names it once.
+        const state = row("gmail").querySelector(".google-row-state")!.textContent!;
+        expect(state.split("me@example.com").length - 1).toBe(1);
+    });
+});
