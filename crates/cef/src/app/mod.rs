@@ -130,9 +130,8 @@ wrap_window_delegate! {
             // Position: use explicit bounds if provided, else 70% centered.
             // A test build (AGENTMUX_TEST_OFFSCREEN) creates every window off-screen, here for all of them.
             let bounds = self.initial_bounds.or_else(|| get_monitor_centered_70pct(window)).or_else(|| agentmux_common::test_offscreen::initial_rect(None));
-            if let Some((x, y, w, h)) = bounds.map(agentmux_common::test_offscreen::place_rect) {
-                window.set_bounds(Some(&Rect { x, y, width: w, height: h }));
-            }
+            // Before any maximize: the rect set here is where a maximized window goes when restored.
+            window_settings::place_new_window(window, bounds, self.window_registration.as_ref().map(|(_, l)| l.as_str()));
             // The main window was maximized when it last ran: its rect above is where
             // it goes when restored (a test build stays off-screen: maximizing puts it on a display).
             if self.window_registration.as_ref().is_some_and(|(_, label)| label == "main")

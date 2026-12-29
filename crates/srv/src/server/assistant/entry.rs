@@ -6,7 +6,7 @@
 use serde::Deserialize;
 
 /// One entry of the connections list (`GET /api/assistant/v1/connections`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct Entry {
     pub id: String,
     pub name: String,
@@ -82,6 +82,15 @@ struct List {
 /// The entries of a connections answer: the ones that parse, and none when the answer isn't one.
 pub(crate) fn parse_list(body: &str) -> Vec<Entry> {
     serde_json::from_str::<List>(body).map(|l| l.connections).unwrap_or_default()
+}
+
+/// The entries of an answer that is a connections list; `None` for anything else, which `parse_list` reads as empty.
+pub(crate) fn read_list(body: &str) -> Option<Vec<Entry>> {
+    #[derive(Deserialize)]
+    struct Whole {
+        connections: Vec<Entry>,
+    }
+    serde_json::from_str::<Whole>(body).ok().map(|l| l.connections)
 }
 
 /// The ones that ran out, from the same answer: none when it gives none, as an older AgentMux Cloud does.

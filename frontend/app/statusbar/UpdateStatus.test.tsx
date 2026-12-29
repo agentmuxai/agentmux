@@ -274,6 +274,22 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
         expect(screen.getByText("The restart starts by itself then. Restart anyway interrupts their turns.")).toBeTruthy();
     });
 
+    it("asks about unsaved files in the panel that was clicked, with their number, and goes on without them only on Restart anyway", async () => {
+        updateStatus.mockResolvedValue(download("ready", { folder: "C:/apps/x" }));
+        const files = { agent: "", why: "unsaved_files", files: 2 };
+        upgradeRestart.mockResolvedValue(download("waiting", { folder: "C:/apps/x", waiting_for: 1, waiting_on: [files] }));
+        render(() => <UpdateStatus />);
+        fireEvent.click(await screen.findByText("Restart to update"));
+        fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
+        expect(await screen.findByText("2 files have unsaved changes. Save them first.")).toBeTruthy();
+        expect(screen.getByText("The restart starts by itself then. Restart anyway loses unsaved changes.")).toBeTruthy();
+        expect(screen.queryByText(/Waiting for/)).toBeNull();
+        expect(upgradeRestart).toHaveBeenCalledTimes(1);
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
+        expect(upgradeRestart).toHaveBeenLastCalledWith(true);
+    });
+
     it("an agent whose request is being retried is named with what holds it up", async () => {
         await openOn("waiting", { waiting_for: 2, waiting_on: [...on("Deke"), { agent: "Vmer", why: "network_retry" }] });
         expect(screen.getByText("Waiting for Deke to finish its turn.")).toBeTruthy();
@@ -512,6 +528,18 @@ describe("Maintenance: Upgrade & restart", () => {
         // The restart is decided and nothing opens a dialog: there is nothing left to press.
         expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
         expect(installAppUpdate).not.toHaveBeenCalled();
+    });
+
+    it("asks about unsaved files in the panel, with who else it waits for", async () => {
+        const waiting_on = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "Vmer", why: "turn" }];
+        updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 2, waiting_on }));
+        upgradeRestart.mockResolvedValue(download("restarting", FOLDER));
+        render(() => <MaintenanceSection />);
+        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
+        expect(await screen.findByText(said)).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));
+        expect(upgradeRestart).toHaveBeenLastCalledWith(true);
     });
 
     it("says what agents left running that the restart stops", async () => {

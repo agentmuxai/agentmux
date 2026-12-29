@@ -544,6 +544,8 @@ fn start_cloud_services(
     if crate::muxbus::person_account_relay_allowed() {
         crate::muxbus::wan_publish::spawn(mstore.clone(), id_store.clone());
     }
+    // What a restart into a new version would lose, before one can start.
+    crate::backend::update::unsaved_files::init(mstore.clone(), crate::server::operator_proof::window_open_now);
     // Whether a newer release exists: checked and staged in the background, and when asked
     // (SPEC_BACKGROUND_UPDATES_ONE_CLICK_RESTART).
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());

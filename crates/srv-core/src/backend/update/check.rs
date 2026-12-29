@@ -160,7 +160,7 @@ pub struct ReleaseAsset {
     pub sha256: String,
 }
 
-/// One agent a restart waits for (`update::restart`).
+/// One agent a restart waits for, or the files it waits for (`update::restart`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct WaitingOn {
@@ -169,12 +169,17 @@ pub struct WaitingOn {
     /// Why it is waited for. `turn`: it is in the middle of a turn. A turn that is held up says by what:
     /// `network_retry` (its request to the model got no answer and is being tried again) or `api_retry` (the
     /// model's API answered with an error and the request is being tried again). `acp_turn`: the harness is an ACP one, which
-    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out.
+    /// cannot be asked to pause between steps, so its turn is cancelled when `cancel_in_s` runs out. `unsaved_files`: not an
+    /// agent, but Editor files with unsaved edits, which the restart would lose (`agent` is empty).
     pub why: String,
     /// For `acp_turn`: seconds until the restart cancels the turn (0 once it has been asked to).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub cancel_in_s: Option<u32>,
+    /// For `unsaved_files`: how many; absent when that couldn't be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub files: Option<u32>,
 }
 
 /// Where a download of a release stands.
@@ -202,10 +207,10 @@ pub struct DownloadStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub installer: Option<String>,
-    /// While `waiting`: how many agents are still in a turn.
+    /// While `waiting`: how many entries `waiting_on` has.
     #[serde(default)]
     pub waiting_for: u32,
-    /// While `waiting`: those agents, one entry each ([`WaitingOn`]). Never empty then: with nobody to wait
+    /// While `waiting`: the agents still in a turn, one entry each, and the unsaved files ([`WaitingOn`]). Never empty then: with nobody to wait
     /// for, the state is `restarting`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<WaitingOn>>")]

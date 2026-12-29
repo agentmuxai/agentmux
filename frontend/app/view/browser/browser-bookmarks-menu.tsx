@@ -12,7 +12,7 @@ import { browserStartPageAtom } from "@/store/config-signals";
 import type { MenuEntry } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { findBookmark, toggleBookmark } from "./browser-bookmarks-logic";
+import { findBookmark } from "./browser-bookmarks-logic";
 import type { BrowserViewModel } from "./browser-model";
 import { plainError } from "./plain-error";
 import { t } from "@/app/i18n/i18n";
@@ -66,7 +66,7 @@ interface BookmarkList {
     loadBookmarks: () => Promise<void>;
     /** The saved bookmark for the page being shown, if any. */
     currentBookmark: Accessor<BrowserBookmark | undefined>;
-    toggleCurrentBookmark: () => void;
+    toggleCurrentBookmark: () => Promise<void>;
 }
 
 /**
@@ -125,47 +125,29 @@ export function useBookmarkList(model: BrowserViewModel): BookmarkList {
         }
     };
 
-    // Optimistic write with rollback — the menu already closed by the time
-    // this resolves (the Menu closes on any item pick), so a failure
-    // needs its own visible surface rather than silently reopening the
-    // menu. `bookmarksError` surfaces via the bookmark button itself (title
-    // tooltip + a red icon tint, below) rather than the page-load error
-    // banner in browser-view.tsx — that banner is `model`'s own
-    // `errorAtom`/`LoadFailed` state for page navigation failures, a
-    // different concern that gets cleared on the next navigation; a
-    // bookmark-save failure shouldn't ride along on that lifecycle. See the
-    // spec's "shared_dir can't be resolved" unhappy path — a write that
-    // didn't land must not look like it succeeded.
-    const persistBookmarks = async (next: BrowserBookmark[]) => {
-        const previous = bookmarks();
-        setBookmarks(next);
-        try {
-            await RpcApi.SetBookmarksCommand(TabRpcClient, { bookmarks: next });
-        } catch (e) {
-            setBookmarks(previous);
-            setBookmarksError(plainError(e, "save your bookmarks", (error) => t("browserBookmarks.saveFailed", { error })));
-        }
-    };
-
-    // Exact-URL match, not append-only — repeatedly toggling the same page
-    // must flip between saved/unsaved, never pile up duplicate entries.
-    // The actual add/remove decision is in the pure, directly-unit-tested
-    // browser-bookmarks-logic.ts (toggleBookmark/findBookmark) — this
-    // component only wires it to the model's live signals and the RPC.
+    // The menu only knows the list as it was when it opened, or not at all after a failed load, so a
+    // change is sent as one page to add or to remove: srv makes it to the list that is stored then and
+    // answers with the whole of it. The menu has closed by the time that answer is here (it closes on
+    // any pick), so a failure shows on the bookmark button itself (its title and a red icon), not on
+    // the page-load banner in browser-view.tsx, which the next navigation clears.
     const currentBookmark = createMemo(() => findBookmark(bookmarks(), model.urlAtom()));
 
-    const toggleCurrentBookmark = () => {
+    const toggleCurrentBookmark = async () => {
         const url = model.urlAtom();
         if (!url) return;
-        void persistBookmarks(
-            toggleBookmark(bookmarks(), {
-                url,
-                title: model.titleAtom(),
-                faviconUrl: model.faviconUrlAtom() ?? "",
-                newId: () => crypto.randomUUID(),
-                now: () => Date.now(),
-            }),
-        );
+        try {
+            const saved = currentBookmark()
+                ? await RpcApi.RemoveBookmarkCommand(TabRpcClient, { url })
+                : await RpcApi.AddBookmarkCommand(TabRpcClient, {
+                      url,
+                      title: model.titleAtom(),
+                      favicon_url: model.faviconUrlAtom() ?? "",
+                  });
+            setBookmarks(saved.bookmarks);
+            setBookmarksError(null);
+        } catch (e) {
+            setBookmarksError(plainError(e, "save your bookmarks", (error) => t("browserBookmarks.saveFailed", { error })));
+        }
     };
 
     return { bookmarks, bookmarksLoading, bookmarksError, loadBookmarks, currentBookmark, toggleCurrentBookmark };
