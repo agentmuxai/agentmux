@@ -853,12 +853,15 @@ async fn a_message_held_while_their_computer_is_off_is_checked_again_when_it_goe
         if what == "nothing changed" {
             line(&mut two.bo, "when you are back").await;
             assert!(nothing_came(&mut two.ada));
+            // It arrived, so its sender is owed that word, for its next turn.
+            let owed = two.a.state.mstore.jekt_peer_ends_untold(10).unwrap();
+            assert_eq!(owed.iter().map(|e| e.state.as_str()).collect::<Vec<_>>(), ["delivered"], "{what}");
         } else {
             assert!(two.reached_b.lock().unwrap().is_empty(), "{what}: never sent");
             assert!(nothing_came(&mut two.bo), "{what}");
             line(&mut two.ada, "Your message to").await;
+            assert_no_ending_is_owed(&two.a, what);
         }
-        assert_no_ending_is_owed(&two.a, what);
     }
 }
 
