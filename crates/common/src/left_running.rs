@@ -16,7 +16,7 @@ use std::path::Path;
 /// out of its environment as it starts ([`hold_job_name`]).
 pub const KEEP_JOB_ENV: &str = "AGENTMUX_KEEP_JOB";
 /// Names the file srv writes the programs it left to. The launcher sets it for srv, which takes it out of its
-/// environment so that nothing srv starts inherits it.
+/// environment so that no agent or terminal inherits it.
 pub const LIST_ENV: &str = "AGENTMUX_LEFT_RUNNING_FILE";
 
 /// One process left running: its id and when it started, so that a later process given the same id is not taken for it.
@@ -68,8 +68,8 @@ pub fn kept_of(members: &[u32], roots: &HashSet<u32>, table: &HashMap<u32, (Opti
 /// The job's name where it is no longer in the environment ([`hold_job_name`]).
 static HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// Takes the job's name out of this process's environment, so that nothing it starts inherits it, and keeps it for
-/// [`spawn_kept`]. For srv, before it starts anything.
+/// Takes the job's name out of this process's environment, so that what it starts from then on doesn't inherit it,
+/// and keeps it for [`spawn_kept`]. For srv, before it starts an agent or a terminal.
 pub fn hold_job_name() {
     if let Ok(name) = std::env::var(KEEP_JOB_ENV) {
         std::env::remove_var(KEEP_JOB_ENV);
@@ -84,10 +84,11 @@ fn job_name() -> Option<String> {
 
 /// Starts `command` so that it, and all it starts, go on after AgentMux quits. Started as it is where there is no job
 /// for that (any system but Windows, or a process no launcher started). Either way it starts in the person's home folder:
-/// what outlives AgentMux must not hold the folder AgentMux runs from, which an update or an uninstall removes.
+/// what outlives AgentMux must not hold the folder AgentMux runs from, which an update or an uninstall removes. Where
+/// that folder can't be reached it starts where this process is, so that it starts at all.
 pub fn spawn_kept(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     command.env_remove(KEEP_JOB_ENV);
-    if let Some(home) = crate::home::dir() {
+    if let Some(home) = crate::home::dir().filter(|home| home.is_dir()) {
         command.current_dir(home);
     }
     #[cfg(windows)]
