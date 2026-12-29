@@ -98,6 +98,14 @@ pub fn content_hash(content: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// The versions of agent `?1` (as `v`) that neither a dream's pass nor the undo of one wrote; `?2` and `?3` are the keys
+/// an undo leaves in `source_detail` (`UNDONE_OP`, `REVERTED_DREAM`).
+const NOT_A_DREAMS_WRITE: &str = "v.agent_id = ?1 AND v.source != 'dream'
+    AND NOT CASE WHEN v.source IN ('revert', 'restore') AND json_valid(v.source_detail)
+            THEN json_extract(v.source_detail, '$.' || ?2) IS NOT NULL
+              OR json_extract(v.source_detail, '$.' || ?3) IS NOT NULL
+            ELSE 0 END";
+
 impl Store {
     /// Record a new version of `(agent_id, filename)`'s content, chained
     /// onto whatever version was previously latest for this file (`None`
@@ -325,16 +333,26 @@ impl Store {
     pub fn agent_native_memory_last_change_ms(&self, agent_id: &str) -> Result<Option<i64>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let at: Option<i64> = conn.query_row(
-            "SELECT MAX(created_at) FROM db_agent_native_memory_versions
-             WHERE agent_id = ?1 AND source != 'dream'
-               AND NOT CASE WHEN source IN ('revert', 'restore') AND json_valid(source_detail)
-                       THEN json_extract(source_detail, '$.' || ?2) IS NOT NULL
-                         OR json_extract(source_detail, '$.' || ?3) IS NOT NULL
-                       ELSE 0 END",
+            &format!("SELECT MAX(v.created_at) FROM db_agent_native_memory_versions v WHERE {NOT_A_DREAMS_WRITE}"),
             params![agent_id, UNDONE_OP, REVERTED_DREAM],
             |row| row.get(0),
         )?;
         Ok(at)
+    }
+
+    /// The versions of `agent_id`'s files written after `since_ms` by something other than a dream, each as the text it
+    /// replaced (empty when there was none, or it is no longer kept) and the text it wrote.
+    pub fn agent_native_memory_changes_since(&self, agent_id: &str, since_ms: i64) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT COALESCE(p.content, ''), v.content FROM db_agent_native_memory_versions v
+             LEFT JOIN db_agent_native_memory_versions p ON p.id = v.parent_version_id
+             WHERE {NOT_A_DREAMS_WRITE} AND v.created_at > ?4"
+        ))?;
+        let rows = stmt
+            .query_map(params![agent_id, UNDONE_OP, REVERTED_DREAM, since_ms], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// The most recently recorded version of `(agent_id, filename)`, or
