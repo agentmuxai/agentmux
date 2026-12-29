@@ -1624,6 +1624,25 @@
     }
   },
   {
+    "command": "agentmessagestates",
+    "request": "agentmux_srv_core::backend::rpc_types::message_states::CommandAgentMessageStatesData",
+    "requestName": "CommandAgentMessageStatesData",
+    "requestTs": {
+      "imports": [
+        "CommandAgentMessageStatesData"
+      ],
+      "name": "CommandAgentMessageStatesData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::message_states::AgentMessageStatesResult",
+    "responseName": "AgentMessageStatesResult",
+    "responseTs": {
+      "imports": [
+        "AgentMessageStatesResult"
+      ],
+      "name": "AgentMessageStatesResult"
+    }
+  },
+  {
     "command": "agentquit",
     "request": "agentmux_srv_core::backend::rpc_types::agent_quit::CommandAgentQuitData",
     "requestName": "CommandAgentQuitData",

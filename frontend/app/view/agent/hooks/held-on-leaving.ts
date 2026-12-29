@@ -29,6 +29,11 @@ import { flushAgentDraft, historyAgentId } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
 import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
+import { isConnectionLost } from "@/app/store/connection-lost";
+import { answerNoteRefused } from "../failure/refused-answer";
+import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
+import { isFollowed } from "../offline/held-sends";
+import { sendEnds, sendStarts } from "../offline/own-send";
 import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
 import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
@@ -68,7 +73,7 @@ interface PaneOptions {
 interface PaneState {
     heldQueue: HeldMessage[];
     attachmentsByMessage: Map<string, AttachmentRef[]>;
-    systemMessages: Set<string>;
+    systemMessages: Pick<Map<string, string | undefined>, "has" | "get" | "delete">;
     resendMessages: Set<string>;
     inFlightHeldFlush: Promise<void> | null;
     controllerRefreshPendingUntilIdle: boolean;
@@ -85,6 +90,8 @@ interface Taken {
     attachments?: AttachmentRef[];
     system: boolean;
     resend: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
 }
 
 /** How long a closing window waits for its panes' messages: it closes whether or not srv answers. */
@@ -157,8 +164,8 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState, resume: () => 
 function showOn(newer: AgentPaneModel, older: AgentPaneModel, held: HeldMessage[]): void {
     for (const m of older.state.pending) {
         if (!m.waiting && !held.some((item) => item.id === m.id)) continue;
-        const { id, text, createdAt: at, enqueuedWhileBusy, attachments, system, resend, waiting } = m;
-        newer.dispatchPane({ type: "PendingMessageQueued", id, text, at, enqueuedWhileBusy, attachments, system, resend }, "system");
+        const { id, text, createdAt: at, enqueuedWhileBusy, attachments, system, resend, answerFor, waiting } = m;
+        newer.dispatchPane({ type: "PendingMessageQueued", id, text, at, enqueuedWhileBusy, attachments, system, resend, answerFor }, "system");
         if (waiting) newer.dispatchPane({ type: "PendingMessageWaiting", id, ahead: waiting.ahead }, "system");
     }
 }
@@ -200,6 +207,7 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         item,
         attachments: s.attachmentsByMessage.get(item.id),
         system: s.systemMessages.has(item.id),
+        answerFor: s.systemMessages.get(item.id),
         resend: s.resendMessages.has(item.id),
     }));
     for (const { item } of taken) {
@@ -217,16 +225,30 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         // As the drain: never to a sign-in known to be bad, nor to a controller still waiting to be replaced.
         const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
         const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
+        let sending: Sending | undefined;
         if (open && sameAgent && !bad && !stale) {
-            if (await send(opts, held, turn, rows)) continue;
+            sending = await send(opts, held, turn, rows);
+            if (sending === "sent") continue;
             open = false; // nothing overtakes the one that failed
         }
         if (item.initiatedTurnOptimistically) {
             opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
             rollbackAgentActivitySummary(opts.blockId);
         }
-        rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
-        unsent.push(held);
+        if (held.answerFor) answerNoteRefused(opts.blockId, held.answerFor);
+        if (sending !== "lost") {
+            rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+            unsent.push(held);
+            continue;
+        }
+        // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
+        rows.dispatchPane({ type: "PendingMessageExpired", id: item.id, connectionLost: true });
+        // The pane that shows this agent now says that it is not confirmed, and takes the words back.
+        if (newer && sameAgent && !isFollowed(item.id)) {
+            giveBackUnconfirmed({ blockId: opts.blockId, model: newer }, { id: item.id, text: item.text, attachments: held.attachments, system: held.system });
+        } else if (!isFollowed(item.id)) {
+            unsent.push(held);
+        }
     }
     return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
 }
@@ -242,8 +264,9 @@ async function send(
     { item, attachments, system, resend }: Taken,
     turn: Pick<AgentPaneState, "turnPhase" | "turnLedger">,
     rows: AgentPaneModel
-): Promise<boolean> {
+): Promise<Sending> {
     const joinsTurn = joinsTurnOf(opts.blockId, item, turn);
+    sendStarts(item.id);
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -255,13 +278,19 @@ async function send(
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
             ...(item.initiatedTurnOptimistically ? {} : { held: true }),
         });
+        sendEnds(item.id);
     } catch (e) {
         console.warn("[held-on-leaving] couldn't send a held message", e);
-        return false;
+        const srvHasIt = sendEnds(item.id);
+        if (!isConnectionLost(e)) return "refused";
+        if (!srvHasIt) return "lost";
     }
     rows.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
-    return true;
+    return "sent";
 }
+
+/** `lost`: the connection closed before srv answered, so nobody knows whether it went. */
+type Sending = "sent" | "refused" | "lost";
 
 /** Into the message box of the agent each was typed to; AgentMux's own messages are not the person's to send again. */
 async function box(

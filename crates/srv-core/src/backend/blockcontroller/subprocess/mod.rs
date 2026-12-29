@@ -684,7 +684,11 @@ impl Controller for SubprocessController {
         let inner = &mut *inner;
         let mut words = Vec::new();
         let typed = |c: &SubprocessSpawnConfig| {
-            super::waiting_typed::typed_words(&c.message, c.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), c.record.as_ref().map(|r| &r.origin))
+            let words = super::waiting_typed::typed_words(&c.message, c.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), c.record.as_ref().map(|r| &r.origin));
+            if let (Some(_), Some(id)) = (&words, c.message_id.as_deref()) {
+                super::message_states::note_returned(id);
+            }
+            words
         };
         // In the order sent: what a stop held came before what was queued since.
         for queue in [&mut inner.held_after_stop, &mut inner.pending_messages, &mut inner.queued_for_replacement] {

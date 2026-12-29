@@ -17,13 +17,17 @@ import { createSignal, untrack } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { readSession, writeSession } from "../reload-persistence";
 import { STARTUP_HEADING_RE } from "../stream-parser";
-import { answerNoteRefused, answerNoteSentAgain, isAnswerNote } from "./refused-answer";
+import { answerNoteRefused, answerNoteSentAgain } from "./refused-answer";
 
 interface RefusedSend {
     text: string;
     attachments: AttachmentRef[];
+    /** Its connection closed before srv answered: it may have come. Only for a start-up document that is owed. */
+    unconfirmed?: boolean;
     /** AgentMux's own message (the start-up document), sent by the pane on its behalf: a resend keeps that. */
     system?: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
 }
 
 /** Whether `error` is srv's refusal because the agent is open in another pane of this AgentMux. */
@@ -38,7 +42,7 @@ interface Kept {
     own?: RefusedSend;
 }
 
-type Send = (text: string, attachments: AttachmentRef[], system?: boolean) => Promise<void>;
+type Send = (text: string, attachments: AttachmentRef[], system?: boolean, resend?: boolean, answerFor?: string) => Promise<void>;
 
 const [refused, setRefused] = createSignal<ReadonlyMap<string, Kept>>(new Map());
 
@@ -71,26 +75,26 @@ function withKept(prev: ReadonlyMap<string, Kept>, blockId: string, kept: Kept):
     return next;
 }
 
-function rememberAnswer(blockId: string, send: RefusedSend): void {
+function rememberAnswer(blockId: string, send: RefusedSend, answerFor: string): void {
     update(blockId, (prev) => {
         const kept = prev.get(blockId) ?? {};
-        const others = (kept.answers ?? []).filter((a) => a.text !== send.text);
+        const others = (kept.answers ?? []).filter((a) => a.answerFor !== answerFor);
         return withKept(prev, blockId, { ...kept, answers: [...others, send] });
     });
-    answerNoteRefused(blockId, send.text);
+    answerNoteRefused(blockId, answerFor);
 }
 
 /** The question a kept note answers was answered or declined anew: that note is not sent any more. */
-export function forgetRefusedAnswer(blockId: string, text: string): void {
+export function forgetRefusedAnswer(blockId: string, toolUseId: string): void {
     update(blockId, (prev) => {
         const kept = prev.get(blockId);
-        if (!kept?.answers?.some((a) => a.text === text)) return prev;
-        return withKept(prev, blockId, { ...kept, answers: kept.answers.filter((a) => a.text !== text) });
+        if (!kept?.answers?.some((a) => a.answerFor === toolUseId)) return prev;
+        return withKept(prev, blockId, { ...kept, answers: kept.answers.filter((a) => a.answerFor !== toolUseId) });
     });
 }
 
 export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
-    if (send.system && isAnswerNote(blockId, send.text)) return rememberAnswer(blockId, send);
+    if (send.answerFor) return rememberAnswer(blockId, send, send.answerFor);
     const slot = send.system ? "system" : "own";
     update(blockId, (prev) => {
         // A second refusal adds to the first, so neither message is dropped; the kept message
@@ -140,8 +144,15 @@ export function oweStartupDocument(blockId: string): void {
     if (document && STARTUP_HEADING_RE.test(document.text)) owed.set(blockId, document);
 }
 
-/** The start-up document pane `blockId` still has to send, ahead of the person's next message. */
-export function owedDocumentOf(blockId: string): RefusedSend | undefined {
+/** `document` may have reached the agent: it is owed unless a session shows that it did (`owedDocumentOf`). */
+export function oweUnconfirmedDocument(blockId: string, text: string, attachments: AttachmentRef[]): void {
+    if (STARTUP_HEADING_RE.test(text)) owed.set(blockId, { text, attachments, system: true, unconfirmed: true });
+}
+
+/** The start-up document pane `blockId` still has to send, ahead of the person's next message. `hasSession`: the agent
+ *  has begun one in this pane, which its start-up document does. */
+export function owedDocumentOf(blockId: string, hasSession = false): RefusedSend | undefined {
+    if (hasSession && owed.get(blockId)?.unconfirmed) owed.delete(blockId);
     return owed.get(blockId);
 }
 
@@ -159,12 +170,12 @@ export function noteSystemSend(blockId: string, text: string): void {
 function takeAll(blockId: string): RefusedSend[] {
     const kept = refused().get(blockId);
     forgetRefusedSend(blockId);
-    for (const a of kept?.answers ?? []) answerNoteSentAgain(blockId, a.text);
+    for (const a of kept?.answers ?? []) answerNoteSentAgain(blockId, a.answerFor!);
     return [kept?.system, ...(kept?.answers ?? []), kept?.own].filter((s): s is RefusedSend => !!s);
 }
 
 async function sendEach(list: RefusedSend[], send: Send): Promise<void> {
-    for (const s of list) await send(s.text, s.attachments, s.system);
+    for (const s of list) await (s.answerFor ? send(s.text, s.attachments, s.system, false, s.answerFor) : send(s.text, s.attachments, s.system));
 }
 
 /** Sends what pane `blockId` was refused, each as what it is; undefined when nothing is kept. */
@@ -177,6 +188,6 @@ export function sendRefused(blockId: string, send: Send): Promise<void> | undefi
 export async function sendAfterFirstSignIn(blockId: string, startup: () => unknown, send: Send): Promise<void> {
     const list = takeAll(blockId);
     // Unless the start-up document was refused too, it has not been written yet.
-    if (!list.some((s) => s.system && !isAnswerNote(blockId, s.text))) await startup();
+    if (!list.some((s) => s.system && !s.answerFor)) await startup();
     await sendEach(list, send);
 }
