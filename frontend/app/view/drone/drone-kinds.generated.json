@@ -458,7 +458,7 @@
             "PATCH",
             "DELETE"
           ],
-          "description": "GET and HEAD read; any other method writes outside AgentMux.",
+          "description": "GET, HEAD and OPTIONS read; any other method writes outside AgentMux, and the step fails when the answer is not 2xx.",
           "fixed": false,
           "name": "method",
           "required": false,

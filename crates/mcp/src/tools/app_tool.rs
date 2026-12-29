@@ -524,7 +524,15 @@ fn describe_status(st: &Value) -> String {
                     out.push_str(" It is downloaded and ready to restart into.");
                     out.push_str(&not_confirmed_words(d));
                 }
-                "waiting" => out.push_str(" A restart into it is waiting for agents to finish their turn."),
+                "waiting" => {
+                    let held = |why: &str| d["waiting_on"].as_array().is_some_and(|on| on.iter().any(|w| s(w, "why") == why));
+                    out.push_str(match (held("unsaved_files"), held("terminal_work")) {
+                        (true, true) => " A restart into it is waiting for the person to save Editor files with unsaved changes; a command also still runs in a terminal.",
+                        (true, false) => " A restart into it is waiting for the person to save Editor files with unsaved changes.",
+                        (false, true) => " A restart into it is waiting for the person's answer: a command still runs in a terminal.",
+                        (false, false) => " A restart into it is waiting for agents to finish their turn.",
+                    });
+                }
                 "restarting" => out.push_str(" AgentMux is restarting into it now."),
                 // A remote answer carries no error text (srv allow-lists what leaves a machine).
                 "failed" if s(d, "error").is_empty() => out.push_str(" Its download failed."),
@@ -645,6 +653,21 @@ mod tests {
         assert!(text.contains("downloaded and ready"), "{text}");
         assert!(text.contains("action \"upgrade\""), "{text}");
         assert!(!text.contains("not confirmed"), "nothing unconfirmed to say: {text}");
+
+        // What a restart waits for: agents, the person's unsaved files, or their answer about a command in a terminal.
+        for (whys, words) in [
+            (&["turn"][..], &["waiting for agents to finish"][..]),
+            (&["unsaved_files"], &["waiting for the person to save Editor files"]),
+            (&["terminal_work"], &["waiting for the person's answer: a command still runs in a terminal"]),
+            (&["unsaved_files", "terminal_work"], &["save Editor files", "a command also still runs in a terminal"]),
+        ] {
+            let mut waiting = st.clone();
+            waiting["download"]["state"] = json!("waiting");
+            // As a remote answer sends it: the word alone (srv `download_summary`).
+            waiting["download"]["waiting_on"] = whys.iter().map(|why| json!({ "why": why })).collect();
+            let text = describe_status(&waiting);
+            assert!(words.iter().all(|w| text.contains(w)), "{whys:?}: {text}");
+        }
 
         // A restart that was asked for and not confirmed says when and why, from a word and a time (a remote answer's).
         for (why, words) in [("timed_out", "nobody answered"), ("no", "answered No"), ("too_late", "had lapsed"), ("unanswered", "didn't restart AgentMux in time"), ("declined", "was declined")] {

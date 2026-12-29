@@ -40,7 +40,7 @@ use sha2::{Digest, Sha256};
 use crate::backend::storage::work_board::WorkEvent;
 use crate::backend::storage::work_queue::{work_state, WorkItem};
 use crate::drone::data_flow::ExecutionScope;
-use crate::drone::executor::blocks::message::{quoted_text, strip_standing};
+use crate::drone::executor::blocks::message::{quoted_text, quoted_text_within, strip_standing, QUOTED_TITLE_VALUE_MAX_CHARS};
 use crate::drone::types::FlowNode;
 
 /// Who the task's history says filed it.
@@ -245,7 +245,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<TaskSpe
     let body_t = node.data.get("body").and_then(|v| v.as_str()).unwrap_or("");
     // The title is one line: the standing line belongs to the body, so a title with a value in it gets the value quoted and nothing else.
     let title = if title_t.contains("{{") {
-        strip_standing(&quoted_text(title_t, scope)).to_string()
+        strip_standing(&quoted_text_within(title_t, scope, QUOTED_TITLE_VALUE_MAX_CHARS)).to_string()
     } else {
         title_t.to_string()
     };

@@ -30,6 +30,9 @@ pub const MAX_PER_PANE: usize = 8;
 /// Panes with held notes at most; the one held for longest goes first (its
 /// pane is most likely closed).
 pub const MAX_PANES: usize = 512;
+/// How long a note taken for a message that has not gone counts as on its way. Past it the message is taken to be lost
+/// (its queue went with the agent's process), and the note may be held again.
+const OUT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Between a message and the notes that go with it.
 pub(crate) const SEPARATOR: &str = "\n\n";
@@ -49,6 +52,8 @@ struct Pane {
     /// is later dropped, [`HeldNotes::put_back`] must not resurrect a note its
     /// own invalidation (`forget_key`/`replace`) has since removed.
     forgotten: HashSet<String>,
+    /// Keys taken for a message that has not gone yet, and when.
+    out: HashMap<String, std::time::Instant>,
     touched: u64,
 }
 
@@ -115,7 +120,24 @@ impl HeldNotes {
     /// notes, so a later [`Self::put_back`] still sees them (#3894 follow-up).
     pub fn take(&mut self, block_id: &str) -> Vec<(String, String)> {
         let Some(pane) = self.panes.get_mut(block_id) else { return Vec::new() };
+        let now = std::time::Instant::now();
+        pane.out.extend(pane.notes.iter().map(|(k, _)| (k.clone(), now)));
         std::mem::take(&mut pane.notes)
+    }
+
+    /// The note taken under `key` went with its message.
+    fn sent(&mut self, block_id: &str, key: &str) {
+        if let Some(pane) = self.panes.get_mut(block_id) {
+            pane.out.remove(key);
+        }
+    }
+
+    /// Whether nothing is to be done to hold `text` under `key`: that text is already held, or the note under `key` is out
+    /// with a message that has not gone yet (holding another now would give the agent the same words twice).
+    fn waits_as(&self, block_id: &str, key: &str, text: &str) -> bool {
+        self.panes.get(block_id).is_some_and(|p| {
+            p.notes.iter().any(|(k, t)| k == key && t == text) || p.out.get(key).is_some_and(|at| at.elapsed() < OUT_LIMIT)
+        })
     }
 
     /// `notes`, taken for a message that didn't go, are held again ahead of
@@ -125,6 +147,9 @@ impl HeldNotes {
             return;
         }
         let pane = self.pane(block_id);
+        for (key, _) in &notes {
+            pane.out.remove(key);
+        }
         // Not a note its own invalidation removed while the message waited
         // (#3894 follow-up), and not one a newer note has since taken.
         let mut all: Vec<(String, String)> = notes
@@ -178,6 +203,46 @@ pub fn forget_key(block_id: &str, key: &str) {
 /// Whether a note is held for `block_id` under `key` (a caller that has just held one, or a test).
 pub fn holds(block_id: &str, key: &str) -> bool {
     held().holds(block_id, key)
+}
+
+type WhenDelivered = Box<dyn FnOnce() + Send>;
+
+/// What waits for a note to reach its agent, by pane and key. A note that never does (dropped for a newer one, or gone with a restart)
+/// leaves its entry unrun.
+static WHEN_DELIVERED: LazyLock<Mutex<HashMap<(String, String), (String, WhenDelivered)>>> = LazyLock::new(Default::default);
+
+/// Run `then` once the note `text` for `block_id` under `key` has gone to the agent. A later call for the same note takes this one's place.
+pub fn when_delivered(block_id: &str, key: &str, text: &str, then: impl FnOnce() + Send + 'static) {
+    let waiting: (String, WhenDelivered) = (text.to_string(), Box::new(then));
+    WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).insert((block_id.to_string(), key.to_string()), waiting);
+}
+
+/// The note for `block_id` under `key` has gone to the agent: held and taken by a message ([`Attached::delivered`]), or joined to a turn.
+pub fn note_delivered(block_id: &str, key: &str) {
+    held().sent(block_id, key);
+    let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).remove(&(block_id.to_string(), key.to_string()));
+    if let Some((_, then)) = waiting {
+        then();
+    }
+}
+
+/// `prompt` was written to the agent in `block_id`: what waits for the notes in it runs. For a controller that queues messages as
+/// text, without the keys of the notes they carry.
+pub fn written_in(block_id: &str, prompt: &str) {
+    let keys: Vec<String> = {
+        let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner());
+        waiting.iter().filter(|((block, _), (text, _))| block == block_id && prompt.contains(text.as_str())).map(|((_, key), _)| key.clone()).collect()
+    };
+    for key in keys {
+        note_delivered(block_id, &key);
+    }
+}
+
+/// [`written_in`] for a controller that kept a queued message's notes beside its words.
+pub fn written_with(block_id: &str, notes: &[String]) {
+    if !notes.is_empty() {
+        written_in(block_id, &notes.join("\n"));
+    }
 }
 
 /// `message`, then the notes held for its pane, one per line.
@@ -306,7 +371,26 @@ impl Attached {
     }
 
     /// The message carrying the notes went to the agent.
-    pub fn delivered(mut self) {
+    pub fn delivered(self) {
+        for (key, _) in &self.notes {
+            note_delivered(&self.block_id, key);
+        }
+        self.queued();
+    }
+
+    /// The message carrying the notes was handed to `ctrl`. A per-turn process has the words once it is started; the other
+    /// controllers say when they have written them ([`written_in`]).
+    pub fn handed_to(self, ctrl: &dyn crate::backend::blockcontroller::Controller) {
+        if ctrl.as_any().is::<crate::backend::blockcontroller::subprocess::SubprocessController>() {
+            self.delivered();
+        } else {
+            self.queued();
+        }
+    }
+
+    /// The message carrying the notes was taken to be written later: they go with it, and what waits for their delivery runs when
+    /// it is written ([`note_delivered`]).
+    pub fn queued(mut self) {
         if !self.notes.is_empty() {
             let keys = self.notes.iter().map(|(key, _)| key.as_str()).collect::<Vec<_>>().join(", ");
             let tokens = crate::backend::context_reading::tokens_now(&self.block_id);
@@ -425,6 +509,26 @@ impl ReactiveHandler {
         let block_id = handler.note_target(target_agent)?;
         held().hold(&block_id, key, text);
         handler.audit_note(target_agent, &block_id, text, "system_note_held");
+        Ok(())
+    }
+
+    /// [`Self::hold_system_note`], and run `then` once the note has gone to the agent: a note that only waits can be lost
+    /// with a restart, or pushed out by newer ones. The caller asks again until `then` has run; nothing changes while
+    /// [`HeldNotes::waits_as`] says the note is already waiting or on its way.
+    pub fn hold_system_note_until_sent(&self, target_agent: &str, key: &str, text: &str, then: impl FnOnce() + Send + 'static) -> Result<(), String> {
+        let text = super::sanitize::with_system_note_marker(text);
+        let mut handler = self.inner.lock();
+        let block_id = handler.note_target(target_agent)?;
+        {
+            let mut held = held();
+            if held.waits_as(&block_id, key, &text) {
+                return Ok(());
+            }
+            // Registered before the note can be taken.
+            when_delivered(&block_id, key, &text, then);
+            held.hold(&block_id, key, &text);
+        }
+        handler.audit_note(target_agent, &block_id, &text, "system_note_held");
         Ok(())
     }
 

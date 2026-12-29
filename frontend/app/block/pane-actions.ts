@@ -49,12 +49,12 @@ function paneAcceptsInput(blockData: Block): boolean {
 }
 
 /** Say so when a menu Paste pasted nothing: an empty or unreadable clipboard must not fail silently. */
-function pasteFailedNotice(): void {
+function pasteFailedNotice(message: string): void {
     pushNotification({
         id: `paste-failed-${Date.now()}`,
         icon: "clipboard",
         title: t("paneMenu.paste"),
-        message: t("paneMenu.pasteFailed"),
+        message,
         timestamp: new Date().toISOString(),
         type: "error",
         history: false,
@@ -66,7 +66,7 @@ async function pasteFromClipboard(viewModel?: ViewModel): Promise<void> {
     try {
         const text = await clipboardReadText();
         if (!text) {
-            pasteFailedNotice();
+            pasteFailedNotice(t("paneMenu.pasteFailed"));
             return;
         }
         viewModel?.paste?.(text);
@@ -74,7 +74,7 @@ async function pasteFromClipboard(viewModel?: ViewModel): Promise<void> {
         viewModel?.giveFocus?.();
     } catch (e) {
         console.error("[pane-actions] paste failed:", e);
-        pasteFailedNotice();
+        pasteFailedNotice(t("paneMenu.pasteError", { reason: e instanceof Error ? e.message : String(e) }));
     }
 }
 

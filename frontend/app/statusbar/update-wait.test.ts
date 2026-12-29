@@ -28,6 +28,56 @@ describe("updateWait: what a restart says while it waits for agents", () => {
         });
     });
 
+    it("says so when the number of unsaved files couldn't be read", () => {
+        expect(updateWait([{ agent: "", why: "unsaved_files" }], 1)).toEqual({
+            lines: ["AgentMux can't tell whether files have unsaved changes. Check your Editor panes first."],
+            interrupts: "Restart anyway loses unsaved changes.",
+            unsaved: true,
+        });
+    });
+
+    it("asks about a command that still runs in a terminal, beside the agents when there are some", () => {
+        const command = { agent: "", why: "terminal_work" };
+        expect(updateWait([command], 1)).toEqual({
+            lines: ["Waiting for a command in a terminal to end."],
+            interrupts: "Restart anyway stops what runs in your terminals.",
+            terminal: true,
+        });
+        expect(updateWait([command, ...turn("Vmer")], 2)).toEqual({
+            lines: ["Waiting for a command in a terminal to end.", "Waiting for Vmer to finish its turn."],
+            interrupts: "Restart anyway stops what runs in your terminals and interrupts Vmer.",
+            terminal: true,
+        });
+    });
+
+    it("says both losses when files are unsaved and a command runs", () => {
+        const files = { agent: "", why: "unsaved_files", files: 1 };
+        const command = { agent: "", why: "terminal_work" };
+        expect(updateWait([files, command], 2)).toMatchObject({
+            interrupts: "Restart anyway loses unsaved changes and stops what runs in your terminals.",
+            unsaved: true,
+            terminal: true,
+        });
+    });
+
+    it("says three losses in one sentence, with an agent that is retrying named as any other", () => {
+        const files = { agent: "", why: "unsaved_files", files: 1 };
+        const command = { agent: "", why: "terminal_work" };
+        const all = "Restart anyway loses unsaved changes, stops what runs in your terminals, and interrupts Vmer.";
+        expect(updateWait([files, command, ...turn("Vmer")], 3)?.interrupts).toBe(all);
+        const retrying = updateWait([files, command, { agent: "Vmer", why: "network_retry" }], 3);
+        expect(retrying?.lines).toContain("Waiting for Vmer, which is retrying after a network error.");
+        expect(retrying?.interrupts).toBe(all);
+    });
+
+    it("names two agents, or counts them, inside the one sentence", () => {
+        const files = { agent: "", why: "unsaved_files", files: 1 };
+        const interrupts = (...agents: string[]) => updateWait([files, ...turn(...agents)], agents.length + 1)?.interrupts;
+        expect(interrupts("Vmer", "Deke")).toBe("Restart anyway loses unsaved changes and interrupts Vmer and Deke.");
+        expect(interrupts("A", "B", "C", "D")).toBe("Restart anyway loses unsaved changes and interrupts 4 agents' turns.");
+        expect(interrupts("")).toBe("Restart anyway loses unsaved changes and interrupts 1 agent's turn.");
+    });
+
     it("counts more than three", () => {
         expect(updateWait(turn("A", "B", "C", "D"), 4)).toEqual({
             lines: ["Waiting for 4 agents to finish their turn."],

@@ -205,9 +205,13 @@ describe("AgentFooter typing callback", () => {
     });
 });
 
+/** A draft is not written before the stored one has been read. */
+const draftRead = () => new Promise((r) => setTimeout(r));
+
 describe("AgentFooter with an agent of its own history", () => {
-    it("Ctrl+R opens the history search, and a pick lands in the composer", () => {
+    it("Ctrl+R opens the history search, and a pick lands in the composer", async () => {
         render(() => <AgentFooter agentName="Test" viewModel={viewModel("keys-ctrlr-pick", { agentId: "uid-1" })} />);
+        await draftRead();
         const ta = composer();
         expect(screen.queryByTestId("history-search")).toBeNull();
         expect(key(ta, "r", { ctrlKey: true }).defaultPrevented).toBe(true);
@@ -238,10 +242,11 @@ describe("AgentFooter with an agent of its own history", () => {
         expect(key(composer(), "r", { ctrlKey: true, altKey: true }).defaultPrevented).toBe(false);
     });
 
-    it("records a send in the agent's history, saves each edit as its draft, and ArrowUp near the oldest entry reads the page before", () => {
+    it("records a send in the agent's history, saves each edit as its draft, and ArrowUp near the oldest entry reads the page before", async () => {
         hub.history = ["old one", "old two"];
         const onSendMessage = vi.fn();
         render(() => <AgentFooter agentName="Test" viewModel={viewModel("keys-history-send", { agentId: "uid-1" })} onSendMessage={onSendMessage} />);
+        await draftRead();
         const ta = composer();
         typeInto(ta, "hello");
         expect(hub.saveAgentDraft).toHaveBeenLastCalledWith("uid-1", "hello");

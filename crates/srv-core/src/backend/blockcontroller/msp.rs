@@ -687,7 +687,8 @@ impl MspController {
             // sends the message once the process is up (delivery.rs).
             return Err("Muse Code is not running".to_string());
         };
-        match inner.session.prompt(&message, record)? {
+        let outcome = inner.session.prompt(&message, record)?;
+        match outcome {
             PromptOutcome::Send { id, line } => {
                 // Marked before the send: the lock is held until it is
                 // queued, so the reader can't report the turn's end first.
@@ -703,6 +704,8 @@ impl MspController {
                     }
                     return Err(format!("Muse Code stdin send failed: {e}"));
                 }
+                drop(inner);
+                crate::backend::reactive::held_notes::written_in(&self.block_id, &message);
             }
             PromptOutcome::Queued { reopen } => {
                 self.set_turn(&inner, true);
@@ -731,11 +734,14 @@ fn write_to_host(block_id: &str, inner: &mut MspInner, fx: &Effects) {
         inner.noted.insert(waited.request, entry);
     }
     for (line, msg) in fx.send.iter().enumerate() {
+        let waited = fx.expect.as_ref().filter(|w| w.line == line);
         if tx.try_send(msg.clone()).is_err() {
             tracing::warn!(block_id = %block_id, "[msp] a message to muse serve was dropped — channel full or closed");
-            if let Some(waited) = fx.expect.as_ref().filter(|w| w.line == line) {
+            if let Some(waited) = waited {
                 inner.unnote(waited.request);
             }
+        } else if let Some(waited) = waited {
+            crate::backend::reactive::held_notes::written_in(block_id, &waited.text);
         }
     }
 }

@@ -11,9 +11,10 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "./layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "./layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const sheet = (...path: string[]) =>
     sass.compile(join(__dirname, ...path), { loadPaths: [join(__dirname, "../../..")] }).css;
 const css = [

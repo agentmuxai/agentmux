@@ -120,7 +120,9 @@ pub fn start(now: bool) -> Result<Rollback, String> {
 
 async fn go(run_id: u64, version: String, now: bool) {
     let told = |on: Vec<WaitingOn>, _stopping: Vec<String>| record(&version, "waiting", on.len() as u32, None);
-    if !restart::wait_for_agents(run_id, now, &version, told).await {
+    // The page of a Headless server stays open and keeps its unsaved text over the restart.
+    let skip = restart::Skip { agents: now, unsaved: true, terminals: true };
+    if !restart::wait_for_agents(run_id, skip, &version, told).await {
         return;
     }
     let failed = |why: String| {

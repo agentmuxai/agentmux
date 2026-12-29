@@ -18,7 +18,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { WorkspaceService } from "@/app/store/services";
 import { setActiveTab } from "@/app/store/tab-actions";
-import { withoutErrorCode } from "@/app/util/error-code";
+import { refusalWords } from "@/app/notification/action-failed";
 import { isSharedFolderRefusal, OPEN_ASK_META } from "@/app/store/shared-folder-open";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { createRoot } from "solid-js";
@@ -97,7 +97,7 @@ export async function openAgentInActiveTab(
         const message = e instanceof Error ? e.message : String(e);
         if (isSharedFolderRefusal(message)) return askInAPane(agent, message);
         console.warn(`[agent-runtime] opening ${agent.name} failed`, e);
-        return withoutErrorCode(message);
+        return refusalWords(message);
     } finally {
         stopStartingNotice();
     }
@@ -141,7 +141,7 @@ export async function openAgentInNewTab(agent: Pick<AgentRuntime, "agent_id" | "
                 // Nothing more to do: an empty tab remains, but the open's reason still reaches the caller.
             }
         }
-        return withoutErrorCode(message);
+        return refusalWords(message);
     } finally {
         stopStartingNotice();
     }
@@ -155,7 +155,7 @@ async function askInAPane(agent: Pick<AgentRuntime, "agent_id" | "name">, refusa
         return undefined;
     } catch (e) {
         console.warn(`[agent-runtime] asking about ${agent.name} failed`, e);
-        return withoutErrorCode(refusal);
+        return refusalWords(refusal);
     }
 }
 
@@ -230,6 +230,6 @@ export async function startAgent(agent: Pick<AgentRuntime, "agent_id" | "name">)
         return undefined;
     } catch (e) {
         console.warn(`[agent-runtime] starting ${agent.name} failed`, e);
-        return e instanceof Error ? e.message : String(e);
+        return refusalWords(e instanceof Error ? e.message : String(e));
     }
 }

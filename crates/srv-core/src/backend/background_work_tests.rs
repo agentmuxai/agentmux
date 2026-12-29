@@ -264,3 +264,32 @@ fn a_call_that_goes_on_after_a_stop_is_named_after_its_command() {
     ]);
     assert_eq!(kept.iter().map(|w| w.label.as_str()).collect::<Vec<_>>(), ["node server.js"]);
 }
+
+/// The list for the launcher can hold a password typed on a command line.
+#[cfg(unix)]
+#[test]
+fn the_launchers_list_is_a_file_its_owner_alone_may_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates").join("stopping.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "an older one").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    write_list(&path, &["Build: `deploy --token abc`".to_string()]).unwrap();
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Build: `deploy --token abc`");
+}
+
+#[test]
+fn a_start_removes_the_lists_that_were_left_in_every_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = |version: &str| dir.path().join(version).join("data").join("updates").join("stopping.txt");
+    for version in ["0.60.1", "0.60.2"] {
+        std::fs::create_dir_all(list(version).parent().unwrap()).unwrap();
+        std::fs::write(list(version), "Build: `x`").unwrap();
+    }
+    let other = list("0.60.1").with_file_name("other.txt");
+    std::fs::write(&other, "kept").unwrap();
+    forget_lists(dir.path());
+    assert!(!list("0.60.1").exists() && !list("0.60.2").exists() && other.exists());
+}

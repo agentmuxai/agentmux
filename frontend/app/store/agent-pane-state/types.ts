@@ -285,6 +285,8 @@ export interface AgentPaneState {
      * pass.
      */
     turnLedger: TurnLedger | null;
+    /** Which of srv's passes the stream has reached: the ledger's at its last `init` line. */
+    streamPass?: Pick<TurnLedger, "turnId" | "passes"> | null;
     /** What the agent is doing right now (see `ActivityState`). */
     activity: ActivityState;
     /**

@@ -50,7 +50,7 @@ pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{classify_refresh_token_error, token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -441,7 +441,7 @@ async fn run_loop(
             }
             Ok(Ok(None)) => (false, None),
             Ok(Err(e)) => {
-                tracing::warn!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
+                tracing::debug!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
                 load_problem = Some(e.to_string());
                 (true, None)
@@ -491,7 +491,7 @@ async fn run_loop(
                 // Credentials present but refresh failed transiently — back off and retry.
                 // Loop inside the select! so AddAgent/RemoveAgent messages drain without
                 // cancelling the sleep; only ReloadToken (or sleep expiry) breaks out.
-                tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+                sign_in::say_retry(load_problem.is_some(), delay_secs);
                 // The store's own words (a locked keyring says so) beat a generic sentence.
                 let why = load_problem.take().unwrap_or_else(|| "couldn't refresh the sign-in".to_string());
                 delivery_status::set_link(delivery_status::Link::Unreachable(why));
@@ -1078,7 +1078,7 @@ async fn sync_agents_batched(
                 }
                 Err(e) => tracing::warn!(error = %e, "cloud_subscriber: parse batch pull failed"),
             },
-            Ok(r) => tracing::warn!(status = %r.status(), "cloud_subscriber: batch pull non-2xx; pulling those agents one by one"),
+            Ok(r) => answers.extend(super::relay::batch_refusal_answers(r.status(), chunk)),
             Err(e) => tracing::warn!(error = %e, "cloud_subscriber: batch pull failed; pulling those agents one by one"),
         }
     }
@@ -1104,8 +1104,8 @@ async fn sync_agents_batched(
                 }
                 None => match serde_json::from_value::<PendingResp>(entry) {
                     Ok(body) if body.injections.is_empty() => {
-                        delivery_status::fetched(agent_id, 0, &body.expired);
-                        AgentSyncOutcome::Ok
+                        // It does not reach claim_and_deliver, which sends the releases kept for the agent.
+                        delivery::nothing_in_batch(base, agent_id, shared, http, mstore, &body).await
                     }
                     Ok(body) => {
                         // Claimed with the agent's own credential when it has
@@ -1244,30 +1244,6 @@ pub async fn load_valid_token(
     match creds {
         Some(c) if c.is_valid() => Some(c.access_token),
         _ => None,
-    }
-}
-
-/// Classify a `pkce::refresh_token` failure for the broker's
-/// `RefreshErrorKind` — `NoRefreshToken`/`Rejected` in the 4xx range mean
-/// the credential itself is the problem (only a fresh `muxbus.login` fixes
-/// it) *except* 408/429, which mean the request itself was throttled or
-/// timed out, not that the refresh_token was rejected — treating those as
-/// permanent would strand the credential in `NeedsReauth` past a temporary
-/// rate limit (#2275). No response at all is `Unreachable` (never counts
-/// toward needs-reauth); 5xx and parse failures are retried on the next tick.
-fn classify_refresh_token_error(e: crate::muxbus::pkce::RefreshTokenError) -> RefreshErrorKind {
-    use crate::muxbus::pkce::RefreshTokenError;
-    match &e {
-        RefreshTokenError::NoRefreshToken => RefreshErrorKind::PermanentAuthFailure(e.to_string()),
-        RefreshTokenError::Rejected { status, .. }
-            if (400..500).contains(status) && !matches!(status, 408 | 429) =>
-        {
-            RefreshErrorKind::PermanentAuthFailure(e.to_string())
-        }
-        RefreshTokenError::Network(_) => RefreshErrorKind::Unreachable(e.to_string()),
-        RefreshTokenError::Rejected { .. } | RefreshTokenError::ParseFailed(_) => {
-            RefreshErrorKind::Transient(e.to_string())
-        }
     }
 }
 
@@ -1590,7 +1566,7 @@ mod tests {
         assert!(matches!(
             classify_refresh_token_error(RefreshTokenError::Rejected {
                 status: 400,
-                body: "invalid_grant".into(),
+                body: r#"{"error":"invalid_grant"}"#.into(),
             }),
             RefreshErrorKind::PermanentAuthFailure(_)
         ));

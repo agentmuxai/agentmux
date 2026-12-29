@@ -117,7 +117,7 @@ impl AgentMuxHandler {
         #[cfg(not(target_os = "windows"))]
         crate::commands::orphan_reconcile::reconcile_and_drain(&self.state);
 
-        if browser.as_deref().is_some_and(|b| self.recover_web_page(b, reason, error_code)) {
+        if browser.as_deref().is_some_and(|b| self.recover_not_a_window(b, reason, error_code)) {
             return;
         }
 
@@ -297,6 +297,43 @@ impl AgentMuxHandler {
         }
         history.push_back(now);
         history.len()
+    }
+
+    /// The crashes that aren't a user window's own page: a spare window's and a web page's. True when dealt with here.
+    /// Otherwise the window's page is noted as gone: what loads until the app registers again can't answer a close.
+    fn recover_not_a_window(&mut self, browser: &Browser, reason: &str, error_code: i32) -> bool {
+        if self.recover_spare_window(browser, reason) || self.recover_web_page(browser, reason, error_code) {
+            return true;
+        }
+        if let Some(label) = self.window_label_for(&mut browser.clone()) {
+            crate::commands::window::close_ask::page_gone(&label);
+        }
+        false
+    }
+
+    /// A hidden spare window of either pool. Left in the queue it would be handed to the next tear-off, dead: it comes
+    /// out and loads its pool page again, and goes back in when that page reports ready. No crash page: nobody sees it,
+    /// and its Reload would wait for a promotion that has passed. False for any other window.
+    fn recover_spare_window(&mut self, browser: &Browser, reason: &str) -> bool {
+        let Some(label) = self.window_label_for(&mut browser.clone()) else { return false };
+        if !crate::commands::pane_pool::is_spare_window(&self.state, &label) {
+            return false;
+        }
+        // One that keeps dying, or that memory pressure would not let be spawned, is left unloaded.
+        let reload = self.count_crash(browser.identifier()) <= CRASH_BUDGET
+            && crate::memory_pressure::pool_spawn_allowed(crate::memory_pressure::current_level());
+        let died = crate::reducer::HostCommand::SparePoolPageDied { label: label.clone(), reload };
+        if !self.state.host_dispatch(died).was_spare_pool {
+            return false;
+        }
+        tracing::warn!(target: "crash", kind = "spare_window_died", label = %label, reason, reload, "a spare window's renderer died");
+        if reload {
+            let url = crate::commands::pane_pool::spare_page_url(&self.state, &label);
+            if let Some(frame) = browser.main_frame() {
+                frame.load_url(Some(&CefString::from(url.as_str())));
+            }
+        }
+        true
     }
 
     /// A browser pane or a popup shows someone else's page, and AgentMux's own pages can't load there. Its crash page
