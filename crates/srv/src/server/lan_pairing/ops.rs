@@ -45,6 +45,7 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
             if adopted != me.person_id {
                 // Remembered before the switch, so that a stop between the two loses nothing.
                 wan.lan_person_before_keep(&me.person_id).map_err(|e| format!("this computer's own person ID could not be kept: {e}"))?;
+                wan.lan_person_taken_note(&adopted).map_err(|e| format!("whose the shared person ID is could not be kept: {e}"))?;
             }
             let _ = wan.lan_person_set(&adopted, &me.name);
         }
@@ -130,7 +131,8 @@ fn back_to_own_id(wan: &WanIdentityStore, ended: &Pairing) {
     };
     let held = wan.lan_person_held().unwrap_or_default();
     if let Some(before) = before.filter(|b| b.starts_with("loc:") && *b != current && held.contains(b)) {
-        if let Err(e) = wan.lan_person_set(&before, &name) {
+        // The one left behind was the other computer's.
+        if let Err(e) = wan.lan_person_taken_note(&current).and_then(|()| wan.lan_person_set(&before, &name)) {
             tracing::warn!(error = %e, "lan pairing: this computer's earlier person ID could not be taken back");
             return;
         }

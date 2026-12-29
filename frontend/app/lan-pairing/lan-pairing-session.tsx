@@ -85,12 +85,18 @@ function CompareTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Ele
 
 /** Both computers go by one person id: what that means, and a new id for this computer where it can take one. */
 function SharedId(props: { s: PairSession; actor: PairingActor }): JSX.Element {
+    const blocked = () => {
+        const why = props.s.new_id_blocked;
+        if (!why) return undefined;
+        if (why.reason === "own") return t("lanPairing.newIdOwnFirst", { names: why.names.join(", ") });
+        return t(why.reason === "signed_in" ? "lanPairing.newIdSignedIn" : "lanPairing.newIdUnread");
+    };
     return (
         <div class="lan-pair-shared" data-testid="lan-pair-shared-id">
             <div class="lan-pair-note">{t("lanPairing.sharedId")}</div>
             <Show
-                when={!props.s.new_id_blocked}
-                fallback={<div class="lan-pair-note">{props.s.new_id_blocked}</div>}
+                when={!blocked()}
+                fallback={<div class="lan-pair-note">{blocked()}</div>}
             >
                 <Button disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "new_id" })}>
                     {t("lanPairing.useNewId")}

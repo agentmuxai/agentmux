@@ -167,7 +167,7 @@ describe("the pairing section", () => {
     });
 
     it("says what to unpair first instead of offering a new ID", async () => {
-        machine({ sessions: [session({ role: "asking", phase: "relation", shared_id: true, new_id_blocked: "Unpair stockroom first." })] });
+        machine({ sessions: [session({ role: "asking", phase: "relation", shared_id: true, new_id_blocked: { reason: "own", names: ["stockroom"] } })] });
         expect((await screen.findByTestId("lan-pair-shared-id")).textContent).toContain("Unpair stockroom first.");
         expect(screen.queryByRole("button", { name: "Use a new ID on this computer" })).toBeNull();
     });

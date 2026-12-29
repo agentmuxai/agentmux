@@ -120,12 +120,15 @@ async fn local_person(state: &AppState, wan: &WanIdentityStore) -> Result<(Strin
         .map_err(|e| format!("the MuxBus sign-in store could not be read: {e}"))?;
     let sub = person_sub_from_load(load)?;
     if let Some(sub) = sub {
-        return Ok((crate::backend::lan::pairing::person::account_person_id(&sub), name, Some(sub)));
+        let id = crate::backend::lan::pairing::person::account_person_id(&sub);
+        let _ = wan.lan_person_own_id(&id);
+        return Ok((id, name, Some(sub)));
     }
     if let Some((id, _)) = stored {
         return Ok((id, name, None));
     }
     let id = crate::backend::lan::pairing::person::new_local_person_id();
+    let _ = wan.lan_person_own_id(&id);
     let _ = wan.lan_person_set(&id, &name);
     Ok((id, name, None))
 }

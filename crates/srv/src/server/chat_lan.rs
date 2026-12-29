@@ -77,6 +77,18 @@ fn held_ids(state: &AppState) -> Result<Vec<String>, ChatError> {
     }
 }
 
+/// [`held_ids`] as they count in what `peer` says. To a computer of another person, an id this computer took from another of its own and
+/// no longer goes by is that other computer's, not me.
+fn held_toward(state: &AppState, peer: &Pairing) -> Result<Vec<String>, ChatError> {
+    let mut held = held_ids(state)?;
+    let Some(wan) = wan(state).filter(|_| peer.relation == Relation::Other) else { return Ok(held) };
+    let unread = |e: crate::backend::storage::error::StoreError| ChatError::Forbidden(format!("this machine's person ids could not be read: {e}"));
+    let current = wan.lan_person_get().map_err(unread)?.map(|(id, _)| id);
+    let taken = wan.lan_person_taken().map_err(unread)?;
+    held.retain(|id| Some(id) == current.as_ref() || !taken.contains(id));
+    Ok(held)
+}
+
 /// A person of another machine, by the LAN id a member's principal id stands for.
 fn remote_person_id(who: &ChatPrincipal) -> Option<String> {
     if who.kind != ChatPrincipalKind::Person {
@@ -697,7 +709,7 @@ pub(crate) async fn sync_copies(state: &AppState) {
     let Some(me) = my_person(state).await else { return };
     for (conversation, home) in state.mstore.chat_copies().unwrap_or_default() {
         let Some(peer) = pairing_of(state, &home) else { continue };
-        let ids = ids_toward(&state, &me, &peer);
+        let ids = ids_toward(state, &me, &peer);
         // A copy that was long away is caught up page by page, in this pass.
         for _ in 0..SYNC_ROUNDS {
             let after = state.mstore.chat_sync_after(&conversation).ok().flatten();
@@ -745,9 +757,9 @@ pub(crate) fn apply_sync_answer(state: &AppState, peer: &Pairing, ids: &Ids, con
     state.mstore.chat_sync_reached(conversation, &reached).is_ok() && all && answer.more
 }
 
-fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
+pub(crate) fn apply(state: &AppState, peer: &Pairing, ids: &Ids, op: WireOp) -> Result<(), ChatError> {
     let handle = crate::server::chat_handlers::ChatHandle::new(state);
-    let ids = &Ids { held: held_ids(state)?, ..ids.clone() };
+    let ids = &Ids { held: held_toward(state, peer)?, ..ids.clone() };
     match op {
         WireOp::Sync { .. } => Err(ChatError::Invalid("a sync is asked of a home, it is not told to a copy".to_string())),
         WireOp::Change { conversation, message, change, .. } => {

@@ -958,7 +958,7 @@ async fn a_new_id_is_given_only_when_no_computer_of_my_own_is_paired() {
     let (own, _) = make_pairing(&state, Relation::Own, 173, LARGE).await;
     let refused = super::person::act(&state, act("new_id")).await;
     assert_eq!(refused.status(), StatusCode::CONFLICT);
-    assert!(body_of(refused).await.to_string().contains("Unpair"));
+    assert!(body_of(refused).await.to_string().contains("unpair"));
     assert_eq!(stored(&wan), mine);
     ops::end(&state, &own, "me").unwrap();
     assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
@@ -967,4 +967,59 @@ async fn a_new_id_is_given_only_when_no_computer_of_my_own_is_paired() {
     assert_eq!(super::known_as(&state, &wan.lan_pairing_get(&pat).unwrap().unwrap()), Some(mine));
     let _signed_in = SignedIn::to("sub-new-id");
     assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::CONFLICT);
+}
+
+/// A computer paired after the two parted knows this one by its own id only, so the once shared id it names the other one by is the
+/// other one's.
+#[tokio::test]
+async fn a_computer_paired_after_the_parting_has_the_other_ones_message_shown_as_theirs() {
+    use crate::backend::chat::wire::{Ids, WireConversation, WireMember, WireMessage, WireOp, WIRE_VERSION};
+    use crate::backend::chat::{local_person, ChatConversationKind};
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (own, _) = make_pairing(&state, Relation::Own, 174, SMALL).await;
+    ops::end(&state, &own, "me").unwrap();
+    let (third, _) = make_pairing(&state, Relation::Other, 175, "loc:cee").await;
+    let pairing = wan.lan_pairing_get(&third).unwrap().unwrap();
+    let ids = Ids { me: mine.clone(), peer: pairing.person_id.clone(), peer_says: "loc:cee".into(), peer_is_me: false, held: vec![] };
+    // The third computer keeps a group with itself, this computer and the one that went on under the shared id.
+    let member = |person: &str, name: &str| WireMember { person: person.into(), name: name.into(), owner: false };
+    let members = vec![member("loc:cee", "Cee"), member(&mine, "Me"), member(SMALL, "Ay")];
+    let conversation = WireConversation { id: "G-after".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members };
+    crate::server::chat_lan::apply(&state, &pairing, &ids, WireOp::Conv { v: WIRE_VERSION, conversation }).unwrap();
+    let message = WireMessage { id: "M-after".into(), conversation: "G-after".into(), author: SMALL.into(), author_name: "Ay".into(), body: "hello".into(), reply_to: None, created: 10, mentions: vec![], files: vec![] };
+    crate::server::chat_lan::apply(&state, &pairing, &ids, WireOp::Msg { v: WIRE_VERSION, message }).unwrap();
+    let theirs = format!("person:{}", SMALL.replacen(':', "_", 1));
+    let listed = state.mstore.chat_conversation_for("G-after", &local_person()).unwrap();
+    assert!(listed.members.iter().any(|m| m.principal.key() == theirs), "the other computer is a member of its own");
+    assert_eq!(state.mstore.chat_message("M-after", &local_person()).unwrap().author.key(), theirs);
+}
+
+#[tokio::test]
+async fn only_an_id_taken_from_another_computer_is_noted_as_that_ones() {
+    let _turn = TURN.lock().await;
+    // Taken at pairing.
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (own, _) = make_pairing(&state, Relation::Own, 176, SMALL).await;
+    ops::end(&state, &own, "me").unwrap();
+    assert_eq!(wan.lan_person_taken().unwrap(), vec![SMALL.to_string()], "and never {mine}");
+    // This computer has the smaller id: the other takes it from here, and it stays this one's own.
+    let (state, _d, wan, _me) = machine();
+    let (own, _) = make_pairing(&state, Relation::Own, 177, LARGE).await;
+    ops::end(&state, &own, "me").unwrap();
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
+    assert!(wan.lan_person_taken().unwrap().is_empty());
+    // The same from before anything was written down about where an id came from.
+    let (state, _d, wan, _me) = machine();
+    wan.lan_person_set("loc:55555555555555555555555555555555", "Me").unwrap();
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
+    assert!(wan.lan_person_taken().unwrap().is_empty());
+    // Parted before anything was written down, still under the shared id: a new id notes the one left.
+    let (state, _d, wan, _me) = machine();
+    super::me(&state).await.unwrap();
+    wan.lan_person_set(SMALL, "Me").unwrap();
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
+    assert_eq!(wan.lan_person_taken().unwrap(), vec![SMALL.to_string()]);
 }

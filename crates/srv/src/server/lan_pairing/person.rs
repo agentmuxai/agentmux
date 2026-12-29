@@ -220,30 +220,52 @@ pub(crate) const SHARED_ID: &str = "Both computers use the same person ID. This 
 /// Why a pairing under way ended when this computer took a new id; the panel says it in its own words.
 pub(crate) const NEW_ID: &str = "this computer has a new person ID";
 
-/// Why this computer cannot take a new person id now, in the words the person is told.
-fn new_id_blocked(state: &AppState, me: &Me) -> Option<String> {
+/// Why this computer cannot take a new person id now. The panel words it from the reason and the names.
+#[derive(serde::Serialize)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+enum Blocked {
+    SignedIn,
+    Unread,
+    Own { names: Vec<String> },
+}
+
+impl Blocked {
+    /// As the route's refusal says it.
+    fn said(&self) -> String {
+        match self {
+            Blocked::SignedIn => "this computer is signed in, so its person ID comes from the account".to_string(),
+            Blocked::Unread => "what is paired with this computer could not be read".to_string(),
+            Blocked::Own { names } => format!("unpair {} first", names.join(", ")),
+        }
+    }
+}
+
+fn new_id_blocked(state: &AppState, me: &Me) -> Option<Blocked> {
     if me.account.is_some() {
-        return Some("This computer is signed in, so its person ID comes from the account.".to_string());
+        return Some(Blocked::SignedIn);
     }
     let pairings = match wan(state).map(|w| w.lan_pairings_list()) {
         Some(Ok(pairings)) => pairings,
-        _ => return Some("What is paired with this computer could not be read.".to_string()),
+        _ => return Some(Blocked::Unread),
     };
-    let own: Vec<String> = pairings
+    let names: Vec<String> = pairings
         .iter()
         .filter(|p| p.relation == Relation::Own)
         .map(|p| [&p.nickname, &p.host_hint, &p.person_name].into_iter().find(|n| !n.is_empty()).cloned().unwrap_or_else(|| p.install_id.clone()))
         .collect();
-    (!own.is_empty()).then(|| format!("Unpair {} first. Or use a new ID on the other computer, if it has no computers of your own left.", own.join(", ")))
+    (!names.is_empty()).then_some(Blocked::Own { names })
 }
 
 /// A new person id for this computer, at the person's word. Computers already paired go on being told the id they know.
 async fn new_id(state: &AppState, me: &Me) -> Response {
     if let Some(why) = new_id_blocked(state, me) {
-        return no(StatusCode::CONFLICT, &why);
+        return no(StatusCode::CONFLICT, &why.said());
     }
     let Some(wan) = wan(state) else { return no(StatusCode::SERVICE_UNAVAILABLE, "no identity store") };
-    if let Err(e) = wan.lan_person_set(&crate::backend::lan::pairing::person::new_local_person_id(), &me.name) {
+    let id = crate::backend::lan::pairing::person::new_local_person_id();
+    // The one left is the id the other computer goes by too.
+    let kept = wan.lan_person_taken_note(&me.person_id).and_then(|()| wan.lan_person_own_id(&id)).and_then(|()| wan.lan_person_set(&id, &me.name));
+    if let Err(e) = kept {
         return no(StatusCode::INTERNAL_SERVER_ERROR, &format!("the new ID could not be kept: {e}"));
     }
     let _ = wan.lan_person_before_clear();
@@ -353,7 +375,7 @@ fn rename_me(state: &AppState, name: &str) -> Response {
         // Not made yet (signed in, or never paired): the name is kept with the id made the first time it is needed.
         None => {
             let id = crate::backend::lan::pairing::person::new_local_person_id();
-            match wan.lan_person_set(&id, &name) {
+            match wan.lan_person_own_id(&id).and_then(|()| wan.lan_person_set(&id, &name)) {
                 Ok(()) => ok(json!({})),
                 Err(e) => no(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
             }
