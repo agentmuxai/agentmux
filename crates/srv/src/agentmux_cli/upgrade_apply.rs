@@ -233,18 +233,36 @@ fn wait_for_version(host: &dyn Host, plan: &Plan, waits: &Waits, limit: Duration
     })
 }
 
+/// `path` as a command the person can type: quoted, so a space in it doesn't split it. On Windows it is written for
+/// PowerShell, which runs a quoted path with `&` and reads each of its single quotes (the typographic ones too) as two.
+fn as_typed(path: &str, windows: bool) -> String {
+    if !windows {
+        return format!("'{}'", path.replace('\'', r"'\''"));
+    }
+    let mut quoted = String::new();
+    for c in path.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    format!("& '{quoted}'")
+}
+
 /// Start the version that ran before again and wait for it to answer. `Err` says how to start it, once it has not.
 fn start_old_again(plan: &Plan, host: &dyn Host, waits: &Waits) -> Result<(), String> {
     if host.restart(plan).is_ok() && wait_for_version(host, plan, waits, waits.old_start, &plan.from) {
         return Ok(());
     }
     // The command is found through `current`, which may be gone when it could not be made again (Windows).
-    let command = if current_target(&plan.base).as_deref() == Some(plan.from.as_str()) {
-        "agentmux".to_string()
+    let how = if current_target(&plan.base).as_deref() == Some(plan.from.as_str()) {
+        "`agentmux start`".to_string()
     } else {
-        plan.base.join(&plan.from).join("bin").join(program_name()).display().to_string()
+        let program = plan.base.join(&plan.from).join("bin").join(program_name());
+        let shell = if cfg!(windows) { " in PowerShell" } else { "" };
+        format!("`{} start`{shell}", as_typed(&program.display().to_string(), cfg!(windows)))
     };
-    Err(format!("{} did not answer when it was started again: run `{command} start`", plan.from))
+    Err(format!("{} did not answer when it was started again: run {how}", plan.from))
 }
 
 /// The sequence: wait for the server to leave, switch, restart, watch, and roll back when the new version does not
@@ -887,6 +905,15 @@ mod tests {
         assert!(check_plan(&back, "0.60.55", &program, &plan_path).unwrap_err().contains("not newer"));
     }
 
+    /// An install path can hold a space (a Windows user name often does), and a command printed bare splits there.
+    #[test]
+    fn a_path_typed_as_a_command_is_quoted_for_the_shell_it_goes_into() {
+        assert_eq!(as_typed(r"C:\Users\Jane Doe\agentmux.exe", true), r"& 'C:\Users\Jane Doe\agentmux.exe'");
+        assert_eq!(as_typed("C:\\O'Neil\u{2019}s\\agentmux.exe", true), "& 'C:\\O''Neil\u{2019}\u{2019}s\\agentmux.exe'");
+        assert_eq!(as_typed("/home/jane doe/agentmux", false), "'/home/jane doe/agentmux'");
+        assert_eq!(as_typed("/home/o'neil/agentmux", false), r"'/home/o'\''neil/agentmux'");
+    }
+
     #[test]
     fn newer_means_a_greater_number_and_nothing_else() {
         assert!(is_newer("0.60.55", "0.60.54") && is_newer("0.61.0", "0.60.99") && is_newer("1.0.0", "0.99.99"));
@@ -939,6 +966,6 @@ mod tests {
         std::fs::remove_file(base.join("current")).unwrap();
         let reason = apply(&plan(&base, "0.60.54", "0.60.55"), &Fake::new(&base, &[]), &WAITS, &mut quiet()).reason.unwrap();
         let command = base.join("0.60.54").join("bin").join(program_name());
-        assert!(reason.ends_with(&format!("run `{} start`", command.display())), "{reason}");
+        assert!(reason.ends_with(&format!("run `'{}' start`", command.display())), "{reason}");
     }
 }

@@ -3,8 +3,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { DEMO_ALLOWED_VIEWS } from "../demo-views";
+import appWidgets from "../../../crates/srv-core/src/config/widgets.json";
+import { STEPS } from "../tour";
 import { agentEntries } from "@/app/modals/palette-agent-entries";
+import { RpcApi } from "@/app/store/rpc-api";
+import { DroneRunsModel } from "@/app/view/drone/drone-runs-model";
 import { TranscriptCursor, type TranscriptFileEvent } from "@/app/view/agent/transcript-cursor";
+import type { RunsListResult } from "@/types/rpc/RunsListResult";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answerRpc, answerService, answerTerminalInput, createStore, REPLY_DELAY_MS } from "./answer";
 import { commandOp } from "./classify";
@@ -231,6 +236,17 @@ describe("the seeded answers", () => {
         expect(bad.data).toMatchObject({ ok: false });
         expect(bad.notice).toBe("Changes are off in the demo.");
         expect(store.story.paymentProvider).toBeNull();
+    });
+
+    it("names every widget and tour step as the app does", () => {
+        const config = answerRpc("getfullconfig", "seed");
+        const widgets = (config.data as { widgets: Record<string, { label: string; icon: string }> }).widgets;
+        const app = appWidgets as Record<string, { label: string; icon: string }>;
+        for (const [id, widget] of Object.entries(widgets)) {
+            expect({ id, label: widget.label, icon: widget.icon }).toEqual({ id, label: app[id].label, icon: app[id].icon });
+        }
+        const names = Object.values(app).map((widget) => widget.label);
+        for (const step of STEPS) expect(names, step.phase).toContain(step.label);
     });
 
     it("answers the operator challenge and the two widgets the tour clicks", () => {
@@ -519,6 +535,21 @@ it("gives the Memory pages the empty lists they read", () => {
     expect(read("globalmemory:import_sources")).toMatchObject({ sources: [] });
     expect(read("agent:memory:dreams_list")).toMatchObject({ dreams: [] });
     expect(read("agent:memory:pollination")).toEqual({ answer: {} });
+});
+
+it("gives Drone's Runs tab an empty history in the shape it reads", async () => {
+    const store = createStore("seed");
+    const read = (command: string) => answerRpc(command, "seed", {}, store).data;
+    // The pane's own model, answered by the demo: a reply in the wrong shape leaves it with an error to show.
+    const call = vi.spyOn(RpcApi, "RunsListCommand").mockImplementation(async () => read("runs.list") as RunsListResult);
+    const model = new DroneRunsModel();
+    await model.refresh();
+    call.mockRestore();
+    expect(model.error()).toBeNull();
+    expect(model.runs()).toEqual([]);
+    expect(model.nowMs()).toBeGreaterThan(0);
+    expect(read("jobs.reporters.list")).toMatchObject({ reporters: [] });
+    expect(read("jobs.templates.list")).toMatchObject({ templates: [] });
 });
 
 describe("pane tabs", () => {
