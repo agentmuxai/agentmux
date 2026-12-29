@@ -70,6 +70,8 @@ tokio-tungstenite = "0.24"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+# The process table, to tell what the person's programs started (`quit_keep`).
+agentmux-procstats = { path = "../procstats" }
 # Decodes embedded PNGs for the Windows splash (`src/splash.rs`). The tray's
 # own PNG assets and decoders live in agentmux-tray.
 png = "0.18"

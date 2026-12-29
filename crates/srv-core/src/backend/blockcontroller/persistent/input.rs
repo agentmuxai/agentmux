@@ -482,6 +482,7 @@ impl PersistentSubprocessController {
             // The restart token, set in the acquisition that commits the
             // restart: nothing later may re-arm it after a Stop cleared it.
             inner.config_restart_generation = Some(generation);
+            inner.stop_watch.restart_under_way = true;
         }
         Some(apply_deferred_restart)
     }
