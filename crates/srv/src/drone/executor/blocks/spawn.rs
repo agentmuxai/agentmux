@@ -81,7 +81,12 @@ where
 {
     let id = uuid::Uuid::new_v4().to_string();
     let answer = deliver(drone_request(uid, brief, "none", &id, String::new(), scope)).await;
-    let sent = outcome(&answer, name, &id).map_err(|e| format!("spawn block: {name} is open but has no brief, so close it: {e}"))?;
+    let no_brief = |why: String| format!("spawn block: {name} is open but has no brief, so close it: {why}");
+    let sent = outcome(&answer, name, &id).map_err(no_brief)?;
+    // The worker is on this computer: a brief only the cloud relay has is not on its way to it.
+    if sent["queued"].as_bool() == Some(true) {
+        return Err(no_brief("only the cloud relay has it".to_string()));
+    }
     out["brief_held"] = sent["held"].clone();
     Ok(out)
 }
@@ -158,6 +163,9 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("AgentY worker 1 is open but has no brief") && err.contains("agent not found"), "{err}");
+        let relayed = crate::muxbus::relay_watch::queued_answer("inj-1".into(), Some(true), vec![], Some(1800), 0);
+        let err = brief_worker(json!({}), "uid-9", "AgentY worker 1", "x".to_string(), &scope, |_| async { relayed }).await.unwrap_err();
+        assert!(err.contains("has no brief") && err.contains("only the cloud relay has it"), "{err}");
     }
 
     #[test]
