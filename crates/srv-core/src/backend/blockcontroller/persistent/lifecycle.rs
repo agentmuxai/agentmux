@@ -84,7 +84,12 @@ impl PersistentSubprocessController {
     /// Stop that landed between the boundary and this call already cleared it
     /// and took the kill channel, and must stay in force (codex P1 on #3990).
     pub(super) fn stop_for_config_restart(&self) {
-        let request = KillRequest::Graceful(std::time::Instant::now() + super::super::SHUTDOWN_GRACE);
+        // What it has not begun with goes to the replacement, so its input closing must not let it begin here.
+        let request = if self.inner.lock().unwrap().sent.has_unbegun() {
+            KillRequest::Force
+        } else {
+            KillRequest::Graceful(std::time::Instant::now() + super::super::SHUTDOWN_GRACE)
+        };
         Self::request_stop_inner(&self.inner, request, false, true);
     }
 

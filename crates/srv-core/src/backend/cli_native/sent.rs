@@ -51,6 +51,8 @@ struct Sent {
     wrote: bool,
     /// The turns given again after a process ended without beginning with them, by [`Unread::seq`].
     given_again: HashSet<u64>,
+    /// What the person typed is going back to them: see [`SentPrompts::give_back`].
+    going_back: bool,
 }
 
 #[derive(Clone, Default)]
@@ -155,6 +157,24 @@ impl SentPrompts {
     /// Whether there may be a turn for [`Self::take_unread`] once the process is gone.
     pub fn any_unread(&self) -> bool {
         !self.sent().unread.is_empty()
+    }
+
+    /// What the person typed is going back to them, the process about to be ended: what it has not begun with of theirs
+    /// must not be begun with now.
+    pub fn give_back(&self) {
+        self.sent().going_back = true;
+    }
+
+    /// Whether [`Self::give_back`] was said and there is such a turn, `theirs`, still to begin with.
+    pub fn waits_to_go_back(&self, theirs: impl Fn(&Unread) -> bool) -> bool {
+        let g = self.sent();
+        g.going_back && (g.tells || !g.wrote) && g.unread.iter().any(theirs)
+    }
+
+    /// Whether there is a turn that [`Self::take_unread`] would find, as things stand.
+    pub fn has_unbegun(&self) -> bool {
+        let g = self.sent();
+        (g.tells || !g.wrote) && !g.unread.is_empty()
     }
 
     /// True, and forgotten, if `uuid` is a turn srv wrote.

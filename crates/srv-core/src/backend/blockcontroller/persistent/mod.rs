@@ -1318,7 +1318,7 @@ impl Controller for PersistentSubprocessController {
     /// (§5.1): EOF alone does NOT end a running turn — the CLI finishes it
     /// first — but the control-protocol interrupt ends it in ~2s, and EOF
     /// then exits the process in ~0.5s. So: interrupt an active turn, wait
-    /// for its result, EOF, and force-kill only at the deadline.
+    /// for its result, EOF, and force-kill at the deadline, or at once (`ends_at_once`).
     fn shutdown(&self, deadline: std::time::Instant) -> super::ShutdownFuture {
         use super::StopOutcome;
         const POLL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -1360,16 +1360,16 @@ impl Controller for PersistentSubprocessController {
                     // not a failure (§9.4).
                     g.shutdown_generation = Some(g.spawn_generation);
                     g.stop_exit = None;
-                    Some((g.spawn_generation, g.stdin_tx.clone()))
+                    Some((g.spawn_generation, g.stdin_tx.clone(), Self::ends_at_once(&g)))
                 };
                 (running, stranded)
             };
             Self::log_stranded_deferred(&block_id, "pane shutdown", &stranded);
-            let Some((generation, stdin_tx)) = running else {
+            let Some((generation, stdin_tx, at_once)) = running else {
                 return StopOutcome::NotRunning;
             };
 
-            if health.is_active_turn() {
+            if health.is_active_turn() && !at_once {
                 if let Some(tx) = stdin_tx.as_ref() {
                     if tx.send(interrupt_control_request_line()).await.is_ok() {
                         // Leave a second for EOF + exit after the turn ends.
@@ -1385,7 +1385,7 @@ impl Controller for PersistentSubprocessController {
             // Our clone of the stdin sender would keep stdin open — EOF needs
             // every sender gone.
             drop(stdin_tx);
-            let _ = Self::request_stop_on(&inner, KillRequest::Graceful(deadline));
+            let _ = Self::request_stop_on(&inner, if at_once { KillRequest::Force } else { KillRequest::Graceful(deadline) });
 
             // The kill arm records the exit the moment it happens; allow a
             // little past the deadline for the forced kill itself.
