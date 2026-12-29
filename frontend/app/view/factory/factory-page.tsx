@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // PROTOTYPE: one factory, laid out as the Drone lays out a drone: a bar with Run and Save, then its steps (click a step or a
-// check to change it), when it runs and its history. Its runs are in the pane's Runs section (factory-runs.tsx).
+// check to change it), when it runs and its history. Its work is in the pane's Work section (factory-work.tsx).
 
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 

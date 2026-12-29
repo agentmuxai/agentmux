@@ -45,7 +45,7 @@ import { FactoryRunSlot, useFactoryRun } from "./factory-run";
 import { FactoryHome } from "./factory-home";
 import { FactoryPage } from "./factory-page";
 import { FactoryOfferReach } from "./factory-offer";
-import { FactoryRuns } from "./factory-runs";
+import { FactoryWork } from "./factory-work";
 import { FACTORY_SECTIONS, type FactorySection } from "./factory-sections";
 import { markFactoryUsed } from "./factory-used";
 
@@ -507,8 +507,8 @@ function useFactorySection(ctx: PaneTabHostContext) {
     return { section, select };
 }
 
-/** The Factories and Runs tabs along the top, as the Drone pane has its Drones and Runs. */
-function FactorySections(props: { section: FactorySection; onSelect: (next: FactorySection) => void; factories: JSX.Element; runs: JSX.Element }) {
+/** The Factories and Work tabs along the top, as the Drone pane has its Drones and Runs. */
+function FactorySections(props: { section: FactorySection; onSelect: (next: FactorySection) => void; factories: JSX.Element; work: JSX.Element }) {
     return (
         <div class="drone-pane">
             <TabbedPane
@@ -519,8 +519,8 @@ function FactorySections(props: { section: FactorySection; onSelect: (next: Fact
                 ariaLabel="Factory sections"
                 panelClass="drone-tab-panel"
             >
-                <div class="drone-section-pane" classList={{ "is-hidden": props.section !== "runs" }}>
-                    <Show when={props.section === "runs"}>{props.runs}</Show>
+                <div class="drone-section-pane" classList={{ "is-hidden": props.section !== "work" }}>
+                    <Show when={props.section === "work"}>{props.work}</Show>
                 </div>
                 <div class="drone-section-pane" classList={{ "is-hidden": props.section !== "factories" }}>
                     {props.factories}
@@ -602,7 +602,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     };
     const shownBoard = () => infoOf(boards(), slug());
     const { section, select } = useFactorySection(ctx);
-    const openFromRuns = (next: string) => {
+    const openFromWork = (next: string) => {
         select("factories");
         open(next);
     };
@@ -639,7 +639,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             section={section()}
             onSelect={select}
             factories={page()}
-            runs={<FactoryRuns boards={boards()} zoom={paneZoom(ctx.blockId, ctx.meta())} onOpen={openFromRuns} />}
+            work={<FactoryWork boards={boards()} zoom={paneZoom(ctx.blockId, ctx.meta())} onOpen={openFromWork} />}
         />
     );
 

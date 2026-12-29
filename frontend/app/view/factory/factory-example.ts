@@ -21,27 +21,55 @@ export interface StepDraft {
     atOnce: number;
 }
 
-export type RunResult = "running" | "needs_attention" | "done" | "failed";
+export type WorkResult = "running" | "needs_attention" | "done" | "failed";
 
 /** One piece of work going through a factory. `factory` and `step` are places in the lists there are. */
-export interface ExampleRun {
+export interface ExampleWork {
     id: string;
     factory: number;
     what: string;
     step: number;
+    /** Who has it now. */
     who: string;
+    /** Everyone who held it. */
+    workers: string;
     by: "manual" | "agent" | "triggers";
-    result: RunResult;
+    /** The drone that filed it, where one did. */
+    drone?: string;
+    gates: { name: string; state: GateState }[];
+    result: WorkResult;
     started: string;
     took: string;
 }
 
-export const EXAMPLE_RUNS: ExampleRun[] = [
-    { id: "r1", factory: 0, what: "Add a dark mode switch", step: 3, who: "You", by: "manual", result: "needs_attention", started: "12 min ago", took: "12m" },
-    { id: "r2", factory: 0, what: "Fix the sign-in loop", step: 2, who: "Moss", by: "agent", result: "running", started: "1 hr ago", took: "1h 4m" },
-    { id: "r3", factory: 1, what: "Write the October notes", step: 1, who: "Juno", by: "triggers", result: "running", started: "3 hr ago", took: "3h 10m" },
-    { id: "r4", factory: 0, what: "Tidy the settings page", step: 9, who: "Pip", by: "manual", result: "done", started: "yesterday", took: "2h 41m" },
-    { id: "r5", factory: 1, what: "Update the price table", step: 2, who: "Tansy", by: "agent", result: "failed", started: "2 days ago", took: "18m" },
+export type GateState = "passed" | "failed" | "waiting";
+
+export const EXAMPLE_WORK: ExampleWork[] = [
+    {
+        id: "r1", factory: 0, what: "Add a dark mode switch", step: 3, who: "You", workers: "Pip, Moss", by: "manual",
+        gates: [{ name: "Spec approval", state: "waiting" }],
+        result: "needs_attention", started: "12 min ago", took: "12m",
+    },
+    {
+        id: "r2", factory: 0, what: "Fix the sign-in loop", step: 2, who: "Moss", workers: "Pip, Moss", by: "agent",
+        gates: [{ name: "Spec approval", state: "passed" }, { name: "Checks", state: "failed" }],
+        result: "running", started: "1 hr ago", took: "1h 4m",
+    },
+    {
+        id: "r3", factory: 1, what: "Write the October notes", step: 1, who: "Juno", workers: "Juno", by: "triggers", drone: "Monthly notes",
+        gates: [],
+        result: "running", started: "3 hr ago", took: "3h 10m",
+    },
+    {
+        id: "r4", factory: 0, what: "Tidy the settings page", step: 9, who: "Pip", workers: "Pip, Juno, Tansy", by: "manual",
+        gates: [{ name: "Spec approval", state: "passed" }, { name: "Checks", state: "passed" }, { name: "Review", state: "passed" }],
+        result: "done", started: "yesterday", took: "2h 41m",
+    },
+    {
+        id: "r5", factory: 1, what: "Update the price table", step: 2, who: "Tansy", workers: "Tansy", by: "agent",
+        gates: [{ name: "Answer approval", state: "failed" }],
+        result: "failed", started: "2 days ago", took: "18m",
+    },
 ];
 
 /** What one factory's screens hold while the window is open. */
