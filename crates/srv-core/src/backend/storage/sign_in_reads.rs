@@ -6,9 +6,17 @@
 //! Many parts of srv load the sign-in, each when it has something to send. While the keyring is locked, silent or gone,
 //! every one of those would be a try of its own. They share one instead: the first failure is kept, and whoever asks is
 //! given it until the next try is due. The wait grows to a minute. An unlock ends it at once.
+//!
+//! The read of the stored sign-in itself is here too, so that every load goes through that.
 
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+use rusqlite::params;
+
+use super::error::StoreError;
+use super::muxbus::{current_row_id, MuxBusCredentials};
+use super::store::Store;
 
 /// The longest wait between two tries.
 const LONGEST: Duration = Duration::from_secs(60);
@@ -83,6 +91,90 @@ impl SignInReads {
             return None;
         }
         Some((since_ms, why))
+    }
+}
+
+impl Store {
+    /// A row that says this store is signed in, its tokens left to the keychain.
+    #[cfg(test)]
+    pub(crate) fn muxbus_row_for_test(&self) {
+        let sql = "INSERT OR REPLACE INTO db_muxbus_credentials (id, cognito_domain, client_id, user_sub) VALUES (?1, 'd', 'c', 'u')";
+        self.conn.lock().unwrap().execute(sql, params![current_row_id()]).unwrap();
+    }
+
+    /// Since when the stored sign-in could not be read (milliseconds since 1970), and why. `None` while it can.
+    pub fn muxbus_unreadable(&self) -> Option<(i64, String)> {
+        self.sign_in_reads.unreadable(crate::identity::linux_keyring::is_locked)
+    }
+
+    /// [`Self::muxbus_read_locked`]. With `wait`, a read that failed is not tried again before its next try is due.
+    pub(super) fn muxbus_read_stored(&self, allow_migration: bool, wait: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
+        let row_id = current_row_id();
+        let row = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT cognito_domain, client_id, access_token, refresh_token, id_token,
+                        expires_at, user_email, user_sub
+                 FROM db_muxbus_credentials WHERE id = ?1",
+            )?;
+            match stmt.query_row(params![row_id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?, // legacy plaintext access_token (pre-keychain rows)
+                    row.get::<_, String>(3)?, // legacy plaintext refresh_token
+                    row.get::<_, String>(4)?, // legacy plaintext id_token
+                    row.get::<_, i64>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            }) {
+                Ok(r) => r,
+                // Signed out or deleted: there is nothing that can't be read.
+                Err(rusqlite::Error::QueryReturnedNoRows) => {
+                    self.sign_in_reads.readable();
+                    return Ok(None);
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
+        let (cognito_domain, client_id, legacy_access, legacy_refresh, legacy_id, expires_at, user_email, user_sub) = row;
+        if wait {
+            if let Some(why) = self.sign_in_reads.not_yet(std::time::Instant::now(), crate::identity::linux_keyring::is_locked) {
+                return Err(StoreError::Other(why));
+            }
+        }
+
+        // Refused whatever the row's columns hold: the keyring is read before them, and moving them into it is a write,
+        // which asks to unlock too. They aren't used instead: beside a newer entry they may be a replaced sign-in.
+        let tokens = crate::identity::linux_keyring::refuse_while_locked()
+            .map_err(|e| StoreError::Other(e.into()))
+            .and_then(|()| self.muxbus_load_tokens(allow_migration, &legacy_access, &legacy_refresh, &legacy_id, &user_sub));
+        let tokens = match tokens {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                let why = match &e {
+                    StoreError::Other(words) => words.clone(),
+                    other => other.to_string(),
+                };
+                let for_the_lock = crate::identity::linux_keyring::is_locked();
+                self.sign_in_reads.failed(std::time::Instant::now(), agentmux_common::time::now_ms(), &why, for_the_lock);
+                return Err(e);
+            }
+        };
+        self.sign_in_reads.readable();
+        crate::backend::transcript::withhold_sources::cloud_sign_in(&tokens.access_token, &tokens.refresh_token, &tokens.id_token, expires_at);
+
+        Ok(Some(MuxBusCredentials {
+            cognito_domain,
+            client_id,
+            access_token: tokens.access_token,
+            refresh_token: tokens.refresh_token,
+            id_token: tokens.id_token,
+            expires_at,
+            user_email,
+            user_sub,
+        }))
     }
 }
 
