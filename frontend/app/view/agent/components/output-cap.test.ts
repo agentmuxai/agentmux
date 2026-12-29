@@ -11,6 +11,7 @@ import {
     MAX_TOOL_OUTPUT_CHARS,
     MAX_TOOL_OUTPUT_LINES,
 } from "./output-cap";
+import { chunksDoc } from "../preview-text/docs";
 
 function chunk(content: string, kind: string = "stdout") {
     return { kind, content };
@@ -403,5 +404,15 @@ describe("lines that have ended are never merged", () => {
         const expected = { display: [{ kind: "stdout", content: "Downloading 100%" }, chunks[3]], spinnerSlot: null };
         expect(collapseSpinnerChunks(chunks)).toEqual(expected);
         expect(createSpinnerCollapser<(typeof chunks)[number]>()(chunks)).toEqual(expected);
+    });
+});
+
+// bashwrap turns "\r\n" into "\n" before a line is published; a chunk that still has one must not blank its line.
+describe("lines that end with a carriage return", () => {
+    it("draws them as lines, a progress line's text kept", () => {
+        const chunks = ["total 8\r\n", "\r 45%\r\n", "\r 46%\r\n", "done\r\n"].map((content) => ({ kind: "stdout", content }));
+        expect(collapseSpinnerChunks(chunks)).toEqual({ display: chunks, spinnerSlot: null });
+        expect(chunksDoc(chunks).lines.map((l) => l.text)).toEqual(["total 8", " 45%", " 46%", "done"]);
+        expect(chunksDoc([{ kind: "stdout", content: "99%\r" }]).lines.map((l) => l.text)).toEqual(["99%"]);
     });
 });

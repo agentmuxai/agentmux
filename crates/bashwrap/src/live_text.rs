@@ -23,4 +23,14 @@ mod tests {
         assert_eq!(live_text(b"Building"), (false, "Building".to_string()), "a partial flush has none to keep");
         assert_eq!(live_text(b"\rframe 2"), (true, "frame 2".to_string()));
     }
+
+    /// Windows ends lines with "\r\n"; the reader makes them "\n" before a line is drained.
+    #[test]
+    fn gets_windows_line_ends_as_newlines() {
+        for (read, live) in [(&b"total 8\r\n"[..], (false, "total 8\n")), (&b"\r 45%\r\n"[..], (true, " 45%\n"))] {
+            let mut pending = read.to_vec();
+            crate::bash_wrap::collapse_cr(&mut pending);
+            assert_eq!(live_text(&pending), (live.0, live.1.to_string()));
+        }
+    }
 }

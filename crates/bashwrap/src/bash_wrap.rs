@@ -1666,7 +1666,7 @@ fn strip_ansi(chunk: &mut Vec<u8>) {
 /// immediately would discard the line's content before the `\n` arrives,
 /// causing silent data loss. The caller suppresses the eager partial-line
 /// flush when `pending` ends with `\r` so the next read can disambiguate.
-fn collapse_cr(pending: &mut Vec<u8>) {
+pub(crate) fn collapse_cr(pending: &mut Vec<u8>) {
     if !pending.contains(&b'\r') {
         return; // fast-path: no CR at all
     }
