@@ -158,6 +158,27 @@ describe("looking back with a message half written", () => {
         expect(ta.value).toBe(DRAFT);
     });
 
+    it("does not start another look back from an edited sent message, which would let the edit go", () => {
+        const { ta, blockId } = typed();
+        up(ta);
+        type(ta, "an older message, edited");
+        ta.setSelectionRange(0, 0);
+        up(ta);
+        fireEvent.keyDown(ta, { key: "ArrowDown" });
+        expect(ta.value).toBe("an older message, edited");
+        expect(getStashedDraft(blockId)).toBe(DRAFT);
+    });
+
+    it("can still look back from an edited message that was cleared, and keeps the draft", () => {
+        const { ta } = typed();
+        up(ta);
+        type(ta, "");
+        up(ta);
+        expect(ta.value).toBe("an older message");
+        escape(ta);
+        expect(ta.value).toBe(DRAFT);
+    });
+
     it("comes back once the recalled message is sent", () => {
         const { ta, sent } = typed();
         up(ta);

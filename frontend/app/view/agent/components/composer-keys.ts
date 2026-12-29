@@ -160,12 +160,13 @@ function keyHistoryWalk(c: ComposerCtx, e: KeyboardEvent): boolean {
     // Older: a partially typed draft is stashed (ArrowDown or Esc bring it back, and so does sending the older message),
     // and the caret lands at position 0 so a repeated ArrowUp steps back again at once.
     if (e.key === "ArrowUp" && hist.pos > 0 && caretAtStart) {
-        // An entry that was edited is not the draft left behind: that one stays, and Undo has the edit.
-        const edited = !navigating && !!hist.draft;
+        // An edited sent message with a draft already set aside: there is one slot, so looking back again would let one
+        // of the two go. The key does nothing; Esc or sending brings the draft back.
+        if (!navigating && !!hist.draft && !empty && ta.value !== hist.draft) return false;
         if (!navigating && !hist.draft) stashDraft(c, ta.value);
         hist.pos--;
         e.preventDefault();
-        setComposerValue(c, sentHistory[hist.pos], "start", edited, true);
+        setComposerValue(c, sentHistory[hist.pos], "start", false, true);
         return true;
     }
     // Newer: only while navigating, and only once there is truly nowhere left below.
