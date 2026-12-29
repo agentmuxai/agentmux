@@ -235,7 +235,7 @@ sessions and agent state are in <code>~/.agentmux/</code> and are unaffected.</p
     if (navigator.clipboard) navigator.clipboard.writeText({detail_js});
   }});
   var q = document.getElementById('amx-quit');
-  if (q) q.addEventListener('click', function () {{ location.href='agentmux-recovery-page:close'; }});
+  if (q) q.addEventListener('click', function () {{ window.close(); }});
 }})();
 </script>
 </body></html>"#,
