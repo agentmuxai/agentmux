@@ -1024,6 +1024,7 @@ Naki-2: `node server.js`
         )
         .unwrap();
         let note = stopping_note(dir.path());
+        assert!(!dir.path().join("updates").join("stopping.txt").exists(), "it holds command lines: gone once read");
         assert_eq!(note, ["Korp: an AgentMux instance (`task dev`), running 9 h", "Naki-2: `node server.js`"]);
         let question = restart_question("0.59.33", Path::new("C:/apps/agentmux-0.59.33"), &note);
         assert!(question.contains("also stops what still runs"), "{question}");
