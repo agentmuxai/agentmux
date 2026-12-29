@@ -176,6 +176,14 @@ pub async fn stopping_of_agents_now() -> Vec<String> {
     tokio::task::spawn_blocking(stopping).await.unwrap_or_default()
 }
 
+/// `status` as an agent is answered it: where it lists what a restart stops, only what agents left running.
+pub async fn for_an_agent(mut status: AppUpdateStatus) -> AppUpdateStatus {
+    if let Some(d) = status.download.as_mut().filter(|d| !d.stopping.is_empty()) {
+        d.stopping = stopping_of_agents_now().await;
+    }
+    status
+}
+
 /// What agents left running now, a line each.
 pub(crate) fn stopping() -> Vec<String> {
     let now = agentmux_common::time::now_ms_u64();
@@ -836,6 +844,14 @@ mod tests {
         assert_eq!(busy(&list), ["b2 (persistent, running)"]);
         list[1].2.shellprocstatus = "done".into();
         assert!(busy(&list).is_empty(), "an agent whose process ended is no longer waited for");
+    }
+
+    #[tokio::test]
+    async fn an_agent_is_not_answered_with_the_commands_in_the_persons_terminals() {
+        let typed = "Terminal: `deploy --token abc`".to_string();
+        let waiting = DownloadStatus { stopping: vec![typed.clone()], ..download("waiting", None) };
+        let answered = for_an_agent(status(Some(waiting))).await.download.unwrap();
+        assert!(!answered.stopping.contains(&typed), "{:?}", answered.stopping);
     }
 
     fn status(download: Option<DownloadStatus>) -> AppUpdateStatus {

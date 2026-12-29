@@ -150,12 +150,13 @@ pub(crate) struct UpdateStatusQuery {
 pub(crate) async fn handle_update_status(
     axum::extract::Query(q): axum::extract::Query<UpdateStatusQuery>,
 ) -> axum::Json<crate::backend::update::check::AppUpdateStatus> {
+    use crate::backend::update::{check, restart::for_an_agent};
     if matches!(q.check.as_deref(), Some("1" | "true")) {
-        if let Ok(status) = crate::backend::update::check::check_now().await {
-            return axum::Json(status);
+        if let Ok(status) = check::check_now().await {
+            return axum::Json(for_an_agent(status).await);
         }
     }
-    axum::Json(crate::backend::update::check::current_status())
+    axum::Json(for_an_agent(check::current_status()).await)
 }
 
 /// Start the upgrade to `version` on the person's word (their own turn, or their own run of `agentmux update`): prompts other
