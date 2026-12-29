@@ -150,8 +150,9 @@ fn try_show_resolved_window(state: &Arc<AppState>, label: &str) -> bool {
                 "[startup-paint] Views reports visible but native HWND is hidden at gate-fire — showing anyway (issue #3028)"
             );
         }
-        crate::ui_tasks::floater_focus::show_window(label, &window);
-        if let Some(host) = browser.host() {
+        let unasked = crate::ui_tasks::floater_focus::show_window(label, &window);
+        // On macOS asking for the page's focus makes its window key, which an agent's floating pane must not.
+        if let Some(host) = browser.host().filter(|_| !(cfg!(target_os = "macos") && unasked)) {
             host.set_focus(1);
         }
     }

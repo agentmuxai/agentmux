@@ -564,6 +564,18 @@ pub(crate) fn ns_window_of_view(view: *mut std::ffi::c_void) -> *mut std::ffi::c
     unsafe { keywin_objc::get(view, b"window\0") }
 }
 
+/// Put the window holding `view` on screen without making it key or bringing the app forward: `Window::show` does
+/// both, and CEF's views have no show-inactive call. False: there is no window to order. UI thread only.
+#[cfg(target_os = "macos")]
+pub(crate) fn order_in_without_key(view: *mut std::ffi::c_void) -> bool {
+    let win = ns_window_of_view(view);
+    if win.is_null() {
+        return false;
+    }
+    unsafe { keywin_objc::send_id(win, b"orderFront:\0", std::ptr::null_mut()) };
+    true
+}
+
 /// The overlay window of pane `block_id`, if registered and one of the app's
 /// windows now (`still_windows`), so it is safe to send it a message.
 #[cfg(target_os = "macos")]
