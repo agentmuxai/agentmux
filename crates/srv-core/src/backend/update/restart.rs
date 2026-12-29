@@ -965,11 +965,26 @@ mod tests {
         assert_eq!(take_install_failure(dir.path(), "0.60.2"), None);
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(take_install_failure(dir.path(), "0.60.2"), None);
-        // The file is the user's to write: the panel gets one short line of it.
-        let long = format!("{}\nsecond line", "x".repeat(500));
+        // The file is the user's to write: the panel gets one line of it, and no more than the longest of ours needs.
+        let long = format!("{}\nsecond line", "x".repeat(5000));
         std::fs::write(&file, serde_json::json!({ "version": "0.60.2", "error": long }).to_string()).unwrap();
         let said = take_install_failure(dir.path(), "0.60.2").unwrap();
-        assert_eq!(said, format!("The install didn't finish: {}", "x".repeat(300)));
+        assert_eq!(said, format!("The install didn't finish: {}", "x".repeat(1000)));
+    }
+
+    /// What a service that systemd starts again is told (the launcher's `upgrade_package`): the commands come last,
+    /// so a cut takes away what the person has to type.
+    #[test]
+    fn the_commands_to_install_it_by_hand_reach_the_person_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("0.60.103");
+        std::fs::create_dir_all(&folder).unwrap();
+        let error = "AgentMux runs as the service agentmux.service, and systemd starts it again as soon as it closes, before \
+                     the new version is installed. Do it yourself in this order: systemctl --user stop agentmux.service; then \
+                     sudo apt install /home/someone/.agentmux/channels/stable/versions/0.60.102/data/updates/0.60.103/AgentMux_0.60.103_amd64.deb; \
+                     then systemctl --user start agentmux.service";
+        std::fs::write(folder.join(INSTALL_RESULT_FILE), serde_json::json!({ "version": "0.60.103", "error": error }).to_string()).unwrap();
+        assert_eq!(take_install_failure(dir.path(), "0.60.103"), Some(format!("The install didn't finish: {error}")));
     }
 
     #[test]
