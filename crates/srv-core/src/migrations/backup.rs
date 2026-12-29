@@ -97,12 +97,38 @@ fn copy_stores(shared_store_path: &Path, identity_store: &Path, data_dir: &Path,
             // srv starts without this one when it can't open it, and no later try could copy it.
             Err(e) if e.damaged && name == "identity-store.db" => {
                 copy_bytes(src, &backup_dir.join(DAMAGED_IDENTITY_STORE))?;
+                if let Some(backups) = backup_dir.parent() {
+                    keep_last_whole_identity_copy(backups)?;
+                }
                 tracing::warn!(error = %e.why, "backup: identity-store.db is damaged; it was copied as it is and the update goes on");
             }
             copied => copied.map_err(|e| std::io::Error::other(e.why))?,
         }
     }
     Ok(())
+}
+
+/// Copies the newest whole `identity-store.db` in the backups out to `backups/identity-store-whole-<ts>.db`. This backup
+/// counts as good although its own copy is damaged, so pruning goes on, and could remove the last whole one by its age.
+/// Pruning removes folders only, so the file stays, also once another database has taken the damaged one's place.
+fn keep_last_whole_identity_copy(backups: &Path) -> std::io::Result<()> {
+    let newest = std::fs::read_dir(backups)?
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let ts: u64 = name.strip_prefix("pre-migration-")?.rsplit_once('-')?.1.parse().ok()?;
+            let copy = entry.path().join("identity-store.db");
+            copy.is_file().then_some((ts, copy))
+        })
+        .max();
+    let Some((ts, copy)) = newest else { return Ok(()) };
+    let kept = backups.join(format!("identity-store-whole-{ts}.db"));
+    if kept.exists() {
+        return Ok(());
+    }
+    let copying = kept.with_extension("db.copying");
+    std::fs::copy(&copy, &copying)?;
+    std::fs::rename(&copying, &kept)
 }
 
 /// The name in a backup of an `identity-store.db` that SQLite can't copy: its bytes, with its `-wal` and `-shm` beside it.
@@ -347,6 +373,26 @@ mod tests {
         let backup = std::fs::read_dir(home.path().join("shared/backups")).unwrap().next().unwrap().unwrap().path();
         assert_eq!(std::fs::read(backup.join(&damaged[0])).unwrap(), std::fs::read(&identity).unwrap());
         assert_eq!(std::fs::read_to_string(backup.join(&damaged[1])).unwrap(), "its log");
+    }
+
+    /// The damaged store lets the backup, and so the pruning, go through. The last whole copy may be older than the age
+    /// limit, since updates stopped for as long as the store was damaged.
+    #[test]
+    fn the_last_whole_copy_of_a_damaged_identity_store_outlives_pruning() {
+        let old = made_ago(&[50 * 24 * 60 * 60, 40 * 24 * 60 * 60]);
+        let (home, data) = home_with(&old);
+        let backups = home.path().join("shared/backups");
+        std::fs::write(backups.join(&old[0]).join("identity-store.db"), "an earlier copy").unwrap();
+        std::fs::write(backups.join(&old[1]).join("identity-store.db"), "the last whole copy").unwrap();
+        damage(&home.path().join("shared/identity-store.db"));
+        // Twice: a later update on the same damaged store finds no whole copy in a folder, and keeps what was saved.
+        for _ in 0..2 {
+            backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).unwrap();
+        }
+        assert!(old.iter().all(|name| !there(home.path(), name)), "old backups are still pruned");
+        let ts = old[1].rsplit_once('-').unwrap().1;
+        let kept = std::fs::read_to_string(backups.join(format!("identity-store-whole-{ts}.db"))).unwrap();
+        assert_eq!(kept, "the last whole copy");
     }
 
     /// Only damage is passed over: a copy that fails for another reason may work at the next try.
