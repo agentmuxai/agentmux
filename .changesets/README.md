@@ -1,6 +1,6 @@
 # Changesets
 
-This directory holds **pending changeset files** — one per PR that wants to
+This folder holds **pending changeset files** — one per PR that wants to
 contribute to the next release. RFC #857 Phase 2 / spec
 `docs/specs/SPEC_MULTI_AGENT_VERSION_COORDINATION_2026_05_15.md`.
 
