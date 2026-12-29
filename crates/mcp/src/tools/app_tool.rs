@@ -649,13 +649,19 @@ mod tests {
         assert!(text.contains("action \"upgrade\""), "{text}");
         assert!(!text.contains("not confirmed"), "nothing unconfirmed to say: {text}");
 
-        // What a restart waits for: agents, or the person's unsaved files.
-        for (why, words) in [("turn", "waiting for agents to finish"), ("unsaved_files", "waiting for the person to save Editor files")] {
+        // What a restart waits for: agents, the person's unsaved files, or their answer about a command in a terminal.
+        for (whys, words) in [
+            (&["turn"][..], &["waiting for agents to finish"][..]),
+            (&["unsaved_files"], &["waiting for the person to save Editor files"]),
+            (&["terminal_work"], &["waiting for the person's answer: a command still runs in a terminal"]),
+            (&["unsaved_files", "terminal_work"], &["save Editor files", "a command also still runs in a terminal"]),
+        ] {
             let mut waiting = st.clone();
             waiting["download"]["state"] = json!("waiting");
             // As a remote answer sends it: the word alone (srv `download_summary`).
-            waiting["download"]["waiting_on"] = json!([{ "why": why }]);
-            assert!(describe_status(&waiting).contains(words), "{why}");
+            waiting["download"]["waiting_on"] = whys.iter().map(|why| json!({ "why": why })).collect();
+            let text = describe_status(&waiting);
+            assert!(words.iter().all(|w| text.contains(w)), "{whys:?}: {text}");
         }
 
         // A restart that was asked for and not confirmed says when and why, from a word and a time (a remote answer's).
