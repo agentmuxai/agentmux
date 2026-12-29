@@ -261,7 +261,8 @@ impl Store {
             .optional()?)
     }
 
-    /// The agent is stopped, archived and tombstoned: mark the row, with the archive's place and hash and what was let go.
+    /// The agent is stopped, archived and tombstoned: mark the row, with the archive's place and hash and what was let go
+    /// (`detached`: for now, the archive's warnings, which say what it left out).
     /// Only a running countdown becomes retired; `false` when it was kept in the meantime.
     pub fn retirement_retired(&self, id: &str, by: &str, archive_path: &str, archive_hash: &str, detached: &[String], now_ms: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();

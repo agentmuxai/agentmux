@@ -197,7 +197,10 @@ export function getPinnedKeys(
     wmap: Record<string, WidgetConfigType>
 ): string[] {
     const hidden = getHiddenKeys(settings);
-    return getSavedPinNames(settings, wmap).filter((id) => !isWidgetHidden(keyOfPinId(id), wmap, settings, hidden));
+    return getSavedPinNames(settings, wmap).filter((id) => {
+        const key = keyOfPinId(id);
+        return wmap[key] != null && !isWidgetHidden(key, wmap, settings, hidden);
+    });
 }
 
 /** A pin whose widget was folded into another, and the pin that takes its place: the Media
@@ -211,6 +214,8 @@ const RETIRED_PINS = new Map<string, string>([
     // open the Drone pane, which opens on Drones.
     ["warden", "drone"],
     ["jobs", "drone"],
+    // The Swarm pane's coming name (docs/specs/SPEC_SWARM_PANE_RENAMED_FLEET_2026_12_21.md) pins today's pane.
+    ["fleet", "swarm"],
 ]);
 
 /** What a retired pin opens its replacement on: a saved Reviews pin opens the Kanban on the cards
@@ -256,7 +261,8 @@ export function pinsToSave(names: string[], settings: Record<string, any>): stri
 export function getSavedPinNames(settings: Record<string, any>, wmap: Record<string, WidgetConfigType>): string[] {
     const pinned: string[] | undefined = settings["widget:pinned"];
     if (pinned !== undefined) {
-        return [...new Set(pinned.map((id) => RETIRED_PINS.get(id) ?? id))].filter((id) => wmap[keyOfPinId(id)] != null);
+        // A pin whose widget isn't loaded right now stays saved: getPinnedKeys keeps it off the bar.
+        return [...new Set(pinned.map((id) => RETIRED_PINS.get(id) ?? id))];
     }
     const grouped = getGroupedChildKeys(wmap);
     return Object.entries(wmap)

@@ -177,6 +177,16 @@ pub fn ended(msg: &str, now: i64) {
     keep_in(store, &row, now);
 }
 
+/// The agent `from` cancels its message `msg`: the entry is ended, so it is sent no more (the scheduler finds it settled), and it is kept so
+/// that the state can still be asked for. `None` for a message that is not from `from`; any state but `cancelled` in the answer says why nothing was cancelled.
+pub fn cancel(from: &str, msg: &str, now: i64) -> Option<jekt_receipts::Status> {
+    let status = jekt_receipts::cancel(from, msg)?;
+    if status.state == "cancelled" {
+        ended(msg, now);
+    }
+    Some(status)
+}
+
 /// `msg` was refused with no receipt to say so (`reason`, when the refusal has one): the ledger says refused, and it is not sent again.
 pub fn refused(msg: &str, reason: Option<&str>, now: i64) {
     jekt_receipts::refused_here(msg, reason, now);

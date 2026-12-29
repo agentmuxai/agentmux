@@ -100,6 +100,14 @@ pub fn peer_key(pairing: &Pairing) -> Option<[u8; 32]> {
     check_offer(&key, &record.signer.seal_pub, &record.signer.seal_sig)
 }
 
+/// The person id the other machine signed in its record of this pairing: what it calls itself. This machine may keep the pairing under
+/// another one (`ops::finish`).
+pub fn announced_person(pairing: &Pairing) -> Option<String> {
+    let signed: wire::Signed = serde_json::from_str(&pairing.seal).ok()?;
+    let (record, key) = wire::open_record(&signed).ok()?;
+    (BASE64.encode(key) == pairing.public_key && record.signer.install_id == pairing.install_id).then_some(record.signer.person_id)
+}
+
 fn message_key(domain: &str, own_secret: [u8; 32], peer_public: &[u8; 32], me: &str, peer: &str) -> Option<LessSafeKey> {
     let shared = MontgomeryPoint(*peer_public).mul_clamped(own_secret).to_bytes();
     // The all-zero result a low-order public key gives is no agreement.

@@ -55,6 +55,10 @@ pub struct Peer {
     /// pairing made before it was kept. What tells one instance of a host that runs several from the others.
     #[serde(default)]
     pub channel: String,
+    /// The host's install id, for a pairing made by that computer's list, with no code
+    /// (`backend::remote_panes::by_list`); empty for one made with a link.
+    #[serde(default)]
+    pub install_id: String,
 }
 
 impl Peer {
@@ -198,11 +202,28 @@ impl Peers {
         self.dir.as_ref().map(|d| d.join(FILE))
     }
 
+    /// The kept peers: none when the file is missing (nothing was ever paired), an error when it is there and can't be read or
+    /// understood. An unreadable file is not an empty one: a save on top of it would write only the one new peer and lose the rest.
+    fn load_checked(&self) -> Result<Vec<Peer>, String> {
+        let Some(path) = self.path() else { return Ok(Vec::new()) };
+        match std::fs::read(&path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| format!("{} can't be understood ({e})", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            Err(e) => Err(format!("{} can't be read ({e})", path.display())),
+        }
+    }
+
+    /// [`Peers::load_checked`] for a display: an unreadable file lists nothing (and says why in the log); nothing is written.
     fn load(&self) -> Vec<Peer> {
-        self.path()
-            .and_then(|p| std::fs::read(p).ok())
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+        self.load_checked().unwrap_or_else(|why| {
+            tracing::warn!(error = %why, "tower: the paired computers could not be read; none are listed, and none is changed");
+            Vec::new()
+        })
+    }
+
+    /// The error for a change refused because the file could not be read, in words for the person.
+    fn unreadable(why: &str) -> String {
+        format!("The list of paired computers could not be read, so it was not changed: {why}")
     }
 
     fn save(&self, peers: &[Peer]) -> Result<(), String> {
@@ -236,7 +257,7 @@ impl Peers {
 
     fn put(&self, peer: Peer) -> Result<(), String> {
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let mut all = self.load_checked().map_err(|why| Self::unreadable(&why))?;
         all.retain(|p| p.id != peer.id);
         all.push(peer);
         self.save(&all)
@@ -245,7 +266,11 @@ impl Peers {
     /// Forget a peer here (its token too). The other computer still lists
     /// this device until its user revokes it.
     pub fn forget(&self, id: &str) -> Result<(), String> {
-        let Some(peer) = self.get(id) else { return Ok(()) };
+        let found = {
+            let _g = self.lock.lock().unwrap();
+            self.load_checked().map_err(|why| Self::unreadable(&why))?.into_iter().find(|p| p.id == id)
+        };
+        let Some(peer) = found else { return Ok(()) };
         // The token first, with no lock held: a keychain delete may wait on
         // the OS asking the user, and must not stall every listing meanwhile.
         // If it fails the entry stays, so Forget can be tried again rather
@@ -258,7 +283,7 @@ impl Peers {
             removed(peer.signing_key_secret())?;
         }
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let mut all = self.load_checked().map_err(|why| Self::unreadable(&why))?;
         all.retain(|p| p.id != id);
         self.save(&all)
     }
@@ -266,9 +291,9 @@ impl Peers {
     /// Record that a peer now answers at `host:port`, if it is still kept (it
     /// may have been forgotten while the request that found it was in
     /// flight: then nothing is written).
-    fn moved_to(&self, id: &str, host: &str, port: u16) {
+    pub(crate) fn moved_to(&self, id: &str, host: &str, port: u16) {
         let _g = self.lock.lock().unwrap();
-        let mut all = self.load();
+        let Ok(mut all) = self.load_checked() else { return };
         let Some(peer) = all.iter_mut().find(|p| p.id == id) else { return };
         (peer.host, peer.port) = (host.to_string(), port);
         let _ = self.save(&all);
@@ -305,6 +330,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         paired_ms: agentmux_common::time::now_ms(),
         computer: key.is_some(),
         channel: String::new(),
+        install_id: String::new(),
     };
     let mut body = serde_json::json!({ "code": link.code, "device_name": device_name });
     if let Some((_, public)) = &key {
@@ -327,7 +353,7 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         let reason = resp.json::<serde_json::Value>().await.ok().and_then(|j| j["reason"].as_str().map(str::to_string));
         if reason.as_deref() == Some("computers_off") {
             return Err(format!(
-                "{} doesn't let other computers watch its agents. Its person can turn on \u{201c}Allow other computers to watch agents here\u{201d} in its Settings.",
+                "{} doesn't let a computer paired by link watch its agents now. Its person can change that there in Settings \u{203a} Paired devices: \u{201c}Allow computers paired by link to watch agents here\u{201d} on, \u{201c}Block every computer\u{201d} off.",
                 if link.hostname.is_empty() { "The other computer" } else { &link.hostname }
             ));
         }
@@ -340,31 +366,48 @@ pub(crate) async fn pair_with(peers: &'static Peers, link: &str, device_name: &s
         channel: reply.channel,
         ..probe
     };
+    keep(peers, peer, reply.token, key.map(|(private, _)| private)).await
+}
+
+/// Keep a new pairing: its token and, for a computer, its signing key in the secret store, then the record. When any of
+/// them can't be written, nothing is left behind for a new entry, and an entry that was already listed under this id
+/// keeps the secrets it held.
+pub(crate) async fn keep(peers: &'static Peers, peer: Peer, token: String, private_key: Option<String>) -> Result<Peer, String> {
     // The keychain writes may wait on the OS asking the user's consent, which
     // can't be cancelled: never on an async worker.
-    let token = reply.token;
     let kept = peer.clone();
     tokio::task::spawn_blocking(move || {
-        let mut secrets = vec![(peer.secret_key(), token)];
-        if let Some((private, _)) = key {
+        // The key before the token: an entry that is connected anew is read token first, so whoever sees the new
+        // token finds the new key.
+        let mut secrets = Vec::new();
+        if let Some(private) = private_key {
             secrets.push((peer.signing_key_secret(), private));
         }
-        let mut written = Vec::new();
+        secrets.push((peer.secret_key(), token));
+        // A connect over a listed entry writes under the same names: what they hold now, to put back should it fail.
+        let listed = peers.get(&peer.id).is_some();
+        let before: Vec<Option<String>> = secrets.iter().map(|(name, _)| peers.tokens.get(name).ok()).collect();
+        let mut written = 0;
         let mut result = Ok(());
         for (name, value) in &secrets {
             result = peers.tokens.put(name, value);
             if result.is_err() {
                 break;
             }
-            written.push(name);
+            written += 1;
         }
         if result.is_ok() {
             result = peers.put(peer.clone());
         }
         if result.is_err() {
-            for name in written {
-                if let Err(d) = peers.tokens.delete(name) {
-                    tracing::warn!(error = %d, "tower: could not remove a secret after a failed pairing");
+            for (at, ((name, _), before)) in secrets.iter().zip(before).enumerate() {
+                let undone = match before {
+                    Some(value) => peers.tokens.put(name, &value),
+                    None if !listed && at < written => peers.tokens.delete(name),
+                    None => Ok(()),
+                };
+                if let Err(e) = undone {
+                    tracing::warn!(error = %e, "tower: could not undo a secret after a failed pairing");
                 }
             }
         }
@@ -540,6 +583,7 @@ mod tests {
             paired_ms: 5,
             computer: false,
             channel: String::new(),
+            install_id: String::new(),
         };
         peers.put(peer.clone()).unwrap();
         // A pairing to watch a peer's agents is kept beside it, and is not Tower's.
@@ -557,6 +601,101 @@ mod tests {
         // doesn't bring it back.
         peers.moved_to("p1", "198.51.100.30", 47901);
         assert!(peers.list().is_empty());
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_saved_over_but_a_missing_one_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let (peers, _) = peers_in(dir.path());
+        let peer = |id: &str| Peer {
+            id: id.into(),
+            hostname: "studio".into(),
+            host: "2001:db8::1".into(),
+            port: 47900,
+            fingerprint: FP.into(),
+            device_id: "d1".into(),
+            paired_ms: 5,
+            computer: false,
+            channel: String::new(),
+            install_id: String::new(),
+        };
+        // Missing means nothing paired yet, and the first pairing is saved.
+        assert!(peers.list().is_empty());
+        peers.put(peer("p1")).unwrap();
+        // The file is damaged: every change is refused, the bytes stay, and the list shows none rather than guessing.
+        let path = dir.path().join(FILE);
+        std::fs::write(&path, b"[ {\"id\": \"p1\", not json").unwrap();
+        let before = std::fs::read(&path).unwrap();
+        assert!(peers.put(peer("p2")).unwrap_err().contains("could not be read"));
+        assert!(peers.forget("p1").unwrap_err().contains("could not be read"));
+        peers.moved_to("p1", "198.51.100.30", 47901);
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the original bytes survive every call");
+        assert!(peers.list().is_empty() && peers.get("p1").is_none());
+        // A file that cannot be opened as a file (a folder in its place) is not an empty list either.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(peers.put(peer("p3")).is_err());
+        assert!(path.is_dir(), "nothing was written over it");
+    }
+
+    /// The secret store, refusing to write the one name set.
+    struct Refusing(std::sync::Arc<MemTokens>, std::sync::Arc<Mutex<Option<String>>>);
+
+    impl Tokens for Refusing {
+        fn put(&self, key: &str, token: &str) -> Result<(), String> {
+            if self.1.lock().unwrap().as_deref() == Some(key) {
+                return Err("refused".into());
+            }
+            self.0.put(key, token)
+        }
+        fn get(&self, key: &str) -> Result<String, String> {
+            self.0.get(key)
+        }
+        fn delete(&self, key: &str) -> Result<(), String> {
+            self.0.delete(key)
+        }
+    }
+
+    /// A connect over a listed entry keeps its id, so its secrets' names: a write that fails, of a secret or of the list,
+    /// leaves what the entry held. A new entry whose write fails leaves nothing.
+    #[tokio::test]
+    async fn a_failed_write_over_a_listed_pairing_leaves_its_key_and_token() {
+        for fails in ["the token", "the list"] {
+            let dir = tempfile::tempdir().unwrap();
+            let tokens = std::sync::Arc::new(MemTokens::default());
+            let refused = std::sync::Arc::new(Mutex::new(None));
+            let store = Box::new(Refusing(tokens.clone(), refused.clone()));
+            let peers: &'static Peers = Box::leak(Box::new(Peers::with_tokens(Some(dir.path().to_path_buf()), store)));
+            let peer = Peer {
+                id: "c1".into(),
+                hostname: "studio".into(),
+                host: "198.51.100.20".into(),
+                port: 47900,
+                fingerprint: FP.into(),
+                device_id: "d1".into(),
+                paired_ms: 5,
+                computer: true,
+                channel: String::new(),
+                install_id: "i1".into(),
+            };
+            super::keep(peers, peer.clone(), "old token".into(), Some("old key".into())).await.unwrap();
+            let held = tokens.0.lock().unwrap().clone();
+
+            match fails {
+                "the token" => *refused.lock().unwrap() = Some(peer.secret_key()),
+                _ => std::fs::write(dir.path().join(FILE), b"not json").unwrap(),
+            }
+            let again = super::keep(peers, peer.clone(), "new token".into(), Some("new key".into())).await;
+            assert!(again.is_err(), "{fails}");
+            assert_eq!(*tokens.0.lock().unwrap(), held, "{fails}");
+
+            let new = Peer { id: "c2".into(), ..peer.clone() };
+            if fails == "the token" {
+                *refused.lock().unwrap() = Some(new.secret_key());
+            }
+            assert!(super::keep(peers, new, "token".into(), Some("key".into())).await.is_err(), "{fails}");
+            assert_eq!(*tokens.0.lock().unwrap(), held, "{fails}: nothing of the new one is left");
+        }
     }
 
     /// Nothing listening: an error that says so, and nothing kept.

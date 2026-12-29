@@ -98,7 +98,9 @@ struct CGRect {
 /// * `pane_rect` — the pane's on-screen rect in PHYSICAL px (same space as
 ///   `AppState::browser_pane_physical_rects`).
 /// * `holes` — overlay rects ALREADY intersected/clipped against
-///   `pane_rect`, physical px, absolute (same origin as `pane_rect`).
+///   `pane_rect`, physical px, absolute (same origin as `pane_rect`), and
+///   no two overlapping (`overlay_holes::without_overlap`): the even-odd
+///   fill draws the page again where two holes meet.
 ///
 /// * `routing` — where the mouse goes while the holes are open (`overlay_holes::mouse_routing`):
 ///   the whole window passes it to the app, or only the pixels of a toast do.

@@ -17,6 +17,133 @@
 
 pub static ISOLATED_AUTH_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// The values some environment variables had, put back when dropped. Take [`ISOLATED_AUTH_ENV_LOCK`] first.
+#[cfg(test)]
+pub(crate) struct EnvRestore(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+#[cfg(test)]
+impl EnvRestore {
+    pub(crate) fn of(keys: &[&'static str]) -> Self {
+        Self(keys.iter().map(|k| (*k, std::env::var_os(k))).collect())
+    }
+}
+
+#[cfg(test)]
+impl Drop for EnvRestore {
+    fn drop(&mut self) {
+        for (key, value) in &self.0 {
+            match value {
+                Some(v) => std::env::set_var(key, v),
+                None => std::env::remove_var(key),
+            }
+        }
+    }
+}
+
+/// Runs the calling test in a copy of the test program, for a test that changes what the whole process reads (the channel,
+/// the cloud gateway) or the control group it is in, or that such a change would break: the tests of one program run side
+/// by side. `true` in the shared program, where the copy has run the test and passed, so the caller returns. `false` in
+/// the copy, which goes on.
+pub fn ran_in_own_process() -> bool {
+    const INSIDE: &str = "AGENTMUX_TEST_IN_OWN_PROCESS";
+    // The test runner names each test's thread after the test.
+    let name = std::thread::current().name().expect("a test's thread").to_string();
+    if std::env::var(INSIDE).is_ok_and(|inside| inside == name) {
+        return false;
+    }
+    // Not what another test has set just now.
+    let ran = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name.as_str(), "--exact"])
+        .env(INSIDE, &name)
+        .env_remove("AGENTMUX_CHANNEL")
+        .env_remove(crate::muxbus::gateway::ENV_VAR)
+        .output()
+        .unwrap();
+    let said = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert!(ran.status.success() && said.contains("1 passed"), "{name}, in a program of its own:\n{said}");
+    true
+}
+
+static OWN_FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+/// How the name of such a folder starts.
+const OWN_FOLDER_PREFIX: &str = "agentmux-test-";
+
+/// Gives this test program an AgentMux folder and a home of its own, so that a test that names none never gets the machine's: an
+/// AgentMux that runs there holds its locks and changes its files, and a test would write into the person's settings, notes and
+/// logins. Each test program calls it before its tests start (`own_folder_test_init.rs`). A folder named from outside stays. All of
+/// it is removed when the program ends.
+pub fn use_an_own_agentmux_folder() {
+    // A test of the person's real keychain is run by hand, and macOS finds the keychain through the home.
+    let own_home = !crate::identity::secret_store::stand_in::real_is_asked_for();
+    if !own_home {
+        name_the_home(dirs::home_dir());
+    }
+    // A copy of a test program that a test starts keeps its parent's, which goes with the parent: the copy may be killed.
+    let parents = std::env::var_os("AGENTMUX_DATA_HOME").is_some_and(|f| std::path::Path::new(&f).file_name().is_some_and(|n| n.to_string_lossy().starts_with(OWN_FOLDER_PREFIX)));
+    if parents {
+        if own_home {
+            name_the_home(std::env::var_os("HOME").map(std::path::PathBuf::from));
+        }
+        return;
+    }
+    let named = |var: &str| std::env::var_os(var).is_some_and(|v| !v.is_empty());
+    let own_root = !named("AGENTMUX_HOME_OVERRIDE") && !named("AGENTMUX_DATA_HOME");
+    // What the AgentMux this runs in tells its agents: where it answers, its logs, and the account's folder.
+    for var in ["AGENTMUX_LOCAL_URL", "AGENTMUX_AUTH_KEY", "AGENTMUX_AGENT_TOKEN", "AGENTMUX_LOG_DIR", "CLAUDE_CONFIG_DIR", "CODEX_HOME"] {
+        std::env::remove_var(var);
+    }
+    if !own_root && !own_home {
+        return;
+    }
+    let started = agentmux_common::time::now_ms();
+    let folder = OWN_FOLDER.get_or_init(|| std::env::temp_dir().join(format!("{OWN_FOLDER_PREFIX}{}-{started}", std::process::id())));
+    extern "C" {
+        fn atexit(at_exit: extern "C" fn()) -> std::ffi::c_int;
+    }
+    extern "C" fn remove() {
+        if let Some(folder) = OWN_FOLDER.get() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+    unsafe { atexit(remove) };
+    if own_root {
+        std::env::set_var("AGENTMUX_DATA_HOME", folder);
+    }
+    if own_home {
+        use_an_own_home(&folder.join("home"));
+    }
+}
+
+/// Where this test program's home is, for all that asks `agentmux_common::home`. Windows answers for the account, whatever a variable
+/// says.
+fn name_the_home(home: Option<std::path::PathBuf>) {
+    if let Some(home) = home {
+        agentmux_common::home::name_for_tests(&home).for_all_tests();
+    }
+}
+
+fn use_an_own_home(home: &std::path::Path) {
+    // Rust's own tools keep their place in the real home, for a test that builds something.
+    for (var, dir) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+        let real = dirs::home_dir().map(|h| h.join(dir)).filter(|d| d.is_dir());
+        if let (None, Some(real)) = (std::env::var_os(var), real) {
+            std::env::set_var(var, real);
+        }
+    }
+    std::fs::create_dir_all(home).expect("a home for the tests");
+    // As the system names it: on macOS the temp folder is behind a link, and on Windows it may be spelled in its short form.
+    let home = home.canonicalize().expect("the home just made");
+    let home = std::path::PathBuf::from(crate::backend::fs_ops::platform::display_path(&home));
+    std::env::set_var("HOME", &home);
+    if cfg!(windows) {
+        std::env::set_var("USERPROFILE", &home);
+    }
+    name_the_home(Some(home));
+    for var in ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"] {
+        std::env::remove_var(var);
+    }
+}
+
 /// A `WpsClient` that records every event it's sent, for tests asserting a
 /// `Broker::publish` call actually fired (and with what event name/scopes) —
 /// e.g. the `agent:memory:changed:{agent_id}` events
@@ -194,8 +321,17 @@ pub(crate) fn fake_app_server_binary() -> &'static std::path::PathBuf {
     })
 }
 
+/// Keeps a second subscriber, one that wants nothing, registered for the rest of the process. While `tracing` knows
+/// only one, it decides whether a log line is wanted from the default subscriber of the thread that reaches the line
+/// first, and keeps that answer for every thread: a test on a thread with none then switches the line off for the one
+/// that captures it. With two, it asks every registered subscriber.
+fn ask_every_subscriber_about_a_log_line() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+}
+
 /// Runs `f` with every tracing event, down to trace, written to a string, and returns it: for tests that a marker
-/// string never reaches the log.
+/// string never reaches the log. What tests on other threads log at the same time does not change it.
 pub fn captured_log(f: impl FnOnce()) -> String {
     use std::sync::{Arc, Mutex};
     #[derive(Clone, Default)]
@@ -215,9 +351,27 @@ pub fn captured_log(f: impl FnOnce()) -> String {
             self.clone()
         }
     }
+    ask_every_subscriber_about_a_log_line();
     let out = Capture::default();
     let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_ansi(false).with_max_level(tracing::Level::TRACE).finish();
     tracing::subscriber::with_default(subscriber, f);
     let bytes = out.0.lock().unwrap().clone();
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::captured_log;
+
+    #[test]
+    fn a_line_first_reached_on_a_thread_that_captures_nothing_is_still_captured() {
+        fn line() {
+            tracing::info!("reached by both threads");
+        }
+        let log = captured_log(|| {
+            std::thread::spawn(line).join().unwrap();
+            line();
+        });
+        assert_eq!(log.matches("reached by both threads").count(), 1, "{log}");
+    }
 }

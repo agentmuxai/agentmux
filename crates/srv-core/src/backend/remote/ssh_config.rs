@@ -19,7 +19,7 @@ pub(super) const MAX_INCLUDE_DEPTH: usize = 8;
 
 /// The plain `Host` names in the user's ssh config, sorted, each once.
 pub fn hosts() -> Vec<String> {
-    let Some(ssh_dir) = dirs::home_dir().map(|h| h.join(".ssh")) else {
+    let Some(ssh_dir) = agentmux_common::home::dir().map(|h| h.join(".ssh")) else {
         return Vec::new();
     };
     hosts_in(&ssh_dir.join("config"), &ssh_dir)
@@ -105,7 +105,7 @@ pub(super) fn is_plain_name(name: &str) -> bool {
 /// `ssh_dir`, and a `*` in the last part matches any run of characters there.
 pub(super) fn expand_include(pattern: &str, ssh_dir: &Path) -> Vec<PathBuf> {
     let path = match pattern.strip_prefix("~/") {
-        Some(rest) => match dirs::home_dir() {
+        Some(rest) => match agentmux_common::home::dir() {
             Some(home) => home.join(rest),
             None => return Vec::new(),
         },
@@ -163,7 +163,7 @@ mod tests {
             dir.path(),
             "config",
             "# a comment\n\
-             Host area54 starpower\n\
+             Host atrium stockroom\n\
              \x20 HostName 10.0.0.5\n\
              Host=prod/web\n\
              host db+replica \"two words\"\n\
@@ -182,14 +182,14 @@ mod tests {
             hosts_in(&config, dir.path()),
             [
                 "alpha",
-                "area54",
+                "atrium",
                 "beta",
                 "box",
                 "db+replica",
                 "delta",
                 "gamma",
                 "prod/web",
-                "starpower"
+                "stockroom"
             ]
         );
     }

@@ -54,7 +54,7 @@ Agents: yes. Surfaces: desktop, web.
 | Link | Opens |
 |---|---|
 | `agentmux://memory` | Mind |
-| `agentmux://memory/<section>?agent=<id>` | `skills` (Skills), `global` (Workspace instructions), `personal` (Agent memory), `dreams` (Dreams), `pollination` (Pollination), `conversation-history` (Conversation history), `history` (Dreams: history dream), `metrics` (Dreams: metrics). An agent may name only itself |
+| `agentmux://memory/<section>?agent=<id>` | `global` (Workspace instructions), `personal` (Agent memory), `skills` (Skills), `dreams` (Dreams), `pollination` (Pollination), `conversation-history` (Conversation history), `history` (Dreams: history dream), `metrics` (Dreams: metrics). An agent may name only itself |
 
 ## Kanban (`kanban`)
 
@@ -80,13 +80,13 @@ Agents: yes. Surfaces: desktop, web.
 | `agentmux://factory/new` | New factory |
 | `agentmux://factory/setup` | Set up a factory |
 
-## Swarm (`swarm`)
+## Fleet (`swarm`)
 
 Agents: yes. Surfaces: desktop, web.
 
 | Link | Opens |
 |---|---|
-| `agentmux://swarm` | Swarm |
+| `agentmux://swarm` | Fleet |
 | `agentmux://swarm/<section>` | `supervisor` (Supervisor), `broadcast` (Broadcast) |
 
 ## Audit (`audit`)

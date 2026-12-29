@@ -5,7 +5,6 @@
 
 import { setActiveBlockInStack, type NodeModel } from "@/layout/index";
 import { findNode } from "@/layout/lib/layoutNode";
-import { closeAgentTab } from "./close-agent-tab";
 
 /**
  * Chrome half of the agent pane — the header, tab strip and progress-bar
@@ -82,33 +81,14 @@ export function buildAgentPaneChromeModel(anchorBlockId: string, nodeModel: Node
         // cross-fade. See SPEC_PANE_TAB_SWITCH_CHROME_STABILITY_2026_09_07.md.
         if (stack.includes(targetBlockId)) setActiveBlockInStack(layoutModel, node.id, targetBlockId);
     };
-    // × on a tab (also middle-click, via PaneTabStrip's onMouseDown).
-    // closeAgentTab closes the block like closeBlockInStack does (pop it out
-    // and activate the neighbor; last member closes the pane), with one exception: the last
-    // tab of THIS pane holding a loaded agent is swapped for a fresh My
-    // Agents tab instead of closing the pane
-    // (SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §2).
-    //
-    // No reveal gate on the ordinary close paths — same reasoning as
-    // handleTabSwitch: that node's own AgentPaneChrome (if it's an agent
-    // pane) is mounted for the pane's whole life and never remounts on a
-    // switch, so a gate would only hide content already covered by its own
-    // ready-gate cross-fade. See SPEC_PANE_TAB_SWITCH_CHROME_STABILITY_2026_09_07.md.
-    // The picker swap holds its own gate (see close-agent-tab.ts).
-    const handleTabClose = (targetBlockId: string) => {
-        void closeAgentTab({ layoutModel, ownNodeId: nodeModel.nodeId, blockId: targetBlockId });
-    };
     // No progress-bar slot here: the shared chrome renders it on every pane
     // and hands it to whichever view model is active (PaneChrome.tsx), so an
     // agent tab in a pane that started as another view type gets it too.
     return {
-        // Both return true ("handled"): the strip's tabs are this pane's own stack members.
+        // Returns true ("handled"): the strip's tabs are this pane's own stack members. No `onClose`: a tab's × is
+        // the pane's ordinary `closeBlockInStack` (pane-chrome-hooks.ts), so the last tab closes the pane.
         onActivate: (id: string) => {
             handleTabSwitch(id);
-            return true;
-        },
-        onClose: (id: string) => {
-            handleTabClose(id);
             return true;
         },
         rootClass: "agent-pane-stack",

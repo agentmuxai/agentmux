@@ -26,5 +26,5 @@ export const SWARM_SECTIONS: PaneSections<SwarmSection> = {
     ],
 };
 
-/** The pane's title: the Swarm. */
-export const SWARM_TITLE = "Swarm";
+/** The pane's title. */
+export const SWARM_TITLE = "Fleet";

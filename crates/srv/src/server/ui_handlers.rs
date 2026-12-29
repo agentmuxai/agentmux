@@ -3,8 +3,9 @@
 
 //! Agent-facing UI automation (`UIScreenshot` / `UIClick` / `UIQuery`, and
 //! the browser-pane deep-control tools `BrowserNavigate` / `BrowserBack` /
-//! `BrowserForward` / `BrowserReload` / `BrowserEval` / `BrowserDispatchKey`
-//! / `BrowserFocusElement` / `BrowserFocusInfo`) — proxies to the paired CEF
+//! `BrowserForward` / `BrowserReload` / `BrowserDispatchKey` /
+//! `BrowserFocusElement` / `BrowserFocusInfo`; a script is `browser_look.rs`'s)
+//! — proxies to the paired CEF
 //! host's `/agentmux/browser/*` CDP routes (`crates/cef/src/browser_api/`).
 //! See docs/specs/SPEC_AGENT_BROWSER_PANE_DEEP_CONTROL_2026_09_20.md for the
 //! browser-pane tools' own design (they additionally require the caller's
@@ -40,7 +41,7 @@ use base64::Engine as _;
 use serde_json::json;
 
 use agentmux_common::api_types::{
-    UiAutomationAuth, UiBrowserDispatchKeyRequest, UiBrowserEvalRequest, UiBrowserFocusElementRequest,
+    UiAutomationAuth, UiBrowserDispatchKeyRequest, UiBrowserFocusElementRequest,
     UiBrowserFocusInfoRequest, UiBrowserHistoryRequest, UiBrowserNavigateRequest, UiBrowserOpenRequest, UiClickRequest,
     UiQueryRequest, UiScreenshotRequest, UiScreenshotResponse,
 };
@@ -256,6 +257,10 @@ fn prune_old_screenshots(dir: &std::path::Path) {
     }
 }
 
+/// How long the host may take over a picture. The whole of a heavy page is laid out again and scanned for secrets,
+/// which the shared client's 10 s cuts off part way. The MCP client waits a little longer.
+const SCREENSHOT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// `POST /api/v1/ui/screenshot` — backs the `UIScreenshot` MCP tool.
 /// Captures a PNG clipped to the caller's own pane, writes it to
 /// `<mux_data_dir>/tmp/ui-screenshots/<uuid>.png`, and returns both the
@@ -274,7 +279,8 @@ pub(crate) async fn handle_ui_screenshot(
         Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
     };
 
-    let host_resp = match proxy_to_host(&state, &host, "screenshot", json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region, "canvas": req.canvas, "scale": req.scale })).await {
+    let asked = json!({ "block_id": block_id, "full_page": req.full_page, "region": req.region, "canvas": req.canvas, "scale": req.scale });
+    let host_resp = match proxy_to_host_timeout(&state, &host, "screenshot", asked, Some(SCREENSHOT_WAIT)).await {
         Ok(v) => v,
         Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
     };
@@ -494,7 +500,7 @@ pub(crate) async fn handle_ui_browser_navigate(
     if let Err(resp) = sent {
         return resp;
     }
-    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, url = %req.url, "[ui-automation] browser navigate");
+    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, url = %crate::server::browser_identity::address_for_log(&state, &block_id, &req.url), "[ui-automation] browser navigate");
     log().record(&state);
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
@@ -570,60 +576,6 @@ pub(crate) async fn handle_ui_browser_reload(
     tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, "[ui-automation] browser reload");
     note(&block_id, &req.auth.agent_id, Kind::Reload).record(&state);
     (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
-}
-
-/// `POST /api/v1/ui/browser/eval` — backs `BrowserEval`. Returns the
-/// host's `{result, type, exception}` shape verbatim under `data`, same
-/// passthrough pattern `handle_ui_query` uses for `matches`.
-pub(crate) async fn handle_ui_browser_eval(
-    State(state): State<AppState>,
-    caller: Option<axum::Extension<crate::server::caller::Caller>>,
-    Json(req): Json<UiBrowserEvalRequest>,
-) -> impl IntoResponse {
-    let block_id = match target_block_id(&state, caller.as_deref(), &req.auth, req.pane.as_deref()) {
-        Ok(b) => b,
-        Err((code, e)) => return err_response(code, e),
-    };
-    if let Err(resp) = refuse_on_driven_pane(
-        &state, note(&block_id, &req.auth.agent_id, Kind::Eval), &block_id,
-        "Browser's eval action",
-        "Browser's snapshot action to read the page, and its click, fill, select and check actions to act on it",
-    ) {
-        return resp;
-    }
-    let host = match get_host_ipc(&state).await {
-        Ok(h) => h,
-        Err(e) => return err_response(StatusCode::SERVICE_UNAVAILABLE, e),
-    };
-    let host_resp = match proxy_to_host(
-        &state,
-        &host,
-        "eval",
-        json!({
-            "block_id": block_id,
-            "script": req.script,
-            "await_promise": req.await_promise.unwrap_or(false),
-        }),
-    )
-    .await
-    {
-        Ok(v) => v,
-        Err(e) => return err_response(StatusCode::BAD_GATEWAY, e),
-    };
-    if host_resp.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-        let err = host_resp
-            .get("error")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown host error")
-            .to_string();
-        return err_response(StatusCode::BAD_REQUEST, err);
-    }
-    tracing::info!(agent_id = %req.auth.agent_id, block_id = %block_id, "[ui-automation] browser eval");
-    let data = host_resp
-        .get("data")
-        .cloned()
-        .unwrap_or(json!({ "result": null, "type": "undefined", "exception": null }));
-    (StatusCode::OK, Json(json!({ "ok": true, "data": data }))).into_response()
 }
 
 /// `POST /api/v1/ui/browser/dispatch_key` — backs `BrowserDispatchKey`.
@@ -790,7 +742,7 @@ pub(crate) async fn handle_ui_browser_open(
     crate::server::browser_owner::record(&result.block_id, &req.auth.agent_id);
     crate::server::pane_openers::note_docked(opener.as_deref(), &result, floating);
     tracing::info!(
-        agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %url, browsing_as = %browsing_as, from_container = grant.is_some(),
+        agent_id = %req.auth.agent_id, own_block = %own, pane = %result.block_id, url = %crate::server::browser_identity::address_for_log(&state, &result.block_id, url), browsing_as = %browsing_as, from_container = grant.is_some(),
         "[ui-automation] browser open (agent-owned)"
     );
     // An id is only returned for a pane a window drew: one docked in a tab nobody shows has no page, and every call on it fails (#49722).
@@ -1036,8 +988,8 @@ pub(crate) async fn handle_ui_browser_wait_for(
 
 /// On a browser pane an agent drives (opened with `OpenBrowser`), refuse the
 /// general-purpose routes that could submit, send or delete without the
-/// approval banner (spec §5.4): arbitrary script, clicks by CSS selector,
-/// and the keys that press buttons. The reference tools do the same work
+/// approval banner (spec §5.4): clicks by CSS selector and the keys that press
+/// buttons. The reference tools do the same work
 /// with the approval check in front of committing clicks.
 /// A refusal goes in the pane's action log as `log`.
 #[allow(clippy::result_large_err)]
@@ -1258,6 +1210,7 @@ pub(crate) async fn handle_ui_browser_act(
             "approved": approved.is_some(),
             "approved_as": approved,
             "point": req.point,
+            "opened_sites": crate::server::browser_allowlist::opened_for(&block_id),
         })
     };
     let first = match proxy_value(&state, "act", body(None), std::time::Duration::from_secs(20)).await {

@@ -22,11 +22,14 @@
 
 import { atoms, getApi } from "@/store/global";
 import { sleep } from "@/util/util";
-import { WorkspaceService } from "@/app/store/services";
 import { isSelfRelease } from "./pane-self-release";
-import { paneTearOffOf } from "./pane-tearoff";
+import { paneDragPayload, paneTearOffOf } from "./pane-tearoff";
 import { tearOffPane } from "./tear-off-pane";
+import { tearOffTabToWindow } from "./tear-off-tab";
+import { takenByAnotherWindow } from "./tab-handover";
+import { mayTearOff } from "./tab-leaving";
 import { getCurrentDragPayload, setCurrentDragPayload, type DragItemPayload } from "./drag-payload";
+import { isTabHeldInWindow, takeTabBarTearOff } from "./drag-payload";
 import { handlePaneTabDragEnd } from "./pane-tab-tearoff";
 import { Logger } from "@/util/logger";
 import { openTearOffWindow } from "./tear-off-pool-helper";
@@ -132,7 +135,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             endSession();
             Logger.info("dnd:cross", "drag fallback fired: button released outside window (OLE dragend not received)");
             getApi().releaseDragCapture().catch(() => {});
-            await handleCrossWindowDragEnd(payload, windowLabelRef);
+            await handleFallbackRelease(payload, windowLabelRef);
         };
 
         // Cursor left our WebView2 window — arm the fallback.
@@ -175,7 +178,7 @@ function CrossWindowDragMonitor(): JSX.Element {
             });
 
             if (!payload) {
-                endLiveFollow(getApi());
+                endPictureOfNoDrag();
                 return;
             }
             if ((await abandonedByEscape(dragSession, e.dataTransfer?.dropEffect)) || abandonedByStall()) return;
@@ -230,6 +233,25 @@ function abandonedByStall(): boolean {
     return true;
 }
 
+// The fallback's release, while it is handled: its own dragend can arrive late, with nothing left to drag, and must
+// not end the picture, which says where the window opens.
+let fallbackHasRelease = false;
+
+async function handleFallbackRelease(payload: DragItemPayload, sourceWindow: string | null) {
+    fallbackHasRelease = true;
+    try {
+        await handleCrossWindowDragEnd(payload, sourceWindow);
+    } finally {
+        fallbackHasRelease = false;
+    }
+}
+
+/** A dragend with no payload: nothing is dragged any more, so its picture goes, unless a release still needs it. */
+function endPictureOfNoDrag() {
+    const tabBarHasIt = takeTabBarTearOff();
+    if (!tabBarHasIt && !fallbackHasRelease) endLiveFollow(getApi());
+}
+
 async function handleCrossWindowDragEnd(
     payload: DragItemPayload,
     sourceWindow: string | null,
@@ -268,16 +290,20 @@ async function handleCrossWindowDragEnd(
 
     if (payload.kind === "tile") {
         // The whole pane goes: every tab of its stack, not only the visible
-        // one (the host's drag session still only needs the visible block).
+        // one, both when it tears off and when another window takes it.
         const tearOff = paneTearOffOf(payload.node);
         if (!tearOff) {
             endLiveFollow(api);
             return;
         }
-        dragPayloadForApi = { blockId: tearOff.blockId };
+        dragPayloadForApi = paneDragPayload(tearOff);
         tearOffMembers = tearOff.members;
         dragType = "pane";
     } else {
+        if (await takenByAnotherWindow(payload.tabId)) {
+            endLiveFollow(api);
+            return;
+        }
         dragPayloadForApi = { tabId: payload.tabId };
         dragType = "tab";
     }
@@ -305,12 +331,13 @@ async function handleCrossWindowDragEnd(
             await sleep(50);
             await performCrossWindowDrop(dragType, dragPayloadForApi, workspace.oid, activeTabId);
             await api.completeCrossDrag(dragId, targetWindow, cursorPoint.x, cursorPoint.y);
-        } else if (!targetWindow) {
-            await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace.oid, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
+        } else if (!targetWindow && !isTabHeldInWindow(payload)) {
+            await performTearOff(dragType, dragPayloadForApi, tearOffMembers, workspace, activeTabId, cursorPoint.x, cursorPoint.y, grabOffsetSnapshot, sourceWindow);
             await api.completeCrossDrag(dragId, null, cursorPoint.x, cursorPoint.y);
             try { await api.releaseDragCapture(); } catch {}
         } else {
-            // Released over its own window: the layout's drop handler has placed the pane (or nothing happens).
+            // Released over its own window (the layout's drop handler has placed the pane, or nothing happens),
+            // or a window tab held in it.
             endLiveFollow(api);
             await api.cancelCrossDrag(dragId);
         }
@@ -339,7 +366,7 @@ async function performTearOff(
     dragType: "pane" | "tab",
     payload: { blockId?: string; tabId?: string },
     members: string[],
-    sourceWsId: string,
+    source: Workspace,
     sourceTabId: string,
     screenX: number,
     screenY: number,
@@ -347,6 +374,7 @@ async function performTearOff(
     sourceWindowLabel: string | null = null,
 ) {
     const api = getApi();
+    const sourceWsId = source.oid;
     if (dragType === "pane" && payload.blockId) {
         // Phase 2 of SPEC_FLOATING_PANE_TEAROFF_2026_05_11.md (issue #1077): tearing a pane out spawns a floating
         // CHILD window of the source instance, NOT a new full instance (tear-off-pane.ts). Tab tear-off (the
@@ -368,11 +396,11 @@ async function performTearOff(
                 }).catch(() => {}),
         });
     } else if (dragType === "tab" && payload.tabId) {
+        if (!(await mayTearOff(payload.tabId))) return;
         // The window's picture, taken before the drag; any wait overlaps
         // TearOffTab. SPEC_TEAROFF_PAINT_LATENCY §4 3.1.
         const snapshotTaken = takeWindowTabSnapshot(payload.tabId);
-        const newWsId = await WorkspaceService.TearOffTab(payload.tabId, sourceWsId);
-        if (newWsId) {
+        await tearOffTabToWindow(payload.tabId, source, async (newWsId) => {
             // Tab anchor: convert grab-offset-in-tab to a screen point
             // so the new window's first tab lands under the cursor at
             // the same offset (no teleport on handoff).
@@ -412,7 +440,7 @@ async function performTearOff(
                 tabAnchorY,
                 await snapshotTaken,
             );
-        }
+        });
     }
 }
 

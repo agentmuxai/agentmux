@@ -10,6 +10,7 @@ import { createEffect, createMemo, createSignal, For, Show, type JSX } from "sol
 
 import { Button, TextArea } from "@/app/element/ui";
 import { writeText } from "@/util/clipboard";
+import { isLinux } from "@/util/platformutil";
 import type { KeyboardEdit } from "./keyboard-section-parts";
 import { exportText, mergeImport, parseImport, previewImport, previewText } from "./keyboard-transfer-state";
 
@@ -87,7 +88,9 @@ export function KeyboardTransfer(p: { edit: KeyboardEdit }): JSX.Element {
             () => setNote(t("settingsTransfer.copied", { count: entries.length })),
             () => {
                 setManual(text);
-                setNote(t("settingsTransfer.copyFailed", { count: entries.length }));
+                // The clipboard is the page's computer's; only Linux needs a tool installed for it.
+                const failed = isLinux() ? "settingsTransfer.copyFailed.linux" : "settingsTransfer.copyFailed";
+                setNote(t(failed, { count: entries.length }));
             }
         );
     };

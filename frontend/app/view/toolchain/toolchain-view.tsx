@@ -21,7 +21,7 @@ import { getApi } from "@/store/global";
 import { CORE_TOOLS, LOCAL_MODEL_TOOLS, cliCommandForPlatform, currentPlatform, rowIconClass, type CoreTool } from "@/app/store/toolchain-catalog";
 import { getProviderList } from "@/app/view/agent/providers";
 import { museSandboxSetupNeeded, refreshMuseSandbox } from "@/app/view/agent/defaults/muse-sandbox-store";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { checkProviderInstalled, invalidateInstallCheck, onInstallCheckInvalidated } from "@/app/view/agent/install-check-cache";
 import { resolveDrift } from "@/app/view/agent/providers/version-drift";
 import { ensureCapability, getCapability, watchCapability } from "@/app/store/toolchain-capabilities";
@@ -31,6 +31,8 @@ import { CliDiskSpace } from "./CliDiskSpace";
 import { ProviderUpdateInline } from "./ProviderUpdateInline";
 import { ProviderUninstallInline } from "./ProviderUninstallInline";
 import { UsePathToggle } from "./UsePathToggle";
+import { PacksSection, packsMatching } from "./packs/PacksSection";
+import { packs, refreshPacks, startPacks } from "./packs/packs-store";
 import { toolNotes, toolStatus } from "./toolchain-status";
 import "./toolchain-view.scss";
 import { Button, Card, CardGrid, EmptyState, FilterInput, IconButton, Pill, SectionHeader } from "@/app/element/ui";
@@ -292,7 +294,7 @@ function startProbes(s: ToolchainState): void {
     // comparison immediately, and the upstream column fills in later or
     // not at all.
     void checkLatestVersions(s, { auto: true });
-    if (isWindows()) void refreshMuseSandbox();
+    if (srvOnWindows()) void refreshMuseSandbox();
     // Background-poll liveness tools (docker) so this view self-heals —
     // e.g. reflects "user just started Docker Desktop" — within a few
     // seconds, with no manual refresh needed.
@@ -304,10 +306,11 @@ function startProbes(s: ToolchainState): void {
 
 async function refresh(s: ToolchainState): Promise<void> {
     s.setRefreshing(true);
+    void refreshPacks();
     s.rows.forEach((_, i) => s.setRows(i, { loading: true, found: false, version: undefined }));
     try {
         await Promise.all([
-            ...(isWindows() ? [refreshMuseSandbox()] : []),
+            ...(srvOnWindows() ? [refreshMuseSandbox()] : []),
             ...s.rows.map((_, i) => probe(s, i, { force: true })),
         ]);
     } finally {
@@ -423,7 +426,8 @@ function nothingMatches(s: ToolchainState): boolean {
         s.filter() !== "" &&
         toolKeys(s, "core").length === 0 &&
         toolKeys(s, "local").length === 0 &&
-        toolKeys(s, "provider").length === 0
+        toolKeys(s, "provider").length === 0 &&
+        packsMatching(s.filter()).length === 0
     );
 }
 
@@ -622,9 +626,13 @@ function renderEnvironment(s: ToolchainState): JSX.Element {
 
 /** `zoom`: the pane's zoom (`term:zoom`), applied to the whole view; 1 when not given. */
 export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element {
+    const packUpdates = () => packs().filter((p) => p.newer).length;
     const s = createToolchainState();
     syncLivenessRows(s);
-    onMount(() => startProbes(s));
+    onMount(() => {
+        startProbes(s);
+        startPacks();
+    });
 
     return (
         <div class="toolchain-view ui-density-compact" style={{ zoom: props.zoom?.() ?? 1 }}>
@@ -636,6 +644,11 @@ export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element 
                 <Show when={s.behindCount() > 0}>
                     <Pill tone="warn" icon="circle-up" title={t("toolchain.behindTip")}>
                         {t("toolchain.behind", { count: s.behindCount() })}
+                    </Pill>
+                </Show>
+                <Show when={packUpdates() > 0}>
+                    <Pill tone="warn" icon="circle-up" title={t("toolchain.packs.updatesTip")}>
+                        {t("toolchain.packs.updates", { count: packUpdates() })}
                     </Pill>
                 </Show>
                 <FilterInput class="ui-card-section-filter" value={s.filter()} onInput={s.setFilter} placeholder={t("toolchain.filter")} />
@@ -660,6 +673,7 @@ export function ToolchainView(props: { zoom?: () => number } = {}): JSX.Element 
                 {group(s, t("toolchain.group.core"), () => toolKeys(s, "core"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
                 {group(s, t("toolchain.group.local"), () => toolKeys(s, "local"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
                 {group(s, t("toolchain.group.agentClis"), () => toolKeys(s, "provider"), (key) => toolCard(s, key), (key) => toolDetail(s, key))}
+                <PacksSection filter={s.filter} openKey={s.openKey} setOpenKey={s.setOpenKey} />
                 <Show when={nothingMatches(s)}>
                     <EmptyState>{t("toolchain.noMatch", { filter: s.filter() })}</EmptyState>
                 </Show>

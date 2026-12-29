@@ -27,6 +27,11 @@ struct Starting {
 }
 
 fn starting_agent() -> Starting {
+    starting_agent_under(None)
+}
+
+/// [`starting_agent`], with its pane registered as `name` where that is not the slug a sender writes to.
+fn starting_agent_under(name: Option<&str>) -> Starting {
     let mut state = test_state();
     state.reactive_handler = Box::leak(Box::new(crate::backend::reactive::handler::ReactiveHandler::new()));
     let (controller, asked, deliveries) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
@@ -46,7 +51,8 @@ fn starting_agent() -> Starting {
     state.mstore.agent_def_insert(&mut def).unwrap();
     let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
     state.mstore.insert(&mut block).unwrap();
-    state.reactive_handler.register_agent_full(&slug, &block.oid, None, 0, None, Some(&uid), "test").unwrap();
+    let registered = name.map_or_else(|| slug.clone(), |name| format!("{name}-{slug}"));
+    state.reactive_handler.register_agent_full(&registered, &block.oid, None, 0, None, Some(&uid), "test").unwrap();
     testing::without_controller(&block.oid);
     Starting { state, uid, slug, block_id: block.oid, controller, asked, deliveries }
 }
@@ -128,6 +134,92 @@ async fn a_message_sent_while_the_pane_has_no_controller_is_held_until_it_regist
     assert_eq!(t.deliveries.lock().unwrap().len(), 1);
 }
 
+/// The pane registers after the name lookup found nobody: the delivery by UID finds it, with no controller yet. That is
+/// an agent starting, so the message is held, not answered with the error, and delivered once.
+#[tokio::test]
+async fn a_message_that_reaches_the_pane_by_uid_before_its_controller_is_held_and_delivered_once() {
+    let t = starting_agent_under(Some("pane"));
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-uid")).await;
+    assert_eq!(v["held"], true, "{v}");
+    assert_eq!(v["held_reason"], "starting", "{v}");
+    assert_eq!(attempts(&t, "req-uid"), Some(0));
+    assert!(t.deliveries.lock().unwrap().is_empty());
+
+    t.controller.store(true, Ordering::SeqCst);
+    testing::controller_arrived(&t.block_id);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.contains(&("req-uid".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1);
+    assert_eq!(attempts(&t, "req-uid"), None);
+}
+
+/// Any other refusal on that path is the running agent's own answer: returned to the sender, and nothing is held.
+#[tokio::test]
+async fn a_refusal_by_the_agent_reached_by_uid_is_returned_and_not_held() {
+    let t = starting_agent_under(Some("pane"));
+    t.state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Err("made-up refusal".to_string())));
+    testing::controller_arrived(&t.block_id);
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-no")).await;
+    assert!(v.get("held").is_none(), "{v}");
+    assert_eq!(v["success"], false, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("made-up refusal"), "{v}");
+    assert_eq!(attempts(&t, "req-no"), None);
+}
+
+/// The same refusals the sender's own path waits for are waited for on this one: an account whose sign-in another start is
+/// renewing is an agent starting, so the message is held and goes once the sign-in is renewed.
+#[tokio::test]
+async fn a_message_that_meets_a_sign_in_renewal_by_uid_is_held_and_delivered_once() {
+    let t = starting_agent_under(Some("pane"));
+    let (renewed, deliveries) = (Arc::new(AtomicBool::new(false)), t.deliveries.clone());
+    let done = renewed.clone();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, message, _, _, _| {
+        if !done.load(Ordering::SeqCst) {
+            return Err(crate::identity::resolver::SpawnGateError::SignInRenewing.to_string());
+        }
+        deliveries.lock().unwrap().push(message.to_string());
+        Ok(SenderDelivery::Delivered)
+    }));
+    testing::controller_arrived(&t.block_id);
+
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-renew")).await;
+    assert_eq!(v["held"], true, "{v}");
+    assert_eq!(v["held_reason"], "starting", "{v}");
+    assert_eq!(attempts(&t, "req-renew"), Some(0));
+
+    renewed.store(true, Ordering::SeqCst);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.contains(&("req-renew".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1);
+    assert_eq!(attempts(&t, "req-renew"), None);
+}
+
+/// A turn the spawn gate refuses (signed out, or a model route that can't be used now) keeps the message here too, and
+/// the sender is told why, not that the agent refused it.
+#[tokio::test]
+async fn a_message_the_spawn_gate_refuses_by_uid_is_held_for_it() {
+    use crate::identity::resolver::SpawnGateError;
+    let cases = [
+        (SpawnGateError::MissingCredentials { provider: "claude".into(), linked: false }, "not signed in"),
+        (SpawnGateError::ModelRouteUnreadable, "model route can't be used"),
+    ];
+    for (refusal, why) in cases {
+        let t = starting_agent_under(Some("pane"));
+        let told = refusal.turn_error();
+        t.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err(told.clone())));
+        testing::controller_arrived(&t.block_id);
+
+        let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-gate")).await;
+        assert_eq!(v["held"], true, "{v}");
+        assert_eq!(v["held_reason"], "needs_login", "{v}");
+        assert!(v["error"].as_str().unwrap().contains(why), "{v}");
+        assert_eq!(attempts(&t, "req-gate"), Some(0), "{refusal:?}");
+        assert!(needs_login().lock().unwrap().contains_key(&t.uid), "not tried again until the gate passes: {refusal:?}");
+    }
+}
+
 /// An urgent resend that was itself held (its pane had no controller) lands through the replay: the copies it replaced are told then.
 #[tokio::test]
 async fn a_held_urgent_resend_that_is_replayed_tells_the_senders_of_the_copies_it_replaced() {
@@ -148,4 +240,25 @@ async fn a_held_urgent_resend_that_is_replayed_tells_the_senders_of_the_copies_i
     let outcomes = replay_pass(&t.state).await;
     assert!(outcomes.contains(&("req-resend".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
     assert_eq!(take_waiting("req-resend"), vec![], "told when the resend landed");
+}
+
+/// A replay just after an upgrade: the message's files may still be in the older version's store, so it is neither tried
+/// (they would be reported missing and the row dropped) nor counted.
+#[tokio::test]
+async fn a_held_message_with_files_waits_for_older_versions_attachments() {
+    let t = starting_agent();
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-files"), "req-files".to_string(), agentmux_common::time::now_ms());
+    row.target_uid = t.uid.clone();
+    row.files_json = "[]".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+
+    let outcomes = replay_pass_while(&t.state, true).await;
+    assert!(outcomes.contains(&("req-files".to_string(), ReplayOutcome::Deferred)), "{outcomes:?}");
+    assert_eq!(attempts(&t, "req-files"), Some(0));
+    assert!(t.deliveries.lock().unwrap().is_empty(), "not delivered without its files");
+
+    let outcomes = replay_pass_while(&t.state, false).await;
+    assert!(outcomes.contains(&("req-files".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
 }

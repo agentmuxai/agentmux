@@ -39,8 +39,8 @@ pub(super) fn launch_parts(block_meta: &crate::backend::obj::MetaMapType) -> Res
     // (`agent_open.rs` always seeds `cmd:args` for every persistent
     // agent at launch time), and guessing the wrong CLI mode for a
     // persistent agent is worse than just not eager-resuming.
-    // The pane saved the CLI's path when it was opened; an upgrade may have moved the pin since, so the path is refreshed.
-    let cli_command = crate::backend::cli_saved_path::refresh_saved_cli(&crate::backend::obj::meta_get_string(block_meta, "cmd", "claude"));
+    // The path the pane saved when it was opened; `spawn_process` answers it with the CLI this AgentMux pins.
+    let cli_command = crate::backend::obj::meta_get_string(block_meta, "cmd", "claude");
     let cli_args: Vec<String> = match block_meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => {
             arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect()
@@ -64,7 +64,7 @@ impl PersistentSubprocessController {
         // A pane closed because the agent is open in another pane (a reconciled duplicate, or the pane
         // that lost a move) does not start itself on mount: it would take the session lease from the
         // pane that has the agent. Moving the agent here, or sending from it, starts it.
-        if closed_for_another_pane(block_meta) {
+        if core::closed_for_another_pane(block_meta) {
             return Err(EagerResumeOutcome::DeclinedTo("this pane is closed: the agent is open in another pane"));
         }
         let (Some(id_store), Some(identity_store)) = (self.id_store.clone(), self.identity_store.clone()) else {
@@ -79,7 +79,7 @@ impl PersistentSubprocessController {
         Ok(Stores { id_store, identity_store, mstore })
     }
 
-    /// `Some` (the decline) when another AgentMux instance on this host runs this agent.
+    /// `Some` (the decline) when the admission check refuses this agent here: another AgentMux instance runs it, among others.
     pub(super) fn declined_by_another_instance(&self, block_meta: &crate::backend::obj::MetaMapType) -> Option<EagerResumeOutcome> {
         // One live instance per agent (SPEC_AGENT_SINGLE_LIVE_INSTANCE_2026_09_24
         // Phase 1, I9): if another AgentMux instance on this host runs this
@@ -100,9 +100,9 @@ impl PersistentSubprocessController {
                     block_id = %self.block_id,
                     uid = %uid,
                     why = %why,
-                    "eager-resume declined: agent is live in another AgentMux instance on this host"
+                    "eager-resume declined: the agent may not start here now"
                 );
-                return Some(EagerResumeOutcome::DeclinedTo("agent is live in another AgentMux instance on this host"));
+                return Some(EagerResumeOutcome::DeclinedTo("the agent may not start here now"));
             }
         }
         None

@@ -23,10 +23,17 @@ export interface Asking {
     canSwitch: boolean;
 }
 
+/** How the panel is to ask, from what the host said when a confirmation began. */
+export type HowAsked = Pick<Asking, "way" | "setting" | "waitSecs" | "canSwitch">;
+
+export function howAsked(begun: ConfirmStart): HowAsked {
+    const password = begun.way === "password";
+    return { way: password ? "password" : "passphrase", setting: !password && begun.set === false, waitSecs: begun.wait_secs ?? 0, canSwitch: begun.passphrase_set === true };
+}
+
 /** The panel to open for what the host said when a Reveal or Copy began. */
 export function askingFrom(part: string, use: ConfirmUse, begun: ConfirmStart): Asking {
-    const password = begun.way === "password";
-    return { part, use, way: password ? "password" : "passphrase", setting: !password && begun.set === false, waitSecs: begun.wait_secs ?? 0, canSwitch: begun.passphrase_set === true };
+    return { part, use, ...howAsked(begun) };
 }
 
 /** Which way confirms the person here, once the host has said; null before that. */

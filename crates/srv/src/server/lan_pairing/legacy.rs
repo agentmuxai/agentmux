@@ -93,7 +93,7 @@ pub(crate) async fn confirm(state: &AppState, me: &Me, install_id: &str, relatio
     }
     if relation == Relation::Other {
         let row = PersonRow { person_id: person_id.clone(), name: person_name, nickname: String::new(), sources: vec!["lan".to_string()], added_ms: 0 };
-        if let Err(e) = state.mstore.people_person_upsert(&row, now * 1000) {
+        if let Err(e) = state.work_store.people_person_upsert(&row, now * 1000) {
             tracing::warn!(error = %e, "lan pairing: the person could not be added to People");
         }
     }
@@ -110,6 +110,7 @@ pub(crate) fn forget(state: &AppState, install_id: &str) -> Response {
     if !classify::pinned_installs(state, &wan).iter().any(|p| p == install_id) {
         return no(StatusCode::NOT_FOUND, "no pin of this machine is bound to that one");
     }
+    crate::server::lan_computers::end_list(state, install_id, "operator", "forgotten here");
     if let Err(e) = wan.lan_pairing_end(install_id, now(), "me") {
         return no(StatusCode::INTERNAL_SERVER_ERROR, &format!("the choice could not be kept: {e}"));
     }

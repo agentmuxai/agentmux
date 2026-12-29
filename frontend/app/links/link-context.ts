@@ -7,10 +7,11 @@
  */
 
 import { type Accessor, createMemo, createRoot } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import { agentRoster } from "@/app/store/agent-names";
 import { srvInfo } from "@/app/store/srv-info";
-import { buildAgentIndex } from "./entities/indexes";
-import type { AgentIndex, Author, LinkContext } from "./entities/types";
+import { buildAgentIndex, buildPlaceIndex } from "./entities/indexes";
+import type { AgentIndex, Author, LinkContext, PlaceIndex } from "./entities/types";
 import { taskIndex } from "./task-index-store";
 
 let agentVersion = 0;
@@ -31,8 +32,16 @@ function sharedAgentIndex(): AgentIndex {
     return agentIndex();
 }
 
+let placeIndex: Accessor<PlaceIndex> | undefined;
+
+/** Rebuilt only when the language changes. */
+function sharedPlaceIndex(): PlaceIndex {
+    placeIndex ??= createRoot(() => createMemo(() => buildPlaceIndex((key) => t(key))));
+    return placeIndex();
+}
+
 /** What a surface knows: the repository and board of the thing it shows, who wrote the text, and whether it is complete. */
-export type SurfaceContext = { author?: Author; repo?: string; board?: string; final?: boolean };
+export type SurfaceContext = { author?: Author; repo?: string; board?: string; final?: boolean; places?: boolean };
 
 /** Reactive: read inside a computation, it follows the roster and the tasks. */
 export function linkContext(surface: SurfaceContext = {}): LinkContext {
@@ -40,6 +49,7 @@ export function linkContext(surface: SurfaceContext = {}): LinkContext {
         author: surface.author ?? { kind: "app" },
         agents: sharedAgentIndex(),
         tasks: taskIndex(),
+        places: surface.places ? sharedPlaceIndex() : undefined,
         repo: surface.repo,
         board: surface.board,
         final: surface.final ?? true,

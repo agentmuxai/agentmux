@@ -502,7 +502,8 @@ jobs:
           trap '"$bin/agentmux" stop || true' EXIT
           curl -fsS http://127.0.0.1:17380/health
           echo
-          curl -fsS http://127.0.0.1:17380/ | grep -qi '<html'
+          page="$(curl -fsS http://127.0.0.1:17380/)"
+          grep -qi '<html' <<< "$page"
           "$bin/agentmux" status
 
       # What was packed, not what was built: unpack the .zip with the system's own extractor and run it as a user would. The
@@ -647,12 +648,12 @@ jobs:
           # `doctor` exits 1 when a check fails: the missing certificates are the failure expected here.
           out=$(docker run --rm -v "$dir:/pkg:ro" -e AGENTMUX_HOME_OVERRIDE=/tmp/h "$IMAGE" /pkg/bin/agentmux doctor || true)
           echo "$out"
-          echo "$out" | grep -q "no system certificates found"
-          echo "$out" | grep -q "apt install ca-certificates"
+          grep -q "no system certificates found" <<< "$out"
+          grep -q "apt install ca-certificates" <<< "$out"
           out=$(docker run --rm -v "$dir:/pkg:ro" -e AGENTMUX_HOME_OVERRIDE=/tmp/h "$IMAGE" sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq --no-install-recommends ca-certificates >/dev/null && /pkg/bin/agentmux doctor || true')
           echo "$out"
-          echo "$out" | grep -q "certificates: the system's certificates are found"
-          if echo "$out" | grep -q "no system certificates found"; then exit 1; fi
+          grep -q "certificates: the system's certificates are found" <<< "$out"
+          if grep -q "no system certificates found" <<< "$out"; then exit 1; fi
 
       - uses: actions/upload-artifact@v4
         id: upload_server_package
@@ -1453,7 +1454,8 @@ jobs:
           trap '"$bin/agentmux" stop || true' EXIT
           curl -fsS http://127.0.0.1:17380/health
           echo
-          curl -fsS http://127.0.0.1:17380/ | grep -qi '<html'
+          page="$(curl -fsS http://127.0.0.1:17380/)"
+          grep -qi '<html' <<< "$page"
           "$bin/agentmux" status
 
       # What a person gets: the unpacked programs are signed by the Developer ID team with the hardened runtime, and Apple's
@@ -1470,13 +1472,15 @@ jobs:
             f="unpacked/$top/bin/$prog"
             info="$(codesign -dvv "$f" 2>&1)"
             echo "$info" | grep -E "Identifier=|Authority=Developer ID Application|TeamIdentifier=|flags="
-            echo "$info" | grep -q "Authority=Developer ID Application" || { echo "::error::$prog is not signed with a Developer ID certificate"; exit 1; }
-            echo "$info" | grep -q "TeamIdentifier=" || { echo "::error::$prog has no team identifier"; exit 1; }
-            echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime" || { echo "::error::$prog is not signed with the hardened runtime"; exit 1; }
+            grep -q "Authority=Developer ID Application" <<< "$info" || { echo "::error::$prog is not signed with a Developer ID certificate"; exit 1; }
+            grep -q "TeamIdentifier=" <<< "$info" || { echo "::error::$prog has no team identifier"; exit 1; }
+            grep -q "flags=0x[0-9a-f]*(.*runtime" <<< "$info" || { echo "::error::$prog is not signed with the hardened runtime"; exit 1; }
             codesign --verify --strict "$f"
             ok=no
             for _ in 1 2 3 4 5; do
-              if spctl -a -vvv -t open --context context:primary-signature "$f" 2>&1 | tee /dev/stderr | grep -q "source=Notarized Developer ID"; then ok=yes; break; fi
+              out="$(spctl -a -vvv -t open --context context:primary-signature "$f" 2>&1 || true)"
+              echo "$out" >&2
+              if [[ "$out" == *"source=Notarized Developer ID"* ]]; then ok=yes; break; fi
               sleep 20
             done
             [ "$ok" = yes ] || { echo "::error::Gatekeeper did not report $prog as a notarized Developer ID program after five tries (no ticket for it at Apple, or Apple was not reachable)"; exit 1; }
@@ -1491,12 +1495,14 @@ jobs:
           app="unpacked/$top/AgentMux Headless.app"
           info="$(codesign -dvv "$app" 2>&1)"
           echo "$info" | grep -E "Identifier=|Authority=Developer ID Application|TeamIdentifier=|flags="
-          echo "$info" | grep -q "^Identifier=ai.agentmux.headless$" || { echo "::error::the app does not carry the identifier ai.agentmux.headless"; exit 1; }
-          echo "$info" | grep -q "Authority=Developer ID Application" || { echo "::error::the app is not signed with a Developer ID certificate"; exit 1; }
-          echo "$info" | grep -q "flags=0x[0-9a-f]*(.*runtime" || { echo "::error::the app is not signed with the hardened runtime"; exit 1; }
+          grep -q "^Identifier=ai.agentmux.headless$" <<< "$info" || { echo "::error::the app does not carry the identifier ai.agentmux.headless"; exit 1; }
+          grep -q "Authority=Developer ID Application" <<< "$info" || { echo "::error::the app is not signed with a Developer ID certificate"; exit 1; }
+          grep -q "flags=0x[0-9a-f]*(.*runtime" <<< "$info" || { echo "::error::the app is not signed with the hardened runtime"; exit 1; }
           codesign --verify --strict --deep "$app"
           xcrun stapler validate "$app"
-          spctl -a -t exec -vv "$app" 2>&1 | tee /dev/stderr | grep -q "source=Notarized Developer ID" || { echo "::error::Gatekeeper did not report the app as a notarized Developer ID app"; exit 1; }
+          out="$(spctl -a -t exec -vv "$app" 2>&1 || true)"
+          echo "$out" >&2
+          [[ "$out" == *"source=Notarized Developer ID"* ]] || { echo "::error::Gatekeeper did not report the app as a notarized Developer ID app"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         id: upload_server_package

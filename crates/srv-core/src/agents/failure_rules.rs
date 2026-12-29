@@ -32,7 +32,7 @@ type Rule = fn(&Evidence<'_>) -> Option<AgentFailure>;
 /// The rules, most specific first. Order matters: rate-limit and overload are checked
 /// before usage-limit because the server-side rate-limit message
 /// literally contains "not your usage limit".
-pub(super) const RULES: [Rule; 20] = [
+pub(super) const RULES: [Rule; 21] = [
     turn_cap_frame,
     killed,
     rate_limited,
@@ -47,6 +47,7 @@ pub(super) const RULES: [Rule; 20] = [
     model_not_available,
     no_model_provider,
     account_refused,
+    container_runtime_down,
     not_authenticated,
     route_credits,
     context_exceeded,
@@ -160,7 +161,7 @@ fn missing_account(ev: &Evidence<'_>) -> Option<AgentFailure> {
             .unwrap_or_else(|| "No account".to_string());
         return Some(ev.failure(
             FailureClass::Auth,
-            "No account linked",
+            NO_ACCOUNT_LINKED_TITLE,
             &format!(
                 "{provider_phrase} is bound to this agent — the spawn was refused before it could run. \
                  Sign in to link one."
@@ -341,6 +342,24 @@ fn account_refused(ev: &Evidence<'_>) -> Option<AgentFailure> {
     Some(ev.failure(FailureClass::AccountRefused, title, fix, false))
 }
 
+/// A container agent's turn that could not start because no Docker or Podman answered (the text `ContainerError::NoRuntime` gives:
+/// "Container agents need Docker or Podman, and none answered..."). It says "connection refused" about the runtime's socket, so
+/// it is checked before `network`, which would call it a failure to reach the API; it has no API to reach and no retry to wait for.
+fn container_runtime_down(ev: &Evidence<'_>) -> Option<AgentFailure> {
+    if ev.hay.contains("container agents need docker or podman") {
+        return Some(ev.failure(
+            FailureClass::SpawnFailure,
+            CONTAINER_RUNTIME_DOWN_TITLE,
+            "Container agents need Docker or Podman, and none answered. Start it, then send the agent a message again, or run this agent on this computer instead.",
+            false,
+        ));
+    }
+    None
+}
+
+/// The title of a container agent's turn that found no running Docker or Podman.
+const CONTAINER_RUNTIME_DOWN_TITLE: &str = "Docker or Podman isn't running";
+
 /// What GitHub Copilot answers (HTTP 403) when the account is signed in but its plan does not include a feature the
 /// session asked for (Connected Connectors on a plan without them). The sign-in worked: the person has nothing to
 /// sign in to again.
@@ -348,13 +367,20 @@ const COPILOT_FEATURE_REFUSAL: &str = "unauthorized: not authorized to use this 
 
 /// The API rejected the credentials.
 fn not_authenticated(ev: &Evidence<'_>) -> Option<AgentFailure> {
-    // A quota refusal is the plan's limit, whatever status or word comes with it: it falls through to `usage_limit`.
-    if names_quota_refusal(&ev.hay) {
+    // A quota refusal or a plan limit is the plan's, whatever status or word comes with it: it falls through to
+    // `usage_limit`.
+    if names_quota_refusal(&ev.hay) || names_plan_limit(&ev.hay) {
         return None;
     }
     // The words "unauthorized" in a feature refusal are not a rejected credential: leave them out of the match, so a
     // real rejection beside them still counts.
     let hay = ev.hay.replace(COPILOT_FEATURE_REFUSAL, "");
+    // The CLI holds no sign-in at all (Claude: "Not logged in · Please run /login"): it sent nothing, so nothing was
+    // rejected. The pane and the Swarm read this title, and say "not signed in" rather than "refused". The whole line
+    // and no 401: a harness shows a refused request as "HTTP 401 Not logged in", and other tools say "not logged into".
+    if hay.contains("not logged in") && hay.contains("please run /login") && !mentions_http_status(&hay, "401") {
+        return Some(ev.failure(FailureClass::Auth, "Not signed in", "This agent isn't signed in. Sign in to start it.", false));
+    }
     if hay.contains("authentication_error")
         || hay.contains("authentication_failed")
         || hay.contains("invalid authentication")
@@ -403,10 +429,12 @@ fn context_exceeded(ev: &Evidence<'_>) -> Option<AgentFailure> {
     // "Prompt is too long · automatic compaction failed: You've hit your weekly limit": the CLI
     // couldn't compact because the account is out of quota, so the limit is the cause, and
     // a move to an account with quota (failover) is what fixes it. It falls through to the `usage_limit` rule.
-    if !names_plan_limit(&ev.hay)
-        && (ev.hay.contains("model_context_window_exceeded")
-            || ev.hay.contains("prompt is too long")
-            || (ev.hay.contains("context") && (ev.hay.contains("exceed") || ev.hay.contains("window") || ev.hay.contains("too long"))))
+    // Go's "context deadline exceeded" is a timeout, nothing to do with the conversation's size.
+    let hay = ev.hay.replace("context deadline", "");
+    if !names_plan_limit(&hay)
+        && (hay.contains("model_context_window_exceeded")
+            || hay.contains("prompt is too long")
+            || (hay.contains("context") && (hay.contains("exceed") || hay.contains("window") || hay.contains("too long"))))
     {
         return Some(ev.failure(
             FailureClass::ContextExceeded,
@@ -505,6 +533,17 @@ pub(super) fn fallback(ev: &Evidence<'_>) -> AgentFailure {
         FailureClass::UnknownNonZero,
         "Agent failed",
         "The agent exited with a non-zero status and no recognized error. The raw stderr tail is included below.",
+        false,
+    )
+}
+
+/// No rule named a cause, and the process ended while its turn ran. Outside Unix a kill looks like any other exit.
+pub(super) fn cut_off(ev: &Evidence<'_>) -> AgentFailure {
+    let code = if ev.exit_code == Some(0) { FailureClass::NoOutput } else { FailureClass::UnknownNonZero };
+    ev.failure(
+        code,
+        super::CUT_OFF_TITLE,
+        "It crashed, quit, or was stopped from outside AgentMux; the exit code does not say which.",
         false,
     )
 }

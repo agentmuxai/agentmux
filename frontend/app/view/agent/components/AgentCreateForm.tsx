@@ -123,16 +123,18 @@ interface AgentCreateFormProps {
 }
 
 /**
- * The submit error as the form shows it. The server's duplicate-name refusal
- * reaches us prefixed with its RPC name (`agentdefcreatefromtemplate: an agent
- * named "X" already exists`); say it in words instead, with the name as typed.
- * Every other error passes through unchanged.
+ * The submit error as the form shows it. The server's refusals reach us prefixed with its method name
+ * (`agentdefcreatefromtemplate: …`), which is dropped. The two name refusals are said in words, with the name as typed.
  */
 function friendlySubmitError(message: string, typedName: string): string {
-    if (/an agent named .* already exists/.test(message)) {
+    const said = message.replace(/^agentdefcreatefromtemplate: /, "");
+    if (/an agent named .* already exists/.test(said)) {
         return t("agentCreate.duplicateName", { name: typedName });
     }
-    return message;
+    if (/ still addresses another agent$/.test(said)) {
+        return t("agentCreate.formerName", { name: typedName });
+    }
+    return said;
 }
 
 
@@ -369,6 +371,7 @@ const NameField = (props: FieldProps & { onKeyDown: (e: KeyboardEvent) => void }
 
 const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: RuntimeChoice }): JSX.Element => {
     const { containerSupported, canPickContainer, dockerChecking, imageAccess, pickRuntime } = props.runtime;
+    const workspaceOnly = () => props.runtime.workspaceOnly?.() === true;
     // Why the option is off is the first reason that holds: the harness has no container build (whatever Docker says), then
     // Docker not answered yet, then Docker not there.
     const containerLabel = () =>
@@ -389,13 +392,15 @@ const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: 
                 disabled={props.submitting()}
                 data-testid="create-from-template-runtime-select"
             >
-                <option value="host">{t("agentCreate.runtime.native")}</option>
-                <option value="container" disabled={!canPickContainer()}>
-                    {containerLabel()}
-                </option>
+                <option value="host">{workspaceOnly() ? t("agentCreate.runtime.workspace") : t("agentCreate.runtime.native")}</option>
+                <Show when={!workspaceOnly()}>
+                    <option value="container" disabled={!canPickContainer()}>
+                        {containerLabel()}
+                    </option>
+                </Show>
             </Select>
             <span class="agent-create-form-note" data-testid="create-from-template-runtime-note">
-                {t("agentCreate.runtime.note")}
+                {workspaceOnly() ? t("agentCreate.runtime.workspaceNote") : t("agentCreate.runtime.note")}
             </span>
             <Show when={containerSupported() && containerImageNote(imageAccess())}>
                 {(note) => (
@@ -404,7 +409,7 @@ const RuntimeField = (props: FieldProps & { template: AgentDefinition; runtime: 
                     </span>
                 )}
             </Show>
-            <Show when={!containerSupported()}>
+            <Show when={!containerSupported() && !workspaceOnly()}>
                 <span class="agent-create-form-note">{t("agentCreate.runtime.nativeOnly", { name: props.template.name })}</span>
             </Show>
         </label>

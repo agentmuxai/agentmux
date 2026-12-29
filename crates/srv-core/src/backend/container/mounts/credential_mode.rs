@@ -1,7 +1,7 @@
 //! Who owns, and who can read, the credentials inside a container agent.
 //!
-//! The bound account's `.credentials.json` is a single-file bind of a host file, so what a
-//! container sees of it is whatever the host presents: a Linux host shows its own owner and
+//! The account's container login folder is a bind of a host folder, so what a
+//! container sees of its `.credentials.json` is whatever the host presents: a Linux host shows its own owner and
 //! mode, Docker Desktop shows a synthesized root-owned `rwxrwxrwx`. The agent's `~/.claude`
 //! volume is created from the image. When a container starts (or has been restarted since it was
 //! last looked at) a root exec tightens what is the turn user's: `~/.claude` and its top-level
@@ -17,7 +17,9 @@ use std::sync::{Mutex, OnceLock};
 use bollard::exec::{CreateExecOptions, StartExecOptions, StartExecResults};
 use futures_util::StreamExt as _;
 
-use super::{ContainerManager, ContainerMountSpec, CLAUDE_CREDENTIALS_FILE, CONTAINER_CLAUDE_DIR};
+use super::{ContainerManager, ContainerMountSpec, CONTAINER_CLAUDE_DIR};
+use crate::backend::container::own_login::CONTAINER_LOGIN_DIR;
+use crate::backend::container::CLAUDE_CREDENTIALS_FILE;
 
 /// The script. `$1` the config dir, `$2` the credentials file, `$3`:`$4` the turn user. Prints the
 /// credentials file's `uid:gid mode` last, or `none` when there is no file. Nothing is changed that
@@ -90,7 +92,7 @@ impl ContainerManager {
             tracing::warn!(container = container_name, "container agent: can't tell which user runs turns; the credentials stay as the host presents them");
             return false;
         };
-        let file = format!("{CONTAINER_CLAUDE_DIR}/{CLAUDE_CREDENTIALS_FILE}");
+        let file = format!("{CONTAINER_LOGIN_DIR}/{CLAUDE_CREDENTIALS_FILE}");
         let (uid_arg, gid_arg) = (uid.to_string(), gid.to_string());
         let argv = ["sh", "-c", SCRIPT, "sh", CONTAINER_CLAUDE_DIR, file.as_str(), uid_arg.as_str(), gid_arg.as_str()];
         let ran = async {

@@ -30,6 +30,7 @@
 
 pub mod account_email;
 mod account_identity_files;
+mod kept_data;
 pub mod sign_in_hook;
 pub mod auth_dirs;
 pub mod accounts_changed;
@@ -44,7 +45,6 @@ pub mod linux_keyring;
 mod keychain_names;
 pub mod credential_watch;
 pub mod sign_in_watch;
-pub mod staged_watch;
 pub mod signin_seal;
 pub mod foreign_dir;
 pub mod aws_broker;

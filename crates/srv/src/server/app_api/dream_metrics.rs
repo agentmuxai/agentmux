@@ -45,13 +45,11 @@ pub(crate) fn read_notes(dir: &Path) -> Vec<Note> {
 
 /// When the person's local day of `now_ms` began. The day after it begins a day later, give or take the hour a clock change moves.
 pub(crate) fn local_day_start_ms(now_ms: i64) -> i64 {
-    use chrono::{Local, TimeZone};
-    Local
-        .timestamp_millis_opt(now_ms)
-        .single()
-        .and_then(|t| t.date_naive().and_hms_opt(0, 0, 0))
-        .and_then(|midnight| Local.from_local_datetime(&midnight).earliest())
-        .map_or(now_ms - now_ms.rem_euclid(MS_PER_DAY), |t| t.timestamp_millis())
+    let zone = crate::backend::person_zone::zone();
+    zone.wall_clock(now_ms)
+        .and_then(|t| t.date().and_hms_opt(0, 0, 0))
+        .and_then(|midnight| zone.instant_of(midnight))
+        .unwrap_or(now_ms - now_ms.rem_euclid(MS_PER_DAY))
 }
 
 /// The snapshot of one agent's day from its counts and what its passes came to so far.

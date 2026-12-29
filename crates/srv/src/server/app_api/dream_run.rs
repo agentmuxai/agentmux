@@ -22,8 +22,9 @@ use crate::backend::memory::dream_model::{self, Route, DEFAULT_MODEL};
 use crate::backend::memory::dream_prompt::Caps;
 use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::pollination_receive::Offered;
+use crate::backend::model_gateway::bedrock;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
-use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, End, ModelAnswer, Pass};
+use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass};
 use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
@@ -171,14 +172,32 @@ pub(crate) fn price_for(settings: &Settings) -> Option<move_in_dream::Price> {
     if settings.via != Via::Bedrock {
         return None;
     }
+    bedrock_price(&settings.model)
+}
+
+/// A model of the private route, by its id or a profile's id that ends with it.
+fn bedrock_model(model: &str) -> Option<&'static crate::backend::model_gateway::catalog::Model> {
     let route = crate::backend::model_gateway::catalog::route("bedrock")?;
-    let wanted = settings.model.trim();
-    let model = route
-        .models
-        .iter()
-        .find(|model| model.id == wanted)
-        .or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))?;
-    Some(move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
+    let wanted = model.trim();
+    route.models.iter().find(|model| model.id == wanted).or_else(|| route.models.iter().find(|model| wanted.ends_with(model.id)))
+}
+
+/// The price per million tokens of a model on the private route, as the route lists it.
+fn bedrock_price(model: &str) -> Option<move_in_dream::Price> {
+    bedrock_model(model).map(|model| move_in_dream::Price { input_per_million: model.price_in, output_per_million: model.price_out })
+}
+
+/// What the second model's call may cost, as it will be made: at the price its profile charges, and with no more output
+/// than the model can be asked for.
+fn checker_price(model: &str, profile: bedrock::Profile) -> Option<CheckerPrice> {
+    let model = bedrock_model(model)?;
+    let factor = bedrock::price_factor(profile, model);
+    let asked = u64::from(MAX_OUTPUT_TOKENS);
+    let max_output_tokens = match bedrock::wire_of(model) {
+        bedrock::Wire::Chat => asked.min(bedrock::chat_rules(model.id).max_output),
+        bedrock::Wire::Messages => asked,
+    };
+    Some(CheckerPrice { input_per_million: model.price_in * factor, output_per_million: model.price_out * factor, max_output_tokens })
 }
 
 /// Whether a second model can check a pass: the private cloud route has its key in the Vault and serves the checker. The key
@@ -231,6 +250,18 @@ pub(crate) fn queue_dream_scoped(
     scope: &str,
     now_ms: i64,
 ) -> Result<String, String> {
+    queue_dream_by(state, agent_id, trigger_kind, scope, "", now_ms)
+}
+
+/// [`queue_dream_scoped`], recording who asked (`requested_by`; "All agents" marks its passes so they are counted together).
+pub(crate) fn queue_dream_by(
+    state: &AppState,
+    agent_id: &str,
+    trigger_kind: &str,
+    scope: &str,
+    requested_by: &str,
+    now_ms: i64,
+) -> Result<String, String> {
     const L: &str = "dream.queue";
     let agent = state
         .mstore
@@ -256,6 +287,7 @@ pub(crate) fn queue_dream_scoped(
     let id = uuid::Uuid::new_v4().to_string();
     let mut dream = Dream::queued(&id, memory_kind::PERSONAL, &agent.id, trigger_kind, now_ms);
     dream.scope = scope.to_string();
+    dream.requested_by = requested_by.to_string();
     state.id_store.dream_insert(&dream).map_err(|e| format!("{L}: store: {e}"))?;
     Ok(id)
 }
@@ -318,6 +350,20 @@ where
     run_next_with(state, settings, now_ms, account, call, None::<Second<NoSecond>>).await
 }
 
+/// Hold a queued automatic dream whose agent the person has since marked never to dream, or taken out of the groups.
+/// A dream the person asked for is theirs, and an agent that cannot be read is left to the run.
+fn held_out_of_scope(state: &AppState, d: &Dream, now_ms: i64) -> bool {
+    if d.trigger_kind == trigger::PERSON {
+        return false;
+    }
+    let Ok(Some(agent)) = state.mstore.agent_def_get(&d.agent_id) else { return false };
+    let Some(why) = super::dream_scope::refusal(state, &agent) else { return false };
+    if let Err(e) = state.id_store.dream_move(&d.id, dstate::QUEUED, dstate::HELD, &why, "", now_ms) {
+        tracing::warn!(dream = %d.id, "dream.run: the dream could not be held: {e}");
+    }
+    true
+}
+
 /// `run_next`, with the second check when `second` is given: the pass is checked by a model of another maker, and an
 /// autonomous pass that passes is applied here, on its own.
 pub(crate) async fn run_next_with<A, C, Fut, K, KFut>(
@@ -338,7 +384,8 @@ where
     const L: &str = "dream.run";
     // The newest `RECENT_DREAMS`: a night's sweep queues a dream per agent, more than fifty on a large fleet.
     let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, RECENT_DREAMS).map_err(|e| format!("{L}: store: {e}"))?;
-    let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED).collect();
+    // The scope was read when a dream was queued; the person may have changed it since.
+    let queued: Vec<&Dream> = all.iter().filter(|d| d.state == dstate::QUEUED && !held_out_of_scope(state, d, now_ms)).collect();
     if queued.is_empty() {
         return Ok(None);
     }
@@ -408,6 +455,18 @@ enum ScopedSessions {
     Held(String),
 }
 
+/// Why a pass over `scope` may not be sent, as the plan's records are now, if it may not. No session text is read.
+fn not_to_be_sent(scope: &move_in_dream::Scope) -> Option<String> {
+    if scope.private {
+        return Some("this domain is private: its memory runs only on a local model, and this build has none".to_string());
+    }
+    match move_in_dream::sends_marked_work(&crate::backend::base::get_mux_data_dir(), scope) {
+        Ok(false) => None,
+        Ok(true) => Some("some of this work was marked private or skipped, so this pass was not sent; run it again once the work is unmarked, or leave it".to_string()),
+        Err(e) => Some(format!("whether this work is marked private could not be read: {e}")),
+    }
+}
+
 /// The sessions a dream may read. A Move in scope carries the imported store files; only their trusted text is read
 /// and tool output never is. A private domain's pass has no local model in this build, so it is refused here in code
 /// before any call and never sent to a cloud route (SPEC_MOVE_IN §10.2, §11).
@@ -425,10 +484,9 @@ fn read_scope_sessions(state: &AppState, dream: &Dream) -> ScopedSessions {
         Ok(scope) => scope,
         Err(e) => return ScopedSessions::Held(format!("the pass's scope could not be read: {e}")),
     };
-    if scope.private {
-        return ScopedSessions::Held(
-            "this domain is private: its memory runs only on a local model, and this build has none".to_string(),
-        );
+    // The person may have marked the work since the pass was queued: asked here, just before it is read and sent.
+    if let Some(why) = not_to_be_sent(&scope) {
+        return ScopedSessions::Held(why);
     }
     let fs = state.global_transcript_store.clone().unwrap_or_else(|| state.filestore.clone());
     let trusted = move_in_dream::read_trusted(&fs, &scope);
@@ -514,6 +572,7 @@ where
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
     let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
     let second = second.filter(|_| walked.is_none());
+    let proposer_priced = via == Via::Bedrock && bedrock_price(&model).is_some();
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
     let parts = checker_parts(settings, dream, &extra, state, (second, walked.as_deref()));
     let has_checker = parts.is_some();
@@ -524,6 +583,8 @@ where
         model: p.model,
         autonomous: p.autonomous,
         proposer_trusted: p.proposer_trusted,
+        price: p.price,
+        proposer_priced,
         call: move |prompt: String| check_call(state, walked_check, p.ask, prompt),
     });
     let (store, dream_id) = (state.id_store.clone(), dream.id.clone());
@@ -561,6 +622,8 @@ struct CheckerParts<K> {
     autonomous: bool,
     /// A walked pass's second check reads this once the proposer has answered.
     proposer_trusted: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// The second model's price, when it is on the priced route (a walked pass's checker is not known yet).
+    price: Option<CheckerPrice>,
     ask: Option<Ask<K>>,
 }
 
@@ -585,13 +648,14 @@ fn checker_parts<K>(
     use super::dream_walk::{WALKED_CHECKER, WALKED_MODEL, WALKED_PROPOSER};
     if let Some(w) = walked.filter(|w| w.checks()) {
         // The makers are known when the proposer has answered: the walk holds the pass itself when no checker of another one can be called.
-        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), proposer_trusted: Some(w.proposer_trusted()), ask: None });
+        return Some(CheckerParts { proposer_family: WALKED_PROPOSER.into(), checker_family: WALKED_CHECKER.into(), model: WALKED_MODEL.into(), autonomous: w.autonomous(), proposer_trusted: Some(w.proposer_trusted()), price: None, ask: None });
     }
     let s = second?;
     let ask = Ask { call: s.call, runner: super::dream_run_record::checker(extra, &s.model), store: state.id_store.clone(), dream_id: dream.id.clone(), agent: dream.agent_id.clone() };
     // A memory the person put back on review first still gets both checks, and then waits for them.
     let autonomous = s.autonomous && !settings.review_first.iter().any(|id| *id == dream.agent_id);
-    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, ask: Some(ask) })
+    let price = checker_price(&s.model, bedrock::profile(extra));
+    Some(CheckerParts { proposer_family: s.proposer_family, checker_family: s.checker_family, model: s.model, autonomous, proposer_trusted: None, price, ask: Some(ask) })
 }
 
 /// The second check's call: the walk of the group's checkers for a walked pass, otherwise the pass's own second model with its
@@ -675,7 +739,8 @@ static MOVE_IN_LOOP: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) async fn run_move_in_queue(state: &AppState) {
     let _guard = MOVE_IN_LOOP.lock().await;
     loop {
-        let Some(dream) = next_move_in_queued(state) else { break };
+        hold_marked_move_in(state, agentmux_common::time::now_ms());
+        let Some(dream) = queued_move_in(state).into_iter().next() else { break };
         let settings = settings(state);
         let now = agentmux_common::time::now_ms();
         match run_move_in_one(state, &settings, now, &dream).await {
@@ -689,11 +754,24 @@ pub(crate) async fn run_move_in_queue(state: &AppState) {
     }
 }
 
-fn next_move_in_queued(state: &AppState) -> Option<Dream> {
-    let all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200).ok()?;
-    all.into_iter()
-        .filter(|d| d.state == dstate::QUEUED && !d.scope.is_empty())
-        .min_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)))
+/// The Move in passes waiting to run, oldest first.
+fn queued_move_in(state: &AppState) -> Vec<Dream> {
+    let mut all = state.id_store.dream_list(Some(memory_kind::PERSONAL), None, None, 200).unwrap_or_default();
+    all.retain(|d| d.state == dstate::QUEUED && !d.scope.is_empty());
+    all.sort_by(|a, b| a.created_at_ms.cmp(&b.created_at_ms).then_with(|| a.id.cmp(&b.id)));
+    all
+}
+
+/// Hold every waiting Move in pass whose work may not be sent, wherever it stands in the queue: behind a long pass it
+/// would otherwise read `queued` until its turn.
+fn hold_marked_move_in(state: &AppState, now_ms: i64) {
+    for dream in queued_move_in(state) {
+        let why = serde_json::from_str::<move_in_dream::Scope>(&dream.scope).ok().and_then(|scope| not_to_be_sent(&scope));
+        let Some(why) = why else { continue };
+        if let Err(e) = hold_move_in_pass(state, &dream, &why, now_ms) {
+            tracing::warn!(dream = %dream.id, "move-in dream: {e}");
+        }
+    }
 }
 
 /// Run one queued Move in pass now. A pass the schedule holds (a cap, or another pass running) is moved to `held`
@@ -849,9 +927,11 @@ pub(crate) fn sweep_interrupted(state: &AppState, now_ms: i64, older_than_ms: i6
             continue;
         }
         const WHY: &str = "interrupted: the pass did not end (srv quit or the pass stopped)";
-        // A checking dream whose apply began has written files: a person finishes or reverts it. Any other one fails.
+        // A checking dream whose apply began may have written files (the apply says so before its first write, and notes each
+        // operation as its files are done): a person finishes or reverts it. Any other one fails.
         let begun = d.state == dstate::CHECKING
-            && state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false);
+            && (d.hold_reason == crate::backend::storage::dreams::APPLYING
+                || state.id_store.dream_ops(&d.id).map(|ops| ops.iter().any(|o| !o.applied_version_id.is_empty())).unwrap_or(false));
         let moved = if begun {
             let _ = state.id_store.dream_note(&d.id, WHY);
             state.id_store.dream_move(&d.id, dstate::CHECKING, dstate::READY, "", "", now_ms)

@@ -26,9 +26,9 @@ export { linksRevision };
 /** A bind landed somewhere: lists built from the links reload. */
 export const notifyLinksChanged = (): void => void setLinksRevision((n) => n + 1);
 
-/** The agents using `account`: its link rows (what a launch uses) plus the
- *  legacy index, by name, ordered as found. `links` is the all-agents link
- *  list the caller fetched. */
+/** The agents using `account`: its link rows (what a launch uses), the agents
+ *  made from a template that uses it, and the legacy index, by name, ordered as
+ *  found. `links` is the all-agents link list the caller fetched. */
 export function agentsUsingAccount(
     accountId: string,
     agents: AgentDefinition[],
@@ -46,8 +46,14 @@ export function agentsUsingAccount(
         entry.providers.push(l.provider);
         out.set(l.agent_id, entry);
     }
+    // An agent with no link of its own launches with its seeded template's (srv's `effective_identity_links`). It has
+    // no link row, so no providers.
+    const linked = new Set(links.map((l) => l.agent_id));
+    const templates = new Set(agents.filter((a) => a.is_seeded === 1 && out.has(a.id)).map((a) => a.id));
     for (const a of agents) {
-        if (!out.has(a.id) && Object.values(parseAgentAccounts(a)).includes(accountId)) {
+        if (out.has(a.id)) continue;
+        const inherits = !linked.has(a.id) && templates.has(a.parent_id);
+        if (inherits || Object.values(parseAgentAccounts(a)).includes(accountId)) {
             out.set(a.id, { id: a.id, name: a.name, providers: [] });
         }
     }

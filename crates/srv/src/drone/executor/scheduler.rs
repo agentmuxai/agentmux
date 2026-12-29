@@ -26,6 +26,7 @@ use tokio::sync::mpsc;
 
 use super::blocks;
 use super::engine::{mark_state, Cancel, RunEnd, RunEvent};
+use crate::backend::jobs::agent_capacity::{AgentCapacity, AgentSlot};
 use super::retry;
 use super::schedule::{self, Guard, OnCap, Plan};
 use crate::drone::checkpoint::{Checkpoint, GraphRef};
@@ -75,6 +76,10 @@ pub(super) struct Limits {
     pub(super) lookup: Option<Arc<dyn DroneLookup>>,
     /// Set on a run that replays an earlier one: what its blocks with effects say instead of doing them.
     pub(super) replay: Option<Arc<Replay>>,
+    /// Shared agent slots the Agent and Spawn blocks reserve (`agent_capacity.rs`).
+    pub(super) capacity: Option<Arc<AgentCapacity>>,
+    /// The run id the reservations belong to: the root run when one drone calls another.
+    pub(super) capacity_owner: Option<String>,
 }
 
 /// How long a block may run when its graph does not say (`timeout_seconds`): an
@@ -117,6 +122,41 @@ pub(super) fn over_run_cap(spent: f64, cap: Option<f64>) -> Option<String> {
 fn kind_of(node: &FlowNode) -> Result<BlockKind, String> {
     let kind = node.data.get("kind").and_then(|v| v.as_str()).ok_or_else(|| format!("node {} has no `kind` field", node.id))?;
     BlockKind::parse(kind).ok_or_else(|| format!("unknown block kind: {kind}"))
+}
+
+/// Where a run says what it is doing: its events, its steps' states and its id.
+pub(super) type Says<'a> = (&'a mpsc::UnboundedSender<RunEvent>, &'a States, &'a str);
+
+/// A shared agent slot for the step `block_id`, or `None` once the run is stopped. A step that has to wait for one is
+/// `pending`, and the run says so and says when it has one: otherwise it only looks as if it were running.
+pub(super) async fn take_slot(
+    capacity: &Arc<AgentCapacity>,
+    owner: &str,
+    cancel: &Cancel,
+    (tx, states, run_id): Says<'_>,
+    block_id: &str,
+) -> Option<AgentSlot> {
+    if cancel.is_cancelled() {
+        return None;
+    }
+    if let Some(slot) = capacity.try_acquire(owner) {
+        return Some(slot);
+    }
+    let say = |waiting: bool| async move {
+        if let Some(state) = states.lock().await.get_mut(block_id) {
+            state.status = if waiting { "pending" } else { "running" }.to_string();
+        }
+        let _ = tx.send(RunEvent::AgentSlot { run_id: run_id.to_string(), block_id: block_id.to_string(), waiting });
+    };
+    say(true).await;
+    let slot = capacity.acquire(owner, cancel).await?;
+    say(false).await;
+    Some(slot)
+}
+
+/// Whether a block starts an agent (an Agent block runs one; a Spawn block opens a worker).
+pub(super) fn starts_an_agent(kind: BlockKind) -> bool {
+    matches!(kind, BlockKind::Agent | BlockKind::Spawn)
 }
 
 /// Whether `edge` carries the run on once its source has run: a Condition's
@@ -165,6 +205,8 @@ struct Scheduler<'a> {
     loop_started: HashMap<String, Instant>,
     spent: f64,
     spent_by: HashMap<&'a str, f64>,
+    /// The blocks one of whose runs did not say what it cost: what they cost is not all known.
+    unpriced: HashSet<&'a str>,
     history: HashMap<&'a str, VecDeque<Value>>,
     scope: ExecutionScope,
     response: Option<Value>,
@@ -190,6 +232,9 @@ struct Scheduler<'a> {
     /// What callees spent that nobody was waiting for any more, by child run: counted at the next block.
     late_spend: Arc<call::LateSpend>,
     replay: Option<Arc<Replay>>,
+    /// Shared agent slots the Agent and Spawn blocks reserve, and the run id they belong to.
+    capacity: Arc<AgentCapacity>,
+    capacity_owner: String,
     /// Writes the run's checkpoints, with the graph version they say the run is on.
     recorder: Option<(Recorder, GraphRef)>,
     started: Instant,
@@ -243,6 +288,8 @@ pub(super) async fn resume(
     let mut s = Scheduler::new(&c.run_id, graph, plan, ExecutionScope::for_drone(&c.drone_id, c.trigger.clone()), limits, tx, states);
     s.restore(c).map_err(RunEnd::Failed)?;
     s.show_restored().await;
+    // What a step that was running had spent when the machine stopped was never heard.
+    s.mark_unheard_steps();
     // They may have done their work before the machine stopped, and a second time
     // would repeat it: none is run again on its own, the run waits to be told, one by one.
     // Each stays listed until it is answered, so a checkpoint kept meanwhile still has it.
@@ -281,6 +328,8 @@ async fn finish(s: &mut Scheduler<'_>, started: Result<(), String>) -> Result<Va
     };
     // However it ended (a stop included), what callees it stopped were spending is its own.
     s.settle_late_spend().await;
+    s.mark_unheard_callees();
+    s.count_earlier_runs().await;
     match ran {
         Ok(()) => Ok(s.response.take().unwrap_or(Value::Null)),
         Err(_) if s.cancelled => Err(RunEnd::Cancelled(s.cancel.reason())),
@@ -300,6 +349,9 @@ impl<'a> Scheduler<'a> {
     ) -> Self {
         let mut scope = scope;
         scope.run_id = run_id.to_string();
+        scope.called = !limits.chain.is_empty();
+        let capacity = limits.capacity.clone().unwrap_or_else(AgentCapacity::isolated);
+        let capacity_owner = limits.capacity_owner.clone().unwrap_or_else(|| run_id.to_string());
         let mut incoming: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         let mut outgoing: HashMap<&str, Vec<&FlowEdge>> = HashMap::new();
         for e in &graph.edges {
@@ -324,6 +376,7 @@ impl<'a> Scheduler<'a> {
             loop_started: HashMap::new(),
             spent: 0.0,
             spent_by: HashMap::new(),
+            unpriced: HashSet::new(),
             history: HashMap::new(),
             scope,
             response: None,
@@ -340,6 +393,8 @@ impl<'a> Scheduler<'a> {
             lookup: limits.lookup,
             late_spend: Arc::default(),
             replay: limits.replay,
+            capacity,
+            capacity_owner,
             recorder: limits.persist.map(|p| (Recorder::new(p.sink, run_id), p.graph)),
             started: Instant::now(),
             elapsed_before_ms: 0,
@@ -371,12 +426,26 @@ impl<'a> Scheduler<'a> {
                 self.step(id, forced).await?;
             }
             if self.held.is_empty() {
-                return Ok(());
+                return self.nothing_left_waiting();
             }
             // Nothing else can run, so the edges a loop did not take are final.
             for edge in std::mem::take(&mut self.held) {
                 self.decide(edge, false);
             }
+        }
+    }
+
+    /// A block that a taken edge leads to and that never ran waits on an edge nobody will decide: the run is not done.
+    fn nothing_left_waiting(&self) -> Result<(), String> {
+        let stuck = self
+            .incoming
+            .iter()
+            .filter(|(id, ins)| !self.finished.contains(*id) && ins.iter().any(|e| self.decided.get(e.id.as_str()) == Some(&true)))
+            .map(|(id, _)| *id)
+            .min();
+        match stuck {
+            Some(id) => Err(format!("block {id} never ran: an edge into it was never decided")),
+            None => Ok(()),
         }
     }
 
@@ -502,7 +571,7 @@ impl<'a> Scheduler<'a> {
         loop {
             let result = self.attempt(node, kind).await;
             ran += 1;
-            if self.cancelled || !retry::again(retry, kind, &result, ran) {
+            if self.cancelled || !retry::again(retry, kind, &result, ran) || retry::repeats_work(node, kind, &result) {
                 return match result {
                     Err(e) if ran > 1 => Err(format!("{e} (after {ran} tries)")),
                     Ok(Value::Object(mut out)) if ran > 1 => {
@@ -575,13 +644,35 @@ impl<'a> Scheduler<'a> {
         // A replay does not repeat the world: a block with effects says what it said before.
         let (stubbed, result) = match self.stub_of(node, kind) {
             Some(said) => (true, said),
-            None => (false, self.guarded(node, kind).await),
+            None => {
+                let (slot, result) = match self.acquire_agent_slot(&node.id, kind).await {
+                    Ok(slot) => (slot, self.guarded(node, kind).await),
+                    Err(e) => {
+                        self.cancelled = true;
+                        (None, Err(e))
+                    }
+                };
+                drop(slot);
+                (false, result)
+            }
         };
         let ended = self.end_block(node, kind, result, (started_at, spent_before)).await;
         if stubbed && ended.is_ok() {
             self.keep_stub_bits(&node.id);
         }
         ended
+    }
+
+    /// Take a shared agent slot for `kind` when it starts an agent; stopped with the run when
+    /// cancellation arrives while waiting for one.
+    async fn acquire_agent_slot(&self, block_id: &str, kind: BlockKind) -> Result<Option<AgentSlot>, String> {
+        if !starts_an_agent(kind) {
+            return Ok(None);
+        }
+        take_slot(&self.capacity, &self.capacity_owner, &self.cancel, (self.tx, self.states, self.run_id), block_id)
+            .await
+            .map(Some)
+            .ok_or_else(|| format!("stopped: {}", self.cancel.reason()))
     }
 
     /// A block starts: its event and its running state. Gives when it started, which the
@@ -608,12 +699,35 @@ impl<'a> Scheduler<'a> {
         };
         // What a block spent and then failed (a callee that ran, then failed) was still spent: it
         // is on the block's state, which is what the ledger sums.
-        // Only a Drone block: a for-each's body has put its own spend on its own state.
-        let failed_cost = (matches!(kind, BlockKind::Drone) && self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before }));
+        // A callee's spend is in the run's total by now; a for-each's body has put its own on its own state.
+        // An Agent block's runs that failed (a retried one that then answered too) left theirs on the scope.
+        // A for-each cut off mid-item left its body's there: the body never ended to take it.
+        if kind == BlockKind::ForEach {
+            self.take_cut_body_spend(node);
+        }
+        let lost = self.scope.failed_spend.remove(id);
+        let (lost_usd, unsaid) = lost.map_or((0.0, false), |l| (l.usd, l.unsaid));
+        // A cost that is not all known is no number, here and in the output.
+        let failed_cost = match (kind, lost) {
+            _ if unsaid => Some(json!({ "cost_usd": null })),
+            (BlockKind::Drone, _) => (self.spent > spent_before).then(|| json!({ "cost_usd": self.spent - spent_before })),
+            (_, lost) => lost.map(|l| json!({ "cost_usd": l.usd })),
+        };
+        if unsaid || result.as_ref().is_ok_and(|o| o.get("cost_usd").is_some_and(Value::is_null)) {
+            self.unpriced.insert(id);
+        }
+        if result.is_err() {
+            self.spent += lost_usd;
+            *self.spent_by.entry(id).or_default() += lost_usd;
+        }
         match result {
             Ok(mut output) => {
+                let said = output.get("cost_usd").and_then(Value::as_f64);
+                let cost = said.unwrap_or(0.0) + lost_usd;
+                if said.is_some() && (unsaid || lost_usd > 0.0) {
+                    output["cost_usd"] = if unsaid { Value::Null } else { json!(cost) };
+                }
                 self.keep_history(id, &mut output);
-                let cost = output.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
                 self.spent += cost;
                 *self.spent_by.entry(id).or_default() += cost;
                 self.scope.outputs.insert(id.to_string(), output.clone());
@@ -635,6 +749,41 @@ impl<'a> Scheduler<'a> {
                 mark_state(self.states, id, state("error", failed_cost, Some(e.clone()), true)).await;
                 let _ = self.tx.send(RunEvent::BlockError { run_id: self.run_id.to_string(), block_id: id.to_string(), error: e.clone() });
                 Err(format!("block {id} failed: {e}"))
+            }
+        }
+    }
+
+    /// The run's cost row sums the block states, and a state holds a block's last run only: what a loop's or a
+    /// for-each's earlier runs of it cost goes on it too. Not on a for-each itself, whose body has its own.
+    async fn count_earlier_runs(&self) {
+        let mut states = self.states.lock().await;
+        for (id, total) in &self.spent_by {
+            if self.node_of.get(id).is_some_and(|n| kind_of(n).is_ok_and(|k| k == BlockKind::ForEach)) {
+                continue;
+            }
+            // A run of the block that did not say its cost leaves no number for `cost_usd`, whatever a later
+            // one said: all that is known of the block's cost is then `earlier_cost_usd`.
+            let unpriced = self.unpriced.contains(id);
+            // Such a block that never ran here (the body of a for-each skipped after a restart) still has to say so.
+            if unpriced && !states.contains_key(*id) {
+                let skipped = BlockState { status: "skipped".to_string(), output: None, error: None, started_at: None, completed_at: None };
+                states.insert(id.to_string(), skipped);
+            }
+            let Some(state) = states.get_mut(*id) else { continue };
+            let shown = state.output.as_ref().and_then(|o| o.get("cost_usd")).and_then(Value::as_f64).filter(|_| !unpriced);
+            let earlier = total - shown.unwrap_or(0.0);
+            if !unpriced && earlier <= 1e-9 {
+                continue;
+            }
+            if !state.output.as_ref().is_some_and(Value::is_object) {
+                state.output = Some(json!({}));
+            }
+            let Some(out) = state.output.as_mut().and_then(Value::as_object_mut) else { continue };
+            if unpriced {
+                out.insert("cost_usd".to_string(), Value::Null);
+            }
+            if earlier > 1e-9 {
+                out.insert("earlier_cost_usd".to_string(), json!(earlier));
             }
         }
     }
@@ -728,13 +877,17 @@ impl<'a> Scheduler<'a> {
         // Back-edges first: going round clears the decisions inside the loop, so
         // an edge decided before it would be erased.
         let (back, forward): (Vec<_>, Vec<_>) = edges.into_iter().zip(carry).partition(|(e, _)| self.plan.back_edges.contains(&e.id));
+        let went_round = back.iter().any(|(_, carries)| *carries);
         for (edge, carries) in back {
             if carries {
                 self.go_round(edge);
             }
         }
         for (edge, carries) in forward {
-            self.leave(edge, carries);
+            // A block that sent the run round runs again, so what it did not take this time is not decided yet.
+            if carries || !went_round {
+                self.leave(edge, carries);
+            }
         }
         Ok(())
     }
@@ -761,26 +914,31 @@ impl<'a> Scheduler<'a> {
         None
     }
 
-    /// A back-edge carried the run on: the loop's blocks run again, from its head.
+    /// A back-edge carried the run on: the loop's blocks run again, from its head. Those are its head and what follows
+    /// it inside the cycle, not what ran before the head or beside it: an inner loop's round leaves that decided, as
+    /// nothing runs it again until an outer loop goes round.
     fn go_round(&mut self, back: &'a FlowEdge) {
         let head = back.target.as_str();
         let group = self.plan.cycle_of.get(head).cloned().unwrap_or_default();
-        for id in &group {
-            self.finished.remove(id.as_str());
-            self.failed.remove(id.as_str());
+        let mut again: HashSet<&'a str> = HashSet::from([head]);
+        let mut next = vec![head];
+        while let Some(id) = next.pop() {
+            for edge in self.outgoing.get(id).into_iter().flatten() {
+                let target = edge.target.as_str();
+                if !self.plan.back_edges.contains(&edge.id) && group.contains(target) && again.insert(target) {
+                    next.push(target);
+                }
+            }
         }
-        let inner: Vec<&'a str> = self
-            .incoming
-            .values()
-            .flatten()
-            .filter(|e| group.contains(&e.source) && group.contains(&e.target))
-            .map(|e| e.id.as_str())
-            .collect();
-        for edge in inner {
-            self.decided.remove(edge);
+        for id in &again {
+            self.finished.remove(id);
+            self.failed.remove(id);
+            for edge in self.outgoing.get(id).into_iter().flatten().filter(|e| group.contains(&e.target)) {
+                self.decided.remove(edge.id.as_str());
+            }
         }
         // What the last iteration did not take is decided again by this one.
-        self.held.retain(|e| !group.contains(&e.source));
+        self.held.retain(|e| !again.contains(e.source.as_str()));
         self.enqueue(head, true);
     }
 }

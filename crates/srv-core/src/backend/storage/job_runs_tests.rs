@@ -127,6 +127,26 @@ fn a_pending_fire_waits_until_superseded_or_expired() {
     assert!(!s.job_run_end_one_pending("p2", reason::EXPIRED, NOW + 3 * MIN).unwrap(), "once");
 }
 
+/// A fire that waited for its agent keeps when it first started, whatever later tries do to its start.
+#[test]
+fn a_run_that_waited_keeps_when_it_first_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.job_run_insert(&slot_run("r1", "j1", Some(NOW))).unwrap();
+    for at in [NOW, NOW + 10 * MIN] {
+        assert!(s.job_run_mark_running("r1", "", "", "", "", at).unwrap());
+        assert!(s.job_run_set_undelivered("r1", state::PENDING, reason::TARGET_STOPPED, at).unwrap());
+    }
+    assert!(s.job_run_mark_running("r1", "uid-y", "block-y", "", "", NOW + 20 * MIN).unwrap(), "sent");
+    let r = s.job_run_get("r1").unwrap().unwrap();
+    assert_eq!(r.started_at_ms, NOW + 20 * MIN, "timeouts are measured from the delivery");
+    assert_eq!(r.links["waited_since_ms"], serde_json::json!(NOW));
+
+    s.job_run_insert(&slot_run("r2", "j1", Some(NOW + MIN))).unwrap();
+    s.job_run_mark_running("r2", "", "", "", "", NOW + MIN).unwrap();
+    assert!(s.job_run_get("r2").unwrap().unwrap().links.get("waited_since_ms").is_none(), "one that never waited");
+}
+
 /// Startup cleanup reads only the rows its own channel wrote.
 #[test]
 fn open_runs_are_read_per_channel() {
@@ -270,4 +290,27 @@ fn the_last_good_run_is_found_behind_any_number_of_newer_ones() {
     put("r", state::RUNNING, "ok", NOW + 600 * MIN);
     assert_eq!(s.job_run_last_good("j1").unwrap().unwrap().id, "g2", "the newest good one: findings and ok both count, failed, unknown and a run still going do not");
     assert!(s.job_run_last_good("j2").unwrap().is_none(), "another job's runs are its own");
+}
+
+/// A run read while it waited may have been started by another AgentMux since: it is left running.
+#[test]
+fn skipping_a_waiting_run_leaves_one_that_has_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    for id in ["started", "admitted", "waiting"] {
+        assert!(s.job_run_insert(&slot_run(id, id, Some(NOW))).unwrap());
+        assert!(s.job_run_set_wait(id, reason::GROUP_BUSY).unwrap());
+    }
+    // Admitted: it has its place and is being delivered, and is marked running only when that ends.
+    for id in ["started", "admitted"] {
+        assert!(s.job_run_admit(id, reason::GROUP_BUSY, NOW).unwrap());
+    }
+    s.job_run_mark_running("started", "uid", "b1", "", "", NOW).unwrap();
+    for id in ["started", "admitted", "waiting"] {
+        s.job_run_skip_waiting(id, reason::PAUSED, NOW + MIN).unwrap();
+    }
+    let row = |id: &str| s.job_run_get(id).unwrap().unwrap();
+    assert_eq!((row("started").state.as_str(), row("started").ended_at_ms), (state::RUNNING, None));
+    assert_eq!((row("admitted").state.as_str(), row("admitted").ended_at_ms), (state::SCHEDULED, None));
+    assert_eq!((row("waiting").state.as_str(), row("waiting").reason.as_str()), (state::SKIPPED, reason::PAUSED));
 }

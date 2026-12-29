@@ -13,13 +13,17 @@ import {
     decideOnReconnect,
     failedTurnSnapshot,
     type FailedTurnRecovery,
-    lastUserMessage,
+    GO_ON_WITH_THE_FAILED_TURN,
     type RetryMark,
+    retryMessage,
     type TurnStarted,
 } from "./failed-turn";
 import { type DeliveryOutcome, keyedLock, UNKNOWN_HOLD_MS } from "./offline-input";
+import type { OwnSend } from "./own-send";
+import { refusedMessageFailure } from "../failure/refused-message";
 
 type Attachment = { id?: string; name: string };
+type Sent = { text: string; attachments?: AttachmentRef[] };
 const user = (message: string, opts: { timestamp?: number; attachments?: Attachment[]; supervisor?: boolean; system?: boolean } = {}): DocumentNode =>
     ({
         type: "user_message",
@@ -30,6 +34,18 @@ const user = (message: string, opts: { timestamp?: number; attachments?: Attachm
         ...(opts.supervisor ? { supervisor: { mode: "steady", n: 1, of: 3 } } : {}),
         ...(opts.system ? { system: true } : {}),
     }) as DocumentNode;
+/** As a window that sent the document's last message holds it. */
+const sentBy = (doc: readonly DocumentNode[]): OwnSend | undefined => {
+    for (let i = doc.length - 1; i >= 0; i--) {
+        const n = doc[i];
+        if (n.type !== "user_message") continue;
+        const attachments = n.attachments as AttachmentRef[] | undefined;
+        return { rowId: n.id, text: n.message, ...(attachments ? { attachments } : {}), ...(n.system ? { system: true } : {}) };
+    }
+    return undefined;
+};
+const retryOf = (doc: DocumentNode[]) => retryMessage(doc, sentBy(doc));
+const snapshotAsSent = (doc: DocumentNode[]) => failedTurnSnapshot(doc, sentBy(doc));
 const tool = (): DocumentNode => ({ type: "tool", id: "t" }) as unknown as DocumentNode;
 const jekt = (direction: "incoming" | "outgoing" = "incoming"): DocumentNode =>
     ({ type: "jekt_message", id: "j", message: "hi", direction }) as unknown as DocumentNode;
@@ -38,41 +54,71 @@ const PNG: AttachmentRef = { id: "a".repeat(64), name: "shot.png" };
 
 describe("pure rules", () => {
     it("re-sends a message with the attachments that can still be sent", () => {
-        expect(lastUserMessage([user("a"), user("look", { attachments: [PNG, { name: "gone.png" }] })])).toEqual({
+        expect(retryOf([user("a"), user("look", { attachments: [PNG, { name: "gone.png" }] })])).toEqual({
             text: "look",
             attachments: [PNG],
         });
-        expect(lastUserMessage([user("only text")])).toEqual({ text: "only text" });
-        expect(lastUserMessage([user("", { attachments: [PNG] })])).toEqual({ text: "", attachments: [PNG] });
-        expect(lastUserMessage([user("")])).toBeNull();
-        expect(lastUserMessage([])).toBeNull();
+        expect(retryOf([user("only text")])).toEqual({ text: "only text" });
+        expect(retryOf([user("", { attachments: [PNG] })])).toEqual({ text: "", attachments: [PNG] });
+        expect(retryOf([])).toBeNull();
     });
 
     it("re-sends AgentMux's own message as AgentMux's, and says nothing for the person's", () => {
-        expect(lastUserMessage([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
-        expect(lastUserMessage([user("fix the build")])).toEqual({ text: "fix the build" });
+        expect(retryOf([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
+        expect(retryOf([user("fix the build")])).toEqual({ text: "fix the build" });
+    });
+
+    it("never re-sends an older message for a turn something else started", () => {
+        const goOn = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
+        const reply = { type: "markdown", id: "m" } as unknown as DocumentNode;
+        expect(retryOf([user("deploy X"), reply, jekt()])).toEqual(goOn);
+        expect(retryOf([user("deploy X"), jekt(), tool()])).toEqual(goOn);
+        const fired: DocumentNode = { type: "system_note", id: "n", text: "nightly", origin: { kind: "schedule" }, timestamp: 7 };
+        expect(retryOf([user("deploy X"), fired])).toEqual(goOn);
+        expect(retryOf([user("deploy X"), user("keep going", { supervisor: true })])).toEqual(goOn);
+        // The pane's own turn is re-sent as it was; the agent's message to another one starts nothing.
+        expect(retryOf([user("a"), user("deploy X"), tool(), jekt("outgoing")])).toEqual({ text: "deploy X" });
+        expect(retryOf([user("# Session Context", { system: true })])).toEqual({ text: "# Session Context", system: true });
+        // Nothing has started a turn: there is nothing to send, and the agent is relaunched.
+        expect(retryOf([])).toBeNull();
+    });
+
+    it("asks the agent to go on when this window did not send the message the row shows", () => {
+        const goOn = { text: GO_ON_WITH_THE_FAILED_TURN, system: true };
+        const doc = [user("deploy X", { attachments: [PNG] })];
+        const own: OwnSend = { rowId: "u-deploy X", text: "deploy X", attachments: [PNG] };
+        expect(retryMessage(doc, own)).toEqual({ text: "deploy X", attachments: [PNG] });
+        // Nothing sent here: as after a reload, or in another window.
+        expect(retryMessage(doc, undefined)).toEqual(goOn);
+        expect(failedTurnSnapshot(doc, undefined).message).toBeNull();
+        // A row that reads the same but is not the one this window's message became.
+        expect(retryMessage(doc, { ...own, rowId: "u-other" })).toEqual(goOn);
+        // The same row saying something else.
+        expect(retryMessage(doc, { ...own, text: "deploy Y" })).toEqual(goOn);
+        // What goes is what was sent, not what the row carries.
+        expect(retryMessage(doc, { rowId: "u-deploy X", text: "deploy X" })).toEqual({ text: "deploy X" });
     });
 
     it("reads the failed turn off the document", () => {
-        expect(failedTurnSnapshot([user("a"), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
-        expect(failedTurnSnapshot([user("a"), tool(), user("b"), tool()])).toEqual({ message: { text: "b" }, toolRan: true });
+        expect(snapshotAsSent([user("a"), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
+        expect(snapshotAsSent([user("a"), tool(), user("b"), tool()])).toEqual({ message: { text: "b" }, toolRan: true });
         // A tool before the message a retry re-sends doesn't count.
-        expect(failedTurnSnapshot([user("a"), tool(), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
+        expect(snapshotAsSent([user("a"), tool(), user("b")])).toEqual({ message: { text: "b" }, toolRan: false });
         // The agent messaging another agent is a tool call.
-        expect(failedTurnSnapshot([user("b"), jekt("outgoing")]).toolRan).toBe(true);
+        expect(snapshotAsSent([user("b"), jekt("outgoing")]).toolRan).toBe(true);
         // Started by another agent, or by the Swarm Supervisor: not the operator's.
-        expect(failedTurnSnapshot([user("a"), jekt()])).toEqual({ message: null, toolRan: false });
-        expect(failedTurnSnapshot([user("keep going", { supervisor: true })]).message).toBeNull();
-        expect(failedTurnSnapshot([])).toEqual({ message: null, toolRan: false });
+        expect(snapshotAsSent([user("a"), jekt()])).toEqual({ message: null, toolRan: false });
+        expect(snapshotAsSent([user("keep going", { supervisor: true })]).message).toBeNull();
+        expect(snapshotAsSent([])).toEqual({ message: null, toolRan: false });
         // Started by a background task's notice from the CLI: not the operator's earlier message.
         const notice: DocumentNode = { type: "system_note", id: "n1", text: "Monitor event", source: "cli", raw: "<task-notification/>", timestamp: 99 };
-        expect(failedTurnSnapshot([user("a"), notice, tool()])).toEqual({ message: null, toolRan: true, sentAt: 99 });
+        expect(snapshotAsSent([user("a"), notice, tool()])).toEqual({ message: null, toolRan: true, sentAt: 99 });
         // A schedule's or the Supervisor's turn (a signed origin) started it too, and an older record.
         const fired: DocumentNode = { type: "system_note", id: "n2", text: "nightly", origin: { kind: "schedule" }, timestamp: 77 };
-        expect(failedTurnSnapshot([user("a"), fired, tool()])).toEqual({ message: null, toolRan: true, sentAt: 77 });
+        expect(snapshotAsSent([user("a"), fired, tool()])).toEqual({ message: null, toolRan: true, sentAt: 77 });
         const earlier: DocumentNode = { type: "system_note", id: "n3", text: "old", source: "earlier", timestamp: 55 };
-        expect(failedTurnSnapshot([user("a"), earlier, tool()])).toEqual({ message: null, toolRan: true, sentAt: 55 });
-        expect(failedTurnSnapshot([user("b", { timestamp: 1234, attachments: [PNG] })])).toEqual({
+        expect(snapshotAsSent([user("a"), earlier, tool()])).toEqual({ message: null, toolRan: true, sentAt: 55 });
+        expect(snapshotAsSent([user("b", { timestamp: 1234, attachments: [PNG] })])).toEqual({
             message: { text: "b", attachments: [PNG] },
             toolRan: false,
             sentAt: 1234,
@@ -114,6 +160,8 @@ function makePane(
         settleMs?: number | "default";
         /** Leave the clock format to the recovery's own. */
         defaultClock?: boolean;
+        /** What this window sent; by default the document's last message. */
+        own?: () => OwnSend | undefined;
     } = {}
 ) {
     const [failure, setFailure] = createSignal<PaneFailure | null>(null);
@@ -128,6 +176,8 @@ function makePane(
     const [mark, setMark] = opts.mark ?? createSignal<RetryMark | null>(null);
     /** The last turn this mount started. */
     const [started, setStarted] = createSignal<TurnStarted | null>(null);
+    /** The person's last message that srv took. */
+    const [accepted, setAccepted] = createSignal<{ text: string; attachments: AttachmentRef[] | undefined; sentAt: number } | undefined>(undefined);
     const sent: { text: string; attachments?: AttachmentRef[] }[] = [];
     /** What each delivery answers; a pending entry waits for `answer`. */
     const outcomes: (DeliveryOutcome | "pending")[] = [];
@@ -146,7 +196,10 @@ function makePane(
         if (outcome === "pending") return new Promise((resolve) => (answer = resolve));
         return Promise.resolve(outcome);
     });
-    const restoreFailure = vi.fn((f: PaneFailure) => setFailure(f));
+    // As the reducer ranks them: a command's row (a message not sent) is not replaced by a restored one.
+    const restoreFailure = vi.fn((f: PaneFailure) => {
+        if (failure()?.source !== "command") setFailure(f);
+    });
     const clearFailure = vi.fn(() => setFailure(null));
     const settleMs = opts.settleMs ?? 0;
     let ui!: FailedTurnRecovery;
@@ -160,7 +213,10 @@ function makePane(
             ready,
             working,
             held,
+            refusalUnsaid: () => false,
+            accepted,
             document: doc,
+            ownSend: opts.own ?? (() => sentBy(doc())),
             autoRetryOn,
             deliver,
             restoreFailure,
@@ -196,6 +252,7 @@ function makePane(
         setDoc,
         dispose,
         setStarted,
+        setAccepted,
         /** A network failure of the turn this pane started with the last message. */
         failLive: (data: AgentFailure = network(), start: Partial<TurnStarted> = {}) => {
             const at = nextAt++;
@@ -210,6 +267,10 @@ function makePane(
             setFailure({ data, at, turnAttempted: true });
             return at;
         },
+        /** The row of a message of the person's that was refused. */
+        notSent: () => setFailure({ data: refusedMessageFailure("no controller for block b"), at: nextAt++, source: "command" }),
+        /** Dismiss on that row: not the recovery's turn, so it is not told. */
+        dismissNotSent: () => setFailure(null),
         /** One read back on mount, or replayed by the broker to a pane that ran nothing. */
         failReadBack: (data: AgentFailure = network()) => setFailure({ data, at: nextAt++, turnAttempted: true }),
         /** The failure row's Dismiss, as useAgentFailure calls it. */
@@ -424,6 +485,20 @@ describe("a turn that failed on the network", () => {
         p.dispose();
     });
 
+    it("still offers the turn after the operator's own message is refused: that row is no turn's failure", async () => {
+        const p = makePane();
+        p.failLive();
+        p.setHeld(1);
+        p.typeAndSend();
+        p.failAfter(refusedMessageFailure("no controller for block b"));
+        p.setHeld(0);
+        p.setApi("online");
+        await flush();
+        expect(p.sent).toEqual([]);
+        expect(p.ui.notices().some((n) => n.retry)).toBe(true);
+        p.dispose();
+    });
+
     it("sends at most once: a second click, or a click during the automatic retry, sends nothing", async () => {
         const p = makePane({ api: "online" });
         p.outcomes.push("pending");
@@ -512,6 +587,95 @@ describe("a turn that failed on the network", () => {
         expect(q.failure()).toBeNull();
         q.dispose();
     });
+
+    // The person's next message, or one the pane sent for itself (which the composer never saw).
+    it.each([true, false])(
+        "a not-sent row up when the failed turn's row is due back doesn't lose it: it returns once that row goes (typed: %s)",
+        async (typed) => {
+            const p = makePane({ api: "online", startsTurn: true });
+            p.outcomes.push("unknown");
+            const at = p.failLive();
+            await flush();
+            p.setApi("offline");
+            // While the retried turn runs, a message is refused.
+            if (typed) p.typeAndSend();
+            p.notSent();
+            await flush();
+            p.setWorking(false);
+            await flush();
+            expect(p.failure()?.source).toBe("command");
+            p.dismissNotSent();
+            await flush();
+            expect(p.failure()?.at).toBe(at);
+            expect(p.sent).toHaveLength(1);
+            expect(p.ui.retry()).toBe(true);
+            p.dispose();
+        },
+    );
+
+    // The pane reads idle before it reports the turn's end, so the row is back for that moment.
+    it("a later message that gets through ends the failed turn's Retry that was waiting on a not-sent row", async () => {
+        const p = makePane({ api: "online", startsTurn: true });
+        p.outcomes.push("unknown");
+        p.failLive();
+        await flush();
+        p.setApi("offline");
+        p.typeAndSend();
+        p.notSent();
+        await flush();
+        p.setWorking(false);
+        await flush();
+        // Sent again, and this one goes: TurnStart takes the not-sent row down.
+        p.typeAndSend();
+        p.setStarted({ at: 6_000, content: "and this", hidden: false });
+        p.setWorking(true);
+        await flush();
+        p.setWorking(false);
+        await flush();
+        p.ui.turnCompleted();
+        await flush();
+        expect(p.failure()).toBeNull();
+        expect(p.ui.retry()).toBe(false);
+        expect(p.sent).toHaveLength(1);
+        p.dispose();
+    });
+
+    // The person sends again, srv takes it, and they press Stop: no turn completes. `own` is the message the Retry sends.
+    const other: AttachmentRef[] = [{ id: "att-2", name: "other.png" }];
+    it.each([
+        ["another message ends the Retry that was waiting", "build it", () => ({ text: "and this" }), false],
+        ["the same message taken again, as the retry's own is, leaves it", "build it", (own: Sent) => own, true],
+        ["the same words with another file end it", "build it", (own: Sent) => ({ ...own, attachments: other }), false],
+        ["the same words without the file end it", "build it", (own: Sent) => ({ text: own.text }), false],
+        ["a file sent alone ends the Retry of another file sent alone", "", () => ({ text: "", attachments: other }), false],
+    ] as [string, string, (own: Sent) => Sent, boolean][])(
+        "%s on a not-sent row, though the later turn is stopped",
+        async (_name, first, later, offered) => {
+            const doc = [user(first, { timestamp: 1_000, attachments: [PNG] })];
+            const p = makePane({ api: "online", startsTurn: true, doc });
+            p.outcomes.push("unknown");
+            const at = p.failLive();
+            await flush();
+            p.setApi("offline");
+            p.typeAndSend();
+            p.notSent();
+            await flush();
+            p.setWorking(false);
+            await flush();
+            const { text, attachments } = later(p.sent[0]);
+            p.typeAndSend();
+            p.setStarted({ at: 6_000, content: text, hidden: false });
+            p.setWorking(true);
+            p.setAccepted({ text, attachments, sentAt: 6_000 });
+            await flush();
+            // Stop.
+            p.setWorking(false);
+            await flush();
+            expect(p.failure()?.at).toBe(offered ? at : undefined);
+            expect(p.ui.retry()).toBe(offered);
+            p.dispose();
+        },
+    );
 
     it("the retried turn completing settles an unanswered retry as sent", async () => {
         const p = makePane({ api: "online", startsTurn: true });

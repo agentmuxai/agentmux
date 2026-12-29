@@ -63,7 +63,7 @@ fn send_from_device(c: &PersistentSubprocessController, block_id: &str, device_i
     let from = MessageOrigin::user();
     let message = from.as_model_text(text).into_owned();
     let (message, held) = held_notes::attach(block_id, &message);
-    let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false };
+    let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
     c.send_user_message_with_images_from(message, None, Vec::new(), record, None, held.keyed_notes()).unwrap();
     held.delivered();
 }

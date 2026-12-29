@@ -54,7 +54,7 @@ function mountSelectedAgent(data: Record<string, unknown> = {}) {
         el.dispatchEvent(new Event("input", { bubbles: true }));
     };
     const note = () => result.container.querySelector(".drone-node-field-note")?.textContent ?? null;
-    return { field, dataOf, type, note };
+    return { field, dataOf, type, note, result };
 }
 
 describe("Agent node reply fields", () => {
@@ -101,5 +101,21 @@ describe("Agent node reply fields", () => {
     it("shows a schema the node already has", () => {
         const { field } = mountSelectedAgent({ output_schema: { cause: "string" } });
         expect(field().value).toBe('{"cause":"string"}');
+    });
+});
+
+describe("an Agent node saved with an agent or an instruction set", () => {
+    it("says the step won't run, and clears them keeping the folder", () => {
+        const { dataOf, note, result } = mountSelectedAgent({ agent_ref: { memoryId: "m1", instanceName: "Nia", workingDirectory: "work" } });
+        expect(note()).toContain("won't run");
+        result.getByRole("button", { name: "Clear" }).click();
+        expect(dataOf()["agent_ref"]).toEqual({ workingDirectory: "work" });
+        expect(note()).toBeNull();
+    });
+
+    it("says nothing on a new step", () => {
+        const { note, result } = mountSelectedAgent();
+        expect(note()).toBeNull();
+        expect(result.queryByRole("button", { name: "Clear" })).toBeNull();
     });
 });

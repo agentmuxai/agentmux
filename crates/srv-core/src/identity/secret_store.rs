@@ -38,7 +38,7 @@
 //! ([`get_optional_if_trusted`]; signing in again writes a fresh entry), and
 //! everything else reports it. A write
 //! over such an item replaces it ([`put`]), so the new one trusts this build.
-//! docs/analysis/ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.md.
+//! ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.
 //!
 //! **Reads are bounded by [`TIMEOUT`]; writes are not — see below.** Every
 //! operation here can require interactive OS consent ("App wants to access
@@ -57,7 +57,10 @@
 //! result is just discarded — nothing acts on a stale read. At most one
 //! read per account is in flight ([`SharedReads`]): a retry while one is
 //! still waiting on a dialog joins it rather than queueing another dialog
-//! behind it.
+//! behind it, and once it has run out of time for one caller the next ones
+//! don't wait for it again: srv's start reads one key in several passes.
+//! On Linux a service that answers nothing at all is found out before the
+//! call, reads and writes alike (`answers`).
 //!
 //! `put`/`delete` deliberately do NOT use this timeout (reagent + Codex,
 //! PR #2679 round 2): the same "detached thread keeps running after the
@@ -140,6 +143,8 @@ struct PendingRead {
     /// `None` until the read finishes; `Err(())` if it panicked.
     result: Mutex<Option<Result<ReadResult, ()>>>,
     done: Condvar,
+    /// A caller has waited its whole time for this read: the next ones take what is there and don't wait.
+    overdue: AtomicBool,
 }
 
 impl SharedReads {
@@ -203,13 +208,17 @@ impl SharedReads {
                 }
             }
         };
+        let timeout = if pending.overdue.load(Ordering::Acquire) { Duration::ZERO } else { timeout };
         let result = lock(&pending.result);
         let (result, _) = pending
             .done
             .wait_timeout_while(result, timeout, |r| r.is_none())
             .unwrap_or_else(PoisonError::into_inner);
         match result.as_ref() {
-            None => Err(RunOutcome::TimedOut),
+            None => {
+                pending.overdue.store(true, Ordering::Release);
+                Err(RunOutcome::TimedOut)
+            }
             Some(Err(())) => Err(RunOutcome::WorkerPanicked),
             Some(Ok(answer)) => Ok(answer.clone()),
         }
@@ -255,6 +264,10 @@ fn shared_reads() -> &'static SharedReads {
 /// The stores name an entry the way keyring 2 did (service and user; on Windows
 /// the target `user.service`), so what it stored is found.
 fn credential_store() -> Result<(), String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if stand_in::install() {
+        return Ok(());
+    }
     static INSTALLED: AtomicBool = AtomicBool::new(false);
     if INSTALLED.load(Ordering::Acquire) && !cfg!(target_os = "linux") {
         return Ok(());
@@ -263,6 +276,8 @@ fn credential_store() -> Result<(), String> {
     let store = apple_native_keyring_store::keychain::Store::new();
     #[cfg(windows)]
     let store = windows_native_keyring_store::Store::new();
+    #[cfg(target_os = "linux")]
+    answers::check()?;
     #[cfg(target_os = "linux")]
     let store = zbus_secret_service_keyring_store::Store::new();
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -323,7 +338,7 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
         Some(ERR_SEC_INTERACTION_NOT_ALLOWED) => format!("keychain {op} failed: the keychain is locked ({e})"),
         // Linux's Secret Service answers `IsLocked` (rather than showing a
         // prompt) when the keyring is locked: name the person's fix.
-        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring and try again ({e})"),
+        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring with Unlock in the Vault ({e})"),
         _ => format!("keychain {op} failed: {e}"),
     }
 }
@@ -334,7 +349,13 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
 /// macOS uses `errSecInteractionNotAllowed` (handled by status above).
 fn is_locked_keyring(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    message.contains("is locked") || message.contains("locked keyring") || message.contains("islocked") || message.contains("not unlocked")
+    ["is locked", "locked keyring", "islocked", "not unlocked", "object locked", "prompt dismissed"].iter().any(|words| message.contains(words))
+}
+
+/// Whether an error's words say a Linux keyring is locked, so there is an unlock to wait for. Never on another system,
+/// and never the words for a locked macOS keychain ("the keychain is locked").
+pub(crate) fn says_a_linux_keyring_is_locked(message: &str) -> bool {
+    cfg!(target_os = "linux") && !message.contains("keychain is locked") && is_locked_keyring(message)
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.
@@ -440,6 +461,15 @@ pub fn account_key(account_id: &str) -> String {
 /// Set when [`use_file_store`] chose the file store; unset means the keychain.
 static FILE_STORE: OnceLock<PathBuf> = OnceLock::new();
 
+/// The file store's folder, when that is where this thread's secrets are kept.
+fn file_store() -> Option<&'static PathBuf> {
+    #[cfg(test)]
+    if stand_in::keychain_here() {
+        return None;
+    }
+    FILE_STORE.get()
+}
+
 /// Keep every secret in files under `dir` instead of the OS keychain, for
 /// the rest of this process. Called once at startup, before anything reads
 /// or writes a secret. Creates `dir` (mode `0700`) if needed.
@@ -454,7 +484,7 @@ pub fn use_file_store(dir: PathBuf) -> Result<(), String> {
 /// the first time it reads or makes the key. No-op when the file store is not in use (a keychain store
 /// is already sealed by the OS).
 pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
-    let Some(dir) = FILE_STORE.get() else { return };
+    let Some(dir) = file_store() else { return };
     if let Err(e) = file::seal_plain(dir, key) {
         tracing::warn!(error = %e, "secret store: could not seal every entry already in the file store");
     }
@@ -462,7 +492,7 @@ pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
 
 /// The file store's folder when the file store is in use, for a restore's verification of its entries.
 pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
-    FILE_STORE.get().map(|p| p.as_path())
+    file_store().map(|p| p.as_path())
 }
 
 /// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
@@ -470,7 +500,7 @@ pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
 /// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the
 /// start-up log.
 pub fn seal_plain_entries_at_startup() {
-    let Some(dir) = FILE_STORE.get() else { return };
+    let Some(dir) = file_store() else { return };
     if crate::identity::secret_sealing::active() {
         match file::seal_plain_system(dir) {
             Ok((sealed, problem)) => crate::identity::secret_sealing::note_migration(sealed, problem),
@@ -492,7 +522,7 @@ pub(crate) fn put_plain(account_id: &str, secret: &str) -> Result<(), String> {
     // The same registration `put` does, so a key made in this process is withheld from transcripts
     // before it is ever read back.
     crate::backend::transcript::withhold_sources::keychain(account_id, secret);
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::put_plain(dir, &account_key(account_id), secret);
     }
     put(account_id, secret)
@@ -572,9 +602,17 @@ fn probe_now() -> KeychainProbe {
     }
 }
 
+/// Where this process keeps `account_id`, in words that tell one secret store from another: never the secret.
+pub(crate) fn place_of(account_id: &str) -> String {
+    match file_store() {
+        Some(dir) => format!("the secret files in {}", dir.display()),
+        None => format!("the system keychain (item {})", super::keychain_names::keychain_account(account_id)),
+    }
+}
+
 /// Which backend this process uses, for logs: `"keychain"` or `"file"`.
 pub fn backend_name() -> &'static str {
-    if FILE_STORE.get().is_some() {
+    if file_store().is_some() {
         "file"
     } else {
         "keychain"
@@ -590,26 +628,19 @@ pub fn backend_name() -> &'static str {
 pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
     // From the moment srv holds the value, whether or not the write below succeeds.
     crate::backend::transcript::withhold_sources::keychain(account_id, secret);
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::put(dir, &account_key(account_id), secret);
     }
-    let e = entry(account_id)?;
-    // An entry saved by a build macOS doesn't trust for it can't be written
-    // over without consent: replace it, so the new one trusts this build.
-    let written = replace_untrusted(
-        || e.set_password(secret),
-        || delete_untrusted(account_id),
-        untrusted_item,
-        |err| matches!(err, keyring_core::Error::NoEntry),
-    )
-    .map_err(|err| keychain_error("write", &err));
-    shared_reads().after_write(account_id, written)
+    // No call is made to a locked keyring: it can answer one by opening the system's dialog, which only the person's
+    // Unlock may do. It also keeps a provider that hides locked items from being read as one that has none.
+    super::linux_keyring::refuse_call_while_locked("write")?;
+    shared_reads().after_write(account_id, writes::put(account_id, secret))
 }
 
 /// Read the secret for `account_id`. Returned wrapped in `Zeroizing` so it
 /// is wiped on drop. Resolved at agent spawn time when injecting env vars.
 pub fn get(account_id: &str) -> Result<Zeroizing<String>, String> {
-    if FILE_STORE.get().is_some() {
+    if file_store().is_some() {
         return get_optional(account_id)?.ok_or_else(|| "secret store read failed: no entry for this account".to_string());
     }
     get_optional(account_id)?
@@ -634,9 +665,10 @@ pub fn get_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, Strin
 }
 
 fn read_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, String> {
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::get_optional(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_while_locked()?;
     let id = account_id.to_string();
     match shared_reads().read(account_id, TIMEOUT, move || get_optional_now(&id)) {
         Ok(result) => result,
@@ -673,17 +705,11 @@ fn get_optional_now(account_id: &str) -> Result<Option<Zeroizing<String>>, Strin
 /// Deliberately unbounded — see this module's doc comment for why a
 /// timeout is unsafe for a mutation specifically.
 pub fn delete(account_id: &str) -> Result<(), String> {
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::delete(dir, &account_key(account_id));
     }
-    let deleted = match entry(account_id)?.delete_credential() {
-        Ok(()) => Ok(()),
-        Err(keyring_core::Error::NoEntry) => Ok(()),
-        // It can't be read, which keyring-core's delete needs; it can be deleted.
-        Err(e) if untrusted_item(&e) => delete_untrusted(account_id).map_err(|e| keychain_error("delete", &e)),
-        Err(e) => Err(keychain_error("delete", &e)),
-    };
-    shared_reads().after_write(account_id, deleted)
+    super::linux_keyring::refuse_call_while_locked("delete")?;
+    shared_reads().after_write(account_id, writes::delete(account_id))
 }
 
 fn run_outcome_message(op: &str, outcome: RunOutcome) -> String {
@@ -711,7 +737,7 @@ pub mod file {
     use std::io::Write;
 
     /// An entry's file name, which is also the name a sealed entry is bound to (`secret_sealing`).
-    fn name_of(key: &str) -> String {
+    pub(super) fn name_of(key: &str) -> String {
         Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
     }
 
@@ -963,16 +989,42 @@ pub mod file {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) mod answers;
 mod other_channel;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) mod stand_in;
 pub(crate) use other_channel::read_in_channel;
+mod writes;
 
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod runtime_tests;
+#[cfg(test)]
+mod shared_reads_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::identity::{secret_dpapi, secret_sealing};
+
+    /// A locked keyring is not called at all: a call can open the system's dialog, and only the person's Unlock may.
+    #[test]
+    fn no_keychain_call_is_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        stand_in::keep_to_the_keychain();
+        let id = "locked-keyring-call";
+        put(id, "kept").unwrap();
+        fake::set_locked(true);
+        for refused in [get_optional(id).map(|_| ()), put(id, "new"), delete(id)] {
+            let refused = refused.expect_err("refused while locked");
+            assert!(refused.contains("the keyring is locked") && refused.contains("Unlock in the Vault"), "{refused}");
+        }
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        assert_eq!(get_optional(id).unwrap().as_deref().map(String::as_str), Some("kept"), "nothing was written or deleted");
+    }
 
     #[test]
     fn a_write_over_an_entry_that_does_not_trust_this_build_replaces_it() {
@@ -1018,6 +1070,9 @@ mod tests {
             "org.freedesktop.Secret.Error.IsLocked: the collection is locked",
             "the keyring is locked",
             "Secret Service: collection not unlocked",
+            // What the Linux store's own errors come out as: a locked item, and an unlock dialog nobody took.
+            "Couldn't access platform storage: SS Error: object locked",
+            "Couldn't access platform storage: SS error: prompt dismissed",
         ] {
             assert!(is_locked_keyring(message), "{message}");
         }
@@ -1044,11 +1099,12 @@ mod tests {
     /// Against the real login keychain: an `agentmux` entry that trusts no
     /// app (as one saved by an older srv looks to this build) is reported as
     /// NEEDS_CONSENT at once, with no dialog, and a write replaces it with one
-    /// this build can read. `cargo test -p agentmux-srv-core -- --ignored needs_consent_live`
+    /// this build can read. `AGENTMUX_SECRET_STORE=keychain cargo test -p agentmux-srv-core -- --ignored needs_consent_live`
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "uses the real login keychain"]
     fn needs_consent_live_against_the_login_keychain() {
+        stand_in::only_with_the_real_keychain();
         let id = format!("test-needs-consent-{}", uuid::Uuid::new_v4().simple());
         let account = crate::identity::keychain_names::keychain_account(&id);
         let added = std::process::Command::new("/usr/bin/security")
@@ -1329,164 +1385,5 @@ mod tests {
     #[test]
     fn account_key_is_namespaced() {
         assert_eq!(account_key("abc123"), "acct:abc123");
-    }
-
-    const SHORT: Duration = Duration::from_millis(50);
-    const LONG: Duration = Duration::from_secs(10);
-
-    /// A fake platform read: counts how often it's called, and each call
-    /// blocks until `open`, like a read held by an unanswered dialog.
-    struct Gate {
-        calls: std::sync::atomic::AtomicUsize,
-        open: Mutex<bool>,
-        opened: Condvar,
-    }
-
-    impl Gate {
-        fn new() -> Arc<Self> {
-            Arc::new(Self { calls: Default::default(), open: Mutex::new(false), opened: Condvar::new() })
-        }
-        fn read(self: &Arc<Self>, value: &'static str) -> impl FnOnce() -> ReadResult + Send + 'static {
-            let gate = self.clone();
-            move || {
-                gate.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                drop(gate.opened.wait_while(lock(&gate.open), |open| !*open).unwrap());
-                Ok(Some(Zeroizing::new(value.to_string())))
-            }
-        }
-        fn open(&self) {
-            *lock(&self.open) = true;
-            self.opened.notify_all();
-        }
-        fn calls(&self) -> usize {
-            self.calls.load(std::sync::atomic::Ordering::SeqCst)
-        }
-    }
-
-    fn secret(value: &str) -> ReadResult {
-        Ok(Some(Zeroizing::new(value.to_string())))
-    }
-
-    #[test]
-    fn a_read_that_finishes_in_time_returns_its_value() {
-        let reads = SharedReads::new();
-        assert_eq!(reads.read("a", LONG, || secret("v")), Ok(secret("v")));
-        assert_eq!(reads.read("b", LONG, || Ok(None)), Ok(Ok(None)));
-    }
-
-    #[test]
-    fn retries_behind_an_unanswered_read_share_it_instead_of_queueing_more() {
-        // 2026-10-08: once-a-minute retries behind one open dialog queued a
-        // read each, and every Deny showed the next one's dialog.
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        for _ in 0..5 {
-            assert_eq!(reads.read("muxbus", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        }
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 1, "each retry started its own platform read");
-        gate.open();
-    }
-
-    #[test]
-    fn callers_that_join_a_read_all_get_its_answer() {
-        let reads = Arc::new(SharedReads::new());
-        let gate = Gate::new();
-        let waiters: Vec<_> = (0..3)
-            .map(|_| {
-                let (reads, read) = (reads.clone(), gate.read("secret"));
-                std::thread::spawn(move || reads.read("acct", LONG, read))
-            })
-            .collect();
-        std::thread::sleep(Duration::from_millis(300)); // all three are waiting
-        gate.open();
-        for waiter in waiters {
-            assert_eq!(waiter.join().unwrap(), Ok(secret("secret")));
-        }
-        assert_eq!(gate.calls(), 1);
-    }
-
-    #[test]
-    fn a_read_after_the_answer_reads_again() {
-        // No caching: a later read must see a later value.
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        gate.open();
-        assert_eq!(reads.read("acct", LONG, gate.read("v")), Ok(secret("v")));
-        assert_eq!(reads.read("acct", LONG, gate.read("v")), Ok(secret("v")));
-        assert_eq!(gate.calls(), 2);
-    }
-
-    #[test]
-    fn accounts_are_read_separately() {
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        assert_eq!(reads.read("a", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        assert_eq!(reads.read("b", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 2);
-        gate.open();
-    }
-
-    #[test]
-    fn after_forget_the_next_read_starts_its_own_and_later_ones_share_that() {
-        let reads = SharedReads::new();
-        let (old, new) = (Gate::new(), Gate::new());
-        assert_eq!(reads.read("acct", SHORT, old.read("before")), Err(RunOutcome::TimedOut));
-        reads.forget("acct"); // a write happened
-        assert_eq!(reads.read("acct", SHORT, new.read("after")), Err(RunOutcome::TimedOut));
-        // The old read finishing must not drop the new one from the map.
-        old.open();
-        std::thread::sleep(SHORT);
-        assert_eq!(reads.read("acct", SHORT, new.read("after")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!((old.calls(), new.calls()), (1, 1));
-        new.open();
-    }
-
-    #[test]
-    fn only_a_write_that_succeeded_stops_sharing_the_waiting_read() {
-        let reads = SharedReads::new();
-        let gate = Gate::new();
-        assert_eq!(reads.read("acct", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        // A failed write changed nothing: retries keep joining the waiting read.
-        let _ = reads.after_write("acct", Err::<(), _>("keychain write failed".to_string()));
-        assert_eq!(reads.read("acct", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 1, "a failed write let a retry start a second read");
-        // A write that succeeded did: the next read starts its own.
-        let _ = reads.after_write("acct", Ok(()));
-        assert_eq!(reads.read("acct", SHORT, gate.read("v")), Err(RunOutcome::TimedOut));
-        std::thread::sleep(SHORT);
-        assert_eq!(gate.calls(), 2);
-        gate.open();
-    }
-
-    #[test]
-    fn a_read_whose_thread_cannot_start_fails_and_does_not_block_the_next() {
-        let reads = SharedReads::new();
-        let refuse = |_: Box<dyn FnOnce() + Send>| Err(std::io::Error::other("no threads left"));
-        let failed = reads.read_with("acct", LONG, || Ok(None), refuse).unwrap();
-        assert!(failed.unwrap_err().contains("no threads left"));
-        // Not left waiting on a read that never started.
-        assert_eq!(reads.read("acct", LONG, || secret("v")), Ok(secret("v")));
-    }
-
-    #[test]
-    fn a_panicking_read_is_reported_as_such_and_the_next_read_tries_again() {
-        // A panic must not be reported as "timed out": it failed at once,
-        // not after the full deadline.
-        let reads = SharedReads::new();
-        assert_eq!(
-            reads.read("acct", LONG, || panic!("simulated worker panic")),
-            Err(RunOutcome::WorkerPanicked)
-        );
-        assert_eq!(reads.read("acct", LONG, || Ok(None)), Ok(Ok(None)));
-    }
-
-    #[test]
-    fn run_outcome_message_distinguishes_timeout_from_panic() {
-        assert!(run_outcome_message("read", RunOutcome::TimedOut).contains("timed out"));
-        assert!(run_outcome_message("read", RunOutcome::WorkerPanicked).contains("panicked"));
     }
 }

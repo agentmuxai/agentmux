@@ -240,6 +240,8 @@ export type EditorPaneCommand =
           readOnly?: boolean;
           source?: EditorCommandSource;
       }
+    /** The tab's file is asked for again: an earlier failure to load it no longer shows. */
+    | { type: "TabLoadStarted"; tabId: string; source?: EditorCommandSource }
     | { type: "TabContentLoadFailed"; tabId: string; error: string; source?: EditorCommandSource }
     | { type: "ReopenLastClosed"; source?: EditorCommandSource }
     | {
@@ -638,6 +640,12 @@ function onTabContentLoaded(state: EditorPaneState, command: Cmd<"TabContentLoad
     );
 }
 
+function onTabLoadStarted(state: EditorPaneState, command: Cmd<"TabLoadStarted">): ReducerResult {
+    const tab = tabById(state.doc, command.tabId);
+    if (!tab || tab.payload.contentLoaded || tab.payload.loadError == null) return same(state);
+    return next(state, patchBuffer(state.doc, tab.id, { loadError: null }));
+}
+
 function onTabContentLoadFailed(state: EditorPaneState, command: Cmd<"TabContentLoadFailed">): ReducerResult {
     const doc = state.doc;
     // contentLoaded stays as it was: for operational failures (a
@@ -771,6 +779,7 @@ const HANDLERS: Handlers = {
     MarkDirty: onMarkDirty,
     ClearDirty: onClearDirty,
     TabContentLoaded: onTabContentLoaded,
+    TabLoadStarted: onTabLoadStarted,
     TabContentLoadFailed: onTabContentLoadFailed,
     ReopenLastClosed: onReopenLastClosed,
     HydrateFromMeta: onHydrate,
@@ -874,7 +883,26 @@ export function registerEditorPane(blockId: string): void {
 }
 
 export function unregisterEditorPane(blockId: string): void {
-    slots.delete(blockId);
+    if (slots.delete(blockId)) slotsChanged();
+}
+
+const slotListeners = new Set<() => void>();
+
+/** Called after any pane's state changes or a pane goes. Returns the stop. */
+export function onEditorSlotsChanged(listener: () => void): () => void {
+    slotListeners.add(listener);
+    return () => void slotListeners.delete(listener);
+}
+
+function slotsChanged(): void {
+    for (const listener of slotListeners) listener();
+}
+
+/** How many open files, over all panes, hold unsaved text. */
+export function unsavedFileCount(): number {
+    let count = 0;
+    for (const slot of slots.values()) count += slot.state.tabs.filter((tab) => tab.dirty).length;
+    return count;
 }
 
 /**
@@ -906,6 +934,7 @@ export function dispatch(
     if (eventSink && result.state !== prev) {
         eventSink(result.events);
     }
+    if (result.state !== prev) slotsChanged();
 
     recordDispatch({
         slice: "editor-pane",
@@ -942,7 +971,7 @@ export function snapshot(blockId: string): EditorPaneState | null {
     return slots.get(blockId)?.state ?? null;
 }
 
-// Unsaved text lives only in this page: a reload would lose it.
+// A reload keeps unsaved text (editor-unsaved-text.ts) but not its undo history, so none is started over it.
 registerRecycleBlocker(() => {
     for (const slot of slots.values()) {
         if (slot.state.tabs.some((tab) => tab.dirty)) return "an editor has unsaved changes";

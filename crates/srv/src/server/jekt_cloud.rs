@@ -100,7 +100,7 @@ pub(crate) async fn relay(state: &super::AppState, req: &InjectionRequest, calle
         super::reactive::CloudVerdict::Limited(plain) => Err(crate::muxbus::cloud_limits::files_not_sent(&plain)),
         // The files could not be put into the form they are relayed in: the sentence says so, and nothing was sent.
         super::reactive::CloudVerdict::Refused(why) => Err(why),
-        super::reactive::CloudVerdict::Skipped => Ok(None),
+        super::reactive::CloudVerdict::Skipped | super::reactive::CloudVerdict::KeyUsed => Ok(None),
     }
 }
 
@@ -437,7 +437,7 @@ mod tests {
     fn a_key_sealed_by_the_sender_opens_on_the_receiver_and_its_blob_with_it() {
         use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
         let (public, seed) = generate_wan_keypair([4; 32]);
-        let record = WanKeyRecord::certify(&[9; 32], "jf-mac", "stable", &public, "starpower", 1).unwrap();
+        let record = WanKeyRecord::certify(&[9; 32], "jf-mac", "stable", &public, "stockroom", 1).unwrap();
         let offer = jekt_seal::offer(&record.instance_id, "jf-mac", &public, &seed).unwrap();
         let to = jekt_seal::check_offer(&offer, &record, "jf-mac").unwrap();
 
@@ -455,6 +455,32 @@ mod tests {
         // A plain key never asks for the WAN key.
         let plain = CloudFile { key: B64.encode(key), ..f.clone() };
         assert_eq!(open_key(&plain, || panic!("not asked")), Ok(key));
+    }
+
+    #[tokio::test]
+    async fn a_server_that_has_served_no_upload_keeps_a_file_from_the_relay() {
+        use sha2::Digest;
+        let plain = b"from the relay, before anyone here used a file".to_vec();
+        let (blob, key) = seal(plain.clone()).unwrap();
+        let sha = hex::encode(sha2::Sha256::digest(&plain));
+        let blob_id = manifest().remove(0).blob_id;
+        // The relay: where the blob is, then its bytes.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let url = format!("{base}/bytes");
+        let app = axum::Router::new()
+            .route(&format!("/reactive/blob/{blob_id}"), axum::routing::get(move || async move { axum::Json(serde_json::json!({ "url": url })) }))
+            .route("/bytes", axum::routing::get(move || async move { blob }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let state = crate::server::tests::test_state();
+        crate::server::attachments::start(&state);
+        let file = JektFile { sha256: sha.clone(), name: "from-relay.txt".into(), size: plain.len() as u64 };
+        let files = vec![CloudFile { file, key: B64.encode(key), blob_id }];
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut req = InjectionRequest { delivery_tier: Some("wan".into()), ..Default::default() };
+        fetch(&base, &client, "t", "agenty", &mut req, files, None).await.unwrap();
+        assert!(attachments::get().and_then(|svc| svc.store().find_blob(&sha)).is_some(), "the file is there");
     }
 
     #[tokio::test]

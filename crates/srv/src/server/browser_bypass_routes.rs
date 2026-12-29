@@ -128,7 +128,7 @@ pub(crate) async fn bypassed_click(
     let page = ask.get("page").and_then(|v| v.as_str()).unwrap_or("");
     let origin = agentmux_common::allowed_origins::target_origin(page).unwrap_or_default();
     if !g.covers(page) {
-        tracing::info!(agent_id = %agent, block_id = %block_id, origin = %origin, "[browser-bypass] paused: the page is off the granted sites, so the click asks");
+        tracing::info!(agent_id = %agent, block_id = %block_id, origin = %crate::server::browser_identity::address_for_log(state, block_id, &origin), "[browser-bypass] paused: the page is off the granted sites, so the click asks");
         return None;
     }
     if ask_is_payment(ask) {
@@ -136,11 +136,11 @@ pub(crate) async fn bypassed_click(
         return None;
     }
     if form_leaves_the_site(ask, &origin) {
-        tracing::info!(agent_id = %agent, block_id = %block_id, origin = %origin, "[browser-bypass] the form sends to another site, so the click asks");
+        tracing::info!(agent_id = %agent, block_id = %block_id, origin = %crate::server::browser_identity::address_for_log(state, block_id, &origin), "[browser-bypass] the form sends to another site, so the click asks");
         return None;
     }
     tracing::info!(
-        agent_id = %agent, block_id = %block_id, what = %what, origin = %origin, page = %page,
+        agent_id = %agent, block_id = %block_id, what = %what, origin = %crate::server::browser_identity::address_for_log(state, block_id, &origin),
         "[browser-bypass] committing click made without asking"
     );
     // A stop that landed while this click was being checked ends it too: the grant must still be the one it read.
@@ -340,7 +340,7 @@ pub(crate) async fn handle_ui_browser_request_bypass(
     };
     let minutes = bypass::clamp_minutes(req.minutes);
     let owner_before = crate::server::browser_owner::owner_of(&pane);
-    tracing::info!(agent_id = %agent, pane = %pane, origins = ?origins, minutes, "[browser-bypass] asking the user");
+    tracing::info!(agent_id = %agent, pane = %pane, sites = origins.len(), minutes, "[browser-bypass] asking the user");
     let (answer, _waiting) = match crate::server::browser_attention::ask(
         &state,
         &banner_at,

@@ -1,7 +1,7 @@
 # Agent Pane Document Reducer — root-cause + architecture spec
 
 **Date:** 2026-05-03
-**Status:** implemented — #681 (`frontend/app/store/agent-document/`). Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** implemented — #681 (`frontend/app/store/agent-document/`). Verified against code 2026-10-14 (triage).
 **Scope:** [`frontend/app/view/agent/`](../../frontend/app/view/agent)
 **Triggering bug:** Mid-Claude-session, the agent pane chat history disappears and only a "skeleton" (empty pane shell) remains.
 
@@ -53,7 +53,7 @@ We already use the reducer pattern in three production places + one frontend ins
 - `agentmux-srv/src/reducer.rs` — srv reducer (Phase E): workspaces, tabs, blocks, layouts, identity. Largest scope; serves as the canonical state.
 - `agentmux-cef/src/reducer/` — host reducer (task #182 PR-F-2): browsers, panes, drag, pool, quit, top-level
 - `agentmux-launcher/src/reducer/` — launcher reducer (task #182 PR-A through PR-E): window lifecycle
-- [`frontend/app/store/launcher-event-reducer.ts`](../../frontend/app/store/launcher-event-reducer.ts) — **frontend reducer**: subscribes to launcher events, holds an in-memory `knownEntries: Map`, mirrors into store atoms, has echo-loop scaffolding (`applyingRemote`)
+- `frontend/app/store/launcher-event-reducer.ts` — **frontend reducer**: subscribes to launcher events, holds an in-memory `knownEntries: Map`, mirrors into store atoms, has echo-loop scaffolding (`applyingRemote`)
 
 The closest analog to this proposal is **`launcher-event-reducer.ts`** — that's the prior art for a frontend store-level reducer.
 

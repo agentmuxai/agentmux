@@ -6,6 +6,10 @@ rem Git for Windows, or with AGENTMUX_BUILD_SLOT_OFF set, this runs the real too
 set "SLOT_BASH=%ProgramFiles%\Git\bin\bash.exe"
 if defined AGENTMUX_BUILD_SLOT_OFF goto direct
 if not exist "%SLOT_BASH%" goto direct
+rem The shim passes these arguments on unchanged (Git Bash would rewrite the path-like ones).
+rem setlocal keeps the mark out of the caller's own cmd session.
+setlocal
+set "AGENTMUX_SHIM_FROM_CMD=1"
 "%SLOT_BASH%" "%~dp0%~n0" %*
 exit /b %errorlevel%
 :direct

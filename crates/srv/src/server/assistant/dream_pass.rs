@@ -7,8 +7,13 @@
 //! What a pass may be shown to an assistant is decided by the walk before this is reached (the floor, the personal notes of one
 //! agent only); this file keeps the connection side: the right the person gave, the vendor, a live connection. Nothing of the
 //! pass's text is in the task: the text is only handed out by `Dreams next`, once, to the connection that holds the task.
+//!
+//! A connection is offered every pass of its groups unless the person sets `dreams:assistantmaxpasses`: then no more than that
+//! in 24 hours, and a pass past it goes on to the group's next runner. A connection that holds as many tasks as it may is
+//! not passed over: the pass files its task and waits until the assistant has room to claim it.
 
 use std::collections::HashMap;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::dream_ask::{ask_assistant, AssistantCall};
@@ -25,12 +30,27 @@ use crate::server::AppState;
 /// assistant claims when someone or something runs it, which can be hours after the task is filed; the pass waits on a task
 /// of its own (the loop runs each round of passes on one), so the loop and the other agents' dreams go on meanwhile.
 pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+/// The wait when the assistant is the group's first proposer: an assistant that runs once a day still gets the pass before
+/// a runner after it does.
+pub(crate) const CLAIM_WAIT_FIRST: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often the task is looked at while it waits for a claim.
 const CLAIM_POLL: Duration = Duration::from_secs(15);
 
+/// The most memory passes one connection is offered in 24 hours; 0 offers none. Unset: no limit.
+pub(crate) const SETTING_MAX_PASSES: &str = "dreams:assistantmaxpasses";
+/// The span the cap counts over: the last 24 hours, so a restart or a change of time zone does not change the count.
+const NIGHT_MS: i64 = 24 * 60 * 60 * 1000;
+/// The most board tasks read to count the passes.
+const BOARD_LOOK: usize = 5000;
+
 /// The connection a runner names, when it may be offered a pass: the reason code when it may not.
 pub(crate) fn offer(connection_id: &str) -> Result<Entry, &'static str> {
-    offer_entry(roster::known(connection_id))
+    let entry = offer_entry(roster::known(connection_id))?;
+    // A task filed here would be on a board the assistant never sees.
+    if entry.answered_elsewhere(crate::backend::fleet_source::install_id().as_deref()) {
+        return Err("assistant_elsewhere");
+    }
+    Ok(entry)
 }
 
 fn offer_entry(known: Option<Entry>) -> Result<Entry, &'static str> {
@@ -54,9 +74,56 @@ pub(crate) fn make_task(state: &AppState, entry: &Entry) -> Result<String, Strin
     let now = agentmux_common::time::now_ms();
     let board = state.work_store.work_board_resolve(Some(&entry.board_slug()), now).map_err(|e| format!("could not read the board: {e}"))?;
     let payload = "A memory pass is waiting. Claim this task, then call Dreams next to read it and Dreams submit to hand in your proposal.";
-    let (work_id, _) = crate::server::work_queue::enqueue_seeded(state, &board, "A memory pass is waiting", payload, DREAM_KIND, "", "", now)?;
+    let (work_id, _) = crate::server::work_queue::enqueue_pass_card(state, &board, "A memory pass is waiting", payload, DREAM_KIND, now)?;
+    // The pass looks for the claim only now and then: until its first round is there, `next` answers that it is starting.
+    exchange().expect(&work_id);
     crate::server::work_queue::publish_changed(state);
     Ok(work_id)
+}
+
+/// The cap as set, if the person set one.
+pub(crate) fn max_passes(state: &AppState) -> Option<u64> {
+    state.config_watcher.get_settings().extra.get(SETTING_MAX_PASSES).and_then(|v| v.as_u64())
+}
+
+/// The memory passes filed on the connection's board in the last 24 hours, whatever became of them.
+fn filed_passes(state: &AppState, entry: &Entry) -> Result<u64, String> {
+    let now = agentmux_common::time::now_ms();
+    let since = now - NIGHT_MS;
+    let unread = |e: String| format!("could not read the board: {e}");
+    let board = state.work_store.work_board_resolve(Some(&entry.board_slug()), now).map_err(|e| unread(e.to_string()))?;
+    let tasks = state.work_store.work_board_list_in(Some(&board.id), since, BOARD_LOOK, now).map_err(|e| unread(e.to_string()))?;
+    Ok(tasks.iter().filter(|t| t.item.kind == DREAM_KIND && t.item.created_at >= since).count() as u64)
+}
+
+/// How many more passes the connection may be offered now under a cap of `max`.
+pub(crate) fn passes_left(state: &AppState, entry: &Entry, max: u64) -> Result<u64, String> {
+    ensure_board(state, entry)?;
+    Ok(max.saturating_sub(filed_passes(state, entry)?))
+}
+
+/// Put a pass on the board, unless the person set a cap and the connection has been offered that many in the last 24 hours.
+/// Counted and filed under one lock, so passes of several agents filed at once cannot go past the cap together.
+fn file_pass(state: &AppState, entry: &Entry, max: Option<u64>) -> Result<String, String> {
+    static FILING: Mutex<()> = Mutex::new(());
+    let _one_at_a_time = FILING.lock().unwrap_or_else(PoisonError::into_inner);
+    ensure_board(state, entry)?;
+    if let Some(max) = max {
+        if filed_passes(state, entry)? >= max {
+            return Err(format!("{} has had its {max} memory passes for the last 24 hours", entry.label()));
+        }
+    }
+    make_task(state, entry)
+}
+
+/// Why a pass the person stopped while it waited ended.
+pub(crate) const STOPPED: &str = "stopped";
+
+/// Ends once the person asks to stop this dream's pass.
+async fn stopped(dream_id: &str) {
+    while !super::dream_inflight::stop_requested(dream_id) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
 }
 
 /// A wait in words: whole hours from an hour on, else minutes.
@@ -76,7 +143,7 @@ pub(crate) async fn task_in(state: &AppState, made: &tokio::sync::Mutex<HashMap<
     if let Some(id) = made.get(&entry.id) {
         return Ok(id.clone());
     }
-    let id = make_task(state, entry).map_err(CallFailed::from)?;
+    let id = file_pass(state, entry, max_passes(state)).map_err(CallFailed::from)?;
     made.insert(entry.id.clone(), id.clone());
     Ok(id)
 }
@@ -89,10 +156,14 @@ pub(crate) async fn wait_claimed(state: &AppState, entry: &Entry, work_id: &str,
         match state.work_store.work_queue_get(work_id) {
             Ok(Some(item)) if item.state == work_state::CLAIMED && item.claimed_by == entry.holder() => return Ok(()),
             Ok(Some(item)) if item.state == work_state::OPEN || item.state == work_state::HELD || item.state == work_state::CLAIMED => {}
-            _ => return Err(CallFailed { reason: format!("the task of this pass on {} was closed", entry.label()), spent: None, skip: true }),
+            _ => {
+                exchange().forget(work_id);
+                return Err(CallFailed { reason: format!("the task of this pass on {} was closed", entry.label()), spent: None, skip: true });
+            }
         }
         if started.elapsed() >= limit {
             let _ = state.work_store.work_queue_cancel(work_id, "Nobody took this memory pass in time.", agentmux_common::time::now_ms());
+            exchange().forget(work_id);
             crate::server::work_queue::publish_changed(state);
             return Err(CallFailed::from(format!("{} did not claim the pass within {}", entry.label(), span_words(limit))));
         }
@@ -101,11 +172,31 @@ pub(crate) async fn wait_claimed(state: &AppState, entry: &Entry, work_id: &str,
 }
 
 /// Ask the assistant for one round of the pass: its prompt is handed out by `Dreams next`, its proposal is the answer.
-pub(crate) async fn ask(state: &AppState, entry: &Entry, work_id: &str, dream_id: &str, prompt: String) -> Result<ModelAnswer, CallFailed> {
+pub(crate) async fn ask(
+    state: &AppState,
+    entry: &Entry,
+    work_id: &str,
+    dream_id: &str,
+    prompt: String,
+    claim_wait: Duration,
+) -> Result<ModelAnswer, CallFailed> {
     {
         // While the task waits for its claim the pass is not busy: the loop's one-pass rule does not count it.
         let _waiting = super::dream_inflight::wait_for_claim(dream_id);
-        wait_claimed(state, entry, work_id, (CLAIM_WAIT, CLAIM_POLL)).await?;
+        tokio::select! {
+            claimed = wait_claimed(state, entry, work_id, (claim_wait, CLAIM_POLL)) => claimed?,
+            () = stopped(dream_id) => {
+                // A claim not seen yet: the assistant is working on the pass, and one being worked on finishes.
+                let taken = matches!(state.work_store.work_queue_get(work_id), Ok(Some(item)) if item.state == work_state::CLAIMED && item.claimed_by == entry.holder());
+                if !taken {
+                    let _ = state.work_store.work_queue_cancel(work_id, "This memory pass was stopped.", agentmux_common::time::now_ms());
+                    exchange().forget(work_id);
+                    crate::server::work_queue::publish_changed(state);
+                    return Err(CallFailed { reason: STOPPED.to_string(), spent: None, skip: true });
+                }
+                super::dream_inflight::withdraw_stop(dream_id);
+            }
+        }
     }
     ask_assistant(&AssistantCall { task: work_id, connection: &entry.id, label: &entry.label() }, prompt).await
 }
@@ -170,6 +261,8 @@ mod tests {
             last_used_at: None,
             paused_for: None,
             paused_until: None,
+            expires_at: None,
+            home: None,
         }
     }
 
@@ -188,6 +281,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stop_leaves_a_pass_the_assistant_has_already_taken() {
+        use crate::backend::storage::work_queue::ClaimFilter;
+        let state = crate::server::tests::test_state();
+        let e = entry(&["dreams:propose"]);
+        let work_id = make_task(&state, &e).unwrap();
+        let dream_id = format!("stop-after-claim-{work_id}");
+        let claim_then_stop = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let filter = ClaimFilter { agent_id: e.holder(), ..Default::default() };
+            state.work_store.work_claim_one(&work_id, &filter, agentmux_common::time::now_ms(), 60_000).unwrap().unwrap();
+            super::super::dream_inflight::request_stop(&dream_id);
+        };
+        // The claim is between two looks of the wait, so the stop is what is seen first.
+        let pass = tokio::time::timeout(Duration::from_secs(4), ask(&state, &e, &work_id, &dream_id, "p".into(), Duration::from_secs(60)));
+        let _ = tokio::join!(claim_then_stop, pass);
+        assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CLAIMED);
+        assert!(!super::super::dream_inflight::stop_requested(&dream_id), "nothing after it is skipped as stopped");
+        super::super::dream_inflight::end_pass(&dream_id);
+    }
+
+    #[tokio::test]
     async fn the_pass_is_a_task_with_no_memory_in_it_and_an_unclaimed_one_is_cancelled_at_the_limit() {
         let state = crate::server::tests::test_state();
         let e = entry(&["dreams:propose"]);
@@ -199,6 +313,37 @@ mod tests {
         let err = wait_claimed(&state, &e, &work_id, (Duration::from_millis(30), Duration::from_millis(5))).await.unwrap_err();
         assert!(!err.skip, "an unclaimed pass moves on to the next runner: {}", err.reason);
         assert_eq!(state.work_store.work_queue_get(&work_id).unwrap().unwrap().state, work_state::CANCELLED);
+    }
+
+    #[tokio::test]
+    async fn no_more_passes_are_filed_than_the_cap_and_a_pass_that_nobody_took_still_counts() {
+        let state = crate::server::tests::test_state();
+        let e = entry(&["dreams:propose"]);
+        let first = file_pass(&state, &e, Some(2)).unwrap();
+        let item = state.work_store.work_queue_get(&first).unwrap().unwrap();
+        assert_eq!((item.created_by.as_str(), item.priority), ("AgentMux", -1), "filed as AgentMux, below real work");
+        state.work_store.work_queue_cancel(&first, "Nobody took it.", agentmux_common::time::now_ms()).unwrap();
+        file_pass(&state, &e, Some(2)).unwrap();
+        let refused = file_pass(&state, &e, Some(2)).unwrap_err();
+        assert!(refused.contains("2 memory passes"), "{refused}");
+        assert!(file_pass(&state, &e, Some(0)).is_err(), "0 offers none");
+        assert_eq!(passes_left(&state, &e, 5).unwrap(), 3);
+        file_pass(&state, &e, None).expect("with no cap set, none is refused");
+    }
+
+    #[tokio::test]
+    async fn a_connection_holding_as_many_tasks_as_it_may_still_gets_the_pass_to_wait_for() {
+        use super::super::write::{claim, held_count, MAX_HELD};
+        let state = crate::server::tests::test_state();
+        let e = entry(&["tasks", "dreams:propose"]);
+        for _ in 0..MAX_HELD {
+            let work_id = file_pass(&state, &e, None).unwrap();
+            claim(&state, &e, &work_id);
+        }
+        let third = file_pass(&state, &e, None).unwrap();
+        claim(&state, &e, &third);
+        assert_eq!(held_count(&state, &e), MAX_HELD, "it is claimed only once there is room");
+        assert_eq!(state.work_store.work_queue_get(&third).unwrap().unwrap().state, work_state::OPEN);
     }
 
     #[tokio::test]

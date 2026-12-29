@@ -4,6 +4,8 @@
 // The account episode strip (account-availability-strip.tsx), at the top of the Kanban and the Swarm.
 
 .account-strip {
+    // The narrow-pane rules below go by the notice's own width.
+    container: account-strip / inline-size;
     display: flex;
     flex-direction: column;
     gap: 4px;
@@ -47,4 +49,47 @@
 
 .account-strip__note {
     flex-basis: 100%;
+}
+
+// A button's words are long ("Move these agents to another signed-in account"): where the notice is narrower than
+// them they wrap inside it instead of being cut.
+.account-strip__row .ui-button {
+    max-width: 100%;
+    min-width: 0;
+    white-space: normal;
+    text-align: left;
+
+    // The icon keeps its size beside words on two lines.
+    > i {
+        flex: none;
+    }
+}
+
+// The picker and its account list are never wider than the notice.
+.account-strip__picker {
+    max-width: 100%;
+
+    .ui-input {
+        min-width: 0;
+        max-width: 100%;
+        // The picked account ends in "…" where it doesn't fit; its tooltip says it whole.
+        text-overflow: ellipsis;
+    }
+}
+
+// Only a zoomed pane gets this narrow: the icon and most of the notice's side padding give their room to the words,
+// which break inside a word only when the word is wider than the whole button.
+@container account-strip (max-width: 100px) {
+    .account-strip .account-strip__row {
+        margin: 0 -7px;
+    }
+
+    .account-strip .account-strip__row .ui-button {
+        padding-inline: 1px;
+        overflow-wrap: anywhere;
+
+        > i {
+            display: none;
+        }
+    }
 }

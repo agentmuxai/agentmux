@@ -88,7 +88,7 @@ async fn stub_full(serve: Serve, instance_body: String, list: Option<(axum::http
     Stub { url: format!("http://{addr}"), record_hits, instance_hits, _guard: token.drop_guard() }
 }
 
-/// The sending install (camper on narko) and the receiving one (agent2).
+/// The sending install (camper on niche) and the receiving one (agent2).
 struct World {
     _dirs: (tempfile::TempDir, tempfile::TempDir),
     receiver: WanIdentityStore,
@@ -110,8 +110,8 @@ fn world() -> World {
     let (sd, rd) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let sender = WanIdentityStore::open(&sd.path().join("wan.db")).unwrap();
     let receiver = WanIdentityStore::open(&rd.path().join("wan.db")).unwrap();
-    let instance = sender.instance_ensure("narko").unwrap();
-    let receiver_instance = receiver.instance_ensure("area54").unwrap().instance_id;
+    let instance = sender.instance_ensure("niche").unwrap();
+    let receiver_instance = receiver.instance_ensure("atrium").unwrap().instance_id;
     let key = sender.agent_key_ensure("camper", None).unwrap();
     let record = crate::muxbus::wan_publish::certify(&instance, "camper", "stable", &key).unwrap();
     let private_key = base64::engine::general_purpose::STANDARD.decode(&key.private_key).unwrap();
@@ -160,7 +160,7 @@ async fn a_valid_same_account_signature_verifies_as_a_new_instance_and_is_cached
     let instance = v.instance.unwrap();
     assert_eq!(instance.id, w.record.instance_id);
     assert_eq!(instance.status, WanInstanceStatus::New, "another install, nobody approved it");
-    assert_eq!(instance.label, format!("narko~{}", &w.record.instance_id[..8]));
+    assert_eq!(instance.label, format!("niche~{}", &w.record.instance_id[..8]));
     assert_eq!(*s.record_hits.lock().unwrap(), 1);
     assert_eq!(*s.instance_hits.lock().unwrap(), 1, "revocation is checked on first sight");
 
@@ -176,7 +176,7 @@ async fn a_valid_same_account_signature_verifies_as_a_new_instance_and_is_cached
 async fn this_installs_own_instance_is_approved() {
     let w = world();
     // The receiver verifying a message signed by its own install.
-    let own = w.receiver.instance_ensure("area54").unwrap();
+    let own = w.receiver.instance_ensure("atrium").unwrap();
     let key = w.receiver.agent_key_ensure("camper", None).unwrap();
     let record = crate::muxbus::wan_publish::certify(&own, "camper", "stable", &key).unwrap();
     let private = base64::engine::general_purpose::STANDARD.decode(&key.private_key).unwrap();
@@ -201,7 +201,7 @@ async fn this_installs_own_instance_is_approved() {
 #[tokio::test]
 async fn a_signature_that_covers_the_priority_verifies_only_for_the_priority_the_row_carries() {
     let w = world();
-    let own = w.receiver.instance_ensure("area54").unwrap();
+    let own = w.receiver.instance_ensure("atrium").unwrap();
     let key = w.receiver.agent_key_ensure("camper", None).unwrap();
     let record = crate::muxbus::wan_publish::certify(&own, "camper", "stable", &key).unwrap();
     let private = base64::engine::general_purpose::STANDARD.decode(&key.private_key).unwrap();
@@ -352,7 +352,7 @@ async fn a_cloud_substituting_its_own_key_fails() {
     let w = world();
     let dir = tempfile::tempdir().unwrap();
     let rogue = WanIdentityStore::open(&dir.path().join("wan.db")).unwrap();
-    let rogue_instance = rogue.instance_ensure("narko").unwrap();
+    let rogue_instance = rogue.instance_ensure("niche").unwrap();
     let rogue_key = rogue.agent_key_ensure("camper", None).unwrap();
     let rogue_record = crate::muxbus::wan_publish::certify(&rogue_instance, "camper", "stable", &rogue_key).unwrap();
     let s = stub(Serve::Record(rogue_record), false).await;
@@ -430,7 +430,7 @@ async fn the_first_listed_install_is_pinned_to_the_agent_name() {
     let v = w.verify(&s, &w.row("m1", "hello"), "agent2", "hello", NOW).await;
     assert_eq!(v.verified, Some(true), "{v:?}");
     let pin = pin_of(&w).expect("pinned");
-    assert_eq!((pin.instance_id.as_str(), pin.host_hint.as_str(), pin.pinned_at), (w.record.instance_id.as_str(), "narko", NOW));
+    assert_eq!((pin.instance_id.as_str(), pin.host_hint.as_str(), pin.pinned_at), (w.record.instance_id.as_str(), "niche", NOW));
     // The same install keeps verifying.
     let again = w.verify(&s, &w.row("m2", "hello"), "agent2", "hello", NOW).await;
     assert_eq!(again.verified, Some(true));
@@ -472,8 +472,8 @@ async fn another_install_speaking_for_a_pinned_name_fails_and_is_remembered() {
     assert_eq!(v.verified, Some(false));
     assert_eq!(v.reason, Some("wan_instance_pin_mismatch"));
     let detail = v.detail.expect("says which installs");
-    assert!(detail.contains(&format!("narko~{}", &first.record.instance_id[..8])), "{detail}");
-    assert!(detail.contains(&format!("narko~{}", &second.record.instance_id[..8])), "{detail}");
+    assert!(detail.contains(&format!("niche~{}", &first.record.instance_id[..8])), "{detail}");
+    assert!(detail.contains(&format!("niche~{}", &second.record.instance_id[..8])), "{detail}");
 
     let pin = pin_of(&first).unwrap();
     assert_eq!(pin.instance_id, first.record.instance_id, "the pin did not move");
@@ -490,7 +490,7 @@ async fn moving_the_pin_lets_the_new_install_through() {
     let s2 = stub_full(Serve::Record(second.record.clone()), "{\"revoked\":false}".into(), Some(listing(&both))).await;
     assert_eq!(verify_from(&first, &second, &s2, "m2").await.verified, Some(false));
 
-    first.receiver.agent_instance_pin_replace("camper", "stable", &second.record.instance_id, "narko", NOW).unwrap();
+    first.receiver.agent_instance_pin_replace("camper", "stable", &second.record.instance_id, "niche", NOW).unwrap();
     assert_eq!(verify_from(&first, &second, &s2, "m3").await.verified, Some(true));
     assert_eq!(verify_from(&first, &first, &s, "m4").await.verified, Some(false), "and the old install is now the stranger");
 }
@@ -498,7 +498,7 @@ async fn moving_the_pin_lets_the_new_install_through() {
 #[tokio::test]
 async fn this_installs_own_agents_are_never_pinned() {
     let w = world();
-    let own = w.receiver.instance_ensure("area54").unwrap();
+    let own = w.receiver.instance_ensure("atrium").unwrap();
     let key = w.receiver.agent_key_ensure("camper", None).unwrap();
     let record = crate::muxbus::wan_publish::certify(&own, "camper", "stable", &key).unwrap();
     let private = base64::engine::general_purpose::STANDARD.decode(&key.private_key).unwrap();

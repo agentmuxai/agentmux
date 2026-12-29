@@ -827,8 +827,8 @@ describe("hasRenderableBlock", () => {
 
 describe("subagentToolDetail", () => {
     it("shows a Bash call's command, not its input as JSON", () => {
-        const input = { command: "ls /c/Users/area54/ 2>/dev/null | head -50", description: "List home directory contents" };
-        expect(subagentToolDetail("Bash", input)).toBe("ls /c/Users/area54/ 2>/dev/null | head -50");
+        const input = { command: "ls /c/Users/atrium/ 2>/dev/null | head -50", description: "List home directory contents" };
+        expect(subagentToolDetail("Bash", input)).toBe("ls /c/Users/atrium/ 2>/dev/null | head -50");
     });
 
     it("matches the agent pane's header detail for every tool that has one", () => {

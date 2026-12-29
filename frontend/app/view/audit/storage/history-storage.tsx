@@ -5,7 +5,7 @@
 // machine and what it is made of (`history.usage`, the status bar total's
 // numbers), and what is kept for how long.
 
-import { createEffect, createSignal, For, Show, type JSX } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -67,14 +67,24 @@ export const HistoryStorage = (props: { visible: boolean }): JSX.Element => {
         }
     };
 
-    createEffect(() => {
-        if (props.visible && usage() === null && !loading()) void load(false);
-    });
+    // Once each time the section is shown. A failed read leaves no total, so watching the total would ask
+    // again at once, for as long as the section is on screen.
+    const visible = createMemo(() => props.visible);
+    createEffect(
+        on(visible, (shown) => {
+            if (shown && usage() === null && !loading()) void load(false);
+        })
+    );
 
     return (
         <div class="warden-history-storage">
             <Show when={error()}>
                 <div class="warden-manager-error">⚠ {error()}</div>
+                <Show when={!usage()}>
+                    <Button tone="quiet" density="compact" busy={loading()} onClick={() => load(false)}>
+                        {t("historyStorage.retry")}
+                    </Button>
+                </Show>
             </Show>
             <Show when={usage()} fallback={<div class="warden-section-stub">{loading() ? t("historyUsage.measuring") : ""}</div>}>
                 {(u) => (

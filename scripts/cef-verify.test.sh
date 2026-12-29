@@ -75,7 +75,7 @@ HEAD_SHA="$(git -C "$FIX" rev-parse HEAD)"
 
 # 1. Complete carry-set -> all present, exit 0.
 out=$("$SCRIPT" --repo "$FIX" --ref "$HEAD_SHA" 2>&1); rc=$?
-if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '33 OK, 0 MISS'; then
+if [ $rc -eq 0 ] && grep -q '33 OK, 0 MISS' <<< "$out"; then
   ok "complete carry-set: 33 OK, exit 0"
 else bad "complete carry-set" "rc=$rc last=$(printf '%s' "$out" | tail -1)"; fi
 
@@ -83,7 +83,7 @@ else bad "complete carry-set" "rc=$rc last=$(printf '%s' "$out" | tail -1)"; fi
 #    `git show | grep -q` implementation under pipefail reports false MISSes
 #    here. Passing case 1 with these fixtures IS the regression test; assert
 #    explicitly that no MISS was printed.
-if ! printf '%s' "$out" | grep -q '^MISS'; then
+if ! grep -q '^MISS' <<< "$out"; then
   ok "no false MISS when the identifier sits late in a large file (pipefail/SIGPIPE)"
 else bad "pipefail regression" "$(printf '%s' "$out" | grep '^MISS' | head -2 | tr '\n' ' ')"; fi
 
@@ -92,7 +92,7 @@ BROKEN="$TMP/broken"; cp -R "$FIX" "$BROKEN"
 rm -f "$BROKEN/libcef/renderer/blink_glue.cc"
 git -C "$BROKEN" -c user.email=t@t -c user.name=t commit -qam "drop a carry-set file"
 out=$("$SCRIPT" --repo "$BROKEN" --ref "$(git -C "$BROKEN" rev-parse HEAD)" 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'MISS libcef/renderer/blink_glue.cc'; then
+if [ $rc -ne 0 ] && grep -q 'MISS libcef/renderer/blink_glue.cc' <<< "$out"; then
   ok "missing Layer B file -> MISS + non-zero exit"
 else bad "missing Layer B file" "rc=$rc"; fi
 
@@ -102,7 +102,7 @@ grep -v "agentmux_process_requirement" "$UNREG/patch/patch.cfg" > "$UNREG/patch/
 mv "$UNREG/patch/patch.cfg.new" "$UNREG/patch/patch.cfg"
 git -C "$UNREG" -c user.email=t@t -c user.name=t commit -qam "unregister a patch"
 out=$("$SCRIPT" --repo "$UNREG" --ref "$(git -C "$UNREG" rev-parse HEAD)" 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'MISS patch/agentmux_process_requirement'; then
+if [ $rc -ne 0 ] && grep -q 'MISS patch/agentmux_process_requirement' <<< "$out"; then
   ok "patch file present but unregistered -> MISS"
 else bad "unregistered patch" "rc=$rc"; fi
 
@@ -111,25 +111,25 @@ else bad "unregistered patch" "rc=$rc"; fi
 OUTER="$TMP/outer"; mkdir -p "$OUTER/src/cef"
 ( cd "$OUTER" && git init -q . && git -c user.email=t@t -c user.name=t commit -q --allow-empty -m outer )
 out=$("$SCRIPT" --repo "$OUTER/src/cef" --ref 7778 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'not an agentmuxai/cef git root'; then
+if [ $rc -ne 0 ] && grep -q 'not an agentmuxai/cef git root' <<< "$out"; then
   ok "git-less mirror rejected (no walk-up into the enclosing repo)"
 else bad "mirror walk-up" "rc=$rc out=$out"; fi
 
 # 6. An explicit --repo that is wrong must FAIL, never fall back to a probe path.
 out=$("$SCRIPT" --repo "$TMP/does-not-exist" --ref 7778 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'not an agentmuxai/cef git root'; then
+if [ $rc -ne 0 ] && grep -q 'not an agentmuxai/cef git root' <<< "$out"; then
   ok "invalid explicit --repo is fatal, not a fallback"
 else bad "explicit repo override" "rc=$rc"; fi
 
 # 7. A milestone with no such remote fails clearly rather than guessing.
 out=$("$SCRIPT" --repo "$FIX" --ref 7778 --remote nosuchremote 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q "no remote 'nosuchremote'"; then
+if [ $rc -ne 0 ] && grep -q "no remote 'nosuchremote'" <<< "$out"; then
   ok "unknown remote fails with a clear message"
 else bad "unknown remote" "rc=$rc"; fi
 
 # 8. An unresolvable ref fails rather than reporting a clean bill of health.
 out=$("$SCRIPT" --repo "$FIX" --ref deadbeefdeadbeef 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'cannot resolve'; then
+if [ $rc -ne 0 ] && grep -q 'cannot resolve' <<< "$out"; then
   ok "unresolvable ref fails"
 else bad "unresolvable ref" "rc=$rc"; fi
 
@@ -154,7 +154,7 @@ STALE="$TMP/stale"; cp -R "$FIX" "$STALE"
 git -C "$STALE" remote set-url agentmuxai "$TMP/unreachable/agentmuxai/cef.git"
 git -C "$STALE" update-ref refs/remotes/agentmuxai/7778 "$(git -C "$STALE" rev-parse HEAD)"
 out=$("$SCRIPT" --repo "$STALE" --ref 7778 2>&1); rc=$?
-if [ $rc -ne 0 ] && ! printf '%s' "$out" | grep -q '33 OK, 0 MISS'; then
+if [ $rc -ne 0 ] && ! grep -q '33 OK, 0 MISS' <<< "$out"; then
   ok "failed fetch is fatal, even with a resolvable stale ref"
 else bad "stale-ref after failed fetch" "rc=$rc last=$(printf '%s' "$out" | tail -1)"; fi
 
@@ -199,7 +199,7 @@ echo "patched body" > "$PT/src.cc"
 OBJ_BEFORE=$(shasum < "$PT/out/build/obj/x.o")
 
 out=$("$PSCRIPT" --build-dir "$PT/out/build" --pair "src.cc:obj/x.o" 2>&1); rc=$?
-if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '^OK   src.cc'; then
+if [ $rc -eq 0 ] && grep -q '^OK   src.cc' <<< "$out"; then
   ok "patches: shipped==tree and patch changes codegen -> OK"
 else bad "patches happy path" "rc=$rc out=$(printf '%s' "$out" | tail -2 | tr '\n' ' ')"; fi
 
@@ -215,7 +215,7 @@ else bad "patches: scratch build dir left behind"; fi
 git -C "$PT" -c user.email=t@t -c user.name=t commit -qam "adopt the patched body upstream"
 ( cd "$PT/out/build" && fakecc -MF obj/x.o.d -c ../../src.cc -o obj/x.o )
 out=$("$PSCRIPT" --build-dir "$PT/out/build" --pair "src.cc:obj/x.o" 2>&1); rc=$?
-if [ $rc -ne 0 ] && printf '%s' "$out" | grep -q 'patch is a no-op'; then
+if [ $rc -ne 0 ] && grep -q 'patch is a no-op' <<< "$out"; then
   ok "patches: a no-op patch is reported, not silently verified"
 else bad "patches no-op detection" "rc=$rc"; fi
 
@@ -238,7 +238,7 @@ echo "patched body" > "$MT/src.cc"
 ( cd "$MT/out/build" && PATH="$MT/bin:$PATH" fakecc -MF obj/x.o.d -fmodule-file=obj/build/modules/system/module.pcm -c ../../src.cc -o obj/x.o )
 PCM_BEFORE=$(shasum < "$MT/out/build/obj/build/modules/system/module.pcm")
 out=$(PATH="$MT/bin:$PATH" "$PSCRIPT" --build-dir "$MT/out/build" --pair "src.cc:obj/x.o" 2>&1); rc=$?
-if [ $rc -eq 0 ] && printf '%s' "$out" | grep -q '^OK   src.cc'; then
+if [ $rc -eq 0 ] && grep -q '^OK   src.cc' <<< "$out"; then
   ok "patches: a module-enabled build compiles in the scratch dir (prebuilt modules reachable)"
 else bad "patches with prebuilt modules" "rc=$rc out=$(printf '%s' "$out" | tail -2 | tr '\n' ' ')"; fi
 if [ "$PCM_BEFORE" = "$(shasum < "$MT/out/build/obj/build/modules/system/module.pcm")" ]; then

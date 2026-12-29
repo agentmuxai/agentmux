@@ -47,16 +47,16 @@ fn an_agent_no_peer_ever_listed_is_nobodys() {
 
 #[test]
 fn a_known_agent_whose_machine_is_not_in_the_peer_list_is_down() {
-    assert_eq!(down_host(seen("charlie"), &[], NOW), Some("charlie".to_string()));
-    assert_eq!(down_host(seen("charlie"), &[peer("starpower", NOW)], NOW), Some("charlie".to_string()), "another machine answering says nothing");
+    assert_eq!(down_host(seen("chamber"), &[], NOW), Some("chamber".to_string()));
+    assert_eq!(down_host(seen("chamber"), &[peer("stockroom", NOW)], NOW), Some("chamber".to_string()), "another machine answering says nothing");
 }
 
 #[test]
 fn a_machine_that_answers_its_poll_is_up_and_one_that_stopped_answering_is_down() {
-    assert_eq!(down_host(seen("charlie"), &[peer("Charlie", NOW - POLL_FRESH_SECS)], NOW), None, "answered within the window, whatever the case");
-    assert_eq!(down_host(seen("charlie"), &[peer("charlie", NOW - POLL_FRESH_SECS - 1)], NOW), Some("charlie".to_string()));
+    assert_eq!(down_host(seen("chamber"), &[peer("Chamber", NOW - POLL_FRESH_SECS)], NOW), None, "answered within the window, whatever the case");
+    assert_eq!(down_host(seen("chamber"), &[peer("chamber", NOW - POLL_FRESH_SECS - 1)], NOW), Some("chamber".to_string()));
     // mDNS can keep a dead peer in the list for minutes; it never answered a poll, or stopped.
-    assert_eq!(down_host(seen("charlie"), &[peer("charlie", 0)], NOW), Some("charlie".to_string()));
+    assert_eq!(down_host(seen("chamber"), &[peer("chamber", 0)], NOW), Some("chamber".to_string()));
 }
 
 fn request(target: &str, id: &str) -> (InjectionRequest, InjectionResponse) {
@@ -90,13 +90,13 @@ fn listed(name: &str, host: &str) {
 #[tokio::test]
 async fn a_message_to_an_agent_of_a_machine_that_is_down_is_held_for_24_hours_under_the_peer_key() {
     let state = test_state();
-    listed("Pholdone", "charlie");
+    listed("Pholdone", "chamber");
     let (req, resp) = request("Pholdone", "req-peer-1");
     let answer = hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.expect("held");
     assert_eq!(answer["held"], true, "{answer}");
     assert_eq!(answer["held_reason"], "peer_offline", "{answer}");
     assert_eq!(answer["retry_when"], "peer_online");
-    assert_eq!(answer["held_host"], "charlie");
+    assert_eq!(answer["held_host"], "chamber");
     assert_eq!(answer["request_id"], "req-peer-1");
     assert!(answer["error"].as_str().unwrap().contains("24 h"), "{answer}");
 
@@ -114,7 +114,7 @@ async fn a_message_to_an_agent_of_a_machine_that_is_down_is_held_for_24_hours_un
 #[tokio::test]
 async fn the_replay_for_local_agents_never_sees_a_peer_row() {
     let state = test_state();
-    listed("Pholdtwo", "charlie");
+    listed("Pholdtwo", "chamber");
     let (req, resp) = request("Pholdtwo", "req-peer-2");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let outcomes = crate::server::jekt_held::replay_pass(&state).await;
@@ -133,7 +133,7 @@ async fn nothing_is_held_for_a_name_no_peer_listed() {
 #[tokio::test]
 async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down() {
     let state = test_state();
-    listed("Pholdaction", "charlie");
+    listed("Pholdaction", "chamber");
     let (mut req, resp) = request("Pholdaction", "req-peer-action-1");
     req.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { action: Some("deploy".into()), ..Default::default() }));
     req.v2 = Some(crate::backend::jekt_v2::Delivery { kind: "work", reply: "optional", priority: "normal", expires: None, due: None, quote: None, service: None, order: None, chain: None });
@@ -147,6 +147,18 @@ async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down
     silent.v2 = req.v2.clone();
     assert_eq!(hold_for_silent_peer(&state, ReactiveAuthVia::FullAuthKey, &silent, &resp, "").await, None);
     assert!(state.mstore.jekt_held_for_target("peer:pholdaction", 10).unwrap().is_empty(), "nothing was held for the silent one");
+    // The silent one's poll may go stale before the down branch runs: the down branch (which would refuse it as "not sent") is not
+    // tried for it, nor after a candidate that answered inconclusively.
+    assert!(down_hold_may_follow(false, false), "a machine that did not answer at all");
+    assert!(!down_hold_may_follow(false, true), "a silent peer is never refused as not sent by the down branch");
+    assert!(!down_hold_may_follow(true, false));
+    assert!(!down_hold_may_follow(true, true));
+    // The hold for an agent defined here refuses a sensitive action (the person's words are not kept), so after a silent peer it is not
+    // tried for one; a plain message, and a send that no peer was silent on, are held as before.
+    assert!(!local_hold_may_follow(false, true, &silent), "a silent peer may have taken the action: it is not refused as unsent");
+    assert!(local_hold_may_follow(false, false, &silent), "no peer was silent");
+    assert!(local_hold_may_follow(false, true, &request("Pholdaction", "req-peer-plain").0), "a plain message is held for the agent here");
+    assert!(!local_hold_may_follow(true, false, &silent), "an inconclusive candidate");
     // A quote alone is held as words, as before.
     let (mut quoting, resp) = request("Pholdaction", "req-peer-action-2");
     quoting.terms = Some(Box::new(agentmux_common::message_terms::MessageTerms { quote_of: Some("1".into()), ..Default::default() }));
@@ -157,7 +169,7 @@ async fn a_sensitive_action_is_refused_and_never_held_for_a_machine_that_is_down
 #[tokio::test]
 async fn the_hold_follows_the_rules_of_any_hold() {
     let state = test_state();
-    listed("Pholdthree", "charlie");
+    listed("Pholdthree", "chamber");
     let (req, resp) = request("Pholdthree", "req-peer-4");
     // A LAN caller never fills the hold.
     assert_eq!(hold_for_down_peer(&state, ReactiveAuthVia::LanKey, &req, &resp, "").await, None);
@@ -173,7 +185,7 @@ async fn the_hold_follows_the_rules_of_any_hold() {
 #[tokio::test]
 async fn an_agent_defined_here_is_held_the_old_way_even_when_a_peer_once_listed_its_name() {
     let state = test_state();
-    listed("Pholdfour", "charlie");
+    listed("Pholdfour", "chamber");
     let mut def = test_agent_def("uid-pholdfour", "Pholdfour", "claude", "agent", 1, "");
     def.slug = "pholdfour".into();
     state.mstore.agent_def_insert(&mut def).unwrap();
@@ -184,7 +196,7 @@ async fn an_agent_defined_here_is_held_the_old_way_even_when_a_peer_once_listed_
 #[tokio::test]
 async fn a_replay_with_the_machine_still_down_keeps_the_message() {
     let state = test_state();
-    listed("Pholdfive", "charlie");
+    listed("Pholdfive", "chamber");
     let (req, resp) = request("Pholdfive", "req-peer-6");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     replay_pass(&state).await;
@@ -194,7 +206,7 @@ async fn a_replay_with_the_machine_still_down_keeps_the_message() {
 #[tokio::test]
 async fn a_refused_message_counts_and_a_taken_one_goes() {
     let state = test_state();
-    listed("Pholdsix", "charlie");
+    listed("Pholdsix", "chamber");
     let (req, resp) = request("Pholdsix", "req-peer-7");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let row = state.mstore.jekt_held_for_target("peer:pholdsix", 10).unwrap().remove(0);
@@ -213,7 +225,7 @@ async fn a_refused_message_counts_and_a_taken_one_goes() {
 #[tokio::test]
 async fn a_message_refused_too_often_is_dropped() {
     let state = test_state();
-    listed("Pholdseven", "charlie");
+    listed("Pholdseven", "chamber");
     let (req, resp) = request("Pholdseven", "req-peer-8");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let row = state.mstore.jekt_held_for_target("peer:pholdseven", 10).unwrap().remove(0);
@@ -267,7 +279,7 @@ fn a_row_is_spent_at_its_hold_or_its_senders_deadline() {
 #[tokio::test]
 async fn a_row_that_ran_out_is_dropped_not_sent_and_a_live_one_waits() {
     let state = test_state();
-    listed("Pspenttwo", "charlie");
+    listed("Pspenttwo", "chamber");
     let (req, resp) = request("Pspenttwo", "req-spent-2");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let mut row = state.mstore.jekt_held_for_target("peer:pspenttwo", 10).unwrap().remove(0);
@@ -299,12 +311,12 @@ async fn a_message_a_live_peer_did_not_answer_is_held_for_the_replay() {
 #[test]
 fn a_message_the_relay_took_and_that_is_also_held_names_the_machine_it_waits_for() {
     let queued = serde_json::json!({ "success": true, "request_id": "inj-1" });
-    let answer = with_held_copy(queued.clone(), "Area54");
+    let answer = with_held_copy(queued.clone(), "Atrium");
     assert_eq!(answer["success"], true, "still the relay's answer");
     assert_eq!(answer["request_id"], "inj-1");
-    assert_eq!(answer["held_copy_host"], "Area54");
+    assert_eq!(answer["held_copy_host"], "Atrium");
     // Not an object: nothing to add to, nothing lost.
-    assert_eq!(with_held_copy(serde_json::Value::Null, "Area54"), serde_json::Value::Null);
+    assert_eq!(with_held_copy(serde_json::Value::Null, "Atrium"), serde_json::Value::Null);
 }
 
 /// A sender's own hold, replayed hours later, sends the message with the note that it was sent earlier in front of its words (`late_message`).
@@ -327,4 +339,17 @@ fn a_message_the_senders_hold_sends_hours_later_is_a_copy_of_the_one_delivered_a
     let mut resend = InjectionRequest { message: late_message(&row, now * 1000), ..sent };
     assert!(resend.message.starts_with("(sent "), "{}", resend.message);
     assert!(super::super::replay::reserve(&mut resend, now).is_redelivery(), "the note is not part of the words");
+}
+
+#[test]
+fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_past_its_window() {
+    // It reached its target: by a receipt, or by the relay's word.
+    assert_eq!(after_used_key(true, Some("gave up"), Some(false)), UsedKey::Gone);
+    assert_eq!(after_used_key(false, Some("sent"), Some(true)), UsedKey::Gone);
+    // Its window still runs: it may be picked up yet.
+    assert_eq!(after_used_key(false, Some("sent"), Some(false)), UsedKey::Later);
+    // Its window ran out unpicked: the held one goes under a new id.
+    assert_eq!(after_used_key(false, Some("gave up"), Some(false)), UsedKey::SendAnew);
+    assert_eq!(after_used_key(false, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
+    assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
 }

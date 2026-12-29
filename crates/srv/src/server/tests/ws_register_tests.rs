@@ -58,6 +58,191 @@ async fn controller_resync_of_an_unknown_block_is_an_error() {
     assert_eq!(err, "controllerresync: block no-such-block not found");
 }
 
+/// An agent's pane as it is after a restart: a session to resume, and a CLI (a script `node` runs) that stays up
+/// and adds a line to `starts` in the folder each time it is run. `None` without `node`.
+fn agent_pane(state: &AppState, desired: serde_json::Value) -> Option<(String, tempfile::TempDir)> {
+    let has_node = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("node").is_file() || d.join("node.exe").is_file()));
+    if !has_node {
+        eprintln!("ws_register_tests: `node` not on PATH, skipping");
+        return None;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let stub = dir.path().join("cli.js");
+    // A session of its own: one that is open in another pane is not resumed, and tests run side by side.
+    let session = format!("sid-{}", uuid::Uuid::new_v4());
+    let script = r#"require("fs").appendFileSync(__dirname + "/starts", process.pid + "\n"); process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: "SESSION" }) + "\n"); setInterval(() => {}, 1000);"#;
+    std::fs::write(&stub, script.replace("SESSION", &session)).unwrap();
+    let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    let meta = serde_json::json!({
+        "view": "agent", "controller": "persistent", "agentProvider": "claude", "agent:sessionid": session,
+        "cmd": "node", "cmd:args": [stub.to_string_lossy()], "cmd:env": {}, "agent:desired": desired,
+    });
+    block.meta = serde_json::from_value(meta).unwrap();
+    state.mstore.insert(&mut block).unwrap();
+    Some((block.oid, dir))
+}
+
+/// The pane is shown (a window reload, a restart, an upgrade): what the window asks for when it mounts one.
+fn show_pane(state: &AppState, id: &str) -> String {
+    controller_resync(state, &RpcContext::default(), serde_json::json!({ "blockid": id, "tabid": "t", "forcerestart": false })).unwrap();
+    blockcontroller::get_block_controller_status(id).expect("a controller").shellprocstatus
+}
+
+fn desired(state: &AppState, id: &str) -> Option<String> {
+    crate::server::app_api::agent_attach::desired_of(&state.mstore.must_get::<Block>(id).unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_a_stopped_agent_does_not_run_it_and_leaves_its_record() {
+    let state = test_state();
+    let Some((id, _dir)) = agent_pane(&state, serde_json::json!("stopped")) else { return };
+    for _ in 0..2 {
+        assert_eq!(show_pane(&state, &id), "done", "a controller and no process");
+        assert_eq!(desired(&state, &id).as_deref(), Some("stopped"), "its record is unchanged");
+    }
+    blockcontroller::delete_controller(&id);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_that_was_running_resumes_it() {
+    let state = test_state();
+    for wanted in [serde_json::json!("running"), serde_json::Value::Null] {
+        let Some((id, _dir)) = agent_pane(&state, wanted.clone()) else { return };
+        assert_eq!(show_pane(&state, &id), "running", "{wanted}");
+        assert_eq!(desired(&state, &id).as_deref(), wanted.as_str(), "{wanted}: its record is unchanged");
+        blockcontroller::get_controller(&id).unwrap().stop(false, "done").unwrap();
+        blockcontroller::delete_controller(&id);
+    }
+}
+
+/// `id`'s agent is stopped by AgentMux itself for `why`, then its pane is shown. The process status after it, and what the
+/// open windows were told the agent should be doing, if anything.
+async fn stop_by_agentmux_then_show(state: &AppState, id: &str, why: &str) -> (String, Option<String>) {
+    crate::server::app_api::agent_attach::set_stopped_by_agentmux(state, id, why);
+    let mut window = state.event_bus.register_ws(&format!("window-{id}"), "t");
+    // The stop is older than the showing, by more than the clock's own step.
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let status = show_pane(state, id);
+    let mut told = None;
+    while let Ok(frame) = window.priority.try_recv() {
+        if frame["eventtype"] == "waveobj:update" && frame["oref"] == format!("block:{id}") {
+            told = frame["data"]["obj"]["meta"]["agent:desired"].as_str().map(str::to_string);
+        }
+    }
+    (status, told)
+}
+
+fn change_meta(state: &AppState, id: &str, change: serde_json::Value) {
+    update_object_meta(&state.mstore, &format!("block:{id}"), &serde_json::from_value(change).unwrap()).unwrap();
+}
+
+/// What a pane closed because its agent is open in another one carries.
+fn closed_for_another_pane(state: &AppState) -> serde_json::Value {
+    serde_json::json!({ "agent:last_failure": { "code": "open_in_other_pane", "holderBlockId": insert_block(state) } })
+}
+
+/// AgentMux stopped the agent by itself (idle with no view) and its pane is shown again, as when a closed window is reopened:
+/// that runs it in its session, and its record kept saying stopped, so the pane said "Stopped" beside a live process.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_agentmux_stopped_runs_it_and_records_it_as_running() {
+    let state = test_state();
+    let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+
+    let (status, told) = stop_by_agentmux_then_show(&state, &id, "idle with no view").await;
+    assert_eq!(status, "running");
+    assert_eq!(desired(&state, &id).as_deref(), Some("running"));
+    let meta = state.mstore.must_get::<Block>(&id).unwrap().meta;
+    assert!(meta.get("agent:stopped_by_agentmux").is_none_or(serde_json::Value::is_null), "{meta:?}");
+    assert_eq!(told.as_deref(), Some("running"), "the open windows are told");
+
+    blockcontroller::get_controller(&id).unwrap().stop(false, "done").unwrap();
+    blockcontroller::delete_controller(&id);
+}
+
+/// Showing the pane does not always start the agent: a resume that can't run waits for the next message and is no error.
+/// Recorded as running then, the pane would lose "Stopped" and its Start with no process behind it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_an_agent_agentmux_stopped_that_does_not_start_leaves_it_stopped() {
+    let state = test_state();
+    for (case, change, shown) in [
+        ("no session to resume", serde_json::json!({ "agent:sessionid": null }), "init"),
+        ("nothing says how to run it", serde_json::json!({ "cmd:args": null }), "init"),
+        ("closed for another pane", closed_for_another_pane(&state), "done"),
+    ] {
+        let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+        change_meta(&state, &id, change);
+        let (status, told) = stop_by_agentmux_then_show(&state, &id, "idle with no view").await;
+        assert_eq!(status, shown, "{case}: a controller and no process");
+        assert_eq!(desired(&state, &id).as_deref(), Some("stopped"), "{case}");
+        assert_eq!(told, None, "{case}: the open windows are not told");
+        blockcontroller::delete_controller(&id);
+    }
+}
+
+/// An agent that runs one process per turn (a container agent) has none between turns and is idle then, so that is what its
+/// shown pane says after AgentMux's own stop. Not a pane that was closed because the agent is open in another one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn showing_the_pane_of_a_per_turn_agent_agentmux_stopped_records_it_as_running_unless_it_is_open_elsewhere() {
+    let state = test_state();
+    let per_turn = serde_json::json!({ "controller": "subprocess", "agentMode": "container" });
+    for (why, change, wanted) in [
+        ("idle with no view", serde_json::json!({}), "running"),
+        ("duplicate pane", closed_for_another_pane(&state), "stopped"),
+    ] {
+        let Some((id, _dir)) = agent_pane(&state, serde_json::Value::Null) else { return };
+        change_meta(&state, &id, per_turn.clone());
+        change_meta(&state, &id, change);
+        let (status, told) = stop_by_agentmux_then_show(&state, &id, why).await;
+        assert_eq!(status, if wanted == "running" { "init" } else { "done" }, "{why}: no process until a message");
+        assert_eq!(desired(&state, &id).as_deref(), Some(wanted), "{why}");
+        assert_eq!(told.as_deref(), (wanted == "running").then_some("running"), "{why}: what the open windows are told");
+        blockcontroller::delete_controller(&id);
+    }
+}
+
+/// A window that opens an agent's pane and a start of the agent asked for its process at the same moment, and it was run twice:
+/// the second ended what the first had just started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_and_a_start_at_the_same_moment_leave_one_process() {
+    let state = test_state();
+    for round in 0..3 {
+        let Some((id, dir)) = agent_pane(&state, serde_json::json!("running")) else { return };
+        let together = std::sync::Arc::new(tokio::sync::Barrier::new(2));
+        let ask = |start: bool| {
+            let (state, id, together) = (state.clone(), id.clone(), together.clone());
+            tokio::spawn(async move {
+                together.wait().await;
+                if start {
+                    let block = state.mstore.must_get::<Block>(&id).unwrap();
+                    crate::server::app_api::agent_attach::resync_for_start(&state, &block, "t").unwrap();
+                } else {
+                    show_pane(&state, &id);
+                }
+                blockcontroller::get_controller(&id).expect("a controller")
+            })
+        };
+        let (window, start) = (ask(false), ask(true));
+        let (window, start) = (window.await.unwrap(), start.await.unwrap());
+
+        let now = blockcontroller::get_controller(&id).expect("a controller");
+        assert!(std::sync::Arc::ptr_eq(&window, &now) && std::sync::Arc::ptr_eq(&start, &now), "round {round}: the second replaced the first");
+        assert_eq!(blockcontroller::get_block_controller_status(&id).unwrap().shellprocstatus, "running", "round {round}");
+        let starts = || std::fs::read_to_string(dir.path().join("starts")).unwrap_or_default().lines().count();
+        for _ in 0..400 {
+            if starts() > 0 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        // Time for a second one, had there been one, to say so too.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(starts(), 1, "round {round}: one process was run");
+
+        now.stop(false, "done").unwrap();
+        blockcontroller::delete_controller(&id);
+    }
+}
+
 fn decision(outcome: &str, scope: &str) -> CommandToolDecisionData {
     req(serde_json::json!({ "blockid": "no-such-block", "request_id": "tu-1", "outcome": outcome, "scope": scope }))
 }

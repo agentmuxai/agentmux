@@ -5,6 +5,7 @@
 //! injection + splash signals, and the load-error fallback page. Extracted
 //! verbatim from client/mod.rs.
 
+use crate::browser_pane::identity::address_for_log;
 use cef::*;
 
 use super::AgentMuxHandler;
@@ -714,9 +715,10 @@ impl AgentMuxHandler {
     /// commit only fixed the redirect-timer and pane-close disarm gaps, not
     /// this one.
     /// A window's page begins loading (first load, reload, or the page after a renderer crash): it has no modal open yet,
-    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone.
-    fn page_starts_without_modal(&self, browser: &Browser) {
-        #[cfg(target_os = "windows")]
+    /// whatever the old page last told the host, so tacked floaters do not stay under a modal that is gone. Nor has it
+    /// said where its tabs are.
+    fn page_starts_anew(&self, browser: &Browser) {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         if !self.is_browser_pane {
             let id = browser.identifier();
             let label = self
@@ -728,10 +730,13 @@ impl AgentMuxHandler {
                 .find(|(_, h)| h.browser.identifier() == id)
                 .map(|(label, _)| label.clone());
             if let Some(label) = label {
+                #[cfg(target_os = "windows")]
                 crate::floating_pane::set_window_modal_open(&label, false);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(&label);
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(target_os = "linux")]
         let _ = browser;
     }
 
@@ -745,7 +750,7 @@ impl AgentMuxHandler {
         if frame.as_deref().is_some_and(|f| f.is_main() == 1) {
             if let Some(b) = browser.as_deref() {
                 self.inject_ipc_credentials(b, true);
-                self.page_starts_without_modal(b);
+                self.page_starts_anew(b);
             }
         }
         if !self.is_browser_pane {
@@ -771,7 +776,7 @@ impl AgentMuxHandler {
         &mut self,
         browser: Option<&mut Browser>,
         frame: Option<&mut Frame>,
-        _http_status_code: i32,
+        http_status_code: i32,
     ) {
         // Inject the IPC port into the page after it finishes loading.
         // Only inject into the main frame (not iframes).
@@ -834,7 +839,7 @@ impl AgentMuxHandler {
         }
         if is_pane_path {
             if let Some(b) = browser.as_deref() {
-                crate::browser_pane::callbacks::on_load_end_browser_pane(&self.state, b);
+                crate::browser_pane::callbacks::on_load_end_browser_pane(&self.state, b, http_status_code);
             }
             if !reveals_after_pane_path(resolved_kind.as_ref()) {
                 return;
@@ -990,13 +995,11 @@ impl AgentMuxHandler {
         // `as_ref()` + auto-deref on `&&mut Frame` — relies only on
         // `is_main(&self)` resolving through normal method-call deref,
         // not on `Deref` for the `Option::as_deref()` blanket impl.
-        let is_main_frame = match frame.as_ref() {
-            Some(f) => f.is_main() == 1,
-            None => false,
-        };
+        let is_main_frame = frame.as_ref().is_some_and(|f| f.is_main() == 1);
+        let log_pane = self.log_pane_of(browser.as_deref());
         tracing::info!(
             "[load-error][ENTRY] url={:?} error={:?} ({}) is_main_frame={} aborted={}",
-            failed_url_dbg,
+            address_for_log(&log_pane, &failed_url_dbg),
             error_text_dbg,
             error_code_raw as i32,
             is_main_frame,
@@ -1016,7 +1019,8 @@ impl AgentMuxHandler {
                         &block_id,
                         "load-error",
                         &format!(
-                            "url={failed_url_dbg} err={error_text_dbg}({}) aborted={}",
+                            "url={} err={error_text_dbg}({}) aborted={}",
+                            address_for_log(&block_id, &failed_url_dbg),
                             error_code_raw as i32,
                             error_code_raw == sys::cef_errorcode_t::ERR_ABORTED,
                         ),
@@ -1041,7 +1045,7 @@ impl AgentMuxHandler {
         let failed_url = failed_url.map(CefString::to_string).unwrap_or_default();
         let error_code_i32 = error_code_raw as i32;
 
-        tracing::error!("Load error: url={} error={} ({})", failed_url, error_text, error_code_i32);
+        tracing::error!("Load error: url={} error={} ({})", address_for_log(&log_pane, &failed_url), error_text, error_code_i32);
 
         // Layer 1, SPEC_BROWSER_PANE_LOADING_INDICATOR_FLICKER_2026_08_17.md:
         // a real (non-ERR_ABORTED, already filtered above) main-frame error

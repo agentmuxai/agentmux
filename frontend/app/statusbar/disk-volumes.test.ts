@@ -77,8 +77,8 @@ describe("parseDiskVolumes", () => {
             "disk:vol:D:\\:total_gb": 1000,
         });
         expect(vols).toEqual([
-            { label: "C:", freeGb: 120.5, totalGb: 460.2, isWatch: false, isSystemDrive: false },
-            { label: "D:", freeGb: 900, totalGb: 1000, isWatch: false, isSystemDrive: false },
+            { label: "C:", freeGb: 120.5, totalGb: 460.2, isWatch: false, isSystemDrive: false, isData: false },
+            { label: "D:", freeGb: 900, totalGb: 1000, isWatch: false, isSystemDrive: false, isData: false },
         ]);
     });
 
@@ -156,8 +156,8 @@ describe("formatDiskGb", () => {
 describe("diskTooltip", () => {
     it("matches the short stat-tooltip format, naming the drive, never mentioning the page file", () => {
         const tip = diskTooltip([
-            { label: "C:", freeGb: 120.5, totalGb: 460.2, isWatch: true, isSystemDrive: true },
-            { label: "D:", freeGb: 900, totalGb: 1000, isWatch: false, isSystemDrive: false },
+            { label: "C:", freeGb: 120.5, totalGb: 460.2, isWatch: true, isSystemDrive: true, isData: false },
+            { label: "D:", freeGb: 900, totalGb: 1000, isWatch: false, isSystemDrive: false, isData: false },
         ]);
         expect(tip).toBe("Free share of system drive (C:)");
         expect(tip.toLowerCase()).not.toContain("page");
@@ -172,8 +172,8 @@ describe("diskTooltip", () => {
         // reagent finding on #2479: don't say "system drive (E:)" when E:
         // isn't actually %SystemDrive% -- self-contradictory.
         const tip = diskTooltip([
-            { label: "C:", freeGb: 50, totalGb: 460, isWatch: false, isSystemDrive: true },
-            { label: "E:", freeGb: 900, totalGb: 1000, isWatch: true, isSystemDrive: false },
+            { label: "C:", freeGb: 50, totalGb: 460, isWatch: false, isSystemDrive: true, isData: false },
+            { label: "E:", freeGb: 900, totalGb: 1000, isWatch: true, isSystemDrive: false, isData: false },
         ]);
         expect(tip).toBe("Free share of E:");
         expect(tip).not.toContain("system drive");
@@ -226,5 +226,20 @@ describe("watchVolumeColor", () => {
         expect(watchVolumeColor(5, null)).toBe(diskFreeColor(5, 100));
         expect(watchVolumeColor(12, null)).toBe(diskFreeColor(12, 100));
         expect(watchVolumeColor(50, null)).toBe(diskFreeColor(50, 100));
+    });
+});
+
+describe("the volume that holds AgentMux's data", () => {
+    it("is the one carrying the data marker, whichever volume is watched", () => {
+        const vols = parseDiskVolumes({
+            "disk:vol:C:\\:free_gb": 5,
+            "disk:vol:C:\\:total_gb": 100,
+            "disk:vol:C:\\:watch": 1,
+            "disk:vol:E:\\:free_gb": 500,
+            "disk:vol:E:\\:total_gb": 1000,
+            "disk:vol:E:\\:data": 1,
+        });
+        expect(vols.find((v) => v.label === "C:")).toMatchObject({ isWatch: true, isData: false });
+        expect(vols.find((v) => v.label === "E:")).toMatchObject({ isWatch: false, isData: true });
     });
 });

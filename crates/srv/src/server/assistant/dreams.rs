@@ -85,6 +85,7 @@ fn next(ex: &Exchange, work_id: &str) -> Answer {
         Next::Nothing => Answer::ok(
             "Nothing new is waiting: your last proposal is still being checked, or this round's text was already handed to you. Call next again in a minute.".to_string(),
         ),
+        Next::Starting => Answer::ok("The pass is starting: keep this task and call next again in a few seconds.".to_string()),
         Next::NoPass => Answer::refused("no pass is waiting on this task: it has ended or has not started. Complete or release the task."),
     }
 }

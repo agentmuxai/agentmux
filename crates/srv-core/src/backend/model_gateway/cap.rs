@@ -265,10 +265,10 @@ mod tests {
         let now = agentmux_common::time::now_ms();
         let mut settings = HashMap::new();
         settings.insert(DEFAULT_AGENT_CAP_SETTING.to_string(), json!(20));
-        spend::record("reach-agent", "reach-route", model, &used, Some(19.0), now);
+        spend::record("reach-agent", "reach-agent", "reach-route", model, &used, Some(19.0), now);
         assert_eq!(reached(&store, &settings, &grant, now), None);
         assert_eq!(agent_level(&store, &settings, &grant, now).0, 80);
-        spend::record("reach-agent", "reach-route", model, &used, Some(1.0), now);
+        spend::record("reach-agent", "reach-agent", "reach-route", model, &used, Some(1.0), now);
         let hit = reached(&store, &settings, &grant, now).expect("the agent's $20 is used");
         assert_eq!((hit.scope, hit.cap), (Scope::Agent, 20.0));
         assert!(refusal_text(&hit).starts_with("spend cap: this agent has used $20.00 of its $20.00"));
@@ -277,7 +277,7 @@ mod tests {
         set_agent_cap(&store, "reach-def", None).unwrap();
         settings.insert(format!("{ROUTE_CAP_SETTING}reach-route"), json!(100));
         assert_eq!(reached(&store, &settings, &grant, now), None);
-        spend::record("reach-other", "reach-route", model, &used, Some(80.0), now);
+        spend::record("reach-other", "reach-other", "reach-route", model, &used, Some(80.0), now);
         let hit = reached(&store, &settings, &grant, now).expect("the route's $100 is used");
         assert_eq!((hit.scope, hit.cap), (Scope::Route, 100.0));
         assert!(refusal_text(&hit).contains("cap of $100.00 for this agent's model route or API key"));

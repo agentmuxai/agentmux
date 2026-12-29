@@ -11,7 +11,8 @@
 import { createSignal } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { isMacOS } from "@/util/platformutil";
+import { srvPlatform } from "@/app/store/srv-info";
+import { askThroughCuts } from "./editor-connection";
 import { loadConsentedFolders, macProtectedFolder, rememberConsentedFolder, type MacProtectedFolder } from "@/util/mac-protected-folders";
 
 export class ProtectedFolderGate {
@@ -31,7 +32,8 @@ export class ProtectedFolderGate {
     private homeFolder(): Promise<string | null> {
         this.home ??= (async () => {
             try {
-                return (await RpcApi.FsPlacesCommand(TabRpcClient, {})).home || null;
+                // Until it is answered: without the home folder, a file in a protected one would be read with no notice.
+                return (await askThroughCuts(() => RpcApi.FsPlacesCommand(TabRpcClient, {}), () => true, Infinity)).home || null;
             } catch {
                 return null;
             }
@@ -40,14 +42,25 @@ export class ProtectedFolderGate {
     }
 
     /** Holds the tab when `filePath` is in a protected folder the person hasn't let AgentMux into in this
-     *  release (macOS only). Resolves whether it is held. */
+     *  release (a server on macOS only). Resolves whether it is held. */
     async holdIfProtected(tabId: string, filePath: string): Promise<boolean> {
-        if (!isMacOS()) return false;
-        const home = await this.homeFolder();
-        const hit = home ? macProtectedFolder(filePath, home) : null;
-        if (!hit || loadConsentedFolders().has(hit.root)) return false;
+        if (srvPlatform() !== "darwin") return false;
+        const hit = await this.notLetIn(filePath);
+        if (!hit) return false;
         this.held[1]((m) => ({ ...m, [tabId]: hit }));
         return true;
+    }
+
+    /** The protected folder holding `filePath`, if the person hasn't let AgentMux into it in this release. */
+    private async notLetIn(filePath: string): Promise<MacProtectedFolder | null> {
+        const home = await this.homeFolder();
+        const hit = home ? macProtectedFolder(filePath, home) : null;
+        return hit && !loadConsentedFolders().has(hit.root) ? hit : null;
+    }
+
+    /** Whether reading `filePath` now would raise the system prompt. */
+    async wouldAsk(filePath: string): Promise<boolean> {
+        return srvPlatform() === "darwin" && (await this.notLetIn(filePath)) !== null;
     }
 
     /** The person's Open: remember the folder and let the tab be read. */

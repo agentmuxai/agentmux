@@ -24,17 +24,28 @@ use crate::backend::storage::bundle_versions::content_hash as bundle_content_has
 use crate::backend::storage::bundles::Bundle;
 use crate::backend::storage::dreams::{memory_kind, Dream};
 
+/// Whether a version's label says that operation `op_id` of dream `dream_id` wrote it.
+fn by_op(source: &str, detail: &str, dream_id: &str, op_id: &str) -> bool {
+    source == "dream"
+        && serde_json::from_str::<serde_json::Value>(detail)
+            .is_ok_and(|d| d["dream_id"].as_str() == Some(dream_id) && d["op_id"].as_str() == Some(op_id))
+}
+
 /// The place a dream's files are, as a step needs it.
 pub(crate) trait Target {
     /// The content hash of a file as it is now, `None` when it does not exist. Never a mirror: the files are what a step changes.
     /// An error for a name the target does not allow.
     fn head(&self, file: &str) -> Result<Option<String>, String>;
+    /// The text of a file as it is now, `None` when it does not exist: what a person is shown before it is written over.
+    fn content(&self, file: &str) -> Result<Option<String>, String>;
     /// Write `content` as the file's next version and into the place. `source` and `detail` label the version.
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String>;
     /// Remove a file. A file already gone is not an error.
     fn remove(&self, file: &str) -> Result<(), String>;
     /// The id of the latest version of `file` when it holds `content`: what an applied operation notes.
     fn version_of(&self, file: &str, content: &str) -> Option<String>;
+    /// Whether the latest version of `file` holds `content` and was written by operation `op_id` of dream `dream_id`.
+    fn wrote(&self, file: &str, content: &str, dream_id: &str, op_id: &str) -> bool;
     /// Tell whoever shows the files that they changed.
     fn publish(&self);
 }
@@ -83,17 +94,9 @@ fn live_hash(dir: &Path, file: &str) -> Result<Option<String>, String> {
 }
 
 impl MemoryTarget<'_> {
-    /// Before a file is overwritten or removed: keep what is in it now, when no version holds it (an edit made outside
-    /// AgentMux that its drift detector has not recorded yet, or made while the agent was stopped). A file that matches its
-    /// latest version records nothing.
+    /// Before a file is overwritten or removed: keep what is in it now, as a restore does.
     fn keep_live(&self, file: &str) -> Result<(), String> {
-        let Some(live) = live_text(&self.dir, file)? else { return Ok(()) };
-        let detail = json!({ "detected_via": "dream" }).to_string();
-        self.state
-            .id_store
-            .agent_native_memory_version_insert_if_changed(&self.owner_id, file, &live, "external_fs_write", &detail, "")
-            .map(|_| ())
-            .map_err(|e| format!("{file}: keeping the edit: {e}"))
+        crate::server::native_memory_handlers::keep_unrecorded_edit(&self.state.id_store, &self.owner_id, &self.dir, file, "dream", "dream")
     }
 }
 
@@ -153,6 +156,10 @@ impl Target for GlobalTarget<'_> {
         Ok(self.entry(file)?.filter(|b| b.is_global).map(|b| content_hash(&global_dream::render(&b.name, &b.instructions))))
     }
 
+    fn content(&self, file: &str) -> Result<Option<String>, String> {
+        Ok(self.entry(file)?.filter(|b| b.is_global).map(|b| global_dream::render(&b.name, &b.instructions)))
+    }
+
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
         let Some(mut entry) = self.entry(file)? else { return self.create(file, content, source, detail) };
         // An entry that exists but is not in Global Memory is never put there by an apply: an `add` whose title matches a
@@ -188,6 +195,12 @@ impl Target for GlobalTarget<'_> {
         (latest.content_hash == bundle_content_hash(&entry.name, &instructions)).then_some(latest.id)
     }
 
+    fn wrote(&self, file: &str, content: &str, dream_id: &str, op_id: &str) -> bool {
+        let Some(version) = self.version_of(file, content) else { return false };
+        let Ok(Some(entry)) = self.entry(file) else { return false };
+        matches!(self.state.id_store.bundle_version_latest(&entry.id), Ok(Some(v)) if v.id == version && by_op(&v.source, &v.source_detail, dream_id, op_id))
+    }
+
     fn publish(&self) {
         self.state.broker.publish_event::<crate::backend::mps_events::MemoriesChanged>(&(), vec![], 0);
     }
@@ -205,6 +218,15 @@ impl Target for MemoryTarget<'_> {
     fn head(&self, file: &str) -> Result<Option<String>, String> {
         crate::server::native_memory_handlers::validate_memory_filename(file)?;
         live_hash(&self.dir, file)
+    }
+
+    fn content(&self, file: &str) -> Result<Option<String>, String> {
+        crate::server::native_memory_handlers::validate_memory_filename(file)?;
+        match std::fs::read(self.dir.join(file)) {
+            Ok(bytes) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{file}: read: {e}")),
+        }
     }
 
     fn write(&self, file: &str, content: &str, source: &str, detail: &str) -> Result<(), String> {
@@ -259,6 +281,13 @@ impl Target for MemoryTarget<'_> {
             Ok(Some(v)) if v.content_hash == content_hash(content) => Some(v.id),
             _ => None,
         }
+    }
+
+    fn wrote(&self, file: &str, content: &str, dream_id: &str, op_id: &str) -> bool {
+        matches!(
+            self.state.id_store.agent_native_memory_version_latest(&self.owner_id, file),
+            Ok(Some(v)) if v.content_hash == content_hash(content) && by_op(&v.source, &v.source_detail, dream_id, op_id)
+        )
     }
 
     fn publish(&self) {

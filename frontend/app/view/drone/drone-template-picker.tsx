@@ -4,7 +4,7 @@
 // "New from a template" in the Drone pane: the Drone templates (built in, a catalog's, the person's own), each one
 // approved before first use exactly as a job template is (what it writes, its credentials, its caps), its settings,
 // and a drone made from it that opens on the canvas. It is a panel inside the pane, never a window modal. Making a
-// drone starts nothing.
+// drone runs nothing. One whose template starts by itself is made from its settings form, which says when it runs.
 // reactive-coverage: one-shot the panel is opened afresh each time, reads the templates when it opens, and reads them again from the answer to each approval; the templates change only by a person's action in this panel or outside AgentMux
 
 import { createSignal, For, onMount, Show, type JSX } from "solid-js";
@@ -15,7 +15,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { paramForm, paramsFromForm, type ParamValue } from "@/app/view/warden-jobs/job-draft";
 import { JobParamsForm } from "@/app/view/warden-jobs/job-params-form";
-import { TemplateApproval } from "@/app/view/warden-jobs/job-template-approval";
+import { TemplateApproval, triggerWords } from "@/app/view/warden-jobs/job-template-approval";
 import type { JobTemplateInfo } from "@/types/rpc/JobTemplateInfo";
 
 import type { DroneViewModel } from "./drone-model";
@@ -31,6 +31,9 @@ const STATE_PILL: Record<string, { label: () => string; tone: PillTone }> = {
     changed: { label: () => t("drone.templates.changed"), tone: "warn" },
     invalid: { label: () => t("drone.templates.invalid"), tone: "error" },
 };
+
+/** Whether the template's drone starts without anyone pressing Run. */
+const startsByItself = (info: JobTemplateInfo): boolean => (info.manifest?.trigger?.kind ?? "manual") !== "manual";
 
 /** A chosen template's settings, and the button that makes the drone. The drone takes the template's name; it is renamed on the canvas or in the list. */
 export const TemplateForm = (p: {
@@ -53,6 +56,11 @@ export const TemplateForm = (p: {
                     vault={null}
                 />
             )}
+        </Show>
+        <Show when={startsByItself(p.info)}>
+            <div class="drone-templates-note" data-testid="drone-templates-when">
+                {t("drone.templates.startsBy", { when: triggerWords(p.info.manifest?.trigger) })}
+            </div>
         </Show>
         <div class="drone-templates-actions">
             <Button tone="accent" busy={p.busy} onClick={() => p.onMake()}>
@@ -228,10 +236,11 @@ export function usePicker(p: { model: DroneViewModel; onClose: () => void }) {
 
     /**
      * An approved template straight to the canvas. When it can't be built that way (a setting that can't be left empty),
-     * its settings form is open under the reason.
+     * its settings form is open under the reason. One that starts by itself stops at the form, which says when it runs.
      */
     const makeAtOnce = async (info: JobTemplateInfo, inGuard = false) => {
         choose(info);
+        if (startsByItself(info)) return;
         if (inGuard) return build(info, true);
         await guarded(setBusy, setFailure, () => build(info, true));
     };

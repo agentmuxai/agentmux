@@ -341,6 +341,8 @@ pub(super) async fn create_shell(
         secret_dir: secrets.secret_dir,
         capture,
     };
+    // Before the answer: the caller may ask for its status before the runner has run.
+    state.shell_sessions.reserve(&runner.shell_id, &runner.block_id, &runner.cmd, &runner.title);
     tokio::spawn(runner.run());
 
     (StatusCode::OK, Json(ShellCreateResponse { shell_id, approval: super::vault_ask::approval(&went_ahead) })).into_response()
@@ -977,11 +979,11 @@ mod shared_shell_tests {
     /// handed to an agent; one started for an agent, or a local one, is.
     #[test]
     fn an_agent_never_shares_the_users_own_ssh_shell() {
-        assert!(connection_conflict(&shell("area54", false), "area54").is_some());
-        assert!(connection_conflict(&shell("area54", true), "area54").is_none());
+        assert!(connection_conflict(&shell("atrium", false), "atrium").is_some());
+        assert!(connection_conflict(&shell("atrium", true), "atrium").is_none());
         assert!(connection_conflict(&shell("local", false), "local").is_none());
         assert!(connection_conflict(&shell("wsl://Ubuntu", false), "wsl://Ubuntu").is_none());
-        assert!(connection_conflict(&shell("area54", true), "local").is_some(), "another connection");
+        assert!(connection_conflict(&shell("atrium", true), "local").is_some(), "another connection");
     }
 }
 

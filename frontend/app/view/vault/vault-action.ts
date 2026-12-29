@@ -16,7 +16,8 @@ export interface AsyncAction {
     error: Accessor<string | null>;
     setError: Setter<string | null>;
     /** Runs `what` under the lock. A throw becomes the error line and is not rethrown; the answer says whether
-     *  `what` ran through. */
+     *  `what` ran through. While one run is going another is not started (Enter pressed again is one save), and
+     *  answers `false`. */
     run: (what: () => Promise<unknown>) => Promise<boolean>;
 }
 
@@ -25,12 +26,18 @@ export interface AsyncActionOptions {
     busy?: boolean;
     /** Leave the last failure on screen while the next try runs; without it a new run clears the line first. */
     keepError?: boolean;
+    /** Start a run while others go, each adding to what is shown (files read as more are dropped in). */
+    overlap?: boolean;
 }
 
 export function createAsyncAction(opts: AsyncActionOptions = {}): AsyncAction {
     const [busy, setBusy] = createSignal(opts.busy ?? false);
     const [error, setError] = createSignal<string | null>(null);
+    // Counted apart from `busy`, which a dialog may start with before it has made a call.
+    let running = 0;
     const run = async (what: () => Promise<unknown>): Promise<boolean> => {
+        if (running > 0 && !opts.overlap) return false;
+        running++;
         setBusy(true);
         if (!opts.keepError) setError(null);
         try {
@@ -40,7 +47,8 @@ export function createAsyncAction(opts: AsyncActionOptions = {}): AsyncAction {
             setError(errorText(e));
             return false;
         } finally {
-            setBusy(false);
+            running--;
+            setBusy(running > 0);
         }
     };
     return { busy, error, setError, run };

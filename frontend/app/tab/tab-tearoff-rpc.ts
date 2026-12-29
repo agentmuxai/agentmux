@@ -5,6 +5,8 @@
 // async logic (host RPC calls + workspace-service calls) that barely
 // touches Solid signals — see requestTearOff and tearOffTabAtRelease below.
 
+import { endLiveFollow } from "@/app/drag/live-follow";
+import { mayTearOff } from "@/app/drag/tab-leaving";
 import { getApi } from "@/store/global";
 import { fireAndForget } from "@/util/util";
 import { tabAnchorOffset } from "./tab-grab-offset";
@@ -14,6 +16,7 @@ import { Logger } from "@/util/logger";
 import { isWindows } from "@/util/platformutil";
 import { takeWindowTabSnapshot } from "@/app/drag/tearoff-snapshot";
 import { openTearOffWindow } from "@/app/drag/tear-off-pool-helper";
+import { takenByAnotherWindow } from "@/app/drag/tab-handover";
 
 /**
  * Phase 2 — orchestrates the Chrome-faithful tear-off when the cursor
@@ -255,6 +258,8 @@ export function createTearOffTabAtRelease(
         const tabIdsRaw = ws?.tabids ?? [];
         const pinnedIdx = pinnedIds.indexOf(draggedTabId);
         const wasPinned = pinnedIdx >= 0;
+        // Not this window's any more: it can have joined another one while this page still ends an old drag of it.
+        if (!wasPinned && !tabIdsRaw.includes(draggedTabId)) return;
         const originalTabIndex = wasPinned
             ? pinnedIdx
             : Math.max(0, tabIdsRaw.indexOf(draggedTabId));
@@ -275,8 +280,11 @@ export function createTearOffTabAtRelease(
         Logger.info("dnd", "tab tear-off on release", {
             draggedTabId, screenX, screenY, tabAnchorX, tabAnchorY,
         });
-        fireAndForget(() =>
-            requestTearOff(
+        fireAndForget(async () => {
+            // Below this window's strip may still be another window's.
+            if (await takenByAnotherWindow(draggedTabId)) return endLiveFollow(getApi());
+            if (!(await mayTearOff(draggedTabId))) return;
+            await requestTearOff(
                 draggedTabId,
                 wsId,
                 screenX,
@@ -286,7 +294,7 @@ export function createTearOffTabAtRelease(
                 tabAnchorX,
                 tabAnchorY,
                 true, // skipScMove — commit-on-release, no move-loop
-            ),
-        );
+            );
+        });
     };
 }

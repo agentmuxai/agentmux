@@ -14,6 +14,15 @@ pub struct TierDecision {
     pub requires_stop: bool,
 }
 
+/// Why a message is refused before its target is looked up: too many at once, or a contact request, which is for the person
+/// and never for an agent, however it was carried (`backend::contact_requests`).
+pub(super) fn refused_outright(limiter: &mut crate::backend::reactive::rate_limiter::RateLimiter, message: &str) -> Option<String> {
+    if !limiter.check() {
+        return Some("rate limit exceeded".to_string());
+    }
+    crate::backend::contact_requests::is_contact_request(message).then(|| jekt_core::Refusal::UnknownRecipient.code().to_string())
+}
+
 /// A refusal made before the tier is known: no tier fields on the response.
 pub(super) fn early_refusal(request_id: String, block_id: Option<String>, error: String, now: u64) -> InjectionResponse {
     InjectionResponse {
@@ -106,7 +115,7 @@ fn service_tier(req: &InjectionRequest) -> Option<TierDecision> {
 //      SENSITIVE by delivery tier alone. As of the 2026-08-15
 //      narrowing this is NOT a distinct check anymore — it's simply
 //      rule 1 not matching (`Some(true)` isn't `Some(false)`).
-//      `Some(true)` only ever means the trusted `reagent-v1` key:
+//      `Some(true)` only ever means a trusted key:
 //      the verifiers use `verify_trusted_reagent_jekt`, and
 //      `deliver_audited` downgrades any other key to `Some(false)`.
 //      Rules 3/4 below still apply on top: a verified reagent

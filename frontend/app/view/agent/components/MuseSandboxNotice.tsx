@@ -13,7 +13,7 @@
 
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js";
 import { museSandboxNote } from "../defaults/muse-sandbox-note";
 import { museSandboxState, refreshMuseSandbox, watchMuseSandboxUntilReady } from "../defaults/muse-sandbox-store";
@@ -65,7 +65,7 @@ function WindowsNotice(): JSX.Element {
 export function MuseSandboxNotice(props: { textOnly?: boolean }): JSX.Element {
     return (
         <section class="agent-create-panel-text" data-testid="muse-sandbox-notice" aria-label={t("museSandbox.title")}>
-            <Show when={isWindows() && !props.textOnly} fallback={<p>{museSandboxNote()}</p>}>
+            <Show when={srvOnWindows() && !props.textOnly} fallback={<p>{museSandboxNote()}</p>}>
                 <WindowsNotice />
             </Show>
         </section>

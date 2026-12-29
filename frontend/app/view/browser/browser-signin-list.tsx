@@ -19,7 +19,7 @@ import { openVault } from "@/app/view/vault/open-vault";
 import { getApi } from "@/util/app-api";
 import clsx from "clsx";
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from "solid-js";
-import { listRowLabel, MANAGE_PASSWORDS_LABEL, readSigninList, SIGNIN_LIST_LABEL, STRONG_PASSWORD_LABEL } from "./browser-signin-offer-model";
+import { listRowLabel, managePasswordsLabel, readSigninList, signinListLabel, strongPasswordLabel } from "./browser-signin-offer-model";
 
 // A press anywhere else in the app's own UI (another pane, the address bar, the tab strip) closes the list while it
 // shows: the page sees none of those, so its listener can't report them. srv closes it and tells the listener.
@@ -78,7 +78,7 @@ export function BrowserSigninList(props: { blockId: string; meta: () => Record<s
                                 shellClass="anchored-popover--menu"
                                 class="menu ui-menu browser-signin-list"
                                 role="listbox"
-                                aria-label={SIGNIN_LIST_LABEL}
+                                aria-label={signinListLabel()}
                                 ref={(el: HTMLElement) => {
                                     panel = el;
                                     el.setAttribute("data-operator-only", "");
@@ -96,7 +96,7 @@ export function BrowserSigninList(props: { blockId: string; meta: () => Record<s
                                         onClick={strongPassword}
                                     >
                                         <i class="fa-solid fa-fw menu-item-icon fa-wand-magic-sparkles" aria-hidden="true" />
-                                        <span class="label">{STRONG_PASSWORD_LABEL}</span>
+                                        <span class="label">{strongPasswordLabel()}</span>
                                     </div>
                                 </Show>
                                 <For each={l().strong ? [] : l().rows}>
@@ -116,7 +116,7 @@ export function BrowserSigninList(props: { blockId: string; meta: () => Record<s
                                 <div class="menu-divider" aria-hidden="true" />
                                 <div role="option" class="menu-item ui-menu-item" data-testid="browser-signin-list-manage" onClick={() => void openVault("logins")}>
                                     <i class="fa-solid fa-fw menu-item-icon fa-gear" aria-hidden="true" />
-                                    <span class="label">{MANAGE_PASSWORDS_LABEL}</span>
+                                    <span class="label">{managePasswordsLabel()}</span>
                                 </div>
                                 <Show when={error()}>
                                     <div class="ui-menu-header browser-signin-list-error">{error()}</div>

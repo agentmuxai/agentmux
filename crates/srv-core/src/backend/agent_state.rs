@@ -31,6 +31,13 @@ use crate::backend::storage::store::Store;
 /// Block meta the agent pane sets while a question waits for the user.
 pub const META_AWAITING_USER: &str = "term:awaiting_user";
 
+pub use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED};
+
+/// Whether the agent in `block` was stopped and nothing has started it since.
+pub fn wanted_stopped(block: &Block) -> bool {
+    crate::backend::obj::meta_get_string(&block.meta, META_DESIRED, "") == DESIRED_STOPPED
+}
+
 /// The account a pane's run launched on, written at spawn
 /// (`build_persistent_spawn_env`), so a failure that run records counts
 /// against that account even after the agent is linked to another
@@ -43,9 +50,10 @@ pub const RUN_ACCOUNT_META_KEY: &str = "agent:run_account";
 pub const RUN_ROUTE_META_KEY: &str = "agent:run_route";
 
 /// Written by the agent pane's launch when it stops at "needs sign-in", and
-/// cleared once the pane registers its controller. Such a pane has no
-/// controller, so nothing else says why: a message to it failed with "no
-/// controller for block" instead of being held for the sign-in
+/// cleared once the pane registers its controller, or a turn succeeds
+/// ([`clear_launch_mark`]). Nothing else may say why such a pane can't work, so
+/// a message to it is held for the sign-in by this mark while it has no
+/// controller, no process, or only a process older than the mark
 /// ([`current_state_at`], [`unavailable_of_block`]).
 pub const LAUNCH_BLOCKED_META_KEY: &str = "agent:launch_blocked";
 
@@ -56,8 +64,41 @@ pub const LAUNCH_BLOCKED_AT_META_KEY: &str = "agent:launch_blocked_at_ms";
 pub const LAUNCH_BLOCKED_SIGN_IN: &str = "sign_in";
 
 /// The pane's launch stopped at "needs sign-in" and has not registered since.
-fn launch_blocked_on_sign_in(block: &Block) -> bool {
+pub fn launch_blocked_on_sign_in(block: &Block) -> bool {
     crate::backend::obj::meta_get_string(&block.meta, LAUNCH_BLOCKED_META_KEY, "") == LAUNCH_BLOCKED_SIGN_IN
+}
+
+/// The pane's mark says more than its controller does: no process has run, or the one that runs was started before the
+/// launch stopped at sign-in (`agent.open` can start it before the check). A process started since answers for itself.
+fn launch_mark_holds(block: &Block, status: &blockcontroller::BlockControllerRuntimeStatus) -> bool {
+    launch_blocked_on_sign_in(block)
+        && match status.spawn_ts_ms {
+            None => status.shellprocstatus == blockcontroller::STATUS_INIT,
+            Some(spawned) => block
+                .meta
+                .get(LAUNCH_BLOCKED_AT_META_KEY)
+                .and_then(|at| at.as_i64())
+                .is_some_and(|at| at >= spawned),
+        }
+}
+
+/// A turn on `block_id` succeeded, so its launch is past any sign-in: drop a mark left behind. Writes only when there is one.
+/// BLOCKING.
+pub fn clear_launch_mark(block_id: &str, mstore: &Option<std::sync::Arc<Store>>, event_bus: &Option<std::sync::Arc<crate::backend::eventbus::EventBus>>) {
+    let Some(store) = mstore else { return };
+    if !store.get::<Block>(block_id).ok().flatten().is_some_and(|b| launch_blocked_on_sign_in(&b)) {
+        return;
+    }
+    let meta: crate::backend::obj::MetaMapType =
+        [LAUNCH_BLOCKED_META_KEY, LAUNCH_BLOCKED_AT_META_KEY].into_iter().map(|k| (k.to_string(), serde_json::Value::Null)).collect();
+    if let Err(e) = crate::backend::wcore::object_meta::update_object_meta(store, &format!("block:{block_id}"), &meta) {
+        tracing::warn!(block_id = %block_id, error = %e, "failed to clear the sign-in mark after a clean turn");
+        return;
+    }
+    crate::backend::reactive::held_jekt_wake().notify_one();
+    if let Some(bus) = event_bus {
+        blockcontroller::core::broadcast_block_update(store, bus, block_id);
+    }
 }
 
 /// An agent's state as the wire reports it.
@@ -164,8 +205,9 @@ pub fn decide(inputs: &StateInputs) -> Option<AgentState> {
 
 /// The block's state now: its controller's runtime status and the block's
 /// `term:awaiting_user` and `agent:last_failure`. `None` without a controller
-/// (unless its launch stopped at "needs sign-in": `signed_out`), or when the
-/// block can't be read.
+/// (unless its launch stopped at "needs sign-in": `signed_out`, which also holds
+/// for a controller that has run no process, or only one older than the mark),
+/// or when the block can't be read.
 pub fn current_state(mstore: &Store, block_id: &str) -> Option<AgentState> {
     current_state_at(mstore, block_id, agentmux_common::time::now_ms_u64())
 }
@@ -185,11 +227,17 @@ pub fn current_state_at(mstore: &Store, block_id: &str, now_ms: u64) -> Option<A
     };
     let status = controller.get_runtime_status();
     let block = mstore.get::<Block>(block_id).ok()??;
+    // The launch can stop at sign-in after `agent.open` made the controller and started the CLI: the pane's mark holds then too.
+    if !status.turn_active && launch_mark_holds(&block, &status) {
+        return Some(AgentState::SignedOut);
+    }
+    // An exit that was asked for is a normal end, whatever code the kill left.
+    let asked = blockcontroller::asked_exit::exit_was_asked_for(controller.as_ref());
     decide(&StateInputs {
         controller_type: controller.controller_type(),
         turn_active: status.turn_active,
         process_status: &status.shellprocstatus,
-        exit_code: status.shellprocexitcode,
+        exit_code: if asked { 0 } else { status.shellprocexitcode },
         // The pane's flag, or srv's own record of a request parked for the user: the second holds
         // with no window showing the agent (a headless or parked one).
         awaiting_user: crate::backend::obj::meta_get_bool(&block.meta, META_AWAITING_USER, false) || controller.awaiting_user_reply(),
@@ -208,18 +256,33 @@ pub struct StoredFailure {
     pub resets_at_ms: Option<u64>,
     /// When it was recorded (unix ms); absent on one stored before this field.
     pub at_ms: Option<u64>,
+    /// When it was last hit (unix ms): later than `at_ms` when the same failure came again.
+    pub last_at_ms: Option<u64>,
+    /// The provider's name for a usage limit's window, such as `seven_day`, when it said.
+    pub limit_window: Option<String>,
 }
 
 /// The block's stored failure, or `None` when it has none (or one this build
 /// can't read).
 pub fn failure_of_block(block: &Block) -> Option<StoredFailure> {
     let f = block.meta.get(blockcontroller::core::META_LAST_FAILURE)?;
+    let at = |field: &str| f.get(field).and_then(|r| r.as_u64());
     Some(StoredFailure {
         code: serde_json::from_value(f.get("code")?.clone()).ok()?,
         title: f.get("title").and_then(|t| t.as_str()).unwrap_or_default().to_string(),
         resets_at_ms: f.get("resetsAtMs").and_then(|r| r.as_u64()),
-        at_ms: f.get(blockcontroller::core::META_FAILURE_AT_MS).and_then(|r| r.as_u64()),
+        at_ms: at(blockcontroller::core::META_FAILURE_AT_MS),
+        last_at_ms: at(blockcontroller::core::META_FAILURE_LAST_AT_MS).or_else(|| at(blockcontroller::core::META_FAILURE_AT_MS)),
+        limit_window: f.get("limitWindow").and_then(|w| w.as_str()).map(str::to_string),
     })
+}
+
+/// Whether `failure` of `block` is a mark against the account its run was linked to. A container agent signs in on its own
+/// (`backend::container::own_login`), never with the host account's login, so its refused sign-in says nothing of that
+/// account: it must not put the account's other panes in an episode, block a spawn on it, hold their messages or start a
+/// failover. A usage limit is the plan's, whoever hit it, and still counts.
+pub fn counts_against_account(block: &Block, failure: &StoredFailure) -> bool {
+    !(failure.code == FailureClass::Auth && crate::backend::container::container_of_meta(&block.meta).is_some())
 }
 
 /// An agent that is alive but can't work, and why.
@@ -241,7 +304,7 @@ pub struct Unavailable {
 
 impl Unavailable {
     /// "Out of quota until Sun 7:00 PM", "Out of quota", "Route out of credits" or
-    /// "Needs sign-in", in this machine's time zone. A route out of credits is not a plan's
+    /// "Needs sign-in", in the person's time zone. A route out of credits is not a plan's
     /// quota, and its time is only when a message may try the route again (#47477).
     pub fn reason(&self) -> String {
         if self.state == AgentState::Limited && self.title == crate::agents::failure::ROUTE_CREDITS_TITLE {
@@ -250,10 +313,10 @@ impl Unavailable {
         if self.state == AgentState::Limited && self.title == crate::agents::failure::PROVIDER_BUSY_TITLE {
             return "Provider busy".to_string();
         }
-        match (self.state, self.resets_at_ms.and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))) {
+        match (self.state, self.resets_at_ms.and_then(|ms| crate::backend::person_zone::format(ms as i64, "%a %-I:%M %p"))) {
             _ if self.code == FailureClass::AccountRefused => "Account refused".to_string(),
             (AgentState::SignedOut, _) => "Needs sign-in".to_string(),
-            (_, Some(t)) => format!("Out of quota until {}", t.with_timezone(&chrono::Local).format("%a %-I:%M %p")),
+            (_, Some(at)) => format!("Out of quota until {at}"),
             (_, None) => "Out of quota".to_string(),
         }
     }
@@ -276,6 +339,8 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
             title: "Needs sign-in".to_string(),
             resets_at_ms: None,
             at_ms: block.meta.get(LAUNCH_BLOCKED_AT_META_KEY).and_then(|at| at.as_u64()),
+            last_at_ms: None,
+            limit_window: None,
         },
         None => return None,
     };
@@ -283,10 +348,29 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
     let tracked = TRACKER.record(block_id, Some(state), now_ms).map_or(now_ms, |s| s.since_ms);
     let since_ms = failure.at_ms.map_or(tracked, |at| at.min(now_ms));
     let account_id = match identity {
+        _ if !counts_against_account(&block, &failure) => None,
         Some(identity) => run_accounts_of_block(identity, &block).into_iter().next(),
         None => block.meta.get(RUN_ACCOUNT_META_KEY).and_then(|a| a.as_str()).map(str::to_string),
     };
     Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id })
+}
+
+/// Why the agent on `block_id` could not work since `since_ms` (unix ms): a turn of its ended then or later on its sign-in, its
+/// account or its quota, and it is in none now. An older failure says nothing of its next turn, a fault that passes (the network,
+/// a busy provider) is no reason, and nor is a limit that is over at `now_ms`. It needs no controller. BLOCKING.
+pub fn could_not_work_since(mstore: &Store, block_id: &str, since_ms: u64, now_ms: u64) -> Option<String> {
+    let failure = failure_of_block(&mstore.get::<Block>(block_id).ok()??).filter(|f| f.last_at_ms.is_some_and(|at| at >= since_ms))?;
+    let state = match failure.code {
+        FailureClass::Auth => AgentState::SignedOut,
+        FailureClass::AccountRefused => AgentState::Limited,
+        FailureClass::UsageLimit if failure.resets_at_ms.is_none_or(|at| at > now_ms) => AgentState::Limited,
+        _ => return None,
+    };
+    if in_turn(mstore, block_id) {
+        return None;
+    }
+    let since_ms = failure.at_ms.unwrap_or(now_ms);
+    Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id: None }.reason())
 }
 
 /// The block's state now and, while it is `limited` or `signed_out`, why.
@@ -442,6 +526,28 @@ pub mod test_support {
                 status: BlockControllerRuntimeStatus {
                     blockid: block_id.to_string(),
                     shellprocstatus: process_status.to_string(),
+                    turn_active,
+                    ..Default::default()
+                },
+                provenance: None,
+                tracker: None,
+                awaiting_reply: false,
+            }),
+        );
+    }
+
+    /// [`register_stub`] on a persistent agent whose process was spawned at `spawn_ts_ms`, between turns or in one.
+    pub fn register_spawned(block_id: &str, spawn_ts_ms: i64, turn_active: bool) {
+        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_PERSISTENT, STATUS_RUNNING};
+        crate::backend::blockcontroller::register_controller(
+            block_id,
+            Arc::new(StubController {
+                block_id: block_id.to_string(),
+                controller_type: BLOCK_CONTROLLER_PERSISTENT.to_string(),
+                status: BlockControllerRuntimeStatus {
+                    blockid: block_id.to_string(),
+                    shellprocstatus: STATUS_RUNNING.to_string(),
+                    spawn_ts_ms: Some(spawn_ts_ms),
                     turn_active,
                     ..Default::default()
                 },
@@ -759,6 +865,7 @@ mod tests {
         let hit_again = insert_block(&store, &[(blockcontroller::core::META_LAST_FAILURE, earlier)]);
         persist(&hit_again, Some(&limit));
         assert_eq!(stored(&hit_again).unwrap().at_ms, Some(1_234), "the same failure hit again keeps the first time");
+        assert!(stored(&hit_again).unwrap().last_at_ms.is_some_and(|at| at > 1_234), "and says when it came again");
         let transient = crate::agents::failure::classify(Some(1), None, "HTTP 429 rate_limit", None);
         persist(&hit_again, Some(&transient));
         assert_ne!(stored(&hit_again).unwrap().at_ms, Some(1_234), "another kind of failure starts over");
@@ -811,6 +918,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_container_agents_refused_sign_in_is_no_mark_against_the_hosts_account() {
+        let store = store();
+        let now = agentmux_common::time::now_ms_u64();
+        let auth = || failure_meta("auth", None);
+        let run = |extra: &[(&str, serde_json::Value)]| {
+            let mut meta = vec![(blockcontroller::core::META_LAST_FAILURE, auth()), (RUN_ACCOUNT_META_KEY, serde_json::json!("acct-1"))];
+            meta.extend(extra.iter().cloned());
+            let id = insert_block(&store, &meta);
+            test_support::register_stub(&id, BLOCK_CONTROLLER_PERSISTENT, STATUS_DONE, false);
+            id
+        };
+        let host = run(&[]);
+        let container = run(&[("agentMode", serde_json::json!("container")), ("agentId", serde_json::json!("agent-c"))]);
+        let block = |id: &str| store.get::<Block>(id).unwrap().unwrap();
+        for (id, counts) in [(&host, true), (&container, false)] {
+            let b = block(id);
+            assert_eq!(counts_against_account(&b, &failure_of_block(&b).unwrap()), counts, "{id}");
+        }
+        // The pane's own state is still signed out (its messages wait for its own sign-in), but no account is named for it.
+        let own = unavailable_of_block(&store, None, &container, now).expect("the container pane is signed out");
+        assert_eq!((own.state, own.account_id), (AgentState::SignedOut, None));
+        assert_eq!(unavailable_of_block(&store, None, &host, now).and_then(|u| u.account_id).as_deref(), Some("acct-1"));
+        // A usage limit is the plan's, whoever hit it: a container agent's still counts.
+        let limit = insert_block(
+            &store,
+            &[
+                (blockcontroller::core::META_LAST_FAILURE, failure_meta("usage_limit", Some(now + 60_000))),
+                ("agentMode", serde_json::json!("container")),
+                ("agentId", serde_json::json!("agent-c")),
+            ],
+        );
+        let b = block(&limit);
+        assert!(counts_against_account(&b, &failure_of_block(&b).unwrap()));
+        for id in [&host, &container, &limit] {
+            blockcontroller::delete_controller(id);
+        }
+    }
+
     fn insert_block(store: &Store, meta: &[(&str, serde_json::Value)]) -> String {
         let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
         for (k, v) in meta {
@@ -847,6 +993,80 @@ mod tests {
         assert!(unavailable_of_block(&store, None, &plain, 9_000).is_none());
         let other = insert_block(&store, &[(LAUNCH_BLOCKED_META_KEY, serde_json::json!("something_else"))]);
         assert_eq!(current_state_at(&store, &other, 9_000), None);
+    }
+
+    /// `agent.open` can make the controller before the pane's launch stops at sign-in: no process has run, so the
+    /// pane's word still holds. Without this the agent read as idle until the app restarted.
+    #[test]
+    fn a_pane_stopped_at_sign_in_is_signed_out_while_its_controller_has_run_nothing() {
+        let store = store();
+        let at = 5_000_u64;
+        let blocked = insert_block(
+            &store,
+            &[
+                (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(at)),
+            ],
+        );
+        test_support::register_stub(&blocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
+        assert_eq!(current_state_at(&store, &blocked, 9_000), Some(AgentState::SignedOut));
+        let unavailable = unavailable_of_block(&store, None, &blocked, 9_000).expect("unavailable");
+        assert_eq!((unavailable.code, unavailable.since_ms), (FailureClass::Auth, at));
+
+        let unblocked = insert_block(&store, &[]);
+        test_support::register_stub(&unblocked, BLOCK_CONTROLLER_PERSISTENT, STATUS_INIT, false);
+        assert_eq!(current_state_at(&store, &unblocked, 9_000), Some(AgentState::Idle));
+    }
+
+    /// `agent.open` can start the CLI before the pane's sign-in check: a process older than the mark says nothing against it,
+    /// and one started after it does. Without this the agent read as idle and a message started a turn bound to be refused.
+    #[test]
+    fn a_launch_mark_newer_than_the_running_process_is_signed_out_and_an_older_one_is_not() {
+        let store = store();
+        let at = 5_000_u64;
+        let marked = || {
+            insert_block(
+                &store,
+                &[
+                    (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                    (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(at)),
+                ],
+            )
+        };
+        let older_process = marked();
+        test_support::register_spawned(&older_process, 4_000, false);
+        assert_eq!(current_state_at(&store, &older_process, 9_000), Some(AgentState::SignedOut));
+        let unavailable = unavailable_of_block(&store, None, &older_process, 9_000).expect("unavailable");
+        assert_eq!((unavailable.code, unavailable.since_ms), (FailureClass::Auth, at));
+
+        let newer_process = marked();
+        test_support::register_spawned(&newer_process, 6_000, false);
+        assert_eq!(current_state_at(&store, &newer_process, 9_000), Some(AgentState::Idle));
+
+        let in_a_turn = marked();
+        test_support::register_spawned(&in_a_turn, 4_000, true);
+        assert_eq!(current_state_at(&store, &in_a_turn, 9_000), Some(AgentState::Working));
+
+        for b in [&older_process, &newer_process, &in_a_turn] {
+            blockcontroller::delete_controller(b);
+        }
+    }
+
+    /// A turn that succeeds is proof of a sign-in: a mark left behind must not make the agent read signed out after it.
+    #[test]
+    fn a_clean_turn_drops_the_launch_mark() {
+        let store = std::sync::Arc::new(store());
+        let blocked = insert_block(
+            &store,
+            &[
+                (LAUNCH_BLOCKED_META_KEY, serde_json::json!(LAUNCH_BLOCKED_SIGN_IN)),
+                (LAUNCH_BLOCKED_AT_META_KEY, serde_json::json!(5_000_u64)),
+            ],
+        );
+        crate::backend::limit_evidence::clean_turn(&blocked, &Some(store.clone()), &None);
+        let block = store.must_get::<crate::backend::obj::Block>(&blocked).expect("block");
+        assert!(!launch_blocked_on_sign_in(&block));
+        assert!(block.meta.get(LAUNCH_BLOCKED_AT_META_KEY).is_none());
     }
 
     #[test]

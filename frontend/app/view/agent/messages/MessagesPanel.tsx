@@ -38,6 +38,7 @@ import { deliveredAt } from "../jekts-awaiting-you";
 import { proseDoc, rawDoc } from "../preview-text/docs";
 import { scrollMessagesTo } from "../scroll/one-way-flow";
 import { publishHeaderButton } from "./messages-header";
+import { claimForBlock } from "@/util/pane-claim";
 import "./messages-panel.scss";
 import {
     applyFilter,
@@ -105,8 +106,9 @@ function MessagesDock(props: MessagesPanelProps): JSX.Element {
     };
     publishHeaderButton(props.blockId, controls, model.unread, () => model.waiting().length > 0);
     // The Swarm row shows the same count (MessagesUnreadChip); it reads it from here.
+    const countIsMine = claimForBlock("messages-unread", props.blockId);
     createEffect(() => publishMessagesUnread(props.blockId, { unread: model.unread(), needsYou: model.waiting().length > 0 }));
-    onCleanup(() => publishMessagesUnread(props.blockId, null));
+    onCleanup(() => countIsMine() && publishMessagesUnread(props.blockId, null));
     // Opened, the panel takes the keyboard: Esc then shuts it instead of reaching the pane. Not from under a text
     // field: a search that finds its match in a held message opens the panel while the person is still typing.
     // Keyed on the boolean: `state()` is a new object whenever the stored meta changes (`seen` moves while it is open).

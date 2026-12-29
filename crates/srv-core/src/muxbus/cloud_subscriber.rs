@@ -28,7 +28,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
@@ -43,12 +43,14 @@ pub mod delivery;
 pub mod live_names;
 #[cfg(test)]
 mod recovery_tests;
+mod lease_renewal;
+mod frames;
 pub mod session;
 pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{note_refresh, refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -388,24 +390,7 @@ async fn run_loop(
                                 "signed in to a user pool AgentMux Cloud no longer uses".to_string(),
                             ));
                         }
-                        // Preserve-on-failure: `refresh_token` returning Err
-                        // here means `muxbus_save` is simply never called —
-                        // the last-known-good credential in the store is
-                        // left untouched rather than overwritten with a
-                        // failed/partial result.
-                        let refreshed = crate::muxbus::host_adopt::refresh(&current, discovered.as_ref(), &http)
-                            .await
-                            .map_err(classify_refresh_token_error)?;
-                        if !refreshed_same_account(&current, &refreshed) {
-                            return Err(RefreshErrorKind::PermanentAuthFailure(
-                                "the refreshed sign-in belongs to another account".to_string(),
-                            ));
-                        }
-                        let save_store = mstore.clone();
-                        tokio::task::spawn_blocking(move || save_store.muxbus_save(&refreshed))
-                            .await
-                            .map_err(|e| RefreshErrorKind::Transient(format!("muxbus_save task: {e}")))?
-                            .map_err(|e| RefreshErrorKind::Transient(e.to_string()))
+                        sign_in::refresh_and_save(&mstore, current, discovered, &http).await
                     })
                 },
             )
@@ -626,7 +611,7 @@ async fn connect_and_run(
 
     tracing::info!("cloud_subscriber: WebSocket connected");
     delivery_status::set_link(delivery_status::Link::Connected);
-    let (mut write, mut read) = ws_stream.split();
+    let (mut write, read) = ws_stream.split();
 
     // Initial subscription: every registered agent, under every name it answers to.
     let handler = get_global_handler();
@@ -634,9 +619,37 @@ async fn connect_and_run(
     let initial_agents: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
     let sub_msg = serde_json::to_string(&ClientMsg::Subscribe { agents: initial_agents })
         .map_err(|e| format!("serialize subscribe: {e}"))?;
-    write.send(Message::Text(sub_msg.into()))
+    frames::send(&mut write, Message::Text(sub_msg.into()))
         .await
         .map_err(|e| format!("send subscribe: {e}"))?;
+
+    // Leases are renewed beside the session's steps, not as one of them (`lease_renewal`).
+    lease_renewal::beside(
+        serve_socket(write, read, base, token, http, &agents, ctrl_rx, mstore, limits),
+        super::wan_lease::RENEW_EVERY,
+        || lease_renewal::renew(base, token, http, &agents, mstore),
+    )
+    .await
+}
+
+/// The subscribed socket until the session ends: what had already reached the relay, then pings, wakes, pulls and control messages.
+#[allow(clippy::too_many_arguments)]
+async fn serve_socket<W, R>(
+    mut write: W,
+    mut read: R,
+    base: &str,
+    token: &str,
+    http: &reqwest::Client,
+    agents: &Arc<Mutex<HashSet<String>>>,
+    ctrl_rx: &mut mpsc::UnboundedReceiver<CtrlMsg>,
+    mstore: &Arc<Store>,
+    limits: SessionLimits,
+) -> Result<(), String>
+where
+    W: futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+    R: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    let handler = get_global_handler();
 
     // Pull anything that reached the relay before this connection existed, or
     // before its agents were subscribed: the relay only wakes us for what
@@ -647,10 +660,6 @@ async fn connect_and_run(
     }
 
     let mut ping_interval = tokio::time::interval(Duration::from_secs(CLIENT_PING_INTERVAL_SECS));
-    // Keeps every registered agent's relay lease renewed between wake
-    // signals (the relay's lease TTL is 60 s; wakes can be far apart).
-    let mut lease_interval = tokio::time::interval(super::wan_lease::RENEW_EVERY);
-    lease_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ping_interval.tick().await; // first tick fires immediately — consume it, we just connected
     // The safety net under the wake signal: pull on a timer too.
@@ -667,6 +676,12 @@ async fn connect_and_run(
                 live_names::subscribe_live(handler).await;
             }
 
+            _ = catch_up_interval.tick() => {
+                if catch_up(base, token, http, &agents, mstore).await {
+                    return Ok(());
+                }
+            }
+
             // Keepalive — see CLIENT_PING_INTERVAL_SECS. Proactive credential
             // freshness is no longer piggybacked on this tick: the broker's
             // own background sweep (registered once in `run_loop`, see
@@ -674,71 +689,10 @@ async fn connect_and_run(
             // own schedule regardless of whether a WS session happens to be
             // open, so a long-lived session no longer needs to special-case
             // its own credential check here.
-            _ = lease_interval.tick() => {
-                let (live, dir) = live_names::subscribe_live(handler).await;
-                let mut registered: Vec<String> = agents.lock().unwrap().iter().cloned().collect();
-                // Never renew a lease for an agent no live block holds: drop
-                // the leaked subscription instead. A drop goes through the
-                // RemoveAgent arm below, which unsubscribes and releases the
-                // lease; `drop_if_orphaned` re-checks liveness so a respawn
-                // registering meanwhile keeps its subscription.
-                let orphans = live_names::orphaned_subscriptions(&registered, &live, &dir);
-                if !orphans.is_empty() {
-                    if let Some(sub) = get_global_subscriber() {
-                        for agent_id in &orphans {
-                            if sub.drop_if_orphaned(agent_id, |a| handler.has_live_name(a) || live_names::is_held(a, &live, &dir)) {
-                                tracing::warn!(
-                                    agent = %agent_id,
-                                    "cloud_subscriber: subscribed agent has no live pane — dropped it and released its WAN lease"
-                                );
-                            }
-                        }
-                    }
-                    registered.retain(|a| !orphans.contains(a));
-                }
-                let subscribed = &agents;
-                // One request renews every held lease that is due
-                // (`renew_held_batch`); anything it leaves out, and every
-                // agent on a relay without the batch route, goes one by one.
-                let shared = shared_token_now(mstore, token).await;
-                let batched = super::wan_lease::renew_held_batch(base, &registered, &shared, http, |a| {
-                    subscribed.lock().unwrap().iter().any(|s| s.eq_ignore_ascii_case(a))
-                })
-                .await;
-                for (agent_id, outcome) in &batched {
-                    if let super::wan_lease::Outcome::HeldElsewhere(where_) = outcome {
-                        crate::backend::agent_admission::fence_agent_named(agent_id, where_);
-                    }
-                }
-                registered.retain(|a| !batched.contains_key(&a.trim().to_lowercase()));
-                futures_util::future::join_all(registered.iter().map(|agent_id| async move {
-                    let per_agent = crate::muxbus::agent_credentials::ensure_agent_credential(agent_id, mstore, http).await;
-                    let agent_token = match per_agent {
-                        Some(t) => t,
-                        None => shared_token_now(mstore, token).await,
-                    };
-                    // Re-checked under the lease's per-agent lock: a Take over
-                    // may have released it since this list was copied.
-                    let still_subscribed = || subscribed.lock().unwrap().contains(agent_id);
-                    if let super::wan_lease::Outcome::HeldElsewhere(where_) =
-                        super::wan_lease::ensure(base, agent_id, &agent_token, http, still_subscribed).await
-                    {
-                        crate::backend::agent_admission::fence_agent_named(agent_id, &where_);
-                    }
-                }))
-                .await;
-            }
-
-            _ = catch_up_interval.tick() => {
-                if catch_up(base, token, http, &agents, mstore).await {
-                    return Ok(());
-                }
-            }
-
             _ = ping_interval.tick() => {
                 let ping_msg = serde_json::to_string(&ClientMsg::Ping)
                     .map_err(|e| format!("serialize ping: {e}"))?;
-                if let Err(e) = write.send(Message::Text(ping_msg.into())).await {
+                if let Err(e) = frames::send(&mut write, Message::Text(ping_msg.into())).await {
                     return Err(format!("send ping: {e}"));
                 }
             }
@@ -748,57 +702,15 @@ async fn connect_and_run(
                 if matches!(msg, Some(Ok(_))) {
                     watchdog.heard();
                 }
-                match msg {
-                    None => return Ok(()), // server closed
-                    Some(Err(e)) => return Err(format!("ws recv: {e}")),
-                    Some(Ok(Message::Text(text))) => {
-                        if let Ok(server_msg) = serde_json::from_str::<ServerMsg>(&text) {
-                            match handle_server_msg(server_msg, base, token, http, &agents, mstore).await {
-                                Ok(()) => {}
-                                // Eviction or expired token — close stream to trigger reconnect.
-                                Err(ref e) if e.starts_with("reconnect:") => {
-                                    tracing::info!("cloud_subscriber: {e}, reconnecting");
-                                    return Ok(());
-                                }
-                                Err(e) => {
-                                    tracing::warn!("cloud_subscriber: handle msg error: {e}");
-                                }
-                            }
-                        }
-                    }
-                    Some(Ok(Message::Ping(data))) => {
-                        let _ = write.send(Message::Pong(data)).await;
-                    }
-                    Some(Ok(Message::Close(_))) => return Ok(()),
-                    Some(Ok(_)) => {} // binary frames etc — ignore
+                if let Some(ended) = frames::on_frame(msg, &mut write, base, token, http, agents, mstore).await {
+                    return ended;
                 }
             }
 
             // Control messages from register/unregister calls
             ctrl = ctrl_rx.recv() => {
-                match ctrl {
-                    None => return Ok(()), // channel closed
-                    Some(CtrlMsg::AddAgent(id)) => {
-                        let msg = serde_json::to_string(&ClientMsg::SubscribeAdd { agents: vec![id] })
-                            .unwrap_or_default();
-                        let _ = write.send(Message::Text(msg.into())).await;
-                        // A message may already be waiting for this agent (it
-                        // reached the relay before the agent was subscribed).
-                        if catch_up(base, token, http, &agents, mstore).await {
-                            return Ok(());
-                        }
-                    }
-                    Some(CtrlMsg::RemoveAgent(id)) => {
-                        session::release_in_background(id.clone(), base.to_string(), token.to_string(), http.clone(), mstore.clone(), agents.clone());
-                        let msg = serde_json::to_string(&ClientMsg::SubscribeRemove { agents: vec![id] })
-                            .unwrap_or_default();
-                        let _ = write.send(Message::Text(msg.into())).await;
-                    }
-                    Some(CtrlMsg::ReloadToken) => {
-                        // Close and let the outer loop reconnect with the new token
-                        let _ = write.send(Message::Close(None)).await;
-                        return Ok(());
-                    }
+                if frames::on_control(ctrl, &mut write, base, token, http, agents, mstore).await {
+                    return Ok(());
                 }
             }
         }
@@ -950,38 +862,24 @@ fn is_credential_rejected(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
 }
 
-/// What to do when the SHARED account-level token itself (not a per-agent
-/// credential — that case is already handled by the invalidate-and-retry
-/// branch above) is rejected. 401 and 403 are NOT interchangeable here even
-/// though both satisfy `is_credential_rejected`:
+/// What to do when the SHARED account-level token itself (not a per-agent credential, which is invalidated and
+/// retried above) is rejected. Either way this agent's messages aren't arriving, so MuxBus is not connected.
 ///
-/// - 401 (expired) → `ReconnectSharedTokenExpired`. Reconnecting is
-///   productive: the outer loop's `load_valid_token` calls
-///   `RefreshScheduler::ensure_fresh` first, which can mint a genuinely new,
-///   accepted access token from the refresh_token before retrying.
-/// - 403 (the agent-binding check rejected this account for `agent_id`) →
-///   `AgentSyncOutcome::Ok` (skip this agent this cycle, log a warning).
-///   `MuxBusCredentials::is_valid()` is purely expiry-based, so the still
-///   time-valid access token survives `load_valid_token` unchanged after a
-///   reconnect — and even a genuine refresh would mint a new token for the
-///   same binding, so nothing about tearing down and reconnecting the WS
-///   session can fix a binding mismatch. Treating it like a 401 anyway
-///   (the original extension of this function) churned the whole shared
-///   session through repeated reconnects with the identical rejected token,
-///   starving `InjectAvailable` delivery for every OTHER registered agent
-///   too — reagentx P1 on PR #2573. Matches this project's pre-403-handling
-///   behavior for exactly this case (log-only, no reconnect); only the
-///   per-agent-credential branch above actually gained 403 recovery.
+/// - 401 (expired) → `ReconnectSharedTokenExpired`: the outer loop's `load_valid_token` refreshes before it
+///   reconnects. If it can't (a locked keyring), the status stays off "connected" until a pull answers.
+/// - 403 (the agent-binding check rejected this account for `agent_id`) → `Ok`: skip this agent this cycle.
+///   A refreshed token has the same binding, and reconnecting over it churned the shared session and starved
+///   every other agent's delivery (PR #2573).
 fn shared_token_rejection_outcome(status: reqwest::StatusCode, agent_id: &str) -> AgentSyncOutcome {
     if status == reqwest::StatusCode::FORBIDDEN {
         tracing::warn!(
             agent_id = %agent_id,
             "cloud_subscriber: shared token rejected (binding mismatch) for this agent — skipping this cycle, not reconnecting"
         );
-        // Not reconnecting, but this agent's messages aren't arriving either.
         delivery_status::pull_failed(agent_id, "the relay refused this agent's messages (403)");
         return AgentSyncOutcome::Ok;
     }
+    delivery_status::pull_failed(agent_id, "the relay refused the sign-in (401)");
     AgentSyncOutcome::ReconnectSharedTokenExpired
 }
 
@@ -1252,7 +1150,7 @@ where
 /// rule, and a registration already gone (`false`) read as "a newer spawn
 /// owns it" — so the agent stayed subscribed, and the lease tick renewed
 /// its WAN lease for as long as the srv ran, fencing it on every other
-/// instance (charlie, 2026-09-26). Keep it only while a live block holds it.
+/// instance (chamber, 2026-09-26). Keep it only while a live block holds it.
 pub(crate) fn drop_cloud_subscription_on_exit(registration_was_ours: bool, still_held: bool) -> bool {
     registration_was_ours || !still_held
 }
@@ -1326,9 +1224,9 @@ async fn shared_token_now(mstore: &Arc<Store>, connection_token: &str) -> String
 /// (PKCE) token, not an agent-bound M2M one.
 pub async fn load_valid_token(
     mstore: &Arc<Store>,
-    scheduler: &crate::broker::RefreshScheduler,
+    scheduler: &Arc<crate::broker::RefreshScheduler>,
 ) -> Option<String> {
-    note_refresh(scheduler.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await);
+    sign_in::refresh_to_its_end(scheduler).await;
     // Preserve-on-failure means a failed refresh leaves the last-known-good
     // credential in place — re-read regardless of ensure_fresh's outcome and
     // fall back to it if it's still within its validity window, matching the
@@ -1422,15 +1320,15 @@ mod tests {
             access_token: access,
             ..Default::default()
         };
-        assert!(super::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-a"), jwt("user-a"))));
-        assert!(!super::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-b"), jwt("user-b"))));
+        assert!(super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-a"), jwt("user-a"))));
+        assert!(!super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-b"), jwt("user-b"))));
         assert!(
-            super::refreshed_same_account(&current("user-a"), &refreshed(String::new(), jwt("user-a"))),
+            super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(String::new(), jwt("user-a"))),
             "no id token: the access token's"
         );
-        assert!(!super::refreshed_same_account(&current("user-a"), &refreshed("x".into(), "y".into())), "unreadable");
+        assert!(!super::sign_in::refreshed_same_account(&current("user-a"), &refreshed("x".into(), "y".into())), "unreadable");
         assert!(
-            super::refreshed_same_account(&current(""), &refreshed(jwt("user-b"), jwt("user-b"))),
+            super::sign_in::refreshed_same_account(&current(""), &refreshed(jwt("user-b"), jwt("user-b"))),
             "an older row with no account recorded can't be checked"
         );
     }
@@ -1447,7 +1345,7 @@ mod tests {
         assert_eq!(token, "fresh");
     }
 
-    // Charlie 2026-09-26: a spawn's exit found its block's registration
+    // Chamber 2026-09-26: a spawn's exit found its block's registration
     // already gone, took that for "a newer spawn owns it" and kept the
     // agent in the cloud subscription — whose lease tick then renewed its
     // WAN lease for as long as the srv ran, fencing the agent everywhere.

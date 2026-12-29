@@ -294,7 +294,7 @@ export function dispatch(
     // per-field projection setters used), inside one `batch` so a reader of
     // two fields sees them move together and effects run once per dispatch.
     //
-    // Cascade detection: docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md.
+    // Cascade detection: LIFECYCLE_DISPATCH_LEAK_2026_05_15.
     // A reactive subscriber of one of these fields can synchronously unmount
     // the pane (call `unregisterPane`) when the batch flushes. Because every
     // write lands inside one `batch()`, subscriber effects run only after all
@@ -453,7 +453,7 @@ export function dispatch(
  * (RAF / setTimeout / setInterval / await continuations / subscription
  * handlers) where a normal dispatch can race against the pane's
  * onCleanup unregistering the slot — see
- * docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md §6.1 option B.
+ * LIFECYCLE_DISPATCH_LEAK_2026_05_15 §6.1 option B.
  *
  * Synchronous component-body dispatches MUST continue to use `dispatch`
  * — a missing slot there is a registration-order bug and the throw is

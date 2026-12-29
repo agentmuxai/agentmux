@@ -241,8 +241,12 @@ async fn start_register(state: &AppState, ctx: Ctx, entry: Option<&str>) -> Resu
     let Some(entry) = entry.map(str::trim).filter(|e| !e.is_empty()) else {
         return Err(err_response(StatusCode::BAD_REQUEST, "name the login of the account the passkey is for (entry): Vault list shows the logins you may use".into()));
     };
-    let (store, agent, id) = (state.identity_store.clone(), ctx.agent.clone(), entry.to_string());
-    let row = tokio::task::spawn_blocking(move || passkeys::login_for(&store, &id, &agent)).await.unwrap_or_else(|e| Err(e.to_string())).map_err(|e| err_response(StatusCode::BAD_REQUEST, e))?;
+    let (store, agent, id, profile) = (state.identity_store.clone(), ctx.agent.clone(), entry.to_string(), ctx.profile.clone());
+    // Both before anyone is asked and before the browser makes a key: the login, and a Vault the key can be kept in.
+    let row = tokio::task::spawn_blocking(move || passkeys::login_for(&store, &id, &agent).and_then(|row| passkeys::may_keep(&store, &profile, &agent).map(|()| row)))
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()))
+        .map_err(|e| err_response(StatusCode::BAD_REQUEST, e))?;
     if row.kind != "login" || !login_tags::own_origins(&row).iter().any(|o| vault::signins::same_site(o, &ctx.origin)) {
         let why = format!("{} is not a login saved for {}: a passkey is made only for an account whose login is saved for this site (record the site with Vault update first)", row.id, ctx.origin);
         noted(state, &ctx, How::Refused(why.clone()));
@@ -280,6 +284,11 @@ fn given_back(state: &AppState, step: &Step, code: StatusCode, why: String) -> R
 
 /// Arms the host, and leaves the step's end to a task that outlives this call.
 async fn arm(state: &AppState, step: Step, body: Value, seconds: u64) -> Result<Value, Response> {
+    // The question can wait minutes: the page is read again before the pane's authenticator is turned on.
+    if !matches!(page_origin(state, &step.ctx.block_id).await, Ok(now) if now == step.ctx.origin) {
+        let why = format!("the page left {} while the passkey step was being approved, so nothing was armed", step.ctx.origin);
+        return Err(given_back(state, &step, StatusCode::CONFLICT, why));
+    }
     if let Err((code, e)) = proxy_value(state, "passkey_arm", body, HOST_WAIT).await {
         return Err(given_back(state, &step, code, e));
     }

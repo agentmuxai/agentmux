@@ -16,12 +16,15 @@ import { pushNotification } from "@/app/store/flash-notifications";
 import { shortcutFor } from "@/app/keybindings";
 import { devModeOn } from "@/app/store/dev-mode";
 import { MENU_ICON } from "@/app/util/menu-icons";
+import { splitGlyph } from "./split-glyphs";
 import { t } from "@/app/i18n/i18n";
 
 /** A menu item's shortcut, from the shortcut table; undefined when it has none. */
 const hint = (command: string): string | undefined => shortcutFor(command) || undefined;
 
-type SplitDirection = "down" | "right";
+/** The side of the pane the new one opens on, in the order the menu shows them. */
+const SPLIT_DIRECTIONS = ["left", "right", "up", "down"] as const;
+type SplitDirection = (typeof SPLIT_DIRECTIONS)[number];
 
 // ─── Copy / Paste helpers ─────────────────────────────────────────────────────
 
@@ -93,6 +96,12 @@ async function handleSplitPane(blockData: Block, direction: SplitDirection): Pro
 
     try {
         switch (direction) {
+            case "left":
+                await createBlockSplitHorizontally(blockDef, blockData.oid, "before");
+                break;
+            case "up":
+                await createBlockSplitVertically(blockDef, blockData.oid, "before");
+                break;
             case "down":
                 await createBlockSplitVertically(blockDef, blockData.oid, "after");
                 break;
@@ -103,6 +112,27 @@ async function handleSplitPane(blockData: Block, direction: SplitDirection): Pro
     } catch (e) {
         console.error("[pane-actions] split failed:", e);
     }
+}
+
+const SPLIT_ROWS: Record<SplitDirection, { labelKey: string; icon: string }> = {
+    left: { labelKey: "paneMenu.splitLeft", icon: MENU_ICON.splitRight },
+    right: { labelKey: "paneMenu.splitRight", icon: MENU_ICON.splitRight },
+    up: { labelKey: "paneMenu.splitUp", icon: MENU_ICON.splitDown },
+    down: { labelKey: "paneMenu.splitDown", icon: MENU_ICON.splitDown },
+};
+
+/** The pane menu's one split row: a button for each side. */
+function splitRow(blockData: Block): ContextMenuItem {
+    return {
+        label: t("paneMenu.split"),
+        actions: SPLIT_DIRECTIONS.map((direction) => ({
+            label: t(SPLIT_ROWS[direction].labelKey),
+            icon: SPLIT_ROWS[direction].icon,
+            art: splitGlyph(direction),
+            shortcut: hint(`split:${direction}`),
+            click: () => void handleSplitPane(blockData, direction),
+        })),
+    };
 }
 
 // ─── Menu builder ─────────────────────────────────────────────────────────────
@@ -133,7 +163,7 @@ export type PaneMenuSection =
     | "viewItems" // viewModel.getBodyContextMenuItems()
     | "clipboard" // Copy / Paste
     | "copy" // Copy alone: the header menu leaves it out, as no text is ever selected there
-    | "split" // Split Right / Down
+    | "split" // the split row: left, right, up, down
     | "magnify" // Minimize to Header
     | "pin" // Pin to window tab / Unpin from window tab
     | "close" // Close Pane
@@ -212,12 +242,7 @@ export function buildPaneContextMenu(
         }
     }
 
-    const split: ContextMenuItem[] = has("split")
-        ? [
-              { label: t("paneMenu.splitRight"), icon: MENU_ICON.splitRight, sublabel: hint("split:right"), click: () => void handleSplitPane(blockData, "right") },
-              { label: t("paneMenu.splitDown"), icon: MENU_ICON.splitDown, sublabel: hint("split:down"), click: () => void handleSplitPane(blockData, "down") },
-          ]
-        : [];
+    const split: ContextMenuItem[] = has("split") ? [splitRow(blockData)] : [];
 
     const pin = has("pin") ? (opts.pinItems ?? []) : [];
     // With a view tail the pin sits directly above it, at the bottom of the menu.

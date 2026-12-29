@@ -4,16 +4,19 @@
 //! Holding a routine message for an agent whose session has gone cold
 //! (`SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md`). The rules are
 //! `backend::cold_hold`; the held row and its replay are the durable-jekt
-//! hold (`jekt_hold`, `jekt_held`), with the reason `idle`.
+//! hold (`jekt_hold`, `jekt_held`), with the reason `idle`, `quota`, or `digest`
+//! for a status that waits for a warm agent's next turn (`jekt_digest`).
 
 use serde_json::json;
 
 use crate::backend::cold_hold::{self, REASON_IDLE, REASON_QUOTA};
+use crate::backend::message_digest::REASON_DIGEST;
 use crate::backend::reactive::handler::LookupOutcome;
 use crate::backend::reactive::InjectionRequest;
 use crate::backend::storage::jekt_held::HoldOutcome;
 use crate::backend::storage::store::Store;
 
+use super::jekt_digest;
 use super::reactive::{replay, HoldReason};
 use super::AppState;
 
@@ -91,10 +94,11 @@ fn decide_why_for(
         // the held copy would arrive a second time behind it.
         let source = req.source_agent.clone().unwrap_or_default();
         let message = crate::backend::reactive::sanitize::sanitize_message(&req.message);
-        // The held copy's words go in this message: its sender is told `delivered` once this one has landed, not left at
-        // `accepted` and not told before it is known to have arrived.
-        if let Ok((_, owed)) = mstore.jekt_held_delete_idle_copies_owed(target_uid, &source, &message) {
-            crate::backend::jekt_receipts::tell_when_resent(req.request_id.as_deref().unwrap_or(""), owed);
+        // The held copy's words go in this message, which may yet be refused: the copy is set aside, and it is dropped, and its
+        // sender told `delivered`, once this one has landed.
+        let resend = req.request_id.as_deref().unwrap_or("");
+        if let Ok((_, owed)) = mstore.jekt_held_set_aside_idle_copies(target_uid, &source, &message, resend, now_ms) {
+            crate::backend::jekt_receipts::tell_when_resent(resend, owed);
         }
         return (Decision::Deliver, "the sender asked for it to be delivered now (urgent)".to_string());
     }
@@ -123,6 +127,9 @@ fn decide_why_for(
 fn outside_the_hold(auth_via: super::ReactiveAuthVia, req: &InjectionRequest) -> Option<String> {
     if req.request_id.as_deref().is_none_or(str::is_empty) {
         return Some("it has no request id".to_string());
+    }
+    if super::jekt_hold::carries_service(req) {
+        return Some("it carries a service, whose name a held copy would lose".to_string());
     }
     match req.source_agent.as_deref() {
         None | Some("") => return Some("it has no named sender".to_string()),
@@ -166,18 +173,30 @@ fn quota_holds_for(assistant: bool, identity: &Store, req: &InjectionRequest, ta
 }
 
 /// Hold `req` when its target is a running Claude session gone cold, or quota mode is tight and the
-/// target has no turn in flight, and the message may wait. `None` delivers it as usual, which every
-/// doubt does.
+/// target has no turn in flight, or it goes in the target's digest, and the message may wait. `None`
+/// delivers it as usual, which every doubt does, after anything its sender has waiting in a digest.
 pub(super) async fn hold_if_cold(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
-    let held = hold_decision(state, auth_via, req).await?;
+    let Some(held) = hold_decision(state, auth_via, req).await else {
+        jekt_digest::send_ahead(state, req).await;
+        return None;
+    };
     replay.delivered();
-    let reason = if held.hold_reason == REASON_QUOTA { HoldReason::Quota } else { HoldReason::Idle };
-    Some(held_answer(&req.target_agent, &held.request_id, reason))
+    if let Some(by) = held.digest_by_ms {
+        return Some(jekt_digest::answer(&req.target_agent, &held.row.request_id, by));
+    }
+    let reason = if held.row.hold_reason == REASON_QUOTA { HoldReason::Quota } else { HoldReason::Idle };
+    Some(held_answer(&req.target_agent, &held.row.request_id, reason))
+}
+
+/// A message kept: its row, and for a digest when it goes at the latest.
+struct Held {
+    row: crate::backend::storage::jekt_held::HeldJekt,
+    digest_by_ms: Option<i64>,
 }
 
 /// The `AppState` the relay subscriber's cold hold reads, set once it exists ([`install`]).
@@ -199,7 +218,13 @@ pub(crate) fn relay_state() -> Option<&'static AppState> {
 /// [`install`] has run.
 pub(crate) async fn hold_relayed(req: &InjectionRequest) -> bool {
     match RELAY_STATE.get() {
-        Some(state) => hold_decision(state, super::ReactiveAuthVia::LanKey, req).await.is_some(),
+        Some(state) => {
+            let held = hold_decision(state, super::ReactiveAuthVia::LanKey, req).await.is_some();
+            if !held {
+                jekt_digest::send_ahead(state, req).await;
+            }
+            held
+        }
         None => false,
     }
 }
@@ -210,7 +235,7 @@ async fn hold_decision(
     state: &AppState,
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
-) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
+) -> Option<Held> {
     hold_decision_for(state, auth_via, req, false).await
 }
 
@@ -244,7 +269,7 @@ pub(crate) async fn hold_assistant_message(state: &AppState, req: &InjectionRequ
         delivered_because(req, &why);
         return None;
     }
-    hold_decision_for(state, super::ReactiveAuthVia::FullAuthKey, req, true).await
+    hold_decision_for(state, super::ReactiveAuthVia::FullAuthKey, req, true).await.map(|held| held.row)
 }
 
 /// Whether the cold hold lets `req` through without judging it, saying why in the log: a message it does not take (`outside_the_hold`),
@@ -269,7 +294,7 @@ async fn hold_decision_for(
     auth_via: super::ReactiveAuthVia,
     req: &InjectionRequest,
     assistant: bool,
-) -> Option<crate::backend::storage::jekt_held::HeldJekt> {
+) -> Option<Held> {
     // The messages the hold takes (`outside_the_hold`): a full-key host-tier caller, or a peer on
     // another machine that proved who it is, with an id and a named sender that is not cron. Not a
     // message an agent sends itself (its own loops and reminders). Every other one is let through
@@ -289,15 +314,9 @@ async fn hold_decision_for(
     }
     let extra = state.config_watcher.get_full_config().settings.extra.clone();
     let quota_tight = crate::backend::quota_mode::is_tight(&extra);
-    // The cold hold turned off leaves quota mode alone: no session is ever quiet for i64::MAX.
-    let after_ms = match cold_hold::cold_after_ms(&extra) {
-        Some(ms) => ms,
-        None if quota_tight => i64::MAX,
-        None => {
-            delivered_because(req, "the cold hold is off (jekt:cold_hold_minutes is 0)");
-            return None;
-        }
-    };
+    // The cold hold turned off leaves quota mode and the digest alone: no session is ever quiet for i64::MAX.
+    let cold_after_ms = cold_hold::cold_after_ms(&extra);
+    let after_ms = cold_after_ms.unwrap_or(i64::MAX);
     let LookupOutcome::One(reg) = state.reactive_handler.lookup_delivery_target(&route) else {
         delivered_because(req, "its target is not exactly one running agent here");
         return None;
@@ -309,6 +328,7 @@ async fn hold_decision_for(
     let (mstore, identity, request) = (state.mstore.clone(), state.work_store.clone(), req.clone());
     let now = agentmux_common::time::now_ms();
     let proven_peer = super::jekt_hold::verified_peer(req);
+    let sender_marked = state.reactive_handler.block_for_uid(&req.audit_source_uid).is_some_and(|b| crate::backend::turn_gate::mark_of(&b).is_some());
     let held = tokio::task::spawn_blocking(move || {
         // Urgent or not routine: the sender's own words decide, so a message
         // that is not routine skips even the wake-up bookkeeping.
@@ -323,27 +343,36 @@ async fn hold_decision_for(
         }
         let last_output = cold_hold::session_last_output(&mstore, &reg.block_id);
         let (decision, why) = decide_why_for(assistant, &mstore, &identity, &request, &target_uid, &reg.agent_id, last_output, now, after_ms);
+        let activity = cold_hold::session_activity(&reg.block_id);
         let reason = match decision {
             Decision::Hold => REASON_IDLE,
-            Decision::Deliver
-                if quota_tight && quota_holds_for(assistant, &identity, &request, &target_uid, &reg.agent_id, cold_hold::session_activity(&reg.block_id), now) =>
-            {
-                REASON_QUOTA
+            Decision::Deliver if quota_tight && quota_holds_for(assistant, &identity, &request, &target_uid, &reg.agent_id, activity, now) => REASON_QUOTA,
+            Decision::Deliver => {
+                let to = jekt_digest::Receiver { uid: &target_uid, slug: &reg.agent_id, activity, joins: jekt_digest::joins_running_turns(&reg.block_id), running: jekt_digest::has_a_process(&reg.block_id), cold_after_ms };
+                if assistant || jekt_digest::why_not(&mstore, &identity, &request, &to, proven_peer, sender_marked, now).is_some() {
+                    return Err(why);
+                }
+                REASON_DIGEST
             }
-            Decision::Deliver => return Err(why),
         };
         let mut row = if assistant { super::jekt_hold::held_assistant_row(&request, request_id, now) } else { super::jekt_hold::held_row(&request, request_id, now) };
         row.target_uid = target_uid;
         row.hold_reason = reason.to_string();
+        if reason == REASON_DIGEST {
+            row = jekt_digest::keep_for_digest(row, &request, now);
+        }
         match mstore.jekt_held_insert(&row) {
-            Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => Ok(row),
+            Ok(HoldOutcome::Held) | Ok(HoldOutcome::AlreadyHeld) => {
+                let digest_by_ms = (reason == REASON_DIGEST).then(|| jekt_digest::stored(&mstore, &row.target_uid, now));
+                Ok(Held { row, digest_by_ms })
+            }
             // Full, or a store fault: deliver it rather than lose or refuse it.
             Ok(HoldOutcome::Full) | Err(_) => Err("the held-message store is full or failed, so it is delivered rather than lost".to_string()),
         }
     })
     .await;
     let held = match held {
-        Ok(Ok(row)) => row,
+        Ok(Ok(held)) => held,
         Ok(Err(why)) => {
             delivered_because(req, &why);
             return None;
@@ -351,11 +380,10 @@ async fn hold_decision_for(
         Err(_) => return None,
     };
     crate::backend::agent_resolve::record_uid_fallback("jekt.held");
-    let reason = if held.hold_reason == REASON_QUOTA { HoldReason::Quota } else { HoldReason::Idle };
     tracing::info!(
         target = %req.target_agent,
         tier = req.delivery_tier.as_deref().unwrap_or(""),
-        reason = reason.as_str(),
+        reason = held.row.hold_reason.as_str(),
         "reactive inject: holding a routine message until the agent is next active"
     );
     Some(held)
@@ -507,6 +535,29 @@ mod tests {
     }
 
     #[test]
+    fn an_urgent_resend_keeps_the_held_copy_until_it_has_landed() {
+        use crate::backend::storage::jekt_held::CLAIM_TTL_MS;
+        let (m, i, _d) = stores();
+        let mut row = super::super::jekt_hold::held_row(&req("deploy is done"), "r1".into(), NOW - 1000);
+        row.target_uid = "uid-l".into();
+        row.source_agent = "agentx".into();
+        row.hold_reason = REASON_IDLE.into();
+        m.jekt_held_insert(&row).unwrap();
+
+        let mut again = req("deploy is done");
+        again.priority = Some("urgent".into());
+        again.request_id = Some("resend-kept".into());
+        assert_eq!(decision(&m, &i, &again, COLD), "deliver");
+        // Delivery can still refuse it (a rate limit): the words are still kept, and are not replayed beside it meanwhile.
+        assert!(m.jekt_held_unread_get("uid-l", "r1").unwrap().is_some(), "not dropped before the resend has landed");
+        assert!(m.jekt_held_ready("uid-l", 10, true, NOW).unwrap().is_empty());
+        // A resend that never landed: the copy goes after all.
+        assert_eq!(m.jekt_held_ready("uid-l", 10, true, NOW + CLAIM_TTL_MS + 1).unwrap().len(), 1);
+        crate::backend::jekt_receipts::resend_landed(&m, Some("resend-kept"));
+        assert!(m.jekt_held_unread_get("uid-l", "r1").unwrap().is_none(), "landed: the copy is gone");
+    }
+
+    #[test]
     fn urgent_wakes_a_cold_session_and_drops_the_copy_it_replaces() {
         let (m, i, _d) = stores();
         let first = req("deploy is done");
@@ -524,7 +575,10 @@ mod tests {
 
         let mut again = req("deploy is done");
         again.priority = Some("urgent".into());
+        again.request_id = Some("resend-drops".into());
         assert_eq!(decision(&m, &i, &again, COLD), "deliver");
+        crate::backend::jekt_receipts::resend_landed(&m, Some("resend-drops"));
+        assert!(m.jekt_held_unread_get("uid-l", "r1").unwrap().is_none());
         let left = m.jekt_held_for_target("uid-l", 10).unwrap();
         assert_eq!(left.len(), 1, "{left:?}");
         assert_eq!(left[0].source_agent, "agenty");
@@ -546,7 +600,7 @@ mod tests {
         again.priority = Some("urgent".into());
         again.request_id = Some("resend-1".into());
         assert_eq!(decision(&m, &i, &again, COLD), "deliver");
-        assert!(m.jekt_held_for_target("uid-l", 10).unwrap().is_empty(), "the copy is replaced");
+        assert!(m.jekt_held_for_target("uid-l", 10).unwrap().is_empty(), "the copy is set aside");
         assert_eq!(take_waiting("another-resend"), vec![], "waiting on this resend only");
         assert_eq!(take_waiting("resend-1"), vec![owed], "owed, and not yet told: it is told when the resend lands");
         assert_eq!(take_waiting("resend-1"), vec![], "once");
@@ -613,6 +667,9 @@ mod tests {
         nobody.source_agent = None;
         assert!(outside_the_hold(host, &nobody).unwrap().contains("no named sender"));
         assert!(outside_the_hold(host, &with_id(req("hi"), "cross-channel")).unwrap().contains("cross-channel"));
+        let mut service = with_id(req("hi"), "host");
+        service.v2 = crate::backend::jekt_v2::outside_assistant_delivery("assistant-x", "info", false);
+        assert!(outside_the_hold(host, &service).unwrap().contains("service"), "a held copy would lose the service's name");
     }
 
     #[test]

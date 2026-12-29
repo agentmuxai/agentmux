@@ -7,7 +7,7 @@ use std::cell::Cell;
 const NONE: Duration = Duration::ZERO;
 
 fn writer(pid: u32, started_s: u64, version: &str) -> Writer {
-    Writer { pid, started_s, version: version.to_string(), channel: String::new(), headless: false }
+    Writer { pid, started_s, start_mark: None, version: version.to_string(), channel: String::new(), headless: false }
 }
 
 /// Put `w` in place `seq` as a running srv that registered then would be.
@@ -351,4 +351,24 @@ fn reading_the_facts_leaves_the_files_of_srvs_that_are_gone_in_place() {
     let facts = facts_in(tmp.path(), &writer(10, 100, "0.60.12"), true, &|w| w.pid == 30);
     assert_eq!(facts.others.len(), 1);
     assert_eq!(names(tmp.path()), ["1.json", "2.json"]);
+}
+
+#[test]
+fn a_clock_that_was_set_does_not_make_a_running_srv_look_gone() {
+    let w = Writer { start_mark: Some("boot:12345".into()), ..writer(10, 100, "0.60.10") };
+    assert!(same_start(&w, 3700, Some("boot:12345")), "the same boot and ticks are the same process, whatever the seconds say");
+    assert!(!same_start(&w, 100, Some("boot:99999")), "a reused pid");
+    assert!(!same_start(&w, 100, Some("later:12345")), "another boot");
+    // A file from before the mark was recorded, and a system without one, still go by the seconds.
+    assert!(same_start(&writer(10, 100, "0.60.10"), 101, Some("boot:12345")));
+    assert!(!same_start(&writer(10, 100, "0.60.10"), 3700, None));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_process_has_the_same_start_mark_each_time_it_is_read() {
+    let mine = start_mark(std::process::id()).expect("a mark for this process");
+    assert_eq!(start_mark(std::process::id()).as_deref(), Some(mine.as_str()));
+    let ticks = mine.rsplit_once(':').expect("boot id and ticks").1;
+    assert!(ticks.parse::<u64>().is_ok(), "{mine}");
 }

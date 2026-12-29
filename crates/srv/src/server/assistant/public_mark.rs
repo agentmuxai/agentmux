@@ -17,8 +17,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 const FILE_NAME: &str = "assistant-public-boards.json";
 
-/// The vendors limited to public work, by the ids AgentMux Cloud's vendor profiles give them.
-const PUBLIC_ONLY_VENDORS: &[&str] = &["grok", "muse"];
+/// The vendors limited to public work, by the ids AgentMux Cloud's vendor profiles give them. Meta Muse's id is `muse`;
+/// `meta-muse`, which an earlier build's token command sent, stays listed so that the rule holds under either.
+const PUBLIC_ONLY_VENDORS: &[&str] = &["grok", "muse", "meta-muse"];
 
 pub(super) fn vendor_is_public_only(vendor: &str) -> bool {
     PUBLIC_ONLY_VENDORS.contains(&vendor)
@@ -73,7 +74,9 @@ mod tests {
 
     #[test]
     fn only_grok_and_muse_are_public_only() {
-        assert!(vendor_is_public_only("grok") && vendor_is_public_only("muse"));
+        for v in ["grok", "muse", "meta-muse"] {
+            assert!(vendor_is_public_only(v), "{v}");
+        }
         for v in ["claude", "chatgpt", "gemini", "other", "", "Grok"] {
             assert!(!vendor_is_public_only(v), "{v}");
         }

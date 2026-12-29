@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::vault::{VaultInfoRow, PERSONAL_VAULT};
 
-use super::sharing_history::{self, ForkLine, HeldLine, HistoryLine, RestoredLine, SyncLine};
+use super::sharing_history::{self, ForkLine, HeldLine, HistoryLine, LetBackLine, RestoredLine, SyncLine};
+use super::sharing_question::{self, AnsweredLine, QuestionLine};
+use super::sharing_review::{self, OnlyHereLine};
 use super::{record, PERSON};
 
 const MAX_NAME: usize = 60;
@@ -70,6 +72,18 @@ pub struct VaultSharing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub forks: Option<Vec<ForkLine>>,
+    // The computers disagree about which of them are in the Vault: what a person here is asked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub question: Option<QuestionLine>,
+    // A question was answered here: who has not answered yet, and who answered otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub answered: Option<AnsweredLine>,
+    // Machines this machine removed that are in the Vault again, let in by another without this removal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub let_back: Option<Vec<LetBackLine>>,
     // The machines that joined it and were removed from it, for the history of its machines.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -86,6 +100,11 @@ pub struct VaultSharing {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub sync: Option<SyncLine>,
+    // Entries only this machine still has after it was away longer than removals are kept for: its person keeps or deletes
+    // each, and nothing is sent until all are answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub only_here: Option<Vec<OnlyHereLine>>,
 }
 
 
@@ -98,6 +117,8 @@ pub struct JoinAsk {
     pub machine: String,
     // What it calls itself (its own word, cleaned of control characters).
     pub name: String,
+    // It was let in by a change that lost its place, so the person can also say no for good.
+    pub left_out: bool,
 }
 
 
@@ -119,11 +140,27 @@ fn join_asks(store: &Store) -> Vec<(String, JoinAsk)> {
     let conn = store.conn().lock().unwrap_or_else(|e| e.into_inner());
     let now = agentmux_common::time::now_ms();
     let waiting = crate::backend::user_sync::chain_store::load_pending(&conn).unwrap_or_default();
-    waiting
+    let mut asks: Vec<(String, JoinAsk)> = waiting
         .into_iter()
         .filter(|p| now - p.asked_at < crate::backend::user_sync::ops::PENDING_TTL_MS)
-        .map(|p| (p.collection, JoinAsk { machine: p.subject.id, name: super::sharing::clean_label(&p.subject.sealed_label) }))
-        .collect()
+        .map(|p| (p.collection, JoinAsk { machine: p.subject.id, name: super::sharing::clean_label(&p.subject.sealed_label), left_out: false }))
+        .collect();
+    // A machine let in by a change that lost its place asks the person again, until it is let in or removed.
+    for (collection, chain) in crate::backend::user_sync::chain_store::load_all(&conn).unwrap_or_default() {
+        for (machine, by_a_member) in chain.left_out(&collection) {
+            if !by_a_member {
+                continue;
+            }
+            match asks.iter_mut().find(|(c, a)| *c == collection && a.machine == machine.id) {
+                Some((_, ask)) => ask.left_out = true,
+                None => {
+                    let name = super::sharing::clean_label(&machine.sealed_label);
+                    asks.push((collection.clone(), JoinAsk { machine: machine.id, name, left_out: true }));
+                }
+            }
+        }
+    }
+    asks
 }
 
 pub fn agents_of(row: &VaultInfoRow) -> VaultAgents {
@@ -156,8 +193,14 @@ pub fn may_use(row: &VaultInfoRow, agent: Option<&str>) -> bool {
     }
 }
 
-/// Whether `agent` may use the entry `entry_id`. An entry in a Vault that is gone counts
-/// as Personal's.
+/// Whether `agent` may use an entry in the Vault `vault_id`, `row` being that Vault when it is here. A Vault that is gone
+/// is closed to every agent (an entry can arrive from another machine under one deleted here); Personal's id is open
+/// when it has no row.
+pub(super) fn open_to(row: Option<&VaultInfoRow>, vault_id: &str, agent: Option<&str>) -> bool {
+    row.map_or(vault_id == PERSONAL_VAULT, |v| may_use(v, agent))
+}
+
+/// Whether `agent` may use the entry `entry_id`.
 pub fn entry_usable(store: &Store, entry_id: &str, agent: Option<&str>) -> Result<bool, String> {
     let Some(row) = store.vault_get(entry_id).map_err(|e| e.to_string())? else { return Ok(false) };
     entry_row_usable(store, &row.vault_id, agent)
@@ -165,7 +208,7 @@ pub fn entry_usable(store: &Store, entry_id: &str, agent: Option<&str>) -> Resul
 
 /// [`entry_usable`] for a Vault id.
 pub fn entry_row_usable(store: &Store, vault_id: &str, agent: Option<&str>) -> Result<bool, String> {
-    Ok(store.vault_info(vault_id).map_err(|e| e.to_string())?.is_none_or(|v| may_use(&v, agent)))
+    Ok(open_to(store.vault_info(vault_id).map_err(|e| e.to_string())?.as_ref(), vault_id, agent))
 }
 
 /// The Vault a new entry made by `agent` goes to when it names none: the first Vault, in
@@ -231,13 +274,21 @@ fn sharing_line(store: &Store, s: &super::sharing::Sharing, me: Option<&str>) ->
     let names: Vec<(String, String)> = listed.iter().map(|m| (m.id.clone(), m.name.clone())).collect();
     let machines = listed.into_iter().map(|m| MachineLine { here: me == Some(m.id.as_str()), id: m.id, name: m.name }).collect();
     let removed = me.is_some_and(|me| super::sharing_remove::was_removed(&conn, &s.collection, me));
-    let history = Some(sharing_history::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
+    let history = Some(sharing_history::lines(&conn, &s.collection, me)).filter(|lines| !lines.is_empty());
     let held = me.and_then(|me| sharing_history::held_line(&conn, &s.collection, me, &names));
     let restored = sharing_history::restored_line(&s.collection, agentmux_common::time::now_ms(), &names);
     let forks = Some(sharing_history::fork_lines(&conn, &s.collection, &names)).filter(|lines| !lines.is_empty());
-    let sync = sharing_history::sync_line(&s.collection, agentmux_common::time::now_ms());
+    let sync = sharing_history::sync_line(&conn, &s.collection, removed, agentmux_common::time::now_ms());
+    let sync = match me {
+        Some(me) if !removed => sharing_history::not_yet(&conn, &s.collection, me, sync, agentmux_common::time::now_ms()),
+        _ => sync,
+    };
+    let let_back = me.map(|me| sharing_history::let_back_lines(&conn, &s.collection, me)).filter(|lines| !lines.is_empty());
+    let only_here = Some(sharing_review::lines(&conn, &s.collection)).filter(|lines| !lines.is_empty());
+    let question = me.filter(|_| !removed).and_then(|me| sharing_question::question(&conn, &s.collection, me));
+    let answered = me.filter(|_| question.is_none()).and_then(|me| sharing_question::answered(&conn, &s.collection, me));
     let rejoining = removed && super::sharing_rejoin::is_asking(&conn, &s.collection);
-    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, history, joins: Vec::new(), machines, removed, rejoining, sync }
+    VaultSharing { tier: "lan".into(), role: s.role.text().into(), from: s.from_label.clone(), held, restored, forks, question, answered, let_back, history, joins: Vec::new(), machines, removed, rejoining, sync, only_here }
 }
 
 fn clean_name(store: &Store, name: &str, besides: Option<&str>) -> Result<String, String> {
@@ -283,13 +334,18 @@ pub fn create(store: &Store, name: &str, agents: VaultAgents) -> Result<VaultInf
     Ok(VaultInfo { id, label: name.clone(), name, agents, entries: 0, sharing: None })
 }
 
-/// Renames a Vault and sets who may use it.
-pub fn update(store: &Store, id: &str, name: &str, agents: VaultAgents) -> Result<(), String> {
+/// Renames a Vault and sets who may use it; with no `agents`, that stays as stored.
+pub fn update(store: &Store, id: &str, name: &str, agents: impl Into<Option<VaultAgents>>) -> Result<(), String> {
     store.vault_info(id).map_err(|e| e.to_string())?.ok_or_else(|| format!("no Vault {id}"))?;
     let name = clean_name(store, name, Some(id))?;
-    let agents = clean_agents(agents)?;
-    let (mode, ids) = columns(&agents);
-    store.vault_set(id, &name, mode, &ids).map_err(|e| e.to_string())?;
+    match agents.into() {
+        Some(agents) => {
+            let (mode, ids) = columns(&clean_agents(agents)?);
+            store.vault_set(id, &name, mode, &ids)
+        }
+        None => store.vault_rename(id, &name),
+    }
+    .map_err(|e| e.to_string())?;
     record(store, "", &name, PERSON, "changed a Vault", &name, "done");
     Ok(())
 }
@@ -307,6 +363,15 @@ pub fn remove(store: &Store, id: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The person's delete of a Vault: [`remove`], refused while the Vault is shared with other machines, which would go on
+/// writing entries into it.
+pub fn remove_by_person(store: &Store, id: &str) -> Result<(), String> {
+    if super::sharing::list_if_any(store)?.iter().any(|s| s.vault_id == id) {
+        return Err("this Vault is shared with your other computers: stop syncing it on this computer first".into());
+    }
+    remove(store, id)
+}
+
 /// Puts an entry in another Vault, keeping its id, versions and grants. Only the person
 /// does this: a move can open a value to more agents.
 pub fn move_entry(store: &Store, entry_id: &str, vault_id: &str) -> Result<(), String> {
@@ -317,6 +382,7 @@ pub fn move_entry(store: &Store, entry_id: &str, vault_id: &str) -> Result<(), S
     }
     let from = store.vault_info(&row.vault_id).map_err(|e| e.to_string())?.map(|v| v.name).unwrap_or_else(|| row.vault_id.clone());
     store.vault_move_entry(entry_id, &to.id).map_err(|e| e.to_string())?;
+    super::sync_capture::moved_to(store, entry_id, &to.id, true)?;
     record(store, entry_id, &row.label, PERSON, "moved to another Vault", &format!("{from} -> {}", to.name), "done");
     Ok(())
 }

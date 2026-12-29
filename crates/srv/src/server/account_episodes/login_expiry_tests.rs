@@ -145,7 +145,7 @@ async fn the_agent_that_was_cut_off_is_told_to_carry_on_and_the_idle_one_gets_a_
     let notes = held_for(&idle);
     assert_eq!(notes.len(), 1, "{notes:?}");
     assert!(notes[0].starts_with("[AgentMux] Your login expired") && notes[0].contains("me@x.com"), "{notes:?}");
-    let resume = login_expiry::resume_note("me@x.com");
+    let resume = login_expiry::resume_note("me@x.com", true);
     assert!(resume.contains("moved you to") && resume.contains("check git status and your PR first"), "{resume}");
     cleanup(&[&cut_off, &idle]);
 }
@@ -239,5 +239,52 @@ async fn an_agent_that_inherits_the_expired_login_from_its_template_moves() {
     login_expiry::run(&state, &scan(&state, now()));
 
     assert_eq!(linked_account(&state, "kid"), ["b"]);
+    cleanup(&[&block]);
+}
+
+/// Turns asked for together start one step apart; one asked for after they have gone waits for nothing.
+#[test]
+fn turns_to_carry_on_are_spaced() {
+    let step = std::time::Duration::from_millis(crate::backend::limit_wake::NUDGE_STAGGER_MS);
+    let (mut next, now) = (None, tokio::time::Instant::now());
+    let waits: Vec<_> = (0..3).map(|_| login_expiry::resume_delay(&mut next, now)).collect();
+    assert_eq!(waits, [std::time::Duration::ZERO, step, step * 2]);
+    assert_eq!(login_expiry::resume_delay(&mut next, now + step * 9), std::time::Duration::ZERO);
+}
+
+/// A Codex login signed out before its workspace was kept has only its email: that person's other login comes before
+/// an older one of someone else.
+#[test]
+fn a_signed_out_codex_login_goes_to_the_same_persons_login_first() {
+    let codex = |id: &str, status: &str, email: &str| {
+        let mut a = mail(id, status, email);
+        a.provider = "codex".to_string();
+        a
+    };
+    let from = codex("cx-gone", "expired", "me@x.com");
+    let mut other = codex("cx-other", "valid", "you@x.com");
+    other.created_at = 1;
+    let mut same = codex("cx-same", "valid", "me@x.com");
+    same.created_at = 9;
+    let dir = std::env::temp_dir().join(format!("am-episodes-tests-{}", std::process::id())).join("cx-same-ws");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("auth.json"), json!({ "tokens": { "account_id": "ws-a" } }).to_string()).unwrap();
+    same.secret_ref = SecretRef::OAuthConfigDir { dir: dir.to_string_lossy().into_owned() };
+    let all = [from.clone(), other, same];
+    assert_eq!(login_expiry::choose(&all, &HashMap::new(), &|_| false, &from).map(|a| a.id.as_str()), Some("cx-same"));
+}
+
+/// The same for a login that expired: an agent the person moved after the check is not moved again.
+#[tokio::test]
+async fn an_expired_login_does_not_overwrite_the_account_the_person_chose_after_the_check() {
+    let _serial = serial();
+    let state = test_state();
+    let block = on_an_expired_login(&state, vec![mail("b", "valid", "b@x.com"), mail("c", "valid", "c@x.com")], false).await;
+    let checked = scan(&state, now());
+
+    state.identity_store.agent_identity_link("ag", "c", "claude").unwrap();
+    login_expiry::run(&state, &checked);
+
+    assert_eq!(linked_account(&state, "ag"), ["c"], "still the account the person chose");
     cleanup(&[&block]);
 }

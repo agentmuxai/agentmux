@@ -91,6 +91,17 @@ describe("the workflows it watches", () => {
         expect(WATCHED.find((w) => w.file === "actions-cache-cleanup.yml").inputs).toEqual({ dry_run: "false" });
     });
 
+    it("leaves a nightly to GitHub for as long as GitHub is usually late, and makes up for one that never came the same day", () => {
+        for (const file of ["ci-nightly-build.yml", "ci-nightly-artifacts.yml"]) {
+            const crons = cronsOf(read(`.github/workflows/${file}`));
+            const { graceHours } = WATCHED.find((w) => w.file === file);
+            const slot = latestSlot(crons, at("2026-12-27T12:00:00Z"));
+            const after = (hours) => decide({ crons, now: new Date(slot.getTime() + hours * 3600_000), graceHours, ranSince: () => false });
+            expect(after(8.85).dispatch, `${file}: GitHub's own run is still likely`).toBe(false);
+            expect(after(9.5), file).toMatchObject({ dispatch: true, slot });
+        }
+    });
+
     it("the watchdog workflow names its owner, escapes the plus in the CI name it follows, and can start workflows", () => {
         const yml = read(".github/workflows/schedule-watchdog.yml");
         expect(yml.split("\n")[0]).toMatch(/^# owner: /);

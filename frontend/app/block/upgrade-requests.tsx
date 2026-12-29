@@ -28,6 +28,9 @@ import { t } from "@/app/i18n/i18n";
 
 const [requests, setRequests] = createSignal<UpgradeRequest[]>([]);
 
+/** Asks srv for its list again; set once the window follows it. */
+let askAgain: () => Promise<void> = async () => {};
+
 /** The requests waiting for the user, as srv last said. */
 export { requests as upgradeRequests };
 
@@ -45,6 +48,8 @@ function UpgradeRequestPrompt(props: { request: UpgradeRequest } & ModalClosePro
             props.close();
         } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
+            // An answer that failed may be to a request srv no longer has: its list, asked again, closes what is left of it.
+            void askAgain();
         }
     };
     return (
@@ -93,7 +98,7 @@ export function startUpgradeRequests(): void {
             })
         )
     );
-    followSrvList({
+    askAgain = followSrvList({
         name: "upgrade requests",
         subscribe: (onAnswer) => onMuxEvent(WpsEvent.AppUpgradeRequests, onAnswer),
         fetch: () => RpcApi.AppUpgradeRequestsCommand(TabRpcClient),

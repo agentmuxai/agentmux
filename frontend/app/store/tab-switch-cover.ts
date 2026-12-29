@@ -6,7 +6,7 @@
  * from the click's own task until the destination tab has settled (task #49750).
  *
  * Why a cover at all: a window-tab switch is several frames of work — the pill, the swap, each pane's content
- * arriving (docs/analysis/ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §1). The person who clicked already
+ * arriving (ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §1). The person who clicked already
  * chose, so the answer to the click is a black cover with the mark in the very next frame, the switch finishes
  * behind it, and the cover fades out when the tab underneath has settled — so nothing is seen mid-swap and
  * nothing jumps after the reveal. It is the operator's own ask (2026-12-09): an instant black cover with the
@@ -32,6 +32,8 @@ interface TabSwitchCoverState {
     target: string | null;
     /** Bumped on every switch, so a settled wait from an older one cannot lift a newer cover. */
     gen: number;
+    /** The wait also lasts while a pane is covered because it is being shown again (`holdPaneShow`). */
+    waitShows?: boolean;
 }
 
 /** How long the cover takes to fade out once the destination has settled (the CSS uses this too). */
@@ -120,11 +122,14 @@ function clearTimers(): void {
  * `target` is `null` when a new tab's creation is what was clicked: the new tab has no id yet, and its activation
  * later re-arms the cover through `setActiveTab` (macOS look check, PR #9763: without this the cover popped in
  * ~100 ms after Cmd+T, once the tab was made and switched to).
+ *
+ * The end of a maximize uses the same cover over the tab already shown (layout/lib/layoutRestoreCover.ts), with
+ * `waitShows`.
  */
-export function beginTabSwitchCover(target: string | null): number {
+export function beginTabSwitchCover(target: string | null, opts: { waitShows?: boolean } = {}): number {
     clearTimers();
     const gen = state().gen + 1;
-    publish({ phase: "covered", target, gen });
+    publish({ phase: "covered", target, gen, waitShows: opts.waitShows });
     capTimer = setTimeout(
         () => revealTabSwitchCover(gen),
         target == null ? TAB_SWITCH_COVER_CREATION_CAP_MS : TAB_SWITCH_COVER_CAP_MS

@@ -1,10 +1,10 @@
 {
   "templateVersion": 1,
   "id": "agentmux.learn-retry-a-request",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "drone",
   "name": "Learn: try a request again before giving up",
-  "description": "A Web request step that is allowed to try again when the site is busy or fails, and a message that says plainly when it still did not work.",
+  "description": "A Web request step that is allowed to try again when the site is busy or fails, and a message that says plainly when the site still answered with a failure.",
   "params": {
     "type": "object",
     "properties": {

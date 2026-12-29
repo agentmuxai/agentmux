@@ -21,7 +21,12 @@ async fn respond(state: AppState, dry_run: bool, only: Option<Vec<String>>) -> J
     };
     let policy = crate::backend::old_versions_service::policy(&state.config_watcher, crate::server::external_host::host().is_some());
     let shown = layout.clone();
-    let run = tokio::task::spawn_blocking(move || ov::run(&layout, &policy, dry_run, only.as_deref(), std::time::SystemTime::now())).await;
+    let store = state.mstore.clone();
+    let run = tokio::task::spawn_blocking(move || {
+        let folders = || crate::backend::agent_folders::all_for_removal(&store);
+        ov::run(&layout, &policy, dry_run, only.as_deref(), std::time::SystemTime::now(), &folders)
+    })
+    .await;
     match run {
         Ok(run) => Json(json!({
             "dry_run": dry_run,

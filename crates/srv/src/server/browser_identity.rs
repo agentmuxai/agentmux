@@ -37,7 +37,12 @@ pub(crate) fn profile_id(identity: &str) -> Option<&str> {
 
 /// The ids of the named profiles there are, or `None` when they can't be read.
 pub(crate) fn profile_ids() -> Option<HashSet<String>> {
-    match crate::server::app_api::browser_profiles_list() {
+    ids_of(crate::server::app_api::browser_profiles_list())
+}
+
+/// The ids in a read of the profiles, `None` for a read that failed.
+pub(crate) fn ids_of(read: Result<Vec<BrowserProfile>, String>) -> Option<HashSet<String>> {
+    match read {
         Ok(ps) => Some(ps.into_iter().map(|p| p.id).collect()),
         Err(e) => {
             tracing::warn!(error = %e, "[browser-identity] couldn't read the browser profiles");
@@ -48,6 +53,37 @@ pub(crate) fn profile_ids() -> Option<HashSet<String>> {
 
 fn identity_of(meta: &MetaMapType) -> Option<&str> {
     meta.get(IDENTITY_META_KEY).and_then(Value::as_str)
+}
+
+/// Whether the pane with `meta` browses in an Incognito jar.
+pub(crate) fn browses_incognito(meta: &MetaMapType) -> bool {
+    identity_of(meta).is_some_and(is_incognito)
+}
+
+/// Whether a pane with `meta` browses apart from the person's own sign-ins: in an Incognito jar, or as a profile that is an
+/// agent's own. Only these two are let in: Personal, a profile of the person's that agents may use, and an identity or a
+/// profile that isn't known all answer no. `profiles` is the list as it was read.
+pub(crate) fn browses_apart_from_the_person(meta: &MetaMapType, profiles: Result<Vec<BrowserProfile>, String>) -> bool {
+    let Some(identity) = identity_of(meta) else { return false };
+    if is_incognito(identity) {
+        return true;
+    }
+    let (Some(id), Ok(profiles)) = (profile_id(identity), profiles) else { return false };
+    profiles.iter().any(|p| p.id == id && p.owner_agent.is_some())
+}
+
+/// Whether pane `block_id` is an Incognito one. A pane srv no longer has can't be told apart, so it counts as one.
+pub(crate) fn is_incognito_pane(state: &AppState, block_id: &str) -> bool {
+    match state.mstore.get::<Block>(block_id) {
+        Ok(Some(block)) => browses_incognito(&block.meta),
+        _ => true,
+    }
+}
+
+/// What a log may hold of an address, or a site, that the pane `block_id` is at or asks for: scheme and host, and for an
+/// Incognito pane nothing of it.
+pub(crate) fn address_for_log(state: &AppState, block_id: &str, url: &str) -> String {
+    agentmux_common::log_address::log_address(url, is_incognito_pane(state, block_id))
 }
 
 /// Whose sign-ins a pane with `meta` browses with, in words: "personal" (no identity), "incognito" (a jar of
@@ -82,6 +118,16 @@ pub(crate) fn live_jars(state: &AppState) -> Option<Vec<String>> {
     Some(set.into_iter().collect())
 }
 
+/// Whether a tab may name profile `id`, given the profiles there are (`None` when they can't be read).
+fn check_profile(id: &str, known: Option<HashSet<String>>) -> Result<(), String> {
+    let known = known.ok_or("couldn't read the browser profiles")?;
+    if known.contains(id) {
+        Ok(())
+    } else {
+        Err(format!("there is no browser profile {id:?}"))
+    }
+}
+
 /// Check the identity a client gives a new browser tab (`pane.open`): an
 /// Incognito one that is well formed, within the cap unless it shares a jar
 /// already open. Anything else
@@ -90,8 +136,7 @@ pub(crate) fn check_new_tab(state: &AppState, meta: &MetaMapType) -> Result<(), 
     let Some(v) = meta.get(IDENTITY_META_KEY) else { return Ok(()) };
     let identity = v.as_str().unwrap_or("");
     if let Some(id) = profile_id(identity) {
-        let known = profile_ids().ok_or("couldn't read the browser profiles")?;
-        return if known.contains(id) { Ok(()) } else { Err(format!("there is no browser profile {id:?}")) };
+        return check_profile(id, profile_ids());
     }
     if !is_incognito(identity) {
         return Err(format!("{IDENTITY_META_KEY} must be incognito:<id> or profile:<id>"));
@@ -255,7 +300,13 @@ pub(crate) async fn requested_or_own(state: &AppState, agent_id: &str, requested
 /// or container, browses as its own profile ([`requested_by_container`] for the container's other rules).
 pub(crate) fn for_agent_open(state: &AppState, meta: &mut MetaMapType, owner: &str, requested: Option<&str>, from_container: bool) -> Result<(), String> {
     let requested = if from_container { requested_by_container(requested)? } else { requested.unwrap_or("own") };
-    let profiles = crate::server::app_api::browser_profiles_list()?;
+    // An Incognito or Personal tab needs no list of profiles; a named one, or the agent's own, can't be had without it.
+    let listless = ["incognito", "personal"].iter().any(|r| requested.trim().eq_ignore_ascii_case(r));
+    let profiles = match crate::server::app_api::browser_profiles_list() {
+        Ok(profiles) => profiles,
+        Err(_) if listless => Vec::new(),
+        Err(e) => return Err(e),
+    };
     if let Some(identity) = identity_for_agent(owner, requested, &profiles)? {
         meta.insert(IDENTITY_META_KEY.to_string(), json!(identity));
         check_new_tab(state, meta)?;
@@ -307,6 +358,34 @@ mod tests {
 
     fn agents_own(agent_id: &str) -> BrowserProfile {
         BrowserProfile { owner_agent: Some(agent_id.into()), ..profile(&agent_profile_id(agent_id), agent_id, false) }
+    }
+
+    #[test]
+    fn only_incognito_and_an_agents_own_profile_are_apart_from_the_persons_sign_ins() {
+        let own = agents_own("uid-1");
+        let list = || Ok(vec![profile("p-work", "Work", true), profile("p-home", "Home", false), own.clone()]);
+        let apart = |identity: Option<&str>, profiles| {
+            let mut meta = MetaMapType::new();
+            if let Some(i) = identity {
+                meta.insert(IDENTITY_META_KEY.into(), json!(i));
+            }
+            browses_apart_from_the_person(&meta, profiles)
+        };
+        let own_identity = format!("profile:{}", own.id);
+        assert!(apart(Some(&own_identity), list()));
+        assert!(apart(Some("incognito:3f0c1a2b"), list()));
+        assert!(apart(Some("incognito:3f0c1a2b"), Err("no list".into())), "Incognito needs no list");
+        // The person's: Personal, and their profiles, also one they let agents use.
+        for identity in [None, Some("profile:p-work"), Some("profile:p-home")] {
+            assert!(!apart(identity, list()), "{identity:?}");
+        }
+        // Not known, or not well formed.
+        for identity in ["profile:p-gone", "profile:", "profile:../x", "incognito:3f0c", "incognito:", "incognito", "x", ""] {
+            assert!(!apart(Some(identity), list()), "{identity}");
+        }
+        // The list can't be read, or is empty.
+        assert!(!apart(Some(&own_identity), Err("no list".into())));
+        assert!(!apart(Some(&own_identity), Ok(Vec::new())));
     }
 
     /// A pane asked for as Incognito carries a jar of its own and says so, a new one each time; Personal is not one a
@@ -458,9 +537,14 @@ mod tests {
         };
         assert!(check_new_tab(&state, &MetaMapType::new()).is_ok());
         assert!(check_new_tab(&state, &with(json!("incognito:short"))).is_err());
-        // Profiles work on every platform: an unknown one is refused as unknown.
-        let unknown = check_new_tab(&state, &with(json!("profile:p-none"))).unwrap_err();
+        // Profiles work on every platform: an unknown one is refused as unknown, and no profile passes while the list
+        // can't be read (as here, where srv has no shared folder unless the machine gives it one).
+        assert!(check_new_tab(&state, &with(json!("profile:p-none"))).is_err());
+        let unknown = check_profile("p-none", Some(HashSet::new())).unwrap_err();
         assert!(unknown.contains("there is no browser profile"), "{unknown}");
+        let unread = check_profile("p-work", None).unwrap_err();
+        assert!(unread.contains("couldn't read the browser profiles"), "{unread}");
+        assert!(check_profile("p-work", Some(["p-work".to_string()].into())).is_ok());
         assert!(check_new_tab(&state, &with(json!("profile:Bad Id"))).is_err());
         assert!(check_new_tab(&state, &with(json!(5))).is_err());
         let ok = check_new_tab(&state, &with(json!("incognito:cccccccc-3333")));

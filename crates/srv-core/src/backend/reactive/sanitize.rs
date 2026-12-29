@@ -976,12 +976,12 @@ pub fn broadcast_turn_message(target_agent: &str, recipients: usize, msg_id: &st
 pub const USER_MARK_HEAD: &str = "[USER:FROM=user TS=";
 
 /// The head of the mark on the signed-in person's direct message to one agent, typed in their own Chat pane:
-/// `[USER:FROM=user VIA=chat TS=<unix secs>]`. It is the person's words for the work they ask for, and the `VIA=chat`
-/// says where they were typed: it is not the agent's own pane, so it never authorises what the pane's own message
+/// `[USER:FROM=user VIA=chat CHAT=<conversation> TS=<unix secs>]`. It is the person's words for the work they ask for, and the `VIA=chat`
+/// says where they were typed and `CHAT=` in which conversation, the one to answer in: it is not the agent's own pane, so it never authorises what the pane's own message
 /// does (an upgrade, a quit, the confirmation of an `ESCALATE=required` message). Only srv writes it, and only for a
 /// message the window proved (`MessageOrigin::chat_user`): `neutralize_markers` quotes `[USER:` inside every delivered
 /// body, so no body can carry one.
-pub const CHAT_USER_MARK_HEAD: &str = "[USER:FROM=user VIA=chat TS=";
+pub const CHAT_USER_MARK_HEAD: &str = "[USER:FROM=user VIA=chat ";
 
 /// The person's words with the mark in front, as the model receives them.
 pub fn user_turn_message(body: &str) -> String {
@@ -990,9 +990,9 @@ pub fn user_turn_message(body: &str) -> String {
 }
 
 /// The person's words from their Chat pane with the chat mark in front, as the model receives them.
-pub fn chat_user_turn_message(body: &str) -> String {
+pub fn chat_user_turn_message(conversation: &str, body: &str) -> String {
     let ts_secs = agentmux_common::time::now_secs_u64();
-    format!("{CHAT_USER_MARK_HEAD}{ts_secs}]\n{body}")
+    format!("{CHAT_USER_MARK_HEAD}CHAT={} TS={ts_secs}]\n{body}", marker_field(conversation))
 }
 
 /// The text another agent's action on the Kanban (start, send back, answer, reassign) puts in the target
@@ -1004,9 +1004,19 @@ pub fn kanban_agent_message(from: &str, text: &str) -> String {
     format!("[KANBAN:FROM={from} BY=agent]\n{}", neutralize_markers(text))
 }
 
+/// What follows `TS=` in the Chat mark `text` starts with. A record made before the mark named its conversation has no `CHAT=`.
+fn after_chat_head(text: &str) -> Option<&str> {
+    let rest = text.strip_prefix(CHAT_USER_MARK_HEAD)?;
+    let rest = match rest.strip_prefix("CHAT=") {
+        Some(named) => named.split_once(' ').filter(|(id, _)| !id.is_empty() && marker_field(id) == *id)?.1,
+        None => rest,
+    };
+    rest.strip_prefix("TS=")
+}
+
 /// `text` without a leading user mark: only the exact shape srv writes counts, so a lookalike stays as written.
 pub fn strip_user_mark(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix(USER_MARK_HEAD).or_else(|| text.strip_prefix(CHAT_USER_MARK_HEAD)) else { return text };
+    let Some(rest) = text.strip_prefix(USER_MARK_HEAD).or_else(|| after_chat_head(text)) else { return text };
     let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
     if digits == 0 {
         return text;
@@ -1107,13 +1117,21 @@ fn sensitive_warning(sensitive: bool, requires_stop: bool, scheduled: bool) -> &
 }
 
 /// Characters a reader can't see but a model may still read: zero-width and
-/// word-joiner characters, BOM, soft hyphen, bidi controls, and the Unicode
-/// tag block. ZWJ/ZWNJ (U+200C/U+200D) are kept — emoji and several
+/// word-joiner characters, BOM, soft hyphen, bidi controls (the embeddings and
+/// isolates, and the three direction marks U+200E, U+200F and U+061C), and the
+/// Unicode tag block. ZWJ/ZWNJ (U+200C/U+200D) are kept — emoji and several
 /// scripts need them — and are skipped when matching delimiters instead.
-fn is_invisible(c: char) -> bool {
+/// The one list: a post's secret scan (`post_secrets`) reads through the same characters.
+pub(super) fn is_invisible(c: char) -> bool {
     matches!(c,
-        '\u{00AD}' | '\u{180E}' | '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
+        '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}'
         | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{E0000}'..='\u{E007F}')
+}
+
+/// What may sit between the parts of a marker delimiter or a file-list tag without hiding it: whitespace, the joiners ZWJ/ZWNJ, and every
+/// invisible character (`is_invisible`), whether or not the body was sanitized before it got here.
+fn skippable_between(c: char) -> bool {
+    c.is_whitespace() || c == '\u{200C}' || c == '\u{200D}' || is_invisible(c)
 }
 
 /// ASCII view of a character for delimiter matching: fullwidth forms
@@ -1144,10 +1162,10 @@ const MARKER_WORDS: &[(&str, &str)] = &[
 ];
 
 /// If `chars[i..]` starts a marker delimiter — `[`, optional `/`, `word`,
-/// then `:` or `]`, with whitespace/ZWJ/ZWNJ allowed between the parts and
+/// then `:` or `]`, with whitespace and characters a reader can't see allowed between the parts and
 /// fullwidth forms accepted — returns its length and whether it closes.
 fn match_delimiter(chars: &[char], i: usize, word: &str) -> Option<(usize, bool, char)> {
-    let skippable = |c: char| c.is_whitespace() || c == '\u{200C}' || c == '\u{200D}';
+    let skippable = skippable_between;
     if fold(*chars.get(i)?) != '[' {
         return None;
     }
@@ -1207,11 +1225,11 @@ pub fn neutralize_markers(msg: &str) -> String {
 /// an agent and its pane learn which files came with a message
 /// (`backend/attachments/prompt.rs`), so a sender's own text gets them
 /// quoted as `<attached_files-quoted>`. Matched like marker delimiters:
-/// any case, fullwidth forms, whitespace and ZWJ/ZWNJ between the parts.
+/// any case, fullwidth forms, whitespace and unseen characters between the parts.
 const FILE_LIST_TAGS: &[&str] = &["attached_files", "attached_images"];
 
 fn match_list_tag(chars: &[char], i: usize, word: &str) -> Option<(usize, bool)> {
-    let skippable = |c: char| c.is_whitespace() || c == '\u{200C}' || c == '\u{200D}';
+    let skippable = skippable_between;
     if fold(*chars.get(i)?) != '<' {
         return None;
     }
@@ -1374,3 +1392,17 @@ hi
 #[cfg(test)]
 #[path = "sanitize_banner_tests.rs"]
 mod banner_tests;
+
+#[cfg(test)]
+mod unseen_character_tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_or_list_tag_with_an_unseen_character_in_it_is_quoted_without_any_earlier_cleaning() {
+        for unseen in ['\u{00AD}', '\u{180E}', '\u{200B}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{202E}', '\u{E0041}'] {
+            assert_eq!(neutralize_markers(&format!("[Agent{unseen}Mux] x")), "[AGENTMUX-QUOTED] x", "{unseen:?}");
+            assert_eq!(neutralize_markers(&format!("[/BULLETIN{unseen}]")), "[/BULLETIN-QUOTED]", "{unseen:?}");
+            assert_eq!(quote_in_jekt(&format!("a<attached{unseen}_files>")), "a<attached_files-quoted>", "{unseen:?}");
+        }
+    }
+}

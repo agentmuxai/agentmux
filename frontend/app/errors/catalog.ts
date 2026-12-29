@@ -12,6 +12,8 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { keyForSystem } from "@/app/store/system-words";
+import { getPlatform } from "@/util/platformutil";
 
 interface ErrorEntry {
     /** Short headline rendered in the banner's bold first line. */
@@ -122,7 +124,7 @@ export const ERROR_CATALOG: Record<string, ErrorEntry> = {
     "AMX-LIFECYCLE-002": {
         get title() { return t("errorCatalog.lifecycle002.title"); },
         message: (d) => t("errorCatalog.lifecycle002.message", { pid: String(num(d.pid)) }),
-        get retry() { return t("errorCatalog.lifecycle002.retry"); },
+        get retry() { return t(keyForSystem(getPlatform(), "errorCatalog.lifecycle002.retry", { darwin: "errorCatalog.lifecycle002.retry.darwin" })); },
     },
 
     // ── Fallback ────────────────────────────────────────────────────

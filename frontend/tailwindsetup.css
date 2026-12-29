@@ -9,7 +9,7 @@
    "container" is in so many scanned files. Its five width media queries were
    the app's only ones, and each time a window resize crossed 640, 768, 1024,
    1280 or 1536 px the page's fonts were invalidated and the whole visible tab
-   relaid out, ~40 ms (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §11). */
+   relaid out, ~40 ms (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §11). */
 @source not inline("container");
 
 @theme {

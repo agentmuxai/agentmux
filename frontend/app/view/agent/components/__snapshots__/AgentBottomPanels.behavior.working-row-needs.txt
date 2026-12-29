@@ -2,7 +2,7 @@ readSwarmSummary({"model":"sonnet"})
 -- nothing pending
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -16,7 +16,7 @@ readSwarmSummary({"model":"sonnet"})
         "onDecide"
       <span data-cb=onDefer>
         "onDefer"
-    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","onAnswer":"<fn>","onCancel":"<fn>","pending":"[]"}>
+    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","mayAutoAnswer":"<fn>","onAnswer":"<fn>","onCancel":"<fn>","pending":"[]"}>
       <span data-cb=onAnswer>
         "onAnswer"
       <span data-cb=onCancel>
@@ -36,7 +36,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"null","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"null","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -44,7 +44,7 @@ readSwarmSummary({"model":"sonnet"})
 -- a question
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -58,7 +58,7 @@ readSwarmSummary({"model":"sonnet"})
         "onDecide"
       <span data-cb=onDefer>
         "onDefer"
-    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
+    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","mayAutoAnswer":"<fn>","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
       <span data-cb=onAnswer>
         "onAnswer"
       <span data-cb=onCancel>
@@ -78,7 +78,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your answer\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your answer\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -86,7 +86,7 @@ readSwarmSummary({"model":"sonnet"})
 -- a decision, which wins
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -100,7 +100,7 @@ readSwarmSummary({"model":"sonnet"})
         "onDecide"
       <span data-cb=onDefer>
         "onDefer"
-    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
+    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","mayAutoAnswer":"<fn>","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
       <span data-cb=onAnswer>
         "onAnswer"
       <span data-cb=onCancel>
@@ -120,7 +120,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Listing the files\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Listing the files\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -128,7 +128,7 @@ readSwarmSummary({"model":"sonnet"})
 -- a decision named by tool
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -142,7 +142,7 @@ readSwarmSummary({"model":"sonnet"})
         "onDecide"
       <span data-cb=onDefer>
         "onDefer"
-    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
+    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","mayAutoAnswer":"<fn>","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
       <span data-cb=onAnswer>
         "onAnswer"
       <span data-cb=onCancel>
@@ -162,7 +162,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Reading a file\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Reading a file\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>
@@ -170,7 +170,7 @@ readSwarmSummary({"model":"sonnet"})
 -- an mcp tool
 <div>
   <div data-stand=DesktopDrivingBar data-props={"blockId":"\"blk-1\""}>
-  <div data-stand=AgentAuthPanel data-props={"agentName":"\"Seven\"","authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
+  <div data-stand=AgentAuthPanel data-props={"authNotice":"null","authProviderId":"\"claude\"","authUrl":"null","blockId":"\"blk-1\"","launchPhase":"\"idle\"","onCancelLogin":"<fn>","onDismissAuthNotice":"<fn>","onKeyChosen":"<fn>","onUseTerminal":"<fn>"}>
     <span data-cb=onDismissAuthNotice>
       "onDismissAuthNotice"
     <span data-cb=onCancelLogin>
@@ -184,7 +184,7 @@ readSwarmSummary({"model":"sonnet"})
         "onDecide"
       <span data-cb=onDefer>
         "onDefer"
-    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
+    <div data-stand=AgentQuestionPanel data-props={"blockId":"\"blk-1\"","mayAutoAnswer":"<fn>","onAnswer":"<fn>","onCancel":"<fn>","pending":"[{\"id\":\"q-1\"}]"}>
       <span data-cb=onAnswer>
         "onAnswer"
       <span data-cb=onCancel>
@@ -204,7 +204,7 @@ readSwarmSummary({"model":"sonnet"})
     <span data-cb=onDismissNotice>
       "onDismissNotice"
   <div class=agent-working-row-anchor>
-    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Using Tasks\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
+    <div data-stand=AgentWorkingRow data-props={"activity":"null","activitySummary":"null","compacting":"false","compactionContextTokens":"null","compactionModel":"\"key(sonnet, null)\"","failed":"false","hasAuthUrl":"false","launchPhase":"\"idle\"","loading":"false","needsYou":"\"Waiting for your approval: Using Tasks\"","onCancelLogin":"<fn>","reconnecting":"false","retryAtMs":"null","sessionStats":"null","stopping":"false","turnCarry":"null","turnLedger":"null","turnTokens":"0","waitingReason":"null"}>
       <span data-cb=onCancelLogin>
         "onCancelLogin"
   <div data-stand=AgentSessionNotices data-props={"blockAtom":"{\"meta\":{\"model\":\"sonnet\"}}","blockId":"\"blk-1\"","providerId":"\"claude-code\""}>

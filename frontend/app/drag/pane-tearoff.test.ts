@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // A pane dragged out by its header tears off with ALL of its tabs
-// (docs/analysis/RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md).
+// (RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19).
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -15,9 +15,19 @@ vi.mock("@/layout/lib/layoutMagnify", () => ({ removeMovedBlock: (...a: unknown[
 vi.mock("@/app/store/services", () => ({ WorkspaceService: svc }));
 vi.mock("@/app/workspace/floater-panes", () => ({ redockFloaterPane: (...a: unknown[]) => redockFloaterPane(...a) }));
 
-import { paneTearOffOf, removeTornOffPane, rollBackPaneTearOff } from "./pane-tearoff";
+import { paneDragPayload, paneTearOffOf, removeTornOffPane, rollBackPaneTearOff } from "./pane-tearoff";
 
 const leaf = (data: Record<string, unknown>) => ({ id: "n1", data }) as never;
+
+describe("paneDragPayload", () => {
+    it("names every tab of a pane that has several, for the window it is dropped on", () => {
+        expect(paneDragPayload({ blockId: "b", members: ["a", "b"] })).toEqual({ blockId: "b", members: ["a", "b"] });
+    });
+
+    it("is just the block for a pane with one tab", () => {
+        expect(paneDragPayload({ blockId: "a", members: ["a"] })).toEqual({ blockId: "a" });
+    });
+});
 
 describe("paneTearOffOf", () => {
     it("carries every tab of a stacked pane in order, with the visible one as blockId", () => {

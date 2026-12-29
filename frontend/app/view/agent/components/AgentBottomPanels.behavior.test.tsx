@@ -164,6 +164,7 @@ function mount(initial: Record<string, any> = {}) {
         pendingDecisions: decisions,
         onDecide: (...a: unknown[]) => (log(`onDecide ran ${JSON.stringify(a)}`), "decided"),
         pendingQuestions: questions,
+        mayAutoAnswer: () => true,
         onAnswer: (...a: unknown[]) => log(`onAnswer ran ${JSON.stringify(a)}`),
         onCancel: (...a: unknown[]) => log(`onCancel ran ${JSON.stringify(a)}`),
         pendingMessages,
@@ -391,6 +392,13 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         return snapshot("panel-owns-the-row");
     });
 
+    it("lets a failure row wrap when the row asks, so a long reason reads in full", () => {
+        const row = { sigil: "!", title: "Not sent. A long reason", meta: "", accent: "error", actions: [], expanded: false, detail: "", wrap: true };
+        mount({ failureRow: row });
+        const drawn = Array.from(document.querySelectorAll("[data-stand=PaneRow]")).map((n) => n.getAttribute("data-props") ?? "");
+        expect(drawn.find((p) => p.includes("A long reason"))).toContain("wrap");
+    });
+
     it("the panel hides a failure row it does not absorb, so one state never shows twice", () => {
         const row = {
             sigil: "!",
@@ -410,6 +418,15 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         expect(failureRows().some((p) => p.includes("Can't reach the API"))).toBe(false);
     });
 
+    it("the panel leaves the row that says where the agent is, with Move here", () => {
+        const row = { sigil: "⇄", title: "Open in another pane", meta: "open_in_other_pane", accent: "warning", actions: [], expanded: false, detail: "" };
+        const c = mount({ failureRow: row, state: { failure: { data: { code: "open_in_other_pane" } } } });
+        c.setUnavailable({ descriptor: { kind: "api_offline" } });
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).not.toBeNull();
+        const rows = Array.from(document.querySelectorAll("[data-stand=PaneRow]")).map((n) => n.getAttribute("data-props") ?? "");
+        expect(rows.filter((p) => p.includes("Open in another pane"))).toHaveLength(1);
+    });
+
     it("hands the recovery notices to their own line", () => {
         const c = mount();
         c.setNotices([{ id: "n-1", text: "sent after reconnect" }]);
@@ -417,5 +434,14 @@ describe("Agent bottom panels: the digest and the offline input", () => {
         c.setNotices([]);
         look("none");
         return snapshot("offline-notices");
+    });
+
+    it("drops the Signed out card when srv's state changes and unavailable view clears", () => {
+        const c = mount({
+            unavailable: { descriptor: { kind: "signed_out" }, title: "Signed out" },
+        });
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).not.toBeNull();
+        c.setUnavailable(null);
+        expect(document.querySelector("[data-stand='AgentUnavailablePanel']")).toBeNull();
     });
 });

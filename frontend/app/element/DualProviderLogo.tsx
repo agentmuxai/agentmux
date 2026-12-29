@@ -22,6 +22,8 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { Show, type JSX } from "solid-js";
 import { tip } from "@/app/element/tip";
 
+import "./DualProviderLogo.scss";
+
 interface DualProviderLogoProps {
     /** Harness/provider id (e.g. "claude", "gemini", "codex", "pi"). */
     harness: string;
@@ -93,7 +95,6 @@ export const DualProviderLogo = (props: DualProviderLogoProps): JSX.Element => {
             class={`dual-provider-logo${props.class ? ` ${props.class}` : ""}`}
             style={{
                 position: "relative",
-                display: "inline-flex",
                 "align-items": "center",
                 "justify-content": "center",
                 width: `${size()}px`,

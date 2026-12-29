@@ -151,7 +151,7 @@ async fn find_in_other_channels(state: &AppState, q: &MuxspectFindQuery, own_cha
 
         let mut join_set = tokio::task::JoinSet::new();
         for entry in matches {
-            let http_client = state.http_client.clone();
+            let http_client = state.local_http_client.clone();
             join_set.spawn(async move {
                 let fetch = http_client
                     .get(format!("{}/api/v1/muxspect/describe", entry.local_url))

@@ -87,7 +87,7 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
         "nickname" => nickname(state, &a.install_id, &a.nickname),
         "rename_me" => rename_me(state, &a.name),
         "share" => match super::ops::share(state, &me, &a.install_id, &a.agents).await {
-            Ok(shared) => ok(json!({ "shared": shared })),
+            Ok(done) => ok(json!({ "shared": done.shared, "not_shared": done.not_shared })),
             Err(why) => no(StatusCode::CONFLICT, &why),
         },
         other => no(StatusCode::BAD_REQUEST, &format!("unknown action {other:?}")),
@@ -137,6 +137,7 @@ async fn ask(state: &AppState, me: &Me, install_id: &str) -> Response {
         return no(StatusCode::BAD_GATEWAY, &why);
     }
     publish(state, install_id, "", "progress", "waiting for the other person to press Pair");
+    super::watch(state, me, &sid, install_id);
     ok(json!({ "sid": sid }))
 }
 

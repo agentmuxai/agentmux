@@ -36,7 +36,8 @@ export interface AnswerOutcome {
     tool_use_id: string;
     answers: AskUserQuestionAnswer[];
     /** Control-protocol `updatedInput.answers`: each question's TEXT → the
-     *  chosen label (string), a label array (multiSelect), or free-text ("Other").
+     *  chosen label or the free text ("Other") as a string; for multiSelect an
+     *  array of the chosen labels, then the free text if there is any.
      *  This is what the agent CLI consumes via the control_response. Spec:
      *  SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md §2.3. */
     answers_map: Record<string, string | string[]>;
@@ -62,6 +63,8 @@ export interface AgentQuestionPanelProps {
     blockId?: string;
     /** Pending questions, oldest first. The panel shows the head. */
     pending: Accessor<ToolNode[]>;
+    /** Whether the timer may answer this question for the person; without it, it may. */
+    mayAutoAnswer?: (toolUseId: string) => boolean;
     /** User answer. Caller advances the queue by transitioning the node. */
     onAnswer: (outcome: AnswerOutcome) => void | Promise<void>;
     /** Cancel — a real protocol-level decline (Cancel button / Escape), not a

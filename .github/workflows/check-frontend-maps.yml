@@ -102,7 +102,7 @@ jobs:
           done
           out=$(node scripts/source-maps.mjs resolve "$RUNNER_TEMP/maps-unpacked" "$RUNNER_TEMP/stack.txt")
           echo "$out"
-          if echo "$out" | grep -Eq '\.tsx?:[0-9]+:[0-9]+\)'; then
+          if grep -Eq '\.tsx?:[0-9]+:[0-9]+\)' <<< "$out"; then
             echo "decoded."
           else
             echo "::error::no frame decoded to a source file against the unpacked archive"

@@ -150,8 +150,11 @@ interface FloaterEdgeHold {
 
 const ROOT_SELECTOR = ".floating-pane-workspace";
 
-/** The hold and the meter of one floater's edge drags. `views` are the views its panes show now. */
-export function createFloaterEdgeHold(views: () => (string | undefined)[]): FloaterEdgeHold {
+/**
+ * The hold and the meter of one floater's edge drags. `views` are the views its panes show now; `ended` hears each drag's
+ * end, once the hold is gone.
+ */
+export function createFloaterEdgeHold(views: () => (string | undefined)[], ended?: () => void): FloaterEdgeHold {
     const meter = createFloaterResizeMeter();
     let on = false;
     let held: HTMLElement | null = null;
@@ -174,6 +177,7 @@ export function createFloaterEdgeHold(views: () => (string | undefined)[]): Floa
             if (held) releaseFloaterHold(held);
             held = null;
             meter.end(log);
+            ended?.();
         },
     };
 }

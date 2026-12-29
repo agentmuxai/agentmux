@@ -33,7 +33,7 @@ interface WidgetOpenAction {
 /**
  * Returns the "Open in ..." actions for the given leaf widget (only
  * "Open in New Tab" on a host without multiWindow), with the Factory widget's
- * "New factory" entry first, or an empty array if `shortName` doesn't resolve
+ * "From a template…" entry first, or an empty array if `shortName` doesn't resolve
  * to a widget with a view (e.g. a parent/group widget — callers already
  * special-case those before reaching here, see action-widgets.tsx's `isParent` checks).
  */

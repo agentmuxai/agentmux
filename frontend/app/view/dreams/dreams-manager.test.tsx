@@ -16,6 +16,7 @@ const rpc = vi.hoisted(() => ({
     ListAgentDefinitionsCommand: vi.fn(),
     SetConfigCommand: vi.fn(),
     DreamNowCommand: vi.fn(),
+    DreamAllPlanCommand: vi.fn(),
 }));
 const setting = vi.hoisted(() => ({ on: false, mode: undefined as string | undefined, reviewFirst: undefined as string[] | undefined }));
 vi.mock("@/app/store/global", async (orig) => ({
@@ -31,7 +32,7 @@ vi.mock("./dream-metrics-manager", () => ({ DreamMetricsManager: (p: { embedded?
 import type { MemorySection } from "@/app/store/section-panes";
 import type { SectionPaneModel } from "@/app/view/section-pane/section-pane";
 import { DreamsManager } from "./dreams-manager";
-import { REFRESH_MS } from "./dreams-model";
+import { REFRESH_MS, SECOND_MODEL_MS } from "./dreams-model";
 
 function dream(over: Record<string, unknown> = {}) {
     return {
@@ -127,7 +128,7 @@ describe("Memory → Dreams", () => {
         const button = (await screen.findByRole("button", { name: "Dream now" })) as HTMLButtonElement;
         expect(button.disabled).toBe(true);
         const choose = screen.getByRole("combobox", { name: "Agent to dream" }) as HTMLSelectElement;
-        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "Global Memory", "Wren"]);
+        expect(Array.from(choose.options).map((o) => o.textContent)).toEqual(["Choose an agent", "All agents", "Global Memory", "Wren"]);
         fireEvent.change(choose, { target: { value: "agent-1" } });
         fireEvent.click(button);
         await waitFor(() => expect(rpc.DreamNowCommand).toHaveBeenCalledWith({}, { agent_id: "agent-1" }));
@@ -165,6 +166,27 @@ describe("Memory → Dreams", () => {
         }
     });
 
+    it("reads an open dream the first page no longer holds by itself, and then stops", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "queued" })] });
+            render(() => <DreamsManager />);
+            expect(await screen.findByText("Queued")).toBeTruthy();
+
+            // Newer dreams have pushed it out of the newest page.
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [] });
+            rpc.DreamGetCommand.mockResolvedValue({ dream: dream({ state: "ready" }), ops: [] });
+            vi.advanceTimersByTime(REFRESH_MS);
+            expect(await screen.findByText("Ready for review")).toBeTruthy();
+            expect(rpc.DreamGetCommand).toHaveBeenCalledWith({}, { id: "d1" });
+
+            vi.advanceTimersByTime(REFRESH_MS * 3);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("does not read the list again on a timer when nothing waits", async () => {
         vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
         try {
@@ -173,6 +195,20 @@ describe("Memory → Dreams", () => {
             expect(await screen.findByText("Applied")).toBeTruthy();
             vi.advanceTimersByTime(REFRESH_MS * 3);
             expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("asks again whether a second model can check while no dream waits", async () => {
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            rpc.DreamsListCommand.mockResolvedValue({ dreams: [], second_model: false });
+            render(() => <DreamsManager />);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(1);
+            vi.advanceTimersByTime(SECOND_MODEL_MS);
+            expect(rpc.DreamsListCommand).toHaveBeenCalledTimes(2);
+            expect(rpc.DreamsListCommand).toHaveBeenLastCalledWith({}, { limit: 1 });
         } finally {
             vi.useRealTimers();
         }
@@ -216,6 +252,18 @@ describe("Memory → Dreams", () => {
         expect(rpc.DreamsListCommand).toHaveBeenCalledWith({}, { limit: 50 });
     });
 
+    it("names the agent that started a pass, and says you only when you did", async () => {
+        rpc.DreamsListCommand.mockResolvedValue({
+            dreams: [
+                dream({ trigger_kind: "person", requested_by: "all:korp@1700000000000" }),
+                dream({ id: "d2", trigger_kind: "person", requested_by: "all:person@1700000000000" }),
+            ],
+        });
+        render(() => <DreamsManager />);
+        expect(await screen.findByText("Started by korp", { selector: ".dreams-row-trigger" })).toBeTruthy();
+        expect(screen.getByText("Started by you", { selector: ".dreams-row-trigger" })).toBeTruthy();
+    });
+
     it("shows why srv skipped a pass, and a hold reason it does not know as it was recorded", async () => {
         rpc.DreamsListCommand.mockResolvedValue({ dreams: [dream({ state: "held", hold_reason: "skipped: the account is signed out" })] });
         render(() => <DreamsManager />);
@@ -241,7 +289,7 @@ describe("Memory → Dreams", () => {
         expect(screen.getByText("+ new line")).toBeTruthy();
         expect(rpc.DreamGetCommand).toHaveBeenCalledWith({}, { id: "d1" });
         const called = Object.keys(rpc).filter((k) => rpc[k as keyof typeof rpc].mock.calls.length > 0);
-        expect(called.sort()).toEqual(["DreamGetCommand", "DreamsListCommand", "ListAgentDefinitionsCommand"]);
+        expect(called.sort()).toEqual(["DreamAllPlanCommand", "DreamGetCommand", "DreamsListCommand", "ListAgentDefinitionsCommand"]);
     });
 
     it("loads the next page from the last dream's time and id", async () => {
@@ -396,9 +444,21 @@ describe("Memory → Dreams: checks and one operation at a time", () => {
 
     it("shows what a restore would write when an undo stops at an edited file, and writes it only when chosen", async () => {
         await open(dream({ state: "applied" }), [checked({ applied_version_id: "v1" })]);
-        rpc.DreamRevertCommand.mockResolvedValueOnce({ state: "applied", steps: 0, stale: ["notes.md"] });
+        rpc.DreamRevertCommand.mockResolvedValueOnce({
+            state: "applied",
+            steps: 0,
+            stale: ["notes.md"],
+            restore_plan: [
+                { file: "notes.md", current: "edited by hand", restored: "what the pass read" },
+                { file: "new.md", current: "added by the pass", restored: null },
+            ],
+        });
         fireEvent.click(screen.getByRole("button", { name: "Undo" }));
         expect(await screen.findByText(/edited after the dream: notes.md/)).toBeTruthy();
+        // Each file it changes is shown against what it holds now, not what the pass wrote.
+        expect(screen.getByText(/edited by hand/)).toBeTruthy();
+        expect(screen.getByText(/what the pass read/)).toBeTruthy();
+        expect(screen.getByText("new.md: restoring removes this file")).toBeTruthy();
         expect(rpc.DreamRevertCommand).toHaveBeenCalledTimes(1);
         rpc.DreamRevertCommand.mockResolvedValueOnce({ state: "applied", steps: 1, stale: [] });
         await enabled("Restore as a new version");

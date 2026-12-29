@@ -4,6 +4,7 @@
 //! The steps of `process_jsonl_change`: who a changed transcript belongs to, what is read from it, how the
 //! subagent's state is brought up to date under the lock, and what is announced once the lock is released.
 
+use super::super::replay::{self, Proof, ReplayEvidence};
 use super::*;
 
 /// Which transcript changed, and whose subagent it is.
@@ -11,8 +12,10 @@ pub(super) struct Change<'a> {
     parent_agent: &'a str,
     parent_block_id: &'a str,
     live: bool,
-    agent_id: String,
-    session_id: String,
+    /// The parent's process is known to have ended: what is read now is its last lines, read late.
+    parent_ended: bool,
+    pub(super) agent_id: String,
+    pub(super) session_id: String,
     workflow_id: Option<String>,
     dispatch_id: String,
 }
@@ -35,7 +38,11 @@ impl<'a> Change<'a> {
         // Every SubAgent has a real dispatch_id now — a solo Task-tool call
         // gets a synthesized one (SPEC §5), not just workflow members.
         let dispatch_id = workflow_id.clone().unwrap_or_else(|| solo_dispatch_id(&agent_id));
-        Some(Change { parent_agent, parent_block_id, live, agent_id, session_id, workflow_id, dispatch_id })
+        // Read here, not while the sessions are locked. No controller at all says nothing either way.
+        let parent_ended = live
+            && crate::backend::blockcontroller::get_block_controller_status(parent_block_id)
+                .is_some_and(|s| s.shellprocstatus != crate::backend::blockcontroller::STATUS_RUNNING);
+        Some(Change { parent_agent, parent_block_id, live, parent_ended, agent_id, session_id, workflow_id, dispatch_id })
     }
 }
 
@@ -83,6 +90,7 @@ impl SubagentWatcher {
         new_events: &[SubagentEvent],
         new_offset: u64,
         meta: Option<JsonlMeta>,
+        replay: Option<(&mut ReplayEvidence, Proof)>,
     ) -> Recorded {
         // Now lock and update state
         let mut sessions = self.sessions.lock().unwrap();
@@ -94,20 +102,33 @@ impl SubagentWatcher {
 
         let is_new = !session.subagents.contains_key(&change.agent_id);
         note_reparented(session, change);
-        let initial_status = initial_status(change);
         let initial_spawned_at = initial_spawned_at(new_events);
         let state = session
             .subagents
             .entry(change.agent_id.clone())
-            .or_insert_with(|| new_state(change, jsonl_path, initial_status, initial_spawned_at));
+            .or_insert_with(|| new_state(change, jsonl_path, initial_spawned_at));
         let (id_learned, name_learned) = learn_sidecar(state, jsonl_path, is_new);
         observe(state, change, new_offset, meta);
 
-        if new_events.is_empty() && !is_new {
+        let mut completed = take_events(state, new_events);
+        // A replayed one is judged now that its last line is known. Another block's is left to that block.
+        let settled = replay.and_then(|(evidence, proof)| {
+            if state.info.parent_block_id != change.parent_block_id {
+                return None;
+            }
+            let judged = evidence.judge(&proof, state.info.last_event_at);
+            let settled = replay::settle(state, judged)?;
+            if settled == SubAgentStatus::Abandoned && !is_new {
+                evidence.abandoned_ids.push(change.agent_id.clone());
+            }
+            Some(settled)
+        });
+        completed |= settled == Some(SubAgentStatus::Completed);
+
+        if new_events.is_empty() && !is_new && settled.is_none() {
             return Recorded::Quiet { id_learned, name_learned };
         }
 
-        let completed = take_events(state, new_events);
         state.release_events_if_finished();
         let info_snapshot = state.info.clone();
         Recorded::Changed { is_new, info_snapshot, completed, id_learned, name_learned }
@@ -277,40 +298,6 @@ fn note_reparented(session: &SessionWatch, change: &Change) {
     }
 }
 
-/// The status a new subagent is inserted with: `Active` for a live spawn, inferred from the parent turn for a replay.
-fn initial_status(change: &Change) -> SubAgentStatus {
-    // A replayed spawn (`live == false`) describes a subagent whose
-    // transcript already existed on disk when this pane opened.
-    // Inserting it as `Active` asserts something the replay cannot
-    // know, and `reconcile_stale_subagents` (scan.rs) then retracts it
-    // moments later — up to 200 spurious abandon broadcasts per reopen,
-    // and a window where `subagent.ListActive` reports rows the backend
-    // is about to disown. See
-    // docs/reports/REPORT_AGENT_PANE_LOAD_RENDER_ARCHITECTURE_2026_08_27.md §2.
-    //
-    // Decided here using the SAME predicate reconcile uses, not a
-    // second independently-invented one — a confirmed-idle parent turn
-    // means nothing on disk can still be running. Two deliberate
-    // fallbacks to `Active`:
-    //   - `live` always wins. `turn_active` can lag a genuine spawn,
-    //     and mislabelling a real subagent would break live rows.
-    //   - An unregistered controller is UNKNOWN, not idle.
-    //     `scan_session_subagents` can run before the controller
-    //     registers, so this keeps reconcile's own retry path as the
-    //     authority rather than inferring `Abandoned` from absent
-    //     information.
-    if change.live {
-        SubAgentStatus::Active
-    } else {
-        match crate::backend::blockcontroller::get_block_controller_status(change.parent_block_id)
-            .map(|s| s.turn_active)
-        {
-            Some(false) => SubAgentStatus::Abandoned,
-            _ => SubAgentStatus::Active,
-        }
-    }
-}
-
 /// The spawn time of a new subagent: its first event on disk, else now.
 fn initial_spawned_at(new_events: &[SubagentEvent]) -> u64 {
     // Real spawn time for a REPLAYED file, not replay time. The
@@ -329,9 +316,10 @@ fn initial_spawned_at(new_events: &[SubagentEvent]) -> u64 {
         .unwrap_or_else(now_millis)
 }
 
-/// The state a subagent is first recorded with.
-fn new_state(change: &Change, jsonl_path: &Path, initial_status: SubAgentStatus, initial_spawned_at: u64) -> SubagentState {
+/// The state a subagent is first recorded with: running, until a replay's evidence says otherwise.
+fn new_state(change: &Change, jsonl_path: &Path, initial_spawned_at: u64) -> SubagentState {
     SubagentState {
+        heard: Default::default(),
         info: SubAgent {
             agent_id: change.agent_id.clone(),
             slug: String::new(),
@@ -341,7 +329,7 @@ fn new_state(change: &Change, jsonl_path: &Path, initial_status: SubAgentStatus,
             session_id: change.session_id.clone(),
             spawned_at: initial_spawned_at,
             last_event_at: initial_spawned_at,
-            status: initial_status,
+            status: SubAgentStatus::Active,
             event_count: 0,
             model: None,
             dispatch_id: change.dispatch_id.clone(),
@@ -399,13 +387,17 @@ fn observe(state: &mut SubagentState, change: &Change, new_offset: u64, meta: Op
     // `Abandoned`. A genuinely running subagent would read as abandoned
     // until a `result` line happened to arrive.
     //
-    // `Abandoned` is always an inference; watching the file change is a
-    // direct observation, so the observation wins. This can't strand a
+    // `Abandoned` is otherwise an inference; watching the file change is a
+    // direct observation, so the observation wins. Not over a stop the CLI
+    // itself reported: the line it wrote last is often read after that. This can't strand a
     // wrong answer in the other direction either: if the subagent has
     // in fact finished, its own `result` event sets `Completed` (`take_events`);
     // if the parent turn really is idle, the next reconcile pass
     // re-abandons it.
-    if change.live && state.info.status == SubAgentStatus::Abandoned {
+    //
+    // Not after the parent's process has ended: no pass follows that one, and the
+    // subagent ended with the process.
+    if change.live && !change.parent_ended && !state.heard.stopped && state.info.status == SubAgentStatus::Abandoned {
         state.info.status = SubAgentStatus::Active;
     }
 

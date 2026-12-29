@@ -76,6 +76,10 @@ fn the_listener_reports_seven_kinds() {
     assert!(serde_json::from_str::<Notice>(r#"{"kind":"change","username":"alex"}"#).is_err(), "a change without a new password");
     assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"identifier","username":"alex"}"#), Ok(Notice::Identifier { .. })));
     assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"left"}"#), Ok(Notice::Left)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"changeposted"}"#), Ok(Notice::ChangePosted)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"changeleft"}"#), Ok(Notice::ChangeLeft)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"changeback"}"#), Ok(Notice::ChangeBack)));
+    assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"landed","form":true,"ok":false}"#), Ok(Notice::Landed { form: true, ok: false, .. })));
     assert!(matches!(serde_json::from_str::<Notice>(r#"{"kind":"form"}"#), Ok(Notice::Form)));
     assert!(serde_json::from_str::<Notice>(r#"{"kind":"signin","username":"alex"}"#).is_err(), "a sign-in without a password");
     assert!(serde_json::from_str::<Notice>(r#"{"kind":"other"}"#).is_err());
@@ -135,6 +139,17 @@ fn the_listener_counts_only_the_persons_own_sign_ins() {
     for needle in ["e.isTrusted", "new-password", r#"type === "password""#, "capture: true", "\"submit\"", "\"keydown\"", "\"click\"", "\"focusin\"", "personAt < PERSON_MS"] {
         assert!(SCRIPT.contains(needle), "{needle}");
     }
+}
+
+#[test]
+fn a_change_sent_after_an_agents_input_is_the_agents_for_as_long_as_the_listener_takes_it() {
+    let window = SCRIPT
+        .split_once("const PERSON_MS = ")
+        .and_then(|(_, rest)| rest.split_once(';'))
+        .and_then(|(ms, _)| ms.parse::<u64>().ok())
+        .expect("the listener's window");
+    // The report reaches the host a moment after the submit: the half second is for that.
+    assert!(crate::browser_pane::agent_input::CHANGE_GRACE >= std::time::Duration::from_millis(window + 500));
 }
 
 #[tokio::test]

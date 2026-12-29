@@ -196,6 +196,17 @@ mod keywin_objc {
     pub(super) unsafe fn key_window() -> *mut c_void {
         get(ns_app(), b"keyWindow\0")
     }
+    /// The app's windows on screen, front to back (`-[NSApplication orderedWindows]`).
+    pub(super) unsafe fn ordered_windows() -> Vec<*mut c_void> {
+        let count: extern "C" fn(*mut c_void, *const c_void) -> usize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let at: extern "C" fn(*mut c_void, *const c_void, usize) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let windows = get(ns_app(), b"orderedWindows\0");
+        if windows.is_null() { return Vec::new(); }
+        let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr() as _);
+        (0..count(windows, sel_registerName(b"count\0".as_ptr() as _))).map(|i| at(windows, sel_at, i)).collect()
+    }
     /// The page view (`RenderWidgetHostViewCocoa`) under `win`'s contentView
     /// that takes typing: a shown one, else a hidden one, else null. A
     /// navigation can swap the renderer and leave the old page's view in the
@@ -362,6 +373,17 @@ mod keywin_objc {
             std::mem::transmute(objc_msgSend as *const c_void);
         f(obj, sel_registerName(sel.as_ptr() as _), arg);
     }
+    /// The app's windows (`-[NSApplication windows]`), without those that are ordered out.
+    pub(super) unsafe fn app_windows() -> Vec<usize> {
+        let count: extern "C" fn(*mut c_void, *const c_void) -> usize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let at: extern "C" fn(*mut c_void, *const c_void, usize) -> usize =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let windows = get(ns_app(), b"windows\0");
+        if windows.is_null() { return Vec::new(); }
+        let sel_at = sel_registerName(b"objectAtIndex:\0".as_ptr() as _);
+        (0..count(windows, sel_registerName(b"count\0".as_ptr() as _))).map(|i| at(windows, sel_at, i)).collect()
+    }
     pub(super) unsafe fn make_first_responder(win: *mut c_void, view: *mut c_void) -> bool {
         let f: extern "C" fn(*mut c_void, *const c_void, *mut c_void) -> i8 =
             std::mem::transmute(objc_msgSend as *const c_void);
@@ -390,6 +412,14 @@ pub(crate) fn set_app_cursor_while_pane_key(cursor: *mut std::ffi::c_void) {
     unsafe { keywin_objc::send0(cursor, b"set\0") };
 }
 
+/// The ones of `listed` that are among the app's windows now. The maps above hold
+/// plain pointers: one whose window is gone must never be sent a message, which
+/// would crash the app.
+#[cfg(any(target_os = "macos", test))]
+fn still_windows(listed: Vec<usize>, app_windows: &[usize]) -> Vec<usize> {
+    listed.into_iter().filter(|w| app_windows.contains(w)).collect()
+}
+
 /// Only the pane overlay that is currently key may keep its page's
 /// RenderWidgetHostViewCocoa as first responder. Any other overlay is reset
 /// to its own window. Otherwise Chromium's CommandDispatcher, which offers an
@@ -397,14 +427,13 @@ pub(crate) fn set_app_cursor_while_pane_key(cursor: *mut std::ffi::c_void) {
 /// performKeyEquivalent:, hands it to that background page. The page reports
 /// it unhandled, it is re-sent again, and it loops forever (seen live: a key
 /// typed into the app after Cmd+L spun between the main window and another
-/// pane). UI thread only.
+/// pane). Runs for every key, so an overlay that is hidden now, and so not
+/// among the app's windows, has its turn once it is shown. UI thread only.
 #[cfg(target_os = "macos")]
 pub(crate) fn release_inactive_pane_responders() {
-    let overlays: Vec<usize> = PANE_OVERLAY_WIN_TO_BLOCK
-        .lock()
-        .map(|m| m.keys().copied().collect())
-        .unwrap_or_default();
+    let overlays: Vec<usize> = held(&PANE_OVERLAY_WIN_TO_BLOCK).keys().copied().collect();
     if overlays.is_empty() { return; }
+    let overlays = still_windows(overlays, &unsafe { keywin_objc::app_windows() });
     unsafe {
         extern "C" {
             fn object_getClass(obj: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
@@ -455,11 +484,13 @@ pub(crate) fn reclaim_key_for_window(win: *mut std::ffi::c_void) {
 /// bring the app forward. That dispatch skips `-[NSWindow sendEvent:]`, the
 /// step where AppKit activates the app and keys the window for a click. Without
 /// it a press on the uncovered part of a window behind another window or app
-/// reaches the page but leaves the keyboard with the window in front. When a
-/// pane overlay holds key, `reclaim_key_for_window` hands it back instead.
+/// reaches the page but leaves the keyboard with the window in front. When one
+/// of `win`'s own pane overlays holds key, `win` is in front already and
+/// `reclaim_key_for_window` hands key back. An overlay of another window doesn't
+/// count: `reclaim_key_for_window` moves key without bringing `win` forward.
 #[cfg(any(target_os = "macos", test))]
-fn press_needs_key(app_active: bool, win_is_key: bool, pane_overlay_is_key: bool) -> bool {
-    !app_active || !(win_is_key || pane_overlay_is_key)
+fn press_needs_key(app_active: bool, win_is_key: bool, own_pane_is_key: bool) -> bool {
+    !app_active || !(win_is_key || own_pane_is_key)
 }
 
 /// Make `win` key and the app active when a press on it needs that
@@ -470,10 +501,42 @@ fn key_window_for_press(win: *mut std::ffi::c_void) {
         let app = keywin_objc::ns_app();
         let key = keywin_objc::key_window();
         let app_active = keywin_objc::get_bool(app, b"isActive\0");
-        if !press_needs_key(app_active, key == win, is_tagged_pane_overlay(key)) { return; }
+        let own_pane_is_key = is_tagged_pane_overlay(key) && keywin_objc::get(key, b"parentWindow\0") == win;
+        if !press_needs_key(app_active, key == win, own_pane_is_key) { return; }
         keywin_objc::send_bool(app, b"activateIgnoringOtherApps:\0", true);
         keywin_objc::send_id(win, b"makeKeyAndOrderFront:\0", std::ptr::null_mut());
+        // Another window's pane may have held key until now.
+        release_inactive_pane_responders();
         tracing::info!(win = win as usize, app_active, "[pane-key] press on a window that was not key: app activated, window made key");
+    }
+}
+
+/// The app window in front, from the app's windows front to back, each as
+/// `(window, its parent or 0)`. A pane overlay is a child window and sits above
+/// the window it belongs to, so an overlay in front means its parent is.
+#[cfg(any(target_os = "macos", test))]
+fn front_window(front_to_back: impl IntoIterator<Item = (usize, usize)>) -> Option<usize> {
+    front_to_back.into_iter().next().map(|(win, parent)| if parent != 0 { parent } else { win })
+}
+
+/// Bring the window that pane overlay `overlay` belongs to in front of the
+/// app's other windows, for a press on the pane's page. Left alone, macOS does
+/// that when the button comes up, not when it goes down, and now and then not
+/// at all: the page had the keyboard while its window stayed behind another
+/// one. Nothing to do when the window is in front already. UI thread only.
+#[cfg(target_os = "macos")]
+fn raise_window_of_pane(overlay: *mut std::ffi::c_void) {
+    unsafe {
+        let win = keywin_objc::get(overlay, b"parentWindow\0");
+        if win.is_null() { return; }
+        let front = front_window(
+            keywin_objc::ordered_windows()
+                .into_iter()
+                .map(|w| (w as usize, keywin_objc::get(w, b"parentWindow\0") as usize)),
+        );
+        if front == Some(win as usize) { return; }
+        keywin_objc::send_id(win, b"orderFront:\0", std::ptr::null_mut());
+        tracing::info!(win = win as usize, "[pane-key] press on a pane of a window behind another: window brought to the front");
     }
 }
 
@@ -501,13 +564,13 @@ pub(crate) fn ns_window_of_view(view: *mut std::ffi::c_void) -> *mut std::ffi::c
     unsafe { keywin_objc::get(view, b"window\0") }
 }
 
-/// The overlay window of pane `block_id`, if registered.
+/// The overlay window of pane `block_id`, if registered and one of the app's
+/// windows now (`still_windows`), so it is safe to send it a message.
 #[cfg(target_os = "macos")]
 fn pane_overlay_window(block_id: &str) -> Option<*mut std::ffi::c_void> {
-    PANE_OVERLAY_WIN_TO_BLOCK
-        .lock()
-        .ok()
-        .and_then(|m| m.iter().find(|(_, (_, b, _))| b == block_id).map(|(w, _)| *w as *mut std::ffi::c_void))
+    let listed: Vec<usize> = held(&PANE_OVERLAY_WIN_TO_BLOCK).iter().filter(|(_, (_, b, _))| b == block_id).map(|(w, _)| *w).collect();
+    if listed.is_empty() { return None; }
+    still_windows(listed, &unsafe { keywin_objc::app_windows() }).first().map(|w| *w as *mut std::ffi::c_void)
 }
 
 /// Whether pane `block_id`'s overlay window is registered and on screen, so it
@@ -526,7 +589,7 @@ pub(crate) fn pane_overlay_on_screen(block_id: &str) -> bool {
 #[cfg(target_os = "macos")]
 pub(crate) fn give_pane_overlay_key(block_id: &str) -> bool {
     let Some(w) = pane_overlay_window(block_id) else {
-        tracing::info!(block_id, "[pane-key] overlay not registered yet");
+        tracing::info!(block_id, "[pane-key] overlay not registered, or not shown yet");
         return false;
     };
     unsafe {
@@ -779,21 +842,21 @@ fn press_route(ev_type: usize, page_under: bool, via_appkit: bool) -> (bool, boo
 /// that share a window each hold an independent entry.  The PANE_WIN_TO_HOST
 /// entry for the window is removed only when no pane labels remain mapped to
 /// that window pointer; PANE_LOCAL_W is cleared only when the host map empties.
+///
+/// It waits for each lock: an entry left behind is a pointer to a freed window.
+/// No holder of these locks calls out while it holds one, so the wait is short.
 #[cfg(target_os = "macos")]
 pub(crate) fn clear_pane_swizzle_statics(pane_label: &str) {
     use std::sync::atomic::Ordering::Relaxed;
-    let win_ptr = PANE_LABEL_TO_WIN.try_lock().ok()
-        .and_then(|mut m| m.remove(pane_label));
+    let win_ptr = held(&PANE_LABEL_TO_WIN).remove(pane_label);
     if let Some(ptr) = win_ptr {
         // Only evict the host entry if no other pane on the same window remains.
-        let still_live = PANE_LABEL_TO_WIN.try_lock()
-            .map_or(true, |m| m.values().any(|&w| w == ptr));
+        let still_live = held(&PANE_LABEL_TO_WIN).values().any(|&w| w == ptr);
         if !still_live {
-            if let Ok(mut m) = PANE_WIN_TO_HOST.try_lock() {
-                m.remove(&ptr);
-                if m.is_empty() {
-                    PANE_LOCAL_W.store(0, Relaxed);
-                }
+            // Bound first, so the host is let go after the lock is.
+            let _host = held(&PANE_WIN_TO_HOST).remove(&ptr);
+            if held(&PANE_WIN_TO_HOST).is_empty() {
+                PANE_LOCAL_W.store(0, Relaxed);
             }
             // Evict RWHVC cache if it was for this window.
             if RWHVC_CACHE_WIN.load(Relaxed) == ptr {
@@ -805,8 +868,31 @@ pub(crate) fn clear_pane_swizzle_statics(pane_label: &str) {
     // PANE_OVERLAY_WIN_TO_BLOCK is keyed by the pane's OWN overlay window
     // pointer (unrelated to win_ptr/PANE_WIN_TO_HOST above, which key by the
     // main window) — always independently evict this pane's entry by label.
-    if let Ok(mut m) = PANE_OVERLAY_WIN_TO_BLOCK.try_lock() {
-        m.retain(|_, (label, _, _)| label != pane_label);
+    held(&PANE_OVERLAY_WIN_TO_BLOCK).retain(|_, (label, _, _)| label != pane_label);
+}
+/// The lock on one of the pane maps, also after a panic elsewhere poisoned it.
+#[cfg(target_os = "macos")]
+fn held<T>(map: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    map.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+/// `clear_pane_swizzle_statics` for every pane of the app window `window_label`,
+/// when that window is destroyed. Its panes' overlay windows go with it, and
+/// closing a window doesn't detach its panes one by one, so nothing else would
+/// forget them. UI thread only.
+#[cfg(target_os = "macos")]
+pub(crate) fn clear_window_pane_swizzle_statics(state: &crate::state::AppState, window_label: &str) {
+    let panes: Vec<String> = state
+        .browser_pane_overlays
+        .lock()
+        .iter()
+        .filter(|(_, (window, _))| window == window_label)
+        .map(|(pane, _)| pane.clone())
+        .collect();
+    for pane in &panes {
+        clear_pane_swizzle_statics(pane);
+    }
+    if !panes.is_empty() {
+        tracing::info!(window_label, panes = panes.len(), "[browser-pane] window destroyed: its panes' windows forgotten");
     }
 }
 #[cfg(not(target_os = "macos"))]
@@ -1005,10 +1091,10 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
                         // Restore main browser focus so Blink doesn't drop the
                         // event (CEF calls set_focus(0) on the main browser
                         // whenever the overlay gains focus).
-                        if let Ok(mut m) = crate::ui_tasks::PANE_WIN_TO_HOST.try_lock() {
-                            if let Some(h) = m.get_mut(&win_usize) {
-                                h.set_focus(1);
-                            }
+                        // Not under the lock: set_focus can call back into this file.
+                        let host = held(&PANE_WIN_TO_HOST).get(&win_usize).cloned();
+                        if let Some(h) = host {
+                            h.set_focus(1);
                         }
                         let method_name: &[u8] = match ev_type {
                             1  => b"mouseDown:\0",
@@ -1052,11 +1138,11 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
                         .and_then(|m| m.get(&win_usize).cloned());
                     if let Some((_, block_id, weak_state)) = hit {
                         if let Some(state) = weak_state.upgrade() {
-                            // The user clicked into the page: the input owner
-                            // gives its overlay key status at once, BEFORE the
-                            // click is dispatched, so the keystrokes that follow
-                            // reach the page instead of the main window (and the
+                            // The user clicked into the page: its window comes to the front, and the input
+                            // owner gives its overlay key status at once, BEFORE the click is dispatched, so
+                            // the keystrokes that follow reach the page instead of the main window (and the
                             // click itself is handled as a key-window click).
+                            raise_window_of_pane(win);
                             crate::input_owner::views::pane_pointer_down(&state, &block_id);
                             // Route to the pane's ACTUAL owning window, not
                             // "main" — see the identical fix + rationale in
@@ -1137,7 +1223,7 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
 
 #[cfg(test)]
 mod tests {
-    use super::{press_needs_key, press_route};
+    use super::{front_window, press_needs_key, press_route};
 
     #[test]
     fn a_press_on_a_window_behind_another_one_makes_it_key() {
@@ -1151,9 +1237,18 @@ mod tests {
     }
 
     #[test]
-    fn a_press_on_the_key_window_or_with_a_pane_holding_key_changes_nothing() {
+    fn the_window_of_a_pane_overlay_in_front_is_the_one_in_front() {
+        // Window 1 with its pane overlay 11 above window 2 with its overlay 22.
+        assert_eq!(front_window([(11, 1), (1, 0), (22, 2), (2, 0)]), Some(1));
+        // A window without a pane in front.
+        assert_eq!(front_window([(2, 0), (11, 1), (1, 0)]), Some(2));
+        assert_eq!(front_window([]), None);
+    }
+
+    #[test]
+    fn a_press_on_the_key_window_or_with_its_own_pane_holding_key_changes_nothing() {
         assert!(!press_needs_key(true, true, false));
-        // A pane overlay holds key: `reclaim_key_for_window` hands it back.
+        // The window's own pane overlay holds key: `reclaim_key_for_window` hands it back.
         assert!(!press_needs_key(true, false, true));
     }
 
@@ -1177,5 +1272,47 @@ mod tests {
         assert_eq!(press_route(3, true, true), (false, false), "a new press replaces a stale flag");
         assert_eq!(press_route(6, true, false), (false, false), "drag of a press the page took");
         assert_eq!(press_route(2, true, false), (false, false));
+    }
+
+    #[test]
+    fn a_listed_window_that_is_gone_is_never_messaged() {
+        assert_eq!(super::still_windows(vec![0x10, 0x20, 0x30], &[0x30, 0x40, 0x10]), vec![0x10, 0x30]);
+        assert!(super::still_windows(vec![0x10], &[]).is_empty());
+    }
+
+    /// The pane maps, with two panes in window 0xa0 and one in 0xb0. One test, since the maps are the app's own.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_closed_pane_leaves_no_pointer_behind_even_when_a_map_is_busy() {
+        use super::{clear_pane_swizzle_statics, held, MAIN_RWHVC_PTR, PANE_LABEL_TO_WIN, PANE_OVERLAY_WIN_TO_BLOCK, RWHVC_CACHE_WIN};
+        use std::sync::atomic::Ordering::Relaxed;
+        for (pane, win, overlay) in [("t-a1", 0xa0, 0xa1), ("t-a2", 0xa0, 0xa2), ("t-b1", 0xb0, 0xb1)] {
+            held(&PANE_LABEL_TO_WIN).insert(pane.into(), win);
+            held(&PANE_OVERLAY_WIN_TO_BLOCK).insert(overlay, (pane.into(), format!("block-{pane}"), std::sync::Weak::new()));
+        }
+        RWHVC_CACHE_WIN.store(0xa0, Relaxed);
+        MAIN_RWHVC_PTR.store(0xaa, Relaxed);
+        let overlays = || {
+            let mut listed: Vec<usize> = held(&PANE_OVERLAY_WIN_TO_BLOCK).keys().copied().collect();
+            listed.sort_unstable();
+            listed
+        };
+
+        clear_pane_swizzle_statics("t-a1");
+        assert_eq!(overlays(), vec![0xa2, 0xb1]);
+        assert_eq!(MAIN_RWHVC_PTR.load(Relaxed), 0xaa, "the window still has a pane");
+
+        // Another thread has the map: the removal waits for it instead of being skipped.
+        let busy = held(&PANE_OVERLAY_WIN_TO_BLOCK);
+        let closing = std::thread::spawn(|| clear_pane_swizzle_statics("t-a2"));
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        drop(busy);
+        closing.join().unwrap();
+        assert_eq!(overlays(), vec![0xb1]);
+        assert_eq!((RWHVC_CACHE_WIN.load(Relaxed), MAIN_RWHVC_PTR.load(Relaxed)), (0, 0), "the window's page view goes with its last pane");
+
+        clear_pane_swizzle_statics("t-b1");
+        clear_pane_swizzle_statics("t-b1");
+        assert!(overlays().is_empty() && held(&PANE_LABEL_TO_WIN).is_empty());
     }
 }

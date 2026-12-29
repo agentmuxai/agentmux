@@ -80,6 +80,10 @@ pub(super) async fn claim(
     mut using_per_agent: bool,
 ) -> Result<(AckResp, String), AgentSyncOutcome> {
     let ack_url = format!("{}/reactive/ack", base);
+    // Names this claim. When its answer is lost on the way, the relay has already marked the messages claimed; asking
+    // once more under the same name is answered with what was claimed, where a new claim would be refused.
+    let attempt = uuid::Uuid::new_v4().to_string();
+    let mut asked_again = false;
     let claimed: AckResp = loop {
         // For telling a 409 from before a Take over apart (note_not_holder_since).
         let claim_resp_started = std::time::Instant::now();
@@ -88,12 +92,17 @@ pub(super) async fn claim(
             .header("Authorization", format!("Bearer {}", agent_token))
             .header("X-Agent-ID", agent_id)
             .header("X-Agent-Instance", crate::muxbus::wan_lease::instance_id())
-            .json(&serde_json::json!({ "injection_ids": all_ids }))
+            .json(&serde_json::json!({ "injection_ids": all_ids, "attempt": attempt }))
             .send()
             .await
         {
             Ok(r) => r,
             Err(e) => {
+                if !asked_again {
+                    asked_again = true;
+                    tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim got no answer, asking once more");
+                    continue;
+                }
                 tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim request failed");
                 delivery_status::pull_failed(agent_id, "couldn't claim messages from the relay");
                 return Err(AgentSyncOutcome::Ok); // nothing claimed — retried on the next wake/poll
@@ -137,31 +146,36 @@ pub(super) async fn claim(
         break match claim_resp.json().await {
             Ok(b) => b,
             Err(e) => {
-                // The server processed the claim (status was 2xx) before this
-                // body failed to parse — some subset of `all_ids` may now be
-                // flipped to "delivered" server-side with no local delivery
-                // and no way for us to release them, since we don't know
-                // which ids succeeded or their delivered_at stamp (required
-                // by /reactive/release). We deliberately do NOT guess (e.g.
-                // via /reactive/status) and release whatever looks delivered:
-                // some of `all_ids` may have been legitimately claimed and
-                // delivered by a *different* concurrent poller (another
-                // channel/seat racing for the same agent_id), and blindly
-                // releasing those would reintroduce the exact duplicate-
-                // delivery bug this change exists to fix. Logging every
-                // affected id loudly is the safe tradeoff: rare silent
-                // message loss here, never a resurrected duplicate.
-                tracing::error!(
-                    agent_id = %agent_id,
-                    injection_ids = ?all_ids,
-                    error = %e,
-                    "cloud_subscriber: parse claim response failed — these injections may be claimed server-side with no local delivery and cannot be safely auto-recovered"
-                );
+                // The answer was lost on the way here: ask once more, as the same claim.
+                if !asked_again {
+                    asked_again = true;
+                    tracing::warn!(agent_id = %agent_id, error = %e, "cloud_subscriber: claim answer unreadable, asking once more");
+                    continue;
+                }
+                log_claim_answer_lost(agent_id, all_ids, &e);
                 return Err(AgentSyncOutcome::Ok);
             }
         };
     };
     Ok((claimed, agent_token))
+}
+
+/// Say which messages may be marked claimed at the relay with nothing delivered here.
+///
+/// The server processed the claim (status was 2xx) before its body failed to parse: some subset of `all_ids` may now be
+/// flipped to "delivered" server-side with no local delivery and no way for us to release them, since we don't know which
+/// ids succeeded or their delivered_at stamp (required by /reactive/release). We deliberately do NOT guess (e.g. via
+/// /reactive/status) and release whatever looks delivered: some of `all_ids` may have been legitimately claimed and
+/// delivered by a *different* concurrent poller (another channel/seat racing for the same agent_id), and blindly releasing
+/// those would reintroduce the exact duplicate-delivery bug this exists to fix. Logging every affected id loudly is the
+/// safe tradeoff: rare silent message loss here, never a resurrected duplicate.
+fn log_claim_answer_lost(agent_id: &str, all_ids: &[String], e: &reqwest::Error) {
+    tracing::error!(
+        agent_id = %agent_id,
+        injection_ids = ?all_ids,
+        error = %e,
+        "cloud_subscriber: parse claim response failed — these injections may be claimed server-side with no local delivery and cannot be safely auto-recovered"
+    );
 }
 
 /// Drop the per-agent credential a claim was rejected with: a 403 (binding mismatch) records its
@@ -478,6 +492,10 @@ pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 /// envelope that fails a check: it is not delivered.
 pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
     use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
+    // Asked here as well as at delivery: a late message gets a note in front of it before it is delivered.
+    if crate::backend::contact_requests::is_contact_request(&inj.message) {
+        return Err(jekt_core::Refusal::UnknownRecipient);
+    }
     if !inj.message.starts_with(jekt_v2::PREFIX) {
         return Ok(None);
     }
@@ -849,6 +867,16 @@ mod tests {
         for checked in [proved(None, None), proved(Some(false), None), proved(Some(false), Some(sender_key()))] {
             let (text, delivery) = open_envelope(&inj, "lazo", &checked).unwrap().unwrap();
             assert_eq!((text.as_str(), delivery), ("hello", None));
+        }
+    }
+
+    #[test]
+    fn a_contact_request_is_not_delivered_however_the_relay_carries_it() {
+        let request = r#"{"envelope":{"contact":{"type":"request"}},"sig":{}}"#;
+        for message in [request.to_string(), format!("{}{request}", crate::backend::jekt_v2::PREFIX)] {
+            let mut inj = enveloped("hello");
+            inj.message = message;
+            assert_eq!(open_envelope(&inj, "lazo", &proved(Some(true), Some(sender_key()))).unwrap_err(), jekt_core::Refusal::UnknownRecipient);
         }
     }
 

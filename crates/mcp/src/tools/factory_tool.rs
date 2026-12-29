@@ -54,7 +54,9 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
         "board", "id", "template", "plan", "name", "slug", "agents", "staff", "patch", "stages_rev", "change_set", "task", "gate", "state", "note", "evidence",
         "quote_of", "on", "minutes", "wake", "stage", "limit", "enforce", "age_limit_s", "reason", "seat",
     ] {
-        if let Some(v) = arguments.get(key).filter(|v| !v.is_null()) {
+        // `wip` clears a limit with an explicit null, so those two nulls are sent.
+        let clears = matches!(key, "limit" | "age_limit_s") && arguments.get("action").and_then(Value::as_str) == Some("wip");
+        if let Some(v) = arguments.get(key).filter(|v| clears || !v.is_null()) {
             body[key] = v.clone();
         }
     }
@@ -68,6 +70,16 @@ fn body_of(self_id: &str, arguments: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wip_sends_a_null_limit_and_other_actions_drop_nulls() {
+        let wip = body_of("me", &json!({ "action": "wip", "stage": "review", "seat": "x", "limit": null, "age_limit_s": null, "reason": null }));
+        assert_eq!(wip.get("limit"), Some(&Value::Null));
+        assert_eq!(wip.get("age_limit_s"), Some(&Value::Null));
+        assert!(wip.get("reason").is_none());
+        let other = body_of("me", &json!({ "action": "bottlenecks", "limit": null }));
+        assert!(other.get("limit").is_none());
+    }
 
     #[test]
     fn every_action_is_in_the_schema() {

@@ -48,8 +48,21 @@ export function forgetWindowKey(): void {
     noneUntil = 0;
 }
 
+/** A host window that has no credential to show: srv's service route is the window's, and the instance key an agent's tools carry is
+ *  not a window's, so the call is not sent with it. The caller's own retry asks the host again. */
+export class WindowCredentialMissingError extends Error {
+    constructor() {
+        super("srv's service route needs the window's credential, which the host has not given this window yet");
+        this.name = "WindowCredentialMissingError";
+    }
+}
+
+/** The headers of a service call. A window whose host can give it a credential shows that and nothing else; a page with no such
+ *  host (a browser signed in by a session) sends what `authHeaders` gives it. */
 function keyed(key: string | null, extra: Record<string, string>): Record<string, string> {
-    return key ? { ...extra, [AUTH_KEY_HEADER]: key } : authHeaders(extra);
+    if (key) return { ...extra, [AUTH_KEY_HEADER]: key };
+    if (getApi()?.getWindowKey) throw new WindowCredentialMissingError();
+    return authHeaders(extra);
 }
 
 /** The credential to send now: a string; null when there is none to wait for; undefined when the host must be asked first. */
@@ -61,13 +74,20 @@ function readyKey(): string | null | undefined {
 }
 
 /**
- * `fetch` for srv's service route: the window credential in the header, or the key the host gave the page where this window has no
- * credential (a browser host signed in by a session). When srv refuses the credential it asks the host again and sends once more, for
- * a srv that was started anew. A request with nothing to wait for is sent at once.
+ * `fetch` for srv's service route: the window credential in the header; a page with no host to give one (a browser signed in by a
+ * session) sends its session as `authHeaders` does. A window whose host has none to give yet is refused here
+ * ({@link WindowCredentialMissingError}), never sent with the instance key. When srv refuses the credential it asks the host again
+ * and sends once more, for a srv that was started anew. A request with nothing to wait for is sent at once.
  */
 export function fetchService(url: string, init: RequestInit & { headers?: Record<string, string> } = {}): Promise<Response> {
     const { headers: extra = {}, ...rest } = init;
-    const send = (key: string | null) => fetch(url, { ...rest, headers: keyed(key, extra) });
+    const send = (key: string | null) => {
+        try {
+            return fetch(url, { ...rest, headers: keyed(key, extra) });
+        } catch (e) {
+            return Promise.reject(e);
+        }
+    };
     const attempt = (key: string | null): Promise<Response> =>
         send(key).then(async (resp) => {
             if (resp?.status !== 401 || key === null) return resp;

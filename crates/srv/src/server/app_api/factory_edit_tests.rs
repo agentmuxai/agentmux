@@ -70,6 +70,44 @@ async fn a_patch_is_one_change_set_that_moves_the_stage_set_and_the_record() {
 }
 
 #[tokio::test]
+async fn a_change_and_its_undo_set_what_is_enforced_and_leave_what_they_do_not_name() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Ship it");
+    let id = board(&state, &slug).id;
+    let enforced = || state.work_store.factory_stage_get(&id, "progress").unwrap().map(|o| o.rules()).unwrap_or_default();
+    let before = enforced();
+    // Set outside the plan, as a `wip` call does.
+    state.work_store.factory_stage_put_seat(&id, "progress", "night-shift", "tess", now_ms()).unwrap();
+
+    let changed = change(&state, &tess, patch(&slug, json!({ "limits": { "progress": { "wip": 2, "enforce": true } } }))).unwrap();
+    let now_has = enforced();
+    assert_eq!((now_has.wip, now_has.enforce, now_has.seat.as_str()), (Some(2), true, "night-shift"));
+
+    undo(&state, &tess, undo_req(&slug, changed["change_set"].as_str().unwrap())).unwrap_or_else(|e| panic!("{}", e.text()));
+    let back = enforced();
+    assert_eq!((back.wip, back.enforce, back.seat.as_str()), (before.wip, before.enforce, "night-shift"));
+}
+
+#[tokio::test]
+async fn an_undo_is_refused_when_a_limit_it_would_put_back_was_edited_since() {
+    let state = test_state();
+    let tess = Actor::agent("tess");
+    let (slug, _) = make(&state, &tess, "software", "Ship it");
+    let id = board(&state, &slug).id;
+    let enforced = || state.work_store.factory_stage_get(&id, "progress").unwrap().map(|o| o.rules()).unwrap_or_default();
+    let changed = change(&state, &tess, patch(&slug, json!({ "limits": { "progress": { "wip": 4, "enforce": true } } }))).unwrap();
+    // As a later `wip` call does.
+    let mut later = enforced();
+    later.wip = Some(9);
+    state.work_store.factory_stage_set_rules(&id, "progress", &later, "tess", now_ms()).unwrap();
+
+    let refused = undo(&state, &tess, undo_req(&slug, changed["change_set"].as_str().unwrap())).err().expect("refused");
+    assert!(refused.text().contains("wip"), "{}", refused.text());
+    assert_eq!(enforced(), later);
+}
+
+#[tokio::test]
 async fn a_change_with_a_stale_stage_revision_is_refused() {
     let state = test_state();
     let tess = Actor::agent("tess");

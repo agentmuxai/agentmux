@@ -26,7 +26,7 @@
         {
             "command": "account.oauth.start",
             "method": "AccountOAuthStartCommand",
-            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean }"
+            "dataType": "{ provider: string; name?: string; clientId?: string; clientSecret?: string; clientMode?: \"byo\" | \"workspace\"; saveClient?: boolean; scopes?: string[]; accountId?: string; replaceGithubUser?: boolean; useBuiltinClient?: boolean; sessionId?: string }"
         },
         {
             "command": "away.confirm",
@@ -47,6 +47,44 @@
         {
             "command": "clearcontainercaches",
             "method": "ClearContainerCachesCommand"
+        },
+        {
+            "command": "contacts.accept",
+            "method": "ContactsAcceptCommand"
+        },
+        {
+            "command": "contacts.block",
+            "method": "ContactsBlockCommand"
+        },
+        {
+            "command": "contacts.ignore",
+            "method": "ContactsIgnoreCommand"
+        },
+        {
+            "command": "contacts.revoke",
+            "method": "ContactsRevokeCommand"
+        },
+        {
+            "command": "contacts.unblock",
+            "method": "ContactsUnblockCommand"
+        },
+        {
+            "command": "contacts.view",
+            "method": "ContactsViewCommand",
+            "send": "data ?? {}"
+        },
+        {
+            "command": "packs.list",
+            "method": "PacksListCommand",
+            "send": "{}"
+        },
+        {
+            "command": "packs.rollback",
+            "method": "PacksRollbackCommand"
+        },
+        {
+            "command": "packs.stage",
+            "method": "PacksStageCommand"
         },
         {
             "command": "session:activity_summary",
@@ -189,6 +227,10 @@
         {
             "command": "sensitive.decide",
             "method": "SensitiveDecideCommand"
+        },
+        {
+            "command": "sensitive.seen",
+            "method": "SensitiveSeenCommand"
         },
         {
             "command": "agent.notice.decide",
@@ -349,6 +391,10 @@
             "method": "AttachmentsCancelCommand"
         },
         {
+            "command": "attachments.clean-up-sent-files",
+            "method": "AttachmentsCleanUpSentFilesCommand"
+        },
+        {
             "command": "attachments.copy-to-workdir",
             "method": "AttachmentsCopyToWorkdirCommand"
         },
@@ -359,6 +405,14 @@
         {
             "command": "attachments.ingest",
             "method": "AttachmentsIngestCommand"
+        },
+        {
+            "command": "attachments.save-as",
+            "method": "AttachmentsSaveAsCommand"
+        },
+        {
+            "command": "attachments.sent-files",
+            "method": "AttachmentsSentFilesCommand"
         },
         {
             "command": "auth.cancel",
@@ -677,6 +731,14 @@
             "method": "FleetCheckLimitsCommand"
         },
         {
+            "command": "supervisor.initiatives",
+            "method": "SupervisorInitiativesCommand"
+        },
+        {
+            "command": "supervisor.save-initiative",
+            "method": "SupervisorSaveInitiativeCommand"
+        },
+        {
             "command": "supervisor.set-mode",
             "method": "SupervisorSetModeCommand"
         },
@@ -739,6 +801,10 @@
         {
             "command": "fs.op.resolve",
             "method": "FsOpResolveCommand"
+        },
+        {
+            "command": "fs.op.running",
+            "method": "FsOpRunningCommand"
         },
         {
             "command": "fs.op.start",
@@ -863,6 +929,10 @@
         {
             "command": "runs.list",
             "method": "RunsListCommand"
+        },
+        {
+            "command": "remotepane.ask",
+            "method": "RemotePaneAskCommand"
         },
         {
             "command": "remotepane.close",
@@ -1077,7 +1147,7 @@
         {
             "command": "kanban.list",
             "method": "KanbanListCommand",
-            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number }",
+            "dataType": "{ board?: string; since?: number; finished_before?: number; finished_before_id?: string; finished_limit?: number; boards_only?: boolean; counts_only?: boolean; needs_tasks?: boolean; index_only?: boolean }",
             "returns": "import(\"@/app/view/kanban/kanban-types\").KanbanBoard"
         },
         {
@@ -1261,7 +1331,7 @@
         {
             "command": "listrecentsessions",
             "method": "ListRecentSessionsCommand",
-            "dataType": "{ limit?: number; identity_id?: string }"
+            "dataType": "{ limit?: number; identity_id?: string; definition_id?: string }"
         },
         {
             "command": "lspsend",
@@ -1390,6 +1460,11 @@
             "send": "{}"
         },
         {
+            "command": "muxbus.unlock_keyring",
+            "method": "MuxBusUnlockKeyringCommand",
+            "send": "{}"
+        },
+        {
             "command": "waveinfo",
             "method": "MuxInfoCommand",
             "send": "null"
@@ -1437,6 +1512,18 @@
         {
             "command": "agent:memory:dream_groups",
             "method": "DreamGroupsCommand"
+        },
+        {
+            "command": "agent:memory:dream_all",
+            "method": "DreamAllCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_plan",
+            "method": "DreamAllPlanCommand"
+        },
+        {
+            "command": "agent:memory:dream_all_stop",
+            "method": "DreamAllStopCommand"
         },
         {
             "command": "agent:memory:dream_now",
@@ -1535,6 +1622,10 @@
         {
             "command": "capture.mask.report",
             "method": "CaptureMaskReportCommand"
+        },
+        {
+            "command": "person.timezone",
+            "method": "PersonTimeZoneCommand"
         },
         {
             "command": "pane.open",
@@ -1646,14 +1737,6 @@
         {
             "command": "pins.adopt",
             "method": "PinsAdoptCommand"
-        },
-        {
-            "command": "pins.ask.answer",
-            "method": "PinsAskAnswerCommand"
-        },
-        {
-            "command": "pins.asks",
-            "method": "PinsAsksCommand"
         },
         {
             "command": "services.ask.answer",
@@ -1971,6 +2054,14 @@
             "method": "SkillGetCommand"
         },
         {
+            "command": "skill.learned.list",
+            "method": "SkillLearnedListCommand"
+        },
+        {
+            "command": "skill.learned.set_archived",
+            "method": "SkillLearnedSetArchivedCommand"
+        },
+        {
             "command": "skill.list",
             "method": "SkillListCommand"
         },
@@ -2036,6 +2127,10 @@
         {
             "command": "history.agent_sessions",
             "method": "HistoryAgentSessionsCommand"
+        },
+        {
+            "command": "history.entry_location",
+            "method": "HistoryEntryLocationCommand"
         },
         {
             "command": "audit.query",
@@ -2290,12 +2385,24 @@
             "method": "IdentityAccountSignedInCommand"
         },
         {
+            "command": "identity.account.set_address",
+            "method": "IdentityAccountSetAddressCommand"
+        },
+        {
             "command": "identity.account.set_failover",
             "method": "IdentityAccountSetFailoverCommand"
         },
         {
             "command": "app.desktop",
             "method": "AppDesktopCommand"
+        },
+        {
+            "command": "lan.computers.list",
+            "method": "LanComputersListCommand"
+        },
+        {
+            "command": "lan.computers.set",
+            "method": "LanComputersSetCommand"
         },
         {
             "command": "viewer.agent-hidden",
@@ -2511,6 +2618,12 @@
         {
             "command": "notifications.notice_set",
             "method": "NotificationsNoticeSetCommand"
+        },
+        {
+            "command": "vault.deepseek_key",
+            "method": "VaultDeepSeekKeyCommand",
+            "dataType": "{ op: \"save\" | \"decline\" | \"request\"; key?: string; request_id?: string }",
+            "returns": "import(\"@/app/view/vault/vault-store\").DeepSeekKeyAnswer"
         }
     ]
 }

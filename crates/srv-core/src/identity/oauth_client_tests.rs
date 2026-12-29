@@ -6,7 +6,7 @@
 //! against in-memory stores and secrets.
 
 use super::*;
-use crate::identity::oauth_tokens::tests::{jwt, oauth_account, MemSecrets};
+use crate::identity::oauth_tokens::tests::{jwt, oauth_account, reply, MemSecrets};
 
 #[test]
 fn pkce_challenge_is_s256_of_verifier() {
@@ -241,6 +241,7 @@ fn ctx(target: FlowTarget, store: &Arc<Store>, extra: &[&str]) -> FlowCtx {
         identity_store: store.clone(),
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     }
 }
 
@@ -257,6 +258,74 @@ fn token_response(email: &str, sub: &str, scope: &str, refresh: Option<&str>) ->
 }
 
 const BASE_GRANT: &str = "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile";
+
+/// A provider that holds its answer to a refresh until `answer` is told to go.
+#[derive(Default)]
+struct HeldHttp {
+    asked: tokio::sync::Notify,
+    answer: tokio::sync::Notify,
+}
+
+impl OAuthHttp for HeldHttp {
+    async fn post_form(&self, _url: &str, _params: &[(&str, String)]) -> Result<oauth_tokens::HttpReply, String> {
+        self.asked.notify_one();
+        self.answer.notified().await;
+        reply(200, serde_json::json!({ "access_token": "at-refreshed", "refresh_token": "rt-refreshed", "expires_in": 3600 }))
+    }
+    async fn get_bearer(&self, _url: &str, _token: &str) -> Result<oauth_tokens::HttpReply, String> {
+        unreachable!("a refresh only posts")
+    }
+}
+
+const EXPIRED: &str = r#"{"access_token":"at-old","refresh_token":"rt-old","expires_at":1}"#;
+
+fn refresh_token_of(secrets: &MemSecrets, id: &str) -> Option<String> {
+    TokenBlob::parse(&secrets.value(id).unwrap()).unwrap().refresh_token.clone()
+}
+
+#[tokio::test]
+async fn a_reconnect_during_a_refresh_keeps_the_new_grant() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let acct = oauth_account("acc-reconnect-race", "google", "cid");
+    store.identity_upsert(&acct).unwrap();
+    let secrets = MemSecrets::with(&acct.id, EXPIRED);
+    let http = HeldHttp::default();
+    let c = ctx(FlowTarget::Existing(acct.clone()), &store, &[]);
+    let response = token_response("me@example.com", "111", BASE_GRANT, Some("rt-new"));
+
+    let (refreshed, reconnected) = tokio::join!(
+        oauth_tokens::access_token_for(&http, &secrets, &store, &store, &acct, None),
+        async {
+            http.asked.notified().await;
+            // The reconnect runs first and has to wait; then the provider answers the refresh.
+            tokio::join!(finish(&c, &secrets, &response), async { http.answer.notify_one() }).0
+        }
+    );
+    refreshed.unwrap();
+    reconnected.unwrap();
+    assert_eq!(refresh_token_of(&secrets, &acct.id).as_deref(), Some("rt-new"));
+}
+
+#[tokio::test]
+async fn a_refresh_drops_its_answer_when_the_stored_grant_changed_meanwhile() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let acct = oauth_account("acc-changed-meanwhile", "google", "cid");
+    store.identity_upsert(&acct).unwrap();
+    let secrets = MemSecrets::with(&acct.id, EXPIRED);
+    let http = HeldHttp::default();
+
+    let (refreshed, ()) = tokio::join!(
+        oauth_tokens::access_token_for(&http, &secrets, &store, &store, &acct, None),
+        async {
+            http.asked.notified().await;
+            let other = r#"{"access_token":"at-other","refresh_token":"rt-other","expires_at":9999999999}"#;
+            secrets.map.lock().unwrap().insert(acct.id.clone(), other.to_string());
+            http.answer.notify_one();
+        }
+    );
+    assert_eq!(refreshed.unwrap().as_str(), "at-other");
+    assert_eq!(refresh_token_of(&secrets, &acct.id).as_deref(), Some("rt-other"));
+}
 
 #[tokio::test]
 async fn a_new_google_account_gets_its_email_scopes_and_client() {
@@ -313,6 +382,48 @@ async fn turning_a_service_on_updates_the_same_account_and_reports_a_partial_gra
     assert_eq!((blob.access_token.as_str(), blob.refresh_token.as_deref()), ("at-1", Some("rt-old")));
 }
 
+/// A name the person gave the account outlives signing in again; one that is only its address follows the address.
+#[tokio::test]
+async fn signing_in_again_keeps_a_saved_display_name() {
+    for (saved, email, want) in [
+        ("Work mail", "me@example.com", "Work mail"),
+        ("me@example.com", "renamed@example.com", "renamed@example.com"),
+        ("", "me@example.com", "me@example.com"),
+    ] {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut acct = oauth_account("acc-named", "google", "cid");
+        acct.context["email"] = serde_json::json!("me@example.com");
+        acct.context["subject"] = serde_json::json!("111");
+        acct.display_name = saved.to_string();
+        store.identity_upsert(&acct).unwrap();
+        let secrets = MemSecrets::with("acc-named", r#"{"access_token":"old","refresh_token":"rt-old","expires_at":1}"#);
+        let c = ctx(FlowTarget::Existing(acct), &store, &[]);
+
+        finish(&c, &secrets, &token_response(email, "111", BASE_GRANT, Some("rt-2"))).await.unwrap();
+
+        let got = store.identity_get("acc-named").unwrap().unwrap().display_name;
+        assert_eq!(got, want, "saved {saved:?}, signed in as {email}");
+    }
+}
+
+/// GitHub and Slack name nobody in the token answer, and the reconnect may be another person.
+#[tokio::test]
+async fn a_reconnect_that_names_nobody_drops_the_typed_address() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let acct = oauth_account("acc-nameless", "google", "cid");
+    store.identity_upsert(&acct).unwrap();
+    store.identity_set_typed_address("acc-nameless", Some(("typed@example.com", None))).unwrap();
+    let secrets = MemSecrets::with("acc-nameless", r#"{"access_token":"old","refresh_token":"rt-old","expires_at":1}"#);
+    let c = ctx(FlowTarget::Existing(store.identity_get("acc-nameless").unwrap().unwrap()), &store, &[]);
+    let mut response = token_response("me@example.com", "111", BASE_GRANT, Some("rt-2"));
+    response.as_object_mut().unwrap().remove("id_token");
+
+    finish(&c, &secrets, &response).await.unwrap();
+
+    let context = store.identity_get("acc-nameless").unwrap().unwrap().context;
+    assert!(context.get("typed_email").is_none(), "{context}");
+}
+
 #[tokio::test]
 async fn a_reconnect_as_someone_else_changes_nothing() {
     let store = Arc::new(Store::open_in_memory().unwrap());
@@ -357,6 +468,7 @@ async fn a_provider_without_an_id_token_still_connects() {
         identity_store: store.clone(),
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     };
     let resp = serde_json::json!({ "access_token": "gho_x", "token_type": "bearer", "scope": "repo,read:org" });
     let OAuthStatus::Success { account_id, email, missing_scopes, .. } = finish(&c, &secrets, &resp).await.unwrap() else { panic!() };
@@ -383,6 +495,7 @@ async fn a_brokered_github_grant_names_who_is_connected_and_is_marked_brokered()
         identity_store: store.clone(),
         open_system_browser: true,
         login_hint: None,
+        session_id: None,
     };
     let resp = serde_json::json!({
         "access_token": "ghu_x", "refresh_token": "ghr_y", "expires_in": 28800,
@@ -668,6 +781,7 @@ async fn a_connect_that_skips_the_system_browser_still_answers_the_url_with_the_
         replace_user: false,
         open_system_browser: false,
         login_hint: Some("me@example.com".into()),
+        session_id: None,
     };
     let (session, _) = start("google", opts, store.clone(), store.clone()).unwrap();
     let mut url = None;
@@ -695,4 +809,35 @@ async fn a_connect_that_finishes_tells_the_windows_whoever_started_it() {
         crate::identity::accounts_changed::tests::announcements() > before,
         "the connect commits the account, so it publishes identityaccounts:changed: no window has to remount to see it"
     );
+}
+
+#[tokio::test]
+async fn a_cancel_that_comes_before_its_flow_is_started_is_kept_and_the_flow_starts_cancelled() {
+    let m = OAuthSessionManager::default();
+    let id = format!("oauth-{}", uuid::Uuid::new_v4());
+    assert!(m.cancel_ahead(&id), "kept for the flow that asks for this id");
+    assert!(matches!(m.poll(&id), Some(OAuthStatus::Failed { error }) if error == "cancelled"));
+    let (got, mut stop) = m.new_session_as(Some(&id), OAuthStatus::Pending);
+    assert_eq!(got, id);
+    assert!(stop.is_stopped(), "the flow sees it before it does anything");
+    stop.stopped().await;
+    assert!(!m.set_status(&id, OAuthStatus::UrlAvailable { auth_url: "https://example.com".into() }), "so no consent page is offered");
+    assert!(!m.begin_commit(&id), "and no account is written");
+}
+
+#[test]
+fn a_session_takes_the_callers_id_only_when_it_is_well_formed_and_free() {
+    let m = OAuthSessionManager::default();
+    let id = format!("oauth-{}", uuid::Uuid::new_v4());
+    let (first, stop) = m.new_session_as(Some(&id), OAuthStatus::Pending);
+    assert_eq!(first, id);
+    assert!(!stop.is_stopped());
+    let (second, _) = m.new_session_as(Some(&id), OAuthStatus::Pending);
+    assert_ne!(second, id, "an id in use is never shared");
+    for bad in ["s1", "oauth-", "oauth-not-a-uuid", ""] {
+        assert_ne!(m.new_session_as(Some(bad), OAuthStatus::Pending).0, bad);
+        assert!(!m.cancel_ahead(bad), "{bad:?} is not an id that can be kept");
+    }
+    assert!(m.cancel_ahead(&id), "a running session is cancelled as before");
+    assert!(matches!(m.poll(&id), Some(OAuthStatus::Failed { .. })));
 }

@@ -42,8 +42,8 @@ pub(super) struct Turn<'a> {
 
 /// Re-read the spawn config from block metadata.
 pub(super) fn spawn_base(block: &Block) -> SpawnBase {
-    // The pane saved the CLI's path when it was opened; an upgrade may have moved the pin since, so the path is refreshed.
-    let cli_command = crate::backend::cli_saved_path::refresh_saved_cli(&crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude"));
+    // The path the pane saved when it was opened; the controller starts the CLI this AgentMux pins in its place.
+    let cli_command = crate::backend::obj::meta_get_string(&block.meta, "cmd", "claude");
     let cli_args: Vec<String> = match block.meta.get("cmd:args") {
         Some(serde_json::Value::Array(arr)) => arr
             .iter()
@@ -60,14 +60,9 @@ pub(super) fn spawn_base(block: &Block) -> SpawnBase {
     // A pane stored without --model/--effort (saved before the launch fixes, or
     // written by a path that forgot) would spawn on the CLI default; fill what
     // its `agent:runtime` says. Never overrides a flag already there.
-    // A container agent's turns are one-shot and read `cmd:args` again each time; its runtime picker records the
-    // choice in `agent:runtime` alone, so the model and effort stored at launch must not outrank it.
-    let cli_args = if crate::backend::runtime_adapter::RuntimeKind::of_block_meta(&block.meta).is_container() {
-        crate::backend::agent_runtime::runtime_over_stale_flags(&block.meta, cli_args)
-    } else {
-        cli_args
-    };
-    let cli_args = crate::backend::agent_runtime::with_runtime_flags(&block.meta, cli_args);
+    // A container agent's runtime picker records the choice in `agent:runtime` alone, so what was stored at launch
+    // must not outrank it (`turn_flags`).
+    let cli_args = crate::backend::agent_runtime::turn_flags(&block.meta, cli_args);
     let working_dir = crate::backend::obj::meta_get_string(&block.meta, "cmd:cwd", "");
     SpawnBase { cli_command, cli_args, working_dir }
 }
@@ -115,7 +110,10 @@ pub(super) async fn gated_spawn_env(
         None => {
             let uid = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
             let name = crate::backend::obj::meta_get_string(&block.meta, "agentName", "");
-            match crate::backend::agent_admission::handed_over_check(&mstore, &uid, &name) {
+            // Nor has it one against a second pane of this AgentMux, which it is asked for a turn that starts a process.
+            let starts = ctrl.get_runtime_status().shellprocstatus != blockcontroller::STATUS_RUNNING;
+            let elsewhere = || starts.then(|| blockcontroller::one_live_pane::refusal(&mstore, block_id, &block.meta)).flatten();
+            match crate::backend::agent_admission::handed_over_check(&mstore, &uid, &name).or_else(elsewhere) {
                 Some(refusal) => Err(refusal),
                 None => Ok(()),
             }
@@ -142,6 +140,9 @@ pub(super) async fn gated_spawn_env(
 /// Show a refusal that happened before any process ran in the pane: the raw frame in the output log, plus the
 /// classified failure the recovery row reads.
 pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &str) {
+    if !crate::server::carried_messages::is_news(message) {
+        return;
+    }
     let AgentTurnDeps { mstore, broker, filestore_gate, event_bus_gate, .. } = deps.clone();
     let error_frame = serde_json::json!({
         "type": "result",
@@ -157,18 +158,17 @@ pub(super) fn surface_refusal(deps: &AgentTurnDeps, block_id: &str, message: &st
     // the agent's global zone: a pane with an agentId reads
     // that on reload, so without it the frame still vanished
     // (Phase 5a-3c).
-    // A pane bound with Open here is refused once and answers it with Move here: that refusal is
-    // left out of its history (open_here_mark.rs) and reaches the recovery row below all the same.
-    if !crate::backend::open_here_mark::expected_for_block(&mstore, block_id, message) {
+    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
+    if !blockcontroller::one_live_pane::only_in_the_notice(message) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(mstore.clone()),
             &block_id,
         );
-        crate::backend::blockcontroller::shell::handle_append_block_file(
+        // As a note: the agent may be running elsewhere (one reason to refuse), with a reply still streaming.
+        crate::backend::transcript::append::append_note_line(
             &broker,
             &block_id,
-            crate::backend::blockcontroller::subprocess::SUBPROCESS_OUTPUT_SUBJECT,
-            format!("{error_frame}\n").as_bytes(),
+            &error_frame,
             Some(&filestore_gate),
             global_zone.as_deref(),
         );
@@ -210,7 +210,7 @@ pub(super) async fn prepare_attachments(
     // stream-json path also gets images and short PDFs inline. A container
     // agent can't reach a host path, so its copies are rehomed into the
     // pane's working folder (the host side of its workspace bind mount,
-    // narko #198 piece 2) and the list points there instead.
+    // niche #198 piece 2) and the list points there instead.
     let mut inline_images: Vec<serde_json::Value> = Vec::new();
     let mut image_paths: Vec<String> = Vec::new();
     let message = if attachments.is_empty() {
@@ -311,7 +311,7 @@ pub(crate) fn attachment_destination(block: &Block) -> Result<Option<String>, &'
 const CONTAINER_ATTACHMENTS_SUBDIR: &str = ".agentmux-attachments";
 
 /// Copy each resolved attachment's send-copy from its host path into `host_cwd` (the pane's working
-/// folder) and point it at the container-side path instead (narko #198 piece 2): a container agent can
+/// folder) and point it at the container-side path instead (niche #198 piece 2): a container agent can
 /// open a file under its workspace mount, never a bare host path. The copy keeps the exact trailing path
 /// [`id_bearing_suffix`] finds — `<sha256>.…` for an image/derived file, `named/<sha256>/<realname>` for
 /// any other kind — the same two shapes the composer's reload parser (`ID_RE`, `attached-images.ts`) and
@@ -348,6 +348,10 @@ pub(crate) fn rehome_for_container(
         item.path = std::path::PathBuf::from(container_path);
         item.note = item.note.map(|note| rehome_text_companion(&note, &workdir, &container_root));
         rehomed.push(item);
+    }
+    // The copies are for the agent to read, never part of the project.
+    if !rehomed.is_empty() {
+        crate::backend::git_exclude::keep_out_of_git(std::path::Path::new(host_cwd), &[CONTAINER_ATTACHMENTS_SUBDIR]);
     }
     (rehomed, missing)
 }
@@ -491,12 +495,57 @@ pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &cra
     blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
 }
 
+/// Whether a turn may start in this pane, asked before anything is prepared for it. What it answers is held until the turn runs.
+pub(super) fn may_start(
+    deps: &AgentTurnDeps,
+    ctrl: &Arc<dyn blockcontroller::Controller>,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<Option<blockcontroller::one_live_pane::Claim>, String> {
+    refuse_retired_harness(deps, block_id, meta)?;
+    refuse_sealed_env(deps, block_id, meta)?;
+    claim_turn(deps, ctrl, block_id, meta)
+}
+
+/// For an agent that runs one process per turn: the agent is this pane's until the turn has its process. Preparing one can take
+/// minutes (a container), and a message in a second pane of the agent must not start another meanwhile.
+fn claim_turn(
+    deps: &AgentTurnDeps,
+    ctrl: &Arc<dyn blockcontroller::Controller>,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<Option<blockcontroller::one_live_pane::Claim>, String> {
+    if ctrl.controller_type() != blockcontroller::BLOCK_CONTROLLER_SUBPROCESS {
+        return Ok(None);
+    }
+    blockcontroller::one_live_pane::claim_turn(&deps.mstore, block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
+}
+
+/// Whether the agent is leaving pane `block_id`, and the message is kept to go with it. A continuation of the Supervisor is not:
+/// it is dropped.
+pub(super) fn goes_with_its_agent(block_id: &str, message: &str, from: &crate::backend::message_origin::MessageOrigin, files: &[AttachmentRef], resend: bool) -> Result<bool, String> {
+    refuse_dropped_continuation(from, block_id)?;
+    Ok(crate::server::leaving_pane::keep(block_id, message, from, files, None, resend))
+}
+
+/// A continuation of the Supervisor is looked at once more after the awaits that prepare a turn (the spawn environment, a
+/// container runtime), just before it is dispatched: when the pane was turned off or taken over meanwhile, or its agent is
+/// on its way to another pane, it is dropped with `NO_LONGER_WANTED`, which the Supervisor settles without a notice. Any other message goes on.
+pub(super) fn refuse_dropped_continuation(from: &crate::backend::message_origin::MessageOrigin, block_id: &str) -> Result<(), String> {
+    let supervisor = from.kind == crate::backend::blockcontroller::health::TriggerKind::Supervisor;
+    if supervisor && (crate::server::leaving_pane::is_leaving(block_id) || !crate::backend::supervisor::watcher::continuation_wanted(block_id)) {
+        return Err(crate::backend::supervisor::send_gate::NO_LONGER_WANTED.to_string());
+    }
+    Ok(())
+}
+
 /// Dispatch to a per-turn subprocess controller (a host CLI, or a Docker exec for a container agent).
 pub(super) async fn dispatch_subprocess(
     turn: Turn<'_>,
     subprocess_ctrl: &blockcontroller::subprocess::SubprocessController,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
+    let from = turn.from.clone();
     let Turn { deps, block, block_id, base, mut env_vars, session_id_field, message, message_id, joins_turn, record, .. } = turn;
     let SpawnBase { cli_command, cli_args, working_dir } = base;
     let AgentTurnDeps { mstore, container_manager, broker, filestore_gate, .. } = deps.clone();
@@ -530,6 +579,8 @@ pub(super) async fn dispatch_subprocess(
         RuntimeKind::Host => RuntimeKind::Host.adapter(),
         RuntimeKind::Container => {
             let cm = runtime_for_turn(deps, block_id).await?;
+            // Acquiring the runtime can take minutes: the person may have turned the Supervisor off meanwhile.
+            refuse_dropped_continuation(&from, block_id)?;
             // Starting the container takes minutes the first time, so it runs in the turn's own task: this
             // handler is dropped after five seconds. The pre-start builds the same one.
             let adapter = super::container_turn::container_adapter_for_block(
@@ -578,7 +629,7 @@ pub(super) async fn dispatch_subprocess(
 }
 
 /// Register the agent with the cloud subscriber and the reactive handler, so cloud-injected messages reach it.
-pub(super) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: &str, turn_agent_id: Option<&str>, turn_uid: Option<&str>) {
+pub(crate) fn register_turn_agent(block: &Block, block_id: &str, local_web_url: &str, turn_agent_id: Option<&str>, turn_uid: Option<&str>) {
     // Register with cloud subscriber + reactive handler so cloud-injected
     // messages (e.g. GitHub PR review notifications) reach this agent.
     // Uses agentName (the logical display name, e.g. "smike") as the name
@@ -676,10 +727,19 @@ pub(super) fn dispatch_app_server(
     app_server_ctrl: &blockcontroller::app_server_controller::AppServerController,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
+    // A no-op while its process runs. Without one (it ended, or its pane was closed for another) the message starts it.
+    blockcontroller::Controller::start(app_server_ctrl, turn.block.meta.clone(), None, false).inspect_err(|e| surface_if_elsewhere(&turn, e))?;
     let hint = ArmedJoinHint::arm(turn.joins_turn, tracker);
     app_server_ctrl.send_message_from(turn.message, turn.image_paths, turn.message_id.is_some(), Some(&turn.record))?;
     hint.keep();
     Ok(())
+}
+
+/// A start refused because another pane got there first is told in the pane, like the check before the turn.
+fn surface_if_elsewhere(turn: &Turn<'_>, refusal: &str) {
+    if blockcontroller::persistent::is_held_elsewhere_error(refusal) {
+        surface_refusal(turn.deps, turn.block_id, refusal);
+    }
 }
 
 /// ACP agents (Copilot, OpenClaw, Pi) and Muse Code (MSP): the message
@@ -691,7 +751,7 @@ pub(super) fn dispatch_session_agent(
     acp_ctrl: &dyn blockcontroller::session_agent::SessionAgent,
     tracker: Option<Arc<crate::backend::blockcontroller::health::TurnActivityTracker>>,
 ) -> Result<(), String> {
-    acp_ctrl.ensure_started(turn.block.meta.clone())?;
+    acp_ctrl.ensure_started(turn.block.meta.clone()).inspect_err(|e| surface_if_elsewhere(&turn, e))?;
     let hint = ArmedJoinHint::arm(turn.joins_turn, tracker);
     acp_ctrl.send_message(turn.message, turn.message_id.as_deref(), Some(&turn.record))?;
     hint.keep();

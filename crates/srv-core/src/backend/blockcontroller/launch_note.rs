@@ -65,14 +65,16 @@ pub(crate) fn launch_of(block_id: &str) -> Option<Launch> {
     notes().lock().unwrap().get(block_id).cloned()
 }
 
-/// A session id the pane's provider just reported: one segment per id, never a second for the same one. Called by
+/// A session id the pane's provider just reported: a segment each time it changes, none for the one already latest. Called by
 /// `persist_session_id` after the id is saved.
 pub(crate) fn record_session(store: &Store, block_id: &str, sid: &str) {
     if sid.is_empty() {
         return;
     }
     let (Some(launch), Some(gfs)) = (launch_of(block_id), crate::backend::agent_session::global_transcript_store()) else { return };
-    if segs::segments(gfs, &launch.agent_uid).iter().any(|s| s.start.provider_session_id.as_deref() == Some(sid) && s.start.provider == launch.provider) {
+    // Compared with the harness's latest only: an agent that goes back to an earlier session records it again, so the
+    // newest segment of a harness is always the session it resumes (the sweep relies on it).
+    if segs::segments(gfs, &launch.agent_uid).iter().rev().find(|s| s.start.provider == launch.provider).is_some_and(|s| s.start.provider_session_id.as_deref() == Some(sid)) {
         return;
     }
     let meta = store.get::<crate::backend::obj::Block>(block_id).ok().flatten().map(|b| b.meta).unwrap_or_default();

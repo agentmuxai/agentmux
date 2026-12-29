@@ -63,7 +63,7 @@ pub struct WsReceivers {
 }
 
 /// One lane's drops, for the log: a full lane drops one event per publish, so a stalled window
-/// logged 768 lines a minute (narko, 0.60.6) while saying neither which lane nor which event.
+/// logged 768 lines a minute (niche, 0.60.6) while saying neither which lane nor which event.
 #[derive(Default)]
 struct LaneCount {
     since_warn: AtomicU64,
@@ -219,6 +219,11 @@ impl EventBus {
     pub fn unregister_ws(&self, conn_id: &str) {
         let mut watches = self.watches.lock().unwrap();
         watches.remove(conn_id);
+    }
+
+    /// Whether a WebSocket connection with this id is still registered for events.
+    pub fn is_ws_registered(&self, conn_id: &str) -> bool {
+        self.watches.lock().unwrap().contains_key(conn_id)
     }
 
     /// Check if any connections exist for a given window/tab ID.
@@ -486,11 +491,13 @@ mod tests {
         let bus = EventBus::new();
         let _rx = bus.register_ws("conn-1", "tab-1");
         assert_eq!(bus.connection_count(), 1);
+        assert!(bus.is_ws_registered("conn-1"));
         assert!(bus.has_connections_for("tab-1"));
         assert!(!bus.has_connections_for("tab-2"));
 
         bus.unregister_ws("conn-1");
         assert_eq!(bus.connection_count(), 0);
+        assert!(!bus.is_ws_registered("conn-1"));
         assert!(!bus.has_connections_for("tab-1"));
     }
 
@@ -713,7 +720,7 @@ mod tests {
 
     /// A stalled window: the priority lane fills and every later event is dropped. The window
     /// must be able to learn it missed them (`take_unreported`), and the log must not carry one
-    /// line per dropped event (narko logged 768 a minute).
+    /// line per dropped event (niche logged 768 a minute).
     #[test]
     fn a_full_priority_lane_is_counted_so_the_window_can_be_told() {
         let bus = EventBus::new();

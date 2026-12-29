@@ -587,6 +587,7 @@ fn activity_row(ts: u64, kind: &str, summary: &str) -> ActivityRow {
         outcome: None,
         ms: None,
         cost: None,
+        turn_usd: false,
         channel: Some("dev".into()),
     }
 }
@@ -725,7 +726,7 @@ fn half(ts: u64, msg: &str, sent: bool) -> AuditLogEntry {
         request_id: msg.into(),
         tier: Some("host".into()),
         trust: (!sent).then(|| "host-verified".to_string()),
-        host: Some("narko".into()),
+        host: Some("niche".into()),
         channel: Some("dev".into()),
         version: Some("0.60.16".into()),
         ..audit_entry(ts, "Korp", "Opaz")
@@ -745,7 +746,7 @@ fn the_sent_and_delivered_lines_of_a_message_are_one_row_with_both_times_and_a_p
     for e in &whole {
         let p = e.provenance.as_ref().unwrap();
         assert_eq!((p.sent_ms, p.sent_only, p.tier.as_deref(), p.trust.as_deref()), (Some(e.ts_ms - 3), None, Some("host"), Some("host-verified")));
-        assert_eq!((p.host.as_deref(), p.channel.as_deref(), p.version.as_deref()), (Some("narko"), Some("dev"), Some("0.60.16")));
+        assert_eq!((p.host.as_deref(), p.channel.as_deref(), p.version.as_deref()), (Some("niche"), Some("dev"), Some("0.60.16")));
     }
     let (mut seen, mut cursor) = (Vec::new(), None);
     loop {
@@ -787,7 +788,7 @@ fn old_lines_read_as_before_and_say_their_tier_only_where_they_prove_it() {
 #[test]
 fn totals_count_the_activity_rows_the_kinds_ask_for_and_carry_on_as_a_day_file_grows() {
     use crate::backend::rpc_types::AuditCost;
-    let measured = |input, output| Some(AuditCost { input, cache_read: 0, output, cache_write: None, usd: None, basis: "measured".into() });
+    let measured = |input, output| Some(AuditCost { input, cache_read: 0, output, cache_write: None, usd: None, usd_missing: None, basis: "measured".into() });
     let mut turn = activity_row(T0 + 1_000, "turn", "turn ended (success)");
     turn.cost = measured(100, 50);
     let a = Activity::new(&[activity_row(T0, "tool", "Bash cargo test"), turn], None);
@@ -811,6 +812,27 @@ fn totals_count_the_activity_rows_the_kinds_ask_for_and_carry_on_as_a_day_file_g
 ", serde_json::to_string(&next).unwrap()).as_bytes()).unwrap();
     let grown = totals(None);
     assert_eq!((grown.entries, grown.input, grown.output), (3, 300, 50));
+}
+
+/// Ten turns of one dollar each. A row of an earlier version holds the session's total so far as its dollars, and no mark.
+#[test]
+fn only_a_row_marked_as_the_turns_own_has_dollars_and_they_add_up_to_what_was_spent() {
+    use crate::backend::rpc_types::AuditCost;
+    let turn = |n: u64, usd: f64, own: bool| {
+        let mut row = activity_row(T0 + n * 10, "turn", "turn ended (success)");
+        row.cost = Some(AuditCost { input: 1, cache_read: 0, output: 1, cache_write: None, usd: Some(usd), usd_missing: None, basis: "measured".into() });
+        row.turn_usd = own;
+        row
+    };
+    let ask = || AuditQueryReq { kinds: kinds(&["turn"]), totals: Some(true), ..Default::default() };
+    let old: Vec<ActivityRow> = (1..=10).map(|n| turn(n, n as f64, false)).collect();
+    assert!(!serde_json::to_string(&old[0]).unwrap().contains("turn_usd"), "an old row's line has no mark");
+    let a = Activity::new(&old, None).run(ask()).unwrap();
+    assert_eq!((a.totals.as_ref().unwrap().usd, a.totals.as_ref().unwrap().input), (None, 10), "the tokens stay");
+    assert!(a.entries.iter().all(|e| e.cost.as_ref().unwrap().usd_missing.as_deref() == Some("older_row")), "and each says why");
+
+    let new: Vec<ActivityRow> = old.into_iter().chain((11..=20).map(|n| turn(n, 1.0, true))).collect();
+    assert_eq!(Activity::new(&new, None).run(ask()).unwrap().totals.unwrap().usd, Some(10.0));
 }
 
 #[test]

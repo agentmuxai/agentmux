@@ -93,6 +93,8 @@ describe("a card with a countdown", () => {
         vi.setSystemTime(NOW + 12_400);
         vi.advanceTimersByTime(250);
         expect(screen.getByRole("timer").textContent).toContain("Starts in 0:18");
+        // On Stop too, which a pane with room for nothing else still shows; not in the button's name.
+        expect(screen.getByRole("button", { name: "Stop it" }).textContent).toBe("Stop it 0:18");
     });
 
     it.each([
@@ -121,6 +123,16 @@ describe("a card with a countdown", () => {
         expect(screen.getByRole("timer").textContent).toContain("Goes ahead in");
     });
 
+    it("an import card does not say something starts: nothing does", () => {
+        onEvent!({ ...CARD, id: "n5", kind: "import", headline: "Posa is importing an agent, Wanderer" });
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        expect(screen.getByRole("button", { name: "Allow now" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Start now" })).toBeNull();
+        expect(screen.getByRole("timer").textContent).toContain("Goes ahead in");
+    });
+
     it("a Move in card waits for an answer: no Always, no 'goes ahead' on a timeout", () => {
         onEvent!({ ...CARD, id: "n3", kind: "move_in", headline: "Move in: import 3 sessions", always_label: "" });
         const r = requestOf("agent-notice")!;
@@ -133,6 +145,20 @@ describe("a card with a countdown", () => {
         expect(timer).not.toContain("Goes ahead in");
     });
 
+    it("a send-mail card waits for an answer too: silence is a no", () => {
+        onEvent!({ ...CARD, id: "n4", kind: "google_send", headline: "Posa wants to send an email", always_label: "" });
+        const r = requestOf("agent-notice")!;
+        const Card = r.Component;
+        render(() => <Card {...r.props} close={vi.fn()} />);
+        expect(screen.queryByRole("button", { name: /Always/ })).toBeNull();
+        const timer = screen.getByRole("timer").textContent!;
+        expect(timer).toContain("silence is a no");
+        expect(timer).not.toContain("Goes ahead in");
+        // The buttons say what they do to the mail.
+        expect(screen.getByRole("button", { name: "Send" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Don't send" })).toBeTruthy();
+    });
+
     it("shows a failed answer and stays", async () => {
         onEvent!(CARD);
         const r = requestOf("agent-notice")!;
@@ -142,6 +168,8 @@ describe("a card with a countdown", () => {
         decide.mockRejectedValue(new Error("FORBIDDEN: not the window"));
         fireEvent.click(screen.getByRole("button", { name: "Stop it" }));
         expect(await screen.findByText("FORBIDDEN: not the window")).toBeTruthy();
+        // Not in the text, which scrolls and may show one line only.
+        expect(screen.getByRole("alert").closest(".agent-notice-body")).toBeNull();
         expect(close).not.toHaveBeenCalled();
     });
 
@@ -307,6 +335,17 @@ describe("two agents stopped from messaging each other with nobody to tell", () 
         render(() => <Line {...r.props} close={vi.fn()} />);
         expect(screen.getByText(/sent each other 12 messages/)).toBeTruthy();
         expect(screen.getByRole("button", { name: "Dismiss" })).toBeTruthy();
+    });
+});
+
+describe("a saved sign-in that could not be read at launch", () => {
+    it("stays in the pane, named by what it is about, and goes when a later launch reads it", () => {
+        const shut: NoticeView = { ...LINE, id: "signin-b1-a1", kind: "signin", headline: "AgentMux could not read the saved key of work", body: "", quote: "" };
+        onEvent!(shut);
+        vi.advanceTimersByTime(LINE_SHOWN_MS * 10);
+        expect(paneRequests.of("b1").map((r) => r.summary)).toEqual(["Saved sign-in not read"]);
+        onEvent!({ ...shut, status: "cleared" });
+        expect(paneRequests.of("b1")).toEqual([]);
     });
 });
 

@@ -626,6 +626,13 @@
     color: var(--secondary-text-color);
     @include mixins.truncate;
 
+    // A message (what a job did, an error) is read whole, so it wraps in a narrow pane. The folder's summary
+    // keeps to one line.
+    .files-status-message {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
     .files-status-error {
         color: var(--error-text-color);
     }

@@ -36,12 +36,16 @@ impl PersistentSubprocessController {
     /// update and this write, so no concurrent sender or watchdog tick can
     /// slip between them.
     ///
+    /// `whose`: who the message is from and when it expires, for one that is not
+    /// to be lost when the process ends before it began with it (`cli_native::sent`).
+    ///
     /// On success the line is also tracked into the current generation's
     /// resume retry batch, so every write site (the send path and the
     /// watchdog) gets it without having to remember to.
     pub(super) fn try_write_stdin_locked(
         inner: &mut PersistentInner,
         line: &str,
+        whose: Option<(&RecordOrigin, Option<i64>)>,
     ) -> Result<(), String> {
         // reagentx P1 on PR #2360 (sixth review pass, round 7):
         // `spawn_process` sets `stdin_tx` synchronously, well before the
@@ -73,8 +77,13 @@ impl PersistentSubprocessController {
             .stdin_tx
             .as_ref()
             .ok_or("persistent process not running")?;
-        tx.try_send(line.to_string())
-            .map_err(|e| format!("stdin send failed: {e}"))?;
+        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms));
+        tx.try_send(kept.clone().unwrap_or_else(|| line.to_string())).map_err(|e| {
+            if let Some(kept) = &kept {
+                inner.sent.not_sent(kept);
+            }
+            format!("stdin send failed: {e}")
+        })?;
         // codex P1 + reagent P1 on PR #3523, found independently by both:
         // track this into the CURRENT generation's retry batch, exactly as
         // `send_message`'s `DeliverDirect` branch does. That fix covered the
@@ -290,7 +299,7 @@ impl PersistentSubprocessController {
             let can_join = self.health_monitor.is_active_turn()
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
-            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line).is_ok();
+            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
             if !joined {
                 crate::backend::reactive::held_notes::hold(&self.block_id, key, text);
             }
@@ -413,7 +422,7 @@ impl PersistentSubprocessController {
                 );
                 continue;
             }
-            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line) {
+            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line, Some((&head.record, head.expires_at_ms))) {
                 tracing::warn!(
                     block_id = %block_id,
                     error = %e,
@@ -640,24 +649,23 @@ impl PersistentSubprocessController {
     /// therefore not yet visible — surfacing "N waiting" is a UI question
     /// tracked as spec §8 Q3.
     pub(super) fn append_delivered_message(&self, json_str: &str, record: &RecordOrigin) {
-        let Some(ref broker) = self.broker else { return };
+        if self.broker.is_none() {
+            return;
+        }
         // A line with inline images is stored without their base64, as
         // `persist_message_to_blockfile` stores one.
         let json_str = &*crate::backend::attachments::prompt::persisted_line(json_str);
         let global_zone =
             crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
-        // A paired device's message is stored with who sent it
-        // (`viewer::origin`); the agent's stdin got it without.
-        let stamped = crate::backend::viewer::origin::stamp(&self.block_id, json_str.as_bytes())
-            .and_then(|l| String::from_utf8(l).ok());
-        // Then where it came from and the notes that went with it.
-        let stored = crate::backend::message_origin::stamp_line(stamped.as_deref().unwrap_or(json_str), record);
-        crate::backend::transcript::append::append_output_line(
-            broker,
+        // Stored as srv's record of a message no pane typed: who sent it (a paired device among them; the
+        // agent's stdin got it without), where it came from and the notes that went with it, signed.
+        crate::backend::transcript::append::persist_injected_user_line(
+            self.broker.as_deref(),
             &self.block_id,
-            &stored,
+            format!("{json_str}\n").as_bytes(),
             self.filestore.as_ref(),
             global_zone.as_deref(),
+            Some(record),
         );
     }
 
@@ -1003,17 +1011,45 @@ impl PersistentSubprocessController {
             tracing::info!(block_id = %block_id, tool_use_id = %tool_use_id, tool_name = %tool_name, "tool-permission request parked; awaiting user decision");
         } else {
             // Auto-allow every other tool (preserve today's bypass UX).
-            let resp = serde_json::json!({
-                "type": "control_response",
-                "response": {
-                    "subtype": "success",
-                    "request_id": request_id,
-                    "response": { "behavior": "allow", "updatedInput": input }
-                }
-            });
-            Self::push_stdin(inner, resp.to_string());
+            Self::push_stdin(inner, auto_allow_response(&request_id, input));
         }
     }
+
+    /// The answer to a permission request srv grants by itself. `None` for any other line, and for a request that is
+    /// parked for the person (AskUserQuestion, or a tool sent to the decision panel).
+    pub(super) fn auto_allow_answer(line: &str) -> Option<String> {
+        if !line.contains("\"control_request\"") {
+            return None;
+        }
+        let parsed: serde_json::Value = serde_json::from_str(line).ok()?;
+        if parsed.get("type")?.as_str()? != "control_request" {
+            return None;
+        }
+        let req = parsed.get("request")?;
+        if req.get("subtype")?.as_str()? != "can_use_tool" {
+            return None;
+        }
+        let tool_name = req.get("tool_name").and_then(|v| v.as_str()).unwrap_or("");
+        if tool_name == "AskUserQuestion" || should_route_to_decision_panel(tool_name) {
+            return None;
+        }
+        let request_id = parsed.get("request_id").and_then(|v| v.as_str()).unwrap_or("");
+        let input = req.get("input").cloned().unwrap_or_else(|| serde_json::json!({}));
+        Some(auto_allow_response(request_id, input))
+    }
+}
+
+/// The `control_response` line that allows a tool call with the input it asked for.
+fn auto_allow_response(request_id: &str, input: serde_json::Value) -> String {
+    serde_json::json!({
+        "type": "control_response",
+        "response": {
+            "subtype": "success",
+            "request_id": request_id,
+            "response": { "behavior": "allow", "updatedInput": input }
+        }
+    })
+    .to_string()
 }
 
 /// The warn-level lines one dead-air fallback logs: re-delivered, stdin send

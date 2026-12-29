@@ -11,7 +11,7 @@
  * on its own is a different payload (`pane-tab-tearoff.ts`) and moves just
  * that tab.
  *
- * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md
+ * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19
  */
 
 import { WorkspaceService } from "@/app/store/services";
@@ -27,6 +27,12 @@ import { Logger } from "@/util/logger";
 export interface PaneTearOff {
     blockId: string;
     members: string[];
+}
+
+/** What the host's drag session carries for a dragged pane: the visible block, and every tab's block when
+ *  there is more than one, so the window it is dropped on moves the whole pane. */
+export function paneDragPayload(pane: PaneTearOff): { blockId: string; members?: string[] } {
+    return pane.members.length > 1 ? { blockId: pane.blockId, members: pane.members } : { blockId: pane.blockId };
 }
 
 /** The tear-off a `"tile"` drag of `node` stands for, or null when the node

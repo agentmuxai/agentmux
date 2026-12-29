@@ -11,7 +11,7 @@
  * locked out of Muse Code; the notice still asks.
  */
 
-import { isWindows } from "@/util/platformutil";
+import { srvOnWindows } from "@/app/store/srv-info";
 import { createSignal } from "solid-js";
 import { readMuseSandboxState, type MuseSandboxState } from "./muse-sandbox-state";
 
@@ -64,12 +64,12 @@ export function watchMuseSandboxUntilReady(): () => void {
 
 /** Whether Create waits for the setup: Windows, and the check says it is still to be done (or is still being read). */
 export function museSandboxBlocksCreate(): boolean {
-    return isWindows() && (state() === "setup_required" || state() === "checking");
+    return srvOnWindows() && (state() === "setup_required" || state() === "checking");
 }
 
 /** Whether the Muse Code entry should say "Setup needed": Windows, and the check says the setup is still to be done. */
 export function museSandboxSetupNeeded(): boolean {
-    return isWindows() && state() === "setup_required";
+    return srvOnWindows() && state() === "setup_required";
 }
 
 /** Test seam: put the state back where a fresh app starts. */

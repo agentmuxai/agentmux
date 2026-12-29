@@ -245,6 +245,7 @@ The action is **Move these agents to another signed-in account**, done by a new 
   1. clear `agent:last_failure`;
   2. notify `held_jekt_wake()`;
   3. if no held message is waiting for it and it holds a claimed Kanban task, give it one `[AgentMux]` note: "Your account's usage limit has reset. Continue with #163."
+- **An agent that a restart left stopped** because its account was out of quota has no process to wake. `restart_resume` remembers those it left for that reason alone, and starts them when the limit is cleared (`start_after_limit`), before the note.
 - **Limits.** One wake per `resets_at_ms` value. A limit hit again records a new failure and a new reset.
 - **Verified: it doesn't.** In 2,563 usage-limit errors in stored Claude Code transcripts, none was followed by the agent carrying on without a new message from a person or AgentMux. So the wake is needed, all three steps stay.
 - **Where.** `backend/limit_wake.rs`. `persist_last_failure` schedules the wake when it stores a usage limit with a reset; `install` rebuilds the schedule from block meta at start. The held-message check reads the held-jekt table by the agent's uid; the claimed tasks are the agent's claimed Kanban tasks (up to 3 named, titles quoted).

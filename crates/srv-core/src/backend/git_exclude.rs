@@ -1,7 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Keeps the startup files AgentMux writes for an agent out of the commits of the folder they are written into.
+//! Keeps the files AgentMux writes for an agent out of the commits of the folder they are written into: the startup
+//! files (below), the skill, command and settings files it makes, its own records, and a container agent's attachments.
 //!
 //! An agent's working folder can be a git repository, and the startup file AgentMux composes for it (`CLAUDE.md`
 //! and the other harnesses' equivalents, or `.claude/AGENTMUX_MEMORY.md` beside a `CLAUDE.md` that is the
@@ -11,13 +12,17 @@
 //! file. A file the project already tracks stays tracked, as an exclude entry does not apply to it.
 //!
 //! The check is made at every write, so a folder that becomes a repository after the file was first written is
-//! covered by the next launch. It looks for the repository from the folder upward, as git does, and understands a
-//! linked worktree or a submodule (`.git` a file that points to the real git folder). It is best effort: a folder
-//! that is no repository is left alone, and a failure to write the exclude is logged and never stops a launch.
+//! covered by the next launch. It looks for the repository from the folder upward, as git does, and writes only inside
+//! that repository: a `.git` file is followed for a linked worktree its repository points back to and for a submodule of
+//! a repository above it, when no container agent can write the folder holding it. It is best effort: any other folder
+//! is left alone, and a failure to write the exclude is logged and never stops a launch.
 
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+
+use crate::backend::claude_layout::{linked_worktree_git_dir, pointed_git_dir, real_path};
+use crate::backend::fs_ops::container_folders::written_by_a_container_agent;
 
 /// How far above the folder the repository is looked for.
 const MOST_PARENTS: usize = 64;
@@ -26,23 +31,68 @@ const COMMENT: &str = "# AgentMux: the startup files it writes for an agent, kep
 /// Adds each of `names`, files AgentMux writes in `work_dir` (a path relative to it, with `/`), to the exclude list of
 /// the git repository `work_dir` is in, if it is in one and the entry is not there yet.
 pub fn keep_out_of_git(work_dir: &Path, names: &[&str]) {
+    let Some((exclude, patterns)) = entries_for(work_dir, names) else {
+        return;
+    };
+    if let Err(e) = add_patterns(&exclude, &patterns) {
+        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep the startup file out of commits");
+    }
+}
+
+/// Keeps what AgentMux records about itself in `work_dir` (the `.claude/.agentmux-*` files: its lists, its lock and its
+/// copies of what it wrote) out of the repository's commits, under one pattern.
+pub fn keep_own_files_out_of_git(work_dir: &Path) {
+    let Some((exclude, mut patterns)) = entries_for(work_dir, &[".claude/.agentmux-"]) else {
+        return;
+    };
+    patterns.iter_mut().for_each(|p| p.push('*'));
+    if let Err(e) = add_patterns(&exclude, &patterns) {
+        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep AgentMux's own files out of commits");
+    }
+}
+
+/// Takes the entries for `names` off the exclude list again: the files are the person's now, and git shows them. Only
+/// in a list AgentMux has added to.
+pub fn show_to_git(work_dir: &Path, names: &[&str]) {
+    let Some((exclude, patterns)) = entries_for(work_dir, names) else {
+        return;
+    };
+    if let Err(e) = remove_patterns(&exclude, &patterns) {
+        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not show the file to git again");
+    }
+}
+
+/// The exclude list of the repository `work_dir` is in, and the line in it for each of `names`.
+fn entries_for(work_dir: &Path, names: &[&str]) -> Option<(PathBuf, Vec<String>)> {
     // The folder as the filesystem names it: a link to a folder in a repository is searched from where it leads, not from
     // the link's own parents. Falls back to the path as given when it cannot be resolved.
     let resolved = fs::canonicalize(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
     let work_dir = resolved.as_path();
-    let Some((root, exclude)) = find_exclude(work_dir) else {
-        return;
-    };
-    let Ok(under_root) = work_dir.strip_prefix(&root) else {
-        return;
-    };
-    let patterns: Vec<String> = names
+    let (root, exclude) = find_exclude(work_dir)?;
+    let under_root = work_dir.strip_prefix(&root).ok()?;
+    let patterns = names
         .iter()
         .map(|name| pattern_for(under_root, name))
         .collect();
-    if let Err(e) = add_patterns(&exclude, &patterns) {
-        tracing::warn!(exclude = %exclude.display(), error = %e, "git_exclude: could not keep the startup file out of commits");
+    Some((exclude, patterns))
+}
+
+fn remove_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
+    if !is_ordinary(exclude) || !exclude.is_file() {
+        return Ok(());
     }
+    let existing = fs::read_to_string(exclude)?;
+    if !existing.lines().any(|l| l == COMMENT) {
+        return Ok(());
+    }
+    let kept: String = existing
+        .split_inclusive('\n')
+        .filter(|line| !patterns.iter().any(|p| line.trim_end() == p.as_str()))
+        .collect();
+    if kept == existing {
+        return Ok(());
+    }
+    fs::write(exclude, kept)
 }
 
 /// The repository root above `work_dir` (or `work_dir` itself) and the path of its `info/exclude`.
@@ -56,35 +106,41 @@ fn find_exclude(work_dir: &Path) -> Option<(PathBuf, PathBuf)> {
         let git_dir = if meta.is_dir() {
             dot_git
         } else if meta.is_file() {
-            git_dir_from_file(dir, &dot_git)?
+            git_dir_of_pointer(dir)?
         } else {
             return None;
         };
-        return Some((
-            dir.to_path_buf(),
-            common_dir(&git_dir).join("info").join("exclude"),
-        ));
+        return Some((dir.to_path_buf(), git_dir.join("info").join("exclude")));
     }
     None
 }
 
-/// The git folder a `.git` file (a linked worktree, a submodule) names with `gitdir: <path>`; a relative path is
-/// relative to the folder that holds the file.
-fn git_dir_from_file(dir: &Path, dot_git: &Path) -> Option<PathBuf> {
-    let text = fs::read_to_string(dot_git).ok()?;
-    let target = text.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
-    if target.is_empty() {
+/// The git folder whose exclude list git reads for `dir`, which holds a `.git` file: the repository of a linked worktree,
+/// or a submodule's folder inside a repository above it. `None` for any other pointer.
+fn git_dir_of_pointer(dir: &Path) -> Option<PathBuf> {
+    if written_by_a_container_agent(dir) {
         return None;
     }
-    Some(dir.join(target))
+    if let Some(common) = linked_worktree_git_dir(dir, &written_by_a_container_agent) {
+        return Some(common);
+    }
+    let git_dir = pointed_git_dir(dir)?;
+    let in_a_repository_above = dir.ancestors().skip(1).take(MOST_PARENTS).any(|above| {
+        let dot_git = above.join(".git");
+        fs::symlink_metadata(&dot_git).is_ok_and(|m| m.is_dir()) && git_dir.starts_with(real_path(&dot_git).join("modules"))
+    });
+    // It has to be there: only a path that resolved says where it really is.
+    (in_a_repository_above && git_dir.is_dir() && !written_by_a_container_agent(&git_dir)).then_some(git_dir)
 }
 
-/// A linked worktree's git folder points to the main one with `commondir`, and `info/exclude` is read from there.
-fn common_dir(git_dir: &Path) -> PathBuf {
-    match fs::read_to_string(git_dir.join("commondir")) {
-        Ok(text) if !text.trim().is_empty() => git_dir.join(text.trim()),
-        _ => git_dir.to_path_buf(),
-    }
+/// Whether the list at `exclude` is where it says: its folder a folder (or not there yet) and itself a plain file (or not
+/// there yet), so nothing is written through a link.
+fn is_ordinary(exclude: &Path) -> bool {
+    let is = |path: &Path, kind: fn(&fs::Metadata) -> bool| match fs::symlink_metadata(path) {
+        Ok(m) => kind(&m),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    exclude.parent().is_some_and(|info| is(info, fs::Metadata::is_dir)) && is(exclude, fs::Metadata::is_file)
 }
 
 /// The exclude line for `name` in the folder `under_root` (the folder's path below the repository root): anchored at the
@@ -117,11 +173,8 @@ fn escape(path: &str) -> String {
 }
 
 fn add_patterns(exclude: &Path, patterns: &[String]) -> std::io::Result<()> {
-    // Never through a link: the file is the repository's own.
-    if let Ok(m) = fs::symlink_metadata(exclude) {
-        if !m.is_file() {
-            return Ok(());
-        }
+    if !is_ordinary(exclude) {
+        return Ok(());
     }
     let existing = fs::read_to_string(exclude).unwrap_or_default();
     let missing: Vec<&String> = patterns

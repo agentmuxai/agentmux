@@ -95,6 +95,7 @@ FullView created
           <span class="native-memory-manager-crumb-sep" aria-hidden="true">
             "·"
           <span class="native-memory-manager-filename global-bundle-crumb-name">
+            "Opened one"
       <div class="native-memory-manager-body native-memory-manager-body--pinned">
         <div data-stand="FullView">
           "entry"

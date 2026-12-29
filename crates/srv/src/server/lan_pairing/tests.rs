@@ -10,6 +10,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use serde_json::json;
 use tower::ServiceExt;
 
 use super::person::Action;
@@ -25,6 +26,9 @@ use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::tests::test_state;
 use crate::server::AppState;
+
+#[path = "people_page_tests.rs"]
+mod people_page;
 
 /// The registry is one per process: the tests that use it take turns, and each starts it empty.
 pub(super) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -328,6 +332,95 @@ async fn a_machine_that_is_already_paired_is_told_to_unpair_first() {
     assert!(answer["error"].as_str().unwrap().contains("unpair"));
 }
 
+// ── A pairing that is never answered ───────────────────────────────────────────────────────────
+
+/// A machine to ask that takes the hello and answers `unreached` when asked how it went. Announced on `state`'s network as `id`.
+async fn asked_machine(state: &AppState, id: &str, unreached: serde_json::Value) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let status = move || {
+        let unreached = unreached.clone();
+        async move { axum::Json(json!({ "ok": true, "data": { "unreached": unreached } })) }
+    };
+    let router = axum::Router::new()
+        .route("/agentmux/lan/pair/hello", axum::routing::post(|| async { axum::Json(json!({ "ok": true, "data": {} })) }))
+        .route("/agentmux/lan/pair/status", axum::routing::post(status));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let found = serde_json::from_value(json!({
+        "instance_id": "v0", "hostname": "study-pc", "version": "0.61.0", "address": "127.0.0.1", "port": port,
+        "auth_key": "k", "agents": [], "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": id
+    }))
+    .unwrap();
+    state.lan_discovery.seed_peers_for_test(vec![found]);
+}
+
+/// Press Pair on `id`; the new session's id.
+async fn press_pair(state: &AppState, id: &str) -> String {
+    let asked = super::person::act(state, Action { action: "ask".into(), install_id: id.into(), ..Default::default() }).await;
+    assert_eq!(asked.status(), StatusCode::OK);
+    body_of(asked).await["sid"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn the_asking_machine_stops_waiting_as_soon_as_the_other_says_it_could_not_connect_back() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (_seed, _key, id) = remote(31);
+    let why = "couldn't reach that machine: error sending request for url (http://192.0.2.7:29701/agentmux/lan/pair/accept)";
+    asked_machine(&state, &id, json!(why)).await;
+    let sid = press_pair(&state, &id).await;
+    let me = super::me(&state).await.unwrap();
+    assert!(!super::look(&state, &me, &sid, &id, now()).await, "nothing left to wait for");
+    let view = registry().get(&sid).unwrap();
+    assert_eq!((view.phase, view.failed), (Phase::Failed, Some(format!("couldn't connect back: {why}"))));
+}
+
+#[tokio::test]
+async fn a_pairing_nobody_answers_ends_by_itself_after_two_minutes() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (_seed, _key, id) = remote(32);
+    asked_machine(&state, &id, serde_json::Value::Null).await;
+    let sid = press_pair(&state, &id).await;
+    let me = super::me(&state).await.unwrap();
+    assert!(super::look(&state, &me, &sid, &id, now()).await, "still waiting");
+    assert!(!super::look(&state, &me, &sid, &id, now() + 121).await);
+    let view = registry().get(&sid).unwrap();
+    assert_eq!((view.phase, view.failed.as_deref()), (Phase::Failed, Some("no answer within two minutes")));
+}
+
+#[tokio::test]
+async fn the_status_question_is_told_only_that_this_machine_could_not_connect_back() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, me) = machine();
+    let app = crate::server::build_router(state.clone());
+    let (seed, _key, id) = remote(33);
+    let (other_seed, _other_key, other) = remote(34);
+    let ask = |seed: [u8; 32], from: String, session: String| {
+        let head = wire::Head { sid: session, from, to: me.clone(), ts: now() };
+        wire::sign(&seed, wire::STATUS, &head, &NoticeData::default())
+    };
+    let heard = |body: Signed| {
+        let (app, state) = (app.clone(), state.clone());
+        async move {
+            let (status, answer) = post(&app, &state, "/agentmux/lan/pair/status", "192.0.2.33", &body).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            answer["data"]["unreached"].clone()
+        }
+    };
+    for (n, why, told) in [(9, "you cancelled the pairing", false), (10, "couldn't reach that machine: timed out", true)] {
+        let (status, _) = post(&app, &state, "/agentmux/lan/pair/hello", "192.0.2.33", &hello(&seed, &id, &me, &sid(n), "loc:pat")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(heard(ask(seed, id.clone(), sid(n))).await.is_null(), "nothing while it waits");
+        assert!(registry().cancel(&sid(n), why, now()));
+        assert_eq!(heard(ask(seed, id.clone(), sid(n))).await, if told { json!(why) } else { serde_json::Value::Null });
+    }
+    assert!(heard(ask(other_seed, other.clone(), sid(10))).await.is_null(), "only the machine that asked is told");
+}
+
 // ── The person's own steps ─────────────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -437,6 +530,28 @@ async fn a_record_that_does_not_hold_makes_no_pairing() {
     let theirs = Signed { kind: wire::SEAL.into(), key: BASE64.encode(key), body: "{}".into(), sig: BASE64.encode([0u8; 64]) };
     assert!(ops::finish(&state, &me, &sid(62), &peer, Relation::Other, &theirs).is_err());
     assert!(wan.lan_pairings_list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn another_persons_machine_is_not_kept_as_a_person_already_paired_here_or_as_me() {
+    use crate::server::lan_gate::people::shared_with;
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (first, _) = make_pairing(&state, Relation::Other, 120, "loc:pat").await;
+    wan.lan_shares_set("loc:pat", "agent", &["korp".to_string()], now()).unwrap();
+    // A second install announces that person's id, and a third announces mine: both are public.
+    let (second, _) = make_pairing(&state, Relation::Other, 121, "loc:pat").await;
+    let (third, _) = make_pairing(&state, Relation::Other, 122, &mine).await;
+    let of = |id: &str| wan.lan_pairing_get(id).unwrap().unwrap();
+    assert_eq!(of(&first).person_id, "loc:pat", "the first keeps what it announces");
+    assert!(shared_with(&state, &of(&first), "korp"));
+    assert_ne!(of(&second).person_id, "loc:pat");
+    assert!(of(&second).person_id.starts_with("loc:"));
+    assert!(!shared_with(&state, &of(&second), "korp"), "what is shared with that person is not shared with it");
+    assert_ne!(of(&third).person_id, mine);
+    // What it calls itself is still what its signed record says, so Chat can be understood by it.
+    assert_eq!(lan_seal::announced_person(&of(&second)).as_deref(), Some("loc:pat"));
 }
 
 #[tokio::test]
@@ -576,4 +691,61 @@ fn a_present_or_absent_credential_keeps_its_meaning() {
     };
     assert_eq!(super::person_sub_from_load(Ok(Some(creds))).unwrap(), Some("sub-1".to_string()));
     assert_eq!(super::person_sub_from_load(Ok(None)).unwrap(), None);
+}
+
+/// The AgentMux that runs on this machine holds its sign-in lock while it waits for a locked keyring. That is no concern of a test,
+/// which reads the sign-in of its own store.
+#[tokio::test]
+async fn a_test_reads_its_sign_in_while_the_machines_own_lock_is_held() {
+    let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let home = tempfile::tempdir().unwrap();
+    let locks = home.path().join(".agentmux/shared/muxbus-locks");
+    std::fs::create_dir_all(&locks).unwrap();
+    let held = std::fs::File::create(locks.join("muxbus_global.lock")).unwrap();
+    held.lock().unwrap();
+    let named = agentmux_common::home::name_for_tests(home.path());
+    let loaded = test_state().mstore.muxbus_load();
+    drop(named);
+    assert!(loaded.expect("the lock of the machine's own AgentMux is not waited for").is_none());
+}
+
+#[tokio::test]
+async fn an_unpair_made_while_the_other_machine_is_away_stays_owed_and_this_side_refuses_it_meanwhile() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 98, "loc:pat").await;
+    let me_state = super::me(&state).await.unwrap();
+    // Nothing of that machine is on the network.
+    assert_eq!(ops::unpair(&state, &me_state, &id).await.status(), StatusCode::OK);
+    assert_eq!(wan.lan_unpair_owed().unwrap().iter().map(|(i, _)| i.as_str()).collect::<Vec<_>>(), vec![id.as_str()], "the notice is owed");
+    assert!(wan.lan_pairing_get(&id).unwrap().is_none(), "this side already refuses it");
+    assert_eq!(wan.lan_pairing_revoked_get(&id).unwrap().unwrap().1, "me");
+    // Looked at again while it is still away: nothing is due, and it is still owed.
+    let mut retries = ops::Retries::default();
+    assert!(ops::owed_due(&state, &mut retries, now()).is_empty());
+    assert_eq!(wan.lan_unpair_owed().unwrap().len(), 1);
+    // Seen again: due at once, and not again at the next look.
+    state.lan_discovery.seed_peers_for_test(vec![announced("192.0.2.98", &id)]);
+    assert_eq!(ops::owed_due(&state, &mut retries, now()), vec![id.clone()]);
+    assert!(ops::owed_due(&state, &mut retries, now() + 15).is_empty());
+}
+
+#[tokio::test]
+async fn no_owed_notice_is_signed_for_a_machine_that_is_paired_again_or_being_paired_again() {
+    let _turn = TURN.lock().await;
+    *registry() = Default::default();
+    let (state, _d, _wan, _me) = machine();
+    let (id, _) = make_pairing(&state, Relation::Other, 99, "loc:pat").await;
+    let me_state = super::me(&state).await.unwrap();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_none(), "paired, so nothing is owed");
+    ops::end(&state, &id, "me").unwrap();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_some());
+    // A new pairing under way: the other side may finish before this one.
+    registry().ask(now(), sid(100), &id, None, code::fresh_nonce()).unwrap();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_none(), "not while it is being paired again");
+    *registry() = Default::default();
+    assert!(ops::owed_notice(&state, &me_state, &id).is_some());
+    // Paired again after the watcher read what is owed: the notice it was about to send is not signed.
+    make_pairing(&state, Relation::Other, 99, "loc:pat").await;
+    assert!(ops::owed_notice(&state, &me_state, &id).is_none());
 }

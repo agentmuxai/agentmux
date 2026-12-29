@@ -29,6 +29,8 @@ import { t } from "@/app/i18n/i18n";
 import { remoteDisplay } from "@/app/store/remote-display";
 import { isContainerRuntime, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { heldTaskOf } from "@/app/store/held-tasks";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
@@ -421,11 +423,15 @@ export function tabTaskOf(id: string): string | undefined {
 
 /**
  * Whether an agent tab's agent can start a turn now, so its card may call it idle. An agent with a usage limit that has not
- * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle.
+ * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle. srv's runtime row is asked
+ * too: a launch that stopped at sign-in stores no failure on the block.
  */
 export function tabIdleOf(id: string): boolean {
     const meta = blockMeta(id);
-    return meta?.view === "agent" && unavailableOfMeta(meta, false, Date.now()) === null;
+    if (meta?.view !== "agent") return false;
+    const state = sharedAgentRuntime().rowOfBlock(id)?.state;
+    if (waitsForSignIn(meta, state) || state === "limited") return false;
+    return unavailableOfMeta(meta, false, Date.now()) === null;
 }
 
 /** How full an agent tab's context window is, for its hover card ("41% of context"); undefined when the window is not known. */
@@ -466,20 +472,37 @@ export function tabSeatOf(id: string): string | undefined {
     return seat ? seatTooltipLine(seat) : undefined;
 }
 
+/** A name shown in place of a pill's label while the label is still one of `from`. */
+type TitleOverride = { title: string; from: string[] };
+
 /**
  * Rename (double-click a pill). The override shows the new name at once, before the write round-trips
- * back through the block's meta, and is rolled back with a notice if the write fails.
+ * back through the block's meta, and is rolled back with a notice if the write fails. It goes as soon
+ * as the label moves on, so a later rename from anywhere else shows too.
  */
 export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
     const [renamingId, setRenamingId] = createSignal<string | null>(null);
-    const [titleOverrides, setTitleOverrides] = createSignal<Record<string, string>>({});
-    const labelOf = (id: string) => titleOverrides()[id] ?? tabInfos().get(id)?.label ?? "";
+    const [titleOverrides, setTitleOverrides] = createSignal<Record<string, TitleOverride>>({});
+    const realLabel = (id: string) => tabInfos().get(id)?.label ?? "";
+    const standing = (id: string): TitleOverride | undefined => {
+        const o = titleOverrides()[id];
+        return o && o.from.includes(realLabel(id)) ? o : undefined;
+    };
+    const labelOf = (id: string) => standing(id)?.title ?? realLabel(id);
+    // One the label has moved past is dropped, so it can't come back if the label later returns to an old name.
+    createEffect(() => {
+        const passed = Object.keys(titleOverrides()).filter((id) => !standing(id));
+        if (passed.length === 0) return;
+        setTitleOverrides((o) => Object.fromEntries(Object.entries(o).filter(([id]) => !passed.includes(id))));
+    });
     const confirmRename = async (id: string, title: string) => {
         setRenamingId(null);
         const rename = tabInfos().get(id)?.rename;
         if (!rename) return;
-        const prev = titleOverrides()[id];
-        setTitleOverrides((o) => ({ ...o, [id]: title }));
+        const prev = standing(id);
+        // Renamed again before the first write landed: that name may still arrive, and isn't a move past this one.
+        const from = [realLabel(id), ...(prev ? [prev.title, ...prev.from] : [])];
+        setTitleOverrides((o) => ({ ...o, [id]: { title, from } }));
         try {
             await rename(title);
         } catch (e: unknown) {

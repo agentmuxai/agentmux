@@ -14,8 +14,9 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
+import { noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
 import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
-import { agentDraft, rememberSent, saveAgentDraft } from "../agent-input-history";
+import { agentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
 import type { ComposerCtx } from "./composer-context";
@@ -64,13 +65,16 @@ export function acceptCompletion(c: ComposerCtx, cmd: SlashCommand): void {
 /**
  * Replace the composer's content programmatically (history recall, queued un-send) and park the
  * caret. Deliberately does NOT dispatch an `input` event, so it never trips the history-cursor reset
- * in `handleInput`. It consumes the Esc-cleared snapshot: every caller is a fresh edit that
- * supersedes it, as typing does (the undo-restore reads the snapshot as its `text` argument first).
+ * in `handleInput`. It consumes the Undo snapshot: every caller is a fresh edit that supersedes it,
+ * as typing does (the undo-restore reads the snapshot as its `text` argument first). With
+ * `keepForUndo`, what the box held becomes the new snapshot: for a write that replaces typed text.
  */
-export function setComposerValue(c: ComposerCtx, text: string, caret: "start" | "end" = "end"): void {
+export function setComposerValue(c: ComposerCtx, text: string, caret: "start" | "end" = "end", keepForUndo = false): void {
     const ta = c.textarea();
     if (!ta) return;
-    c.escClearedDraft = null;
+    const typed = ta.value;
+    c.escClearedDraft = keepForUndo && typed.trim() && typed !== text ? typed : null;
+    c.undoWhile = text;
     writeComposerValue(c, text);
     const pos = caret === "start" ? 0 : text.length;
     ta.setSelectionRange(pos, pos);
@@ -119,12 +123,12 @@ export function handleInput(c: ComposerCtx): void {
     markEnd("agent-keystroke", "scheduled");
 }
 
-/** Restore the Esc-cleared draft into an empty box, else fall through to the browser's own undo (a no-op if its stack is empty). */
+/** Restore the snapshot while the box still holds what replaced it, else fall through to the browser's own undo (a no-op if its stack is empty). */
 export function undoComposer(c: ComposerCtx): void {
     const ta = c.textarea();
     if (!ta) return;
     ta.focus();
-    if (c.escClearedDraft != null && ta.value.length === 0) {
+    if (c.escClearedDraft != null && ta.value === c.undoWhile) {
         setComposerValue(c, c.escClearedDraft);
         return;
     }
@@ -222,14 +226,34 @@ export function handleSend(c: ComposerCtx): boolean {
  */
 export function restoreDraftOnMount(c: ComposerCtx): void {
     if (!c.textarea()) return;
-    const restore = (draft: string | undefined) => {
+    const files = restoreDraftFiles(c);
+    const restore = (draft: string | undefined): boolean => {
         const ta = c.textarea();
-        if (!draft || !ta || ta.value) return;
+        if (!draft || !ta || ta.value) return false;
         ta.value = draft;
         c.setIsBangCmd(isBangCommand(draft));
         updateAutocomplete(c);
+        return true;
+    };
+    const fromAgent = async (agent: string) => {
+        const stored = await agentDraft(agent);
+        if (stored && restore(stored.text) && c.draftBlockId) noteComposerOpenedWith(c.draftBlockId, stored);
     };
     const draft = c.draftBlockId ? getComposerDraft(c.draftBlockId) : undefined;
     if (draft) restore(draft);
-    else if (c.historyAgent) void agentDraft(c.historyAgent).then(restore);
+    const text = !draft && c.historyAgent ? fromAgent(c.historyAgent) : undefined;
+    if (c.draftBlockId) noteComposerDraftRead(c.draftBlockId, Promise.allSettled([files, text]));
+}
+
+/** The files of messages that never went, kept with the agent's draft, back into the tray. */
+async function restoreDraftFiles(c: ComposerCtx): Promise<void> {
+    const agent = c.historyAgent;
+    const tray = c.attachmentDraft;
+    if (!agent || !tray) return;
+    const files = await takeDraftFiles(agent);
+    if (files.length === 0) return;
+    // Gone while srv answered: a tray nobody shows would lose them, so they stay with the draft.
+    if (!c.textarea()?.isConnected) return void (await keepDraftFiles(agent, files));
+    const has = tray.refs();
+    await tray.restoreRefs(files.filter((file) => !has.some((h) => h.id === file.id)));
 }

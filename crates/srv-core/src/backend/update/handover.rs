@@ -226,6 +226,26 @@ fn detach(cmd: &mut std::process::Command) {
 #[cfg(not(any(unix, windows)))]
 fn detach(_cmd: &mut std::process::Command) {}
 
+/// Start `agentmux restart` as a process of its own, outside every pane's: those end with this server, so a restart run
+/// in one would stop it and never start it.
+pub fn start_restart_outside() -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?.with_file_name(program_name());
+    if !exe.is_file() {
+        return Err(format!("{} is not there", exe.display()));
+    }
+    let channel = std::env::var("AGENTMUX_CHANNEL").ok().filter(|c| !c.is_empty()).ok_or("this server's channel isn't known")?;
+    let home = HOME.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut cmd = std::process::Command::new(exe);
+    cmd.arg("--channel").arg(channel);
+    if let Some(home) = home {
+        cmd.arg("--home").arg(home);
+    }
+    cmd.arg("restart").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    crate::backend::pane_env::sanitize_external_std_command(&mut cmd);
+    detach(&mut cmd);
+    cmd.spawn().map(|_| ()).map_err(|e| format!("cannot start the restart: {e}"))
+}
+
 // --- After an upgrade that did not finish ------------------------------------------------------------------------
 
 /// What `recover` found.
@@ -310,7 +330,13 @@ fn set_note(to: String, line: String) {
     *NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some((to, line));
 }
 
-/// Look at the last upgrade when the server starts, and again when a helper that was still at work is due.
+/// How long until the server looks again at a helper still at work, `secs` short of being given up on: a few seconds,
+/// since the helper writes its report as soon as the server it started again answers, and `agentmux update` waits for it.
+fn wait_before_looking_again(secs: u64) -> std::time::Duration {
+    std::time::Duration::from_secs(secs.min(4) + 1)
+}
+
+/// Look at the last upgrade when the server starts, and again while a helper is still at work.
 pub fn recover_at_start() {
     let base = match crate::backend::update::check::install_kind() {
         InstallKind::HeadlessUser { base, .. } | InstallKind::HeadlessService { base } => base,
@@ -324,7 +350,7 @@ pub fn recover_at_start() {
             match found {
                 Recovery::Nothing => return,
                 Recovery::Failed { to, line } => return set_note(to, line),
-                Recovery::Later(secs) => tokio::time::sleep(std::time::Duration::from_secs(secs.min(ABANDONED_AFTER_SECS) + 1)).await,
+                Recovery::Later(secs) => tokio::time::sleep(wait_before_looking_again(secs)).await,
             }
         }
     });
@@ -334,6 +360,13 @@ pub fn recover_at_start() {
 mod tests {
     use super::*;
     use agentmux_common::headless_upgrade::PLAN_FILE;
+
+    /// The helper writes its report only once the old version it started again answers, so that server looks for it often.
+    #[test]
+    fn a_helper_still_at_work_is_looked_at_again_within_seconds() {
+        assert!(wait_before_looking_again(ABANDONED_AFTER_SECS) <= std::time::Duration::from_secs(10));
+        assert!(wait_before_looking_again(0) >= std::time::Duration::from_secs(1));
+    }
 
     fn user(base: &Path, manager: HeadlessManager) -> InstallKind {
         InstallKind::HeadlessUser { base: base.to_path_buf(), manager }

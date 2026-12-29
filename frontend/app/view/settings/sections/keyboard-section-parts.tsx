@@ -7,16 +7,18 @@
 import { t } from "@/app/i18n/i18n";
 import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
 
-import { Button, FilterInput, Kbd, Pill, Select, Switch } from "@/app/element/ui";
+import { Button, ConfirmPanel, FilterInput, Kbd, Pill, Select, Switch } from "@/app/element/ui";
+import { planReset, type Conflict } from "@/app/keybindings/edit";
 import { formatKey, type KeyPlatform } from "@/app/keybindings/keys";
 import { categoryName } from "@/app/keybindings/labels";
 import type { CommandBindings, KeybindingIssue } from "@/app/keybindings/registry";
 import { SectionHeader } from "../settings-controls";
 import { KeySearch } from "./keyboard-key-search";
 import { KeyRecorder } from "./keyboard-recorder";
+import { conflictText } from "./keyboard-recorder-state";
 import { KEYBOARD_SETTINGS } from "./keyboard-settings-index";
 import { KeyboardTransfer } from "./keyboard-transfer";
-import { removeEntry, resetCommand, unbindCommand, type CategoryBlock, type CategoryFilter, type KeyboardFilters, type ShortcutRow } from "./keyboard-section-state";
+import { removeEntry, unbindCommand, type CategoryBlock, type CategoryFilter, type KeyboardFilters, type ShortcutRow } from "./keyboard-section-state";
 import type { KeyCategory } from "@/app/keybindings/defaults";
 
 /** What every line needs to change the setting: its entries as saved, this platform, and where the new ones go. */
@@ -108,11 +110,20 @@ function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; nested?:
     const { c, edit } = p;
     let rowEl: HTMLLIElement | undefined;
     const [recording, setRecording] = createSignal(false);
+    // Who has a default key that Reset would give back: asked about before anything is written.
+    const [clashes, setClashes] = createSignal<Conflict[]>([]);
     // The line stays mounted while its keys change, but the button that was pressed may go: the line keeps the focus.
     const act = (next: unknown[]) => {
         edit.save(next);
         setRecording(false);
+        setClashes([]);
         rowEl?.focus();
+    };
+    const reset = (replace: boolean) => {
+        const plan = planReset(edit.entries(), c().command, edit.platform, { replace });
+        if (plan.conflicts.length === 0) return act(plan.entries);
+        setRecording(false);
+        setClashes(plan.conflicts);
     };
     return (
         <li
@@ -149,7 +160,7 @@ function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; nested?:
                     {c().unbound ? t("settings.keyboard.setKey") : t("settings.keyboard.edit")}
                 </Button>
                 <Show when={c().changed}>
-                    <Button aria-label={t("settings.keyboard.reset.aria", { label: c().label })} onClick={() => act(resetCommand(edit.entries(), c().command, edit.platform))}>
+                    <Button aria-label={t("settings.keyboard.reset.aria", { label: c().label })} onClick={() => reset(false)}>
                         {t("settings.keyboard.reset")}
                     </Button>
                 </Show>
@@ -159,6 +170,22 @@ function CommandLine(p: { c: () => CommandBindings; edit: KeyboardEdit; nested?:
                     </Button>
                 </Show>
             </div>
+            <Show when={clashes().length > 0}>
+                <ConfirmPanel
+                    title={t("settings.keyboard.reset.title", { label: c().label })}
+                    confirmLabel={t("keyRecorder.replace")}
+                    cancelLabel={t("keyRecorder.cancel")}
+                    // Replace takes the key off the other command.
+                    destructive
+                    onConfirm={() => reset(true)}
+                    onCancel={() => {
+                        setClashes([]);
+                        rowEl?.focus();
+                    }}
+                >
+                    <For each={clashes()}>{(x) => <p>{conflictText(x, c().label, edit.platform)}</p>}</For>
+                </ConfirmPanel>
+            </Show>
             <Show when={recording()}>
                 <KeyRecorder c={c} edit={edit} onSave={act} onClose={() => { setRecording(false); rowEl?.focus(); }} />
             </Show>

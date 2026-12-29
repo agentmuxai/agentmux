@@ -14,7 +14,19 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
     }
 }
 
+/// A loop is a timer in this process: where the process ends with the turn, it would fire only until then.
+fn refuse_in_one_turn(one_turn: bool) -> Result<()> {
+    if one_turn {
+        anyhow::bail!(
+            "`every` doesn't work for this agent: its tool process ends with each turn, so the loop would end with this \
+             one. Use `cron` instead, which AgentMux keeps (at most every 15 minutes for an agent's trigger)."
+        );
+    }
+    Ok(())
+}
+
 async fn run_loop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+    refuse_in_one_turn(crate::self_keys::one_turn_process())?;
     let ToolCtx { local_url, auth_key, client, loops, loop_counter, .. } = *cx;
     let prompt = arguments
         .get("prompt")
@@ -167,29 +179,48 @@ async fn run_loop_stop(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     }
 }
 
-async fn run_loop_list(_arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
+async fn run_loop_list(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
     let ToolCtx { loops, .. } = *cx;
+    let wanted = arguments.get("id").and_then(|v| v.as_str()).filter(|s| !s.is_empty());
     let reg = loops.lock().unwrap();
+    if let Some(id) = wanted {
+        return Ok(match reg.get(id) {
+            Some(entry) => loop_line(id, entry),
+            None => format!("No loop {id} is running in this session."),
+        });
+    }
     if reg.is_empty() {
         return Ok("No loops running in this session.".to_string());
     }
     let mut lines = vec![format!("{} loop(s) in this session:", reg.len())];
-    for (id, entry) in reg.iter() {
-        let fired = entry.fire_count.load(Ordering::Relaxed);
-        let status = match entry.max_iterations {
-            Some(max) if fired >= max => format!("DONE ({fired}/{max})"),
-            Some(max) => format!("running ({fired}/{max})"),
-            None => format!("running ({fired} fired, unlimited)"),
-        };
-        let interval = format_duration(Duration::from_secs(entry.interval_secs));
-        let prompt_preview: String = entry.prompt.chars().take(60).collect();
-        let age_secs = agentmux_common::time::now_secs_u64().saturating_sub(entry.started_at);
-        lines.push(format!(
-            "  {id}  every={interval}  to='{}'  status={status}  age={age_secs}s  prompt='{prompt_preview}'",
-            entry.target,
-        ));
-    }
+    lines.extend(reg.iter().map(|(id, entry)| loop_line(id, entry)));
     Ok(lines.join("\n"))
+}
+
+/// One loop as `list` shows it.
+fn loop_line(id: &str, entry: &LoopEntry) -> String {
+    let fired = entry.fire_count.load(Ordering::Relaxed);
+    let status = match entry.max_iterations {
+        Some(max) if fired >= max => format!("DONE ({fired}/{max})"),
+        Some(max) => format!("running ({fired}/{max})"),
+        None => format!("running ({fired} fired, unlimited)"),
+    };
+    let interval = format_duration(Duration::from_secs(entry.interval_secs));
+    let prompt_preview: String = entry.prompt.chars().take(60).collect();
+    let age_secs = agentmux_common::time::now_secs_u64().saturating_sub(entry.started_at);
+    format!("  {id}  every={interval}  to='{}'  status={status}  age={age_secs}s  prompt='{prompt_preview}'", entry.target)
+}
+
+#[cfg(test)]
+mod one_turn_tests {
+    use super::*;
+
+    #[test]
+    fn a_loop_is_refused_where_the_process_ends_with_the_turn() {
+        let said = refuse_in_one_turn(true).unwrap_err().to_string();
+        assert!(said.contains("cron") && said.contains("15 minutes"), "{said}");
+        assert!(refuse_in_one_turn(false).is_ok());
+    }
 }
 
 #[cfg(test)]

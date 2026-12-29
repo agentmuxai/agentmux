@@ -73,7 +73,7 @@ pub(crate) fn runnable(source: PathBuf) -> PathBuf {
     }
     STAGED
         .get_or_init(|| {
-            let staged = dirs::home_dir().and_then(|home| staged_dir(&source, &home));
+            let staged = agentmux_common::home::dir().and_then(|home| staged_dir(&source, &home));
             match staged {
                 Some(dest) => match stage(&source, &dest) {
                     Ok(()) => {

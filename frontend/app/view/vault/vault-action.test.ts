@@ -30,6 +30,47 @@ describe("createAsyncAction", () => {
         expect(a.error()).toBeNull();
     });
 
+    it("starts nothing while a run is going, and takes the next one after", async () => {
+        const a = createRoot(() => createAsyncAction());
+        let answer!: () => void;
+        let calls = 0;
+        const what = () => {
+            calls++;
+            return new Promise<void>((r) => (answer = r));
+        };
+        const first = a.run(what);
+        expect(await a.run(what)).toBe(false);
+        expect(calls).toBe(1);
+        expect(a.busy()).toBe(true);
+        answer();
+        expect(await first).toBe(true);
+        void a.run(what);
+        expect(calls).toBe(2);
+    });
+
+    it("takes its first call although it starts locked", async () => {
+        const a = createRoot(() => createAsyncAction({ busy: true }));
+        expect(await a.run(async () => {})).toBe(true);
+    });
+
+    it("overlaps runs where it is asked to", async () => {
+        const a = createRoot(() => createAsyncAction({ overlap: true }));
+        let calls = 0;
+        const answers: (() => void)[] = [];
+        const what = () => {
+            calls++;
+            return new Promise<void>((r) => answers.push(r));
+        };
+        const both = [a.run(what), a.run(what)];
+        expect(calls).toBe(2);
+        answers[0]();
+        await both[0];
+        expect(a.busy(), "one is still going").toBe(true);
+        answers[1]();
+        await both[1];
+        expect(a.busy()).toBe(false);
+    });
+
     it("shows why a call failed, unlocks, and does not throw", async () => {
         const a = createRoot(() => createAsyncAction());
         expect(await a.run(() => Promise.reject(new Error("disk full")))).toBe(false);

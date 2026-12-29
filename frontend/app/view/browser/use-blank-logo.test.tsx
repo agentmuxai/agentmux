@@ -27,7 +27,7 @@ vi.mock("./use-pane-rect-sync", () => ({
 }));
 vi.mock("./use-freeze-frame", () => ({ useFreezeFrame: () => ({ freezeSnapshot: () => null, freezeStyle: () => ({}) }) }));
 vi.mock("./use-drag-snapshot", () => ({ useDragSnapshot: () => ({ take: async () => null }) }));
-vi.mock("./use-browser-auth", () => ({ useBrowserAuth: () => {} }));
+vi.mock("./browser-signin-area", () => ({ BrowserSignInArea: (p: { children: unknown }) => p.children }));
 vi.mock("./browser-nav-bar", () => ({ BrowserNavBar: () => <div class="stub-nav" /> }));
 vi.mock("./browser-signin-offer", () => ({ BrowserSigninOffer: () => null, BrowserSigninPending: () => null }));
 vi.mock("./download-strip", () => ({ DownloadStrip: () => null }));

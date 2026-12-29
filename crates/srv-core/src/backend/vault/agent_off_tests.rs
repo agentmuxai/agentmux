@@ -124,3 +124,85 @@ fn a_use_by_no_agent_is_not_touched_and_a_drone_switched_off_is_refused() {
     agent_off::turn_off(&s, "drone:off-h", "", NOW).unwrap();
     assert_eq!(decide(&s, &command_use("drone:off-h", &a), NOW), Verdict::Off);
 }
+
+const KEY: &str = "command:pulp:value";
+const SITE: &str = "https://mail.example";
+
+/// Entry `id`'s grant under `key`, given at `at`.
+fn grant(s: &Store, id: &str, key: &str, at: i64) {
+    let created = s.vault_get(id).unwrap().unwrap().created_at;
+    s.vault_grant_add(id, key, at, created).unwrap();
+}
+
+fn set_tags(s: &Store, id: &str, tags: &[&str]) {
+    let row = s.vault_get(id).unwrap().unwrap();
+    let change = super::EntryChange {
+        id: row.id.clone(),
+        label: row.label.clone(),
+        fields: super::signins::fields_of(&row),
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        parts: Parts::default(),
+        clear: Vec::new(),
+    };
+    super::update(s, change).unwrap();
+}
+
+#[test]
+fn turning_an_agent_off_ends_every_earlier_yes_for_good() {
+    let s = store();
+    let id = entry(&s, "Key A", &[]);
+    let by_uid = super::agent_grants::key("u-1", super::agent_grants::COMMAND, "value");
+    for key in [KEY, SITE, by_uid.as_str()] {
+        grant(&s, &id, key, NOW);
+    }
+    assert!(agent_off::yes_stands(&s, "pulp", &id, KEY) && agent_off::yes_stands(&s, "pulp", &id, SITE));
+
+    agent_off::turn_off(&s, "pulp", "", NOW + 1).unwrap();
+    assert!(!agent_off::may_skip_card(&s, "pulp", &id));
+    assert!(!agent_off::yes_stands(&s, "pulp", &id, KEY) && !agent_off::yes_stands(&s, "pulp", &id, SITE));
+    assert!(!s.vault_grant_check(&id, KEY).unwrap(), "a grant under the agent's name is removed from the list");
+    assert!(agent_off::yes_stands(&s, "kcont", &id, SITE), "a site's grant still stands for another agent");
+
+    agent_off::turn_on(&s, "pulp", "").unwrap();
+    assert!(agent_off::may_skip_card(&s, "pulp", &id));
+    assert!(!agent_off::yes_stands(&s, "pulp", &id, SITE), "an earlier yes does not come back");
+    grant(&s, &id, SITE, NOW + 2);
+    assert!(agent_off::yes_stands(&s, "pulp", &id, SITE), "the person gave it again");
+
+    agent_off::forget_yeses(&s, &["u-1".to_string()], "").unwrap();
+    assert!(!s.vault_grant_check(&id, &by_uid).unwrap());
+    assert!(s.vault_grant_check(&id, SITE).unwrap(), "a site's grant names no agent");
+}
+
+#[test]
+fn turning_off_for_one_entry_leaves_the_others_grant() {
+    let s = store();
+    let (a, b) = (entry(&s, "Key A", &[]), entry(&s, "Key B", &[]));
+    grant(&s, &a, KEY, NOW);
+    grant(&s, &b, KEY, NOW);
+    agent_off::turn_off(&s, "pulp", &a, NOW + 1).unwrap();
+    assert!(!agent_off::yes_stands(&s, "pulp", &a, KEY));
+    assert!(agent_off::yes_stands(&s, "pulp", &b, KEY));
+}
+
+#[test]
+fn keeping_an_entry_behind_a_card_ends_its_grants_however_the_tag_changes() {
+    for tag in ["person-only", "master", "Person-Only"] {
+        let s = store();
+        let id = entry(&s, "Key A", &[]);
+        grant(&s, &id, KEY, NOW);
+        set_tags(&s, &id, &[tag]);
+        assert!(!agent_off::yes_stands(&s, "pulp", &id, KEY), "{tag}");
+        grant(&s, &id, KEY, NOW + 1);
+        assert!(!agent_off::yes_stands(&s, "pulp", &id, KEY), "{tag}: nothing stands while the entry is kept");
+        set_tags(&s, &id, &[]);
+        assert!(!s.vault_grant_check(&id, KEY).unwrap(), "{tag}: nor after the tag is taken off");
+    }
+}
+
+#[test]
+fn an_entry_that_cannot_be_read_is_never_used_without_its_card() {
+    let s = store();
+    assert!(!agent_off::may_skip_card(&s, "pulp", "no-such-entry"));
+    assert!(agent_off::may_skip_card(&s, "pulp", ""), "a new account names no entry yet");
+}

@@ -46,6 +46,7 @@ use super::signing_key_seal::{self, WAN_TABLES};
 
 use crate::backend::vault::seal;
 
+pub mod computers;
 pub mod pairings;
 pub mod pins;
 pub mod revocations;
@@ -60,7 +61,9 @@ pub mod revocations;
 /// v6: `lan_pairings` and `lan_pairing_revoked` (the installs this machine paired with, `pairings.rs`).
 /// v7: `sealed` on `wan_instance` and `wan_agent_keys` — their private keys are sealed with the Vault key
 /// (`signing_key_seal.rs`, AAD `wan-instance:1` / `wan-agent:<agent_id>`), and the marker table of the pass.
-const SCHEMA_VERSION: i64 = 7;
+/// v8: `lan_computer_grants`, `lan_computer_devices` and `lan_offer_counters` (what each of my computers may do here,
+/// `computers.rs`).
+const SCHEMA_VERSION: i64 = 8;
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS wan_meta (
@@ -203,6 +206,26 @@ const SCHEMA: &str = "
         public_key TEXT    NOT NULL,
         since      INTEGER NOT NULL,
         PRIMARY KEY (install_id, agent)
+    );
+    -- v8: what each of my other computers may do on this one, and which paired device is which of them
+    -- (computers.rs). A binary that predates this ignores all three.
+    CREATE TABLE IF NOT EXISTS lan_computer_grants (
+        install_id TEXT    PRIMARY KEY,
+        watch      INTEGER NOT NULL DEFAULT 0,
+        drive      INTEGER NOT NULL DEFAULT 0,
+        updated_at INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS lan_computer_devices (
+        device_id  TEXT PRIMARY KEY,
+        install_id TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS lan_computer_link_devices (
+        device_id  TEXT PRIMARY KEY
+    );
+    CREATE TABLE IF NOT EXISTS lan_offer_counters (
+        install_id TEXT    PRIMARY KEY,
+        sent       INTEGER NOT NULL DEFAULT 0,
+        seen       INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS lan_pairing_revoked (
         install_id TEXT    PRIMARY KEY,
@@ -473,6 +496,17 @@ impl WanIdentityStore {
         // Re-read whether or not this insert won: another process may have
         // minted first, and its instance is the one.
         Self::instance_load(&conn)?.ok_or_else(|| StoreError::Other("wan_instance row missing after mint".into()))
+    }
+
+    /// Opens the store as srv does when it starts, with this install's instance. `None` for the instance while the
+    /// keyring is locked: its key can't be read or made yet, and whoever needs it asks [`Self::instance_ensure`] again.
+    pub fn open_for_start(path: &std::path::Path, hostname: &str) -> Result<(Self, Option<WanInstance>), StoreError> {
+        let store = Self::open(path)?;
+        match store.instance_ensure(hostname) {
+            Ok(instance) => Ok((store, Some(instance))),
+            Err(_) if crate::identity::linux_keyring::is_locked() => Ok((store, None)),
+            Err(e) => Err(e),
+        }
     }
 
     /// This install's instance if it has one, without minting it: for a reader that only asks who this install is.
@@ -897,7 +931,7 @@ mod tests {
     #[test]
     fn an_instance_is_minted_once_and_its_id_is_its_key_hash() {
         let (_dir, store) = temp_store();
-        let first = store.instance_ensure("narko").unwrap();
+        let first = store.instance_ensure("niche").unwrap();
         assert_eq!(first.instance_id, agentmux_common::jekt_sign::wan_instance_id(&first.public_key));
         assert_eq!(first.instance_id.len(), agentmux_common::jekt_sign::WAN_INSTANCE_ID_LEN);
         assert_eq!(
@@ -905,7 +939,7 @@ mod tests {
             first.public_key,
             "the stored private key must be the public key's seed"
         );
-        assert_eq!(store.instance_ensure("narko").unwrap(), first);
+        assert_eq!(store.instance_ensure("niche").unwrap(), first);
     }
 
     #[test]
@@ -913,26 +947,26 @@ mod tests {
         // An upgrade starts a new objects.db but opens this same file.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("wan.db");
-        let before = WanIdentityStore::open(&path).unwrap().instance_ensure("narko").unwrap();
-        let after = WanIdentityStore::open(&path).unwrap().instance_ensure("narko").unwrap();
+        let before = WanIdentityStore::open(&path).unwrap().instance_ensure("niche").unwrap();
+        let after = WanIdentityStore::open(&path).unwrap().instance_ensure("niche").unwrap();
         assert_eq!(before, after);
     }
 
     #[test]
     fn the_host_hint_is_fixed_at_mint_and_does_not_follow_a_rename() {
         let (_dir, store) = temp_store();
-        let minted = store.instance_ensure("Narko").unwrap();
-        assert_eq!(minted.host_hint, "narko");
-        assert_eq!(store.instance_ensure("renamed-box").unwrap().host_hint, "narko");
+        let minted = store.instance_ensure("Niche").unwrap();
+        assert_eq!(minted.host_hint, "niche");
+        assert_eq!(store.instance_ensure("renamed-box").unwrap().host_hint, "niche");
     }
 
     #[test]
     fn host_hints_are_sanitised_to_what_receivers_accept() {
-        assert_eq!(sanitize_host_hint("Narko"), "narko");
+        assert_eq!(sanitize_host_hint("Niche"), "niche");
         assert_eq!(sanitize_host_hint("DESKTOP_AB12 (2)"), "desktop-ab12--2-");
         assert_eq!(sanitize_host_hint(""), "unknown");
         assert_eq!(sanitize_host_hint(&"x".repeat(60)).len(), 48);
-        for host in ["Narko", "DESKTOP_AB12 (2)", "", "münchen", &"x".repeat(60)] {
+        for host in ["Niche", "DESKTOP_AB12 (2)", "", "münchen", &"x".repeat(60)] {
             assert!(agentmux_common::jekt_sign::is_valid_wan_host_hint(&sanitize_host_hint(host)), "{host:?}");
         }
     }
@@ -991,7 +1025,7 @@ mod tests {
         }
         let store = WanIdentityStore::open(&path).unwrap();
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION + 1, "an older binary must not lower the stamp");
-        store.instance_ensure("narko").unwrap();
+        store.instance_ensure("niche").unwrap();
         store.agent_key_ensure("camper", None).unwrap();
     }
 
@@ -1095,13 +1129,13 @@ mod tests {
         }
         assert_eq!(store.agent_keys_unpublished("https://relay#acct").unwrap().len(), 1);
         assert!(!store.agent_key_is_published_to("camper", &camper, "https://relay#acct").unwrap());
-        assert_eq!(store.schema_version().unwrap(), 7);
+        assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
     }
 
     #[test]
     fn debug_output_never_contains_a_private_key() {
         let (_dir, store) = temp_store();
-        let instance = store.instance_ensure("narko").unwrap();
+        let instance = store.instance_ensure("niche").unwrap();
         let agent = store.agent_key_ensure("camper", None).unwrap();
         assert!(!format!("{instance:?}").contains(&BASE64.encode(instance.private_key)));
         assert!(!format!("{agent:?}").contains(&agent.private_key));
@@ -1119,7 +1153,7 @@ mod tests {
             let conn = store.conn.lock().unwrap();
             conn.execute(
                 "INSERT INTO wan_instance (singleton, public_key, private_key, sealed, instance_id, host_hint, created_at) \
-                 VALUES (1, ?1, ?2, x'', ?3, 'narko', 1)",
+                 VALUES (1, ?1, ?2, x'', ?3, 'niche', 1)",
                 params![
                     BASE64.encode(install_public),
                     BASE64.encode(install_private),
@@ -1169,7 +1203,7 @@ mod tests {
         seal::use_test_key();
         signing_key_seal::clear_unavailable();
         let (_dir, store) = temp_store();
-        store.instance_ensure("narko").unwrap();
+        store.instance_ensure("niche").unwrap();
         // A sealed value under another row's associated data: present, but it cannot open here.
         let sealed = signing_key_seal::seal_value(&seal::cached().unwrap(), "wan-instance-v1:other", "not-this-install")
             .unwrap();
@@ -1179,7 +1213,7 @@ mod tests {
             conn.execute("UPDATE wan_instance SET private_key = '', sealed = ?1 WHERE singleton = 1", params![sealed.clone()])
                 .unwrap();
         }
-        assert!(store.instance_ensure("narko").is_err(), "a sealed row that cannot open is not a missing row");
+        assert!(store.instance_ensure("niche").is_err(), "a sealed row that cannot open is not a missing row");
         assert!(store.first_unopenable().unwrap().is_some(), "the warm pass reports it");
         let unchanged: Vec<u8> = store
             .conn
@@ -1211,4 +1245,29 @@ mod tests {
             assert!(agentmux_common::owner_only::others_who_can_open(&path).unwrap().is_empty(), "{sddl}");
         }
     }
+
+    /// The instance key is sealed with the Vault key. While the keyring is locked it can't be read, and that is not
+    /// "no instance": the store is still there for later callers, nothing is replaced, and the same instance is back
+    /// once it is unlocked.
+    #[test]
+    fn a_locked_keyring_at_start_keeps_the_store_and_the_same_instance_is_back_once_unlocked() {
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
+        use crate::backend::vault::seal;
+        use crate::identity::linux_keyring::fake;
+        seal::use_test_key();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wan.db");
+        let made = WanIdentityStore::open(&path).unwrap().instance_ensure("stockroom").unwrap();
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        seal::forget_cached();
+        fake::set_locked(true);
+
+        let (store, instance) = WanIdentityStore::open_for_start(&path, "stockroom").unwrap();
+        assert!(instance.is_none());
+        assert_eq!(fake::dialogs(), 0);
+
+        fake::set_locked(false);
+        assert_eq!(store.instance_ensure("stockroom").unwrap().instance_id, made.instance_id);
+    }
+
 }

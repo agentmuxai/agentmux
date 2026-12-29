@@ -88,6 +88,26 @@ async fn vault_key_backup_and_restore_are_host_only_and_the_kept_row_names_the_k
 }
 
 #[tokio::test]
+async fn a_vault_key_reset_is_host_only_needs_a_yes_and_is_refused_while_the_key_is_held() {
+    let app = app().await;
+    for op in [json!({ "op": "key_reset_status" }), json!({ "op": "key_reset", "confirmed": true })] {
+        let (s, body) = send(&app, post("/api/v1/host/vault", &[], op.clone())).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{op}: {body}");
+        let (s, body) = send(&app, post("/api/v1/vault", &[], op)).await;
+        assert_ne!(s, StatusCode::OK, "the agent route does not reach the key: {body}");
+    }
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset_status" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(body["data"]["offer"].is_null(), "nothing is offered while the key is held: {body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset" }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("yes"), "{body}");
+    let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], json!({ "op": "key_reset", "confirmed": true }))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("still holds"), "{body}");
+}
+
+#[tokio::test]
 async fn the_pane_saves_and_lists_and_agents_see_only_names() {
     let app = app().await;
     let (s, body) = send(&app, post("/api/v1/host/vault", &[HOST], new_ssn())).await;
@@ -148,6 +168,24 @@ async fn an_entry_in_a_vault_closed_to_agents_is_the_persons_alone_until_they_mo
     assert!(agents_see(&body) && body.to_string().contains("\"vault\":\"Personal\""), "{body}");
     let (s, body) = send(&app, ops(json!({ "op": "vault_delete", "id": vault }))).await;
     assert_eq!(s, StatusCode::OK, "an emptied Vault can go: {body}");
+}
+
+#[tokio::test]
+async fn a_vault_change_that_names_no_agents_keeps_who_may_use_it() {
+    let app = app().await;
+    let ops = |op: Value| post("/api/v1/host/vault", &[HOST], op);
+    let (s, body) = send(&app, ops(json!({ "op": "vault_create", "name": "Closed", "agents": "none" }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let id = body["data"]["vault"]["id"].as_str().unwrap().to_string();
+    for (name, change) in [("Left out", json!({})), ("Null", json!({ "agents": null }))] {
+        let mut op = json!({ "op": "vault_update", "id": id, "name": name });
+        op.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        let (s, body) = send(&app, ops(op)).await;
+        assert_eq!(s, StatusCode::OK, "{body}");
+        let (_, body) = send(&app, ops(json!({ "op": "list" }))).await;
+        let now = body["data"]["vaults"].as_array().unwrap().iter().find(|v| v["id"] == id.as_str()).unwrap().clone();
+        assert_eq!((now["name"].as_str(), now["agents"]["mode"].as_str()), (Some(name), Some("none")));
+    }
 }
 
 #[tokio::test]
@@ -793,4 +831,18 @@ async fn the_review_is_the_hosts_and_answers_each_group_with_a_count() {
         assert!(body["data"][group]["entries"].is_array(), "{group}: {body}");
     }
     assert!(body["data"]["duplicates"]["groups"].is_array() && body["data"]["agent_changes"]["seqs"].is_array(), "{body}");
+}
+
+#[test]
+fn a_web_workspace_answers_at_once_for_what_nobody_there_can_give() {
+    use agentmux_common::server_kind::{caps_for, ServerKind};
+    let key = crate::backend::dsh_balance::KEY_LABEL;
+    let web = caps_for(ServerKind::Web).vault_requests;
+    assert!(super::someone_can_give(web, "api-key", key), "the page answers this one");
+    for (kind, label) in [("api-key", "Stripe test key"), ("login", key), ("card", "Company card")] {
+        assert!(!super::someone_can_give(web, kind, label), "{kind} {label}");
+        for other in [ServerKind::Desktop, ServerKind::Headless] {
+            assert!(super::someone_can_give(caps_for(other).vault_requests, kind, label), "{other:?} waits as before");
+        }
+    }
 }

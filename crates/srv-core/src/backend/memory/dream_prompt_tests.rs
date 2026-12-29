@@ -115,6 +115,17 @@ fn files_over_the_cap_are_named_and_a_smaller_later_one_still_fits() {
     assert!(b.input_tokens <= caps.max_input_tokens, "{} > {}", b.input_tokens, caps.max_input_tokens);
 }
 
+/// A change to `api.v2.md` could not be written, so it is not sent, and it is named with why.
+#[test]
+fn a_note_whose_name_cannot_be_written_is_left_out_and_named() {
+    let files = [file("MEMORY.md", "h0", "- [API](api.v2.md)\n"), file("api.v2.md", "h1", "The second version.\n"), file("b.md", "h2", "Ask first.\n")];
+    let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["MEMORY.md", "b.md"]);
+    assert_eq!(b.caps_hit, ["file omitted: api.v2.md (its name is not one AgentMux writes)"]);
+    assert!(!b.prompt.contains("The second version."));
+    assert_eq!(build(&input(&files[1..2], &[], &[]), &Caps::default()).unwrap_err(), Refused::Nothing, "nothing else to read");
+}
+
 #[test]
 fn the_newest_session_text_is_kept_when_there_is_too_much() {
     let old = format!("OLD {}", "a".repeat(2000));

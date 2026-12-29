@@ -12,6 +12,7 @@ pub mod auth;
 pub mod callbacks;
 pub mod creation;
 pub mod label;
+pub(crate) mod load_wait;
 pub mod window_label;
 pub mod leaving;
 pub mod open_timing;
@@ -24,6 +25,8 @@ pub mod trace;
 pub mod hwnd;
 #[cfg(target_os = "windows")]
 pub mod wrapper;
+#[cfg(any(target_os = "windows", test))]
+pub mod rect_flip;
 pub mod creation_views;
 pub mod client_hints;
 pub mod side_button_cdp;

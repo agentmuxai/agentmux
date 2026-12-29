@@ -8,6 +8,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::api_types::UiAutomationAuth;
 
+/// What the host answers when a click went to the page and the page has not replied, as when its own "Are you
+/// sure?" is open. srv passes it on as it is: the click must not read as one that wasn't made.
+pub const CLICK_UNANSWERED: &str =
+    "the click was sent, but the page has not answered: check the page (a snapshot) before repeating it";
+
 /// `POST /api/v1/ui/browser/retake` — backs Browser's `retake`: the agent drives again a browser pane it lost to the
 /// person's Take over, once they gave it back. `pane` is required: it names the pane that was lost.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -146,6 +151,18 @@ pub struct UiBrowserScrollRequest {
     pub dy: Option<f64>,
 }
 
+/// `POST /api/v1/ui/browser/watch` - backs Browser's `watch`: for `seconds` (1 to 10, 3 when absent), what in a pane's page
+/// scrolls, changes size, is moved or takes the focus, and which script did it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiBrowserWatchRequest {
+    #[serde(flatten)]
+    pub auth: UiAutomationAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<f64>,
+}
+
 /// Where a click or a drag in a canvas is: pixels of the canvas as `UI` `screenshot` with `canvas` shows it at the size it was
 /// drawn (from its top left). A click has `x` and `y`; a drag also has `to_x` and `to_y`, where the button is let go.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,3 +179,7 @@ pub struct ActPoint {
 /// minimized or covered). The host words the whole answer (`click_delivery::PAGE_HIDDEN`); srv recognizes it by
 /// this start and adds where the pane is.
 pub const PAGE_NOT_SHOWN: &str = "this page is not being shown";
+
+/// How the host ends the error of a password fill that put nothing into the page. Without it the page may have had
+/// the password, and srv keeps it.
+pub const NOTHING_TYPED: &str = "[nothing was typed]";

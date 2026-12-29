@@ -582,6 +582,8 @@ export type AgentPaneCommand =
     | {
           type: "TurnEnd";
           stats: SessionStats | null;
+          /** True when the turn ended in an error (e.g. ACP stopReason "error" or Claude is_error result). */
+          failed?: boolean;
       }
     /**
      * Truncate path: the doc was reset (or whatever caused the local
@@ -1026,6 +1028,8 @@ export type AgentPaneEvent =
           /** How many questions the pending call asks — the toast adds
            *  " (+N more)" when it's more than one. */
           questionCount?: number;
+          /** What waits raises an OS notification itself, so the bridge raises none. */
+          ownNotice?: boolean;
       }
     /**
      * Emitted when the waiting state ends — user submitted or started

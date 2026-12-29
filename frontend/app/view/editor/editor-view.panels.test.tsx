@@ -203,14 +203,30 @@ describe("a Markdown file", () => {
 });
 
 describe("a file that would not open", () => {
+    const panelButton = (root: Element, label: string) =>
+        [...root.querySelectorAll(".editor-error-panel button")].find((b) => b.textContent?.trim() === label)!;
+
     it("fills the body with an error panel that closes the tab", async () => {
         h.failRead.add("/home/u/a.ts");
         const v = await mountWith("/home/u/a.ts");
         await expect(markup(q(v.container, ".editor-error-panel"))).toMatchFileSnapshot(snap("error-panel"));
         expect(q(v.container, ".editor-codemirror")).toBeNull();
-        fireEvent.click(q(v.container, ".editor-error-panel-close")!);
+        fireEvent.click(panelButton(v.container, "Close tab"));
         await settle();
         expect(q(v.container, ".editor-error-panel")).toBeNull();
+    });
+
+    it("reads it again on Try again: the panel stays while that fails, and gives way to the text", async () => {
+        h.failRead.add("/home/u/a.ts");
+        const v = await mountWith("/home/u/a.ts");
+        fireEvent.click(panelButton(v.container, "Try again"));
+        await settle();
+        expect(q(v.container, ".editor-error-panel-message")?.textContent).toContain("Permission denied");
+        h.failRead.delete("/home/u/a.ts");
+        fireEvent.click(panelButton(v.container, "Try again"));
+        await settle();
+        expect(q(v.container, ".editor-error-panel")).toBeNull();
+        expect(q(v.container, ".editor-codemirror")).not.toBeNull();
     });
 });
 
@@ -219,7 +235,7 @@ describe("the language server's install banner and status chip", () => {
         const v = await mountWith("/home/u/a.ts");
         await expect(markup(q(v.container, ".editor-lsp-banner"), q(v.container, ".editor-lsp-status"))).toMatchFileSnapshot(snap("lsp-missing"));
         fireEvent.click([...v.container.querySelectorAll(".editor-lsp-banner button")].find((b) => b.textContent === "Copy")!);
-        expect(h.clip).toHaveBeenCalledWith("npm install -g typescript-language-server typescript");
+        expect(h.clip).toHaveBeenCalledWith("npm install -g typescript-language-server typescript@6");
     });
 
     it("dismisses the banner for the session", async () => {

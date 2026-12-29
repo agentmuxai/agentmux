@@ -69,6 +69,8 @@ pub fn install(mstore: Arc<Store>, identity: Arc<Store>, config: Arc<ConfigState
         Ok(n) => tracing::info!(cards = n, "kanban: gave cards from before the list of pull requests their one"),
         Err(e) => tracing::warn!(error = %e, "kanban: the list of pull requests was not filled in"),
     }
+    // Task files are kept beside the store that opened, which is not the shared one when that did not open.
+    crate::backend::task_media::follow(&identity);
     let _ = CONTEXT.set(Context { mstore, identity, config, broker, http });
 }
 
@@ -188,7 +190,8 @@ fn tick(ctx: &Context, idle_since: &mut HashMap<String, i64>, now_ms: i64) -> Ve
 /// Forget the files of tasks finished long ago, and remove the stored files no task still names (and the
 /// uploads that were never attached).
 fn prune_media(store: &crate::backend::storage::store::Store, now: i64) {
-    let Some(root) = crate::backend::task_media::default_root() else { return };
+    // Only the folder beside this store: the sweep deletes every file the store does not name.
+    let Some(root) = crate::backend::task_media::root_of_store(store) else { return };
     if store.work_media_prune(now).is_err() {
         return;
     }
@@ -212,6 +215,7 @@ pub async fn run_reminder_loop() {
                 let _ = identity.work_prs_prune();
                 let _ = identity.work_card_prs_prune();
                 let _ = identity.factory_gates_prune();
+                let _ = identity.work_done_prune();
                 prune_media(&identity, now);
                 identity.work_events_prune(now)
             })
@@ -363,7 +367,8 @@ fn note_address(uid: Option<&str>, agent_id: &str) -> String {
 
 /// The progress watcher saw these agents open PRs: an agent holding exactly
 /// one task gets the PR's branch on it, and the PR once GitHub lists it. With
-/// several, nothing is guessed.
+/// several, nothing is guessed. A card that names no repository is searched in
+/// the holder's checkout, which is not stored on the card.
 pub fn on_new_prs(prs: &[NewPr]) {
     let Some(ctx) = CONTEXT.get() else { return };
     if prs.is_empty() {
@@ -376,35 +381,51 @@ pub fn on_new_prs(prs: &[NewPr]) {
         let uid = reg.and_then(|r| r.uid.clone()).unwrap_or_default();
         let held = ctx.identity.work_queue_claimed_by(&pr.agent_id, &uid).unwrap_or_default();
         let [task] = held.as_slice() else { continue };
-        // `--head`, else the branch checked out, which is gh's own default.
-        let (owner, head) = match pr.head.as_deref() {
-            Some(h) => split_head(h),
-            None => {
-                let channel = crate::backend::work_facts::cross_channel::own_channel();
-                let checked_out = reg
-                    .and_then(|r| crate::backend::work_facts::collect_local(&ctx.mstore, std::slice::from_ref(r), &channel).pop())
-                    .and_then(|f| f.branch);
-                match checked_out {
-                    Some(b) => (None, b),
-                    None => continue,
-                }
-            }
-        };
-        if head.is_empty() {
-            continue;
-        }
+        // Facts even when `--head` names the branch: the search repository, when the card
+        // stores none, is this checkout.
+        let channel = crate::backend::work_facts::cross_channel::own_channel();
+        let facts = reg.and_then(|r| {
+            crate::backend::work_facts::collect_local(&ctx.mstore, std::slice::from_ref(r), &channel).pop()
+        });
         let now = agentmux_common::time::now_ms();
         let _ = ctx.identity.work_card_ensure(&task.id, now);
+        let stored = ctx.identity.work_board_get(&task.id).ok().flatten().map(|t| t.card.repo).unwrap_or_default();
+        let checkout = facts.as_ref().and_then(|f| f.repo_key());
+        let checked_out = facts.as_ref().and_then(|f| f.branch.as_deref());
+        let Some((repo, owner, head)) =
+            search_for_opened(&stored, checkout.as_deref(), pr.head.as_deref(), checked_out)
+        else {
+            continue;
+        };
         if ctx.identity.work_card_update(&task.id, &CardUpdate { branch: Some(head.clone()), ..Default::default() }, now).is_ok() {
             record(&ctx.identity, &task.id, &pr.agent_id, "linked", &format!("opened a PR from {head}"));
             changed = true;
-            let repo = ctx.identity.work_board_get(&task.id).ok().flatten().map(|t| t.card.repo).unwrap_or_default();
-            prs::find_opened(task.id.clone(), repo, owner, head, now);
+            prs::find_opened(task.id.clone(), repo, owner, head, uid, now);
         }
     }
     if changed {
         publish_changed(&ctx.broker);
     }
+}
+
+/// Where [`prs::find_opened`] looks. `stored` is the card's repository. When that is empty, `checkout`
+/// (the holder's `repo_key`) is searched instead and is not written on the card. `head_flag` is `--head`
+/// when the watcher saw one; otherwise `checked_out` is the branch. `None` when there is no branch.
+pub fn search_for_opened(
+    stored: &str,
+    checkout: Option<&str>,
+    head_flag: Option<&str>,
+    checked_out: Option<&str>,
+) -> Option<(String, Option<String>, String)> {
+    let (owner, branch) = match head_flag.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => split_head(h),
+        None => (None, checked_out.unwrap_or("").to_string()),
+    };
+    if branch.is_empty() {
+        return None;
+    }
+    let repo = if stored.trim().is_empty() { checkout.unwrap_or("").to_string() } else { stored.to_string() };
+    Some((repo, owner, branch))
 }
 
 /// `alice:feature` -> (`alice`, `feature`); `feature` -> (none, `feature`):
@@ -449,6 +470,23 @@ mod tests {
             },
             card: WorkCard { num, requested_by_kind: kind.into(), requested_by: by.into(), ..Default::default() },
         }
+    }
+
+    #[test]
+    fn a_card_with_no_repository_is_searched_in_the_holders_checkout() {
+        let (repo, owner, branch) = search_for_opened("", Some("acme/app"), Some("alice:feature"), Some("other")).unwrap();
+        assert_eq!(repo, "acme/app", "the checkout is searched, and it is not a stored repository");
+        assert_eq!(owner.as_deref(), Some("alice"));
+        assert_eq!(branch, "feature");
+        let (repo, owner, branch) =
+            search_for_opened("upstream/app", Some("fork/app"), Some("alice:topic"), Some("checked")).unwrap();
+        assert_eq!((repo.as_str(), owner.as_deref(), branch.as_str()), ("upstream/app", Some("alice"), "topic"));
+        let (repo, owner, branch) = search_for_opened("", Some("acme/app"), None, Some("topic")).unwrap();
+        assert_eq!(repo, "acme/app");
+        assert!(owner.is_none());
+        assert_eq!(branch, "topic");
+        assert!(search_for_opened("", Some("acme/app"), None, None).is_none());
+        assert!(search_for_opened("", Some("acme/app"), Some("alice:"), None).is_none());
     }
 
     #[test]
@@ -530,5 +568,27 @@ mod tests {
         assert_eq!(ago(3 * 3_600_000, 0), "3 h ago");
         assert_eq!(ago(3 * 86_400_000, 0), "3 d ago");
         assert_eq!(ago(0, 10), "just now");
+    }
+
+    #[test]
+    fn a_store_sweeps_only_the_media_folder_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open_identity_store(&dir.path().join("identity-store.db")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3 * 60 * 60);
+        let old_file = |root: std::path::PathBuf, byte: &str| {
+            let path = crate::backend::task_media::blob_path(&root, &byte.repeat(32), "image/png").unwrap();
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+            path
+        };
+        // Another store's file, in the folder the shared store would use, and one of this store's leftovers.
+        let theirs = old_file(crate::backend::task_media::default_root().unwrap(), "ab");
+        let own = old_file(dir.path().join("task-media"), "cd");
+
+        prune_media(&store, agentmux_common::time::now_ms());
+
+        assert!(theirs.exists(), "a file another store names is not this store's to remove");
+        assert!(!own.exists(), "its own unnamed file goes");
     }
 }

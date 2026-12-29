@@ -17,7 +17,7 @@ use crate::backend::chat::rules::{
     MAX_MEMBERS, MAX_MENTIONS, MAX_NAME_CHARS, MAX_TOPIC_CHARS,
 };
 use crate::backend::chat::{
-    ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
+    local_person, ChatAttachment, ChatAttachmentKind, ChatAttachmentRef, ChatConversation, ChatConversationKind, ChatError, ChatMember, ChatMessage,
     ChatMessageState, ChatPrincipal, ChatPrincipalKind, ChatReaction, ChatRole, ChatUnread,
 };
 
@@ -107,14 +107,22 @@ pub(crate) const SCHEMA: &str = "
         INSERT INTO chat_search(rowid, body) VALUES (new.seq, new.body);
     END;";
 
+/// A direct message has no home (each side keeps its own): a stored one that names another machine as its home goes, with
+/// what still waited to be sent from it.
+const DROP_HOMED_DMS: &str = "
+    DELETE FROM chat_outbox WHERE message IN (SELECT m.id FROM chat_message m JOIN chat_conversation c ON c.id = m.conversation WHERE c.kind = 'dm' AND c.home_instance <> '');
+    DELETE FROM chat_conversation WHERE kind = 'dm' AND home_instance <> '';";
+
 /// Create the tables (on an open connection), and index the messages stored before the search index existed.
 pub(crate) fn apply_schema(conn: &Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(SCHEMA)?;
+    conn.execute_batch(DROP_HOMED_DMS)?;
     let (messages, indexed): (i64, i64) =
         conn.query_row("SELECT (SELECT COUNT(*) FROM chat_message), (SELECT COUNT(*) FROM chat_search_docsize)", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     if messages > 0 && indexed == 0 {
         conn.execute("INSERT INTO chat_search(chat_search) VALUES ('rebuild')", [])?;
     }
+    super::chat_departed::end_deleted_agents_memberships(conn, None)?;
     Ok(())
 }
 
@@ -510,10 +518,12 @@ impl Store {
     pub fn chat_mark_read(&self, conversation: &str, me: &ChatPrincipal, up_to: &str) -> Result<ChatUnread, ChatError> {
         let conn = self.conn().lock().unwrap();
         require_visible(&conn, conversation, me)?;
-        let seq: i64 = conn
-            .query_row("SELECT seq FROM chat_message WHERE id = ?1 AND conversation = ?2", params![up_to, conversation], |r| r.get(0))
+        conn.query_row("SELECT 1 FROM chat_message WHERE id = ?1 AND conversation = ?2", params![up_to, conversation], |_| Ok(()))
             .optional()?
             .ok_or_else(|| ChatError::NotFound("that message".to_string()))?;
+        // A reader sees messages in id order, and an id carries its author's clock: what is shown above `up_to` may have
+        // arrived after it. Read through the latest arrival of them all, or it stays unread for ever.
+        let seq: i64 = conn.query_row("SELECT MAX(seq) FROM chat_message WHERE conversation = ?1 AND id <= ?2", params![conversation, up_to], |r| r.get(0))?;
         conn.execute(
             "UPDATE chat_member SET read_seq = MAX(read_seq, ?4) WHERE conversation = ?1 AND kind = ?2 AND id = ?3",
             params![conversation, me.kind.as_str(), me.id, seq],
@@ -622,6 +632,12 @@ impl Store {
         if by.kind != ChatPrincipalKind::Person {
             return Err(ChatError::Forbidden("only a person adds members".to_string()));
         }
+        // A conversation shared with other computers takes nobody new once this computer's person has left it: the newcomer's
+        // computer would refuse one without them.
+        if has_remote_people(&conn, conversation)? && role_in(&conn, conversation, &local_person())?.is_none() {
+            let what = if kind == ChatConversationKind::Channel { "channel" } else { "group" };
+            return Err(ChatError::Forbidden(format!("The person whose computer keeps this {what} has left it, so nobody can be added. Start a new {what}.")));
+        }
         let count: i64 = conn.query_row("SELECT COUNT(*) FROM chat_member WHERE conversation = ?1", params![conversation], |r| r.get(0))?;
         let already = role_in(&conn, conversation, member)?.is_some();
         if !already && count as usize >= MAX_MEMBERS {
@@ -704,7 +720,8 @@ fn kind_of_name(name: &str) -> ChatAttachmentKind {
 }
 
 /// The message a post would store again: the one with the id the author's machine gave it, or the one the same author sent in this conversation
-/// under the same client id. A given id that belongs to another conversation is refused.
+/// under the same client id, or the author's own message the client id names (how a stored message is sent again: its reader has no client id).
+/// A given id that belongs to another conversation is refused.
 fn already_stored(
     tx: &rusqlite::Transaction<'_>,
     conversation: &str,
@@ -724,7 +741,7 @@ fn already_stored(
     let Some(client_id) = client_id else { return Ok(None) };
     let id: Option<String> = tx
         .query_row(
-            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND client_id = ?4",
+            "SELECT id FROM chat_message WHERE conversation = ?1 AND author_kind = ?2 AND author_id = ?3 AND (client_id = ?4 OR id = ?4)",
             params![conversation, author.kind.as_str(), author.id, client_id],
             |r| r.get(0),
         )
@@ -746,7 +763,7 @@ pub(super) fn insert_member(conn: &Connection, conversation: &str, who: &ChatPri
 fn dm_between(conn: &Connection, a: &ChatPrincipal, b: &ChatPrincipal) -> Result<Option<String>, rusqlite::Error> {
     conn.query_row(
         "SELECT c.id FROM chat_conversation c
-          WHERE c.kind = 'dm'
+          WHERE c.kind = 'dm' AND c.home_instance = ''
             AND EXISTS (SELECT 1 FROM chat_member m WHERE m.conversation = c.id AND m.kind = ?1 AND m.id = ?2)
             AND EXISTS (SELECT 1 FROM chat_member m WHERE m.conversation = c.id AND m.kind = ?3 AND m.id = ?4)
           LIMIT 1",

@@ -37,6 +37,7 @@ vi.mock("@/layout/index", () => ({
 }));
 
 import { setFullConfigAtom } from "@/app/store/config-signals";
+import { adaptFromReactOrNativeKeyEvent } from "@/util/keyutil";
 import { shortcutsPaneTab } from "./shortcuts";
 
 const w = (label: string, order: number, view = label.toLowerCase()): WidgetConfigType =>
@@ -55,7 +56,7 @@ function mountPane() {
     const tab = shortcutsPaneTab.create({ blockId: "b1", meta: () => ({}) } as never);
     const result = render(() => <>{tab.component({ ctx: {} as never })}</>);
     const filter = screen.getByTestId("shortcuts-filter-input") as HTMLInputElement;
-    return { ...result, filter };
+    return { ...result, filter, tab };
 }
 
 const tiles = () => ["Agent", "Terminal", "Browser", "Drone"].filter((l) => screen.queryByText(l) != null);
@@ -76,6 +77,11 @@ describe("Shortcuts pane: the filter bar", () => {
         expect(filter.placeholder).toBe("Filter shortcuts");
         await Promise.resolve();
         expect(document.activeElement).toBe(filter);
+    });
+
+    it("offers no factory set-up: that is for the Kanban and the Factory pane", () => {
+        const { container } = mountPane();
+        expect(container.querySelector(".factory-offer")).toBeNull();
     });
 
     it("narrows the tiles as you type, and Escape brings them all back", () => {

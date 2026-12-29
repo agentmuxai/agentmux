@@ -35,7 +35,7 @@ async fn write_mcp_json(ctx: RpcContext, slug: &str) -> Result<serde_json::Value
     super::register_editor_handlers(&engine, &state);
     engine.set_rpc_context(ctx);
     let dir = tempfile::tempdir().unwrap();
-    let mcp_path = crate::backend::mcp_config_file::config_path(&dir.path().to_string_lossy());
+    let mcp_path = crate::backend::mcp_config_file::config_path(&dir.path().to_string_lossy(), "");
     let mcp = serde_json::json!({
         "mcpServers": { "agentmux": { "type": "stdio", "command": "agentmux-mcp", "env": { "AGENTMUX_AGENT_ID": slug } } }
     });

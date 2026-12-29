@@ -10,7 +10,7 @@ a full read of its own body names 7).
 
 **Sources consolidated:**
 1. [`docs/specs/SPEC_MACOS_LAUNCH_SPEED_AND_SPLASH_TELEMETRY_2026_07_02.md`](SPEC_MACOS_LAUNCH_SPEED_AND_SPLASH_TELEMETRY_2026_07_02.md) — original design spec, 7 open items buried across §A.4/§B.4/§B.7.
-2. [`docs/analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md`](../analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md) — the count-up race, found and deferred the same day as PR #2244.
+2. `ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md` — the count-up race, found and deferred the same day as PR #2244.
 3. [`docs/retro/retro-splash-screen-rows-dont-count-up-2026-07-22.md`](../retro/retro-splash-screen-rows-dont-count-up-2026-07-22.md) — retro explaining why #2244 didn't fix the count-up bug.
 
 ---

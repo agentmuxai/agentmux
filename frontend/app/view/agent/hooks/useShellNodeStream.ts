@@ -122,7 +122,7 @@ export function useShellNodeStream(opts: UseShellNodeStreamOptions): void {
         }
         opts.queue.pushShellChunk(shellId, {
             kind: d.kind,
-            content: d.content,
+            content: `${d.content}\n`, // one line, sent without its break; the preview joins chunks as a stream
             timestamp: d.timestamp,
         });
         opts.queue.scheduleFlush();

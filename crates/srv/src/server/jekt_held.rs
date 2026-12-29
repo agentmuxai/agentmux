@@ -11,6 +11,7 @@ use crate::backend::agent_availability::WaitReason;
 use crate::backend::agent_status::{decide, Decision, Intent};
 use crate::backend::obj::Block;
 use crate::backend::storage::jekt_held::HeldJekt;
+use crate::backend::worker_notes::HeldEnd;
 
 use super::availability_view::status_of;
 use super::AppState;
@@ -45,6 +46,16 @@ fn needs_login() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
 /// Mark `uid` as refused by the spawn gate, checked just now.
 pub(crate) fn mark_needs_login(uid: &str) {
     needs_login().lock().unwrap().insert(uid.to_string(), std::time::Instant::now());
+}
+
+/// A turn the spawn gate refused and a sign-in or another model lets through: signed out, or a model route that can't be used.
+pub(super) fn waits_for_the_gate(error: &str) -> bool {
+    is_spawn_gate_refusal(error) || error.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)
+}
+
+/// A refusal that no retry changes: the agent is set up in a way that can't run.
+pub(super) fn no_try_changes(error: &str) -> bool {
+    error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE)
 }
 
 /// What the replay should do about a target's sign-in, given when its gate was
@@ -105,7 +116,7 @@ async fn still_needs_login(state: &AppState, uid: &str) -> bool {
     .unwrap_or(false);
     if passed {
         needs_login().lock().unwrap().remove(uid);
-        tracing::info!(target_uid = %uid, "durable jekt: signed in, delivering held messages");
+        tracing::info!(target_uid = %uid, "durable jekt: the spawn gate passes, delivering held messages");
         return false;
     }
     mark_needs_login(uid);
@@ -142,6 +153,37 @@ async fn target_decision(state: &AppState, uid: &str, cold_after_ms: Option<u64>
     .unwrap_or(Decision::Wait { reason: WaitReason::UsageLimit, until_ms: None })
 }
 
+/// What held messages find at a registered agent that can be delivered to.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Reachable {
+    /// Its session is warm: what was held because it was cold may go.
+    pub warm: bool,
+    /// It has a process.
+    pub running: bool,
+}
+
+/// `None` when nothing is to be delivered to `uid` now: its controller is not there yet, or it is signed out, out of
+/// quota or refused, or its model API is offline.
+pub(super) async fn reachable(state: &AppState, uid: &str, cold_after_ms: Option<u64>) -> Option<Reachable> {
+    // Its pane registered it, but its controller is not there yet (every resumed pane, for seconds, when AgentMux
+    // starts): as absent as an unregistered one, so nothing is tried or counted. The controller registering wakes the
+    // replay (`controller_wait`).
+    if state.reactive_handler.block_for_uid(uid).is_some_and(|b| crate::backend::reactive::controller_wait::awaits_controller(&b)) {
+        return None;
+    }
+    if still_needs_login(state, uid).await {
+        return None;
+    }
+    let (warm, running) = match target_decision(state, uid, cold_after_ms).await {
+        Decision::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin | WaitReason::ApiOffline, .. } => return None,
+        Decision::Wait { reason: WaitReason::Cold, .. } => (false, true),
+        // A session with no process is not warm, whatever it last wrote.
+        Decision::Wait { reason: WaitReason::NotRunning, .. } => (false, false),
+        _ => (true, true),
+    };
+    Some(Reachable { warm, running })
+}
+
 /// Longest one replay pass for messages held for peers' agents may take: it asks the relay about each
 /// agent whose machine is down, and a relay that does not answer costs seconds per agent.
 const PEER_PASS_LIMIT: Duration = Duration::from_secs(60);
@@ -150,6 +192,12 @@ const PEER_PASS_LIMIT: Duration = Duration::from_secs(60);
 /// 30 s. Installed after `AppState` exists. The messages held for peers' agents are replayed by a loop
 /// of their own, so a slow relay never delays the local replay.
 pub(crate) fn install(state: &AppState) {
+    // Before the first pass: a held message with files waits for the older versions' attachments.
+    crate::backend::old_versions_service::expect_attachments();
+    // A person's own words kept for an agent are a held message too: take them up again.
+    super::person_hold::install(state);
+    // And so is what another agent sent that goes with an agent to another pane.
+    super::carried_messages::install(state);
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
@@ -157,6 +205,8 @@ pub(crate) fn install(state: &AppState) {
             tokio::time::sleep(SWEEP_EVERY).await;
         }
     });
+    // Before the first pass, which may end a message.
+    restore_failed_notes(state);
     let state = state.clone();
     tokio::spawn(async move {
         loop {
@@ -167,6 +217,14 @@ pub(crate) fn install(state: &AppState) {
             }
         }
     });
+}
+
+/// What was noted of failed tries before this start, read back from the held rows.
+pub(crate) fn restore_failed_notes(state: &AppState) {
+    match state.mstore.jekt_held_failed_notes() {
+        Ok(rows) => rows.iter().for_each(|(id, heard)| crate::backend::worker_failure_note::restore_note(id, *heard)),
+        Err(e) => tracing::warn!(error = %e, "durable jekt: could not read what was noted of failed tries"),
+    }
 }
 
 /// How one replay attempt ended.
@@ -194,15 +252,15 @@ fn tell_expired(owed: Vec<crate::backend::jekt_receipts::Owed>) {
     owed.iter().for_each(|o| o.send(crate::backend::jekt_receipts::State::Expired));
 }
 
-/// One pass: drop expired rows, then deliver to every target that is now
-/// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
-/// still absent costs a map lookup — no rate-limit token, no audit entry.
-pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)> {
+/// Drops the held messages whose time ran out, tells their senders and whoever watches their agents, and answers the
+/// targets that still have some.
+pub(super) async fn drop_expired(state: &AppState, now: i64) -> Vec<String> {
     let mstore = state.mstore.clone();
-    let now = agentmux_common::time::now_ms();
-    let targets = tokio::task::spawn_blocking(move || {
+    let (targets, expired) = tokio::task::spawn_blocking(move || {
+        let mut expired = Vec::new();
         match mstore.jekt_held_delete_expired_owed(now) {
-            Ok((n, owed)) if n > 0 => {
+            Ok((n, owed, unread)) if n > 0 => {
+                expired = unread;
                 for _ in 0..n {
                     crate::backend::agent_resolve::record_uid_fallback("jekt.held_expired");
                 }
@@ -212,10 +270,27 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "durable jekt: expiry failed"),
         }
-        mstore.jekt_held_targets().unwrap_or_default()
+        (mstore.jekt_held_targets().unwrap_or_default(), expired)
     })
     .await
     .unwrap_or_default();
+    for (request_id, target_uid, digest) in expired {
+        tell_end(state, &request_id, &target_uid, digest, HeldEnd::Expired).await;
+    }
+    targets
+}
+
+/// One pass: drop expired rows, then deliver to every target that is now
+/// registered, oldest first, at most [`REPLAY_PER_PASS`]. A target that is
+/// still absent costs a map lookup — no rate-limit token, no audit entry.
+pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)> {
+    replay_pass_while(state, crate::backend::old_versions_service::attachments_pending()).await
+}
+
+/// [`replay_pass`]; `files_pending` while older versions' attachments are still to be brought forward.
+async fn replay_pass_while(state: &AppState, files_pending: bool) -> Vec<(String, ReplayOutcome)> {
+    let now = agentmux_common::time::now_ms();
+    let targets = drop_expired(state, now).await;
 
     // Rotate the starting target every pass, so targets that keep failing
     // cannot take the budget ahead of a healthy one forever (Codex P2).
@@ -228,6 +303,8 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
     let extra = state.config_watcher.get_full_config().settings.extra.clone();
     let cold_after_ms = crate::backend::cold_hold::cold_after_ms(&extra).and_then(|ms| u64::try_from(ms).ok());
     let quota_tight = crate::backend::quota_mode::is_tight(&extra);
+    // Turn starts wake this loop only while something waits in a digest.
+    crate::backend::message_digest::note_waiting(state.mstore.jekt_held_any_digest().unwrap_or(true));
     let mut outcomes = Vec::new();
     let mut spent = 0;
     for uid in targets {
@@ -237,43 +314,37 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
         if !state.reactive_handler.has_uid_registration(&uid) {
             continue;
         }
-        // Its pane registered it, but its controller is not there yet (every resumed pane, for
-        // seconds, when AgentMux starts): as absent as an unregistered one, so nothing is tried or
-        // counted. The controller registering wakes this loop (`controller_wait`).
-        if state.reactive_handler.block_for_uid(&uid).is_some_and(|b| crate::backend::reactive::controller_wait::awaits_controller(&b)) {
-            continue;
-        }
-        if still_needs_login(state, &uid).await {
-            continue;
-        }
         // What was held because the session was cold waits until it is warm (the agent wrote
         // something since: the operator typed, or an urgent message started a turn), or
         // until it has waited out its 24 hours.
-        let warm = match target_decision(state, &uid, cold_after_ms).await {
-            Decision::Wait { reason: WaitReason::UsageLimit | WaitReason::NeedsLogin | WaitReason::ApiOffline, .. } => continue,
-            // A session with no process is not warm, whatever it last wrote: its `idle` rows wait.
-            Decision::Wait { reason: WaitReason::Cold | WaitReason::NotRunning, .. } => false,
-            _ => true,
-        };
-        // What quota mode held goes once the mode is off, a turn is in flight (it joins it), or the agent
-        // has written output since it was sent.
-        let activity = state.reactive_handler.block_for_uid(&uid).and_then(|block_id| crate::backend::cold_hold::session_activity(&block_id));
-        let gate = crate::backend::storage::jekt_held::ReplayGate {
-            now_ms: now,
-            warm,
-            quota_open: !quota_tight || matches!(activity, Some((true, _))),
-            active_at_ms: activity.and_then(|(_, last_output)| last_output).unwrap_or(0),
-        };
+        let Some(Reachable { warm, running }) = reachable(state, &uid, cold_after_ms).await else { continue };
+        let mut gate = replay_gate(state, &uid, now, warm, quota_tight);
+        // A digest that is due goes to a session gone cold, but never to an agent with no process.
+        gate.digest_open &= running;
+        let digest_open = gate.digest_open;
         let mstore = state.mstore.clone();
-        let budget = REPLAY_PER_PASS - spent;
-        let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_ready_for(&uid, budget, &gate))
+        let block_id = state.reactive_handler.block_for_uid(&uid);
+        // A digest goes whole: its messages are one turn.
+        let budget = if digest_open { (REPLAY_PER_PASS - spent).max(crate::backend::message_digest::MAX_WAITING as usize) } else { REPLAY_PER_PASS - spent };
+        let rows = tokio::task::spawn_blocking(move || {
+            // All that is ready is looked at, not one pass's share: what may start the agent counts from behind more
+            // statuses than a pass takes.
+            mstore.jekt_held_ready_for(&uid, crate::backend::storage::jekt_held::HELD_PER_TARGET as usize, &gate).map(|mut rows| {
+                // Nothing that may go now is a reason to start an agent with no process: it waits, its 24 hours included.
+                if block_id.is_some_and(|block| super::jekt_start::all_wait_for_a_start(&mstore, &block, &uid, &rows)) {
+                    rows.clear();
+                }
+                rows.truncate(budget);
+                rows
+            })
+        })
             .await
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
         for row in rows {
             let id = row.request_id.clone();
-            let outcome = replay_one(state, row).await;
+            let outcome = replay_row(state, row, files_pending).await;
             outcomes.push((id, outcome));
             // A deferral (queue full, starting) applies to this target's
             // later rows too: move on, spending no budget. A failure also
@@ -300,7 +371,44 @@ pub(crate) async fn replay_pass(state: &AppState) -> Vec<(String, ReplayOutcome)
 
 pub(crate) use crate::backend::reactive::held_request::request_from_held;
 
-async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
+/// Which of `uid`'s held rows may go now. What quota mode held goes once the mode is off, a turn is in flight (it joins
+/// it), or the agent has written output since it was sent; what waits in a digest, as `jekt_digest::open` says.
+fn replay_gate(state: &AppState, uid: &str, now: i64, warm: bool, quota_tight: bool) -> crate::backend::storage::jekt_held::ReplayGate {
+    let block_id = state.reactive_handler.block_for_uid(uid);
+    let activity = block_id.as_deref().and_then(crate::backend::cold_hold::session_activity);
+    let joins = block_id.as_deref().is_some_and(super::jekt_digest::joins_running_turns);
+    crate::backend::storage::jekt_held::ReplayGate {
+        now_ms: now,
+        warm,
+        quota_open: !quota_tight || matches!(activity, Some((true, _))),
+        active_at_ms: activity.and_then(|(_, last_output)| last_output).unwrap_or(0),
+        digest_open: super::jekt_digest::open(&state.mstore, uid, activity, joins, now),
+    }
+}
+
+/// [`replay_one`], unless the row's files may still be only in an older version's store: it waits, and so does what is
+/// behind it.
+async fn replay_row(state: &AppState, row: HeldJekt, files_pending: bool) -> ReplayOutcome {
+    if files_pending && !row.files_json.is_empty() {
+        return ReplayOutcome::Deferred;
+    }
+    replay_one(state, row).await
+}
+
+/// Held from before a digest row is claimed until it is delivered: by the replay for its one row, by a send-ahead for
+/// all of its sender's, so neither overtakes the other.
+pub(super) static DIGEST_ORDER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(super) async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
+    let _order = match row.is_digest() {
+        true => Some(DIGEST_ORDER.lock().await),
+        false => None,
+    };
+    replay_in_order(state, row).await
+}
+
+/// [`replay_one`] for a caller that already holds [`DIGEST_ORDER`] when the row is a digest's.
+pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     // The sender's expiry (issue #3894): a notice that mattered for ten
     // minutes is worse delivered an hour late, in a burst, than dropped.
     // Delivery time — the moment this row would be injected — is the last
@@ -315,6 +423,9 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_sender_expired");
         if let Some(owed) = row.owed().filter(|_| removed) {
             owed.send(crate::backend::jekt_receipts::State::Expired);
+        }
+        if removed {
+            tell_how_it_ended(state, &row, HeldEnd::Expired).await;
         }
         tracing::info!(
             target_uid = %row.target_uid,
@@ -335,24 +446,23 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
     if !claimed {
         return ReplayOutcome::Taken;
     }
+    if removed_as_delivered(state, &row).await {
+        return ReplayOutcome::Taken;
+    }
     // The transcript-request fields are restored as accepted, never
     // recomputed: the replay addresses the target by UID, and the slug-keyed
     // recompute would lose a forced escalation.
     let mut req = request_from_held(&row);
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
-    let resp = state.reactive_handler.inject_held(req);
+    // Named, so that once the lead has been told why a try failed, the next ones say nothing.
+    let resp = crate::backend::worker_failure_note::as_held_try(&row.request_id, || state.reactive_handler.inject_held(req));
     super::jekt_files::settle(&charged, resp.success);
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
-        let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
-        crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
-        if let Some(owed) = row.owed() {
-            owed.send(crate::backend::jekt_receipts::State::Delivered);
-        }
-        // A held urgent resend that has now landed: the copies it replaced are told too.
-        crate::backend::jekt_receipts::resend_landed(Some(&row.request_id));
+        finish_delivered(state, &row).await;
+        tell_how_it_ended(state, &row, HeldEnd::Delivered { failed_tries: row.attempts }).await;
         return ReplayOutcome::Delivered;
     }
     let error = resp.error.unwrap_or_default();
@@ -363,23 +473,31 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
-    // Not signed in: wait for sign-in, uncounted (G6 counted it, so a
-    // signed-out receiver lost its messages after 20 tries).
-    if is_spawn_gate_refusal(&error) {
+    // Not signed in, or on a model route that can't be used now: wait for the spawn gate, uncounted (G6 counted it, so
+    // a signed-out receiver lost its messages after 20 tries). Signing in or picking a model opens it, and a saved route
+    // that could not be read may read the next time.
+    if waits_for_the_gate(&error) {
         mark_needs_login(&row.target_uid);
         release_claim(state, &row.request_id).await;
         return ReplayOutcome::Deferred;
     }
     // A refusal that no retry changes (the agent is set up in a way that can't run): the sender hears `refused` now, not after
     // twenty tries and a log line.
-    if error.contains(crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE) {
+    if no_try_changes(&error) {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         if let Some(owed) = row.owed() {
             owed.send_refused(crate::backend::jekt_dedup::Refusal::NotPermitted);
         }
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: refused, the agent can't run as it is set up; dropped");
+        tell_how_it_ended(state, &row, HeldEnd::Refused).await;
         return ReplayOutcome::Dropped;
     }
+    count_failed_try(state, &row, error).await
+}
+
+/// A refusal the next pass may not get: counted, and after [`MAX_ATTEMPTS`] of them the row is dropped.
+async fn count_failed_try(state: &AppState, row: &HeldJekt, error: String) -> ReplayOutcome {
+    let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
     let attempts = tokio::task::spawn_blocking({
         let mstore = mstore.clone();
         let id = id.clone();
@@ -393,10 +511,82 @@ async fn replay_one(state: &AppState, row: HeldJekt) -> ReplayOutcome {
         let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
         crate::backend::agent_resolve::record_uid_fallback("jekt.held_failed");
         tracing::warn!(target_uid = %row.target_uid, error = %error, "durable jekt: dropped after repeated failures");
+        tell_how_it_ended(state, &row, HeldEnd::GivenUp { tries: attempts, last_error: error }).await;
         return ReplayOutcome::Dropped;
     }
     release_claim(state, &row.request_id).await;
     ReplayOutcome::Failed
+}
+
+/// Tells whoever watches the row's target how it ended: that it was given up or refused; that it arrived (read in the inbox
+/// included), when they
+/// were told of a failed try; that it expired, when a note about a failed try was due. A digest is many messages in one turn, and says nothing.
+async fn tell_how_it_ended(state: &AppState, row: &HeldJekt, end: HeldEnd) {
+    tell_end(state, &row.request_id, &row.target_uid, row.is_digest(), end).await;
+}
+
+/// [`tell_how_it_ended`], by the message's id and its target: the sweep has no more of a row it dropped.
+pub(super) async fn tell_end(state: &AppState, request_id: &str, target_uid: &str, digest: bool, end: HeldEnd) {
+    // Taken for every end, so no id stays behind for a message that is gone.
+    let note = crate::backend::worker_failure_note::take_failed_note(request_id);
+    let nothing_to_follow_up = match end {
+        // A message that got through needs no word unless the lead heard it had failed.
+        // By what the watchers heard, not the count of tries: one the spawn gate refused is not counted.
+        HeldEnd::Delivered { .. } => note != Some(true),
+        // A dropped one does, also when that first word never arrived: no later try will make up for it.
+        HeldEnd::Expired => note.is_none(),
+        // A refusal can be the very first try, whose own note is not queued yet: it is said whatever was.
+        HeldEnd::Refused => false,
+        HeldEnd::GivenUp { .. } => false,
+    };
+    if digest || nothing_to_follow_up {
+        return;
+    }
+    let (mstore, config, uid) = (state.mstore.clone(), state.config_watcher.clone(), target_uid.to_string());
+    let _ = tokio::task::spawn_blocking(move || crate::backend::worker_notes::tell_held_end(&mstore, &config, &uid, end)).await;
+}
+
+/// The name the delivered digest rows are recorded under, apart from every sender's: no agent name starts with `!`.
+const DELIVERED_DIGEST: &str = "!digest";
+
+/// AgentMux may have stopped between a delivery and the removal of its row: a digest row recorded as delivered is
+/// removed, not delivered again. `true` when it was one.
+async fn removed_as_delivered(state: &AppState, row: &HeldJekt) -> bool {
+    let now = agentmux_common::time::now_secs();
+    if !row.is_digest() || !state.mstore.jekt_seen_contains(DELIVERED_DIGEST, &row.target_uid, &row.request_id, now).unwrap_or(false) {
+        return false;
+    }
+    remove_row(state, &row.request_id).await;
+    true
+}
+
+async fn remove_row(state: &AppState, request_id: &str) {
+    let mstore = state.mstore.clone();
+    let id = request_id.to_string();
+    let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_delete(&id)).await;
+}
+
+/// A held row was delivered: remove it and tell whoever is owed a receipt.
+async fn finish_delivered(state: &AppState, row: &HeldJekt) {
+    if row.is_digest() {
+        record_delivered(state, row);
+    }
+    remove_row(state, &row.request_id).await;
+    crate::backend::agent_resolve::record_uid_fallback("jekt.held_delivered");
+    if let Some(owed) = row.owed() {
+        owed.send(crate::backend::jekt_receipts::State::Delivered);
+    }
+    // A held urgent resend that has now landed: the copies it replaced are told too.
+    crate::backend::jekt_receipts::resend_landed(&state.mstore, Some(&row.request_id));
+}
+
+/// Remember that `row` was delivered, for longer than the row can live, before the row is removed.
+fn record_delivered(state: &AppState, row: &HeldJekt) {
+    let now = agentmux_common::time::now_secs();
+    let until = now + 3 * agentmux_common::jekt_windows::HELD_TTL_MS / 1000;
+    if let Err(e) = state.mstore.jekt_seen_record(DELIVERED_DIGEST, &row.target_uid, &row.request_id, until, now) {
+        tracing::warn!(error = %e, "durable jekt: could not record a delivered digest message");
+    }
 }
 
 /// Give back a replay pass's claim after a delivery that did not happen, so the row can be replayed
@@ -554,5 +744,13 @@ mod tests {
 mod starting_tests;
 
 #[cfg(test)]
+#[path = "jekt_held_sign_in_tests.rs"]
+mod sign_in_tests;
+
+#[cfg(test)]
 #[path = "jekt_held_gate_tests.rs"]
 mod gate_tests;
+
+#[cfg(test)]
+#[path = "jekt_held_name_tests.rs"]
+mod name_tests;

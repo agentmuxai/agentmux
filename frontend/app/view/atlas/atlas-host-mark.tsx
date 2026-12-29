@@ -6,7 +6,8 @@
  * host's colour (atlas.scss `.atlas-node[data-host-colour]`); and the legend that sets each host's name beside its ring.
  */
 
-import { For, Show, type JSX } from "solid-js";
+import { Show, type JSX } from "solid-js";
+import { ByKeyOf, shallowEqual } from "@/app/util/by-key";
 import { t } from "@/app/i18n/i18n";
 import type { AtlasRegion } from "./atlas-graph";
 import { distinctHosts, type HostStyle } from "./atlas-hosts";
@@ -113,17 +114,18 @@ export function AtlasLegend(props: { styles: ReadonlyMap<string, HostStyle>; reg
             .join("; ");
     return (
         <ul class="atlas-legend" data-testid="atlas-legend" aria-label={t("atlas.legend.hosts")}>
-            <For each={distinctHosts(props.styles)}>
+            {/* By the host, not by the object: the hosts are made again with every update of any agent. */}
+            <ByKeyOf each={distinctHosts(props.styles)} keyOf={(host) => host.id} same={shallowEqual}>
                 {(host) => (
                     <li class="atlas-legend__host">
-                        <span class="atlas-legend__ring" data-host-colour={host.colour + 1} data-host-line={host.line} aria-hidden="true" />
-                        <span class="atlas-legend__name">{host.name}</span>
-                        <Show when={details(host)}>
+                        <span class="atlas-legend__ring" data-host-colour={host().colour + 1} data-host-line={host().line} aria-hidden="true" />
+                        <span class="atlas-legend__name">{host().name}</span>
+                        <Show when={details(host())}>
                             {(text) => <span class="atlas-legend__detail">{text()}</span>}
                         </Show>
                     </li>
                 )}
-            </For>
+            </ByKeyOf>
         </ul>
     );
 }

@@ -891,7 +891,7 @@ describe("layoutStack", () => {
         });
 
         // SPEC_AGENT_PANE_HOVER_CLOSE_FOCUS_REFINEMENTS_2026_09_23.md §2: a
-        // caller that already asked (close-agent-tab.ts) passes `confirmed`.
+        // caller that already asked passes `confirmed`.
         it("a close already confirmed by the caller does not ask again — one tab of a stack", async () => {
             const model = createLayoutModel();
             const nodeId = insertRootBlock(model, "b1");
@@ -1401,6 +1401,30 @@ describe("openBlockInStack", () => {
         );
         expect(model.treeState.rootNode!.data!.blockStack).toEqual(["b1", "b2", "b3"]);
         expect(model.treeState.rootNode!.data!.activeBlockId).toBe("b3");
+    });
+
+    it.each([
+        ["still wanted: comes to the front, and srv is told", true, "b3"],
+        ["no longer wanted: joins the pane behind the tab in front", false, "b1"],
+    ])("asked at the end whether to show it, %s", async (_what, wanted, front) => {
+        const model = createLayoutModel();
+        const nodeId = insertRootBlock(model, "b1");
+        pushBlockOntoStack(model, nodeId, "b2");
+        setActiveBlockInStack(model, nodeId, "b1");
+        await vi.waitFor(() => expect(rpcCall).toHaveBeenCalledTimes(1));
+        rpcCall.mockReset();
+        rpcCall.mockResolvedValue({ block_id: "b3" });
+        const show = vi.fn((_id: string) => wanted);
+
+        expect(await openBlockInStack(model, { blockId: "b1" }, "agent", { view: "agent" }, show)).toBe("b3");
+
+        // srv must not bring it to the front by itself either.
+        expect(rpcCall.mock.calls[0][1]).toEqual({ view: "agent", stack_onto_block_id: "b1", meta: { view: "agent" }, focus: false });
+        expect(show).toHaveBeenCalledWith("b3");
+        const data = model.treeState.rootNode!.data!;
+        expect([data.blockStack, data.activeBlockId, data.blockId]).toEqual([["b1", "b2", "b3"], front, front]);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(rpcCall.mock.calls.slice(1).map((c) => c[0])).toEqual(wanted ? ["pane.activateTab"] : []);
     });
 
     it("by node id: returns null without an RPC when the pane is already gone", async () => {

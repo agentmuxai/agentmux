@@ -28,6 +28,8 @@
 // deleted record cannot be recreated from saga state. A block whose
 // `DeleteBlock` dispatch fails stays in the tab with its process stopped;
 // closing it again finishes the job.
+//
+// **Cut off** by the end of srv: the next start finishes it (`cut_off_close`), from what the saga's first row says.
 
 use agentmux_common::ipc::Command;
 use serde_json::{json, Value};
@@ -126,6 +128,7 @@ pub async fn run_with(state: &AppState, block_ids: Vec<String>, opts: CloseOpts)
         json!({
             "tab_id": &tab_id,
             "block_ids": &present,
+            "park_agents": opts.park_agents,
         }),
     )
     .await?;
@@ -174,6 +177,12 @@ async fn run_inner(
         return Err(report_failed_close(ctx.state, &tab_id, &block_ids, &gone, &failed, opts.frontend_waits).await);
     }
 
+    // The stop can take seconds. A view added to the pane meanwhile keeps the pane: without this it stayed in the tab with
+    // no place on screen.
+    let leaf_to_delete = match leaf_to_delete {
+        Some((node_id, _)) if leaf_has_others(ctx.state, &tab_id, &node_id, &block_ids).await => None,
+        unchanged => unchanged,
+    };
     let leaf_removed = leaf_to_delete.is_some();
     // A kept pane loses just these tabs in srv's own tree too, before any
     // frontend is told: the frontend shows srv's stored tree whenever its own
@@ -199,6 +208,14 @@ async fn run_inner(
         "block_ids": block_ids,
         "leaf_removed": leaf_removed,
     }))
+}
+
+/// Whether the pane `node_id` of `tab_id` holds a live member besides `closing`.
+async fn leaf_has_others(state: &AppState, tab_id: &str, node_id: &str, closing: &[String]) -> bool {
+    let s = state.srv_state.lock().await;
+    let leaf = s.tabs.get(tab_id).and_then(|t| t.rootnode.as_ref()).and_then(|root| crate::backend::layout::find_node_by_id(root, node_id));
+    leaf.and_then(|l| l.data.as_ref())
+        .is_some_and(|data| crate::backend::layout::leaf_members(data).iter().any(|m| !closing.contains(m) && s.blocks.contains_key(m)))
 }
 
 /// `DeleteBlock` for each block of `closing`. Returns the ones that failed, each with its reason.
@@ -326,7 +343,8 @@ async fn tell_frontend(
 }
 
 /// Serialises tab closes within one workspace, from `delete_tab`'s last-tab
-/// pre-check through its `DeleteTab` dispatch (spec §9.5). One lock per
+/// pre-check through its `DeleteTab` dispatch (spec §9.5), and a move that could
+/// make the closing tab the last one ([`wait_to_take_a_tab`]). One lock per
 /// workspace id; entries are tiny and bounded by the number of workspaces.
 pub(crate) async fn workspace_close_lock(workspace_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
     static LOCKS: std::sync::LazyLock<
@@ -339,6 +357,17 @@ pub(crate) async fn workspace_close_lock(workspace_id: &str) -> tokio::sync::Own
         .or_default()
         .clone();
     lock.lock_owned().await
+}
+
+/// Before a tab is taken out of a window (torn off, or dragged to another one): a close under way there was checked not to
+/// be of its last tab, so a move that could leave it as the last waits for it, with the lock held for the move. A window
+/// with a tab to spare is not held up: a close can take seconds, and the person is dragging.
+pub(crate) async fn wait_to_take_a_tab(state: &AppState, workspace_id: &str) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+    let tabs = state.srv_state.lock().await.workspaces.get(workspace_id).map_or(0, |w| w.tab_ids.len());
+    if tabs > 2 {
+        return None;
+    }
+    Some(workspace_close_lock(workspace_id).await)
 }
 
 /// The requested ids that no longer existed when this close began.
@@ -1057,6 +1086,40 @@ mod tests {
         assert!(
             crate::sagas::agent_teardown::stop(&state, "no-such-block", true, None).await.unwrap_err().starts_with("NOT_RUNNING"),
         );
+        blockcontroller::delete_controller(&a);
+    }
+
+    /// A program that a finished command left running is no declared task, and its own starter is gone. It is background
+    /// work like any other: kept, or ended when that is asked.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_stop_keeps_or_ends_what_a_finished_command_left_running() {
+        use std::os::windows::process::CommandExt as _;
+        let state = test_state();
+        let (_ws, tab_id) = seed_tab(&state).await;
+        let a = seed_block(&state, &tab_id).await;
+        let mut command = std::process::Command::new("cmd")
+            // The last one gives the program the time to join the console, which would end with the command.
+            .raw_arg("/C ping -n 2 127.0.0.1 & start /b ping -n 60 127.0.0.53 & ping -n 2 127.0.0.1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        state.process_tracker.assign_kind(&a, command.id(), true).unwrap();
+        command.wait().unwrap();
+        let left = || state.process_tracker.list_block(&a).len();
+        assert_eq!(left(), 1);
+
+        register_slow(&a, 0);
+        let kept = crate::sagas::agent_teardown::stop(&state, &a, true, Some(false)).await.unwrap();
+        assert_eq!((kept.stopped_background, left()), (0, 1));
+
+        register_slow(&a, 0);
+        let stopped = crate::sagas::agent_teardown::stop(&state, &a, true, Some(true)).await.unwrap();
+        let still = left();
+        state.process_tracker.remove(&a);
+        assert_eq!(still, 0, "it goes on although background work was to end");
+        assert!(stopped.stopped_background >= 1);
         blockcontroller::delete_controller(&a);
     }
 

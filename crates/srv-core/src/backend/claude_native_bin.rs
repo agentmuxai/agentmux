@@ -28,10 +28,14 @@ pub(crate) fn claude_scope_dir(dir: &Path) -> PathBuf {
 /// Whether `dir` holds Claude Code's wrapper package with its placeholder still in place of the native
 /// program. The package's own postinstall swaps the program in, and npm skips it under `--ignore-scripts`
 /// (a setting some environments set outside our control); the shim then runs the placeholder, which
-/// prints "claude native binary not installed" and exits 1. False for every other provider and for a
-/// folder with no wrapper package.
+/// prints "claude native binary not installed" and exits 1. A wrapper package whose program was removed since (an
+/// antivirus) cannot start either, so it counts too. False for every other provider and for a folder with no
+/// wrapper package.
 pub fn has_native_stub(dir: &Path) -> bool {
-    std::fs::metadata(claude_wrapper_bin(dir)).is_ok_and(|m| m.is_file() && m.len() < NATIVE_STUB_MAX_BYTES)
+    match std::fs::metadata(claude_wrapper_bin(dir)) {
+        Ok(m) => m.is_file() && m.len() < NATIVE_STUB_MAX_BYTES,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound && claude_scope_dir(dir).join("claude-code").join("package.json").is_file(),
+    }
 }
 
 /// The platform packages that can hold the native program for a machine, best first: the one for its
@@ -199,6 +203,16 @@ mod tests {
         assert!(has_native_stub(tmp.path()));
         std::fs::write(claude_wrapper_bin(tmp.path()), vec![0u8; 100_000]).unwrap();
         assert!(!has_native_stub(tmp.path()), "the native program is far bigger than the placeholder");
+    }
+
+    #[test]
+    fn a_wrapper_package_whose_program_was_removed_cannot_start_either() {
+        let tmp = tempfile::tempdir().unwrap();
+        let wrapper = claude_scope_dir(tmp.path()).join("claude-code");
+        std::fs::create_dir_all(wrapper.join("bin")).unwrap();
+        std::fs::write(wrapper.join("package.json"), "{}").unwrap();
+        assert!(has_native_stub(tmp.path()), "no program behind the shim");
+        assert!(finish_native_install(tmp.path()).is_err(), "nothing to put there: the install fails");
     }
 
     #[test]

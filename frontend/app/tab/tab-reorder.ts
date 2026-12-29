@@ -18,11 +18,14 @@ import { tabItemType, tileItemType } from "@/app/drag/drag-types";
 import { dragRect } from "@/app/drag/drag-rects";
 import { onSessionEnded, session } from "@/app/drag/drag-session";
 import { markEscapeDuringDrag } from "@/app/drag/tab-drag-helpers";
+import { endLiveFollow } from "@/app/drag/live-follow";
 import { onWindowDrag } from "@/app/drag/window-drag-events";
-import { maybeDroppedInAnotherWindow } from "@/app/drag/foreign-drop";
+import { maybeDroppedInAnotherWindow, releasedAsDropHere } from "@/app/drag/foreign-drop";
+import { isNativeWayland } from "@/app/host/window-system";
 import { endedByEscape } from "@/app/drag/native-cancel";
 import { endTileDrag } from "@/layout/lib/tile-drag";
 import { layoutDragEnded } from "@/layout/lib/layoutIntents";
+import { getApi } from "@/store/global";
 import { WorkspaceService } from "../store/services";
 import {
     insertionPoint,
@@ -37,6 +40,7 @@ import {
     decideTabRelease,
 } from "./tabbar-dnd";
 import { setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
+import { holdTabInWindow, tearOffFromTabBar } from "@/app/drag/drag-payload";
 import type { TearOffTabAtReleaseFn } from "./tab-tearoff-rpc";
 import { Logger } from "@/util/logger";
 
@@ -70,6 +74,42 @@ function executeReorder(
             Logger.error("dnd", "tab-reorder failed", { tabId: draggedTabId, finalIdx, error: String(e) });
         }
     });
+}
+
+/** The tab bar tears this release off: the payload goes, and the drag monitor keeps the picture for the window. */
+function takeReleaseForTearOff(): void {
+    tearOffFromTabBar();
+    setCurrentDragPayload(null);
+}
+
+/** The drag turns out to have been cancelled: the monitor left the picture to this release, which opens no window. */
+function abandonTearOff(abort: () => void): void {
+    endLiveFollow(getApi());
+    abort();
+}
+
+/**
+ * Whether the release gave the position `onDrop` has. A release over the window comes as a `drop`, heard before any
+ * `dragend`; one elsewhere as a `dragend` alone, whose `endEffect` this is. Native Wayland gives no position outside
+ * the window, so that `dragend` carries the last one seen inside, and so does a drag that ended with neither.
+ */
+function releaseSpotKnown(endEffect: string | undefined): boolean {
+    return releasedAsDropHere() || (endEffect !== undefined && !isNativeWayland());
+}
+
+/** Just off the strip: nothing is torn off, but the drag monitor still sees what is under the pointer. Held only on a
+ *  known release position ({@link releaseSpotKnown}); else the monitor, which asks the host, decides. */
+function holdTab(): void {
+    holdTabInWindow();
+    setInsertionPoint(null);
+}
+
+/** The release changes nothing. The insertion preview goes, and the cross-window payload goes at once, so the
+ *  window's drag monitor does not act on the dragend that follows. */
+function leaveTab(draggedTabId: unknown, why: string): void {
+    setCurrentDragPayload(null);
+    setInsertionPoint(null);
+    Logger.info("dnd", why, { draggedTabId });
 }
 
 /**
@@ -208,6 +248,7 @@ export function useTabDragAndDrop(
                     tabCount: tabIds().length,
                     draggedTabId,
                     canTearOff: hostHas("tearOff"),
+                    viewportWidth: window.innerWidth,
                 });
 
                 // Escape was pressed at some point during this drag (see
@@ -216,17 +257,13 @@ export function useTabDragAndDrop(
                 // (only the insertion-point preview did), so clearing that
                 // and the cross-window payload is enough to fully restore
                 // the pre-drag state; nothing to undo.
-                const abort = () => {
-                    setCurrentDragPayload(null);
-                    setInsertionPoint(null);
-                    Logger.info("dnd", "tab drag aborted via Escape", {
-                        draggedTabId: source.data.tabId,
-                    });
-                };
+                const abort = () => leaveTab(source.data.tabId, "tab drag aborted via Escape");
                 if (release === "abort") {
                     abort();
                     return;
                 }
+
+                if (release === "stay" && releaseSpotKnown(nativeEffect)) return holdTab();
 
                 // Commit-on-release tear-off: the tab was released BELOW the
                 // strip (dragged down into the window body) and let go.
@@ -238,9 +275,9 @@ export function useTabDragAndDrop(
                     // tear-off) so CrossWindowDragMonitor's dragend handler —
                     // which may fire for the same gesture — sees no payload
                     // and doesn't double-process this tear.
-                    setCurrentDragPayload(null);
+                    takeReleaseForTearOff();
                     if (maybeCancelled && (await endedByEscape(nativeEffect))) {
-                        abort();
+                        abandonTearOff(abort);
                         return;
                     }
                     tearOffTabAtRelease(draggedTabId, input);

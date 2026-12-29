@@ -1,12 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, type Accessor, type JSX, type Setter } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { beginDrag, endDrag, session, type DragEndReason } from "@/app/drag/drag-session";
 
-import { RpcApi } from "@/app/store/rpc-api";
 import { NodeStatusBadge } from "./drone-node-status";
-import { TabRpcClient } from "@/app/store/rpc-util";
 import { showCopyContextMenu, showTextInputContextMenu } from "@/app/store/contextmenu";
 import { t } from "@/app/i18n/i18n";
 import { BLOCK_KINDS, blockMeta } from "./block-registry";
@@ -14,7 +12,7 @@ import { DRONE_SECTIONS, type DroneSection } from "./drone-sections";
 import { DroneRunsSection } from "./drone-runs-section";
 import { MoreFields } from "./drone-more-fields";
 import { AgentPicker } from "./drone-agent-picker";
-import { nodeLabel, nodeSummary, readAgentRef, truncate, type AgentRefShape } from "./drone-node-summary";
+import { nodeLabel, nodeSummary, readAgentRef, truncate } from "./drone-node-summary";
 import { EDITOR_W, editorDocksAtBottom, editorOverlayStyle } from "./drone-node-editor-placement";
 import { clampZoom, fitView, setupAutoLayoutEffects } from "./drone-auto-layout-effects";
 
@@ -37,15 +35,17 @@ import {
 import { boxBeyondEdges, boxOf } from "./drone-fit";
 
 export { nodeCopyEntries, runCopyEntries, TILE_H, TILE_W } from "./drone-canvas-helpers";
-import { DroneChangedNotice } from "./drone-changed-notice";
+import { pollWhileVisible } from "@/app/view/warden-shared/warden-shared";
+import { DroneChangedNotice, DroneLeaveNotice } from "./drone-changed-notice";
 import { DroneLanding } from "./drone-landing";
 import { DroneTemplatePicker } from "./drone-template-picker";
 import { WhenToRunCard } from "./drone-trigger-card";
 import { DroneApprovals } from "./drone-approval-cards";
+import { DroneRunAnswer } from "./drone-run-answer";
+import type { DroneRun } from "@/types/rpc/DroneRun";
 import { ApprovalFields } from "./drone-approval-fields";
 import type { BlockKind, FlowEdge, FlowNode } from "./drone-types";
 import "./drone-view.scss";
-import type { Bundle } from "@/app/store/rpc-api";
 import { Button, CloseButton, Field, TabbedPane, TextArea, TextInput, useField } from "@/app/element/ui";
 import { focusWhenRendered } from "@/util/focusutil";
 import { isModKey } from "@/util/platformutil";
@@ -95,6 +95,7 @@ export const DroneView = (props: { model: DroneViewModel }): JSX.Element => {
                         <Show when={m.screenAtom() === "canvas"} fallback={<DroneLanding model={m} />}>
                             <NodeTypeBar model={m} onTemplates={() => setTemplatesOpen(!templatesOpen())} />
                             <DroneChangedNotice model={m} />
+                            <DroneLeaveNotice model={m} />
                             <div class="drone-stage">
                                 <Show when={templatesOpen()}>
                                     <DroneTemplatePicker model={m} onClose={() => setTemplatesOpen(false)} />
@@ -150,8 +151,7 @@ const NodeTypeBar = (p: { model: DroneViewModel; onTemplates: () => void }): JSX
                 <Button
                     class="drone-btn"
                     onClick={() => {
-                        m.newDrone();
-                        focusWhenRendered(() => nameEl, { select: true });
+                        m.newDrone(() => focusWhenRendered(() => nameEl, { select: true }));
                     }}
                 >
                     {t("drone.view.new")}
@@ -1273,20 +1273,21 @@ const VariablesEditor = (p: {
     };
     return (
         <div class="drone-vars">
-            <For each={p.entries}>
+            {/* By index: an edit replaces the row's object, and a row keyed on it would be rebuilt under the caret. */}
+            <Index each={p.entries}>
                 {(entry, i) => (
                     <div class="drone-vars-row">
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.name}
-                            onInput={(e) => update(i(), { name: e.currentTarget.value })}
+                            value={entry().name}
+                            onInput={(e) => update(i, { name: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varName")}
                         />
                         <TextInput
                             variant="plain" class="drone-input nodrag"
-                            value={entry.value}
-                            onInput={(e) => update(i(), { value: e.currentTarget.value })}
+                            value={entry().value}
+                            onInput={(e) => update(i, { value: e.currentTarget.value })}
                             onContextMenu={showTextInputContextMenu}
                             placeholder={t("drone.view.varValue")}
                         />
@@ -1294,11 +1295,11 @@ const VariablesEditor = (p: {
                             size="sm"
                             label={t("drone.view.removeVar")}
                             class="drone-btn drone-btn--small nodrag"
-                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i()))}
+                            onClick={() => p.onChange(p.entries.filter((_, idx) => idx !== i))}
                         />
                     </div>
                 )}
-            </For>
+            </Index>
             <Button
                 density="compact"
                 class="drone-btn drone-btn--small nodrag"
@@ -1313,18 +1314,6 @@ const VariablesEditor = (p: {
         </div>
     );
 };
-
-// ── AgentRef editor ───────────────────────────────────────────────────
-//
-// PR 3 of Phase 1.5 (closes #835). Replaces the prior single
-// `forge_agent_id` text field with Memory / instance-name pickers backed
-// by the launch-modal RPCs. The Identity picker that originally shipped
-// here was removed in Phase 4b of SPEC_PRESET_TO_BUNDLE_REFACTOR_2026_07_02.md
-// — the drone runner never read `agent_ref.identityId` for credential
-// injection, so the control was already inert; `identityId` is still
-// carried in `AgentRefShape`/`readAgentRef` below but has no picker UI.
-
-
 
 /**
  * The Agent block's reply fields (`output_schema`): the few short fields the reply must carry, so the next node reads
@@ -1374,42 +1363,22 @@ const AgentOutputField = (p: { node: FlowNode; update: (patch: Record<string, un
     );
 };
 
+// A step runs a plain CLI: it cannot be given an agent or an instruction set yet, and a drone saved with one is refused
+// when it runs. The person is told on the step, and can clear it there.
 const AgentRefEditor = (p: {
     node: FlowNode;
     update: (patch: Record<string, unknown>) => void;
 }): JSX.Element => {
-    const [bundles] = createResource(() =>
-        RpcApi.ListBundlesCommand(TabRpcClient, {}).catch(() => [] as Bundle[]),
-    );
     const ref = () => readAgentRef(p.node);
-    const setRef = (patch: Partial<AgentRefShape>) =>
-        p.update({ agent_ref: { ...ref(), ...patch } });
+    const named = () => [ref().instanceName, ref().memoryId, ref().identityId].some((v) => v.trim() !== "");
 
     return (
-        <>
-            <NodeField label={t("drone.field.bundle")}>
-                <NodeSelect
-                    
-                    value={ref().memoryId}
-                    onChange={(e) => setRef({ memoryId: e.currentTarget.value })}
-                >
-                    <option value="">{t("drone.field.blank")}</option>
-                    {/* is_system entries are AgentMux-controlled workspace policy,
-                        not a selectable per-agent bundle (reagent P1, PR #2782). */}
-                    <For each={(bundles() ?? []).filter((m) => !m.is_blank && !m.is_system)}>
-                        {(memory) => <option value={memory.id}>{memory.name}</option>}
-                    </For>
-                </NodeSelect>
-            </NodeField>
-            <NodeField label={t("drone.field.instance")} description={t("drone.field.instanceHint")}>
-                <AgentPicker
-                    value={ref().instanceName}
-                    onChange={(v) => setRef({ instanceName: v })}
-                    writes="name"
-                    onContextMenu={showTextInputContextMenu}
-                />
-            </NodeField>
-        </>
+        <Show when={named()}>
+            <span class="drone-node-field-note">{t("drone.field.unusedAgent")}</span>
+            <Button class="drone-btn nodrag" onClick={() => p.update({ agent_ref: { workingDirectory: ref().workingDirectory } })}>
+                {t("drone.field.unusedAgentClear")}
+            </Button>
+        </Show>
     );
 };
 
@@ -1453,8 +1422,23 @@ const AgentResultPanel = (p: {
 
 // ── Run panel ─────────────────────────────────────────────────────────
 
+// `interrupted`: a run cut off by a restart (srv: jobs, `DRONE_STATUS_INTERRUPTED`).
+const ENDED_RUN = new Set(["done", "failed", "cancelled", "interrupted"]);
+
+/** The run's status as its row says it: a step that waits for a free agent slot is not yet running. */
+function runStatus(run: DroneRun): string {
+    // srv marks such a step `pending`; no other step of a run that is going has that.
+    const waits = run.status === "running" && Object.values(run.block_states ?? {}).some((step) => step.status === "pending");
+    return waits ? t("drone.view.waitingForAgent") : run.status;
+}
+
 const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
     const m = p.model;
+    // Only a run this pane started sends it events, so one that a trigger or an agent started, or that waited across
+    // a reopen, is read again until it has ended. A memo, so reading the list again does not restart the poll.
+    const unended = createMemo(() => m.shown() && m.runsAtom().some((r) => !ENDED_RUN.has(r.status)));
+    pollWhileVisible(() => void m.refreshRuns(untrack(() => m.draftAtom().id)), unended);
+    const runIds = createMemo(() => m.runsAtom().map((r) => r.id));
     // Bottom overlay drawer — only present when there's something to
     // show, so the empty canvas stays clean.
     return (
@@ -1473,23 +1457,32 @@ const RunPanel = (p: { model: DroneViewModel }): JSX.Element => {
                         when={m.runsAtom().length > 0}
                         fallback={<div class="drone-runpanel-empty">{t("drone.view.noRuns")}</div>}
                     >
-                        <For each={m.runsAtom()}>
-                            {(r) => (
-                                <div
-                                    class="drone-runpanel-row"
-                                    classList={{
-                                        "drone-runpanel-row--ok": r.status === "done",
-                                        "drone-runpanel-row--err": r.status === "failed",
-                                    }}
-                                    onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r), e)}
-                                >
-                                    <span class="drone-runpanel-status">{r.status}</span>
-                                    <span class="drone-runpanel-id">{r.id.slice(0, 8)}</span>
-                                    <span class="drone-runpanel-output">
-                                        {r.error ? r.error : r.output}
-                                    </span>
-                                </div>
-                            )}
+                        {/* By id, so a row (and an answer half given in it) stays while the runs are read again. */}
+                        <For each={runIds()}>
+                            {(id) => {
+                                const r = createMemo((last: DroneRun) => m.runsAtom().find((run) => run.id === id) ?? last, m.runsAtom().find((run) => run.id === id)!);
+                                return (
+                                    <>
+                                        <div
+                                            class="drone-runpanel-row"
+                                            classList={{
+                                                "drone-runpanel-row--ok": r().status === "done",
+                                                "drone-runpanel-row--err": r().status === "failed",
+                                            }}
+                                            onContextMenu={(e) => showCopyContextMenu(runCopyEntries(r()), e)}
+                                        >
+                                            <span class="drone-runpanel-status">{runStatus(r())}</span>
+                                            <span class="drone-runpanel-id">{id.slice(0, 8)}</span>
+                                            <span class="drone-runpanel-output">
+                                                {r().error ? r().error : r().output}
+                                            </span>
+                                        </div>
+                                        <Show when={r().status === "needs_attention"}>
+                                            <DroneRunAnswer runId={id} reason={r().error} onAnswered={() => void m.refreshRuns(m.draftAtom().id)} />
+                                        </Show>
+                                    </>
+                                );
+                            }}
                         </For>
                     </Show>
                 </div>

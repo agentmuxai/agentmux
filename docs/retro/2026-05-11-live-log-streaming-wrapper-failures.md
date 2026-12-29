@@ -273,7 +273,7 @@ The match between this list and our wrapper's bug list is near-perfect — we hi
 
 ## 9. Cross-references
 
-- Original analysis: [`docs/analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md`](../analysis/TOOL_OUTPUT_STREAMING_2026_05_11.md)
+- Original analysis: `TOOL_OUTPUT_STREAMING_2026_05_11.md`
 - Detailed spec: [`docs/specs/SPEC_STREAMING_BASH_RUNNER_2026_05_11.md`](../specs/SPEC_STREAMING_BASH_RUNNER_2026_05_11.md)
 - Live-log data shape: [`docs/specs/SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md`](../specs/SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md)
 - Wrapper source: `agentmux-bashwrap/src/{main,hook,bash_wrap,wps_client}.rs`

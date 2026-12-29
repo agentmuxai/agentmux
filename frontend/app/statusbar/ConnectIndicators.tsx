@@ -9,6 +9,7 @@
  */
 
 import { t } from "@/app/i18n/i18n";
+import { serverCapIs } from "@/app/store/server-caps";
 import { muxbusDelivery } from "@/app/store/muxbus-delivery";
 import type { MuxBusController } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { isMuxBusConnecting, isMuxBusSessionOk, muxbusNeedsSignInAgain } from "@/app/view/accounts/muxbus-session";
@@ -16,22 +17,25 @@ import { Show, type JSX } from "solid-js";
 import { ConnectingRing } from "./ConnectingRing";
 import type { LanIndicator } from "./lan-indicator";
 
+/** The LAN mark, except on a server that is never on a LAN (a cloud workspace). */
 export function LanDiamond(props: { indicator: LanIndicator }): JSX.Element {
     return (
-        <span
-            class="status-lan-diamond"
-            classList={{
-                [`status-lan-diamond--${props.indicator.state}`]: true,
-                "status-lan-diamond--searching": props.indicator.searching,
-            }}
-            data-tip={props.indicator.label}
-            aria-label={props.indicator.label}
-        >
-            {props.indicator.glyph}
-            <Show when={props.indicator.searching}>
-                <ConnectingRing shape="diamond" />
-            </Show>
-        </span>
+        <Show when={!serverCapIs("lan.discovery", "never")}>
+            <span
+                class="status-lan-diamond"
+                classList={{
+                    [`status-lan-diamond--${props.indicator.state}`]: true,
+                    "status-lan-diamond--searching": props.indicator.searching,
+                }}
+                data-tip={props.indicator.label}
+                aria-label={props.indicator.label}
+            >
+                {props.indicator.glyph}
+                <Show when={props.indicator.searching}>
+                    <ConnectingRing shape="diamond" />
+                </Show>
+            </span>
+        </Show>
     );
 }
 

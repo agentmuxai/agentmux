@@ -92,6 +92,31 @@ describe("attachment draft across a reload", () => {
         expect(JSON.parse(sessionStorage.getItem("agentmux:attachment-draft:b1")!)).toEqual([{ id: "a1", name: "one.png" }]);
     });
 
+    it("a reload while the files are still being looked up keeps them", async () => {
+        sessionStorage.setItem("agentmux:attachment-draft:b1", JSON.stringify([{ id: "a1", name: "one.png" }]));
+        hub.info.mockImplementationOnce(() => new Promise(() => {}));
+        const before = await freshModule();
+        before.getAttachmentDraft("b1");
+        expect(before.saveAllAttachmentDrafts()).toBe(true);
+
+        const after = await freshModule();
+        const draft = after.getAttachmentDraft("b1");
+        await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "one.png" }]));
+    });
+
+    it("a reload right after the pane changes back to an agent keeps that agent's files", async () => {
+        const before = await freshModule();
+        const first = before.getAttachmentDraft("b1");
+        await first.restoreRefs([{ id: "a1", name: "one.png" }]);
+        first.handOver("agent-a", "agent-b");
+        hub.info.mockImplementationOnce(() => new Promise(() => {}));
+        first.handOver("agent-b", "agent-a");
+
+        const after = await freshModule();
+        const draft = after.getAttachmentDraft("b1");
+        await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "one.png" }]));
+    });
+
     it("a send clears what's stored", async () => {
         const { getAttachmentDraft } = await freshModule();
         const draft = getAttachmentDraft("b1");
@@ -104,5 +129,30 @@ describe("attachment draft across a reload", () => {
         const { getAttachmentDraft } = await freshModule();
         getAttachmentDraft("b1");
         expect(hub.info).not.toHaveBeenCalled();
+    });
+});
+
+describe("attachment draft when the pane changes agents", () => {
+    beforeEach(() => {
+        sessionStorage.clear();
+        hub.info.mockReset().mockImplementation(async (_c: unknown, req: { ids: string[] }) => ({ items: req.ids.map(info) }));
+    });
+
+    it("keeps files with their agent when the pane changes again before they are back", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b2");
+        await draft.restoreRefs([{ id: "a1", name: "a.png" }]);
+        draft.handOver("agent-a", "agent-b");
+
+        let answer: (v: unknown) => void = () => {};
+        hub.info.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        draft.handOver("agent-b", "agent-a");
+        draft.handOver("agent-a", "agent-c");
+        answer({ items: [info("a1")] });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(draft.refs()).toEqual([]);
+
+        draft.handOver("agent-c", "agent-a");
+        await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "a.png" }]));
     });
 });

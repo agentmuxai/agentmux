@@ -29,6 +29,16 @@ use crate::server::{app_api_response, caller, AppState};
 /// How long a peer gets to answer. An operation may wait on the peer's own countdown only by
 /// answering `pending_veto` first, so this is a request's round trip, not a human's time.
 const PEER_TIMEOUT: Duration = Duration::from_secs(30);
+/// An agent move's commit: the destination opens, checks and places the whole archive before it answers.
+const COMMIT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+fn timeout_of(op: &str) -> Duration {
+    if op == "agent.move.commit" {
+        COMMIT_TIMEOUT
+    } else {
+        PEER_TIMEOUT
+    }
+}
 
 #[derive(serde::Deserialize)]
 pub(crate) struct RemoteOpRequest {
@@ -70,7 +80,7 @@ pub(super) fn explain_too_old(result: &mut RemoteOpResult, peer: &LanInstance) {
 
 /// The one LAN instance `host` names, or why not. `machine`, `machine/channel` or
 /// `machine/channel/install` (`windows-store`, or "Microsoft Store"): two installs of one channel on a
-/// host differ only by how they are installed. Any of them may end in `:port` (`starpower/stable/macos-app:29702`), which
+/// host differ only by how they are installed. Any of them may end in `:port` (`stockroom/stable/macos-app:29702`), which
 /// two instances that look alike are told apart by. An install's own id (`Agents list` shows it as the instance's `install_id`)
 /// names it too, whatever else it looks like.
 pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInstance, String> {
@@ -103,6 +113,7 @@ pub(crate) fn resolve_peer(peers: &[LanInstance], host: &str) -> Result<LanInsta
         .collect();
     match found.as_slice() {
         [one] => Ok((*one).clone()),
+        [] if peers.is_empty() => Err(format!("no machine {wanted:?} among the LAN peers: none is known")),
         [] => {
             let known: Vec<String> = peers.iter().map(describe_peer).collect();
             Err(format!("no machine {wanted:?} among the LAN peers; they are: {}", known.join(", ")))
@@ -194,7 +205,7 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     let Some(signed) = envelope.sign_with(&key, super::max_params_of(op)) else {
         return RemoteOpResult::failed("the request could not be signed (too long, or a malformed field)");
     };
-    let mut result = post(state, &peer, &signed).await;
+    let mut result = post_within(state, &peer, &signed, timeout_of(op)).await;
     explain_not_found(&mut result, &peer);
     explain_too_old(&mut result, &peer);
     if op == "tasks.enqueue" {
@@ -223,13 +234,17 @@ async fn call_as(state: &AppState, slug: &str, uid: &str, host: &str, op: &str, 
     result
 }
 
-async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> RemoteOpResult {
+pub(crate) async fn post(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp) -> RemoteOpResult {
+    post_within(state, peer, signed, PEER_TIMEOUT).await
+}
+
+async fn post_within(state: &AppState, peer: &LanInstance, signed: &SignedRemoteOp, within: Duration) -> RemoteOpResult {
     let base = crate::backend::lan::discovery::peer_base_url(&peer.address, peer.port);
     if let Err(why) = crate::server::lan_gate::may_send(state, &base, crate::backend::lan::gate::Surface::RemoteOp).await {
         return RemoteOpResult::refused(&why);
     }
     let url = format!("{base}/agentmux/remote/op");
-    let request = state.http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(PEER_TIMEOUT).json(signed);
+    let request = state.local_http_client.post(url).header(agentmux_common::AUTH_KEY_HEADER, &peer.auth_key).timeout(within).json(signed);
     let response = crate::backend::lan::envelope_send::attach(request, &base).send().await;
     match response {
         Ok(resp) if resp.status().is_success() => resp.json::<RemoteOpResult>().await.unwrap_or_else(|e| RemoteOpResult::failed(&format!("that machine's answer was not understood: {e}"))),
@@ -270,6 +285,12 @@ pub(crate) async fn handle_agent_remote_op(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moves_commit_gets_longer_than_a_round_trip() {
+        assert!(timeout_of("agent.move.commit") >= Duration::from_secs(5 * 60));
+        assert_eq!(timeout_of("agent.move.chunk"), PEER_TIMEOUT);
+    }
 
     #[test]
     fn a_403_with_a_reason_is_shown_as_the_refusal_it_is() {

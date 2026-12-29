@@ -139,3 +139,27 @@ describe("AgentEnvPanel", () => {
         expect(box().value).toBe("mine");
     });
 });
+
+describe("AgentEnvPanel, when the value changes while it is being edited", () => {
+    afterEach(() => cleanup());
+
+    it("does not save over the change until Save is pressed again", async () => {
+        getContent.mockReset();
+        setContent.mockReset().mockResolvedValue(stored("x"));
+        getContent.mockResolvedValue(stored("A=1"));
+        render(() => <AgentEnvPanel agentId="uid-x" agentName="AgentX" />);
+        await waitFor(() => expect(box().value).toBe("A=1"));
+        fireEvent.input(box(), { target: { value: "A=2" } });
+        getContent.mockResolvedValue(stored("A=1\nB=from-an-agent"));
+        changed?.();
+
+        fireEvent.click(save());
+        expect(await screen.findByRole("alert")).toHaveTextContent("changed elsewhere");
+        expect(setContent).not.toHaveBeenCalled();
+        expect(box().value).toBe("A=2");
+
+        await waitFor(() => expect(save().disabled).toBe(false));
+        fireEvent.click(save());
+        await waitFor(() => expect(setContent).toHaveBeenCalledWith({}, { agent_id: "uid-x", content_type: "env", content: "A=2" }));
+    });
+});

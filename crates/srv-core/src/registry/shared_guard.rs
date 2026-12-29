@@ -77,12 +77,29 @@ pub fn state_dir() -> Option<PathBuf> {
     agentmux_common::DataPaths::from_env().map(|p| p.state_dir)
 }
 
+/// Set by a Headless on the `migrate --prepare` it runs: that process's place in the shared folder is a Headless's. A
+/// subcommand otherwise reads as a desktop, and a Headless starting beside a copy that was left running would refuse to
+/// start for a desktop app that is not there.
+pub const PREPARE_FOR_HEADLESS_ENV: &str = "AGENTMUX_PREPARE_FOR_HEADLESS";
+
+/// Was this process started to prepare a Headless's data ([`PREPARE_FOR_HEADLESS_ENV`])?
+pub(crate) fn prepares_for_headless() -> bool {
+    std::env::var_os(PREPARE_FOR_HEADLESS_ENV).is_some()
+}
+
+pub(super) fn counts_as_headless(hostless: bool, prepares_for_headless: Option<&std::ffi::OsStr>) -> bool {
+    hostless || prepares_for_headless.is_some()
+}
+
 /// A srv that uses the shared folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Writer {
     pub pid: u32,
     /// The process start time (seconds): a reused pid does not pass for the srv that wrote the file.
     pub started_s: u64,
+    /// Linux: [`start_mark`] of the process. `None` elsewhere, and in files written before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_mark: Option<String>,
     pub version: String,
     pub channel: String,
     /// Started as a Headless server (no desktop window). Files written before this field existed read as a desktop.
@@ -96,9 +113,10 @@ impl Writer {
         Writer {
             pid,
             started_s: crate::backend::transcript::framer::start_time(sys, pid).unwrap_or(0),
+            start_mark: start_mark(pid),
             version: version.to_string(),
             channel: std::env::var("AGENTMUX_INSTANCE_CHANNEL").unwrap_or_default(),
-            headless: agentmux_common::server_kind::server_kind().is_hostless(),
+            headless: counts_as_headless(agentmux_common::server_kind::server_kind().is_hostless(), std::env::var_os(PREPARE_FOR_HEADLESS_ENV).as_deref()),
         }
     }
 
@@ -128,6 +146,35 @@ pub(super) enum Claim {
 pub(super) struct Entry {
     pub seq: u64,
     pub writer: Writer,
+}
+
+/// Linux: this boot's id and the ticks since boot at which `pid` started. The start time in seconds is the boot time
+/// plus those ticks, and Linux moves its boot time when the clock is set, so seconds alone can't say it is the same
+/// process.
+fn start_mark(pid: u32) -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The 22nd field. The name before it may hold spaces and parentheses, so count from its closing one.
+    let ticks = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?;
+    Some(format!("{}:{ticks}", boot.trim()))
+}
+
+/// Whether the process now under `w`'s pid, started at `started_s` with `mark`, is the one that wrote `w`.
+fn same_start(w: &Writer, started_s: u64, mark: Option<&str>) -> bool {
+    match (w.start_mark.as_deref(), mark) {
+        (Some(recorded), Some(now)) => recorded == now,
+        _ => started_s.abs_diff(w.started_s) <= 1,
+    }
+}
+
+/// Whether the srv that wrote `w` is still running.
+fn running(sys: &sysinfo::System, w: &Writer) -> bool {
+    sys.process(sysinfo::Pid::from_u32(w.pid)).is_some_and(|p| {
+        crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && same_start(w, p.start_time(), start_mark(w.pid).as_deref())
+    })
 }
 
 fn writers_dir(shared_root: &Path) -> PathBuf {
@@ -320,6 +367,35 @@ pub(crate) fn too_new_incident(db: &str, found: i64, expected: i64, me: &Writer)
     i
 }
 
+/// The words the person is told when a shared database did not open for any other reason.
+pub(crate) fn unavailable_incident(db: &str, why: &str, version: &str) -> agentmux_common::incidents::Incident {
+    let mut i = agentmux_common::incidents::Incident::new(
+        "shared_store_unavailable",
+        format!("AgentMux {version} could not open {db}, so it started without it. Restart AgentMux to try again."),
+        "srv",
+    );
+    i.cause = Some(why.to_string());
+    i.did = vec![
+        "It tried more than once, then went on without that file.".to_string(),
+        "While it stands in, accounts and credentials are not saved.".to_string(),
+    ];
+    i.lost = vec!["Until a restart opens it, what that file holds is not shown.".to_string()];
+    i
+}
+
+/// A shared database this start gave up on: the person is told, whatever the cause.
+pub fn note_gave_up(db: &str, e: &StoreError) {
+    match e {
+        StoreError::SchemaTooNew { .. } => note_open_failure(e),
+        _ => note_unavailable(db, &e.to_string()),
+    }
+}
+
+/// [`note_gave_up`] for a cause the store never saw, such as its folder not being made.
+pub fn note_unavailable(db: &str, why: &str) {
+    record(&unavailable_incident(db, why, env!("CARGO_PKG_VERSION")));
+}
+
 fn record(incident: &agentmux_common::incidents::Incident) {
     tracing::warn!(target: "incidents", kind = %incident.kind, what = %incident.what, "incident recorded");
     let Some(paths) = agentmux_common::DataPaths::from_env() else { return };
@@ -346,10 +422,20 @@ fn writers_beside(version: &str) -> Vec<Writer> {
     let Some(root) = crate::registry::resolve_state_root() else { return Vec::new() };
     let sys = crate::backend::transcript::framer::scan_processes();
     let alive = |w: &Writer| {
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     writers_in(&writers_dir(&root), std::process::id(), version, &alive)
+}
+
+/// The other srvs using the shared folder now, whatever their version: each one's pid, the channel it said (empty when it
+/// said none; `None` when nothing says which it is) and its label. A srv that gave the folder up to another one says
+/// only that.
+pub fn others_running_on() -> Vec<(u32, Option<String>, String)> {
+    if deferred() {
+        let pid = facts().and_then(|f| f.deferred).map_or(0, |d| d.pid);
+        return vec![(pid, None, "another version of AgentMux".to_string())];
+    }
+    writers_beside("").iter().map(|w| (w.pid, Some(w.channel.clone()), w.label())).collect()
 }
 
 fn writers_in(dir: &Path, me: u32, version: &str, alive: &dyn Fn(&Writer) -> bool) -> Vec<Writer> {
@@ -463,8 +549,7 @@ pub fn desktop_beside_headless(shared_root: &Path) -> Option<String> {
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer { headless: true, ..Writer::this(&sys, env!("CARGO_PKG_VERSION")) };
     let alive = |w: &Writer| {
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     one::other_kind(&writers_dir(shared_root), &me, &alive).map(|owner| owner.label())
 }
@@ -503,8 +588,7 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
     let me = Writer::this(&sys, version);
     let alive = |w: &Writer| {
         let sys = crate::backend::transcript::framer::scan_processes();
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     // A Headless install that is behind this srv is brought to this version, so the two share the folder.
     let mut ask = |owner: &Writer| match follow::decide(&root, owner, &me.version) {
@@ -530,7 +614,7 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
         _ => None,
     };
     // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it. Only a srv that
-    // starts as itself: `migrate` is a subcommand that reads as a desktop whatever server it prepares for, so it asks nothing here
+    // starts as itself: `migrate` is a subcommand, not a server of either kind, so it asks nothing here
     // (the Headless's `agentmux run` asks before it prepares, `desktop_beside_headless`, and the srv asks again when it starts).
     if ask_update && std::env::var_os(one::ALLOW_ENV).is_none() {
         if let Some(owner) = one::other_kind(&writers_dir(&root), &me, &alive) {
@@ -649,8 +733,7 @@ pub fn facts() -> Option<SharedFolderFacts> {
     let sys = crate::backend::transcript::framer::scan_processes();
     let me = Writer::this(&sys, env!("CARGO_PKG_VERSION"));
     let alive = |w: &Writer| {
-        sys.process(sysinfo::Pid::from_u32(w.pid))
-            .is_some_and(|p| crate::backend::transcript::framer::is_srv(&p.name().to_string_lossy()) && p.start_time().abs_diff(w.started_s) <= 1)
+        running(&sys, w)
     };
     let boot_owner = DEFERRED_OWNER.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     let facts = facts_in(&writers_dir(&root), &me, !deferred(), &alive);

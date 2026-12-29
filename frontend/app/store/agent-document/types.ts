@@ -10,7 +10,7 @@
  * and produces typed Events for audit. Pure function, no I/O.
  */
 
-import type { DocumentNode, ShellNode, ToolLogChunk, ToolResult } from "../../agent-model/types";
+import type { DocumentNode, ShellNode, ToolLogChunk, ToolNode, ToolResult } from "../../agent-model/types";
 
 type SessionPhase = "loading-history" | "active" | "ended";
 
@@ -75,6 +75,8 @@ export type AgentDocumentCommand =
      * them in memory just to drop them (`planUnload`, with nothing kept).
      */
     | { type: "HistoryLoaded"; nodes: DocumentNode[]; unloadResults?: boolean }
+    /** Calls read from lines above what is loaded, for the rows whose result was loaded without them. */
+    | { type: "ToolCallsFound"; calls: ToolNode[] }
     /**
      * Restore from a snapshot file (`output.state.json`). Semantically
      * identical to `HistoryLoaded` (prepend with id-dedup), with one
@@ -101,9 +103,11 @@ export type AgentDocumentCommand =
      * stream's RAF flush, but any frontend-local mutation that needs to
      * append or update document nodes (e.g. optimistic decision-update,
      * login-success row) routes through the same command so slot.state
-     * stays authoritative.
+     * stays authoritative. `reopensQuestion`: the updates put questions back
+     * whose answer or decline did not reach the agent; without it a resolved
+     * question keeps its answer, whatever update comes.
      */
-    | { type: "StreamFlush"; newNodes: DocumentNode[]; updatedNodes: DocumentNode[] }
+    | { type: "StreamFlush"; newNodes: DocumentNode[]; updatedNodes: DocumentNode[]; reopensQuestion?: boolean }
     /**
      * Append one streaming chunk to a tool's live-log buffer
      * (`ToolNode.log.chunks`). Append-only, idempotent on the timestamp
@@ -153,9 +157,12 @@ export type AgentDocumentCommand =
      * questions are deliberately untouched in this scope; their
      * lifecycles are session-bounded, not turn-bounded.
      *
+     * `only` narrows it further, to the tools with these ids: those of the
+     * turn that ended, when the next one has begun and runs tools of its own.
+     *
      * Spec: docs/specs/SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
      */
-    | { type: "ScrubOrphanedInProgress"; at: number; scope?: "tools-only" }
+    | { type: "ScrubOrphanedInProgress"; at: number; scope?: "tools-only"; only?: readonly string[] }
     /**
      * Force one specific `ToolNode` to `status: "canceled"`, regardless of
      * how long it's been running or whether a session boundary has

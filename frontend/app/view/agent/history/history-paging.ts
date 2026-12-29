@@ -65,19 +65,10 @@ export function useHistoryPaging(s: HistoryReader): void {
     };
 
     /**
-     * An older page, keeping what the reader was looking at in place: the
-     * page lands above it, and the scroll position moves down by its height.
-     * For "Show older" and a wheel turned up at the very top, where the list
-     * sees no scroll and asks for nothing.
+     * An older page, for "Show older" and a wheel turned up at the very top, where the list sees no scroll and asks for
+     * nothing. The list keeps the row the reader is at in place as the page comes in, also when they jumped meanwhile.
      */
-    const showOlder = async (): Promise<void> => {
-        const el = scroller();
-        const fromBottom = el ? el.scrollHeight - el.scrollTop : null;
-        await loadOlder();
-        await nextFrame();
-        const after = scroller();
-        if (after && fromBottom !== null) after.scrollTop = Math.max(0, after.scrollHeight - fromBottom);
-    };
+    const showOlder = (): Promise<void> => loadOlder();
     const onWheel = (e: WheelEvent): void => {
         const el = scroller();
         if (e.deltaY < 0 && el && el.scrollTop <= 0 && s.historyOffset() > 0 && !s.loadingOlder()) void showOlder();

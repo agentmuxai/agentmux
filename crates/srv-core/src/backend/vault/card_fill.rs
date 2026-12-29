@@ -138,7 +138,11 @@ fn expiry_text(field: &FormField, month: u32, year: i32) -> String {
     let separator = between.and_then(|b| b.chars().find(|c| matches!(c, '/' | '-' | '.')).or_else(|| b.contains(' ').then_some(' ')));
     // The field's own length decides first (4 is MMYY, 5 MM/YY, 6 MMYYYY, 7 MM/YYYY); without one the
     // placeholder does ("MMYY" has no separator), and a pattern that asks for four digits.
+    // A placeholder that shows a two-digit year is followed where the length would also take four ("MM / YY" is
+    // seven long), as long as that form fits.
+    let shows_short = between.is_some() && !placeholder.contains("YYYY") && field.max_length.is_none_or(|m| m >= if separator.is_none() { 4 } else { 5 });
     let (long, compact) = match field.max_length {
+        _ if shows_short => (false, separator.is_none()),
         Some(4) => (false, true),
         Some(5) => (false, false),
         Some(6) => (true, true),

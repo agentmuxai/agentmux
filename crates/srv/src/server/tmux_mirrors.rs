@@ -244,6 +244,13 @@ pub(crate) fn refuse_new_pane(state: &AppState, tab_id: &str, meta: &serde_json:
     Ok(())
 }
 
+/// Refuses to move pane `block_id` into a mirrored tab where a new one of its view would be refused: a stale
+/// mirrored tab is deleted whole at the next start, and a pane moved into it would go with it.
+pub(crate) fn refuse_moved_pane(state: &AppState, tab_id: &str, block_id: &str) -> Result<(), String> {
+    let Ok(Some(block)) = state.mstore.get::<crate::backend::obj::Block>(block_id) else { return Ok(()) };
+    refuse_new_pane(state, tab_id, &serde_json::to_value(&block.meta).unwrap_or_default())
+}
+
 /// `tmux.window`: hide a mirrored window's tab (the window keeps running) or kill the window in tmux.
 pub(crate) fn window(req: TmuxWindowReq) -> Result<TmuxWindowResult, String> {
     let id: WindowId = req.window.parse().map_err(|_| format!("{:?} is not a tmux window id", req.window))?;

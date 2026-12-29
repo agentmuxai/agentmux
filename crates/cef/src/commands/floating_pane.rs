@@ -112,12 +112,15 @@ fn parse_args(args: &serde_json::Value) -> Result<OpenFloatingPaneArgs, String> 
 }
 
 /// Where a picture of the pane followed the cursor (live_follow.rs), the floater opens there: where the user
-/// saw it, not at the cursor.
+/// saw it, not at the cursor, and whole on the monitor the pointer is on.
 #[cfg(target_os = "windows")]
 fn at_the_picture(args: OpenFloatingPaneArgs) -> OpenFloatingPaneArgs {
     match super::live_follow::landing() {
         // A background session stays where it was asked to be: above every display.
-        Some((x, y)) if args.background != Some(true) => OpenFloatingPaneArgs { x, y, ..args },
+        Some(landing) if args.background != Some(true) => {
+            let (x, y) = landing.open_at((args.width as f64, args.height as f64));
+            OpenFloatingPaneArgs { x, y, ..args }
+        }
         _ => args,
     }
 }
@@ -163,8 +166,7 @@ pub fn open_floating_pane_window(
 ) -> Result<serde_json::Value, String> {
     let parsed = accepted_args(state, args)?;
 
-    let window_id = uuid::Uuid::new_v4();
-    let window_label = format!("floating-{}", window_id.simple());
+    let window_label = format!("floating-{}", uuid::Uuid::new_v4().simple());
 
     // Scale incoming CSS / DIP size to PHYSICAL pixels using the
     // DESTINATION monitor's DPI. The frontend can't do this — it only
@@ -269,6 +271,7 @@ pub fn open_floating_pane_window(
             }).unwrap_or_default());
         }
 
+        crate::ui_tasks::floater_focus::note_cold_inactive(&window_label, parsed.activate);
         crate::floating_pane::post_create_floating_window(state, &parsed, &window_label, parent_main_hwnd);
         // The pool was empty: warm one for the next floating pane, once this
         // one has revealed (no-op if a spawn is in flight or pressure is critical).

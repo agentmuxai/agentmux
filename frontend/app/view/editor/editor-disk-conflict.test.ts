@@ -31,6 +31,8 @@ function setup() {
         current: (id) => live.get(id),
         reload: async (t) => void calls.push(`reload:${t.id}`),
         overwrite: async (t) => void calls.push(`overwrite:${t.id}`),
+        markUnsaved: (id) => void calls.push(`unsaved:${id}`),
+        markSavedIfUnchanged: async () => {},
     });
     return { conflicts, calls };
 }
@@ -185,10 +187,25 @@ describe("DiskConflicts", () => {
         expect(calls).toEqual(["reload:t1"]);
     });
 
-    it("a file that cannot be read now, a scratch buffer and a tab that never loaded are not conflicts, and cost no read when nothing can differ", async () => {
+    it("a save over a file that was loaded and cannot be read now asks first, and Keep mine saves", async () => {
+        const { conflicts, calls } = setup();
+        const tab = await tabOf();
+        disk.content = null; // deleted, moved, or grown past what the Editor reads
+        expect(await conflicts.guardSave(tab)).toBe(false);
+        expect(conflicts.has("t1")).toBe(true);
+        await conflicts.keep(tab);
+        expect(calls).toEqual(["overwrite:t1"]);
+    });
+
+    it("a watcher event whose read fails is not a question by itself", async () => {
         const { conflicts } = setup();
         disk.content = null;
-        expect(await conflicts.guardSave(await tabOf())).toBe(true);
+        await conflicts.noteChange(await tabOf());
+        expect(conflicts.has("t1")).toBe(false);
+    });
+
+    it("a scratch buffer and a tab that never loaded are not conflicts, and cost no read", async () => {
+        const { conflicts } = setup();
         disk.content = "two";
         disk.reads = 0;
         expect(await conflicts.guardSave(await tabOf({ isScratch: true }))).toBe(true);
@@ -202,5 +219,22 @@ describe("DiskConflicts", () => {
         await conflicts.noteChange(await tabOf());
         conflicts.forget("t1");
         expect(conflicts.has("t1")).toBe(false);
+    });
+});
+
+describe("a removed file whose tab cannot write it back", () => {
+    it("is marked deleted but never counts as unsaved: there is no save for an image or a read-only tab", () => {
+        const { conflicts, calls } = setup();
+        for (const tab of [
+            { id: "img", filePath: "/a.png", viewer: "image" },
+            { id: "ro", filePath: "/a.txt", readOnly: true },
+            { id: "none", filePath: "/b.txt", contentLoaded: false },
+        ]) {
+            conflicts.noteGone(tab);
+            expect(conflicts.isGone(tab.id)).toBe(true);
+        }
+        expect(calls).toEqual([]);
+        conflicts.noteGone({ id: "text", filePath: "/c.txt", viewer: "text", contentLoaded: true });
+        expect(calls).toEqual(["unsaved:text"]);
     });
 });

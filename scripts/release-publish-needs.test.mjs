@@ -13,6 +13,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const source = readFileSync(join(ROOT, ".github/workflows/release-core.yml"), "utf8").replace(/\r\n/g, "\n");
 
 // The jobs that build or package something the release ships. A new one is added here, and the test then requires it.
+// build-demo is not one: the demo is for the website, not the app, so it never holds a release back (its own tests below).
 const PACKAGE_JOBS = ["build-windows", "build-linux", "build-macos", "build-server-package"];
 // The checks that every Windows and macOS program is signed (scripts/workflow-release-signed-checks.test.mjs): a release that is not signed is not published.
 const CHECK_JOBS = ["check-signed-windows", "check-signed-macos"];
@@ -66,6 +67,42 @@ describe("release-core.yml: what a release waits for", () => {
         const publish = jobBlock("publish");
         expect(publish).not.toMatch(/incomplete/i);
         expect(publish).not.toContain("PACKAGE_RESULT");
+    });
+});
+
+describe("release-core.yml: the website never holds a release, or what follows one", () => {
+    const needsOf = (block) => block.match(/^    needs: \[([^\]]*)\]/m)?.[1].split(",").map((n) => n.trim()) ?? [];
+
+    // A job that failed, timed out or never got a runner: none of the three may stop the release.
+    it.each(["sign-release", "publish"])("%s waits for the demo's build and does not read its result", (job) => {
+        const block = jobBlock(job);
+        expect(needsOf(block)).toContain("build-demo");
+        expect(condition(block)).not.toContain("needs.build-demo");
+        // Only a condition with a status function of its own runs after a need that failed.
+        expect(condition(block)).toContain("!cancelled()");
+    });
+
+    // Every job after a release needs `publish` to have succeeded, so nothing about the website may fail it.
+    it("publish asks for no token and sends nothing to the website", () => {
+        const publish = jobBlock("publish");
+        expect(publish).not.toContain("actions-broker");
+        expect(publish).not.toContain("ci-landing-deploy");
+        expect(publish).not.toContain("agentmux-landing/dispatches");
+        expect(publish).not.toContain("id-token");
+    });
+
+    it("asks the website in `follow`, where a refusal or a failure reddens that job only, at its end", () => {
+        const follow = jobBlock("follow");
+        expect(needsOf(follow)).toEqual(["gate", "publish"]);
+        expect(follow).toContain("entry: ci-landing-deploy");
+        const step = (name) => follow.slice(follow.indexOf(`- name: ${name}\n`)).split(/\n      - name: /)[0];
+        for (const name of ["Ask the actions broker for a token for the website", "Ask the website to deploy"]) {
+            expect(follow, name).toContain(`- name: ${name}\n`);
+            expect(step(name), name).toMatch(/^        continue-on-error: true$/m);
+        }
+        expect(step("Ask the website to deploy")).toContain("TARGET: agentmuxai/agentmux-landing");
+        expect(follow).toContain("SITE_SENT: ${{ steps.site_send.outcome }}");
+        expect(step("The website was asked to deploy")).toContain("::error::Website: the dispatch was not sent");
     });
 });
 
@@ -229,19 +266,53 @@ describe("headless-upgrade-check.yml: the pull-request rehearsal never runs unde
     const all = check.slice(check.search(/^  rehearsal:\n/m));
 
     it("is told apart from the post-publish call by report-only, which a called workflow sees whatever the caller's event", () => {
-        expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);
+        expect(block).toMatch(/^    if: \$\{\{ inputs\.report-only != true && !inputs\.release-run-id && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/m);
         // The release's call sets it.
         expect(source).toMatch(/headless-upgrade-check\.yml@main\n {4}with:\n {6}to-version: .*\n {6}report-only: true/);
     });
 
     it("applies to the Windows and macOS jobs too", () => {
-        const guard = /^    if: \$\{\{ inputs\.report-only != true && \(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/gm;
+        const guard = /^    if: \$\{\{ inputs\.report-only != true && (?:!inputs\.release-run-id && )?\(github\.event_name == 'pull_request' \|\| github\.event_name == 'workflow_dispatch'\) \}\}$/gm;
         expect(all.match(guard)).toHaveLength(3);
+    });
+
+    it("runs only the macOS rehearsal when a release run is named", () => {
+        const jobs = check.slice(check.search(/^jobs:\n/m)).split(/^(?=  [a-z-]+:\n)/m).slice(1);
+        const skipped = jobs.filter((job) => /^    if: .*!inputs\.release-run-id/m.test(job)).map((job) => job.slice(2, job.indexOf(":")));
+        expect(skipped).toEqual(["published", "built", "rehearsal", "rehearsal-windows"]);
+    });
+
+    // The release's call grants `contents: read`; GitHub refuses the whole release run if a called job asks for more.
+    it("asks for no permission the release's call does not grant", () => {
+        const asked = [...check.matchAll(/^ +([a-z-]+): (read|write)$/gm)].map((m) => `${m[1]}: ${m[2]}`);
+        expect([...new Set(asked)]).toEqual(["contents: read"]);
     });
 
     it("reads only", () => {
         expect(block).toMatch(/^    permissions:\n {6}contents: read\n/m);
         expect(block).not.toContain("id-token");
         expect(block).not.toContain("secrets.");
+    });
+});
+
+describe("the landing demo builds leave the Rust crate list out", () => {
+    const ci = readFileSync(join(ROOT, ".github/workflows/ci-pr.yml"), "utf8").replace(/\r\n/g, "\n");
+    // The step that builds the bundle, up to the command it runs.
+    const env = (yaml, command) => yaml.slice(yaml.lastIndexOf("- name:", yaml.indexOf(command)), yaml.indexOf(command));
+
+    it("in the release job and in the pull-request job, neither of which has the toolchain or the crates", () => {
+        expect(env(jobBlock("build-demo"), "run: node scripts/package-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
+        expect(env(ci, "run: node scripts/build-demo.mjs")).toContain('AGENTMUX_NOTICES_SKIP_RUST: "1"');
+    });
+});
+
+describe("a demo that does not build cannot redden a release", () => {
+    it("lets every step up to the upload fail, and says when the release goes out without the demo", () => {
+        const steps = jobBlock("build-demo").split(/^      - /m).slice(1);
+        // The upload's one retry is left able to fail: workflow-upload-artifact-retry.test.mjs holds that for every artifact a later job needs.
+        const canFail = steps.filter((s) => /(^|\n\s*)uses:|(^|\n\s*)run:/.test(s) && !/run: (sleep \d+|echo )/.test(s) && !s.startsWith("name: Retry uploading"));
+        expect(canFail.length).toBeGreaterThan(5);
+        for (const step of canFail) expect(step, step.split("\n")[0]).toContain("continue-on-error: true");
+        expect(jobBlock("build-demo")).toContain("::warning::the landing demo did not build");
     });
 });

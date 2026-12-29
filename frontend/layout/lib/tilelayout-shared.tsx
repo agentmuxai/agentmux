@@ -24,12 +24,13 @@ import { Dynamic } from "solid-js/web";
 import { Key } from "@/util/keyed";
 import { debounce, throttle } from "throttle-debounce";
 import { LayoutModel } from "./layoutModel";
-import { leavingForMs } from "./layoutClosing";
+import { leavingForMs, pinFadeStart } from "./layoutClosing";
 import { markedGhostCarryMs } from "./layoutControlMark";
-import { isRestorePreview } from "./layoutRestorePreview";
+import { toggleMaximize } from "./layoutRestoreCover";
 import { containerRectOf } from "./containerRect";
 import { computeMoveNode } from "./layoutTree";
 import { useNodeModel } from "./layoutModelHooks";
+import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { activeKeyFor } from "./layoutNodeModels";
 import {
     DropDirection,
@@ -43,7 +44,7 @@ import { dropHeldIn } from "./heldDrop";
 import { PaneLanding } from "./PaneLanding";
 import { pillDragIn } from "./pillDragState";
 import { nearestPane } from "./dropOptions";
-import { clearPlacement, leavePlacement, previewPlacement, showStay, ZONE_EXIT_MS, type PlacementInput } from "./placementPreview";
+import { clearPlacement, leavePlacement, previewPlacement, showStay, wideDropOverOwnPane, ZONE_EXIT_MS, type PlacementInput } from "./placementPreview";
 import { commitTearOff, leaveOwnPane, restOverOwnPane } from "./tearOffPreview";
 import {
     clampCrossTabDirection,
@@ -95,6 +96,13 @@ function samplePlacement(model: LayoutModel, draggedId: string, target: Pick<Pla
     }
 }
 
+/** A layout-wide guide's spot can lie inside the dragged pane (two stacked panes): picked there too. True when it was. */
+function sampleWideDropOverOwnPane(model: LayoutModel, dragNodeId: string, offset: { x: number; y: number }): boolean {
+    const wide = wideDropOverOwnPane(model, dragNodeId, offset);
+    if (wide) samplePlacement(model, dragNodeId, { targetId: wide.targetId, rect: wide.rect, offset });
+    return !!wide;
+}
+
 /**
  * The release of a pane drag over `model`'s layout: commit the drop that is shown. A pane from another tab is
  * moved by the sanctioned redock instead: its pending move names a node of another tab's tree, and committing
@@ -128,9 +136,17 @@ export function ClosedPaneGhosts(props: { layoutModel: LayoutModel }) {
                     // A pane that began its exit in its click carries on from where that fade has got to; so does one that
                     // merged away after its Minimize dimmed it (layoutControlMark.ts). Read once, when the ghost appears:
                     // a running animation's delay must not move when the close ends or another pane's begins.
-                    const carriedOn = `-${Math.round(untrack(() => Math.max(leavingForMs(props.layoutModel, ghost().id), markedGhostCarryMs(props.layoutModel, ghost().id, shouldReduceMotion("transition")))))}ms`;
+                    const leaving = untrack(() => leavingForMs(props.layoutModel, ghost().id));
+                    const madeAt = performance.now();
+                    const carriedOn = `-${Math.round(untrack(() => Math.max(leaving, markedGhostCarryMs(props.layoutModel, ghost().id, shouldReduceMotion("transition")))))}ms`;
                     return (
                         <div
+                            // A leaving pane's fade has gone on while this frame waits to be drawn: the ghost's clock
+                            // starts now, not then (layoutClosing.ts `pinFadeStart`). A dimmed pane (the other carry)
+                            // stands still at its dim, so its ghost starts when it is drawn.
+                            ref={(el) => {
+                                if (leaving > 0) requestAnimationFrame(() => pinFadeStart(el, madeAt));
+                            }}
                             class="tile-ghost"
                             style={{
                                 ...(setTransform(ghost().rect) as JSX.CSSProperties),
@@ -157,6 +173,7 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
     const [showEphemeralBackdrop, setShowEphemeralBackdrop] = createSignal(!!ephemeralNode());
 
     const debouncedSetMagnifyBackdrop = debounce(100, () => setShowMagnifiedBackdrop(true));
+    onCleanup(() => debouncedSetMagnifyBackdrop.cancel());
 
     createEffect(() => {
         const mId = magnifiedNodeId();
@@ -165,6 +182,8 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
             debouncedSetMagnifyBackdrop();
         }
         if (!mId) {
+            // Restored inside the delay: the backdrop would come up with nothing maximized, over every pane.
+            debouncedSetMagnifyBackdrop.cancel({ upcomingOnly: true });
             setShowMagnifiedBackdrop(false);
         }
         if (eph && !showEphemeralBackdrop()) {
@@ -182,9 +201,8 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
             <Show when={showMagnifiedBackdrop()}>
                 <div
                     class="magnified-node-backdrop"
-                    classList={{ "is-restoring": isRestorePreview(props.layoutModel) }}
                     onClick={() => {
-                        props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
+                        toggleMaximize(props.layoutModel, magnifiedNodeId());
                     }}
                     style={{ "--block-blur": blockBlurStr() } as JSX.CSSProperties}
                 />
@@ -218,10 +236,12 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
         return props.layoutModel.leafs().find((leaf) => leaf.id === nodeId) ?? null;
     });
 
-    // Escape key handler to unmagnify
+    // Escape key handler to unmagnify. Every window tab's layout stays mounted and listens, so only the showing one
+    // acts, and not on a key something else used (a picker closing).
+    const displayed = useWindowTabDisplayed();
     const onKeyDown = (e: KeyboardEvent) => {
-        if (e.key === "Escape" && magnifiedNodeId()) {
-            props.layoutModel.magnifyNodeToggle(magnifiedNodeId());
+        if (e.key === "Escape" && !e.defaultPrevented && displayed() && magnifiedNodeId()) {
+            toggleMaximize(props.layoutModel, magnifiedNodeId());
         }
     };
 
@@ -248,7 +268,7 @@ export const MagnifiedPaneOverlay = (props: { layoutModel: LayoutModel }) => {
     // SPEC_MAGNIFY_ZOOM_IMPLEMENTATION_2026-05-21.md.
     return (
         <Show when={magnifiedNode()}>
-            <div class="magnify-container" classList={{ "is-restoring": isRestorePreview(props.layoutModel) }} style={containerStyle()}>
+            <div class="magnify-container" style={containerStyle()}>
                 <div
                     class="magnify-pane"
                     ref={(el) => {
@@ -296,6 +316,9 @@ function releaseOverOwnPane(model: LayoutModel, nodeId: unknown, innermost: bool
     const container = model.displayContainerRef?.current;
     if (!container || typeof nodeId !== "string" || model.ownPlaceDrops()) return false;
     const box = containerRectOf(model, container);
+    // On a layout-wide guide's spot inside the dragged pane, with that drop shown: the release commits it.
+    const at = { x: input.clientX - box.x, y: input.clientY - box.y };
+    if (model.pendingTreeAction.currentValueAtom() && wideDropOverOwnPane(model, nodeId, at)) return false;
     const marked = selfReleasePayload({
         payload: getCurrentDragPayload(),
         nodeId,
@@ -411,8 +434,8 @@ export const OverlayNodeWrapper = (props: OverlayNodeWrapperProps) => {
         // payload (app/drag/pane-self-release.ts).
         const originRect = props.layoutModel.getNodeRectById(dragNodeId);
         if (pointerOverOwnPane(originRect, offset.x, offset.y)) {
-            // Once the drag has gone on to something else, the pane's own place is a drop like any other.
-            if (props.layoutModel.ownPlaceDrops()) {
+            if (sampleWideDropOverOwnPane(props.layoutModel, dragNodeId, offset)) return;
+            if (props.layoutModel.ownPlaceDrops()) { // once the drag has gone elsewhere, its own place is a drop
                 showStay(props.layoutModel, dragNodeId);
                 return;
             }

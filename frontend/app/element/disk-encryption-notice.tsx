@@ -10,6 +10,7 @@
 import { Notice } from "@/app/element/ui";
 import { diskEncryptionTool, readDiskEncryption, type DiskEncryption, type DiskEncryptionReading } from "@/app/element/disk-encryption";
 import { t } from "@/app/i18n/i18n";
+import { serverCapIs } from "@/app/store/server-caps";
 import { getPlatform } from "@/util/platformutil";
 import { createSignal, onMount, Show, type JSX } from "solid-js";
 
@@ -21,6 +22,9 @@ function diskEncryptionWords(answer: DiskEncryption, server: NodeJS.Platform | n
     return t("security.diskEncryption.unknown");
 }
 
+/** Whether the disk is the person's to encrypt. In a cloud workspace it is not, so neither notice says anything there. */
+const ownDisk = (): boolean => !serverCapIs("secrets.store", "workspace-files");
+
 /** The notice, not a modal: a warning when the disk is not encrypted, one quiet line when it is,
  *  and it says so when it could not tell. The Settings > Devices row's control. */
 export function DiskEncryptionNotice(props: { class?: string }): JSX.Element {
@@ -29,7 +33,7 @@ export function DiskEncryptionNotice(props: { class?: string }): JSX.Element {
         void readDiskEncryption().then(setReading);
     });
     return (
-        <Show when={reading()}>
+        <Show when={ownDisk() && reading()}>
             {(r) => (
                 <Notice
                     class={props.class}
@@ -50,7 +54,7 @@ export function DiskEncryptionLine(): JSX.Element {
         void readDiskEncryption().then(setReading);
     });
     return (
-        <Show when={reading()}>
+        <Show when={ownDisk() && reading()}>
             {(r) => <li>{diskEncryptionWords(r().state, r().platform)}</li>}
         </Show>
     );

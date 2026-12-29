@@ -897,6 +897,23 @@ describe("after the import", () => {
         expect(btn("Delete the file")).toBeInTheDocument();
     });
 
+    it("keeps the rows it couldn't import on the result, and asks before deleting a file that may be their only copy", async () => {
+        await imported({ plaintext_file: true, skipped: [{ label: "Odd one", reason: "unknown kind" }] });
+        expect(dialog().querySelector(".vault-import-skipped li")!.textContent).toBe("Odd one unknown kind");
+        fireEvent.click(btn("Delete the file"));
+        expect(dialog().textContent).toContain("1 row in it wasn't imported, and this file may be its only copy.");
+        expect(vaultImportDelete).not.toHaveBeenCalled();
+        fireEvent.click(btn("Cancel"));
+        expect(dialog().textContent).not.toContain("only copy");
+        expect(vaultImportDelete).not.toHaveBeenCalled();
+
+        vaultImportDelete.mockResolvedValueOnce({ deleted: true });
+        fireEvent.click(btn("Delete the file"));
+        fireEvent.click(btn("Delete the file"));
+        await waitFor(() => expect(vaultImportDelete).toHaveBeenCalledWith({ pick_id: "pick-1" }));
+        expect(await screen.findByText(/^Deleted\./)).toBeInTheDocument();
+    });
+
     it("says a browser's export is also still in the browser, and no other file does", async () => {
         await imported({ plaintext_file: true, source: "chrome", source_label: "a browser's password export (Chrome, Edge, Brave)" });
         expect(dialog().textContent).toContain("also still saved in the browser, and in Google Password Manager");

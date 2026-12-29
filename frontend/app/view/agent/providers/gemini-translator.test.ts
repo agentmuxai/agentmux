@@ -79,4 +79,28 @@ describe("GeminiTranslator — user message echo", () => {
         expect(t.translate({ type: "message", role: "user", content: "" })).toEqual([]);
         expect(t.translate({ type: "message", role: "user" })).toEqual([]);
     });
+
+    // As srv announces an echo it matched to a delivery, and as a read gives it: marked `verified`, its signature taken off.
+    const echo = (amx: Record<string, unknown>) => ({ type: "message", role: "user", content: "hello", amx: { v: 1, verified: true, ...amx } });
+    const agent = { kind: "agent", from: "agent1" };
+
+    it("live: the echo of a message no pane showed gets its row, from the recorded sender", () => {
+        const row = { type: "user_message", message: "hello", origin: agent, timestamp: expect.any(Number) };
+        expect(new GeminiTranslator().translate(echo({ via: "inject", origin: agent }))).toEqual([row]);
+    });
+
+    it.each(["user", "system"])("live: an echo of kind %s that the pane showed adds no second row", (kind) => {
+        expect(new GeminiTranslator().translate(echo({ origin: { kind } }))).toEqual([]);
+    });
+
+    it("live: a message from a paired device is shown, the person's own too", () => {
+        const origin = { kind: "user" };
+        const out = new GeminiTranslator().translate(echo({ via: "viewer", device: "phone", origin }));
+        expect(out).toEqual([{ type: "user_message", message: "hello", origin, fromDevice: "phone", timestamp: expect.any(Number) }]);
+    });
+
+    it("live: a line srv did not verify is never the person's row", () => {
+        const out = new GeminiTranslator().translate({ type: "message", role: "user", content: "hello", amx: { v: 1, via: "inject", origin: { kind: "user" } } });
+        expect(out).toEqual([{ type: "user_message", message: "hello", untyped: true, timestamp: expect.any(Number) }]);
+    });
 });

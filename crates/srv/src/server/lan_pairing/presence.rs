@@ -3,7 +3,8 @@
 
 //! Whether a paired machine is there (`SPEC_LAN_PEOPLE_AND_PAIRING_CODE_GATE` section 8, "Away"): a paired install not seen for sixty seconds is
 //! *away* and is *back* when it is seen again. Each change is one `lan:pairing` event, so a window and Chat show "unreachable" and "reachable"
-//! without polling. A pairing that is away is not unpaired, and nothing here ends one.
+//! without polling. A pairing that is away is not unpaired, and nothing here ends one. A machine that was unpaired while it was away is told
+//! when it is seen again (`ops::owed_due`).
 //!
 //! The decision is a plain function of what was seen last, so it is tested without a clock or a network.
 
@@ -53,11 +54,17 @@ pub(crate) fn changes(known: &mut HashMap<String, bool>, seen: &[Seen], now: i64
     out
 }
 
+/// The installs on the network now: announced with an address, and not stopped answering.
+pub(crate) fn on_network(state: &AppState) -> Vec<String> {
+    let polled = state.lan_discovery.polled_at();
+    state.lan_discovery.get_all_instances().into_iter().filter(|p| !p.address.is_empty() && !p.stopped_answering(polled)).map(|p| p.install_id).collect()
+}
+
 /// One look: the paired installs, which are on the network, and what changed. Refreshes when each was last seen.
 fn look(state: &AppState, known: &mut HashMap<String, bool>) -> Vec<Change> {
     let Some(wan) = super::wan(state) else { return Vec::new() };
     let now = super::now();
-    let on_network: Vec<String> = state.lan_discovery.get_all_instances().into_iter().filter(|p| !p.address.is_empty()).map(|p| p.install_id).collect();
+    let on_network = on_network(state);
     let pairings = wan.lan_pairings_list().unwrap_or_default();
     let mut seen = Vec::new();
     for p in &pairings {
@@ -79,10 +86,17 @@ pub(crate) fn start(state: &AppState) {
     let state = state.clone();
     runtime.spawn(async move {
         let mut known = HashMap::new();
+        let mut retries = super::ops::Retries::default();
         loop {
             tokio::time::sleep(EVERY).await;
             for change in look(&state, &mut known) {
                 super::publish(&state, &change.install_id, &change.person_id, change.state, change.reason);
+            }
+            // A machine unpaired while it was away is told as soon as it is seen again, apart from this loop: a slow peer holds up no event.
+            let due = super::ops::owed_due(&state, &mut retries, super::now());
+            if !due.is_empty() {
+                let state = state.clone();
+                tokio::spawn(async move { super::ops::send_owed_notices(&state, due).await });
             }
         }
     });

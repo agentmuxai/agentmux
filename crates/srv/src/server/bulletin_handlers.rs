@@ -134,7 +134,8 @@ pub(crate) async fn handle_work_claim_with_bulletins(
         .and_then(|c| claimer(&state, Some(&c.0), Some(&req.agent_id), None))
         .map(|(name, _, _)| name.to_lowercase());
     let (status, Json(mut body)) = super::work_queue::handle_work_claim(State(state.clone()), caller, Json(req)).await;
-    if let Some(reader) = reader {
+    // The tool shows an error's words only: bulletins added to one would be marked seen and never read.
+    if let Some(reader) = reader.filter(|_| status.is_success()) {
         if let Ok(unseen) = take_unseen(&state, &reader).await {
             if !unseen.is_empty() {
                 body["bulletins"] = json!(unseen);

@@ -14,6 +14,22 @@ use serde_json::{json, Value};
 
 use super::session::{Message, Role, Session};
 
+/// The `amx.source` version a session's lines are stamped with. Claude Code's moved to 2 when its tool results,
+/// summaries and command notes stopped being written as the person's own lines.
+fn source_version(tool: &str) -> u32 {
+    if tool == "claude_code" {
+        2
+    } else {
+        1
+    }
+}
+
+/// Whether a stored line's source stamp says its `user` lines are the person's own. A Claude Code import written at
+/// version 1 put tool output in them, so none of its `user` lines is read as the person's until it is imported again.
+pub fn user_lines_are_the_persons(tool: &str, version: u64) -> bool {
+    !(tool == "claude_code" && version < 2)
+}
+
 /// A session as the store's line format: one JSON object per line, each ending in a newline (the last line
 /// too, as every append does).
 pub fn ndjson(session: &Session) -> Vec<u8> {
@@ -68,7 +84,7 @@ fn record(kind: &str, session: &Session, message: Value, at_ms: Option<i64>) -> 
                 "tool": session.tool,
                 "path": session.path,
                 "session": session.session_id,
-                "version": 1
+                "version": source_version(&session.tool)
             }
         },
         "message": message,

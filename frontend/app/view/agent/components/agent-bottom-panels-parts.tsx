@@ -60,7 +60,6 @@ export function LoginPanels(part: Part): JSX.Element {
                 authProviderId={p.authProviderId}
                 launchPhase={p.status.launchPhase}
                 blockId={p.blockId}
-                agentName={p.agentName}
                 onKeyChosen={() => void p.status.startAfterKey()}
             />
 
@@ -117,6 +116,7 @@ export function RequestStack(part: Part): JSX.Element {
                 <AgentQuestionPanel
                     blockId={p.blockId}
                     pending={p.pendingQuestions}
+                    mayAutoAnswer={p.mayAutoAnswer}
                     onAnswer={p.onAnswer}
                     onCancel={p.onCancel}
                 />
@@ -144,13 +144,18 @@ export function PendingQueue(part: Part): JSX.Element {
     );
 }
 
+/** The pane says that its agent is open in another one, with Go there and Move here. */
+function openElsewhere(p: Part["p"]): boolean {
+    return p.paneModel.state.failure?.data.code === "open_in_other_pane";
+}
+
 /** The panel for what the agent can't do, the failure row, a dropped stream, a fork's fallback and a history that did not load. */
 export function RecoveryBanners(part: Part): JSX.Element {
     const { p, t } = part;
     return (
         <>
             {/* Something other than the user asked to shut this agent down:
-                30 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). */}
+                10 s to keep it (SPEC_AGENT_SELF_QUIT_2026_09_24.md §6.5). */}
             <ShutdownPendingBanner blockId={p.blockId} agentId={p.agentId} agentName={p.agentName} />
             {/* A sensitive operation the super agent approved: the person can veto it. */}
             <SensitiveBanner />
@@ -174,8 +179,9 @@ export function RecoveryBanners(part: Part): JSX.Element {
             {/* Failure-recovery row — per-error-class actions + auto-retry,
                 rendered through the shared PaneRow accessory primitive. The panel owns the account
                 causes (auth, usage_limit, route_refused), so their rows are not drawn beside it.
+                Where the agent is stays on screen beside the panel, which says something else.
                 SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16. */}
-            <Show when={p.unavailable.view() || p.unavailable.absorbedRow() ? null : p.failureRow()}>
+            <Show when={(p.unavailable.view() && !openElsewhere(p)) || p.unavailable.absorbedRow() ? null : p.failureRow()}>
                 {(row) => (
                     <PaneRow
                         sigil={row().sigil}
@@ -184,6 +190,7 @@ export function RecoveryBanners(part: Part): JSX.Element {
                         accent={row().accent}
                         actions={row().actions}
                         expanded={row().expanded}
+                        wrap={row().wrap}
                     >
                         <div class="agent-failure-detail">
                             <div>{row().detail}</div>
@@ -238,6 +245,7 @@ function WorkingRowAnchor(part: Part): JSX.Element {
                     <AgentWorkingRow
                         loading={p.workingRowLoading()}
                         stopping={isStopping(p.paneModel.state.turnPhase)}
+                        failed={p.paneModel.state.turnPhase.kind === "Done" && p.paneModel.state.turnPhase.outcome === "errored"}
                         activitySummary={(minute(), readPaneSummary(p.block()?.meta))}
                         turnTokens={p.paneModel.state.turnTokens}
                         turnLedger={p.paneModel.state.turnLedger}
