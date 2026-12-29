@@ -221,13 +221,15 @@ fn register_content_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
                 crate::server::app_api::agent_spawn::client_may_write_content(&cmd.content_type)
                     .map_err(|e| format!("setagentcontent: {e}"))?;
                 let now = agentmux_common::time::now_ms();
-                let content = AgentContent {
+                let mut content = AgentContent {
                     agent_id: cmd.agent_id,
                     content_type: cmd.content_type,
                     content: cmd.content,
                     updated_at: now,
                 };
-                if content.content_type == crate::backend::agent_env::CONTENT_TYPE {
+                if cmd.only_if_missing.unwrap_or(false) {
+                    content.content = state.mstore.agent_content_give(&content).map_err(|e| format!("setagentcontent: {e}"))?;
+                } else if content.content_type == crate::backend::agent_env::CONTENT_TYPE {
                     crate::server::app_api::agent_env::save_by_client(&state, &content).map_err(|e| format!("setagentcontent: {e}"))?;
                 } else {
                     state.mstore.agent_content_set(&content).map_err(|e| format!("setagentcontent: {e}"))?;

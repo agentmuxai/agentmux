@@ -3,8 +3,6 @@ endQuestionTimer(local, null)
 onCancel q1
 key Escape on BODY
 noteQuestionActivity(local)
-endQuestionTimer(local, null)
-onCancel q1
 key Escape on TEXTAREA[composer]
 noteQuestionActivity(local)
 key Enter on TEXTAREA[composer]

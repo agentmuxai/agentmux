@@ -16,7 +16,8 @@
  * one-shot agent, whose turn ends with the question open, for a question asked
  * in this window's session by an agent nobody stopped, here or from elsewhere;
  * otherwise it is not sent, and the question waits for the person
- * (`mayAutoAnswer`).
+ * (`mayAutoAnswer`). A follow-up that srv refuses brings the question back with
+ * the answer still filled in, untimed (failure/refused-answer.ts).
  * `handleCancel` is the same shape for a REAL protocol-level decline (Cancel
  * button / Escape) — see docs/specs/SPEC_AGENT_CONTROL_PROTOCOL_2026_06_15.md.
  *
@@ -32,7 +33,8 @@
  */
 
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
-import { dispatch as dispatchDoc } from "@/app/store/agent-document-store";
+import { dispatch as dispatchDoc, dispatchIfRegistered } from "@/app/store/agent-document-store";
+import { ANSWER_NOTE_STARTS, DECLINE_NOTE } from "@/app/store/agent-document/answer-note";
 import { endWaitingForYou, isAgentWaitingForYou, startWaitingForYou } from "@/app/notification/waiting-for-you";
 import { reconcileWhenHistoryLoads, syncAwaitingUser } from "./awaiting-user";
 import { getPaneModel } from "@/app/store/agent-pane-registration";
@@ -42,6 +44,8 @@ import { MOS } from "@/app/store/global";
 import { META_AWAITING_USER } from "@/app/store/swarm-line";
 import type { DocumentNode, ToolNode } from "../../../agent-model/types";
 import type { AnswerOutcome } from "../components/AgentQuestionPanel";
+import { dropEarlierAnswer, fillInAgain, rememberAnswerNote } from "../failure/refused-answer";
+import { forgetRefusedAnswer } from "../failure/refused-send";
 import type { LogFn } from "./useAgentControllerStatus";
 import { formatDurationShort } from "@/util/format-time";
 
@@ -98,8 +102,8 @@ const ONE_SHOT = "UNSUPPORTED_CONTROLLER";
  *  pane that was not mounted then has no other way to know. */
 const STOPPED_SINCE = "STOPPED_SINCE_ITS_LAST_TURN";
 
-/** The questions this window saw asked (`true`), or saw the person stop the agent on (`false`), by block and tool use id. It
- *  outlives a pane's unmount (a tab switch), not a reload or a relaunch. */
+/** The questions this window saw asked (`true`), or saw the person stop the agent on or an answer to fail (`false`), by
+ *  block and tool use id. It outlives a pane's unmount (a tab switch), not a reload or a relaunch. */
 const [asked, setAsked] = createSignal<ReadonlyMap<string, boolean>>(new Map<string, boolean>());
 
 export function resetAskedQuestionsForTests(): void {
@@ -117,11 +121,11 @@ function answerNote(outcome: AnswerOutcome): string {
     const how =
         outcome.autoFilledCount === 0
             ? outcome.answers.some((a) => a.other)
-                ? "The person answered your question"
-                : "The person picked from the options you offered"
+                ? ANSWER_NOTE_STARTS.typed
+                : ANSWER_NOTE_STARTS.picked
             : outcome.autoFilledCount === outcome.answers.length
-              ? `Nobody answered your question ${waited}, so a default was used`
-              : "The person answered part of your question and a default was used for the rest";
+              ? `${ANSWER_NOTE_STARTS.timedOut} ${waited}, so a default was used`
+              : ANSWER_NOTE_STARTS.partly;
     return `[AgentMux] ${how}: ${answers}`;
 }
 
@@ -140,7 +144,63 @@ function answerNote(outcome: AnswerOutcome): string {
  *  pins the literal on that side; the "handleCancel fallback" describe block
  *  in useAgentQuestions.test.ts (asserting `sendMessage` was called with this
  *  exact text) pins it here. Neither test can see the other language's constant. */
-const CANCEL_FALLBACK_MESSAGE = "The user declined to answer this question.";
+const CANCEL_FALLBACK_MESSAGE = DECLINE_NOTE;
+
+/** The question's node once `outcome` is its answer. */
+function answeredNode(n: ToolNode, outcome: AnswerOutcome): ToolNode {
+    // The transcript summary prefix distinguishes three bands by how
+    // much of this outcome came from the 30s auto-timeout rather than
+    // the user (SPEC_ASK_USER_QUESTION_AUTO_TIMEOUT_2026_08_06.md §2.5):
+    // a plain boolean would have conflated "user answered some
+    // questions, the timeout filled the rest" with "user never touched
+    // anything," which matters for anyone auditing the transcript later.
+    const flatText = outcome.answer_text.replace(/\n/g, "; ");
+    // Computed from the real counts, not parsed back out of a decorated
+    // string later — reagent P1 x2 on PR #2630: both `indexOf` and
+    // `lastIndexOf` on `summary`'s " — " separator broke the moment the
+    // free-text answer itself could contain " — " (unconstrained user/
+    // agent-authored content per AskUserQuestionAnswer.other /
+    // AskUserQuestionOption.label). Deriving it here, from
+    // `outcome.autoFilledCount`/`outcome.answers.length` directly,
+    // makes that whole class of bug impossible — there's no string to
+    // misparse.
+    // The timeout the panel actually ran with (`agent:askquestiontimeoutms`).
+    const noResponse =
+        outcome.autoTimeoutMs != null ? `no response in ${formatDurationShort(outcome.autoTimeoutMs)}` : "no response";
+    const timeoutNote =
+        outcome.autoFilledCount === 0
+            ? undefined
+            : outcome.autoFilledCount === outcome.answers.length
+              ? `⏱️ Auto-answered (${noResponse})`
+              : `⏱️ Partly auto-answered (${outcome.autoFilledCount}/${outcome.answers.length} — ${noResponse})`;
+    const summary =
+        outcome.autoFilledCount === 0 ? `❓ Answered — ${flatText}` : `${timeoutNote} — ${flatText}`;
+    // Flatten the original prompt(s) to plain text BEFORE `question`
+    // is cleared below — AnsweredQuestionMessage re-prints this as
+    // ordinary agent text so the resolved node reads as a real
+    // question-then-answer exchange, not just the answer half.
+    // Header/options are the interactive panel's own affordance and
+    // don't belong in a read-back of "what the agent said."
+    const questionText = n.question?.questions.map((q) => q.question).join("\n\n");
+    return {
+        ...n,
+        status: "success",
+        question: undefined,
+        summary,
+        // Raw text (real newlines), not the flattened `flatText`
+        // above — this drives AnsweredQuestionMessage's display,
+        // which should read like a real typed message, not a log
+        // line. See SPEC_ASK_USER_QUESTION_HISTORY_STYLING_2026_08_17.md.
+        answerText: outcome.answer_text,
+        timeoutNote,
+        questionText,
+    };
+}
+
+/** The question is answered or declined anew: a refused answer to it is no longer filled in, nor sent by a Retry. */
+function forgetEarlierAnswer(blockId: string, toolUseId: string): void {
+    for (const text of dropEarlierAnswer(blockId, toolUseId)) forgetRefusedAnswer(blockId, text);
+}
 
 /** Which questions the timer may answer, and whether a default it filled in may still go out as a follow-up turn. */
 function useAskedQuestions(opts: UseAgentQuestionsOptions, pendingQuestions: () => ToolNode[]) {
@@ -172,7 +232,14 @@ function useAskedQuestions(opts: UseAgentQuestionsOptions, pendingQuestions: () 
         setUnheld((ids) => new Set(ids).add(outcome.tool_use_id));
         return true;
     };
-    return { mayAutoAnswer, holdBackDefault };
+    // What the pane showed as answered or declined did not reach the agent: the question is open again. It waits for the
+    // person, or the timer would send the same answer again and again. The pane may be gone by then; mounted again, it
+    // reads the question from history, still open.
+    const reopen = (toolUseId: string, nodes: ToolNode[]): void => {
+        setAsked((seen) => new Map(seen).set(askedKey(toolUseId), false));
+        dispatchIfRegistered(opts.blockId, { type: "StreamFlush", newNodes: [], updatedNodes: nodes, reopensQuestion: true }, "user");
+    };
+    return { mayAutoAnswer, holdBackDefault, reopen };
 }
 
 export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuestionsResult {
@@ -188,7 +255,7 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
         return out;
     };
 
-    const { mayAutoAnswer, holdBackDefault } = useAskedQuestions(opts, pendingQuestions);
+    const { mayAutoAnswer, holdBackDefault, reopen } = useAskedQuestions(opts, pendingQuestions);
 
     // Play the waiting-ambient tone when an AskUserQuestion panel is active
     // (agent blocked waiting for the user to pick an option). Stop it when
@@ -241,63 +308,17 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
 
     // AskUserQuestion answer handler.
     const handleAnswer = (outcome: AnswerOutcome) => {
+        forgetEarlierAnswer(opts.blockId, outcome.tool_use_id);
         // Optimistic transition: flip the node out of awaiting_answer so the
         // panel dismisses immediately. We snapshot the original node(s) so a
         // failed delivery can roll the transition back.
-        //
-        // The transcript summary prefix distinguishes three bands by how
-        // much of this outcome came from the 30s auto-timeout rather than
-        // the user (SPEC_ASK_USER_QUESTION_AUTO_TIMEOUT_2026_08_06.md §2.5):
-        // a plain boolean would have conflated "user answered some
-        // questions, the timeout filled the rest" with "user never touched
-        // anything," which matters for anyone auditing the transcript later.
-        const flatText = outcome.answer_text.replace(/\n/g, "; ");
-        // Computed from the real counts, not parsed back out of a decorated
-        // string later — reagent P1 x2 on PR #2630: both `indexOf` and
-        // `lastIndexOf` on `summary`'s " — " separator broke the moment the
-        // free-text answer itself could contain " — " (unconstrained user/
-        // agent-authored content per AskUserQuestionAnswer.other /
-        // AskUserQuestionOption.label). Deriving it here, from
-        // `outcome.autoFilledCount`/`outcome.answers.length` directly,
-        // makes that whole class of bug impossible — there's no string to
-        // misparse.
-        // The timeout the panel actually ran with (`agent:askquestiontimeoutms`).
-        const noResponse =
-            outcome.autoTimeoutMs != null ? `no response in ${formatDurationShort(outcome.autoTimeoutMs)}` : "no response";
-        const timeoutNote =
-            outcome.autoFilledCount === 0
-                ? undefined
-                : outcome.autoFilledCount === outcome.answers.length
-                  ? `⏱️ Auto-answered (${noResponse})`
-                  : `⏱️ Partly auto-answered (${outcome.autoFilledCount}/${outcome.answers.length} — ${noResponse})`;
-        const summary =
-            outcome.autoFilledCount === 0 ? `❓ Answered — ${flatText}` : `${timeoutNote} — ${flatText}`;
         const originals: ToolNode[] = [];
         const updated: ToolNode[] = [];
         for (const n of opts.getDocument()) {
             if (n.type !== "tool" || n.status !== "awaiting_answer") continue;
             if (n.question?.tool_use_id !== outcome.tool_use_id) continue;
             originals.push(n);
-            // Flatten the original prompt(s) to plain text BEFORE `question`
-            // is cleared below — AnsweredQuestionMessage re-prints this as
-            // ordinary agent text so the resolved node reads as a real
-            // question-then-answer exchange, not just the answer half.
-            // Header/options are the interactive panel's own affordance and
-            // don't belong in a read-back of "what the agent said."
-            const questionText = n.question?.questions.map((q) => q.question).join("\n\n");
-            updated.push({
-                ...n,
-                status: "success",
-                question: undefined,
-                summary,
-                // Raw text (real newlines), not the flattened `flatText`
-                // above — this drives AnsweredQuestionMessage's display,
-                // which should read like a real typed message, not a log
-                // line. See SPEC_ASK_USER_QUESTION_HISTORY_STYLING_2026_08_17.md.
-                answerText: outcome.answer_text,
-                timeoutNote,
-                questionText,
-            });
+            updated.push(answeredNode(n, outcome));
         }
         const applyDoc = (nodes: ToolNode[]) => {
             if (nodes.length > 0) {
@@ -346,24 +367,23 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
             // too, not just the stale-in-memory-record case. See
             // docs/reports/REPORT_WORKING_STATE_REGRESSION_AND_STUCK_QUESTION_PANEL_2026_07_27.md §2.7/§2.8.
             if (SAFE_TO_RETRY_VIA_FOLLOWUP.some((marker) => msg.includes(marker))) {
-                if (holdBackDefault(outcome, msg)) return applyDoc(originals);
+                if (holdBackDefault(outcome, msg)) return reopen(outcome.tool_use_id, originals);
                 opts.log("agent", `Delivering AskUserQuestion answer as a follow-up message (${msg})`);
-                // No rollback-on-failure here: `opts.sendNote` (bound to
-                // sendWithState → useAgentCommands.ts's `sendMessage` →
-                // `deliverToBackend`) never rejects — `deliverToBackend`'s own
-                // catch swallows an `AgentInputCommand` RPC failure, dispatches
-                // PendingMessageRejected/TurnStartFailed for ITS OWN UI
-                // signal, and returns normally (by design: most callers fire
-                // this and forget). A `.catch()` here would therefore never run (an
-                // earlier version claimed to roll back on a failed fallback; that
-                // branch was unreachable), and a genuinely failed follow-up leaves
-                // the optimistic "success" state in place with the answer never
-                // delivered. The Phase 2 (UNSUPPORTED_CONTROLLER) path has the same
-                // limitation. A genuinely undeliverable pane (e.g. no live
-                // controller at all) still gets its own signal elsewhere via
-                // TurnStartFailed/the failure-recovery row; it's just not tied back
-                // to reverting this specific question node.
-                void opts.sendNote(answerNote(outcome));
+                // `opts.sendNote` never rejects: useAgentCommands.ts's
+                // `postToBackend` takes a refusal in, and keeps the note. That is
+                // where a refused answer is heard of (refused-send.ts), whenever
+                // it comes: a note held behind a turn is refused much later.
+                const text = answerNote(outcome);
+                rememberAnswerNote(opts.blockId, {
+                    toolUseId: outcome.tool_use_id,
+                    text,
+                    answers: outcome.answers,
+                    show: (answered) => {
+                        if (!answered) return reopen(outcome.tool_use_id, originals);
+                        dispatchIfRegistered(opts.blockId, { type: "StreamFlush", newNodes: [], updatedNodes: updated }, "user");
+                    },
+                });
+                void opts.sendNote(text);
                 return;
             }
             // Unrecognized failure (e.g. an RPC-engine timeout) — the
@@ -371,7 +391,9 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
             // don't guess. Roll back so the panel re-surfaces rather than
             // falsely showing "answered" while risking a duplicate delivery.
             opts.log("error", `agent.answer failed: ${msg}`);
-            applyDoc(originals);
+            // What the person picked and typed is still there; a default the timer filled in is not theirs.
+            if (outcome.autoFilledCount === 0) fillInAgain(opts.blockId, outcome.tool_use_id, outcome.answers);
+            reopen(outcome.tool_use_id, originals);
         });
     };
 
@@ -384,6 +406,7 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
     // status — icon, fail-terminal auto-collapse, STATUS_LABEL — reused here
     // rather than adding a new one) instead of "success".
     const handleCancel = (toolUseId: string) => {
+        forgetEarlierAnswer(opts.blockId, toolUseId);
         const originals: ToolNode[] = [];
         const updated: ToolNode[] = [];
         for (const n of opts.getDocument()) {
@@ -422,14 +445,13 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
             const msg = String(err);
             if (SAFE_TO_RETRY_VIA_FOLLOWUP.some((marker) => msg.includes(marker))) {
                 opts.log("agent", `Delivering AskUserQuestion cancel as a follow-up message (${msg})`);
-                // No rollback-on-failure here, same reasoning as handleAnswer's
-                // identical comment: opts.sendNote never rejects, so a
-                // .catch() here would never run.
+                // No rollback-on-failure here: opts.sendNote never rejects, so
+                // a .catch() here would never run.
                 void opts.sendNote(`[AgentMux] ${CANCEL_FALLBACK_MESSAGE}`);
                 return;
             }
             opts.log("error", `agent.cancel failed: ${msg}`);
-            applyDoc(originals);
+            reopen(toolUseId, originals);
         });
     };
 

@@ -18,13 +18,15 @@ struct Fake {
     lead_is: Told,
     stopped: bool,
     /// When a turn of the lead last failed (unix ms), and on what.
-    failed: Option<(u64, String)>,
+    failed: RefCell<Option<(u64, String)>>,
+    /// What the turn that reads the note fails on before telling the lead has returned.
+    fails_at_once: Option<String>,
     left: RefCell<Vec<(String, String)>>,
 }
 
 impl Fake {
     fn new() -> Fake {
-        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()), lead_is: Told::Yes, stopped: false, failed: None, left: RefCell::new(Vec::new()) }
+        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()), lead_is: Told::Yes, stopped: false, failed: RefCell::new(None), fails_at_once: None, left: RefCell::new(Vec::new()) }
     }
     fn texts(&self) -> Vec<String> {
         self.told.borrow().iter().map(|(_, _, t)| t.clone()).collect()
@@ -49,13 +51,19 @@ impl Env for Fake {
         if self.lead_is == Told::Yes {
             self.told.borrow_mut().push((None, lead.id.clone(), text.to_string()));
         }
+        if let Some(why) = &self.fails_at_once {
+            let tick = std::time::Duration::from_millis(5);
+            std::thread::sleep(tick);
+            *self.failed.borrow_mut() = Some((agentmux_common::time::now_ms_u64(), why.clone()));
+            std::thread::sleep(tick);
+        }
         self.lead_is.clone()
     }
     fn is_stopped(&self, _lead: &str) -> bool {
         self.stopped
     }
     fn failed_since(&self, _lead: &str, told_at_ms: u64) -> Option<String> {
-        self.failed.clone().filter(|(at, _)| *at > told_at_ms).map(|(_, why)| why)
+        self.failed.borrow().clone().filter(|(at, _)| *at >= told_at_ms).map(|(_, why)| why)
     }
     fn leave_note(&self, lead: &str, text: &str) {
         self.left.borrow_mut().push((lead.to_string(), text.to_string()));
@@ -623,7 +631,7 @@ fn only_the_messages_of_a_stopped_lead_are_passed_on_by_the_timer_before_their_t
 
 #[test]
 fn only_the_messages_a_lead_was_told_of_before_its_turn_failed_are_passed_on() {
-    let (s, mut env) = (store(), Fake::new());
+    let (s, env) = (store(), Fake::new());
     with_beeb(&s);
     arrive(&s, &env, &waiting("m-1", "drone"));
     arrive(&s, &env, &waiting("m-2", "drone"));
@@ -634,7 +642,7 @@ fn only_the_messages_a_lead_was_told_of_before_its_turn_failed_are_passed_on() {
     env.told.borrow_mut().clear();
     assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 0);
 
-    env.failed = Some((2_000, "Needs sign-in".into()));
+    *env.failed.borrow_mut() = Some((2_000, "Needs sign-in".into()));
     assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 1);
 
     let row = |id: &str| s.jekt_waiting_get("uid-beeb", id).unwrap().unwrap();
@@ -643,6 +651,15 @@ fn only_the_messages_a_lead_was_told_of_before_its_turn_failed_are_passed_on() {
     let texts = env.texts();
     assert!(texts.len() == 1 && texts[0].contains("m-1") && texts[0].contains("(Needs sign-in)"), "{texts:?}");
     assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 0, "once");
+}
+
+#[test]
+fn a_turn_that_fails_before_telling_the_lead_has_returned_passes_its_message_on() {
+    let (s, mut env) = (store(), Fake::new());
+    env.fails_at_once = Some("Needs sign-in".into());
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 1);
+    assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().decided_by, "lead-failed");
 }
 
 /// The texts told since `before`, after one pass over seven messages of Beeb and one of another agent.

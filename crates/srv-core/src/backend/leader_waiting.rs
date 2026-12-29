@@ -93,7 +93,7 @@ pub trait Env {
     /// Whether somebody stopped the agent `lead` (its uid), by the record of the stop. An agent that only has no process now is not
     /// stopped: it crashed, or AgentMux restarts.
     fn is_stopped(&self, lead: &str) -> bool;
-    /// Why the agent `lead` (its uid) could not work since `told_at_ms` (unix ms): a turn of its ended later than that on its sign-in,
+    /// Why the agent `lead` (its uid) could not work since `told_at_ms` (unix ms): a turn of its ended then or later on its sign-in,
     /// its account or its quota, and it is in none now. It starts nothing.
     fn failed_since(&self, lead: &str, told_at_ms: u64) -> Option<String>;
     /// Keep `text` for the next turn of the agent `lead` (its uid). It starts none.
@@ -188,10 +188,11 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
         quote_in_system_note(new.msg_id),
         quote_in_system_note(new.trust)
     );
+    // What it failed on before this says nothing of the turn it reads the note in. Taken before it is told: that turn can fail at once.
+    let told_at_ms = agentmux_common::time::now_ms();
     let (by, why) = match env.tell_lead(&lead, &text) {
         Told::Yes => {
-            // What it failed on before this says nothing of the turn it reads the note in.
-            if let Err(e) = store.jekt_waiting_told(new.target, new.msg_id, agentmux_common::time::now_ms()) {
+            if let Err(e) = store.jekt_waiting_told(new.target, new.msg_id, told_at_ms) {
                 tracing::warn!(error = %e, "leader confirm: could not note when a lead was told; only the 30 minutes pass its message on");
             }
             return Some(lead);
