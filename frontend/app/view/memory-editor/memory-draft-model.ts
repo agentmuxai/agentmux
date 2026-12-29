@@ -93,6 +93,12 @@ export class MemoryDraftModel<T> {
      *  asks first. */
     dirtyAtom: Accessor<boolean>;
 
+    /** Dirty, and with something that going away would lose: an untouched new entry is not. */
+    holdsTextAtom: Accessor<boolean>;
+
+    /** What a new entry's draft started as. */
+    private startedAs: T | null = null;
+
     /** Resolves to the base's hash; a promise so a save fired before the
      *  (async) hash settles still sends the right base. `null` = no base. */
     private baseSha: Promise<string | null> = Promise.resolve(null);
@@ -106,6 +112,10 @@ export class MemoryDraftModel<T> {
             if (draft === null) return false;
             if (base === null) return true;
             return !this.opts.equals(draft, base);
+        });
+        this.holdsTextAtom = createMemo(() => {
+            if (!this.dirtyAtom()) return false;
+            return this.baseAtom() !== null || !this.opts.equals(this.draftAtom()!, this.startedAs!);
         });
         live.add(this);
         if (getOwner()) onCleanup(() => live.delete(this));
@@ -122,6 +132,7 @@ export class MemoryDraftModel<T> {
 
     /** Open the editor on a value with no saved base (a new entry). */
     startNew(initial: T): void {
+        this.startedAs = initial;
         this.setBase(null);
         this.baseSha = Promise.resolve(null);
         this.setDraftValue(() => initial);

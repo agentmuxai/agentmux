@@ -94,7 +94,7 @@ export function FileBottom(props: Props): JSX.Element {
             loading={history.contentLoadingAtom()}
             error={history.contentErrorAtom()}
             editing={draft.editingAtom()}
-            unsaved={draft.dirtyAtom()}
+            unsaved={draft.holdsTextAtom()}
             autoFocus
             draft={draft.draftAtom() ?? ""}
             onDraftInput={(v) => draft.setDraft(v)}

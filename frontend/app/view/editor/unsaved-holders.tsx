@@ -30,7 +30,7 @@ export function UnsavedHolderPanel(props: { blockId: string }): JSX.Element {
     return (
         <Show when={question()?.names()}>
             {(names) => (
-                <div class="editor-unsaved" role="alert" data-zoom-scope="chrome">
+                <div class="editor-unsaved editor-unsaved--pane" role="alert" data-zoom-scope="chrome">
                     <span class="editor-unsaved-text">{t("editor.unsavedClose.message", { names: names().join(", ") })}</span>
                     <span class="editor-unsaved-actions">
                         <Button density="compact" tone="danger" onClick={() => question()?.answer(true)}>
