@@ -52,12 +52,21 @@ describe("a reply joined part way", () => {
     });
 
     // After lines are lost, an older reply's complete line can be read after a newer reply's fragments.
-    it("does not let an older reply's line overwrite the newer fragments", () => {
+    it("shows an older reply's words above the newer ones, without overwriting or doubling either", () => {
         const older = { type: "assistant", message: { id: "m0", content: [text("I will run the build first.")], stop_reason: "tool_use" } };
         const olderCall = { type: "assistant", message: { id: "m0", content: [{ type: "tool_use", id: "t1", name: "Bash", input: {} }], stop_reason: "tool_use" } };
-        expect(rows(delta("The build "), delta("is green."), older, complete(text("The build is green.")))).toEqual(["The build is green."]);
-        expect(rows(delta("is green."), older, complete(text("The build is green.")))).toEqual(["The build is green."]);
+        const both = ["I will run the build first.", "The build is green."];
+        expect(rows(delta("The build "), delta("is green."), older, complete(text("The build is green.")))).toEqual(both);
+        expect(rows(delta("is green."), older, complete(text("The build is green.")))).toEqual(both);
+        // After the older call closed the open row, the words come late rather than not at all.
+        expect(rows(delta("The build is green."), olderCall, older, complete(text("The build is green.")))).toEqual([...both].reverse());
         expect(rows(delta("The build is green."), olderCall, complete(text("The build is green.")))).toEqual(["The build is green."]);
+    });
+
+    it("shows the CLI's own error line, and the reply after it that comes only as a complete line", () => {
+        const error = { type: "assistant", isApiErrorMessage: true, message: { id: "e1", model: "<synthetic>", content: [text("API Error: overloaded")], stop_reason: "stop_sequence" } };
+        const next = { type: "assistant", message: { id: "m2", content: [text("Trying again: it is green.")], stop_reason: "end_turn" } };
+        expect(rows(delta("The build "), error, next)).toEqual(["The build ", "API Error: overloaded", "Trying again: it is green."]);
     });
 
     it("leaves a reply that arrived whole alone", () => {

@@ -426,13 +426,38 @@ export class ClaudeTranslator implements OutputTranslator {
     }
 
     /**
-     * Whether a complete line is of an older message than the fragments drawn: another id, and no block of it holds
+     * A reply's words from its complete line, as far as the fragments haven't drawn them. A line older than the
+     * fragments drawn takes their place in the open row, and they follow it in a row of their own.
+     */
+    private drawBlock(
+        content: any[],
+        block: any,
+        line: { id: string | null; streamed: boolean; older: boolean; ownRow: boolean },
+    ): StreamEvent[] {
+        const kind: "text" | "thinking" = block.type;
+        const whole: unknown = block[kind];
+        const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
+        if (this.isShort(content, kind, whole, drawn)) return [{ type: kind, content: whole, replaces: drawn.join("") }];
+        const makesWay = line.older && drawn.length > 0;
+        if (line.streamed && !makesWay) return [];
+        if (typeof whole !== "string") {
+            console.warn(`[claude-translator] a reply's ${kind} block has no text and was not drawn`, line.id);
+            return [];
+        }
+        if (whole.length === 0) return [];
+        if (!makesWay) return [{ type: kind, content: whole, ...(line.ownRow ? { ownRow: true } : {}) }];
+        const newer = drawn.join("");
+        return [{ type: kind, content: whole, before: newer }, { type: kind, content: newer, after: true }];
+    }
+
+    /**
+     * Whether a complete line is of an older message than the fragments drawn: another id, and its blocks of the kind do not hold
      * them. After lines are lost such a line is read after newer fragments, which then wait for their own.
      */
     private isOlderThanFragments(content: any[], kind: "text" | "thinking", id: string | null): boolean {
         const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
         return drawn.length > 0 && id !== this.streamingMessageId
-            && !content.some((b) => b?.type === kind && typeof b[kind] === "string" && holdsInOrder(b[kind], drawn));
+            && !holdsInOrder(content.filter((b) => b?.type === kind).map((b) => b[kind]).join(""), drawn);
     }
 
     private isStreamEvent(event: any): boolean {
@@ -503,28 +528,23 @@ export class ClaudeTranslator implements OutputTranslator {
         let hasToolUse = false;
         let hasText = false;
         const id = typeof message.id === "string" ? message.id : null;
+        // A line the CLI makes itself (an API error) is no part of a reply that broke off before it: that one stays
+        // as it is, and neither this line nor the next reply is held back for its fragments.
+        const synthetic = mainThread && (apiError || message.model === "<synthetic>");
+        const ownRow = synthetic && (this.textFragments.length > 0 || this.thinkingFragments.length > 0);
+        if (synthetic) {
+            this.textPending = false;
+            this.thinkingPending = false;
+            this.forgetFragments();
+        }
+        const older = mainThread
+            && (this.isOlderThanFragments(message.content, "text", id) || this.isOlderThanFragments(message.content, "thinking", id));
         const textStreamed = this.textPending || (id !== null && this.streamedText.has(id));
         const thinkingStreamed = this.thinkingPending || (id !== null && this.streamedThinking.has(id));
         for (const block of message.content) {
-            if (mainThread && block.type === "text" && this.isShort(message.content, "text", block.text, this.textFragments)) {
-                events.push({ type: "text", content: block.text, replaces: this.textFragments.join("") });
-            }
-            if (mainThread && block.type === "thinking" && this.isShort(message.content, "thinking", block.thinking, this.thinkingFragments)) {
-                events.push({ type: "thinking", content: block.thinking, replaces: this.thinkingFragments.join("") });
-            }
-            if (block.type === "text" && mainThread && !textStreamed) {
-                if (typeof block.text === "string") {
-                    if (block.text.length > 0) events.push({ type: "text", content: block.text });
-                } else {
-                    console.warn("[claude-translator] a reply's text block has no text and was not drawn", id);
-                }
-            }
-            if (block.type === "thinking" && mainThread && !thinkingStreamed) {
-                if (typeof block.thinking === "string") {
-                    if (block.thinking.length > 0) events.push({ type: "thinking", content: block.thinking });
-                } else {
-                    console.warn("[claude-translator] a reply's thinking block has no text and was not drawn", id);
-                }
+            if (mainThread && (block.type === "text" || block.type === "thinking")) {
+                const streamed = block.type === "text" ? textStreamed : thinkingStreamed;
+                events.push(...this.drawBlock(message.content, block, { id, streamed, older, ownRow }));
             }
             if (block.type === "tool_use") {
                 hasToolUse = true;
@@ -546,8 +566,6 @@ export class ClaudeTranslator implements OutputTranslator {
                 hasText = true;
             }
         }
-        const older = mainThread
-            && (this.isOlderThanFragments(message.content, "text", id) || this.isOlderThanFragments(message.content, "thinking", id));
         if (mainThread && !older) {
             if (message.content.some((b: any) => b?.type === "text")) this.textFragments = [];
             if (message.content.some((b: any) => b?.type === "thinking")) this.thinkingFragments = [];
