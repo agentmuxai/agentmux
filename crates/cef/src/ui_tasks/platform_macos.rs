@@ -1120,8 +1120,8 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
                         dispatch_fn(rwhvc, sel_m, event);
                         return;
                     }
-                } else if ev_type == 1 {
-                    // A click landed directly on a pane's own overlay window —
+                } else if ev_type == 1 || ev_type == 3 {
+                    // A click, left or right, landed directly on a pane's own overlay window —
                     // the pane-body click that (unlike every in-DOM pane) never
                     // produces a DOM click for blockframe.tsx's selection
                     // handler to bubble-catch. Tap it here and emit
@@ -1159,7 +1159,7 @@ pub(crate) extern "C" fn swizzled_nsapp_send_event(
                                 }
                                 None => {
                                     tracing::warn!(
-                                        "[pane-swizzle] leftMouseDown — no owning window label for block_id={}",
+                                        "[pane-swizzle] mouse down — no owning window label for block_id={}",
                                         block_id
                                     );
                                 }
