@@ -432,3 +432,16 @@ async fn an_empty_pass_left_waiting_is_settled_and_holds_up_nothing() {
     let d = state.id_store.dream_get("p-empty").unwrap().unwrap();
     assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::APPLIED, "auto"));
 }
+
+#[tokio::test]
+async fn a_checker_that_fails_every_time_is_not_asked_every_night_for_ever() {
+    let state = crate::server::tests::test_state();
+    let _dir = agent_with_memory(&state, "a-broken");
+    let at = i64::MAX / 2;
+    for (n, id) in [(0, "p-1"), (1, "p-2")] {
+        refused(&state, id, memory_kind::PERSONAL, "a-broken", "check failed: timeout", at + n);
+    }
+    assert!(memory_changed(&state, "a-broken").unwrap(), "two failures are tried again");
+    refused(&state, "p-3", memory_kind::PERSONAL, "a-broken", "check failed: timeout", at + 2);
+    assert!(!memory_changed(&state, "a-broken").unwrap(), "after three, a note has to change first");
+}

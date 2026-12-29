@@ -58,6 +58,17 @@ fn read_the_memory(d: &Dream) -> bool {
     READ_STATES.contains(&d.state.as_str()) && !d.check_failed()
 }
 
+/// How many failed checks since the last pass that read a memory are tried again. From this many, the newest counts as
+/// having read it, so the next pass waits for a note to change.
+const CHECK_RETRIES: usize = 3;
+
+/// The newest pass whose check failed, once there are `CHECK_RETRIES` of them since one that read the memory. `dreams` are
+/// newest first.
+fn given_up(dreams: &[Dream]) -> Option<&Dream> {
+    let failed: Vec<&Dream> = dreams.iter().take_while(|d| !read_the_memory(d)).filter(|d| d.check_failed()).collect();
+    failed.first().copied().filter(|_| failed.len() >= CHECK_RETRIES)
+}
+
 const READ_STATES: [&str; 6] = [dstate::READY, dstate::APPLIED, dstate::PARTLY, dstate::REFUSED, dstate::REJECTED, dstate::REVERTED];
 
 /// What an agent's memory is to a new pass.
@@ -79,7 +90,8 @@ pub(crate) fn memory_state(state: &AppState, agent_id: &str) -> Result<MemorySta
     let changed = state.id_store.agent_native_memory_last_change_ms(&owner_id).map_err(|e| e.to_string())?;
     let Some(changed) = changed else { return Ok(MemoryState::Empty) };
     let last = state.id_store.dream_last_read(memory_kind::PERSONAL, agent_id, &READ_STATES).map_err(|e| e.to_string())?;
-    let Some(pass) = last else { return Ok(MemoryState::Changed) };
+    let recent = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
+    let Some(pass) = given_up(&recent).cloned().or(last) else { return Ok(MemoryState::Changed) };
     let read_at = pass.started_at_ms.or(pass.ended_at_ms).unwrap_or(pass.created_at_ms);
     let changed = changed > read_at || note_taken_away(state, agent_id, &pass, read_at)?;
     Ok(if changed { MemoryState::Changed } else { MemoryState::Unchanged })
@@ -196,7 +208,8 @@ pub(crate) fn queue_nightly_at(state: &AppState, now_ms: i64, today: LocalTime) 
 /// as changed; one with no entry a pass may read has not.
 fn global_changed(state: &AppState, passes: &[Dream]) -> Result<bool, String> {
     let entries = state.id_store.bundle_list_global().map_err(|e| e.to_string())?;
-    let last_read = passes.iter().filter(|d| read_the_memory(d)).filter_map(|d| d.decided_at_ms.max(d.ended_at_ms)).max();
+    let read = passes.iter().filter(|d| read_the_memory(d)).chain(given_up(passes));
+    let last_read = read.filter_map(|d| d.decided_at_ms.max(d.ended_at_ms)).max();
     for entry in entries.iter().filter(|b| global_dream::eligible(b)) {
         let Some(read) = last_read else { return Ok(true) };
         if entry.updated_at <= read {
