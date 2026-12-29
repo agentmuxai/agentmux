@@ -288,6 +288,16 @@ mod origin {
         assert!(receipt_note(&lan(None, Some("korp"), None)).unwrap().contains("no signature came with it"));
         assert!(receipt_note(&lan(Some("s"), None, None)).unwrap().contains("names no sender"));
         assert!(receipt_note(&lan(Some("s"), Some("korp"), None)).unwrap().contains("no key for the sender"));
+        // Another person's agent: the gate checked its signature before it marked the message as theirs.
+        let person = crate::backend::reactive::types::LanPerson {
+            id: "loc:bbbbbbbbbbbbbbbb".into(),
+            name: "Bea".into(),
+            handle: "bea".into(),
+            relation: crate::backend::message_origin::OriginRelation::Other,
+            paired: true,
+        };
+        let theirs = InjectionRequest { lan_person: Some(person), ..lan(Some("s"), Some("korp@bea"), None) };
+        assert_eq!(receipt_note(&theirs), Some("signature verified, another person's agent"));
     }
 
     #[test]

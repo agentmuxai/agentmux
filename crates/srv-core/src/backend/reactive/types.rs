@@ -639,6 +639,14 @@ impl InjectionRequest {
         self.wan_verified = (verified && instance.is_some()).then_some(true);
         self.wan_instance = instance;
     }
+    /// The name of the agent the message is for, as its sender is told it: another person's computer knows ours by what it
+    /// wrote, never by the id the message was then addressed with.
+    pub fn target_for_sender(&self) -> &str {
+        match &self.marker_target {
+            Some(written) if self.person_other() => written,
+            _ => &self.target_agent,
+        }
+    }
     /// Whether this jekt came from another person's paired install (see [`LanPerson`]).
     pub fn person_other(&self) -> bool {
         self.lan_person.as_ref().is_some_and(LanPerson::is_other)
