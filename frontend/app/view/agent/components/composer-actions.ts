@@ -15,7 +15,7 @@ import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
 import { noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
-import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
+import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft, setStashedDraft } from "../reload-persistence";
 import { agentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
@@ -67,15 +67,17 @@ export function acceptCompletion(c: ComposerCtx, cmd: SlashCommand): void {
  * caret. Deliberately does NOT dispatch an `input` event, so it never trips the history-cursor reset
  * in `handleInput`. It consumes the Undo snapshot: every caller is a fresh edit that supersedes it,
  * as typing does (the undo-restore reads the snapshot as its `text` argument first). With
- * `keepForUndo`, what the box held becomes the new snapshot: for a write that replaces typed text.
+ * `keepForUndo`, what the box held becomes the new snapshot: for a write that replaces typed text. `shown`: a sent
+ * message being looked at, which the stored draft does not take.
  */
-export function setComposerValue(c: ComposerCtx, text: string, caret: "start" | "end" = "end", keepForUndo = false): void {
+export function setComposerValue(c: ComposerCtx, text: string, caret: "start" | "end" = "end", keepForUndo = false, shown = false): void {
     const ta = c.textarea();
     if (!ta) return;
     const typed = ta.value;
     c.escClearedDraft = keepForUndo && typed.trim() && typed !== text ? typed : null;
     c.undoWhile = text;
-    writeComposerValue(c, text);
+    if (shown) ta.value = text;
+    else writeComposerValue(c, text);
     const pos = caret === "start" ? 0 : text.length;
     ta.setSelectionRange(pos, pos);
     c.setIsBangCmd(isBangCommand(text));
@@ -147,6 +149,12 @@ export function composerUndoItems(c: ComposerCtx): ContextMenuItem[] {
     ];
 }
 
+/** Keep, or with "" forget, what was typed before a sent message was looked at. */
+export function stashDraft(c: ComposerCtx, text: string): void {
+    c.hist.draft = text;
+    if (c.draftBlockId) setStashedDraft(c.draftBlockId, text);
+}
+
 /** Record a sent message in the shell-style history, skipping a consecutive duplicate. */
 function recordSent(c: ComposerCtx, message: string): void {
     if (c.historyAgent) {
@@ -204,10 +212,11 @@ export function handleSend(c: ComposerCtx): boolean {
     if (c.draftBlockId) void settlePastedCopies(c.draftBlockId, message);
     recordSent(c, message);
     c.hist.pos = c.sentHistory.length;
-    c.hist.draft = "";
     // Hide the suggestion that is current in meta right now (useComposerPlaceholder).
     c.maskCurrentSuggestion();
-    writeComposerValue(c, "");
+    // What was being typed when an older message was taken to be sent again is back in the box.
+    writeComposerValue(c, c.hist.draft);
+    stashDraft(c, "");
     // A sent message supersedes any pending Esc-cleared snapshot: the empty box must not resurrect old text via Ctrl/Cmd+Z.
     c.escClearedDraft = null;
     c.setAutocompletePrefix(null);

@@ -1,0 +1,110 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/** A message still being written is not lost by looking back through the sent ones. */
+
+import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const hub = vi.hoisted(() => ({ drafts: new Map<string, string>() }));
+vi.mock("@/app/store/rpc-api", async (orig) => {
+    const real = (await orig()) as { RpcApi: Record<string, unknown> };
+    return {
+        ...real,
+        RpcApi: {
+            ...real.RpcApi,
+            AgentInputDraftCommand: async (_c: unknown, d: { agent_id: string; text?: string }) => {
+                if (d.text !== undefined) hub.drafts.set(d.agent_id, d.text);
+                return { text: hub.drafts.get(d.agent_id) ?? null };
+            },
+            AgentInputHistoryCommand: () => Promise.resolve({ entries: [] }),
+            AgentInputHistoryAppendCommand: () => Promise.resolve({}),
+        },
+    };
+});
+
+import { AgentFooter } from "./AgentFooter";
+import type { AgentViewModel } from "../agent-model";
+import { getComposerDraft } from "../reload-persistence";
+
+afterEach(() => cleanup());
+
+const DRAFT = "a long message still being written";
+let seq = 0;
+
+/** A box whose agent has one sent message, with `DRAFT` typed and the caret at its start. */
+function typed() {
+    const blockId = `draft-history-${seq++}`;
+    const agentId = `agent-${blockId}`;
+    const sent = vi.fn();
+    const vm = {
+        blockId,
+        blockAtom: () => ({ meta: { agentId } }) as any,
+        voiceTargetRef: { current: null },
+        focusTargetRef: { current: null },
+    } as unknown as AgentViewModel;
+    const mount = () => {
+        render(() => <AgentFooter agentName="Test" viewModel={vm} onSendMessage={sent} />);
+        return screen.getByPlaceholderText(/Send message to/) as HTMLTextAreaElement;
+    };
+    const ta = mount();
+    type(ta, "an older message");
+    fireEvent.keyDown(ta, { key: "Enter" });
+    type(ta, DRAFT);
+    ta.setSelectionRange(0, 0);
+    return { ta, sent, blockId, mount };
+}
+
+function type(ta: HTMLTextAreaElement, text: string) {
+    ta.value = text;
+    fireEvent.input(ta);
+}
+const up = (ta: HTMLTextAreaElement) => fireEvent.keyDown(ta, { key: "ArrowUp" });
+const escape = (ta: HTMLTextAreaElement) => fireEvent.keyDown(ta, { key: "Escape" });
+
+describe("looking back with a message half written", () => {
+    it("keeps it as the box's draft while a sent message is shown", () => {
+        const { ta, blockId } = typed();
+        up(ta);
+        expect(ta.value).toBe("an older message");
+        expect(getComposerDraft(blockId)).toBe(DRAFT);
+    });
+
+    it("Escape goes back to it", () => {
+        const { ta } = typed();
+        up(ta);
+        escape(ta);
+        expect(ta.value).toBe(DRAFT);
+    });
+
+    it("is there when the pane is shown again after another tab", () => {
+        const { ta, mount } = typed();
+        up(ta);
+        cleanup();
+        expect(mount().value).toBe(DRAFT);
+    });
+
+    it("is still reachable after the sent message was edited", () => {
+        const { ta } = typed();
+        up(ta);
+        type(ta, "an older message, edited");
+        escape(ta);
+        expect(ta.value).toBe(DRAFT);
+    });
+
+    it("comes back once the recalled message is sent", () => {
+        const { ta, sent } = typed();
+        up(ta);
+        fireEvent.keyDown(ta, { key: "Enter" });
+        expect(sent).toHaveBeenLastCalledWith("an older message");
+        expect(ta.value).toBe(DRAFT);
+    });
+
+    it("is cleared by Escape as before once it is back in the box", () => {
+        const { ta } = typed();
+        up(ta);
+        escape(ta);
+        escape(ta);
+        expect(ta.value).toBe("");
+    });
+});

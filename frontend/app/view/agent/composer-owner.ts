@@ -8,7 +8,7 @@
  */
 
 import { getAttachmentDraft } from "./attachments/attachment-draft";
-import { readSession, setComposerDraft, writeSession } from "./reload-persistence";
+import { readSession, setComposerDraft, setStashedDraft, writeSession } from "./reload-persistence";
 
 const OWNER_KEY = "agentmux:composer-owner:";
 /** The copy in memory, for a page whose storage is off; the stored one is for a reload. */
@@ -22,5 +22,6 @@ export function claimComposer(blockId: string, agentId: string): void {
     writeSession(OWNER_KEY + blockId, agentId);
     if (previous === undefined) return;
     setComposerDraft(blockId, "");
+    setStashedDraft(blockId, "");
     getAttachmentDraft(blockId).handOver(previous, agentId);
 }

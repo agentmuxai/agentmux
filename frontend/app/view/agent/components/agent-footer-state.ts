@@ -11,7 +11,7 @@ import type { SlashCommand } from "../commands/types";
 import { getAttachmentDraft } from "../attachments/attachment-draft";
 import { claimComposer } from "../composer-owner";
 import { useComposerRestore } from "../composer-restore";
-import { getSentHistory } from "../reload-persistence";
+import { getSentHistory, getStashedDraft } from "../reload-persistence";
 import { agentHistory, historyAgentId, movedCursor, watchAgentHistory } from "../agent-input-history";
 import { useComposerPaste } from "../hooks/useComposerPaste";
 import { useComposerFocusHandle, useComposerVoiceHandle } from "../hooks/useComposerHandles";
@@ -85,7 +85,7 @@ function createSentHistory(props: AgentFooterProps, draftBlockId: string | undef
         : draftBlockId
           ? getSentHistory(draftBlockId)
           : [];
-    const hist = { pos: sentHistory.length, draft: "" };
+    const hist = { pos: sentHistory.length, draft: draftBlockId ? getStashedDraft(draftBlockId) : "" };
     const [historySearch, setHistorySearch] = createSignal(false); // Ctrl+R
     if (historyAgent) {
         onCleanup(

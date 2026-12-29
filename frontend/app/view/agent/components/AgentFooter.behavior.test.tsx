@@ -94,6 +94,8 @@ vi.mock("../composer-restore", () => ({
     },
 }));
 vi.mock("../reload-persistence", () => ({
+    getStashedDraft: () => "",
+    setStashedDraft: () => {},
     getSentHistory: (blockId: string) => (log(`getSentHistory ${blockId}`), ["block one", "block two"]),
 }));
 vi.mock("../agent-input-history", () => ({
