@@ -8,6 +8,7 @@
  *
  * AgentMux's own document and the person's message are kept apart: only the person's words ever go back to the box,
  * and each is sent again as what it is. A start-up document left behind that way goes ahead of the person's next message.
+ * The note that carries an answer is kept apart too: its question is open again meanwhile (refused-answer.ts).
  *
  * Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.5.
  */
@@ -16,6 +17,7 @@ import { createSignal, untrack } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { readSession, writeSession } from "../reload-persistence";
 import { STARTUP_HEADING_RE } from "../stream-parser";
+import { answerNoteRefused, answerNoteSentAgain, isAnswerNote } from "./refused-answer";
 
 interface RefusedSend {
     text: string;
@@ -31,6 +33,8 @@ export function isOpenInOtherPaneError(error: string): boolean {
 
 interface Kept {
     system?: RefusedSend;
+    /** Notes that carry an answer, each on its own: one can be answered anew without the others. */
+    answers?: RefusedSend[];
     own?: RefusedSend;
 }
 
@@ -59,7 +63,34 @@ export function takeRefusedBeforeReload(blockId: string): RefusedSend | undefine
 const isSame = (kept: RefusedSend, text: string, attachments: AttachmentRef[]) =>
     kept.text === text && JSON.stringify(kept.attachments) === JSON.stringify(attachments);
 
+/** What is kept of a pane, or nothing when no slot holds anything. */
+function withKept(prev: ReadonlyMap<string, Kept>, blockId: string, kept: Kept): ReadonlyMap<string, Kept> {
+    const next = new Map(prev);
+    if (kept.own || kept.system || kept.answers?.length) next.set(blockId, kept);
+    else next.delete(blockId);
+    return next;
+}
+
+function rememberAnswer(blockId: string, send: RefusedSend): void {
+    update(blockId, (prev) => {
+        const kept = prev.get(blockId) ?? {};
+        const others = (kept.answers ?? []).filter((a) => a.text !== send.text);
+        return withKept(prev, blockId, { ...kept, answers: [...others, send] });
+    });
+    answerNoteRefused(blockId, send.text);
+}
+
+/** The question a kept note answers was answered or declined anew: that note is not sent any more. */
+export function forgetRefusedAnswer(blockId: string, text: string): void {
+    update(blockId, (prev) => {
+        const kept = prev.get(blockId);
+        if (!kept?.answers?.some((a) => a.text === text)) return prev;
+        return withKept(prev, blockId, { ...kept, answers: kept.answers.filter((a) => a.text !== text) });
+    });
+}
+
 export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
+    if (send.system && isAnswerNote(blockId, send.text)) return rememberAnswer(blockId, send);
     const slot = send.system ? "system" : "own";
     update(blockId, (prev) => {
         // A second refusal adds to the first, so neither message is dropped; the kept message
@@ -74,10 +105,10 @@ export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
     });
 }
 
-/** The person's message pane `blockId` last had refused, else AgentMux's document, still waiting to be sent (reactive). */
+/** The person's message pane `blockId` last had refused, else an answer's note, else AgentMux's document, still waiting to be sent (reactive). */
 export function refusedSendOf(blockId: string): RefusedSend | undefined {
     const kept = refused().get(blockId);
-    return kept?.own ?? kept?.system;
+    return kept?.own ?? kept?.answers?.[0] ?? kept?.system;
 }
 
 /** The kept message is on its way again, so it is not kept meanwhile: a new refusal keeps it anew. Another message
@@ -87,11 +118,7 @@ export function takeKeptIfSending(blockId: string, text: string, attachments: At
         const kept = prev.get(blockId);
         const slot = (["system", "own"] as const).find((s) => kept?.[s] && isSame(kept[s], text, attachments));
         if (!slot) return prev;
-        const rest: Kept = { ...kept, [slot]: undefined };
-        const next = new Map(prev);
-        if (rest.own || rest.system) next.set(blockId, rest);
-        else next.delete(blockId);
-        return next;
+        return withKept(prev, blockId, { ...kept, [slot]: undefined });
     });
 }
 
@@ -127,12 +154,13 @@ export function noteSystemSend(blockId: string, text: string): void {
     if (STARTUP_HEADING_RE.test(text)) owed.delete(blockId);
 }
 
-/** All that is kept, AgentMux's document first, and kept no more. Taken before any is sent: one going through would
+/** All that is kept, AgentMux's document first and then the answers, and kept no more. Taken before any is sent: one going through would
  *  otherwise put the others back in the box. */
 function takeAll(blockId: string): RefusedSend[] {
     const kept = refused().get(blockId);
     forgetRefusedSend(blockId);
-    return [kept?.system, kept?.own].filter((s): s is RefusedSend => !!s);
+    for (const a of kept?.answers ?? []) answerNoteSentAgain(blockId, a.text);
+    return [kept?.system, ...(kept?.answers ?? []), kept?.own].filter((s): s is RefusedSend => !!s);
 }
 
 async function sendEach(list: RefusedSend[], send: Send): Promise<void> {
@@ -149,6 +177,6 @@ export function sendRefused(blockId: string, send: Send): Promise<void> | undefi
 export async function sendAfterFirstSignIn(blockId: string, startup: () => unknown, send: Send): Promise<void> {
     const list = takeAll(blockId);
     // Unless the start-up document was refused too, it has not been written yet.
-    if (!list.some((s) => s.system)) await startup();
+    if (!list.some((s) => s.system && !isAnswerNote(blockId, s.text))) await startup();
     await sendEach(list, send);
 }

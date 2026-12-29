@@ -205,6 +205,8 @@ function unfinishedSibling(prs: readonly KanbanCardPr[], merged: KanbanCardPr): 
 export function stayReason(t: KanbanTask): string | null {
     if (t.state !== "review") return null;
     const prs = t.card.prs ?? [];
+    // The task's own pull request is still open: its merge accepts the task, so there is nothing to ask of anyone.
+    if (prs.some((p) => !p.unlinked && p.state === "open" && ofTheTasksRepo(t.card.repo, p.repo))) return null;
     const others = prs.filter((p) => !p.unlinked && p.state === "merged" && !ofTheTasksRepo(t.card.repo, p.repo));
     const counts = others.some(
         (p) => linkedByHandIn(p.source, p.linked_by, t.claimed_by_uid, t.claimed_by) && !unfinishedSibling(prs, p),

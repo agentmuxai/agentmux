@@ -46,6 +46,7 @@ vi.mock("@/app/store/rpc-api", () => ({
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/agent-document-store", () => ({
     dispatch: (blockId: string, cmd: unknown) => hub.dispatched.push(cmd),
+    dispatchIfRegistered: (blockId: string, cmd: unknown) => hub.dispatched.push(cmd),
 }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({
     fireEvent: vi.fn(),
@@ -266,23 +267,12 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         dispose();
     });
 
-    // reagent P1: `opts.sendMessage` (handleSendMessage → useAgentCommands.ts's
-    // deliverToBackend) swallows an AgentInputCommand RPC failure — its own
-    // catch dispatches PendingMessageRejected/TurnStartFailed and returns
-    // WITHOUT rethrowing, by design (most callers fire-and-forget it). A
-    // `.catch()` on `sendMessage(...)` therefore never runs, even if the
-    // mock here is a directly-rejecting function (which does NOT reflect the
-    // real contract — the original version of this test made exactly that
-    // mistake). Pin the honest behavior instead: once a known-safe error
-    // triggers the fallback, the optimistic "success" state is kept
-    // regardless of whether the follow-up delivery itself later fails —
-    // there is no reliable signal to roll back on. Matches the pre-existing
-    // Phase 2 (UNSUPPORTED_CONTROLLER) contract, which had this same
-    // limitation before this PR touched anything.
-    it("keeps the optimistic state even if the follow-up delivery itself fails — sendMessage never rejects in production", async () => {
+    // `sendNote` resolves even when srv refused the note: useAgentCommands.ts
+    // takes the refusal in and keeps the note. So its promise says nothing about
+    // delivery; what brings a refused answer's question back is pinned in
+    // useAgentQuestions.refused.test.tsx, with the real send.
+    it("keeps the optimistic state when the follow-up's promise resolves: it says nothing about a refusal", async () => {
         hub.agentAnswer.mockRejectedValue(new Error("no pending AskUserQuestion for tool_use_id tu-1"));
-        // Mirrors the real contract: deliverToBackend's catch swallows the
-        // RPC failure and resolves normally instead of rejecting.
         const sendMessage = vi.fn().mockResolvedValue(undefined);
         const { handleAnswer, dispose } = setup(sendMessage);
 

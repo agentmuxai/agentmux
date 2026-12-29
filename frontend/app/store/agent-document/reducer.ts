@@ -18,6 +18,7 @@ import { isAcceptedBackgroundLaunch, isFinishedDockedTool } from "../../agent-mo
 import { planRollOff } from "../../agent-model/live-feed";
 import { planLogFree, planUnload, unloadResult } from "../../agent-model/tool-result-unload";
 import { fallbackEchoIndexes, isFallbackEchoPart } from "./fallback-echo";
+import { isAnswerNoteRow } from "./answer-note";
 import { lastFreshBoundaryIndex } from "@/app/store/agent-document/session-outcome";
 import { nameFoundCalls, rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { pickHandler } from "@/util/handler-map";
@@ -106,6 +107,8 @@ interface ScrubOptions {
      * on PR #1104 (HistoryLoaded.loadOlder pagination case).
      */
     hasContentAfter?: boolean;
+    /** The nodes already in the document below `nodes`, where the agent may have gone on from a question. */
+    after?: DocumentNode[];
     /**
      * Restrict the sweep to running `tool` nodes — the turn-end
      * scrub scope. Thinking markdown, shells, and awaiting_answer
@@ -184,16 +187,18 @@ function cancelRunningTool(pass: ScrubPass, i: number, n: ToolNode): void {
     });
 }
 
-/** Rows that reach the pane while the agent waits on a question: messages to it, and AgentMux's and the CLI's notes. */
-const NOT_THE_AGENT_GOING_ON: ReadonlySet<DocumentNode["type"]> = new Set<DocumentNode["type"]>([
-    "user_message", "agent_message", "jekt_message", "system_note", "cli_notice", "context_delivery",
-    "memory_reinjection", "resume_preflight", "ambient_narration", "day_divider", "history_link",
-]);
+/** Text rows AgentMux itself puts in the pane, by how their ids start: a process's stderr, a stop, a status or sign-in line. */
+const AGENTMUX_TEXT_ID = /^(stderr-|interrupted-|system_notification_)/;
 
-/** Whether the agent itself went on after `nodes[i]`, which a question it asked only allows once it is answered. */
-function agentWentOn(nodes: DocumentNode[], i: number): boolean {
-    for (let j = i + 1; j < nodes.length; j++) {
-        if (!NOT_THE_AGENT_GOING_ON.has(nodes[j].type)) return true;
+/** Whether the agent went on from the question at `nodes[i]`, which it only does once it is answered: the main agent's own
+ *  text or thinking stands after it, or a call stands after the note that carried its answer. No other row says so: a call
+ *  made beside the question, or a subagent's, runs while the question waits. */
+function agentWentOn(nodes: DocumentNode[], i: number, after: DocumentNode[] = []): boolean {
+    let answerSent = false;
+    for (const n of [...nodes.slice(i + 1), ...after]) {
+        if (n.type === "markdown" && !AGENTMUX_TEXT_ID.test(n.id)) return true;
+        if (answerSent && n.type === "tool") return true;
+        answerSent ||= isAnswerNoteRow(n);
     }
     return false;
 }
@@ -234,8 +239,8 @@ function stopRunningShell(pass: ScrubPass, i: number, n: ShellNode): void {
  *     and clear
  *     `question`, so the question panel does NOT re-surface on reload (the
  *     bug this fixes — SPEC_ASK_USER_QUESTION_2026_06_15 §13/Phase 3). One
- *     with only messages and notes after it is left alone: it's still
- *     answerable.
+ *     with only tool rows, messages and notes after it is left alone: it's
+ *     still answerable.
  *
  * `pending_approval` tools are left alone: they represent a user
  * decision still in flight, not an interrupted stream. The user
@@ -276,12 +281,12 @@ function scrubOrphanedInProgress(nodes: DocumentNode[], at: number, opts?: Scrub
             if (opts?.only == null || opts.only.includes(n.id)) cancelRunningTool(pass, i, n);
             continue;
         }
-        // AskUserQuestion the agent went on from (or in an older page, with
-        // the conversation after it) was answered → resolve to success and
-        // clear `question` so the panel doesn't re-surface on reload. One with
-        // only messages and notes after it is left alone: it may still be
+        // AskUserQuestion the agent went on from (in this page, or below it
+        // in the document) was answered → resolve to success and clear
+        // `question` so the panel doesn't re-surface on reload. One with only
+        // tool rows, messages and notes after it is left alone: it may still be
         // answerable — the agent is waiting, or a one-shot agent just asked.
-        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && (hasContentAfter || agentWentOn(nodes, i))) {
+        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && agentWentOn(nodes, i, opts?.after)) {
             resolveAnsweredQuestion(pass, i, n);
             continue;
         }
@@ -435,6 +440,7 @@ function onHistoryLoaded(
     // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
     const scrubResult = scrubOrphanedInProgress(fresh, nowMs, {
         hasContentAfter: before.nodes.length > 0,
+        after: state.nodes,
     });
     const scrubbed = scrubResult ? scrubResult.nodes : fresh;
     // Planned against the whole document, as a pass would: a background
@@ -627,6 +633,7 @@ function flushUpdates(
     state: AgentDocumentState,
     work: FlushWork,
     updatedNodes: DocumentNode[],
+    reopensQuestion: boolean,
 ): { updateApplied: number; updateDropped: number } {
     let updateApplied = 0;
     let updateDropped = 0;
@@ -641,7 +648,7 @@ function flushUpdates(
         if (existing.type === "markdown" && upd.type === "markdown") {
             arr[idx] = { ...existing, content: upd.content };
         } else {
-            arr[idx] = mergeReplacement(existing, upd);
+            arr[idx] = mergeReplacement(existing, upd, reopensQuestion);
         }
         updateApplied++;
     }
@@ -685,7 +692,7 @@ function onStreamFlush(
     // length) regardless of how much actually changed. task #39.
     const work: FlushWork = { next: null, indexById: state.nodeIndexById, nextIdSet: null };
     const { appendedNew, collidedAndUpdated } = flushNewNodes(state, work, command.newNodes);
-    const { updateApplied, updateDropped } = flushUpdates(state, work, command.updatedNodes);
+    const { updateApplied, updateDropped } = flushUpdates(state, work, command.updatedNodes, command.reopensQuestion === true);
 
     const next = work.next;
     if (!next) {
@@ -1226,9 +1233,10 @@ function hasNoParams(node: ToolNode): boolean {
  * replacement never carries, and AskUserQuestion's own `tool_result` echo
  * (which always eventually arrives, whether the question was answered OR
  * declined) would otherwise wholesale-clobber them since the tool has no
- * log buffer.
+ * log buffer. Only `reopensQuestion` takes them away: the pane itself says its
+ * answer or decline was not delivered, so the question is open again.
  */
-function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): DocumentNode {
+function mergeReplacement(existing: DocumentNode, replacement: DocumentNode, reopensQuestion = false): DocumentNode {
     if (existing.type !== "tool" || replacement.type !== "tool") {
         return replacement;
     }
@@ -1265,7 +1273,7 @@ function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): Do
     // happens to already equal "denied".
     const existingTool = existing as ToolNode;
     replacement = withItsCall(existingTool, replacement);
-    if (existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
+    if (!reopensQuestion && existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
         return {
             ...(replacement as ToolNode),
             status: existingTool.status,

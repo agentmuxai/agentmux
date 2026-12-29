@@ -19,7 +19,8 @@ export async function restoreRefusedSend(blockId: string): Promise<void> {
     if (!kept) return;
     oweStartupDocument(blockId);
     forgetRefusedSend(blockId);
-    // AgentMux's own document is not the person's to edit and send as theirs.
+    // AgentMux's own document is not the person's to edit and send as theirs. A note that carries an answer is not
+    // either: its question has been open again, with the answer filled in, since the refusal (refused-answer.ts).
     if (kept.system) return;
     await giveBack(blockId, kept);
 }

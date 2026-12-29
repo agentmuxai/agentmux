@@ -355,11 +355,11 @@ pub fn unavailable_of_block(mstore: &Store, identity: Option<&Store>, block_id: 
     Some(Unavailable { state, code: failure.code, title: failure.title, resets_at_ms: failure.resets_at_ms, since_ms, account_id })
 }
 
-/// Why the agent on `block_id` could not work after `since_ms` (unix ms): a turn of its ended later than that on its sign-in, its
+/// Why the agent on `block_id` could not work since `since_ms` (unix ms): a turn of its ended then or later on its sign-in, its
 /// account or its quota, and it is in none now. An older failure says nothing of its next turn, a fault that passes (the network,
 /// a busy provider) is no reason, and nor is a limit that is over at `now_ms`. It needs no controller. BLOCKING.
 pub fn could_not_work_since(mstore: &Store, block_id: &str, since_ms: u64, now_ms: u64) -> Option<String> {
-    let failure = failure_of_block(&mstore.get::<Block>(block_id).ok()??).filter(|f| f.last_at_ms.is_some_and(|at| at > since_ms))?;
+    let failure = failure_of_block(&mstore.get::<Block>(block_id).ok()??).filter(|f| f.last_at_ms.is_some_and(|at| at >= since_ms))?;
     let state = match failure.code {
         FailureClass::Auth => AgentState::SignedOut,
         FailureClass::AccountRefused => AgentState::Limited,
