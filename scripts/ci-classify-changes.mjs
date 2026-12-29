@@ -68,6 +68,7 @@
  *   look=true|false          run Browser watch and eval against the real browser engine (R13)
  *   srv=true|false           run the srv binary's tests in one process on Linux (R12)
  *   deps=true|false          run the known-vulnerability check (R11)
+ *   proofs=true|false        run the machine-checked proofs (R14)
  *   version_only=true|false  the PR only moves the release version (R7)
  *
  *   R11 The known-vulnerability check (ci-pr.yml's `advisories`) runs on a PR only when a changed file is a
