@@ -435,3 +435,25 @@ async fn a_new_message_goes_after_one_held_for_its_agent_earlier() {
     assert_eq!(order, ["older", "newer"], "{v}");
     assert_eq!(on_disk(&t, "req-older"), 0);
 }
+
+/// A held message that is given up is not lost without a word: its sender hears it, and so does the agent it was for.
+#[tokio::test]
+async fn the_sender_and_the_agent_hear_that_a_held_message_was_given_up() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    let mut pane = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    t.state.mstore.insert(&mut pane).unwrap();
+    t.state.reactive_handler.register_agent_full("sender", &pane.oid, None, 0, None, Some("uid-sender"), "test").unwrap();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err("made-up refusal".to_string())));
+    held(&t, "req-given-up");
+    // The handler's rate limit lets ten through a second; a try it holds back is not counted.
+    for _ in 0..100 {
+        replay_pass(&t.state).await;
+        if on_disk(&t, "req-given-up") == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    let heard = |who: &str| t.state.reactive_handler.holds_system_note(who, "undelivered:req-given-up");
+    assert_eq!((heard("sender"), heard(&t.slug)), (true, true), "(the sender, the agent it was for)");
+}
