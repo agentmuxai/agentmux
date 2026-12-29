@@ -33,7 +33,7 @@ const CACHE = join(HOME, ".cache", "puppeteer", "chrome-headless-shell");
 function lookup(over: Partial<BrowserLookup> & { files?: string[]; dirs?: Record<string, string[]> }): BrowserLookup {
     const files = new Set(over.files ?? []);
     return {
-        env: over.env ?? {},
+        env: { AGENTMUX_LAYOUT_TESTS: "1", ...over.env },
         platform: over.platform ?? "darwin",
         arch: over.arch ?? "arm64",
         home: HOME,
@@ -48,6 +48,14 @@ const shellIn = (version: string, platform = "mac_arm") => ({
 });
 
 describe("findBrowser", () => {
+    it("finds no browser unless the run asks for layout tests: AGENTMUX_LAYOUT_TESTS=1, or CI", () => {
+        const l = lookup({ platform: "linux", files: ["/usr/bin/google-chrome"] });
+        expect(findBrowser({ ...l, env: {} })).toBeNull();
+        expect(findBrowser({ ...l, env: { AGENTMUX_TEST_BROWSER: "/usr/bin/google-chrome" } })).toBeNull();
+        expect(findBrowser({ ...l, env: { AGENTMUX_LAYOUT_TESTS: "1" } })).toBe("/usr/bin/google-chrome");
+        expect(findBrowser({ ...l, env: { CI: "true" } })).toBe("/usr/bin/google-chrome");
+    });
+
     it("takes AGENTMUX_TEST_BROWSER first", () => {
         expect(
             findBrowser(lookup({ env: { AGENTMUX_TEST_BROWSER: "/x/browser" }, files: ["/x/browser", CHROME_APP] }))

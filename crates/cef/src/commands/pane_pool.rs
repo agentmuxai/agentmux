@@ -349,20 +349,7 @@ pub fn spawn_pane_pool_window(state: &Arc<AppState>) {
         return;
     }
 
-    let ipc_port = *state.ipc_port.lock();
-    let url = match super::window::resolve_frontend_base_url(ipc_port) {
-        Ok(base_url) => {
-            let sep = if base_url.contains('?') { "&" } else { "?" };
-            format!(
-                "{}{}ipc_port={}&windowLabel={}&pane-pool=1",
-                base_url, sep, ipc_port, label
-            )
-        }
-        Err(e) => {
-            tracing::error!(error = %e, label = %label, "[pane-pool] frontend assets unavailable");
-            super::window::assets_missing_data_url(&e)
-        }
-    };
+    let url = pane_pool_frontend_url(state, &label);
 
     state.host_dispatch(
         crate::reducer::HostCommand::EnqueuePendingWindowCreation {
@@ -396,6 +383,43 @@ pub fn spawn_pane_pool_window(state: &Arc<AppState>) {
             PANE_POOL_HEIGHT,
             true,
         );
+    }
+}
+
+/// The page a pane-pool window boots with: the frontend with the `pane-pool=1` flag, or the error page when its
+/// files are missing.
+fn pane_pool_frontend_url(state: &Arc<AppState>, label: &str) -> String {
+    let ipc_port = *state.ipc_port.lock();
+    match super::window::resolve_frontend_base_url(ipc_port) {
+        Ok(base_url) => {
+            let sep = if base_url.contains('?') { "&" } else { "?" };
+            format!(
+                "{}{}ipc_port={}&windowLabel={}&pane-pool=1",
+                base_url, sep, ipc_port, label
+            )
+        }
+        Err(e) => {
+            tracing::error!(error = %e, label = %label, "[pane-pool] frontend assets unavailable");
+            super::window::assets_missing_data_url(&e)
+        }
+    }
+}
+
+/// Whether `label` is a spare window of either pool: loading or ready, not yet handed out.
+pub(crate) fn is_spare_window(state: &Arc<AppState>, label: &str) -> bool {
+    let st = state.host_state.lock();
+    st.pool.unpromoted.contains(label)
+        || st.pane_pool.unpromoted.contains(label)
+        || st.pool.queue.iter().any(|l| l == label)
+        || st.pane_pool.queue.iter().any(|l| l == label)
+}
+
+/// The page a spare window of either pool loads.
+pub(crate) fn spare_page_url(state: &Arc<AppState>, label: &str) -> String {
+    if label.starts_with("floating-pool-") {
+        pane_pool_frontend_url(state, label)
+    } else {
+        super::window_pool::pool_frontend_url(state, label)
     }
 }
 

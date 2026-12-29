@@ -926,6 +926,7 @@ pub fn start(
     if let FlowTarget::Existing(acct) = &opts.target {
         check_reauth_target(acct, provider)?;
     }
+    super::oauth_reach::check(&cfg, opts.byo.is_some() || opts.saved.is_some())?;
     let client = resolve_client(&cfg, opts.byo.as_ref(), opts.saved.as_ref())?;
     let requested = requested_scopes(&cfg, &opts.extra_scopes)?;
     // Gmail, whose scope Google hasn't approved for AgentMux, runs on a client of its own.
@@ -972,6 +973,7 @@ pub fn start_picker(
         return Err("turn Drive on for this account first: it hasn't granted the Drive permission".to_string());
     }
     let cfg = config_for("google").ok_or("unknown OAuth provider: google")?;
+    super::oauth_reach::check(&cfg, false)?;
     let ctx = FlowCtx {
         cfg,
         client,

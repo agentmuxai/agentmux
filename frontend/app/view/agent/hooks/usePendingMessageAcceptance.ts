@@ -28,7 +28,7 @@ import type { UserMessageNode } from "../../../agent-model/types";
 import { giveBackUnconfirmed, takeReturned } from "../failure/unconfirmed-send";
 import { noteSrvHas, noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
-import type { StreamFlushQueue } from "../stream-flush-queue";
+import type { PaneQueue } from "../stream-inbox";
 import { askSrvAfterReconnect } from "./ask-after-reconnect";
 
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
@@ -38,7 +38,7 @@ interface UsePendingMessageAcceptanceOptions {
     blockId: string;
     model: AgentPaneModel;
     pendingMessages?: Accessor<PendingMessage[]>;
-    queue: StreamFlushQueue;
+    queue: PaneQueue;
     hasNodeId: (id: string) => boolean;
     addNodeId: (id: string) => void;
     /**
@@ -91,6 +91,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
                 // promoted or the pane was re-mounted mid-queue.
                 return;
             }
+            opts.queue.placeWaiting?.(); // A hidden pane may still keep the last turn's end.
             // Reducer removes the entry + emits pending-accepted.
             opts.model.dispatchPane({
                 type: "PendingMessageAccepted",

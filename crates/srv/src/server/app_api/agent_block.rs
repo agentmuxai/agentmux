@@ -30,7 +30,7 @@ fn is_agent_block_of(mstore: &Store, block: &Block, agent_uid: &str) -> bool {
                 && mstore.instance_get_by_block_id(&block.oid).ok().flatten().is_some_and(|i| i.id == agent_uid)))
 }
 
-fn is_parked(block: &Block) -> bool {
+pub(crate) fn is_parked(block: &Block) -> bool {
     obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
 }
 
