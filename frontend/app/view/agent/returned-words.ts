@@ -60,7 +60,7 @@ async function putInBox(blockId: string, data: WordsReturnedEvent): Promise<void
     // Closed, with nothing of its own that would hide the draft: it finds them there.
     if (data.in_draft && !composerHoldsItsOwn(blockId)) return;
     const words = data.messages.map((m) => m.text).filter((text) => text.trim());
-    // The files first: a message sent before the tray has them would go without them.
+    // The files first, so that the tray holds a send for them; the words do not wait for it to have looked them up.
     await putInTray(blockId, data);
     if (words.length > 0) returnToComposer(blockId, words.join("\n\n"), data.draft_saved_at);
 }
@@ -79,5 +79,5 @@ async function putInTray(blockId: string, { agent_id, messages }: WordsReturnedE
         if (!has.has(file.id)) add.push(file);
         has.add(file.id);
     }
-    await tray.restoreRefs(add);
+    void tray.restoreRefs(add);
 }
