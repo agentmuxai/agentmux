@@ -60,6 +60,10 @@ pub struct MuxBusDeliveryStatus {
     /// until it is unlocked.
     #[serde(default)]
     pub keyring_locked: bool,
+    /// Since when the stored sign-in could not be read (the keyring is locked, silent or gone). `None` while it can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub sign_in_unreadable_since_ms: Option<i64>,
 }
 
 impl Default for MuxBusDeliveryStatus {
@@ -72,6 +76,7 @@ impl Default for MuxBusDeliveryStatus {
             account_email: None,
             sign_in_unreachable: false,
             keyring_locked: false,
+            sign_in_unreadable_since_ms: None,
         }
     }
 }

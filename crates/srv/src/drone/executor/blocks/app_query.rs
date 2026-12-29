@@ -1177,7 +1177,7 @@ mod tests {
 
     #[test]
     fn muxbus_says_connected_and_signed_in_in_words_a_condition_can_test() {
-        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false, keyring_locked: false };
+        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false, keyring_locked: false, sign_in_unreadable_since_ms: None };
         let up = muxbus_answer(&status(MuxBusDeliveryState::Connected));
         assert_eq!((up["connected"].clone(), up["signed_in"].clone()), (json!(true), json!(true)));
         let down = muxbus_answer(&status(MuxBusDeliveryState::Reconnecting));
