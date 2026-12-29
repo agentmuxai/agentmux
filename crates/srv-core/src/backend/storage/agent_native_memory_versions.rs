@@ -341,13 +341,14 @@ impl Store {
     }
 
     /// The versions of `agent_id`'s files written after `since_ms` by something other than a dream, each as the text it
-    /// replaced (empty when there was none, or it is no longer kept) and the text it wrote.
+    /// replaced (empty when there was none, or it is no longer kept) and the text it wrote. A write of the text already
+    /// there is recorded as a version but is no change.
     pub fn agent_native_memory_changes_since(&self, agent_id: &str, since_ms: i64) -> Result<Vec<(String, String)>, StoreError> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT COALESCE(p.content, ''), v.content FROM db_agent_native_memory_versions v
              LEFT JOIN db_agent_native_memory_versions p ON p.id = v.parent_version_id
-             WHERE {NOT_A_DREAMS_WRITE} AND v.created_at > ?4"
+             WHERE {NOT_A_DREAMS_WRITE} AND v.created_at > ?4 AND (p.id IS NULL OR p.content_hash != v.content_hash)"
         ))?;
         let rows = stmt
             .query_map(params![agent_id, UNDONE_OP, REVERTED_DREAM, since_ms], |row| Ok((row.get(0)?, row.get(1)?)))?
@@ -832,6 +833,18 @@ mod tests {
         assert_ne!(v1.id, v2.id);
         assert_eq!(v2.parent_version_id, Some(v1.id));
         assert_eq!(v1.content_hash, v2.content_hash);
+    }
+
+    #[test]
+    fn a_write_of_the_text_already_there_is_no_change_since_a_time() {
+        let store = shared_store();
+        for text in ["same", "same", "other", "other"] {
+            store.agent_native_memory_version_insert("agent-1", "MEMORY.md", text, "human", "{}", "").unwrap();
+        }
+        let mut changes = store.agent_native_memory_changes_since("agent-1", 0).unwrap();
+        changes.sort();
+        let change = |old: &str, new: &str| (old.to_string(), new.to_string());
+        assert_eq!(changes, [change("", "same"), change("same", "other")]);
     }
 
     // Regression for reagent P2 on PR #2674 (second re-review): an
