@@ -213,14 +213,20 @@ static WHEN_DELIVERED: LazyLock<Mutex<HashMap<(String, String), (String, WhenDel
 
 /// Run `then` once the note `text` for `block_id` under `key` has gone to the agent. A later call for the same note takes this one's place.
 pub fn when_delivered(block_id: &str, key: &str, text: &str, then: impl FnOnce() + Send + 'static) {
-    let waiting: (String, WhenDelivered) = (text.to_string(), Box::new(then));
+    let waiting: (String, WhenDelivered) = (super::sanitize::with_system_note_marker(text).into_owned(), Box::new(then));
     WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).insert((block_id.to_string(), key.to_string()), waiting);
 }
 
-/// The note for `block_id` under `key` has gone to the agent: held and taken by a message ([`Attached::delivered`]), or joined to a turn.
-pub fn note_delivered(block_id: &str, key: &str) {
+/// The note `text` for `block_id` under `key` has gone to the agent: held and taken by a message ([`Attached::delivered`]), or joined to a
+/// turn. What waits for a newer note under that key still waits.
+pub fn note_delivered(block_id: &str, key: &str, text: &str) {
     held().sent(block_id, key);
-    let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner()).remove(&(block_id.to_string(), key.to_string()));
+    let waiting = {
+        let mut all = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner());
+        let at = (block_id.to_string(), key.to_string());
+        let went = super::sanitize::with_system_note_marker(text);
+        if all.get(&at).is_some_and(|(waited, _)| *waited == *went) { all.remove(&at) } else { None }
+    };
     if let Some((_, then)) = waiting {
         then();
     }
@@ -229,12 +235,13 @@ pub fn note_delivered(block_id: &str, key: &str) {
 /// `prompt` was written to the agent in `block_id`: what waits for the notes in it runs. For a controller that queues messages as
 /// text, without the keys of the notes they carry.
 pub fn written_in(block_id: &str, prompt: &str) {
-    let keys: Vec<String> = {
+    let written: Vec<(String, String)> = {
         let waiting = WHEN_DELIVERED.lock().unwrap_or_else(|e| e.into_inner());
-        waiting.iter().filter(|((block, _), (text, _))| block == block_id && prompt.contains(text.as_str())).map(|((_, key), _)| key.clone()).collect()
+        let here = waiting.iter().filter(|((block, _), (text, _))| block == block_id && prompt.contains(text.as_str()));
+        here.map(|((_, key), (text, _))| (key.clone(), text.clone())).collect()
     };
-    for key in keys {
-        note_delivered(block_id, &key);
+    for (key, text) in written {
+        note_delivered(block_id, &key, &text);
     }
 }
 
@@ -372,8 +379,8 @@ impl Attached {
 
     /// The message carrying the notes went to the agent.
     pub fn delivered(self) {
-        for (key, _) in &self.notes {
-            note_delivered(&self.block_id, key);
+        for (key, text) in &self.notes {
+            note_delivered(&self.block_id, key, text);
         }
         self.queued();
     }
