@@ -117,6 +117,16 @@ pub fn take_over_grants(accounts: &[&Store], grants: &Store, new: &IdentityAccou
     Ok(moved)
 }
 
+/// [`take_over_grants`] once a connect has saved its account: the connect stands whatever becomes of the move.
+/// Anything but a connection on the early-access client moves nothing.
+pub fn take_over_after_connect(accounts: &[&Store], grants: &Store, account: &IdentityAccount, now_ms: i64) {
+    match take_over_grants(accounts, grants, account, now_ms) {
+        Ok(0) => {}
+        Ok(moved) => tracing::info!(target: "google", account_id = %account.id, moved, "google: agents' Gmail access moved to the new connection"),
+        Err(e) => tracing::warn!(target: "google", account_id = %account.id, error = %e, "google: agents' Gmail access not moved"),
+    }
+}
+
 /// What a connect starts on, as far as the choice of client cares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
