@@ -251,7 +251,7 @@ describe("a trash on every window line", () => {
         ]);
         await renderPanel();
         await press(screen.getAllByRole("button", { name: /^Remove .+ from workspace$/ })[1]);
-        const title = /^.+ has 2 unsaved files\. Remove it from Default Workspace\?$/;
+        const title = /^.+ has 2 unsaved items\. Remove it from Default Workspace\?$/;
         expect(screen.getByRole("group", { name: title })).toHaveTextContent("The unsaved text is lost.");
         expect(h.calls).toEqual([]);
         await press(button("Remove window"));
