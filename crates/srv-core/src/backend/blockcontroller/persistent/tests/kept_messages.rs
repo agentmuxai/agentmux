@@ -25,6 +25,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const rl = require("readline").createInterface({ input: process.stdin });
 const life = (uuid, state) => out({ type: "command_lifecycle", command_uuid: uuid, state });
 if (process.argv.includes("gone")) { process.stderr.write("No conversation found with session ID: gone\n"); setTimeout(() => process.exit(1), 300); }
+fs.appendFileSync(log + ".started", process.argv.slice(3).join(" ") + "\n");
 const starting = process.argv[3] === "mute" || process.argv.includes("gone");
 if (!starting) out({ type: "system", subtype: "init", session_id: "s1" });
 let first = "", uuids = [];
@@ -74,14 +75,25 @@ async fn until(what: &str, mut done: impl FnMut() -> bool) {
 
 impl Pane {
     fn new() -> Self {
+        Self::with_resume(false)
+    }
+
+    /// `resume`: registered for its block and with what a resume needs, so that a restart starts the next process by itself,
+    /// from the block's settings.
+    fn with_resume(resume: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("stub.js"), STUB).unwrap();
         let mstore = Arc::new(Store::open_in_memory().unwrap());
         let mut block = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
         mstore.insert(&mut block).unwrap();
-        let c = PersistentSubprocessController::new("tab".into(), block.oid, Some(Arc::new(mps::Broker::new())), None, Some(mstore), None);
+        let id = block.oid.clone();
+        let c = PersistentSubprocessController::new("tab".into(), block.oid, Some(Arc::new(mps::Broker::new())), None, Some(mstore.clone()), None);
+        let c = if resume { c.with_identity_stores(Some(mstore.clone()), Some(mstore), "key".to_string()) } else { c };
         let c = Arc::new(c);
         c.set_self_ref();
+        if resume {
+            crate::backend::blockcontroller::register_controller(&id, c.clone());
+        }
         Pane { c, dir, args: Vec::new(), session: String::new() }
     }
 
@@ -96,6 +108,35 @@ impl Pane {
             session_id: self.session.clone(),
             message_id: None,
         }
+    }
+
+    /// The block's settings from now: the stub, with `setting` on its command line, in the session it reports.
+    fn set(&self, setting: &str) {
+        let store = self.c.mstore.clone().unwrap();
+        let mut block = store.must_get::<Block>(&self.c.block_id).unwrap();
+        let path = |name: &str| self.dir.path().join(name).to_string_lossy().into_owned();
+        let args = serde_json::json!([path("stub.js"), path("log"), setting]);
+        for (key, value) in [("cmd", serde_json::json!("node")), ("cmd:args", args), ("agent:sessionid", serde_json::json!("s1"))] {
+            block.meta.insert(key.into(), value);
+        }
+        store.update(&mut block).unwrap();
+    }
+
+    /// What each process was started with, after the stub's own log.
+    fn started(&self) -> Vec<String> {
+        std::fs::read_to_string(self.dir.path().join("log.started")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    /// A restart asked for between an answer and the start on "second", twice and close together, with a change before each.
+    async fn restarted_twice(&mut self) {
+        self.args = vec!["none".into()];
+        self.given(&["hold"]).await;
+        self.type_in("second");
+        until("the turn to end", || !self.c.health_monitor.is_active_turn()).await;
+        self.set("one");
+        assert!(self.c.request_restart_when_idle(), "restarted in place");
+        self.set("two");
+        assert!(self.c.request_restart_when_idle(), "asked again as the old process leaves");
     }
 
     fn type_in(&self, text: &str) {
@@ -231,6 +272,34 @@ async fn a_restart_between_turns_keeps_what_waits_to_be_written() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_restart_between_turns_with_nothing_held_is_left_to_a_replacement() {
     restart_between_turns("end-begun", false, false).await;
+}
+
+/// Two forced resyncs close together: neither is for a replacement of the controller, what is held reaches the next process
+/// once, without another message, and that process has the second change.
+#[tokio::test(flavor = "multi_thread")]
+async fn two_restarts_close_together_give_what_is_held_once_to_a_process_with_the_second_change() {
+    let mut p = Pane::with_resume(true);
+    p.restarted_twice().await;
+    until("the next process to be given what was held", || p.heard().len() >= 3).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(p.heard(), ["hold", "second", "second"]);
+    let started = p.started();
+    assert!(started.last().is_some_and(|last| last.starts_with("two ")), "{started:?}");
+    p.c.shutdown(std::time::Instant::now() + std::time::Duration::from_secs(5)).await;
+    crate::backend::blockcontroller::remove_controller_entry_only(&p.c.block_id);
+}
+
+/// A person's Stop still wins over a restart that is under way, however often it was asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_wins_over_restarts_asked_for_close_together() {
+    let mut p = Pane::with_resume(true);
+    p.restarted_twice().await;
+    p.c.stop_process(false).unwrap();
+    p.gone().await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(p.c.inner.lock().unwrap().current_pid.is_none(), "nothing is started again");
+    assert_eq!(p.heard(), ["hold", "second"]);
+    crate::backend::blockcontroller::remove_controller_entry_only(&p.c.block_id);
 }
 
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.
