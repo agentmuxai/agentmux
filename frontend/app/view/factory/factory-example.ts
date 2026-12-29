@@ -4,7 +4,6 @@
 // PROTOTYPE ONLY: made-up data for the parts of the Factory screens that nothing answers yet. Every screen that shows any of it
 // says "Example data". Nothing here is saved, and this file does not go into a pull request.
 
-import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 
 export const EXAMPLE_AGENTS = ["Pip", "Moss", "Juno", "Tansy"];
@@ -22,10 +21,27 @@ export interface StepDraft {
     atOnce: number;
 }
 
-export const EXAMPLE_RUNS = [
-    { what: "Add a dark mode switch", where: "Review", state: "Waiting for you", when: "12 minutes ago" },
-    { what: "Fix the sign-in loop", where: "Build", state: "Moss is working", when: "1 hour ago" },
-    { what: "Tidy the settings page", where: "Done", state: "Finished", when: "yesterday" },
+export type RunResult = "running" | "needs_attention" | "done" | "failed";
+
+/** One piece of work going through a factory. `factory` and `step` are places in the lists there are. */
+export interface ExampleRun {
+    id: string;
+    factory: number;
+    what: string;
+    step: number;
+    who: string;
+    by: "manual" | "agent" | "triggers";
+    result: RunResult;
+    started: string;
+    took: string;
+}
+
+export const EXAMPLE_RUNS: ExampleRun[] = [
+    { id: "r1", factory: 0, what: "Add a dark mode switch", step: 3, who: "You", by: "manual", result: "needs_attention", started: "12 minutes ago", took: "12m" },
+    { id: "r2", factory: 0, what: "Fix the sign-in loop", step: 2, who: "Moss", by: "agent", result: "running", started: "1 hour ago", took: "1h 4m" },
+    { id: "r3", factory: 1, what: "Write the October notes", step: 1, who: "Juno", by: "triggers", result: "running", started: "3 hours ago", took: "3h 10m" },
+    { id: "r4", factory: 0, what: "Tidy the settings page", step: 9, who: "Pip", by: "manual", result: "done", started: "yesterday", took: "2h 41m" },
+    { id: "r5", factory: 1, what: "Update the price table", step: 2, who: "Tansy", by: "agent", result: "failed", started: "2 days ago", took: "18m" },
 ];
 
 /** What one factory's screens hold while the window is open. */
@@ -67,6 +83,3 @@ export function setStep(board: string, step: string, next: StepDraft): void {
 export function saveDraft(board: string): void {
     if (drafts[board]) setDrafts(board, "dirty", false);
 }
-
-/** Whether the Runs tab shows, so the two layouts can be compared. */
-export const [showRuns, setShowRuns] = createSignal(true);

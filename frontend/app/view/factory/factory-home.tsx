@@ -43,11 +43,11 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
     );
 
     return (
-        <div class="factory-home">
-            <div class="factory-home__bar">
+        <div class="factory-home drone-landing">
+            <div class="drone-landing-bar">
                 <FilterInput value={query()} onInput={setQuery} placeholder="Filter factories" />
             </div>
-            <section aria-label="My factories">
+            <section class="drone-landing-section" aria-label="My factories">
                 <SectionHeader variant="group" title="My factories" />
                 <Show when={props.factories.length > 0} fallback={<p class="factory-home__hint">{t("factory.what")}</p>}>
                     <CardGrid
@@ -59,7 +59,7 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
                     />
                 </Show>
             </section>
-            <section aria-label="Templates">
+            <section class="drone-landing-section" aria-label="Templates">
                 <SectionHeader variant="group" title="Templates" />
                 <Show when={failed()}>
                     <p class="factory-home__hint">{t("factory.templatesFailed")}</p>

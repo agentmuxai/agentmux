@@ -58,19 +58,11 @@
     }
 }
 
-.factory-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-
-    &__compare {
-        display: flex;
-        align-items: center;
-        gap: var(--space-1);
-        color: var(--secondary-text-color);
-        font-size: 0.9em;
+// The Runs section uses the Drone's run list with one column more.
+.factory-runs {
+    .drone-runs-list-head,
+    .drone-runs-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.6fr) minmax(0, 1.1fr);
     }
 }
 

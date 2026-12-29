@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // PROTOTYPE: one factory, laid out as the Drone lays out a drone: a bar with Run and Save, then its steps (click a step or a
-// check to change it), when it runs, its history and, to compare, a list of runs.
+// check to change it), when it runs and its history. Its runs are in the pane's Runs section (factory-runs.tsx).
 
-import { createMemo, createSignal, For, Show, type JSX } from "solid-js";
+import { createMemo, createSignal, Show, type JSX } from "solid-js";
 
 import { Button, CloseButton, NumberInput, Pill, Select, Switch, Tabs } from "@/app/element/ui";
 
@@ -13,13 +13,10 @@ import { FactoryBoardLink } from "./factory-board-link";
 import {
     drafts,
     EXAMPLE_AGENTS,
-    EXAMPLE_RUNS,
     gateDraft,
     saveDraft,
     setGate,
-    setShowRuns,
     setStep,
-    showRuns,
     stepDraft,
     type GateWho,
 } from "./factory-example";
@@ -30,7 +27,7 @@ import { WhenToRun } from "./factory-when";
 
 import "./factory-screens.scss";
 
-type Tab = "steps" | "when" | "history" | "runs";
+type Tab = "steps" | "when" | "history";
 type Picked = { kind: "stage" | "gate"; id: string } | null;
 
 const ExampleMark = () => <Pill tone="warn">Example data</Pill>;
@@ -115,26 +112,6 @@ function Editor(props: {
     );
 }
 
-function Runs() {
-    return (
-        <section aria-label="Runs">
-            <ExampleMark />
-            <ul class="factory-rows">
-                <For each={EXAMPLE_RUNS}>
-                    {(run) => (
-                        <li class="factory-rows__row">
-                            <span class="factory-rows__main">{run.what}</span>
-                            <span>{run.where}</span>
-                            <span>{run.state}</span>
-                            <span class="factory-rows__muted">{run.when}</span>
-                        </li>
-                    )}
-                </For>
-            </ul>
-        </section>
-    );
-}
-
 export function FactoryPage(props: {
     board: KanbanBoardInfo;
     chain: FactoryNode[];
@@ -152,13 +129,11 @@ export function FactoryPage(props: {
     const [picked, setPicked] = createSignal<Picked>(null);
     const slug = () => props.board.slug;
     const steps = createMemo(() => factorySteps(props.chain, props.gates));
-    const tabs = createMemo(() => [
+    const tabs = [
         { id: "steps" as Tab, label: "Steps" },
         { id: "when" as Tab, label: "When to run" },
         { id: "history" as Tab, label: "History" },
-        ...(showRuns() ? [{ id: "runs" as Tab, label: "Runs" }] : []),
-    ]);
-    const shownTab = () => (tab() === "runs" && !showRuns() ? "steps" : tab());
+    ];
 
     const draw = (step: FactoryFlowStep) => {
         const kind = step.kind === "stage" ? ("stage" as const) : ("gate" as const);
@@ -209,14 +184,8 @@ export function FactoryPage(props: {
                 <FactoryBoardLink board={props.board} onRefused={props.onBoardRefused} />
             </header>
             {props.runSlot}
-            <div class="factory-tabs">
-                <Tabs items={tabs()} value={shownTab()} onChange={setTab} idPrefix={`factory-${slug()}`} ariaLabel="Factory" />
-                <label class="factory-tabs__compare">
-                    <Switch checked={showRuns()} onChange={setShowRuns} ariaLabel="Show the Runs tab" />
-                    <span>Show the Runs tab (to compare)</span>
-                </label>
-            </div>
-            <Show when={shownTab() === "steps"}>
+            <Tabs items={tabs} value={tab()} onChange={setTab} idPrefix={`factory-${slug()}`} ariaLabel="Factory" />
+            <Show when={tab() === "steps"}>
                 <p class="factory-editor__hint">
                     <ExampleMark /> The agent names beside the steps are made up.
                 </p>
@@ -231,14 +200,11 @@ export function FactoryPage(props: {
                     </Show>
                 </div>
             </Show>
-            <Show when={shownTab() === "when"}>
+            <Show when={tab() === "when"}>
                 <WhenToRun board={props.board} />
             </Show>
-            <Show when={shownTab() === "history"}>
+            <Show when={tab() === "history"}>
                 <FactoryLedgerList data={props.ledger} onUndo={props.onUndo} undoError={props.undoError} />
-            </Show>
-            <Show when={shownTab() === "runs"}>
-                <Runs />
             </Show>
         </div>
     );

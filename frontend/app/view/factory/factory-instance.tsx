@@ -7,16 +7,17 @@
 // can be made here from a template and run, and its change history shows beside the graph
 // (SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md §3.2, §3.4).
 
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type Accessor } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack, type Accessor, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button, CloseButton, Select } from "@/app/element/ui";
+import { Button, CloseButton, Select, TabbedPane } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import english from "@/app/i18n/locales/en.json";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import type { PaneTabHostContext, PaneTabInstance } from "@/app/store/pane-tab-registry";
 import { paneZoom } from "@/app/store/pane-zoom-local";
+import { sectionKeyOf, sectionOf } from "@/app/store/pane-sections";
 import { createBlockSplitHorizontally } from "@/app/store/block-layout-actions";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -44,7 +45,10 @@ import { FactoryRunSlot, useFactoryRun } from "./factory-run";
 import { FactoryHome } from "./factory-home";
 import { FactoryPage } from "./factory-page";
 import { FactoryOfferReach } from "./factory-offer";
+import { FactoryRuns } from "./factory-runs";
+import { FACTORY_SECTIONS, type FactorySection } from "./factory-sections";
 
+import "../drone/drone-view.scss";
 import "./factory.scss";
 
 /** The width at or under which the graph reflows to a vertical pipeline (§4.4). */
@@ -484,6 +488,47 @@ function useFactoryActions(deps: {
     return { onFactoryCreated, onUndoChange, undoError, switchBoard };
 }
 
+/** The pane's section, kept in its meta as the Drone keeps its own, and left for Factories when a factory is opened. */
+function useFactorySection(ctx: PaneTabHostContext) {
+    const section = () => sectionOf(FACTORY_SECTIONS, "factory", ctx.meta());
+    const select = (next: FactorySection) => void ctx.setMeta({ [sectionKeyOf("factory")]: next });
+    // A memo, so only a change of factory counts, not any other change of the meta.
+    const board = createMemo(() => ctx.meta()?.["factory:board"]);
+    createEffect(
+        on(
+            board,
+            (next) => {
+                if (typeof next === "string" && untrack(section) !== "factories") select("factories");
+            },
+            { defer: true }
+        )
+    );
+    return { section, select };
+}
+
+/** The Factories and Runs tabs along the top, as the Drone pane has its Drones and Runs. */
+function FactorySections(props: { section: FactorySection; onSelect: (next: FactorySection) => void; factories: JSX.Element; runs: JSX.Element }) {
+    return (
+        <div class="drone-pane">
+            <TabbedPane
+                class="drone-tabs"
+                items={FACTORY_SECTIONS.items.map((s) => ({ id: s.id as FactorySection, label: s.label, icon: s.icon }))}
+                value={props.section}
+                onChange={props.onSelect}
+                ariaLabel="Factory sections"
+                panelClass="drone-tab-panel"
+            >
+                <div class="drone-section-pane" classList={{ "is-hidden": props.section !== "runs" }}>
+                    <Show when={props.section === "runs"}>{props.runs}</Show>
+                </div>
+                <div class="drone-section-pane" classList={{ "is-hidden": props.section !== "factories" }}>
+                    {props.factories}
+                </div>
+            </TabbedPane>
+        </div>
+    );
+}
+
 export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const saved = ctx.meta()?.["factory:board"];
     const factories = useFactories(typeof saved === "string" ? saved : null, () => ctx.visibility() === "active");
@@ -551,8 +596,13 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setHome(false);
     };
     const shownBoard = () => infoOf(boards(), slug());
+    const { section, select } = useFactorySection(ctx);
+    const openFromRuns = (next: string) => {
+        select("factories");
+        open(next);
+    };
 
-    const component = () => (
+    const page = () => (
         <div
             class="factory"
             classList={{ "factory--narrow": narrow() }}
@@ -577,6 +627,15 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
                 )}
             </Show>
         </div>
+    );
+
+    const component = () => (
+        <FactorySections
+            section={section()}
+            onSelect={select}
+            factories={page()}
+            runs={<FactoryRuns boards={boards()} zoom={paneZoom(ctx.blockId, ctx.meta())} onOpen={openFromRuns} />}
+        />
     );
 
     return { component };
