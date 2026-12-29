@@ -272,9 +272,11 @@ pub(super) async fn release_kept_move(state: &AppState, actor: &Actor, req: &sup
     };
     let signer = signer::signer_of_kept(state, actor, &target, &journal);
     if handed_over && req.force {
-        // Given up: the other computer is told, now or before the next move there.
-        if let Ok(signer) = &signer {
-            given_up::give_up(state, signer, &target.name, &journal).await;
+        // Given up: the other computer is told, now or before the next move there. It listens only to the one that offered the move, who
+        // may not lead the agent any more.
+        let offered_by = || journal.signed.as_ref().map(|signed| signer::MoveSigner::of_given_up(signed, &target.name));
+        if let Some(signer) = signer.ok().or_else(offered_by) {
+            given_up::give_up(state, &signer, &target.name, &journal).await;
         }
     } else if handed_over {
         let signer = signer.map_err(|why| refuse(StatusCode::CONFLICT, why.why_not_asked(&target.name, &journal.host)))?;

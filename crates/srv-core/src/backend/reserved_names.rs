@@ -73,13 +73,18 @@ fn letters(name: &str) -> String {
         .collect()
 }
 
-/// The reserved word `name` reads as, or `None`: the whole name, or that word with a counting number after
-/// it (`admin2`, `user-3`).
+/// The reserved word `name` reads as when an agent is to have it, or `None`: a reserved word ([`word_in`]), or the name a computer signs
+/// its own messages with, as an agent called so would sign with the computer's key.
 pub fn check(name: &str) -> Option<&'static str> {
-    // The name a computer signs its own messages with: an agent called so would sign with the computer's key.
     if crate::backend::lan::swarm_broadcast::is_sender_id(name) {
         return Some("swarm");
     }
+    word_in(name)
+}
+
+/// The reserved word `name` reads as, or `None`: the whole name, or that word with a counting number after
+/// it (`admin2`, `user-3`).
+pub fn word_in(name: &str) -> Option<&'static str> {
     // The name as typed, and without a counting number or separators after it.
     let counted = name.trim().trim_end_matches(|c: char| c.is_ascii_digit() || !c.is_alphanumeric());
     [letters(name), letters(counted)]

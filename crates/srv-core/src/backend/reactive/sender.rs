@@ -14,7 +14,8 @@ pub fn is_shown_as_agent(name: &str, delivery_tier: &str, reagent_verified: Opti
         return false;
     }
     let from_afar = matches!(delivery_tier, "lan" | "wan");
-    !(from_afar && reagent_verified != Some(true) && reserved_names::check(name).is_some())
+    // Another computer's own sender name is no agent's, but it is what its fleet broadcasts come under, and it is shown as it is.
+    !(from_afar && reagent_verified != Some(true) && reserved_names::word_in(name).is_some())
 }
 
 #[cfg(test)]
