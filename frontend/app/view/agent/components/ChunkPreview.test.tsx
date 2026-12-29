@@ -65,6 +65,11 @@ describe("ChunkPreview", () => {
         expect(lines(container)).toEqual(["Downloading 100%", "done"]);
     });
 
+    it("keeps the spaces in front of a redrawn frame, so a right-aligned bar doesn't shift", () => {
+        const { container } = render(() => <ChunkPreview chunks={[chunk("\r  1%"), chunk("\r  9%"), chunk("\r 17%")]} />);
+        expect(lines(container)).toEqual([" 17%"]);
+    });
+
     it("a redraw replaces neither a finished line nor the other stream's", () => {
         const { container } = render(() => (
             <ChunkPreview chunks={[chunk("kept\n"), chunk("out"), chunk("\rerr", "stderr")]} />

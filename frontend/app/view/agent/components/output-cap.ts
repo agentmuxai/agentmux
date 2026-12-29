@@ -255,6 +255,11 @@ const endsLine = (content: string): boolean => content.includes("\n");
 const redraws = (prev: { kind: string }, next: { kind: string; content: string } | undefined): boolean =>
     next !== undefined && next.kind === prev.kind && /^\r[^\r\n]/.test(next.content);
 
+/** What a run shows of its newest frame. A frame the wrapper marked keeps the spaces in front of it: they are the
+ *  command's own (a right-aligned percentage), and the line must not shift while it is redrawn. */
+const frameText = (content: string): string =>
+    content.startsWith("\r") ? capChars(content.slice(1)).trimEnd() : capChars(content).trim();
+
 /** Does `anchorTrimmed` (a chunk with no accepted run yet) start a run, given
  *  the very next chunk's trimmed content? Note the asymmetry with
  *  `continuesRun` below: this checks SPINNER_CHARS against the ANCHOR itself
@@ -313,9 +318,9 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
                 lastTrimmed = candidate;
             }
             if (i === chunks.length - 1) {
-                spinnerSlot = { content: lastTrimmed, kind: last.kind };
+                spinnerSlot = { content: frameText(last.content), kind: last.kind };
             } else {
-                display.push({ ...last, content: lastTrimmed });
+                display.push({ ...last, content: frameText(last.content) });
                 spinnerSlot = null;
             }
         } else {
@@ -393,7 +398,7 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
                 pendingLastTrimmed = nextTrimmed;
             } else {
                 const last = pending[pending.length - 1];
-                finalized.push(pending.length > 1 ? ({ ...last, content: pendingLastTrimmed } as T) : last);
+                finalized.push(pending.length > 1 ? ({ ...last, content: frameText(last.content) } as T) : last);
                 pending = [next];
                 pendingLastTrimmed = nextTrimmed;
             }
@@ -402,7 +407,8 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
         const display = finalized.slice();
         let spinnerSlot: { content: string; kind: string } | null = null;
         if (pending.length > 1) {
-            spinnerSlot = { content: pendingLastTrimmed, kind: pending[pending.length - 1].kind };
+            const last = pending[pending.length - 1];
+            spinnerSlot = { content: frameText(last.content), kind: last.kind };
         } else if (pending.length === 1) {
             if (SPINNER_CHARS.has(pendingLastTrimmed) && !endsLine(pending[0].content)) {
                 spinnerSlot = { content: pendingLastTrimmed, kind: pending[0].kind };
