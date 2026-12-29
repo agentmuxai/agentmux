@@ -10,7 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::{Extension, Json};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{ip_of, new_sid, no, now, ok, peer_on_network, post, publish, refused, registry, wan, Me};
 use crate::backend::lan::pairing::code;
@@ -94,21 +94,26 @@ pub(crate) async fn act(state: &AppState, a: Action) -> Response {
     }
 }
 
-/// The sessions (open, and failed ones kept for a while), the pairings and this machine's own person.
-async fn list(state: &AppState, me: &Me) -> Response {
+/// The paired computers as the page lists them. `handle` is how a message is addressed to another person's agents
+/// (`name@handle`), which the name they go by may not be.
+pub(crate) fn pairings_listed(state: &AppState) -> Vec<Value> {
     let store = wan(state);
-    let pairings: Vec<_> = store
-        .as_ref()
-        .map(|w| w.lan_pairings_list().unwrap_or_default())
-        .unwrap_or_default()
-        .into_iter()
+    let all = store.as_ref().map(|w| w.lan_pairings_list().unwrap_or_default()).unwrap_or_default();
+    all.iter()
         .map(|p| {
             // What this machine shares with that person, and what that install shares with this one.
             let mine = store.as_ref().and_then(|w| w.lan_shares_get(&p.person_id, crate::server::lan_gate::people::SHARE_AGENT).ok()).unwrap_or_default();
             let theirs: Vec<String> = store.as_ref().and_then(|w| w.lan_person_agents_list(&p.install_id).ok()).unwrap_or_default().into_iter().map(|(name, _)| name).collect();
-            json!({ "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
+            let again = crate::server::lan_gate::people::unclear_shares(state, &p.person_id);
+            let handle = (p.relation == Relation::Other).then(|| crate::server::lan_gate::people::handle_for(state, p, &all));
+            json!({ "handle": handle, "choose_again": again, "install_id": p.install_id, "host": p.host_hint, "person_id": p.person_id, "name": p.person_name, "nickname": p.nickname, "relation": p.relation, "made": p.made.as_str(), "paired_at": p.paired_at, "last_seen_at": p.last_seen_at, "shared": mine, "shared_with_me": theirs })
         })
-        .collect();
+        .collect()
+}
+
+/// The sessions (open, and failed ones kept for a while), the pairings and this machine's own person.
+async fn list(state: &AppState, me: &Me) -> Response {
+    let pairings = pairings_listed(state);
     let sessions = {
         let mut r = registry();
         r.sweep(now());

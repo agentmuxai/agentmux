@@ -17,8 +17,29 @@ pub fn is_shown_as_agent(name: &str, delivery_tier: &str, reagent_verified: Opti
     !(from_afar && reagent_verified != Some(true) && reserved_names::check(name).is_some())
 }
 
+/// The address another person's agent is shown and answered by, `name@handle`, when the message arrived under it.
+/// `handle` is that of the pairing the message came by, and `name` the sender whose signature was checked, which must be
+/// an agent's: the address is put together again from the two, and any other text is no address.
+pub(super) fn person_address(source_agent: Option<&str>, handle: &str, reagent_verified: Option<bool>) -> Option<String> {
+    let name = source_agent?.strip_suffix(handle)?.strip_suffix('@')?;
+    is_shown_as_agent(name, "lan", reagent_verified).then(|| format!("{name}@{handle}"))
+}
+
+/// The line under a message from another person's agent that says how to answer it. `msg_id` goes with the answer, so it
+/// reaches the person the message came from whatever their handle is by then.
+pub(super) fn person_reply_hint(address: &str, msg_id: &str, reply_none: bool) -> String {
+    if reply_none {
+        return "Reply: none — the sender asked for no reply".to_string();
+    }
+    let answering = if msg_id.is_empty() { String::new() } else { format!(", in_reply_to \"{msg_id}\"") };
+    format!("Reply: mcp__agentmux__Message (action \"send\", to \"{address}\"{answering}), not a built-in SendMessage")
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::backend::message_origin::OriginRelation;
+    use crate::backend::reactive::sanitize::{jekt_origin, Marker};
+    use crate::backend::reactive::types::{InjectionRequest, LanPerson};
     use super::*;
 
     #[test]
@@ -73,5 +94,63 @@ mod tests {
         assert_eq!(origin_of("github-consumer", "wan", Some(true)).kind, TriggerKind::Service);
         assert_eq!(origin_of("cron", "host", None).kind, TriggerKind::Schedule);
         assert_eq!(origin_of("agentx", "wan", None).from.as_deref(), Some("agentx"));
+    }
+
+    fn bea() -> LanPerson {
+        LanPerson { id: "loc:bbbbbbbbbbbbbbbb".into(), name: "Bea".into(), handle: "bea".into(), relation: OriginRelation::Other, paired: true }
+    }
+
+    /// A message over the LAN named `from`, from `person` when the gate found one.
+    fn arrived(from: &str, person: Option<LanPerson>) -> InjectionRequest {
+        InjectionRequest {
+            source_agent: Some(from.into()),
+            target_agent: "ada".into(),
+            delivery_tier: Some("lan".into()),
+            lan_person: person,
+            ..Default::default()
+        }
+    }
+
+    fn shown(req: &InjectionRequest) -> (String, String, Option<String>) {
+        let marker = Marker::from_request(req, "hello", "coord", false, "m-1").wrap();
+        let from = marker.split_once(" FROM=").and_then(|(_, rest)| rest.split_once(' ')).map(|(from, _)| from.to_string()).unwrap();
+        let reply = marker.lines().find(|l| l.starts_with("Reply: ")).unwrap().to_string();
+        (from, reply, jekt_origin(req, "coord", "lan", "m-1", 1).from)
+    }
+
+    #[test]
+    fn a_proven_persons_agent_is_shown_and_recorded_by_the_address_that_answers_it() {
+        let (from, reply, recorded) = shown(&arrived("bo@bea", Some(bea())));
+        assert_eq!(from, "bo@bea");
+        assert!(reply.contains("to \"bo@bea\", in_reply_to \"m-1\""), "{reply}");
+        assert_eq!(recorded.as_deref(), Some("bo@bea"));
+    }
+
+    #[test]
+    fn a_persons_agent_that_wants_no_reply_is_offered_none() {
+        let mut req = arrived("bo@bea", Some(bea()));
+        req.reply = Some("none".into());
+        let (from, reply, _) = shown(&req);
+        assert_eq!(from, "bo@bea");
+        assert!(!reply.contains("mcp__agentmux__Message"), "{reply}");
+    }
+
+    #[test]
+    fn a_name_with_an_at_sign_is_not_taken_for_a_persons_agent() {
+        let mine = arrived("bo@bea", None);
+        let mut proven = arrived("bo@bea", None);
+        proven.lan_verified = Some(true);
+        let local = InjectionRequest { delivery_tier: None, ..arrived("bo@bea", None) };
+        let mut failed = arrived("bo@bea", Some(bea()));
+        failed.lan_verified = Some(false);
+        // Proven as Bea's, but the name it signed as is no agent's, or is one of AgentMux's own.
+        let doubled = arrived("bo@cal@bea", Some(bea()));
+        let elsewhere = arrived("bo@cal", Some(bea()));
+        let reserved = arrived("cron@bea", Some(bea()));
+        for req in [&mine, &proven, &local, &failed, &doubled, &elsewhere, &reserved] {
+            let (from, reply, _) = shown(req);
+            assert!(from.starts_with('?'), "{from}");
+            assert_eq!(reply, "Reply: not available — the sender is not an agent id", "{from}");
+        }
     }
 }

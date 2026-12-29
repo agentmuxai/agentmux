@@ -22,6 +22,9 @@ fn owed_key(install_id: &str) -> String {
 /// The `wan_meta` key of a person id this machine has had, before the id itself.
 const HELD_PREFIX: &str = "lan_person_held:";
 
+/// The `wan_meta` key of the name a computer of my own last had, before its install id.
+const OWN_NAME_PREFIX: &str = "lan_own_name:";
+
 /// What one person said of the other machine, or the lower of the two answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -241,6 +244,7 @@ impl WanIdentityStore {
         let was_paired = tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])? > 0;
         tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
         tx.execute("DELETE FROM lan_computer_grants WHERE install_id = ?1", params![install_id])?;
+        tx.execute("DELETE FROM wan_meta WHERE key = ?1", params![format!("{OWN_NAME_PREFIX}{install_id}")])?;
         // An unpair of mine is owed to the other machine until it has been told, however late (`lan_unpair_owed`); one the peer ended already knows.
         if was_paired && by == "me" {
             tx.execute("INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![owed_key(install_id), now])?;
@@ -254,6 +258,25 @@ impl WanIdentityStore {
         )?;
         tx.commit()?;
         Ok(())
+    }
+
+    /// Keep the name the computer `install_id`, one of my own, goes by. An unpair drops it.
+    pub fn lan_own_name_set(&self, install_id: &str, name: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute(
+            "INSERT INTO wan_meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value WHERE value IS NOT excluded.value",
+            params![format!("{OWN_NAME_PREFIX}{install_id}"), name],
+        )?;
+        Ok(())
+    }
+
+    /// Every computer of my own whose name is kept, as `(install id, name)`.
+    pub fn lan_own_names_list(&self) -> Result<Vec<(String, String)>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let mut stmt = conn.prepare("SELECT substr(key, ?2), CAST(value AS TEXT) FROM wan_meta WHERE substr(key, 1, ?3) = ?1 ORDER BY key")?;
+        let length = OWN_NAME_PREFIX.len() as i64;
+        let names = stmt.query_map(params![OWN_NAME_PREFIX, length + 1, length], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+        Ok(names)
     }
 
     /// This machine's own person (section 3.1): the id and the display name it shows when it pairs. `None` until it first pairs.
