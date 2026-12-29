@@ -313,6 +313,19 @@ impl Store {
         Ok(id)
     }
 
+    /// Whether anything in Chat is kept under the person `id`: a membership, a message, a reaction, or a block on them.
+    pub fn chat_knows_person(&self, id: &str) -> Result<bool, ChatError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM chat_member WHERE kind = ?1 AND id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_message WHERE author_kind = ?1 AND author_id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_reaction WHERE kind = ?1 AND id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_block WHERE kind = ?1 AND id = ?2)",
+            params![ChatPrincipalKind::Person.as_str(), id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The ids of the conversations `who` is a member of (not the system ones): where a drone posts its runs.
     pub fn chat_member_conversations(&self, who: &ChatPrincipal) -> Result<Vec<String>, ChatError> {
         let conn = self.conn().lock().unwrap();

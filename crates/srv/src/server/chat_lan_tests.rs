@@ -776,3 +776,25 @@ async fn the_sending_machines_own_person_is_named_by_the_pairing_not_by_what_it_
     apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: told }).unwrap();
     assert_eq!(state.mstore.chat_message("01-BOB-9", &local_person()).unwrap().author.name, "Bob");
 }
+
+/// A paired person's words are theirs on every path, whatever id their computer is kept under.
+#[tokio::test]
+async fn another_persons_computer_never_acts_as_me_on_the_home_paths() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let mine = NewMessage { body: "mine".into(), id: Some("01-ME-9".into()), ..Default::default() };
+    state.mstore.chat_post(&id, &local_person(), &mine, 2).unwrap();
+    let them = peer("install-them", ME, "Pat");
+    let ids = ids_of(ME, &them);
+    let change = |change: WireChange| WireOp::Change { v: WIRE_VERSION, conversation: id.clone(), message: "01-ME-9".into(), change };
+    let ops = [
+        WireOp::Post { v: WIRE_VERSION, message: message("01-THEM-1", &id, ME, "as you") },
+        change(WireChange::Edit { body: "rewritten".into() }),
+        change(WireChange::Delete),
+        WireOp::Members { v: WIRE_VERSION, conversation: id.clone(), change: crate::backend::chat::wire::WireMembers::Add { person: "loc:dee".into(), name: "Dee".into() } },
+    ];
+    for op in ops {
+        assert!(apply(&state, &them, &ids, op.clone()).is_err(), "{op:?}");
+    }
+    assert_eq!(state.mstore.chat_message("01-ME-9", &local_person()).unwrap().body, "mine");
+}

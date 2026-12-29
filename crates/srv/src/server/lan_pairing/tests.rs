@@ -749,3 +749,84 @@ async fn no_owed_notice_is_signed_for_a_machine_that_is_paired_again_or_being_pa
     make_pairing(&state, Relation::Other, 99, "loc:pat").await;
     assert!(ops::owed_notice(&state, &me_state, &id).is_none());
 }
+
+/// The id the computer `install` is kept under.
+fn kept(wan: &WanIdentityStore, install: &str) -> String {
+    wan.lan_pairing_get(install).unwrap().unwrap().person_id
+}
+
+#[tokio::test]
+async fn another_persons_computer_is_not_given_an_id_i_had_earlier() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let earlier = super::me(&state).await.unwrap().person_id;
+    wan.lan_person_set("loc:11111111111111111111111111111111", "Me").unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 130, &earlier).await;
+    assert_ne!(kept(&wan, &theirs), earlier);
+}
+
+#[tokio::test]
+async fn a_removed_persons_id_goes_back_only_to_the_install_that_had_it() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (first, _) = make_pairing(&state, Relation::Other, 131, "loc:pat").await;
+    ops::end(&state, &first, "me").unwrap();
+    // Another install does not take over what was theirs.
+    let (second, _) = make_pairing(&state, Relation::Other, 132, "loc:pat").await;
+    assert_ne!(kept(&wan, &second), "loc:pat");
+    // The same install is who it was, so a block on it still holds.
+    let (again, _) = make_pairing(&state, Relation::Other, 131, "loc:patagain").await;
+    assert_eq!((again.as_str(), kept(&wan, &again).as_str()), (first.as_str(), "loc:pat"));
+}
+
+#[tokio::test]
+async fn an_id_chat_still_knows_is_not_given_to_a_new_computer() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    state.mstore.chat_block(&crate::backend::chat::rules::local_person(), "person:loc_gone", 1).unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 133, "loc:gone").await;
+    assert_ne!(kept(&wan, &theirs), "loc:gone");
+
+    // Someone who left a group and is there only by a reaction.
+    use crate::backend::chat::{local_person, ChatConversationKind, ChatPrincipal, ChatPrincipalKind};
+    use crate::backend::storage::chat::{NewConversation, NewMessage};
+    let person = |id: &str| ChatPrincipal { kind: ChatPrincipalKind::Person, id: id.into(), name: "Lee".into() };
+    let new = NewConversation { kind: ChatConversationKind::Group, name: None, topic: None, members: vec![person("loc_left"), person("loc_stays")] };
+    let group = state.mstore.chat_conversation_create(&new, &local_person(), 1).unwrap().id;
+    let (said, _) = state.mstore.chat_post(&group, &local_person(), &NewMessage { body: "hello".into(), ..Default::default() }, 2).unwrap();
+    state.mstore.chat_react(&said.id, &person("loc_left"), "+", true, 3).unwrap();
+    state.mstore.chat_remove_member(&group, &person("loc_left"), "person:loc_left").unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 137, "loc:left").await;
+    assert_ne!(kept(&wan, &theirs), "loc:left");
+}
+
+#[tokio::test]
+async fn a_computer_paired_again_over_its_record_is_not_given_an_id_i_have_had() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 134, "loc:pat").await;
+    // The id it is kept under has since been one of mine.
+    wan.lan_person_set("loc:pat", "Me").unwrap();
+    wan.lan_person_set("loc:22222222222222222222222222222222", "Me").unwrap();
+    make_pairing(&state, Relation::Other, 134, "loc:pat").await;
+    assert_ne!(kept(&wan, &theirs), "loc:pat");
+}
+
+#[tokio::test]
+async fn theirs_then_mine_then_theirs_again_goes_back_only_to_an_id_that_is_not_mine() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    // What their computer was kept under, the id it has as my own computer, and whether it gets the first one back.
+    for (n, first, as_mine, back) in [
+        (135, "loc:pat", "loc:ffffffffffffffffffffffffffffffff", true),
+        (136, "loc:00000000000000000000000000000001", "loc:00000000000000000000000000000001", false),
+    ] {
+        let (id, _) = make_pairing(&state, Relation::Other, n, first).await;
+        ops::end(&state, &id, "me").unwrap();
+        make_pairing(&state, Relation::Own, n, as_mine).await;
+        ops::end(&state, &id, "me").unwrap();
+        make_pairing(&state, Relation::Other, n, "loc:patnew").await;
+        assert_eq!(kept(&wan, &id) == first, back, "{}", kept(&wan, &id));
+        ops::end(&state, &id, "me").unwrap();
+    }
+}
