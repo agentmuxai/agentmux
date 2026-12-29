@@ -265,6 +265,13 @@ async fn start_process_services(
     // delta events (`agent:process-added`/`-exited`) to the frontend.
     let process_tracker = Arc::new(backend::process_tracker::registry::AgentProcessRegistry::new(Some(broker.clone())));
     backend::process_tracker::registry::set_global(process_tracker.clone());
+    // Both taken out of the environment here, before any agent or terminal is started: none of them is to write the list,
+    // or to join what stays after a quit.
+    agentmux_common::left_running::hold_job_name();
+    if let Some(list) = std::env::var_os(agentmux_common::left_running::LIST_ENV) {
+        std::env::remove_var(agentmux_common::left_running::LIST_ENV);
+        process_tracker.write_left_running_to(list.into());
+    }
     backend::process_tracker::registry::spawn_poller(process_tracker.clone());
 
     // Process Broker (Phase A) — unified read path over blockcontroller +

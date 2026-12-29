@@ -547,13 +547,14 @@ pub fn announce_ready(
 
     crate::boot_timing::log_summary();
 
-    // A Headless's copy of the previous version's data is its own once this version has served for a while.
+    // The copy of the previous version's data is this version's own once it has served for a while.
     let data_dir = crate::backend::base::get_mux_data_dir();
     tokio::spawn(async move {
         // A Move in request answered in another version since this one last ran is not offered here again.
         let here = data_dir.clone();
         let _ = tokio::task::spawn_blocking(move || crate::backend::move_in::vault_store::take_settled_elsewhere(&here)).await;
-        tokio::time::sleep(crate::migrations::carry_forward::CONFIRM_AFTER).await;
+        let hostless = agentmux_common::server_kind::server_kind().is_hostless();
+        tokio::time::sleep(crate::migrations::carry_started::confirm_after(&data_dir, hostless)).await;
         let _ = tokio::task::spawn_blocking(move || crate::migrations::carry_forward::confirm_copy(&data_dir)).await;
     });
 

@@ -23,7 +23,7 @@ use std::sync::Arc;
 mod body;
 #[cfg(test)]
 use body::store_files;
-use body::{read_files, read_past_copy};
+use body::{read_files_in_time, read_past_copy};
 
 /// Why a request's files can't be accepted at all, before anything is
 /// delivered: they're malformed, the msgid doesn't bind them, or they
@@ -649,17 +649,14 @@ pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
         return refused(&req, "files refused: this message was already delivered");
     }
 
-    // A transfer that stalls gives its slot back: what arrived whole is kept.
-    let read = read_files(reader, &files, &tier, derives_on_receipt(&req), withheld);
-    match tokio::time::timeout(TRANSFER_TIMEOUT, read).await {
-        Err(_) => tracing::warn!(target = %target, "jekt files: transfer timed out"),
-        Ok(Err(why)) => {
-            if claimed {
-                release(&msgid);
-            }
-            return refused(&req, format!("files refused: {why}"));
-        }
-        Ok(Ok(())) => {}
+    let read = read_files_in_time(reader, &req, &files, &tier, withheld).await;
+    if claimed && read != Ok(true) {
+        release(&msgid);
+    }
+    match read {
+        Ok(true) => {}
+        Ok(false) => replay.came_in_part(), // sent again with all its files, it is not this one again
+        Err(why) => return refused(&req, format!("files refused: {why}")),
     }
     if let Some(answer) = super::jekt_hold::hold_received_files(state, auth_via, &req, waits_for.as_ref(), &mut replay).await {
         if claimed && answer.get("held").and_then(|h| h.as_bool()) != Some(true) {
@@ -1008,9 +1005,11 @@ mod tests {
         let body = framed(&req, &[b"hello", b"wor"]);
         let mut reader = &body[..];
         read_request(&mut reader).await.unwrap();
-        store_files(&receiver, &files, &mut reader, "lan", true).await.unwrap();
+        let whole = store_files(&receiver, &files, &mut reader, "lan", true).await;
+        assert_eq!(whole, Ok(false), "it says that some did not arrive");
         assert!(receiver.store().find_blob(&sha(b"hello")).is_some());
         assert!(receiver.store().find_blob(&sha(b"world")).is_none());
+        assert_eq!(store_files(&receiver, &files, &mut &b"helloworld"[..], "lan", true).await, Ok(true));
         let incoming = d.path().join("attachments").join("incoming");
         let left = std::fs::read_dir(&incoming).map(|r| r.count()).unwrap_or(0);
         assert_eq!(left, 0, "no partial file left behind");
