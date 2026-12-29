@@ -627,19 +627,23 @@ export class ClaudeCodeStreamParser {
      * there, and the newer words start a row of their own with the `after` event. Without an open row that ends with
      * them, or for a line the CLI made (`ownRow`), a row of its own that nothing is appended to.
      */
-    private apartRow(event: TextEvent | ThinkingEvent): DocumentNode {
+    private apartRow(event: TextEvent | ThinkingEvent): DocumentNode | null {
         const thinking = event.type === "thinking";
         const open = thinking ? this.currentThinkingNode : this.currentTextNode;
         const newer = event.before;
         if (newer !== undefined && open?.content.endsWith(newer)) {
             const lead = open.content.slice(0, open.content.length - newer.length);
+            const ownPart = lead !== "" && event.content.includes(lead);
+            // Drawn already, further up: the row is touched only where its lead is part of these words.
+            if (event.drawnAlready && !ownPart) return null;
             // A lead that the older words start with is their own fragments: `content` has them whole.
-            const content = event.content.startsWith(lead) ? event.content : lead + event.content;
+            const content = event.drawnAlready || event.content.startsWith(lead) ? event.content : lead + event.content;
             if (thinking) this.currentThinkingNode = null;
             else this.currentTextNode = null;
             this.madeWay = true;
             return { ...open, content };
         }
+        if (event.drawnAlready) return null;
         if (event.ownRow) this.endTurn();
         const row = { type: "markdown" as const, id: this.nextIdOf("node"), content: event.content };
         return thinking ? { ...row, metadata: { thinking: true } } : row;

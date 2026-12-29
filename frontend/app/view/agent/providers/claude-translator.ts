@@ -447,7 +447,12 @@ export class ClaudeTranslator implements OutputTranslator {
         if (whole.length === 0) return [];
         if (!makesWay) return [{ type: kind, content: whole, ...(line.ownRow ? { ownRow: true } : {}) }];
         const newer = drawn.join("");
-        return [{ type: kind, content: whole, before: newer }, { type: kind, content: newer, after: true }];
+        // Drawn already from its own fragments: only the part of them the open row still holds is to be put right.
+        const seen = line.id !== null && (kind === "text" ? this.streamedText : this.streamedThinking).has(line.id);
+        return [
+            { type: kind, content: whole, before: newer, ...(seen ? { drawnAlready: true } : {}) },
+            { type: kind, content: newer, after: true },
+        ];
     }
 
     /**

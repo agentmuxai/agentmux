@@ -116,6 +116,8 @@ export interface TextEvent {
     replaces?: string;
     /** `content` was written before these words, which the open row ends with: it takes their place. */
     before?: string;
+    /** With `before`: its fragments drew it already, so it is drawn only over a part of it the open row holds. */
+    drawnAlready?: boolean;
     /** The words a `before` event moved out of the way, in a row of their own again. */
     after?: boolean;
     /** A row of its own that nothing is appended to: a line the CLI made, after a reply broke off. */
@@ -125,9 +127,10 @@ export interface TextEvent {
 export interface ThinkingEvent {
     type: "thinking";
     content: string;
-    /** As `TextEvent.replaces`, and so the three below. */
+    /** As `TextEvent.replaces`, and so the four below. */
     replaces?: string;
     before?: string;
+    drawnAlready?: boolean;
     after?: boolean;
     ownRow?: boolean;
 }

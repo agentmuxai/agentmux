@@ -63,6 +63,33 @@ describe("a reply joined part way", () => {
         expect(rows(delta("The build is green."), olderCall, complete(text("The build is green.")))).toEqual(["The build is green."]);
     });
 
+    // m0 was drawn from its own fragments, a tool call closed its row, m1 is streaming, and only then is m0's complete
+    // line read (lost at first, read again from the transcript).
+    const begin = (id: string) => ({ type: "stream_event", event: { type: "message_start", message: { id, role: "assistant" } } });
+    const line = (id: string, stop_reason: string, ...content: object[]) => ({ type: "assistant", message: { id, content, stop_reason } });
+    const call = line("m0", "tool_use", { type: "tool_use", id: "t1", name: "Bash", input: {} });
+    const late = (of: (value: string) => object, block: (value: string) => object) => [
+        begin("m0"), of("I will run the build first."), call, begin("m1"), of("The build is green."),
+        line("m0", "tool_use", block("I will run the build first.")), line("m1", "end_turn", block("The build is green.")),
+    ];
+    const thinking = (value: string) => ({ type: "thinking", thinking: value });
+    const twice = ["I will run the build first.", "The build is green."];
+
+    it("does not draw an older reply again when its own fragments already did, in text", () => {
+        expect(rows(...late(delta, text))).toEqual(twice);
+    });
+
+    it("does not draw it again in thinking either", () => {
+        expect(rows(...late(thought, thinking))).toEqual(twice);
+    });
+
+    it("still shows above an older reply that had no fragments, and replaces one that shares the open row", () => {
+        const older = line("m0", "tool_use", text("I will run the build first."));
+        const newer = line("m1", "end_turn", text("The build is green."));
+        expect(rows(begin("m1"), delta("The build is green."), older, newer)).toEqual(twice);
+        expect(rows(begin("m0"), delta("I will run "), begin("m1"), delta("The build is green."), older, newer)).toEqual(twice);
+    });
+
     it("shows the CLI's own error line, and the reply after it that comes only as a complete line", () => {
         const error = { type: "assistant", isApiErrorMessage: true, message: { id: "e1", model: "<synthetic>", content: [text("API Error: overloaded")], stop_reason: "stop_sequence" } };
         const next = { type: "assistant", message: { id: "m2", content: [text("Trying again: it is green.")], stop_reason: "end_turn" } };
