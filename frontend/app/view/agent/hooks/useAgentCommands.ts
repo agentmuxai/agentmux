@@ -17,6 +17,7 @@
 import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js";
 import { hasSignInCheck } from "../providers/sign-in-check";
 import { trail } from "@/log/render-trail";
+import { isConnectionLost } from "@/app/store/connection-lost";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
@@ -33,21 +34,21 @@ import type { ProviderDefinition } from "../providers";
 import type { DocumentNode } from "../../../agent-model/types";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import {
-    isOpenInOtherPaneError,
     noteSystemSend,
     owedDocumentOf,
     rememberRefusedSend,
     takeKeptIfSending,
 } from "../failure/refused-send";
 import { heldSend, registerReturnedWords, wentWithAgent } from "../returned-words";
-import { historyAgentId } from "../agent-input-history";
-import { keepForLeftAgent, registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
+import { registerUnsentTaker, type UnsentMessage } from "../shutdown/return-unsent";
 import { agentEnding, joinsTurnOf, registerHeldPane, type HeldMessage } from "./held-on-leaving";
 import { restoreRefusedSend } from "../failure/refused-send-restore";
 import { createRefusalRows, type RefusalRows } from "../failure/refusal-rows";
 import type { LogFn } from "./useAgentControllerStatus";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
+import { sendEnds, sendStarts } from "../offline/own-send";
+import { sendFailed } from "./send-failed";
 import { recallLatestWaiting, type Recalled, type WaitingRecall } from "./recall-waiting";
 import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
 
@@ -1121,9 +1122,11 @@ async function postToBackend(
     // backend acceptance (#752).
     const attachments = s.attachmentsByMessage.get(messageId);
     const system = s.systemMessages.has(messageId);
+    const answerFor = s.systemMessages.get(messageId);
     const resend = s.resendMessages.delete(messageId);
     const sentTo = opts.block()?.meta?.["agentId"];
     const sentAt = Date.now();
+    sendStarts(messageId);
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -1135,55 +1138,24 @@ async function postToBackend(
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
             ...(heldWhileBusy ? { held: true } : {}), ...heldSend(messageId),
         });
-        wentWithAgent(messageId);
-        s.attachmentsByMessage.delete(messageId);
-        s.systemMessages.delete(messageId);
-        // A copy of this message refused while both were on their way has now gone. One still kept after that is
-        // another: it goes back to the composer.
-        takeKeptIfSending(opts.blockId, message, attachments ?? []);
-        void restoreRefusedSend(opts.blockId);
-        if (!system) s.refusalRows.accepted(message, attachments, sentAt);
+        sendEnds(messageId);
     } catch (err: any) {
-        opts.log("error", err?.message ?? String(err), "error");
-        // srv had it although no answer came: it is in the message box of the pane the agent went to, and only there.
-        if (wentWithAgent(messageId)) {
+        // The connection can close after srv's own word on the message and before its answer.
+        if (!(sendEnds(messageId) && isConnectionLost(err))) {
             s.attachmentsByMessage.delete(messageId);
             s.systemMessages.delete(messageId);
+            sendFailed(opts, s, err, { message, messageId, initiatesTurn, attachments, system, answerFor, resend, sentTo, sentAt });
             return false;
         }
-        // The pending message is taken off the conversation below, so it is kept: for the failure row's Move here
-        // when the agent is open in another pane, else for the next Retry, which sends it and not an older one.
-        // Not if the pane has left that agent meanwhile: the next agent's Retry would send it. It is that agent's draft then.
-        const left = opts.block()?.meta?.["agentId"] !== sentTo;
-        const stillShown = resend && !isOpenInOtherPaneError(String(err?.message ?? err));
-        keepUnsent(opts, s, messageId, message, left || stillShown, { attachments, system });
-        if (left && !resend && !system) void keepForLeftAgent(opts.blockId, historyAgentId({ agentId: sentTo }), { text: message, attachments });
-        const why = String(err?.message ?? err);
-        // Open in another pane has its own row (Move here).
-        if (!left && !isOpenInOtherPaneError(why)) {
-            s.refusalRows.refused({ text: message, attachments, why, sentAt, before: s.rowBeforeSend, stillShown });
-        }
-        s.attachmentsByMessage.delete(messageId);
-        s.systemMessages.delete(messageId);
-        // RPC outright failed — remove the pending entry so the user
-        // doesn't see a ghost row for a message the backend never received.
-        opts.model.dispatchPane({
-            type: "PendingMessageRejected",
-            id: messageId,
-        });
-        // Undo the optimistic TurnStart if this send started the turn: a
-        // synchronous failure (no controller after a backend restart, the
-        // identity spawn gate, a network rejection) otherwise leaves
-        // "Working…" forever, since PendingMessageRejected skips turnPhase.
-        // TurnStartFailed, NOT TurnReset: TurnReset also wipes
-        // sessionStats/sessionTotals/context, which a transient
-        // send failure must keep (#2318).
-        if (initiatesTurn) {
-            opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
-            rollbackAgentActivitySummary(opts.blockId);
-        }
-        return false;
     }
+    wentWithAgent(messageId);
+    s.attachmentsByMessage.delete(messageId);
+    s.systemMessages.delete(messageId);
+    // A copy of this message refused while both were on their way has now gone. One still kept after that is
+    // another: it goes back to the composer.
+    takeKeptIfSending(opts.blockId, message, attachments ?? []);
+    void restoreRefusedSend(opts.blockId);
+    if (!system) s.refusalRows.accepted(message, attachments, sentAt);
     return true;
 }
 
@@ -1273,11 +1245,10 @@ function keepUnsent(
     messageId: string,
     text: string,
     stillShown: boolean,
-    known?: { attachments?: AttachmentRef[]; system: boolean },
 ): void {
     if (stillShown) return;
-    const attachments = (known ? known.attachments : s.attachmentsByMessage.get(messageId)) ?? [];
-    const system = known ? known.system : s.systemMessages.has(messageId);
+    const attachments = s.attachmentsByMessage.get(messageId) ?? [];
+    const system = s.systemMessages.has(messageId);
     rememberRefusedSend(opts.blockId, { text, attachments, ...(system ? { system: true } : {}), answerFor: s.systemMessages.get(messageId) });
 }
 
@@ -1432,7 +1403,7 @@ function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message:
     const send = () => startSend(opts, s, message, attachments, system, resend, answerFor);
     // A start-up document refused while signed out goes ahead of the person's next words to the agent (not a command).
     const isCommand = attachments.length === 0 && /^[!/]/.test(message.trim());
-    const owed = system || isCommand ? undefined : owedDocumentOf(opts.blockId);
+    const owed = system || isCommand ? undefined : owedDocumentOf(opts.blockId, !!opts.block()?.meta?.["agent:sessionid"]);
     if (!owed) return send();
     return startSend(opts, s, owed.text, owed.attachments, true, false).then(send);
 }

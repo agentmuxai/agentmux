@@ -22,6 +22,8 @@ import { answerNoteRefused, answerNoteSentAgain } from "./refused-answer";
 interface RefusedSend {
     text: string;
     attachments: AttachmentRef[];
+    /** Its connection closed before srv answered: it may have come. Only for a start-up document that is owed. */
+    unconfirmed?: boolean;
     /** AgentMux's own message (the start-up document), sent by the pane on its behalf: a resend keeps that. */
     system?: boolean;
     /** The note of an answer or a decline: the tool use id of its question. */
@@ -142,8 +144,15 @@ export function oweStartupDocument(blockId: string): void {
     if (document && STARTUP_HEADING_RE.test(document.text)) owed.set(blockId, document);
 }
 
-/** The start-up document pane `blockId` still has to send, ahead of the person's next message. */
-export function owedDocumentOf(blockId: string): RefusedSend | undefined {
+/** `document` may have reached the agent: it is owed unless a session shows that it did (`owedDocumentOf`). */
+export function oweUnconfirmedDocument(blockId: string, text: string, attachments: AttachmentRef[]): void {
+    if (STARTUP_HEADING_RE.test(text)) owed.set(blockId, { text, attachments, system: true, unconfirmed: true });
+}
+
+/** The start-up document pane `blockId` still has to send, ahead of the person's next message. `hasSession`: the agent
+ *  has begun one in this pane, which its start-up document does. */
+export function owedDocumentOf(blockId: string, hasSession = false): RefusedSend | undefined {
+    if (hasSession && owed.get(blockId)?.unconfirmed) owed.delete(blockId);
     return owed.get(blockId);
 }
 

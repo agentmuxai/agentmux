@@ -14,6 +14,7 @@ import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { restoreToComposer } from "../composer-restore";
 import { isFollowed } from "../offline/held-sends";
 import { raiseFailure } from "./failure-writer";
+import { oweUnconfirmedDocument } from "./refused-send";
 import { isRefusedMessage, NO_ANSWER, refusedMessageFailure } from "./refused-message";
 
 interface Unconfirmed {
@@ -32,7 +33,8 @@ export function giveBackUnconfirmed(pane: { blockId: string; model: Pick<AgentPa
     if (!up || isRefusedMessage(up.data)) {
         raiseFailure(pane.model, { source: "command", failure: refusedMessageFailure(NO_ANSWER), at: Date.now(), endsTurn: false });
     }
-    if (!message.system) void putBack(pane.blockId, message);
+    if (message.system) oweUnconfirmedDocument(pane.blockId, message.text, message.attachments ?? []);
+    else void putBack(pane.blockId, message);
 }
 
 /** The files first: words sent before the tray has them would go without them. */

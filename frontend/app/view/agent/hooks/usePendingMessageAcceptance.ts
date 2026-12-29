@@ -26,7 +26,7 @@ import type { Accessor } from "solid-js";
 import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
 import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
-import { noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
+import { noteSrvHas, noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
 import { askSrvAfterReconnect } from "./ask-after-reconnect";
@@ -156,7 +156,9 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     const acceptedUnsub = onMuxEvent(
         WpsEvent.AgentMessageAccepted,
         (data) => {
-            if (data.message_id) accept(data.message_id);
+            if (!data.message_id) return;
+            noteSrvHas(data.message_id);
+            accept(data.message_id);
         },
         MOS.makeORef("block", opts.blockId),
     );
@@ -198,6 +200,7 @@ function askAfterReconnect(
 function followSrvQueue(blockId: string, model: AgentPaneModel, getPending: Accessor<PendingMessage[]>): void {
     const queuedUnsub = onMuxEvent(WpsEvent.AgentMessageQueued, (data) => {
         if (!data.message_id) return;
+        noteSrvHas(data.message_id);
         if (!getPending().some((m) => m.id === data.message_id)) return noteSrvHolds(blockId, data.message_id);
         model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
     }, MOS.makeORef("block", blockId));
