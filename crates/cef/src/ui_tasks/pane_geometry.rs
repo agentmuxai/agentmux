@@ -801,7 +801,7 @@ wrap_task! {
             // the app page, and the clip that went up before this pane existed never reached its own window. Cut it
             // from the overlays its window last published (task #50045).
             #[cfg(target_os = "macos")]
-            crate::browser_panes::apply_published_overlays(&self.state, &self.window_label);
+            crate::browser_panes::cut_shown_pane(&self.state, &self.window_label, &self.label);
         }
     }
 }
