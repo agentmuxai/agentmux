@@ -47,6 +47,13 @@ pub fn instance_sender_id(hostname: &str, channel: &str) -> String {
     format!("swarm-{host}-{hash:08x}")
 }
 
+/// Whether `name` reads as an instance's sender name (`swarm-<host>-<8 hex digits>`), however its parts are separated and in any case.
+pub fn is_sender_id(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let parts: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|part| !part.is_empty()).collect();
+    parts.len() >= 3 && parts[0] == "swarm" && parts.last().is_some_and(|hash| hash.len() == 8 && hash.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// This instance's own sender name.
 pub fn this_sender_id(hostname: &str) -> String {
     instance_sender_id(hostname, &crate::backend::reactive::registry::local_channel_id())
@@ -176,6 +183,17 @@ mod tests {
         }
         assert_eq!(refusal_words(404, Some("no such agent")), "no such agent", "a reason the machine gave is kept");
         assert_eq!(refusal_words(502, None), "that machine answered 502");
+    }
+
+    #[test]
+    fn a_name_that_reads_as_a_sender_id_is_known_as_one() {
+        let sender = instance_sender_id("Old-Desk", "stable");
+        for name in [sender.clone(), sender.to_uppercase(), sender.replace('-', " "), "swarm_desk_0a1b2c3d".to_string()] {
+            assert!(is_sender_id(&name), "{name}");
+        }
+        for name in ["swarm", "swarm-desk", "swarm-0a1b2c3d", "swarm-desk-0a1b2c3", "swarmy-desk-0a1b2c3d", "swarm-desk-zzzzzzzz", ""] {
+            assert!(!is_sender_id(name), "{name}");
+        }
     }
 
     #[test]

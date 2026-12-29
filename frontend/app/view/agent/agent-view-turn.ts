@@ -53,7 +53,7 @@ export function useTurnAndLaunch(p: {
     const { pendingQuestions, handleAnswer, handleCancel, mayAutoAnswer } = useAgentQuestions({
         blockId: model.blockId,
         getDocument,
-        sendNote: (note: string) => late.commands.sendWithState(note, [], true),
+        sendNote: (note: string, answerFor: string) => late.commands.sendWithState(note, [], true, false, answerFor),
         turnLive: () => workingFromPhase(paneModel.state.turnPhase) && !isStopping(paneModel.state.turnPhase),
         turnStopped: () => {
             const phase = paneModel.state.turnPhase;
@@ -88,7 +88,7 @@ export function useTurnAndLaunch(p: {
         log,
         sendOpeningTurn: (payload) => late.commands.sendWithState(payload, [], true),
         retryLastTurn: () => late.retryLastTurn(),
-        send: (text, attachments, system) => late.commands.sendWithState(text, attachments, system),
+        send: (...args) => late.commands.sendWithState(...args),
         rootEl: () => late.root,
         reconcileTurnActive,
     });

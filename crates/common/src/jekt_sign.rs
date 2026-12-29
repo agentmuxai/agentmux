@@ -915,6 +915,13 @@ mod tests {
     }
 
     #[test]
+    fn a_lan_message_made_for_another_receiver_fails_verification() {
+        let (public_key, private_key) = generate_lan_keypair(lan_seed(5));
+        let sig = sign_lan_jekt(&private_key, "msg-1", "agentx", "agenty", 1_000, "hello").unwrap();
+        assert!(!verify_lan_jekt(&public_key, "msg-1", "agentx", "someoneelse", 1_000, "hello", &sig));
+    }
+
+    #[test]
     fn lan_signing_with_wrong_length_key_returns_none_not_panics() {
         assert!(sign_lan_jekt(&[1u8; 16], "msg-1", "agentx", "agenty", 1_000, "hello").is_none());
         assert!(sign_lan_jekt(&[], "msg-1", "agentx", "agenty", 1_000, "hello").is_none());

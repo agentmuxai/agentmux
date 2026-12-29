@@ -42,7 +42,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { MOS } from "@/app/store/global";
 import { META_AWAITING_USER } from "@/app/store/swarm-line";
-import type { DocumentNode, ToolNode } from "../../../agent-model/types";
+import type { AskUserQuestionAnswer, DocumentNode, ToolNode } from "../../../agent-model/types";
 import type { AnswerOutcome } from "../components/AgentQuestionPanel";
 import { dropEarlierAnswer, fillInAgain, rememberAnswerNote } from "../failure/refused-answer";
 import { forgetRefusedAnswer } from "../failure/refused-send";
@@ -53,7 +53,8 @@ interface UseAgentQuestionsOptions {
     blockId: string;
     getDocument: () => DocumentNode[];
     /** The follow-up fallback: sends text of AgentMux's own to the agent, never as the person's typed words. */
-    sendNote: (note: string) => Promise<void>;
+    /** `answerFor`: the tool use id of the question the note answers or declines. */
+    sendNote: (note: string, answerFor: string) => Promise<void>;
     /** Whether the agent's turn is running and not stopping. */
     turnLive: () => boolean;
     /** Whether the person's stop is in flight, or ended the last turn. */
@@ -199,7 +200,8 @@ function answeredNode(n: ToolNode, outcome: AnswerOutcome): ToolNode {
 
 /** The question is answered or declined anew: a refused answer to it is no longer filled in, nor sent by a Retry. */
 function forgetEarlierAnswer(blockId: string, toolUseId: string): void {
-    for (const text of dropEarlierAnswer(blockId, toolUseId)) forgetRefusedAnswer(blockId, text);
+    dropEarlierAnswer(blockId, toolUseId);
+    forgetRefusedAnswer(blockId, toolUseId);
 }
 
 /** Which questions the timer may answer, and whether a default it filled in may still go out as a follow-up turn. */
@@ -239,7 +241,17 @@ function useAskedQuestions(opts: UseAgentQuestionsOptions, pendingQuestions: () 
         setAsked((seen) => new Map(seen).set(askedKey(toolUseId), false));
         dispatchIfRegistered(opts.blockId, { type: "StreamFlush", newNodes: [], updatedNodes: nodes, reopensQuestion: true }, "user");
     };
-    return { mayAutoAnswer, holdBackDefault, reopen };
+    // `opts.sendNote` never rejects: useAgentCommands.ts's `postToBackend` takes a refusal in, and keeps the note. That is
+    // where a refused one is heard of (refused-send.ts), whenever it comes: a note held behind a turn is refused much later.
+    const sendAsNote = (toolUseId: string, text: string, open: ToolNode[], done: ToolNode[], answers?: AskUserQuestionAnswer[]): void => {
+        const show = (answered: boolean) => {
+            if (!answered) return reopen(toolUseId, open);
+            dispatchIfRegistered(opts.blockId, { type: "StreamFlush", newNodes: [], updatedNodes: done }, "user");
+        };
+        rememberAnswerNote(opts.blockId, { toolUseId, answers, show });
+        void opts.sendNote(text, toolUseId);
+    };
+    return { mayAutoAnswer, holdBackDefault, reopen, sendAsNote };
 }
 
 export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuestionsResult {
@@ -255,7 +267,7 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
         return out;
     };
 
-    const { mayAutoAnswer, holdBackDefault, reopen } = useAskedQuestions(opts, pendingQuestions);
+    const { mayAutoAnswer, holdBackDefault, reopen, sendAsNote } = useAskedQuestions(opts, pendingQuestions);
 
     // Play the waiting-ambient tone when an AskUserQuestion panel is active
     // (agent blocked waiting for the user to pick an option). Stop it when
@@ -373,17 +385,7 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
                 // `postToBackend` takes a refusal in, and keeps the note. That is
                 // where a refused answer is heard of (refused-send.ts), whenever
                 // it comes: a note held behind a turn is refused much later.
-                const text = answerNote(outcome);
-                rememberAnswerNote(opts.blockId, {
-                    toolUseId: outcome.tool_use_id,
-                    text,
-                    answers: outcome.answers,
-                    show: (answered) => {
-                        if (!answered) return reopen(outcome.tool_use_id, originals);
-                        dispatchIfRegistered(opts.blockId, { type: "StreamFlush", newNodes: [], updatedNodes: updated }, "user");
-                    },
-                });
-                void opts.sendNote(text);
+                sendAsNote(outcome.tool_use_id, answerNote(outcome), originals, updated, outcome.answers);
                 return;
             }
             // Unrecognized failure (e.g. an RPC-engine timeout) — the
@@ -445,9 +447,7 @@ export function useAgentQuestions(opts: UseAgentQuestionsOptions): UseAgentQuest
             const msg = String(err);
             if (SAFE_TO_RETRY_VIA_FOLLOWUP.some((marker) => msg.includes(marker))) {
                 opts.log("agent", `Delivering AskUserQuestion cancel as a follow-up message (${msg})`);
-                // No rollback-on-failure here: opts.sendNote never rejects, so
-                // a .catch() here would never run.
-                void opts.sendNote(`[AgentMux] ${CANCEL_FALLBACK_MESSAGE}`);
+                sendAsNote(toolUseId, `[AgentMux] ${CANCEL_FALLBACK_MESSAGE}`, originals, updated);
                 return;
             }
             opts.log("error", `agent.cancel failed: ${msg}`);

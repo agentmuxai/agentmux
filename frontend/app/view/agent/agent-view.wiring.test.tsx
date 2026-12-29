@@ -538,8 +538,8 @@ describe("AgentPresentationView callbacks", () => {
         const sameAll = (o: any, against: any, keys: string[]) => keys.forEach((k) => same(k, o[k], against[k]));
 
         step("questions, turn confirmation and the turn-end sweep");
-        opts("useAgentQuestions").sendNote("hello");
-        expect(F.commands.sendWithState, "a note goes out with the system mark").toHaveBeenLastCalledWith("hello", [], true);
+        opts("useAgentQuestions").sendNote("hello", "toolu_1");
+        expect(F.commands.sendWithState, "a note goes out with the system mark").toHaveBeenLastCalledWith("hello", [], true, false, "toolu_1");
         opts("createTurnConfirmation").reconcile(true);
         opts("createTurnConfirmation").onTurnEnded();
         same("turnEnded", opts("useTurnEndSweep").turnEnded, F.turn.turnJustEndedAtom);

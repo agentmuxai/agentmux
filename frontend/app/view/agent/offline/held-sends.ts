@@ -19,3 +19,15 @@ export function heldSend(messageId: string): { held_id?: string } {
     heldOf.delete(messageId);
     return held_id ? { held_id } : {};
 }
+
+/** The sends whose sender waits for srv's word on them (`confirmedSend`). */
+const followed = new Set<string>();
+
+export function followSend(messageId: string): void {
+    followed.add(messageId);
+}
+
+/** Whether the sender of `messageId` keeps the words and says itself that it may have gone, when nobody knows. */
+export function isFollowed(messageId: string): boolean {
+    return followed.has(messageId);
+}

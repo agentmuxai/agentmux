@@ -4393,6 +4393,41 @@ fn test_marker_reserved_name_from_wan_is_shown_as_agent_only_when_the_relay_sign
     assert!(tag_line(&host).starts_with("[JEKT:V=1 FROM=cron "), "got: {host}");
 }
 
+/// A fleet broadcast from another computer comes under that computer's own sender name, which no agent can have. It is shown under that
+/// name, with the way to answer, as any proven sender is. The names AgentMux's own senders have are still marked when they come from afar.
+#[tokio::test]
+async fn test_a_fleet_broadcast_from_another_computer_is_shown_under_its_senders_name() {
+    use crate::backend::lan::swarm_broadcast::{broadcast_text, instance_sender_id, signed_request};
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let delivered: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = delivered.clone();
+    let mut handler = Handler::new();
+    handler.set_input_sender(Arc::new(move |_: &str, data: &[u8]| {
+        sink.lock().unwrap().push(String::from_utf8_lossy(data).into_owned());
+        Ok(())
+    }));
+    handler.register_agent("agent1", "block1", None).unwrap();
+    let (_, seed) = agentmux_common::jekt_sign::generate_lan_keypair([7u8; 32]);
+    let from_afar = |name: &str| {
+        let text = broadcast_text("Atrium", 2, "merge on approval");
+        let mut req = signed_request(name, &BASE64.encode(seed), "agent1", &text, &format!("msg-{name}"), 1_000).unwrap();
+        // What the receiving computer sets, from how the request came in and what its signature check found.
+        (req.delivery_tier, req.lan_verified) = (Some("lan".to_string()), Some(true));
+        req
+    };
+    let sender = instance_sender_id("atrium", "stable");
+    for (name, shown) in [(sender.as_str(), sender.clone()), ("cron", "?cron".to_string()), ("swarm-2", "?swarm-2".to_string())] {
+        delivered.lock().unwrap().clear();
+        let req = from_afar(name);
+        assert_eq!(jekt_origin(&req, "coord", "lan", "msg-1", 1_000).from.as_deref(), Some(shown.as_str()), "stored");
+        let answer = handler.inject_message(req);
+        assert!(answer.success, "{:?}", answer.error);
+        let text = delivered.lock().unwrap().join("");
+        assert!(text.contains(&format!(" FROM={shown} ")) && text.contains(&format!("From: {shown} |")) && text.contains("TRUST=lan-verified"), "{text}");
+        assert_eq!(text.contains(&format!("Reply: mcp__agentmux__Message (action \"send\", to \"{name}\")")), shown == name, "{text}");
+    }
+}
+
 #[test]
 fn test_marker_ordinary_names_are_unchanged() {
     for name in ["agent_2", "camper"] {

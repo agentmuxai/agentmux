@@ -87,7 +87,7 @@ describe("attachment draft across a reload", () => {
         sessionStorage.setItem("agentmux:attachment-draft:b1", JSON.stringify([{ id: "gone", name: "old.png" }, { id: "a1", name: "one.png" }]));
         const { getAttachmentDraft } = await freshModule();
         const draft = getAttachmentDraft("b1");
-        await vi.waitFor(() => expect(draft.items()).toHaveLength(2));
+        await vi.waitFor(() => expect([draft.items().length, draft.processingCount()]).toEqual([2, 0]));
         expect(draft.items()[0]).toMatchObject({ name: "old.png", status: "error" });
         expect(JSON.parse(sessionStorage.getItem("agentmux:attachment-draft:b1")!)).toEqual([{ id: "a1", name: "one.png" }]);
     });
@@ -154,5 +154,105 @@ describe("attachment draft when the pane changes agents", () => {
 
         draft.handOver("agent-c", "agent-a");
         await vi.waitFor(() => expect(draft.refs()).toEqual([{ id: "a1", name: "a.png" }]));
+    });
+});
+
+describe("files on their way back to the tray", () => {
+    const one = { id: "a1", name: "one.png" };
+    let answer: (v: unknown) => void;
+    const silent = () => hub.info.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const stored = (block: string) => JSON.parse(sessionStorage.getItem(`agentmux:attachment-draft:${block}`) ?? "null");
+
+    beforeEach(() => {
+        sessionStorage.clear();
+        hub.info.mockReset();
+        silent();
+    });
+
+    it("show as being processed, so a send waits for them", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        const back = draft.restoreRefs([one]);
+        expect(draft.processingCount()).toBe(1);
+        // Nothing is uploading: no bar with a Cancel that would drop them.
+        expect(draft.progress().count).toBe(0);
+        expect(draft.refs()).toEqual([]);
+        answer({ items: [info("a1")] });
+        await back;
+        expect(draft.processingCount()).toBe(0);
+        expect(draft.refs()).toEqual([one]);
+    });
+
+    it("are there once, however often they are asked for", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        void draft.restoreRefs([one]);
+        void draft.restoreRefs([one, one]);
+        expect(draft.items()).toHaveLength(1);
+        answer({ items: [info("a1")] });
+        await vi.waitFor(() => expect(draft.refs()).toEqual([one]));
+        await draft.restoreRefs([one]);
+        expect(draft.refs()).toEqual([one]);
+        expect(hub.info).toHaveBeenCalledTimes(1);
+    });
+
+    it("are looked up again when the connection takes the question", async () => {
+        hub.info.mockReset().mockRejectedValueOnce(new Error("EC-LOST: the connection closed")).mockResolvedValue({ items: [info("a1")] });
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        await draft.restoreRefs([one]);
+        expect(draft.refs()).toEqual([one]);
+        expect(hub.info).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["remove", "removeAll"] as const)("stay out after %s, also over a reload", async (how) => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        const back = draft.restoreRefs([one]);
+        if (how === "remove") draft.remove(draft.items()[0].key);
+        else draft.removeAll();
+        expect(stored("b3")).toBeNull();
+        answer({ items: [info("a1")] });
+        await back;
+        expect(draft.items()).toEqual([]);
+        expect(stored("b3")).toBeNull();
+    });
+
+    it("stay when what is uploading is cancelled", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        const back = draft.restoreRefs([one]);
+        draft.cancel();
+        expect(draft.processingCount()).toBe(1);
+        expect(stored("b3")).toEqual([one]);
+        answer({ items: [info("a1")] });
+        await back;
+        expect(draft.refs()).toEqual([one]);
+    });
+
+    it("come back with Undo to the place they had, which is the number the agent gets", async () => {
+        const two = { id: "a2", name: "two.png" };
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        void draft.restoreRefs([one]);
+        const first = answer;
+        void draft.restoreRefs([two]);
+        answer({ items: [info("a2")] });
+        await vi.waitFor(() => expect(draft.refs()).toEqual([two]));
+        draft.restore([draft.remove(draft.items()[0].key)!]);
+        expect(draft.items().map((i) => i.name)).toEqual(["one.png", "two.png"]);
+        first({ items: [info("a1")] });
+        answer({ items: [info("a1")] });
+        await vi.waitFor(() => expect(draft.refs()).toEqual([one, two]));
+        expect(stored("b3")).toEqual([one, two]);
+    });
+
+    it("come back with Undo", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        void draft.restoreRefs([one]);
+        draft.restore([draft.remove(draft.items()[0].key)!]);
+        answer({ items: [info("a1")] });
+        await vi.waitFor(() => expect(draft.refs()).toEqual([one]));
     });
 });

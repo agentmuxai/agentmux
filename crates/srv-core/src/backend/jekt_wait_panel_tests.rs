@@ -9,7 +9,7 @@ fn store() -> Store {
 }
 
 fn add(s: &Store, msg: &str, block: &str, at: i64) {
-    let new = NewWaiting { target: "beeb", msg_id: msg, sender: "drone", trust: "self-declared", lead: "agenty", block_id: block, action: "", asks_credential: false, origin: "", digest: "" };
+    let new = NewWaiting { target: "beeb", msg_id: msg, sender: "drone", trust: "self-declared", lead: "agenty", block_id: block, action: "", asks_credential: false, origin: "", digest: "", failed: Default::default() };
     assert!(s.jekt_waiting_add(&new, at).unwrap());
 }
 

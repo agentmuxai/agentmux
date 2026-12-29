@@ -65,6 +65,44 @@ fn a_write_lands_under_home_and_never_outside_it() {
     assert!(!elsewhere.exists());
 }
 
+/// The page lost its connection while the disk held up a save, and saved again on the new one: both writes run at once here.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn a_write_the_disk_held_up_does_not_land_on_a_newer_one() {
+    use std::os::unix::{ffi::OsStrExt, fs::OpenOptionsExt};
+    let home = tempfile::tempdir().unwrap();
+    let (file, disk) = (home.path().join("note.txt"), home.path().join("disk"));
+    // Opening a pipe to write waits for a reader: the slow disk. Its second name keeps it in reach once the file is a plain one.
+    let name = std::ffi::CString::new(file.as_os_str().as_bytes()).unwrap();
+    // SAFETY: `name` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    std::fs::hard_link(&file, &disk).unwrap();
+    let save = |text: &str| {
+        let (cmd, home) = (write_cmd(&file, text), home.path().to_path_buf());
+        let (starts, started) = tokio::sync::oneshot::channel();
+        let write = tokio::spawn(async move {
+            let _ = starts.send(());
+            file_io::write_file(|| Ok(home), &cmd, "").await
+        });
+        (write, started)
+    };
+    let pause = || tokio::time::sleep(std::time::Duration::from_millis(300));
+
+    let (older, started) = save("v1");
+    started.await.unwrap();
+    pause().await;
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, "v0").unwrap();
+    let (newer, started) = save("v2");
+    started.await.unwrap();
+    pause().await;
+    let _reader = std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(&disk).unwrap();
+
+    older.await.unwrap().unwrap();
+    newer.await.unwrap().unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "v2");
+}
+
 #[test]
 fn a_lossy_write_is_refused_and_leaves_the_file_alone() {
     let home = tempfile::tempdir().unwrap();

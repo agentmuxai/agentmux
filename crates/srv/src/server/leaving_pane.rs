@@ -21,7 +21,7 @@ use crate::backend::blockcontroller::waiting_others::{self, WaitingOther};
 use crate::backend::blockcontroller::{self, one_live_pane, persistent};
 use crate::backend::message_origin::{MessageOrigin, OriginRelation};
 use crate::backend::obj::{meta_get_string, Block};
-use crate::backend::rpc_types::{AttachmentRef, CommandAgentInputData};
+use crate::backend::rpc_types::{AttachmentRef, CommandAgentInputData, MessageState};
 use crate::sagas::return_typed;
 
 /// A pane its agent is leaving.
@@ -92,6 +92,8 @@ impl Leaving {
                 std::mem::take(&mut m.kept)
             })
             .unwrap_or_default();
+        // Each is on its way to a message box: the window that shows it as waiting may ask.
+        kept.iter().filter_map(|(id, _)| id.as_deref()).for_each(blockcontroller::message_states::note_returned);
         kept.into_iter().map(|(_, typed)| typed).collect()
     }
 
@@ -204,6 +206,25 @@ fn went_to(deps: &AgentTurnDeps, block_id: &str) -> Option<String> {
     Some(to)
 }
 
+/// How many messages are in front of the one sent as `message_id` among what is kept for the pane the agent of `block_id`
+/// goes to.
+pub(crate) fn ahead_of(block_id: &str, message_id: &str) -> Option<usize> {
+    leaving().get(block_id)?.kept.iter().position(|(id, _)| id.as_deref() == Some(message_id))
+}
+
+/// Where the message pane `block_id` sent as `message_id` is. What srv took from the queue of a pane whose agent left went
+/// after the agent, not back to that pane. Until the move ends, the agent can still stay.
+pub(crate) fn message_state(block_id: &str, message_id: &str) -> MessageState {
+    if let Some(ahead) = ahead_of(block_id, message_id) {
+        return MessageState::Waiting { ahead };
+    }
+    match blockcontroller::message_states::message_state(block_id, message_id) {
+        MessageState::Returned if is_leaving(block_id) => MessageState::Starting,
+        MessageState::Returned if left().contains(block_id) => MessageState::Moved,
+        state => state,
+    }
+}
+
 /// Take back the message sent as `message_id` that is kept for the pane the agent of `block_id` goes to.
 pub(crate) fn withdraw(block_id: &str, message_id: &str) -> bool {
     let mut all = leaving();
@@ -211,4 +232,24 @@ pub(crate) fn withdraw(block_id: &str, message_id: &str) -> bool {
     let before = going.kept.len();
     going.kept.retain(|(id, _)| id.as_deref() != Some(message_id));
     going.kept.len() < before
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_taken_from_a_pane_its_agent_left_went_with_the_agent() {
+        let (from, to, id) = ("states-left-from", "states-left-to", "states-left-1");
+        let state = || message_state(from, id);
+        blockcontroller::message_states::note_returned(id);
+        let leaving = Leaving::start("states-left-agent", from, to);
+        assert_eq!(state(), MessageState::Starting, "the agent can still stay");
+        drop(leaving);
+        assert_eq!(state(), MessageState::Returned, "it stayed: the words came back to this pane");
+        moved(from, to);
+        assert_eq!(state(), MessageState::Moved);
+        moved(to, from);
+        assert_eq!(state(), MessageState::Returned, "the agent is back");
+    }
 }

@@ -417,3 +417,22 @@ async fn a_note_does_not_quote_a_transcript_written_before_the_turn() {
         "the turn began after the file was last written: those words are an older session's"
     );
 }
+
+/// A check AgentMux starts to see whether a limit was lifted early fails for as long as the limit holds: that is
+/// nothing to tell a leader every half hour.
+#[test]
+fn a_check_that_finds_the_limit_still_there_is_not_the_worker_stopping() {
+    let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let block = "worker-notes-check-pane";
+    let scopes = vec![format!("block:{block}")];
+    let failed = |code: &str| {
+        let data = serde_json::json!({"code": code, "title": "x"});
+        parse_event(crate::backend::mps::EVENT_AGENT_FAILURE, &scopes, Some(&data)).is_some()
+    };
+    assert!(failed("usage_limit"), "a turn of the worker's own is reported");
+    crate::backend::limit_evidence::check_started(block, &store);
+    assert!(!failed("usage_limit"));
+    assert!(failed("auth"), "another failure still is");
+    crate::backend::limit_evidence::check_over(block);
+    assert!(failed("usage_limit"));
+}

@@ -71,3 +71,17 @@ fn a_wan_message_is_held_for_the_same_wan_verdicts() {
         assert_eq!(super::super::jekt_hold::verified_peer(req), earlier, "{tier} {verified:?} {status:?}");
     });
 }
+
+#[test]
+fn another_computers_own_sender_name_beside_files_is_not_marked() {
+    let sender = crate::backend::lan::swarm_broadcast::instance_sender_id("atrium", "stable");
+    for (name, shown) in [(sender.as_str(), sender.as_str()), ("cron", "?cron"), ("swarm-2", "?swarm-2")] {
+        let req = InjectionRequest {
+            source_agent: Some(name.into()),
+            delivery_tier: Some("lan".into()),
+            lan_verified: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(quoted_sender(&req), shown);
+    }
+}

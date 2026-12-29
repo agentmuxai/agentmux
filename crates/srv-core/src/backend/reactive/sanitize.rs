@@ -607,14 +607,17 @@ pub fn jekt_origin(
     now_ms: i64,
 ) -> crate::backend::message_origin::MessageOrigin {
     use crate::backend::message_origin::{MessageOrigin, OriginDelivery, OriginSig, OriginTier};
+    let marker = request_marker(req, delivery_tier);
     let mut origin = match req.source_agent.as_deref() {
+        // Another person's agent, proven: recorded by the address the marker shows.
+        Some(_) if marker.person_address().is_some() => MessageOrigin { from: marker.person_address(), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         Some(from) if super::sender::is_shown_as_agent(from, delivery_tier, req.reagent_verified) => MessageOrigin::from_sender(from),
         // A sender that can't be shown as an agent keeps the name it claimed, marked with the `?` the marker shows,
         // and the generic agent kind: the name never gives it the kind of a schedule or a service.
         Some(claimed) => MessageOrigin { from: Some(format!("?{}", marker_field(claimed))), ..MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent) },
         None => MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     };
-    origin.trust = Some(request_marker(req, delivery_tier).trust());
+    origin.trust = Some(marker.trust());
     if let Some(person) = req.lan_person.as_ref().filter(|_| delivery_tier == "lan") {
         origin.person = Some(crate::backend::message_origin::OriginPerson { id: person.id.clone(), name: person.name.clone(), relation: person.relation });
         origin.paired = person.paired.then_some(true);
@@ -838,6 +841,12 @@ impl<'a> Marker<'a> {
         jekt_trust(self.delivery_tier, self.sig_verified, self.lan_verified, self.channel_verified, self.wan_verdict(), person)
     }
 
+    /// The address of the person's agent that sent this, only when the verdict on the message is `person-verified`.
+    fn person_address(&self) -> Option<String> {
+        let person = self.person.filter(|_| self.trust() == crate::backend::message_origin::OriginTrust::PersonVerified)?;
+        super::sender::person_address(self.source_agent, &person.handle, self.reagent_verified)
+    }
+
     /// The `[JEKT:...]` block: structured tag, human-readable header, body (quoted), files, the quote and the reply hint.
     pub fn wrap(&self) -> String {
         let Marker { msg, source_agent, target_agent, effective_tier, delivery_tier, sig_verified, reagent_verified, reagent_expired, lan_verified: _, channel_verified: _, wan_instance, wan_failed: _, requires_stop, msg_id, priority, held_sent_at_ms, files, reply_none, scheduler, drone, unproven, person, chat, v2 } = *self;
@@ -855,7 +864,11 @@ impl<'a> Marker<'a> {
     // A sender that isn't a valid agent id is shown with a leading `?` —
     // which no agent id contains — so its escaped form can't read as a real
     // agent's name, and it gets no reply hint to follow.
-    let (from, from_is_agent) = sender_marker(source_agent, delivery_tier, reagent_verified, unproven);
+    let person_address = self.person_address();
+    let (from, from_is_agent) = match &person_address {
+        Some(address) => (marker_field(address), true),
+        None => sender_marker(source_agent, delivery_tier, reagent_verified, unproven),
+    };
     let target_agent = marker_field(target_agent);
     let msg_id = marker_field(msg_id);
     let priority = marker_priority(v2.map_or(priority, |d| d.priority));
@@ -912,7 +925,10 @@ impl<'a> Marker<'a> {
     // The header line names the sender in words; only an unproven one needs more than its marker name.
     let shown_from = if unproven { UNPROVEN_FROM_TEXT.to_string() } else { from.clone() };
 
-    let reply_hint = reply_hint(chat, from_is_agent.then_some(from.as_str()));
+    let reply_hint = match &person_address {
+        Some(_) => super::sender::person_reply_hint(&from, if self.msg_id.is_empty() { "" } else { &msg_id }, reply_field.trim() == "REPLY=none"),
+        None => reply_hint(chat, from_is_agent.then_some(from.as_str())),
+    };
 
     format!(
         "{structured_tag}\n────────────────────────────────────────────────────────────\nFrom: {shown_from} | To: {target_agent} | ts={ts_secs}{sensitive_warning}\n{msg}{quoted_text}{files_text}\n────────────────────────────────────────────────────────────\n{reply_hint}\n[/JEKT]"
