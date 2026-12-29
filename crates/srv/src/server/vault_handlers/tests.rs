@@ -578,6 +578,27 @@ fn signed_agent(state: &AppState) -> agentmux_common::api_types::UiAutomationAut
     agentmux_common::api_types::UiAutomationAuth { agent_id: agent, ts_secs: ts, sig }
 }
 
+// A window finds a parked agent's own row by the permanent id, so a request for a new entry carries it.
+#[tokio::test]
+async fn a_request_for_a_new_entry_carries_the_asking_agents_uid() {
+    crate::backend::vault::seal::use_test_key();
+    let state = crate::server::tests::test_state();
+    *state.host_ipc.lock().await = Some(crate::server::state::HostIpc { port: 1, token: "host-ipc-token".into() });
+    let (agent, block, uid) = (format!("asker-{}", uuid::Uuid::new_v4()), format!("block-{}", uuid::Uuid::new_v4()), uuid::Uuid::new_v4().to_string());
+    state.reactive_handler.register_agent_full(&agent, &block, None, 0, None, Some(&uid), "test.vault").unwrap();
+    let key = state.mstore.agent_jekt_key_ensure(&agent).unwrap();
+    let ts = agentmux_common::time::now_secs();
+    let sig = agentmux_common::jekt_sign::sign_jekt(&key, "ui-automation-identity", &agent, "__srv__", ts, "");
+    let auth = agentmux_common::api_types::UiAutomationAuth { agent_id: agent, ts_secs: ts, sig };
+    let app = crate::server::build_router(state);
+    let label = format!("Upload token {}", uuid::Uuid::new_v4().simple());
+
+    let (s, body) = send(&app, post("/api/v1/vault/request", &[], json!({ "kind": "api-key", "label": label, "why": "upload a build", "wait_secs": 0, "auth": auth }))).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let filed = requests::requests().list().into_iter().find(|r| r.label == label).expect("the form is waiting");
+    assert_eq!(filed.agent_uid, uid);
+}
+
 // §4.1 of the generate spec: the answer names the entry and never holds its value.
 #[tokio::test]
 async fn generate_answers_with_the_entry_and_never_the_value() {

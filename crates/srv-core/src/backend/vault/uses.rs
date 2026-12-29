@@ -32,6 +32,9 @@ pub struct UseRequest {
     pub id: String,
     /// The agent, as its verified identity names it.
     pub agent: String,
+    /// The asking agent's permanent id, empty when it has none. A window finds an agent's own row by this, never
+    /// by a name, which two agents can share.
+    pub agent_uid: String,
     /// The asking agent's own pane, where the person answers it; empty when it
     /// has none.
     pub block_id: String,

@@ -43,6 +43,7 @@ const PANE = "agent-pane-1";
 const use = (over: Partial<UseRequest> = {}): UseRequest => ({
     id: "use-1",
     agent: "Builder",
+    agent_uid: "",
     block_id: PANE,
     pane: PANE,
     entry_id: "api-key-github",
@@ -76,6 +77,7 @@ const use = (over: Partial<UseRequest> = {}): UseRequest => ({
 const request = (over: Partial<VaultRequest> = {}): VaultRequest => ({
     id: "req-1",
     agent: "Builder",
+    agent_uid: "",
     kind: "api-key",
     label: "Postgres URL",
     why: "run the migrations",
