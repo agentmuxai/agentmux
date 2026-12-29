@@ -287,3 +287,54 @@ async fn a_stop_with_nothing_left_to_kill_still_ends_the_queue() {
     inner.end_queue_with_process();
     assert!(inner.pending_send_messages.is_empty(), "a person's stop sends nothing later");
 }
+
+/// What a process leaves when it ends before it has said anything of the message it was given.
+fn sent_and_not_begun(inner: &mut PersistentInner, line: &str, seq: u64) {
+    inner.sent.keep(line, &RecordOrigin::new(MessageOrigin::user()), None, seq);
+}
+
+fn idle_with_a_line(block: &str) -> (PersistentSubprocessController, String) {
+    let c = PersistentSubprocessController::new("tab".into(), block.into(), None, None, None, None);
+    (c, crate::backend::attachments::prompt::claude_user_line("first".to_string(), Vec::new()))
+}
+
+/// A message that was given again, and not begun with that time either, is not given a third time: one that ends every
+/// process that reads it would otherwise come back for ever.
+#[test]
+fn a_message_given_again_once_is_not_given_a_third_time() {
+    let (c, line) = idle_with_a_line("blk-again-once");
+    let mut inner = c.inner.lock().unwrap();
+    let seq = inner.take_next_message_seq();
+    sent_and_not_begun(&mut inner, &line, seq);
+    inner.give_unread_again();
+    assert_eq!(inner.pending_send_messages.len(), 1, "given once more");
+    inner.pending_send_messages.clear();
+    sent_and_not_begun(&mut inner, &line, seq);
+    inner.give_unread_again();
+    assert!(inner.pending_send_messages.is_empty(), "not a third time");
+}
+
+/// A resume that failed queues its messages again without saying whose they are. They are still kept until begun with.
+#[test]
+fn a_message_a_failed_resume_queued_again_is_still_kept_until_it_is_begun() {
+    let (c, line) = idle_with_a_line("blk-again-resume");
+    let mut inner = c.inner.lock().unwrap();
+    let seq = inner.take_next_message_seq();
+    sent_and_not_begun(&mut inner, &line, seq);
+    inner.pending_send_messages.push_back(QueuedMessage::already_persisted(seq, line.clone()));
+    inner.give_unread_again();
+    assert_eq!(inner.pending_send_messages.len(), 1, "one copy");
+    assert!(inner.pending_send_messages[0].record.is_some(), "so the next process's copy is kept as well");
+}
+
+/// Handed to another instance, or fenced after a lost lease: that one has the agent now, and nothing is sent again here.
+#[test]
+fn a_process_ended_for_good_leaves_nothing_to_give_again() {
+    let (c, line) = idle_with_a_line("blk-again-handed-over");
+    let mut inner = c.inner.lock().unwrap();
+    let seq = inner.take_next_message_seq();
+    sent_and_not_begun(&mut inner, &line, seq);
+    let _ = PersistentSubprocessController::take_kill_locked(&mut inner);
+    inner.give_unread_again();
+    assert!(inner.pending_send_messages.is_empty());
+}

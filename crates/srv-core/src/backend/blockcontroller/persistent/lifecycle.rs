@@ -197,8 +197,10 @@ impl PersistentSubprocessController {
         (kill_tx, drained)
     }
 
-    /// To end the process for good: what is queued by now goes with it (`end_queue_with_process`).
+    /// To end the process for good: what is queued by now goes with it (`end_queue_with_process`), and what it had not
+    /// begun with is not given again (a takeover or a lost lease as much as a stop).
     pub(super) fn take_kill_locked(inner: &mut PersistentInner) -> Option<tokio::sync::oneshot::Sender<KillRequest>> {
+        inner.stop_watch.note_stop();
         if inner.kill_tx.is_some() {
             inner.stop_watch.last_before_stop = inner.next_message_seq;
         }
