@@ -651,13 +651,25 @@ describe("a merged pull request of another repository", () => {
         expect(stayReason(inReview("  ", [pull("o/engine", "person")]))).toBe(NO_REPO);
         const open = pull("o/app", "event", { number: 12, state: "open" });
         expect(stayReason(inReview("", [pull("o/engine", "holder"), open]))).toBe(NO_REPO);
-        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), open]))).toBe(OTHER_REPO);
+        // The open one is the task's own: its merge accepts the task, so nothing is asked.
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), open]))).toBeNull();
+        const third = pull("o/docs", "event", { number: 13, state: "open" });
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), third]))).toBe(OTHER_REPO);
         const closed = pull("o/app", "event", { number: 12, state: "closed" });
         expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), closed]))).toBe(OTHER_REPO);
         const gone = pull("o/app", "event", { number: 12, state: "open", unlinked: true });
         expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), gone]))).toBeNull();
         expect(stayReason(inReview("o/app", [pull("o/engine", "holder", { linked_by: "ada" })], "", "bee"))).toBe(OTHER_REPO);
         expect(stayReason(inReview("o/app", [pull("o/engine", "person", { linked_by: "-" })]))).toBe(OTHER_REPO);
+    });
+
+    it("says nothing while the task's own pull request is still open, since its merge accepts the task", () => {
+        const needed = pull("o/engine", "person");
+        const own = (over: Partial<KanbanCardPr>) => pull("o/app", "holder", { number: 8, ...over });
+        expect(stayReason(inReview("o/app", [own({ state: "open" }), needed]))).toBeNull();
+        // One that was closed, or taken off the card, will not merge.
+        expect(stayReason(inReview("o/app", [own({ state: "closed" }), needed]))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [own({ state: "open", unlinked: true }), needed]))).toBe(OTHER_REPO);
     });
 });
 
