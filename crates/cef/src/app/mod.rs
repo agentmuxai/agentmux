@@ -133,6 +133,14 @@ wrap_window_delegate! {
             if let Some((x, y, w, h)) = bounds.map(agentmux_common::test_offscreen::place_rect) {
                 window.set_bounds(Some(&Rect { x, y, width: w, height: h }));
             }
+            // Windows: a place known in pixels is set again in pixels (`placement`), before any maximize.
+            #[cfg(target_os = "windows")]
+            if let Some((_, label)) = self.window_registration.as_ref() {
+                let raw_hwnd = window.window_handle().0 as *mut std::ffi::c_void;
+                if !raw_hwnd.is_null() {
+                    crate::commands::window::placement::place_created_window(label, raw_hwnd);
+                }
+            }
             // The main window was maximized when it last ran: its rect above is where
             // it goes when restored (a test build stays off-screen: maximizing puts it on a display).
             if self.window_registration.as_ref().is_some_and(|(_, label)| label == "main")

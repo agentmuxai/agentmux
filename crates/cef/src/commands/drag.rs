@@ -472,6 +472,15 @@ pub fn tear_off_pool_promote(
 /// Open a new window at a specific screen position (tear-off).
 /// Creates a new CEF browser window positioned so the cursor lands in the title bar.
 pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    open_window_placed(state, args, None)
+}
+
+/// [`open_window_at_position`], and on Windows the window is then put at `pixels` (`window::placement`).
+pub(crate) fn open_window_placed(
+    state: &Arc<AppState>,
+    args: &serde_json::Value,
+    pixels: Option<(i32, i32, i32, i32)>,
+) -> Result<serde_json::Value, String> {
     // Refuse while a pane is mid-close (H.7) or the instance is quitting.
     state.check_top_level_creation_allowed("open_window_at_position")?;
 
@@ -562,6 +571,12 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
     // true = frameless: tear-off windows use the same custom title bar as main.
     // A restored window (`open_restored_window`) is not opened on a display that is gone.
     let keep = args.get("keepOnADisplay").and_then(|v| v.as_bool()).unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    if let Some(pixels) = pixels {
+        super::window::placement::place_when_created(&label, pixels);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = pixels;
     crate::ui_tasks::post_create_window_with(state, &url, &label, (pos_x, pos_y, win_w, win_h), true, keep);
 
     // Phase B.7.3.3 — the launcher's typed events
