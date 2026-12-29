@@ -389,7 +389,7 @@ fn line_endings_alone_are_no_secret() {
 fn a_line_that_only_names_a_credential_leaves_its_note_in() {
     let files = [
         file("limits.md", "h0", "max_tokens: 4096\n## Credentials: brokered per use\nSee token::Kind.\ntoken: TokenKind\nCredentials: GitHub App\n"),
-        file("rules.md", "h1", "Passwords: never typed by an agent.\nSecret store: ask the lead.\nsecret = $DEPLOY_SECRET\n"),
+        file("rules.md", "h1", "Passwords: never typed by an agent.\nSecret store: ask the lead.\nsecret = $DEPLOY_SECRET\npassword: never typed by an agent\n"),
     ];
     let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
     assert_eq!(b.included.len(), 2, "{:?}", b.caps_hit);
@@ -397,9 +397,32 @@ fn a_line_that_only_names_a_credential_leaves_its_note_in() {
 
 #[test]
 fn a_value_written_after_a_credentials_name_leaves_its_note_out() {
-    for held in ["password: hunter2", "**Password:** `correcthorse`", "db_password=84219377", "api_key: q7Rm2xLp9Tz4", "Authorization: Bearer abcDEF123456"] {
+    for held in [
+        "password: hunter2",
+        "**Password:** `correcthorse`",
+        "db_password=84219377",
+        "api_key: q7Rm2xLp9Tz4",
+        "Authorization: Bearer abcDEF123456",
+        "NAS: password=sunflower",
+        "NAS login: admin, password: sunflower",
+        "password: sunflower, user: admin",
+        r#"{"password": "sunflower", "user": "x"}"#,
+        "password: sunflower # old",
+        r#"password: "correct horse battery""#,
+    ] {
         let files = [file("keys.md", "h0", &format!("# Keys\n{held}\n")), file("tests.md", "h1", "Never run two builds.\n")];
         let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
         assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["tests.md"], "{held}");
     }
+}
+
+#[test]
+fn an_offer_is_held_to_a_wider_check_than_a_note() {
+    let offer = Offered { id: "o1", source_name: "Builder", source_note: "cache.md", kind: Kind::Fact, text: "secret: correcthorsebattery\n", why: "their area" };
+    let files = [file("tests.md", "h1", "secret: correcthorsebattery\n")];
+    let offers = [offer];
+    let b = build(&Input { offers: &offers, ..input(&files, &[], &[]) }, &Caps::default()).unwrap();
+    assert_eq!(b.included.len(), 1, "a note keeps it: {:?}", b.caps_hit);
+    assert!(b.offers.is_empty(), "{:?}", b.caps_hit);
+    assert!(b.caps_hit.iter().any(|c| c == "offer omitted: o1 (it looks like it holds a secret)"), "{:?}", b.caps_hit);
 }

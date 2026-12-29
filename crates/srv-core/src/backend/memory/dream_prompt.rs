@@ -360,26 +360,34 @@ fn carry_sessions(sessions: &[Source], mark: &str, budget: u64, bytes_per_token_
     (kept, used)
 }
 
-/// Whether a text holds what looks like a credential: a value Move in would ask a Vault entry for, or a password written
-/// alone after its name. A line of prose or a setting that only names one (`max_tokens: 4096`, `Credentials: GitHub`,
-/// `token::Kind`) is not one, and a note is not left out for it.
+/// Whether a note holds what looks like a credential: a value Move in would ask a Vault entry for, or a password written
+/// after its name. A line of prose or a setting that only names one (`max_tokens: 4096`, `Credentials: GitHub`,
+/// `token::Kind`) is not one, and a note is not left out for it. Only after a password's name is a value of letters alone
+/// read as one.
 fn holds_a_secret(text: &str) -> bool {
     // After a name, only a value with a digit in it: a capital inside a word is a product or a type name.
     let found = scan(text).iter().any(|f| f.shape != "key-value" || f.value.chars().any(|c| c.is_ascii_digit()));
-    found || text.lines().any(is_a_bare_password)
+    found || text.lines().any(writes_a_password)
 }
 
-/// A line that ends in one word after a password's name: a password too plain for the scan to tell from prose.
-fn is_a_bare_password(line: &str) -> bool {
-    const MARKS: [char; 5] = ['`', '"', '\'', '*', ' '];
-    line.split_once([':', '=']).is_some_and(|(name, value)| {
-        let name = name.to_ascii_lowercase();
-        let value = value.trim().trim_matches(MARKS);
-        ["password", "passwd", "pwd"].iter().any(|p| name.trim_end_matches(MARKS).ends_with(p))
-            && value.chars().count() >= 4
-            && !value.contains(char::is_whitespace)
-            && !value.starts_with(['$', '<', '{', '%', '[', ':'])
+/// Whether any `:` or `=` of a line follows a password's name and has a password after it.
+fn writes_a_password(line: &str) -> bool {
+    line.match_indices([':', '=']).any(|(at, _)| {
+        let name = line[..at].to_ascii_lowercase();
+        let name = name.trim_end_matches(['`', '"', '\'', '*', ' ']);
+        ["password", "passwd", "pwd"].iter().any(|p| name.ends_with(p)) && is_a_password(&line[at + 1..])
     })
+}
+
+/// Whether what follows a password's name is one: anything in quotes, or a single word before the next separator.
+fn is_a_password(rest: &str) -> bool {
+    let value = rest.trim_start_matches(['*', ' ', '\t']);
+    if let Some(quote) = value.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) {
+        return value[1..].find(quote).map_or(value.len() > 1, |end| end > 0);
+    }
+    let end = [",", ";", "}", ")", " (", " #"].iter().filter_map(|s| value.find(s)).min().unwrap_or(value.len());
+    let word = value[..end].trim_matches(['*', ' ', '\t']);
+    word.chars().count() >= 4 && !word.contains(char::is_whitespace) && !word.starts_with(['$', '<', '{', '%', '[', ':'])
 }
 
 /// The notes a pass may read, and what it says of the others. A note no change could be applied to is not read, and nor is one
@@ -400,13 +408,14 @@ fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
 }
 
 /// The offers a pass may carry, and what it says of the others. One that looks like it holds a secret is not sent and stays
-/// open: what a model keeps of an offer is written into this agent's memory.
+/// open: what a model keeps of an offer is written into this agent's memory. The check is
+/// the wider one on purpose: an offer goes to another agent, and holding one back by mistake costs little.
 fn sendable<'a>(offers: &[Offered<'a>]) -> (Vec<Offered<'a>>, Vec<String>) {
     let mut send = Vec::new();
     let mut left = Vec::new();
     for o in offers {
         let text = source_text(o);
-        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| holds_a_secret(t)) {
+        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| scrub(t).1) {
             left.push(format!("offer omitted: {} (it looks like it holds a secret)", o.id));
         } else {
             send.push(*o);
