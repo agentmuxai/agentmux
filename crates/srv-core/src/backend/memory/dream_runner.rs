@@ -591,9 +591,16 @@ fn start_checking(store: &Store, id: &str, clock: Clock) -> Result<(), String> {
     }
 }
 
+/// What a pass's record says when it proposed changes and the rules dropped every one: it ends applied like a pass that
+/// proposed none, and the history has to tell the two apart.
+pub const NOTHING_LEFT: &str = "every proposed change was dropped";
+
 /// End a `checking` dream that has no operation. It is applied, never `ready`: a dream waiting for a person holds up the
 /// agent's next passes, and here there is nothing to decide.
 fn end_with_nothing(store: &Store, id: &str, dropped: usize, clock: Clock) -> Result<End, String> {
+    if dropped > 0 {
+        store.dream_note(id, NOTHING_LEFT).map_err(|e| e.to_string())?;
+    }
     move_from_checking(store, id, state::APPLIED, "", clock.stamp())?;
     Ok(End::Nothing { dropped })
 }

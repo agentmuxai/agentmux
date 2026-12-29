@@ -169,6 +169,7 @@ async fn a_dropped_operation_is_named_in_the_entry() {
     assert_eq!(end, End::Nothing { dropped: 1 });
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("operation 0 dropped"), "{}", d.caps_hit);
+    assert!(d.caps_hit.contains(NOTHING_LEFT), "the history can tell this from a pass that proposed nothing: {}", d.caps_hit);
 }
 
 #[tokio::test]

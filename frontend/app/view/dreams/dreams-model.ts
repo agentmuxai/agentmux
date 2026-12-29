@@ -273,3 +273,13 @@ export function skippedWhy(reason: string): string | null {
 }
 
 export const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** Whether srv noted that the rules dropped every change the pass proposed (`dream_runner::NOTHING_LEFT`). */
+export function allDropped(capsHit: string): boolean {
+    try {
+        const notes: unknown = JSON.parse(capsHit);
+        return Array.isArray(notes) && notes.includes("every proposed change was dropped");
+    } catch {
+        return false;
+    }
+}

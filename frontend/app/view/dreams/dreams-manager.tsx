@@ -47,6 +47,7 @@ import {
     opDecisionsFor,
     OPS,
     problemsOf,
+    allDropped,
     REFRESH_MS,
     SECOND_MODEL_MS,
     REFUSERS,
@@ -365,7 +366,9 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                             <Notice tone="danger">{g().dream.error}</Notice>
                         </Show>
                         <Show when={g().ops.length === 0 && !g().dream.error}>
-                            <p class="dreams-detail-none">{t("memory.dreams.noProposals")}</p>
+                            <p class="dreams-detail-none">
+                                {t(allDropped(g().dream.caps_hit) ? "memory.dreams.allDropped" : "memory.dreams.noProposals")}
+                            </p>
                         </Show>
                         <Show when={g().ops.length > 0}>
                             <p class="dreams-detail-files">
@@ -423,6 +426,9 @@ function DreamRow(props: {
                     <CostText dream={d} />
                 </span>
             </Button>
+            <Show when={props.state === "applied" && allDropped(d.caps_hit)}>
+                <div class="dreams-row-hold">{t("memory.dreams.allDropped")}</div>
+            </Show>
             <Show when={props.state === "held" && d.hold_reason}>
                 <div class="dreams-row-hold">
                     {hold()
