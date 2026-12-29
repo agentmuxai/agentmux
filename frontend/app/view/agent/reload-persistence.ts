@@ -121,6 +121,8 @@ export function getStashedDraft(blockId: string): string {
 }
 
 export function setStashedDraft(blockId: string, text: string): void {
+    // Every key pressed on a recalled message asks for this: the text is long and unchanged.
+    if (stashes.get(blockId) === text) return;
     stashes.set(blockId, text);
     writeSession(STASH_KEY + blockId, text || undefined);
 }

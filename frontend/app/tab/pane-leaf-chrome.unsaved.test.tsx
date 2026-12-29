@@ -10,13 +10,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NodeModel } from "@/layout/index";
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
+import { atlasPaneTab } from "@/app/view/atlas/atlas";
 import { dronePaneTab } from "@/app/view/drone/drone";
 import { kanbanPaneTab } from "@/app/view/kanban/kanban";
 import { memoryPaneTab } from "@/app/view/memory/memory";
 import { swarmPaneTab } from "@/app/view/swarm/swarm";
 import { stubPaneTab } from "@/app/block/pane-tab-test-utils";
 
-[dronePaneTab, kanbanPaneTab, memoryPaneTab, swarmPaneTab, stubPaneTab("help", {})].forEach((tab) => registerPaneTab(tab));
+[atlasPaneTab, dronePaneTab, kanbanPaneTab, memoryPaneTab, swarmPaneTab, stubPaneTab("help", {})].forEach((tab) => registerPaneTab(tab));
 
 const metaSignals = new Map<string, ReturnType<typeof createSignal<{ meta: { view: string } }>>>();
 const metaOf = (id: string) => {
@@ -88,7 +89,7 @@ function pane(view: string, tabs: 1 | 2) {
 
 const type = (field: HTMLInputElement, value: string) => fireEvent.input(field, { target: { value } });
 
-describe.each(["kanban", "swarm", "memory", "drone"])("a %s tab with typed text", (view) => {
+describe.each(["kanban", "swarm", "atlas", "memory", "drone"])("a %s tab with typed text", (view) => {
     it("has it still after another tab of the pane was looked at", () => {
         const tab = pane(view, 2);
         type(tab.field()!, "half written");

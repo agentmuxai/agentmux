@@ -97,6 +97,16 @@ describe("looking back with a message half written", () => {
         expect(sends(sent, DRAFT)).toBe(1);
     });
 
+    it("is written to the store once, however much the shown message is edited", () => {
+        const { ta } = typed();
+        up(ta);
+        const written = vi.spyOn(Storage.prototype, "setItem");
+        for (const text of ["an older message,", "an older message, a", "an older message, ag", "an older message, aga"]) type(ta, text);
+        const stashWrites = written.mock.calls.filter(([key]) => key.startsWith("agentmux:composer-stash:"));
+        written.mockRestore();
+        expect(stashWrites).toHaveLength(1);
+    });
+
     it("is stored apart only once the sent message shown is edited", () => {
         const { ta, blockId } = typed();
         up(ta);
