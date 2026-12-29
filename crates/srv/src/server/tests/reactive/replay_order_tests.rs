@@ -99,6 +99,9 @@ fn play(store: &Arc<Store>, tier: &str, window: i64, start: i64, order: &[Event]
                 // Dropped as a copy, or left to be looked at again: either way it is not delivered now.
                 let dropped = claim.as_ref().is_some_and(|c| c.redelivery || c.wait.is_some());
                 let proven = *verdict(&mut copy) == Some(true) && !dropped;
+                if tier == "lan" && fresh && (taken_as_proven || under_way.iter().any(|(_, proven)| *proven)) {
+                    assert!(dropped, "{tier}: a proven message was let in a second time at step {at} of {order:?}");
+                }
                 if proven {
                     assert!(fresh, "{tier}: a signature that is not fresh proved its sender at step {at} of {order:?}");
                     assert!(

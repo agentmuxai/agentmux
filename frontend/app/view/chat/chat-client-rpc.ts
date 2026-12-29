@@ -5,6 +5,7 @@
 // The wire and the pane's own types differ in small ways (a missing value is null on the wire and absent in the pane; a
 // reaction names its people by key), and this file is where they meet.
 
+import { isConnectionLost } from "@/app/store/connection-lost";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -83,7 +84,7 @@ function conversationFromWire(wire: WireConversation, me: ChatPrincipal | null =
 /** What a failed call's message says when srv turned it down, as opposed to a call that did not get through (EC-TIME and the like). */
 function refusalOf(error: unknown): ChatRefusal | null {
     const message = error instanceof Error ? error.message : String(error);
-    return /^EC-/.test(message) ? null : new ChatRefusal(message);
+    return /^EC-/.test(message) || isConnectionLost(message) ? null : new ChatRefusal(message);
 }
 
 /** Runs a call whose refusal the pane shows: srv's reason comes back as a ChatRefusal, any other failure as it was. */

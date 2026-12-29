@@ -19,6 +19,7 @@ pub mod restart_acp;
 pub mod rollback;
 pub mod signature;
 pub mod signed_source;
+mod terminal_work;
 pub mod unpack;
 pub mod unsaved_files;
 

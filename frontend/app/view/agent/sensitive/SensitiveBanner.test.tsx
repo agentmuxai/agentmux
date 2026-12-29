@@ -358,4 +358,36 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         unmount();
         expect(handlers.has("sensitive:pending")).toBe(false);
     });
+
+    it("a veto that did not get through says so on its row", async () => {
+        decide.mockRejectedValue(new Error("the backend went away"));
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Don't upgrade"));
+        await flush();
+        expect(screen.getByText(/“Don't upgrade” didn't go through\. Press it again\. \(the backend went away\)/)).toBeTruthy();
+    });
+
+    it("waits a few seconds for a veto, then says there is no answer yet", async () => {
+        decide.mockRejectedValue(new Error("EC-TIME: timeout waiting for response"));
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Don't upgrade"));
+        await flush();
+        expect(decide.mock.calls[0][2]).toEqual({ timeout: 5_000 });
+        expect(screen.getByText(/No answer to “Don't upgrade” yet\. Press it again\./)).toBeTruthy();
+    });
+
+    it("drops the lost-press line once the row says the veto is being recorded", async () => {
+        decide.mockRejectedValue(new Error("EC-TIME: timeout waiting for response"));
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Don't upgrade"));
+        await flush();
+        expect(screen.getByText(/Press it again\./)).toBeTruthy();
+        handlers.get("sensitive:pending")!(pending("r1", { status: "vetoed" }));
+        await flush();
+        expect(screen.getByText(/being recorded/)).toBeTruthy();
+        expect(screen.queryByText(/Press it again|No answer/)).toBeNull();
+    });
 });

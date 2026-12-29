@@ -9,9 +9,10 @@
 import { join } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const ui = sass.compile(join(__dirname, "../../../element/ui/ui.scss")).css;
 const settings = sass.compile(join(__dirname, "../settings.scss")).css;
 const approval = sass.compile(join(__dirname, "widget-approval.scss")).css;

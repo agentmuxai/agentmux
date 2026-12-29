@@ -350,6 +350,8 @@ impl PersistentSubprocessController {
             };
             if leftovers {
                 self.respawn_once_for_leftover_queue(retry_config);
+            } else {
+                self.close_restart_window_after_failed_start();
             }
             return;
         }

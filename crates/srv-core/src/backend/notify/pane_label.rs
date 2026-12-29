@@ -49,7 +49,7 @@ fn last_segment(path: &str) -> Option<String> {
 
 /// One line: bidi-override characters removed, control characters turned into
 /// spaces, whitespace collapsed, cut at `max` characters.
-fn one_line(raw: &str, max: usize) -> String {
+pub(crate) fn one_line(raw: &str, max: usize) -> String {
     let cleaned: String = raw.chars().filter(|c| !is_bidi_control(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect();
     let line = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out: String = line.chars().take(max).collect();

@@ -62,7 +62,7 @@
 pub mod carry_forward;
 pub(crate) mod carry_missed;
 mod carry_record;
-pub(crate) mod carry_started;
+pub mod carry_started;
 pub mod m0002_block_zones_v1;
 pub mod m0003_template_sessions_v1;
 pub mod m0007_agents_consolidate;

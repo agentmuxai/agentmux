@@ -301,7 +301,10 @@ impl PersistentSubprocessController {
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
             let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
-            if !joined {
+            if joined {
+                // Under `inner` still, so the turn can't end before this is known.
+                self.health_monitor.note_written_into_pass();
+            } else {
                 crate::backend::reactive::held_notes::hold(&self.block_id, key, text);
             }
             joined
@@ -482,6 +485,7 @@ impl PersistentSubprocessController {
             // The restart token, set in the acquisition that commits the
             // restart: nothing later may re-arm it after a Stop cleared it.
             inner.config_restart_generation = Some(generation);
+            inner.stop_watch.restart_under_way = true;
         }
         Some(apply_deferred_restart)
     }

@@ -33,7 +33,8 @@ pub(super) fn run_for_version(data_dir: &Path, home: &Path, shared_store_path: &
     // the new version without the user's data. Failing leaves this version
     // without an objects.db, so the next start asks for preparation again.
     match crate::migrations::carry_forward::try_from_previous_version(&data_dir.join("db"), version) {
-        // A Headless's update can be undone for some minutes: its copy stays provisional until it has served.
+        // An update can be undone for some minutes: a Headless's copy stays provisional until it has served. A desktop's
+        // becomes provisional with its first start (`carry_started`).
         Ok(Some(_)) if crate::registry::shared_guard::prepares_for_headless() => crate::migrations::carry_forward::make_provisional(data_dir),
         Ok(_) => {}
         Err(e) => {
