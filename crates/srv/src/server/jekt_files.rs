@@ -20,6 +20,11 @@ use super::agent_handlers::turn_steps::rehome_for_container;
 use super::lan_retry::{self, Reach};
 use std::sync::Arc;
 
+mod body;
+#[cfg(test)]
+use body::store_files;
+use body::{read_files, read_past_copy};
+
 /// Why a request's files can't be accepted at all, before anything is
 /// delivered: they're malformed, the msgid doesn't bind them, or they
 /// would have to come from another instance. The text is for the sender.
@@ -602,7 +607,9 @@ pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
         Err(answer) => return answer,
     };
     if replay.is_redelivery() {
-        return already_delivered(&req); // sent again by a sender that did not hear how it ended: not delivered again
+        // Sent again by a sender that did not hear how it ended: not delivered again.
+        read_past_copy(&req, reader).await;
+        return already_delivered(&req);
     }
     req.route_unsigned_target();
     resolve_transcript_request_tier_fields(&state.mstore, &mut req);
@@ -669,124 +676,6 @@ pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
         release(&msgid);
     }
     with_count(serde_json::to_value(&resp).unwrap_or_default(), &req)
-}
-
-/// Take the jekt's files off the body: into the store, or (`withheld`) read
-/// past unstored. `Err` says why the message is refused.
-async fn read_files<R: tokio::io::AsyncRead + Unpin>(
-    reader: &mut R,
-    files: &[jekt_files::JektFile],
-    tier: &str,
-    derive: bool,
-    withheld: bool,
-) -> Result<(), String> {
-    if withheld {
-        // Same machine, full key: read past the files unstored, so the
-        // sender gets this answer rather than a reset connection.
-        let total = files.iter().fold(0u64, |sum, f| sum.saturating_add(f.size));
-        let mut rest = tokio::io::AsyncReadExt::take(reader, total);
-        let _ = tokio::io::copy(&mut rest, &mut tokio::io::sink()).await;
-        return Ok(());
-    }
-    match attachments::get() {
-        Some(svc) => store_files(&svc, files, reader, tier, derive).await,
-        None => Ok(()),
-    }
-}
-
-/// A file in `incoming/` that is removed when dropped, unless taken.
-struct PartFile(Option<std::path::PathBuf>);
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// How long to wait for a byte after the last file before taking the body as ended.
-const TRAILING_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
-
-/// Stream each file into the store, keeping the ones whose bytes match
-/// their hash and size. A file that doesn't is dropped, and the list says it
-/// didn't arrive; a stream that ends early leaves the rest missing.
-///
-/// Held to the limits of `tier` here as well as by the caller's manifest
-/// check: nothing is created for a file whose declared size, or the running
-/// total of the message, is over them, and a body that goes on after the last
-/// file is refused. At most the declared bytes of a file are ever written, and
-/// a partial file is removed.
-///
-/// With `derive` unset (the sender is not proven) a file is stored as it
-/// arrived and nothing is read from it: no type sniffing, preview or text.
-async fn store_files<R: tokio::io::AsyncRead + Unpin>(
-    svc: &std::sync::Arc<attachments::Service>,
-    files: &[jekt_files::JektFile],
-    reader: &mut R,
-    tier: &str,
-    derive: bool,
-) -> Result<(), String> {
-    use sha2::Digest;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    jekt_files::check_tier_limits(files, tier)?;
-    let (per_file, per_jekt) = jekt_files::tier_limits(tier).unwrap_or((0, 0));
-    let mut stored = 0u64;
-    for f in files {
-        if f.size > per_file || f.size > per_jekt.saturating_sub(stored) {
-            return Err("more bytes than the limits allow were declared".to_string());
-        }
-        stored += f.size;
-        let tmp = svc.store().new_incoming_path();
-        // Removes the partial file even when the copy is dropped mid-read
-        // (the transfer's deadline); kept only once the store has it.
-        let mut guard = PartFile(Some(tmp.clone()));
-        let copied = async {
-            let mut out = tokio::fs::File::create(&tmp).await?;
-            let mut hasher = sha2::Sha256::new();
-            let mut left = f.size;
-            let mut buf = vec![0u8; 64 * 1024];
-            while left > 0 {
-                let want = buf.len().min(left as usize);
-                let n = reader.read(&mut buf[..want]).await?;
-                if n == 0 {
-                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "cut short"));
-                }
-                hasher.update(&buf[..n]);
-                out.write_all(&buf[..n]).await?;
-                left -= n as u64;
-            }
-            out.flush().await?;
-            Ok::<_, std::io::Error>(hex::encode(hasher.finalize()))
-        }
-        .await;
-        match copied {
-            Ok(sha) if sha == f.sha256 => {
-                let placed = if derive {
-                    svc.commit_upload(tmp.clone(), sha, f.name.clone()).await.map(|_| ())
-                } else {
-                    svc.store_undecoded(tmp.clone(), sha, f.name.clone()).await
-                };
-                match placed {
-                    Ok(()) => guard.0 = None,
-                    Err(e) => tracing::warn!(file = %f.name, error = %e.message, "jekt files: received file not stored"),
-                }
-            }
-            Ok(_) => tracing::warn!(file = %f.name, "jekt files: received bytes don't match their hash"),
-            Err(e) => {
-                tracing::warn!(file = %f.name, error = %e, "jekt files: transfer cut short");
-                return Ok(());
-            }
-        }
-    }
-    // The body ends with the last file: a byte after it was not declared.
-    let mut extra = [0u8; 1];
-    if let Ok(Ok(n)) = tokio::time::timeout(TRAILING_WAIT, reader.read(&mut extra)).await {
-        if n > 0 {
-            return Err("more bytes were sent than the message declared".to_string());
-        }
-    }
-    Ok(())
 }
 
 /// Whether a same-machine candidate can take this jekt: any can take a text
