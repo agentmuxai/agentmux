@@ -308,6 +308,10 @@ fn nudge_for(mstore: &Arc<Store>, identity: &Store, block_id: &str, agent: &Agen
     if before.person_waits {
         return None;
     }
+    // Something already started the agent, so there is nothing to tell it into: a reset's holds end before its wake.
+    if crate::backend::agent_state::in_turn(mstore, block_id) {
+        return None;
+    }
     let held = mstore.jekt_held_targets().unwrap_or_default();
     if !agent.uid.is_empty() && (before.held.contains(&agent.uid) || held.iter().any(|t| *t == agent.uid)) {
         return None;
@@ -419,6 +423,24 @@ mod tests {
             let before = clear_failure(&store, &bus, &block, 5_000).expect("due");
             assert_eq!(nudge_for(&store, &identity, &block, &agent(), &before), None, "{title}");
         }
+    }
+
+    #[test]
+    fn an_agent_already_in_a_turn_is_told_nothing() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let identity = Store::open_in_memory().unwrap();
+        let bus = Arc::new(EventBus::new());
+        let block = block_with(&store, limit(Some(5_000)));
+        let before = clear_failure(&store, &bus, &block, 5_000).expect("due");
+        crate::backend::agent_state::test_support::register_stub(
+            &block,
+            crate::backend::blockcontroller::BLOCK_CONTROLLER_PERSISTENT,
+            crate::backend::blockcontroller::STATUS_RUNNING,
+            true,
+        );
+        let told = nudge_for(&store, &identity, &block, &agent(), &before);
+        crate::backend::blockcontroller::delete_controller(&block);
+        assert_eq!(told, None);
     }
 
     #[test]

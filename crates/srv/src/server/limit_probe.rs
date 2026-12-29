@@ -31,11 +31,10 @@ pub(super) const PROBE_EVERY_MS: u64 = 15 * 60 * 1000;
 pub(super) const PROBE_NOTE: &str =
     "[AgentMux] A message for you is waiting while your account was out of quota. Reply with the single word: ok";
 
-/// What an agent is asked by the check AgentMux starts by itself (`account_episodes::early_lift`). A turn that runs
-/// is the agent carrying on: no second note follows it.
-const LIFT_NOTE: &str = "[AgentMux] Checking whether your account's usage limit was lifted early. If you can read \
-    this, it was. Your last step may not have finished: check git status and your PR first, then carry on. With \
-    nothing to carry on, reply with the single word: ok";
+/// What an agent is asked by the check AgentMux starts by itself (`account_episodes::early_lift`). The turn is kept
+/// to one word, so the account's other agents are cleared as soon as it ends; the carry-on note follows it.
+const LIFT_NOTE: &str = "[AgentMux] Checking whether your account's usage limit was lifted early. Reply with the \
+    single word: ok";
 
 /// How long after it started a probe's turn is taken to still be running.
 const PROBE_WINDOW_MS: u64 = 10 * 60 * 1000;
@@ -149,8 +148,16 @@ pub(super) fn check_now(block_id: &str, now_ms: u64) -> Check {
 /// or already runs.
 pub(super) fn check_lifted(mstore: &Store, block_id: &str, now_ms: u64) -> bool {
     let unavailable = crate::backend::agent_state::unavailable_of_block(mstore, None, block_id, now_ms);
-    unavailable.is_some_and(|u| super::person_hold::is_kept_for_check(&u))
-        && !matches!(start_turn(block_id, LIFT_NOTE, now_ms), Check::NotStarted(_))
+    if !unavailable.is_some_and(|u| super::person_hold::is_kept_for_check(&u)) {
+        return false;
+    }
+    // Marked before the turn starts, so its end and its failure are known for a check's.
+    crate::backend::limit_evidence::check_started(block_id, mstore);
+    let started = !matches!(start_turn(block_id, LIFT_NOTE, now_ms), Check::NotStarted(_));
+    if !started {
+        crate::backend::limit_evidence::check_not_started(block_id);
+    }
+    started
 }
 
 fn start_turn(block_id: &str, note: &str, now_ms: u64) -> Check {

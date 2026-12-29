@@ -4,8 +4,8 @@
 //! A limit lifted before its reset (the person reset their usage, or the plan was raised) says nothing by
 //! itself. A clean turn on the account clears its panes (`limit_evidence`), but when every agent on it is
 //! limited there is no turn to be clean. So now and then AgentMux starts one check on one limited agent of
-//! the account (`limit_probe::check_lifted`): a turn that runs clears the limit and is that agent carrying
-//! on, and one that fails leaves things as they were. It needs an agent that is running: one a restart left
+//! the account (`limit_probe::check_lifted`): a turn that runs clears the limit, and that agent is then told
+//! to carry on as the others are; one that fails leaves things as they were, and nobody is told of it. It needs an agent that is running: one a restart left
 //! stopped over its limit waits for the reset.
 
 use std::collections::{BTreeMap, HashMap};

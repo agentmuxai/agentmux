@@ -16,7 +16,7 @@
 //! The scan is a map lookup unless some account has a stored limit: [`note_limited_blocks`] records
 //! the accounts when a limit is stored and at start.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::agents::failure::{AgentFailure, FailureClass, ROUTE_CREDITS_TITLE};
@@ -31,6 +31,42 @@ pub const GRACE_MS: u64 = 30_000;
 
 /// The accounts with a pane whose stored failure is a usage limit.
 static LIMITED_ACCOUNTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// The panes whose turn is a check AgentMux started by itself: when it began, and the pane as it was then.
+static CHECKING: Mutex<Option<HashMap<String, (u64, super::limit_wake::Before)>>> = Mutex::new(None);
+/// How long after it started a check's turn may still be running.
+const CHECK_WINDOW_MS: u64 = 10 * 60 * 1000;
+/// How long after a check worked its agent is told to carry on: by then the check's turn has ended, and what was held
+/// for the agent has started one of its own.
+const AFTER_CHECK_MS: u64 = 5_000;
+
+/// A check is about to start on `block_id` (`account_episodes::early_lift`). BLOCKING.
+pub fn check_started(block_id: &str, store: &Store) {
+    let before = super::limit_wake::before_clearing(store, block_id);
+    let began = agentmux_common::time::now_ms_u64();
+    CHECKING.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(block_id.to_string(), (began, before));
+}
+
+/// It could not be started.
+pub fn check_not_started(block_id: &str) {
+    if let Some(checking) = CHECKING.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        checking.remove(block_id);
+    }
+}
+
+/// Whether the turn of `block_id` is such a check: one that finds the limit still there is not the agent stopping.
+pub(crate) fn is_checking(block_id: &str) -> bool {
+    let now_ms = agentmux_common::time::now_ms_u64();
+    let checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    checking.as_ref().and_then(|c| c.get(block_id)).is_some_and(|(began, _)| now_ms.saturating_sub(*began) < CHECK_WINDOW_MS)
+}
+
+/// The pane as it was before its check, once: for the clean turn that says the check worked.
+fn take_check(block_id: &str) -> Option<super::limit_wake::Before> {
+    let now_ms = agentmux_common::time::now_ms_u64();
+    let taken = CHECKING.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(block_id);
+    taken.filter(|(began, _)| now_ms.saturating_sub(*began) < CHECK_WINDOW_MS).map(|(_, before)| before)
+}
 
 /// Told the account of every turn that ends clean, for what is kept about an account outside its panes.
 static ON_CLEAN: OnceLock<fn(&str)> = OnceLock::new();
@@ -122,6 +158,10 @@ pub(crate) fn plan(blocks: &[Block], account: &str, clean_block: &str, now_ms: u
 /// stored limit. BLOCKING.
 pub fn clean_turn(block_id: &str, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) -> usize {
     super::agent_state::clear_launch_mark(block_id, mstore, event_bus);
+    // A check that worked: its agent carries on, as the account's others are told to below.
+    if let Some(before) = take_check(block_id) {
+        super::limit_wake::nudge_after(block_id, AFTER_CHECK_MS, before);
+    }
     let Some(store) = mstore else { return 0 };
     if let Some(hook) = ON_CLEAN.get() {
         if let Some(account) = store.get::<Block>(block_id).ok().flatten().as_ref().and_then(account_of) {
@@ -249,6 +289,22 @@ mod tests {
         assert!(!stored(&limited), "the account's other pane is no longer limited");
         assert!(stored(&elsewhere), "another account is not spoken for");
         assert_eq!(clean_turn(&ran.oid, &mstore, &bus), 0, "the account is forgotten once nothing on it is limited");
+    }
+
+    #[test]
+    fn a_checks_pane_is_taken_once_and_only_its_own() {
+        let store = Store::open_in_memory().unwrap();
+        let checked = pane(&store, Some("acct-a"), Some(limit(Some(1), None)));
+        let other = pane(&store, Some("acct-a"), Some(limit(Some(1), None)));
+        check_started(&checked.oid, &store);
+        assert!(is_checking(&checked.oid));
+        assert!(!is_checking(&other.oid));
+        assert!(take_check(&other.oid).is_none());
+        assert!(take_check(&checked.oid).is_some());
+        assert!(take_check(&checked.oid).is_none(), "one note for one check");
+        check_started(&other.oid, &store);
+        check_not_started(&other.oid);
+        assert!(!is_checking(&other.oid));
     }
 
     #[test]
