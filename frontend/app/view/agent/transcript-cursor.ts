@@ -150,7 +150,19 @@ export class TranscriptCursor {
         ownEchoesDropped: 0,
     };
 
+    private idle?: () => void;
+
     constructor(private readonly deps: TranscriptCursorDeps) {}
+
+    /** Whether records still wait to be placed: held, not yet settled, or behind a read. */
+    busy(): boolean {
+        return this.draining || this.queue.length > 0;
+    }
+
+    /** `cb` runs after each pass that leaves nothing waiting, whether or not it placed anything. */
+    whenIdle(cb: () => void): void {
+        this.idle = cb;
+    }
 
     /** The pinned position, for tests and diagnostics. */
     position(): Readonly<CursorPin> | null {
@@ -287,6 +299,7 @@ export class TranscriptCursor {
             this.batching = false;
         }
         this.draining = false;
+        if (this.queue.length === 0) this.idle?.();
     }
 
     /** Sends the waiting records on now: at the end of a pass, and before anything that must not overtake them. */

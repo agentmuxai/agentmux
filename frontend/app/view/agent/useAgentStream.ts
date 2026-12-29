@@ -419,7 +419,7 @@ export function useAgentStream({
                 level === "warn" ? console.warn(`[useAgentStream] ${message}`) : console.debug(`[useAgentStream] ${message}`),
         });
         const unregisterCursorStats = agentPerfStore.registerTranscriptCursor(blockId, cursor.stats);
-        const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg), () => cursor.release()); // once per frame, stream-inbox.ts
+        const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg), cursor); // once per frame, stream-inbox.ts
         releaseCursorWhenShown(cursor, cursorHold, offScreen);
         const stopWaiting = waitForHistory(cursor, transcriptSettle);
 
