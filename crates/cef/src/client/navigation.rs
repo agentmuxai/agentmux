@@ -150,9 +150,8 @@ fn try_show_resolved_window(state: &Arc<AppState>, label: &str) -> bool {
                 "[startup-paint] Views reports visible but native HWND is hidden at gate-fire — showing anyway (issue #3028)"
             );
         }
-        let unasked = crate::ui_tasks::floater_focus::show_window(label, &window);
-        // On macOS asking for the page's focus makes its window key, which an agent's floating pane must not.
-        if let Some(host) = browser.host().filter(|_| !(cfg!(target_os = "macos") && unasked)) {
+        crate::ui_tasks::floater_focus::show_window(label, &window);
+        if let Some(host) = browser.host() {
             host.set_focus(1);
         }
     }
@@ -526,12 +525,10 @@ fn native_window_visible(_state: &std::sync::Arc<crate::state::AppState>, _label
 /// — matches the pre-existing "can't gate safely on an unknown label"
 /// fallback (immediate show, every platform).
 ///
-/// `state`/`label` are only read inside the `#[cfg(any(target_os = "linux",
-/// target_os = "windows"))]` branch below — unused on macOS, hence the
-/// `allow`. See `docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`
-/// §6 for why macOS is deliberately not included here: it needs its own
-/// live-verified pass, not a blind extension of the Linux/Windows cfg gate.
-#[cfg_attr(target_os = "macos", allow(unused_variables))]
+/// macOS takes no paint gate and shows here. See
+/// `docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`
+/// §6 for why: it needs its own live-verified pass, not a blind extension of
+/// the Linux/Windows cfg gate.
 fn reveal_top_level_window(
     state: &std::sync::Arc<crate::state::AppState>,
     label: Option<&str>,
@@ -584,11 +581,17 @@ fn reveal_top_level_window(
     // `signal_windows_splash_dismiss`'s doc comment).
     #[cfg(target_os = "windows")]
     signal_windows_splash_dismiss();
-    window.show();
-    if let Some(b) = browser {
-        if let Some(host) = b.host() {
-            host.set_focus(1);
+    // An agent's cold floating pane is ordered in without the key on macOS, and asking for its page's focus would
+    // make its window key after all.
+    let unasked = match label {
+        Some(label) => crate::ui_tasks::floater_focus::show_window(label, window),
+        None => {
+            window.show();
+            false
         }
+    };
+    if let Some(host) = browser.and_then(|b| b.host()).filter(|_| !unasked) {
+        host.set_focus(1);
     }
 }
 
