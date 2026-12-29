@@ -1456,31 +1456,6 @@ impl AcpController {
     }
 }
 
-/// The pane note key for "the model this agent was asked to run is not one its harness offers".
-pub(super) const MODEL_FALLBACK_NOTE_KEY: &str = "harness-model-fallback";
-
-/// The warning to hold in the pane when the model the pane asks for is not one the harness lists: the
-/// harness runs its own instead, silently otherwise. How a local provider the harness left out (an
-/// Ollama one without its `apiKey`, say) looked like success while the agent ran a hosted model (#49470).
-fn model_fallback_warning(choice: &serde_json::Value, options: &harness_options::Options) -> Option<String> {
-    let asked = choice.get("model").and_then(|v| v.as_str()).map(str::trim).filter(|m| !m.is_empty())?;
-    let select = options.model.as_ref()?;
-    // The harness already runs the asked model (or one a retired id maps to), even if its list leaves that model out:
-    // nothing was replaced.
-    if select.resolve_value(asked).is_some() || select.current == asked {
-        return None;
-    }
-    let name_of = |value: &str| select.choices.iter().find(|c| c.value == value).map_or_else(|| value.to_string(), |c| c.name.clone());
-    let mut listed: Vec<String> = select.choices.iter().map(|c| c.name.clone()).collect();
-    let more = listed.len().saturating_sub(12);
-    listed.truncate(12);
-    let listed = if more > 0 { format!("{} and {more} more", listed.join(", ")) } else { listed.join(", ") };
-    Some(format!(
-        "This agent is set to run {asked}, but its harness does not list that model and is running {} instead. It lists: {listed}. A local provider (such as Ollama) is left out of a harness's model list when its own configuration is incomplete.",
-        name_of(&select.current)
-    ))
-}
-
 #[path = "acp_quota.rs"]
 mod quota;
 
@@ -1492,7 +1467,7 @@ mod dsh_key_note;
 
 #[path = "acp_model_report.rs"]
 mod model_report;
-use model_report::model_the_harness_reports;
+use model_report::{model_fallback_warning, model_the_harness_reports, MODEL_FALLBACK_NOTE_KEY};
 #[cfg(test)]
 use model_report::model_of_config_options;
 
