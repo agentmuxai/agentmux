@@ -131,6 +131,17 @@ type PendingShellCreate = { node: ShellNode };
 type PendingShellChunk = { shellId: string; chunk: ToolLogChunk };
 type PendingShellExit = { shellId: string; status: ShellNode["status"]; exitCode: number; exitedAt: number };
 
+/**
+ * Who may still hold the rows a call's output belongs to: the transcript cursor, of a hidden pane or behind a read.
+ * The reducer drops a line whose row is not there, so the flush places what it can first and keeps the rest of the
+ * output until nothing is waiting.
+ */
+export interface RowHolder {
+    release(): void;
+    busy(): boolean;
+    whenIdle(cb: () => void): void;
+}
+
 export interface StreamFlushQueue {
     /**
      * Queue a brand-new document node for the next flush. Does NOT itself
@@ -166,11 +177,8 @@ export interface StreamFlushQueue {
      * queues and no-ops, so no empty StreamFlushObserved is ever dispatched.
      */
     flushNow(): void;
-    /**
-     * `place` runs before a flush that writes a command's output or a shell. The rows those belong to may still be held
-     * (a hidden pane's cursor), and the reducer drops a line whose row is not there.
-     */
-    placeRowsFirst?(place: () => void): void;
+    /** `rows` holds records still to be placed. A call's output and a shell are written after them (`RowHolder`). */
+    holdLinesFor?(rows: RowHolder): void;
     /** Cancel any in-flight RAF and clear every pending queue (nodes, chunks, shell state). Used by the truncate-reset path. */
     resetAll(): void;
     /**
@@ -308,37 +316,37 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
     let pendingShellChunks: PendingShellChunk[] = [];
     let pendingShellExits: PendingShellExit[] = [];
     const schedulerId = `${model.blockId}#${++queueSeq}`;
-    let placeRows: (() => void) | undefined;
+    let rows: RowHolder | undefined;
     let placing = false;
+    /** Output kept back by the last flush, for rows not yet placed. */
+    let waiting = false;
 
     function flushPendingNodes() {
-        if (!placing && placeRows && pendingChunks.length + pendingShellCreates.length + pendingShellChunks.length + pendingShellExits.length > 0) {
+        if (!placing && rows && pendingChunks.length + pendingShellCreates.length + pendingShellChunks.length + pendingShellExits.length > 0) {
             placing = true;
             try {
-                placeRows();
+                rows.release();
             } finally {
                 placing = false;
             }
         }
-        // A flush made while placing writes rows only: the lines follow them, in the flush that asked for them.
-        if (placing && pendingNew.length === 0 && pendingUpdates.length === 0) return;
-        if (pendingNew.length === 0 && pendingUpdates.length === 0 && pendingChunks.length === 0
+        // A flush made while placing (a turn's end) leaves the output: its row may be among those still to come.
+        waiting = pendingChunks.length > 0 && (placing || !!rows?.busy());
+        const batchChunks = waiting ? [] : pendingChunks;
+        if (pendingNew.length === 0 && pendingUpdates.length === 0 && batchChunks.length === 0
             && pendingShellCreates.length === 0 && pendingShellChunks.length === 0 && pendingShellExits.length === 0) return;
 
         const batchNew = pendingNew;
         const batchUpdates = pendingUpdates;
-        const batchChunks = placing ? [] : pendingChunks;
-        const batchShellCreates = placing ? [] : pendingShellCreates;
-        const batchShellChunks = placing ? [] : pendingShellChunks;
-        const batchShellExits = placing ? [] : pendingShellExits;
+        const batchShellCreates = pendingShellCreates;
+        const batchShellChunks = pendingShellChunks;
+        const batchShellExits = pendingShellExits;
         pendingNew = [];
         pendingUpdates = [];
-        if (!placing) {
-            pendingChunks = [];
-            pendingShellCreates = [];
-            pendingShellChunks = [];
-            pendingShellExits = [];
-        }
+        if (!waiting) pendingChunks = [];
+        pendingShellCreates = [];
+        pendingShellChunks = [];
+        pendingShellExits = [];
 
         writeBatch(model, { batchNew, batchUpdates, batchChunks, batchShellCreates, batchShellChunks, batchShellExits });
     }
@@ -362,8 +370,11 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
         pushShellChunk(shellId, chunk) { pendingShellChunks.push({ shellId, chunk }); },
         pushShellExit(shellId, status, exitCode, exitedAt) { pendingShellExits.push({ shellId, status, exitCode, exitedAt }); },
         scheduleFlush,
-        placeRowsFirst(place) {
-            placeRows = place;
+        holdLinesFor(holder) {
+            rows = holder;
+            holder.whenIdle(() => {
+                if (waiting) scheduleFlush();
+            });
         },
         flushNow() {
             // Withdraw the pending request too (not just rely on its

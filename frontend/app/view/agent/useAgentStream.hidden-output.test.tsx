@@ -14,11 +14,14 @@ vi.mock("@/app/store/ws", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/store/ws")>()),
     sendRawRpcMessage: () => {},
 }));
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: new Proxy({}, { get: () => async () => [] }) }));
+const pane = vi.hoisted(() => ({ visibility: "hidden", readRange: async (): Promise<unknown> => ({ lines: [] }) }));
+vi.mock("@/app/store/rpc-api", () => ({
+    RpcApi: new Proxy({}, { get: (_t, name) => (name === "BlockfileReadRangeCommand" ? () => pane.readRange() : async () => []) }),
+}));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/block/pane-tab-visibility", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/app/block/pane-tab-visibility")>()),
-    usePaneTabVisibility: () => () => "hidden",
+    usePaneTabVisibility: () => () => pane.visibility,
 }));
 
 import { registerPane, unregisterPane } from "@/app/store/agent-pane-registration";
@@ -31,12 +34,13 @@ const BLOCK = "hidden-output";
 const LINES = 40;
 
 const send = (event: string, data: object) => handleMuxEvent({ event, scopes: [`block:${BLOCK}`], data } as any);
-const record = (frame: object) =>
+const record = (frame: object, line?: number) =>
     send("blockfile", {
         zoneid: BLOCK,
         filename: "output",
         fileop: "append",
         data64: Buffer.from(JSON.stringify(frame) + "\n").toString("base64"),
+        ...(line === undefined ? {} : { pos: [{ stream: `b:${BLOCK}`, gen: "g1", line, lines: line + 1 }] }),
     });
 const call = {
     type: "assistant",
@@ -52,6 +56,7 @@ describe("a command's output in a hidden tab", () => {
             toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"],
         });
         vi.spyOn(performance, "now").mockImplementation(() => Date.now() - 1_799_999_000_000);
+        pane.visibility = "hidden";
         __resetStreamSchedulerForTests();
         setKeepAliveBlockDormant(BLOCK, true);
     });
@@ -130,5 +135,43 @@ describe("a command's output in a hidden tab", () => {
         }
         vi.advanceTimersByTime(HIDDEN_DELAY_MS * 4);
         expect(lines(model)).toEqual(all);
+    });
+
+    // The turn's end is among the records the pane holds, and a shell's row is already waiting to be written.
+    it("leaves the turn done when a shell opened beside its end", () => {
+        const model = mount();
+        model.dispatchPane({ type: "TurnStart", at: Date.now(), content: "Q" });
+        record(call);
+        vi.advanceTimersByTime(HIDDEN_DELAY_MS * 4);
+        send("shell_node_create", { shell_id: "s1", cmd: "sleep 1", title: "background", timestamp: Date.now() });
+        record({ type: "result", subtype: "success", duration_ms: 1_000, num_turns: 1 });
+        outputLine(0); // hands the turn's end on to the cursor, which holds it
+        vi.advanceTimersByTime(HIDDEN_DELAY_MS * 4);
+        expect(model.document().some((n) => n.type === "shell")).toBe(true);
+        expect(model.state.turnPhase.kind).toBe("Done");
+    });
+
+    // The call's row is behind a read of the lines the pane missed, so it cannot be placed when the flush runs.
+    describe.each(["hidden", "active"])("while a gap is read, in a %s tab", (visibility) => {
+        const before = { type: "stderr", text: "before the gap" };
+        const served = { lines: [JSON.stringify({ type: "stderr", text: "in the gap" })], stream: `b:${BLOCK}`, gen: "g1" };
+        it.each([
+            ["brings rows", () => Promise.resolve(served)],
+            ["brings nothing", () => Promise.resolve({ lines: [], stream: `b:${BLOCK}`, gen: "g1" })],
+            ["fails", () => Promise.reject(new Error("gone"))],
+        ])("keeps every line when the read %s", async (_how, answer) => {
+            pane.visibility = visibility;
+            let finish: () => void = () => {};
+            pane.readRange = () => new Promise((resolve, reject) => (finish = () => void answer().then(resolve, reject)));
+            const model = mount();
+            record(before, 0);
+            await vi.advanceTimersByTimeAsync(HIDDEN_DELAY_MS * 2);
+            record(call, 2);
+            for (let i = 0; i < LINES; i++) outputLine(i);
+            await vi.advanceTimersByTimeAsync(HIDDEN_DELAY_MS * 4);
+            finish();
+            await vi.advanceTimersByTimeAsync(HIDDEN_DELAY_MS * 4);
+            expect(lines(model)).toEqual(all);
+        });
     });
 });
