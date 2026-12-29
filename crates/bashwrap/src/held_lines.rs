@@ -14,20 +14,38 @@ use agentmux_common::client_events::ToolChunkKind;
 /// download doesn't push the rest of the output out of the chunks the pane keeps.
 pub(crate) const PREVIEW_EVERY: Duration = Duration::from_millis(500);
 
+/// How long frames may follow each other without a pause before one is shown as it stands, perhaps half written.
+const UNPAUSED_LIMIT: Duration = Duration::from_secs(2);
+
 /// One per stream reader.
 #[derive(Default)]
 pub(crate) struct FramePreview {
     shown: Vec<u8>,
     at: Option<Instant>,
+    unfinished_since: Option<Instant>,
 }
 
 impl FramePreview {
     /// The preview to send now, if any, of the line being redrawn: what is being read (`pending`), or else the frame
     /// held for the next read to overwrite (`held`).
+    ///
+    /// A frame in `pending` with no `\r` after it may be half written (a program can write one in pieces). It is
+    /// shown once it is held after a quiet window, or when no pause has come for [`UNPAUSED_LIMIT`].
     pub(crate) fn due(&mut self, pending: &[u8], held: Option<&[u8]>, now: Instant) -> Option<Vec<u8>> {
-        let line = if pending.is_empty() { held? } else { pending };
+        let line = if pending.is_empty() {
+            self.unfinished_since = None;
+            held?
+        } else {
+            pending
+        };
         if line.first() != Some(&b'\r') && line.last() != Some(&b'\r') {
             return None;
+        }
+        if !pending.is_empty() && line.last() != Some(&b'\r') {
+            let since = *self.unfinished_since.get_or_insert(now);
+            if now.duration_since(since) < UNPAUSED_LIMIT {
+                return None;
+            }
         }
         let frame = line.strip_prefix(b"\r").unwrap_or(line);
         let frame = frame.strip_suffix(b"\r").unwrap_or(frame);
@@ -37,6 +55,7 @@ impl FramePreview {
         }
         self.shown = frame.to_vec();
         self.at = Some(now);
+        self.unfinished_since = None;
         Some([b"\r".as_slice(), frame].concat())
     }
 }
@@ -118,10 +137,24 @@ mod tests {
     #[test]
     fn a_frame_redrawn_either_way_is_shown_behind_a_cr() {
         let now = Instant::now();
-        for line in [&b"\r 45%"[..], b" 45%\r", b"\r 45%\r"] {
+        for line in [&b" 45%\r"[..], b"\r 45%\r"] {
             assert_eq!(FramePreview::default().due(line, None, now), Some(b"\r 45%".to_vec()));
         }
         assert_eq!(FramePreview::default().due(b"", Some(&b"\r 45%"[..]), now), Some(b"\r 45%".to_vec()));
+    }
+
+    #[test]
+    fn a_frame_that_may_be_half_written_waits_for_a_pause_but_not_for_ever() {
+        let start = Instant::now();
+        let mut preview = FramePreview::default();
+        assert_eq!(preview.due(b"\r####", None, start), None);
+        let whole = preview.due(b"", Some(&b"\r####### 34%"[..]), start + Duration::from_millis(50));
+        assert_eq!(whole, Some(b"\r####### 34%".to_vec()));
+        // Frames with no pause between them: one is shown anyway after a while.
+        let busy = start + Duration::from_secs(10);
+        assert_eq!(preview.due(b"\r50%", None, busy), None);
+        assert_eq!(preview.due(b"\r60%", None, busy + UNPAUSED_LIMIT / 2), None);
+        assert_eq!(preview.due(b"\r70%", None, busy + UNPAUSED_LIMIT), Some(b"\r70%".to_vec()));
     }
 
     #[test]
@@ -136,10 +169,11 @@ mod tests {
     fn previews_are_spaced_and_a_frame_is_shown_once() {
         let start = Instant::now();
         let mut preview = FramePreview::default();
-        assert!(preview.due(b"\r1%", None, start).is_some());
-        assert_eq!(preview.due(b"\r2%", None, start + PREVIEW_EVERY / 2), None);
-        assert_eq!(preview.due(b"\r2%", None, start + PREVIEW_EVERY), Some(b"\r2%".to_vec()), "the skipped one, later");
-        assert_eq!(preview.due(b"\r2%", None, start + PREVIEW_EVERY * 3), None);
+        let mut held = |frame: &[u8], after: Duration| preview.due(b"", Some(frame), start + after);
+        assert!(held(b"\r1%", Duration::ZERO).is_some());
+        assert_eq!(held(b"\r2%", PREVIEW_EVERY / 2), None);
+        assert_eq!(held(b"\r2%", PREVIEW_EVERY), Some(b"\r2%".to_vec()), "the skipped one, later");
+        assert_eq!(held(b"\r2%", PREVIEW_EVERY * 3), None);
     }
 
     #[test]
