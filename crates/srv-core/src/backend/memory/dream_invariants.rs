@@ -91,12 +91,25 @@ const SAYS_DONE: [&str; 6] = [
     "this note can be removed",
     "this memory can be deleted",
     "this memory can be removed",
-    "delete this note",
-    "safe to remove this note",
+    " safe to delete this note",
+    " safe to remove this note",
 ];
 
-/// A line that denies the end, puts it off or asks about it says no such thing.
-const NOT_YET: [&str; 13] = [" not ", "cannot", "n't", "never", "no need", "once ", "when ", "after ", "before ", " if ", "until ", "unless ", "?"];
+/// A line that denies the end, puts it off, limits who decides it or asks about it says no such thing.
+const NOT_YET: [&str; 17] = [
+    " not ", "cannot", "n't", "never", "no need", "once ", "when ", "after ", "before ", " if ", "until ", "unless ", "?",
+    "nobody", "no one", " only ", "whether",
+];
+
+/// Whether a line (lowercased, padded) tells its reader to delete the note: "delete this note" opening the line or a
+/// sentence, not inside one that says who may do it or how.
+fn tells_to_delete(low: &str) -> bool {
+    low.match_indices("delete this note").any(|(at, _)| {
+        let lead = low[..at].trim_end();
+        let lead = ["please", "you can"].iter().find_map(|w| lead.strip_suffix(w)).unwrap_or(lead).trim_end();
+        lead.trim_start_matches([' ', '-', '*', '>', '#']).is_empty() || lead.ends_with(['.', '!'])
+    })
+}
 
 /// The `status: done` line of the note's frontmatter. The same words further down are about an item, not the note.
 fn done_in_frontmatter(text: &str) -> Option<&str> {
@@ -111,7 +124,7 @@ fn done_in_frontmatter(text: &str) -> Option<&str> {
 pub fn says_done(text: &str) -> Vec<&str> {
     let said = text.lines().map(str::trim).filter(|line| {
         let low = format!(" {} ", line.to_lowercase().replace("**", "").replace('\u{2019}', "'"));
-        SAYS_DONE.iter().any(|p| low.contains(p)) && !NOT_YET.iter().any(|w| low.contains(w))
+        (SAYS_DONE.iter().any(|p| low.contains(p)) || tells_to_delete(&low)) && !NOT_YET.iter().any(|w| low.contains(w))
     });
     done_in_frontmatter(text).into_iter().chain(said).collect()
 }
@@ -122,8 +135,9 @@ pub fn shrinks(o: &DreamOp) -> bool {
     if o.op != op::REWRITE && o.op != op::MERGE {
         return false;
     }
-    // A note that says it is finished with may be cut down: the checker, or the person, judges what stays.
-    if o.op == op::REWRITE && !says_done(&o.base_text).is_empty() {
+    // A note that says it is finished with may be cut down: the checker, or the person, judges what stays. An index is no
+    // note: a line in it that sounds done speaks of the note it points to.
+    if o.op == op::REWRITE && !is_index(&o.filename) && !says_done(&o.base_text).is_empty() {
         return false;
     }
     // A merge of index files is srv's own union by link target: it keeps every entry by construction and is shorter than

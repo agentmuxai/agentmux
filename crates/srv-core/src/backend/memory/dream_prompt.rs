@@ -18,7 +18,7 @@
 //! - the size of the prompt is counted at the measured rate of memory text (`BYTES_PER_TOKEN_TENTHS`), so the cap is a
 //!   count of real tokens, not a guess that a pass then overruns.
 
-use agentmux_common::redact::redact_secrets_at_word_starts;
+use crate::backend::move_in::secrets::scrub;
 use super::dream_index;
 use super::dream_proposal::{can_be_changed, label, MemoryFile, Source};
 use super::pollination_give::Target;
@@ -368,7 +368,7 @@ fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
     for f in files {
         if !can_be_changed(&f.name) {
             left.push(format!("file omitted: {} (its name is not one AgentMux writes)", f.name));
-        } else if redact_secrets_at_word_starts(&f.text) != f.text {
+        } else if scrub(&f.text).1 {
             left.push(format!("file omitted: {} (it looks like it holds a secret)", f.name));
         } else {
             read.push(f);
@@ -384,7 +384,7 @@ fn sendable<'a>(offers: &[Offered<'a>]) -> (Vec<Offered<'a>>, Vec<String>) {
     let mut left = Vec::new();
     for o in offers {
         let text = source_text(o);
-        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| redact_secrets_at_word_starts(t) != *t) {
+        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| scrub(t).1) {
             left.push(format!("offer omitted: {} (it looks like it holds a secret)", o.id));
         } else {
             send.push(*o);
@@ -395,7 +395,7 @@ fn sendable<'a>(offers: &[Offered<'a>]) -> (Vec<Offered<'a>>, Vec<String>) {
 
 /// Conversation text with its secrets blanked. It is never written back, so it is scrubbed rather than left out.
 fn scrubbed(sessions: &[Source]) -> Vec<Source> {
-    sessions.iter().map(|s| Source { text: redact_secrets_at_word_starts(&s.text), ..s.clone() }).collect()
+    sessions.iter().map(|s| Source { text: scrub(&s.text).0, ..s.clone() }).collect()
 }
 
 /// Assemble the prompt, within `caps`.

@@ -212,6 +212,9 @@ fn a_merge_that_loses_what_only_one_source_says_is_still_refused() {
 fn a_note_says_it_is_done_only_in_words_about_itself() {
     assert_eq!(says_done("# Plan\nShipped. This note can be deleted.\n"), ["Shipped. This note can be deleted."]);
     assert_eq!(says_done("---\nstatus: done\n---\nShipped.\n"), ["status: done"]);
+    for told in ["Delete this note.", "Shipped. Please delete this note.", "- **Delete this note**", "It is safe to delete this note."] {
+        assert_eq!(says_done(told), [told]);
+    }
     for only_sounds_done in [
         "The migration is done. Always run the gates.\n",
         "Old build outputs can be deleted.\n",
@@ -224,7 +227,19 @@ fn a_note_says_it_is_done_only_in_words_about_itself() {
         "To reset the cache, delete this file and restart.\n",
         "Don\u{2019}t delete this note.\n",
         "Should I delete this note?\n",
+        "No one may delete this note.\n",
+        "Only the person may delete this note.\n",
+        "Ask your lead, then you may delete this note.\n",
+        "It is unsafe to delete this note.\n",
+        "Only the person decides that this note can be deleted.\n",
     ] {
         assert!(says_done(only_sounds_done).is_empty(), "{only_sounds_done}");
     }
+}
+
+#[test]
+fn an_index_is_held_to_its_size_whatever_a_line_of_it_says() {
+    let index = file("MEMORY.md", &format!("- [Old](old.md) — this note can be deleted\n{}", "A rule of the house that no note holds.\n".repeat(6)));
+    let cut = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&index), "- [Old](old.md)\n");
+    assert!(shrinks(&cut));
 }

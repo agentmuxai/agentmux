@@ -371,3 +371,16 @@ fn a_secret_is_found_however_it_stands_in_a_note() {
         assert!(!b.prompt.contains(&token), "{held}");
     }
 }
+
+#[test]
+fn line_endings_alone_are_no_secret() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let files = [
+        file("crlf.md", "h0", "# Builds\r\nNever run two builds.\r\n"),
+        file("blank.md", "h1", "Run the gates.\n\n"),
+        file("keys.md", "h2", &format!("# Keys\r\nThe build uses {token}.\r\n")),
+    ];
+    let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["crlf.md", "blank.md"], "{:?}", b.caps_hit);
+    assert!(!b.prompt.contains(&token), "{}", b.prompt);
+}
