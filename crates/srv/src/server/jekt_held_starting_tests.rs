@@ -457,3 +457,26 @@ async fn the_sender_and_the_agent_hear_that_a_held_message_was_given_up() {
     let heard = |who: &str| t.state.reactive_handler.holds_system_note(who, "undelivered:req-given-up");
     assert_eq!((heard("sender"), heard(&t.slug)), (true, true), "(the sender, the agent it was for)");
 }
+
+/// What an earlier run of AgentMux had claimed when it ended is nobody's any more: it goes at once, and ahead of what is new.
+#[tokio::test]
+async fn what_an_earlier_run_had_claimed_still_goes_ahead_of_a_new_message() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    let now = agentmux_common::time::now_ms();
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-older"), "req-older".to_string(), now - 120_000);
+    row.target_uid = t.uid.clone();
+    row.message = "the older words".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+    let claim = format!("UPDATE db_jekt_held SET claimed_at_ms = {}, claimed_by = 'queued'", now - 60_000);
+    t.state.mstore.conn().lock().unwrap().execute_batch(&claim).unwrap();
+
+    install(&t.state);
+    let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
+
+    let order: Vec<&str> =
+        t.deliveries.lock().unwrap().iter().filter_map(|m| ["older", "newer"].into_iter().find(|w| m.contains(&format!("the {w} words")))).collect();
+    assert_eq!(order, ["older", "newer"], "{v}");
+}
