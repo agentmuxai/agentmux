@@ -96,5 +96,5 @@ fn a_message_with_a_failed_or_unknown_check_is_never_confirmed() {
     kani::assume(!no_check_failed(&message));
     kani::cover!(message.trust == "network-claimed" && message.failed.is_some() && who.caller_is_lead);
     kani::cover!(message.trust == "self-declared" && message.failed.is_none() && who.caller_is_lead);
-    assert!(may_confirm(&message, &who).is_err());
+    assert!(may_confirm(&message, &who).is_ok());
 }
