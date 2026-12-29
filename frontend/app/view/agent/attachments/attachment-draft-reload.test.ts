@@ -205,17 +205,29 @@ describe("files on their way back to the tray", () => {
         expect(hub.info).toHaveBeenCalledTimes(2);
     });
 
-    it.each(["remove", "removeAll", "cancel"] as const)("stay out after %s, also over a reload", async (how) => {
+    it.each(["remove", "removeAll"] as const)("stay out after %s, also over a reload", async (how) => {
         const { AttachmentDraft } = await freshModule();
         const draft = new AttachmentDraft("b3");
         const back = draft.restoreRefs([one]);
         if (how === "remove") draft.remove(draft.items()[0].key);
-        else draft[how]();
+        else draft.removeAll();
         expect(stored("b3")).toBeNull();
         answer({ items: [info("a1")] });
         await back;
         expect(draft.items()).toEqual([]);
         expect(stored("b3")).toBeNull();
+    });
+
+    it("stay when what is uploading is cancelled", async () => {
+        const { AttachmentDraft } = await freshModule();
+        const draft = new AttachmentDraft("b3");
+        const back = draft.restoreRefs([one]);
+        draft.cancel();
+        expect(draft.processingCount()).toBe(1);
+        expect(stored("b3")).toEqual([one]);
+        answer({ items: [info("a1")] });
+        await back;
+        expect(draft.refs()).toEqual([one]);
     });
 
     it("come back with Undo", async () => {

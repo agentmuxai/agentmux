@@ -363,6 +363,7 @@ export class AttachmentDraft {
     removeAll(): RemovedAttachment[] {
         const list = this.items();
         this.cancel();
+        this.restoring = [];
         this.setItems(() => []);
         return list.map((item, position) => ({ item, position }));
     }
@@ -395,9 +396,8 @@ export class AttachmentDraft {
         });
     }
 
-    /** Stop everything still copying, uploading or processing. */
+    /** Stop everything still copying, uploading or processing. A file on its way back is only being looked up: it stays. */
     cancel(): void {
-        this.restoring = [];
         for (const batchId of this.openBatches) {
             void RpcApi.AttachmentsCancelCommand(TabRpcClient, { batch_id: batchId }).catch(() => {});
         }
@@ -405,7 +405,7 @@ export class AttachmentDraft {
         for (const xhr of this.uploads.values()) xhr.abort();
         this.uploads.clear();
         this.cappedInFlight.clear();
-        this.setItems((prev) => prev.filter((i) => i.status !== "processing"));
+        this.setItems((prev) => prev.filter((i) => i.status !== "processing" || i.restoring));
     }
 
     /** Another agent took the pane: set the ready files aside for `from` and bring back any set aside for `to`.
