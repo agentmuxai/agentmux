@@ -19,6 +19,7 @@ use super::AppState;
 /// How long past its own wait a caller waits, so srv's decision on silence
 /// always reaches it first.
 const GRACE: Duration = Duration::from_secs(5);
+const _: () = assert!(GRACE.as_millis() > uses::MARGIN.as_millis() + uses::LATE.as_millis());
 
 /// The Activity action of a use that nobody answered and that went ahead.
 const ASKED: &str = "asked to use it";
@@ -69,7 +70,8 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let headline = notice(headline, uses::goes_ahead(&request));
     let about = if request.agent_typed { "changed-password" } else { "" };
     let standing = request.standing.clone();
-    let answer = uses::uses().ask(request, wait);
+    let windows = state.broker.clone();
+    let answer = uses::uses().ask_watched(request, wait, move || super::vault_handlers::publish_event(&windows));
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
     let _asking = crate::backend::user_attention::Asking::start_about(&state.broker, &state.mstore, &attention_block, "vault", about, &headline);
