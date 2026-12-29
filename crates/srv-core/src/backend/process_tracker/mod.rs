@@ -292,8 +292,10 @@ pub trait TrackerHandle: Send + Sync {
 
     /// The pane closing is a terminal the person opened: the programs with windows started from it, and what those
     /// started, go on when this tracker is dropped, and the rest is ended now ([`keep`]). Only a Job Object holds a
-    /// person's terminal, so elsewhere there is nothing to do.
-    fn leave_programs_with_windows(&self) {}
+    /// person's terminal, so elsewhere there is nothing to do. Returns the processes left.
+    fn leave_programs_with_windows(&self) -> Vec<u32> {
+        Vec::new()
+    }
 
     /// Where a child about to be spawned joins the tree before it execs
     /// (Linux: the cgroup's `cgroup.procs`), so nothing it forks can slip

@@ -260,7 +260,7 @@ impl TrackerHandle for JobObjectTracker {
         }
     }
 
-    fn leave_programs_with_windows(&self) {
+    fn leave_programs_with_windows(&self) -> Vec<u32> {
         let mut ended = 0;
         let mut kept = HashSet::new();
         // What is being ended may have started something meanwhile: look again until nothing is left to end.
@@ -278,12 +278,12 @@ impl TrackerHandle for JobObjectTracker {
             ended += end.into_iter().filter(|pid| self.kill_pid(*pid)).count();
         }
         if kept.is_empty() {
-            return; // Nothing to leave: the drop ends whatever is still there, as for any pane.
+            return Vec::new(); // Nothing to leave: the drop ends whatever is still there, as for any pane.
         }
         // No limit is left on what stays: not kill-on-close, nor the pane's memory or priority limit.
         let inner = self.inner.lock().unwrap();
         if inner.closed {
-            return;
+            return Vec::new();
         }
         // SAFETY: a zeroed limit struct is one with no limit set.
         let ok = unsafe {
@@ -297,9 +297,10 @@ impl TrackerHandle for JobObjectTracker {
         };
         if ok == 0 {
             tracing::warn!(block_id = %self.block_id, err = %std::io::Error::last_os_error(), "[process-tracker] could not leave programs running");
-        } else {
-            tracing::info!(block_id = %self.block_id, left = kept.len(), ended, "[process-tracker] left programs with windows running");
+            return Vec::new();
         }
+        tracing::info!(block_id = %self.block_id, left = kept.len(), ended, "[process-tracker] left programs with windows running");
+        kept.into_iter().collect()
     }
 
     fn set_below_normal_priority(&self, on: bool) -> Result<(), String> {

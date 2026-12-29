@@ -371,6 +371,8 @@ pub struct AgentProcessRegistry {
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
     /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
     limit_hook: Mutex<Option<MemoryLimitHook>>,
+    /// What closed terminals left running on purpose: no teardown is to end it.
+    left: Mutex<Vec<agentmux_procstats::ProcKey>>,
 }
 
 /// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
@@ -406,6 +408,7 @@ impl AgentProcessRegistry {
             broker,
             config: Mutex::new(None),
             limit_hook: Mutex::new(None),
+            left: Mutex::new(Vec::new()),
         }
     }
 
@@ -591,6 +594,17 @@ impl AgentProcessRegistry {
         }
     }
 
+    fn note_left(&self, pids: &[u32]) {
+        let mut left = self.left.lock();
+        left.retain(|key| agentmux_procstats::is_running(*key));
+        left.extend(pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)));
+    }
+
+    /// Whether a closed terminal left `pid` running.
+    pub fn was_left_running(&self, pid: u32) -> bool {
+        self.left.lock().iter().any(|key| key.pid == pid && agentmux_procstats::is_running(*key))
+    }
+
     /// Drop a block's tracker — call when the pane closes. The tracker's
     /// Drop impl kills the whole process tree (`KILL_ON_JOB_CLOSE` on
     /// Windows, `cgroup.kill` on Linux; nothing on the stub). From a terminal
@@ -599,7 +613,7 @@ impl AgentProcessRegistry {
         // Taken out first: what follows reads processes, which needs no lock on the registry.
         let Some(entry) = self.inner.lock().remove(block_id) else { return };
         if entry.persons && !entry.agent {
-            entry.tracker.leave_programs_with_windows();
+            self.note_left(&entry.tracker.leave_programs_with_windows());
         }
         tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
     }
