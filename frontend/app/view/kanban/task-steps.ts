@@ -69,7 +69,9 @@ export type StepColour = StageColour | (typeof EXTRA_COLOURS)[number];
  * its colour.
  */
 export function stepColours(boards: readonly (readonly KanbanStage[])[]): Map<string, StepColour> {
-    const pool: StepColour[] = [...STAGE_PALETTE.map((p) => p.id).filter((c) => c !== "attention"), ...EXTRA_COLOURS];
+    // Grey last: it reads as "queued", which a step where work happens isn't.
+    const hues = STAGE_PALETTE.map((p) => p.id).filter((c) => c !== "attention" && c !== "muted");
+    const pool: StepColour[] = [...hues, ...EXTRA_COLOURS, "muted"];
     const taken = new Set<StepColour>();
     const colours = new Map<string, StepColour>();
     for (const sources of COLOURED_SOURCES) {
