@@ -534,3 +534,20 @@ fn a_running_lead_that_runs_out_of_quota_before_it_answers_passes_the_message_on
     assert_passed_on_once(&mut worker, "Out of quota");
     assert_eq!(STARTS.load(Ordering::SeqCst), 0);
 }
+
+#[test]
+fn a_failure_in_the_millisecond_the_lead_was_told_in_is_of_the_turn_that_read_the_note() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = started_and_told();
+    lead_is_in_a_turn(false);
+    let (store, told_at) = (store().unwrap(), row().told_at_ms as u64);
+    lead_failed("auth", told_at - 1, None);
+    assert_eq!(tick(&store), 0, "one from before it");
+    lead_failed("auth", told_at, None);
+    assert_eq!(tick(&store), 1);
+    assert_passed_on_once(&mut worker, "Needs sign-in");
+}
