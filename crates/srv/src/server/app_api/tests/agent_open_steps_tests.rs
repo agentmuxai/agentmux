@@ -114,6 +114,82 @@ fn pane_identity_meta_names_the_agent_and_keeps_one_colour_across_opens() {
     assert_eq!(second["backdrop"], first["backdrop"]);
 }
 
+/// One agent in two installs that share `dir`: the shared definition is the newer install's, and the store returned has an
+/// older row of it with no colour.
+fn older_install(dir: &std::path::Path, db: &std::path::Path, newer_color: Option<&str>) -> (Store, AgentDefinition, crate::registry::DefinitionStore) {
+    let definitions = || crate::registry::DefinitionStore::open(dir.to_path_buf()).unwrap();
+    let mut new = test_agent_def("agent-two", "New name", "claude", "host", 1, "");
+    new.working_directory = "/new".to_string();
+    let newer = Store::open_in_memory().unwrap();
+    newer.set_def_registry(std::sync::Arc::new(definitions()));
+    newer.agent_def_insert(&mut new).unwrap();
+    set_content(&newer, "agent-two", "agentmd", "new instructions");
+    if let Some(color) = newer_color {
+        set_content(&newer, "agent-two", "ui:color", color);
+    }
+    let mut old = test_agent_def("agent-two", "Old name", "claude", "host", 1, "");
+    old.working_directory = "/old".to_string();
+    let older = Store::open(db).unwrap();
+    older.agent_def_insert(&mut old).unwrap();
+    set_content(&older, "agent-two", "agentmd", "old instructions");
+    older.set_def_registry(std::sync::Arc::new(definitions()));
+    (older, old, definitions())
+}
+
+/// The shared definition without its colour and its backdrop (given the same way), and the colour it has.
+fn shared_definition(shared: &crate::registry::DefinitionStore) -> (serde_json::Value, Option<String>) {
+    let mut record = shared.get("agent-two").unwrap().unwrap();
+    let color = record.data.content.iter().find(|b| b.content_type == "ui:color").map(|b| b.content.clone());
+    record.data.content.retain(|b| b.content_type != "ui:color" && b.content_type != "ui:backdrop");
+    (serde_json::to_value(&record).unwrap(), color)
+}
+
+#[test]
+fn a_default_colour_adds_only_itself_to_a_newer_shared_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let (older, def, shared) = older_install(&dir.path().join("definitions"), &dir.path().join("objects.db"), None);
+    let (before, none) = shared_definition(&shared);
+    assert_eq!((&before["data"]["name"], none), (&json!("New name"), None));
+
+    let meta = pane_identity_meta(&older, &def, claude());
+
+    let (after, color) = shared_definition(&shared);
+    assert_eq!(after, before, "the newer name, folder and instructions stay");
+    assert_eq!(color.as_deref(), meta["frame:activebordercolor"].as_str());
+    assert_eq!(older.agent_content_get("agent-two", "ui:color").unwrap().map(|c| c.content), color);
+}
+
+#[test]
+fn a_colour_the_shared_definition_has_is_used_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (older, def, shared) = older_install(&dir.path().join("definitions"), &dir.path().join("objects.db"), Some("#336699"));
+    let before = shared_definition(&shared);
+
+    let meta = pane_identity_meta(&older, &def, claude());
+
+    assert_eq!(meta["frame:activebordercolor"], "#336699");
+    assert_eq!(shared_definition(&shared), before);
+}
+
+#[test]
+fn nothing_is_saved_when_the_colour_could_not_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("objects.db");
+    let (older, def, shared) = older_install(&dir.path().join("definitions"), &db, None);
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    // A blob where text belongs: the row is there and its read fails.
+    raw.execute("INSERT INTO db_agent_content (agent_id, content_type, content, updated_at) VALUES ('agent-two', 'ui:color', x'ff', 1)", []).unwrap();
+    assert!(older.agent_content_get("agent-two", "ui:color").is_err());
+    let before = shared_definition(&shared);
+
+    let meta = pane_identity_meta(&older, &def, claude());
+
+    assert!(crate::backend::agent_color::is_valid_agent_color(meta["frame:activebordercolor"].as_str().unwrap()), "the pane has a colour");
+    assert_eq!(shared_definition(&shared), before);
+    let kept: Vec<u8> = raw.query_row("SELECT content FROM db_agent_content WHERE content_type = 'ui:color'", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, [0xff]);
+}
+
 #[test]
 fn add_launch_meta_sets_the_command_and_lets_the_callers_keys_win() {
     let mut meta = MetaMapType::new();
