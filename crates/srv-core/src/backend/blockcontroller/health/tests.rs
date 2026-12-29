@@ -1058,6 +1058,20 @@ fn a_message_written_before_the_cli_starts_the_owed_pass_does_not_use_it_up() {
     assert!(t.is_active_turn());
 }
 
+/// A queued message that is not the person's, written while the CLI still owes
+/// a pass, may be read in that pass: it is not trusted as the person's alone.
+#[test]
+fn a_queued_message_written_before_the_owed_pass_taints_it() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("one")));
+    t.mark_turn_active_from(Some(user("two")));
+    t.set_active_turn(false);
+    t.note_queued_write(Some(TurnOrigin::Automated));
+    advance(&clock, 10);
+    assert!(t.mark_turn_active_from_cli(), "the second message's own pass");
+    assert!(t.provenance().unwrap().tainted);
+}
+
 /// Two messages written during one pass, which the CLI then answers one at a
 /// time, each get a busy pass; long after, an init explains nothing.
 #[test]

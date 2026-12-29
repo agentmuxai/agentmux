@@ -1156,7 +1156,9 @@ impl TurnActivityTracker {
         }
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;
-        for turn in [inner.provenance.as_mut(), inner.next_turn.as_mut()].into_iter().flatten() {
+        // Also what is kept for a pass the CLI still owes: it may read the message there.
+        let owed = inner.continuation_provenance.as_mut();
+        for turn in [inner.provenance.as_mut(), inner.next_turn.as_mut(), owed].into_iter().flatten() {
             turn.tainted = true;
         }
     }
