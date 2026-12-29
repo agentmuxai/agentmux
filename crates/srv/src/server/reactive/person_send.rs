@@ -252,6 +252,18 @@ fn say_left_off(req: &InjectionRequest, body: &mut serde_json::Value) {
     }
 }
 
+/// Adds to another person's computer's refusal that no copy of the message is kept: these reasons pass, so the sender
+/// would otherwise expect it to arrive later. A held copy's try is not told this, as that copy is still kept.
+fn say_nothing_kept(body: &mut serde_json::Value) {
+    let passes = matches!(body["refused_reason"].as_str(), Some("not_running_here" | "needs_login" | "usage_limit"));
+    if !passes || body["success"] == true || body["held"] == true {
+        return;
+    }
+    if let Some(error) = body["error"].as_str().map(|e| format!("{e}. Nothing was kept: send it again later")) {
+        body["error"] = error.into();
+    }
+}
+
 /// Says on an answer where the words are for, and what of the sender's does not go with them: when they were delivered,
 /// or that computer keeps them for later. A refusal is neither.
 fn say_how_it_goes(req: &InjectionRequest, note: Option<&str>, body: &mut serde_json::Value) {
@@ -282,13 +294,17 @@ pub(super) async fn to_entry(
     words.source_uid = None;
     leave_off_what_does_not_travel(&mut words);
     let words = &words;
+    // To a paired person's computer: my own copy of the message says so.
+    let wan = state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global);
+    let person = theirs.and_then(|_| wan?.lan_pairing_get(&entry.install_id).ok().flatten()).map(|p| crate::server::lan_gate::people::person_of(state, &p));
+    let person = person.as_ref();
     let sent = lan_retry::to_computer(state, entry, |at: LanInstance| async move {
         let url = peer_base_url(&at.address, at.port);
         let mut signed = lan_v2::sign_and_log(&state.mstore, caller_uid, words.clone(), &url);
         // The signature their computer checks is the one by the key shared with it; my agent's UID is not theirs to keep.
         signed.lan_sig_v2 = None;
         signed.source_uid = None;
-        let trust = EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified };
+        let trust = EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified, person };
         let peer = ForwardPeer { url: &url, auth_key: &at.auth_key, kind, channel: None, trust };
         let mut reach = Reach::Known;
         let outcome = forward_inject_reporting(state, req, &signed, peer, &mut reach, theirs).await;
@@ -315,6 +331,9 @@ async fn send(state: &AppState, auth_via: crate::server::ReactiveAuthVia, caller
     match to_entry(state, caller_uid, req, &out, &entry, "lan-peer", theirs).await {
         (ForwardOutcome::Delivered(mut body) | ForwardOutcome::Refused(mut body), _) => {
             say_how_it_goes(req, to.note.as_deref(), &mut body);
+            if theirs.is_some() {
+                say_nothing_kept(&mut body);
+            }
             body
         }
         (ForwardOutcome::Stale, Reach::Known) => not_sent(req, format!("{} did not take it for {}. Nothing was delivered", to.computer, to.agent)),

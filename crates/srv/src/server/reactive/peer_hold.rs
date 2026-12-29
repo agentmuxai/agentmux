@@ -230,7 +230,7 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         auth_key,
         kind: "lan-peer-held",
         channel: None,
-        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None },
+        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None, person: None },
     };
     match forward_inject_to_peer(state, &req, &signed, peer).await {
         ForwardOutcome::Delivered(_) => Sent::Gone,

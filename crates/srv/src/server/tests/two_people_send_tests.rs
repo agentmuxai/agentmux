@@ -1033,3 +1033,69 @@ async fn what_another_persons_computer_is_sent_after_a_delivery_does_not_hold_th
     assert!(!wire.contains(&two.bo.uid), "{wire}");
     assert!(!sent_back.contains(&two.bo.uid), "{sent_back}");
 }
+
+/// The message an agent's process was given, out of the line written to it.
+fn marker_in(line: &str) -> String {
+    fn find(value: &Value) -> Option<String> {
+        match value {
+            Value::String(text) => text.contains("[JEKT:").then(|| text.clone()),
+            Value::Array(items) => items.iter().find_map(find),
+            Value::Object(fields) => fields.values().find_map(find),
+            _ => None,
+        }
+    }
+    find(&serde_json::from_str(line).expect("a line of JSON")).expect("a marker")
+}
+
+/// The address and the message id the marker's reply line says to answer with.
+fn reply_line(marker: &str) -> (String, String) {
+    let hint = marker.lines().find(|l| l.starts_with("Reply: ")).expect("a reply line");
+    let quoted = |after: &str| hint.split_once(after).and_then(|(_, rest)| rest.split_once('"')).map(|(value, _)| value.to_string());
+    (quoted("to \"").expect(hint), quoted("in_reply_to \"").expect(hint))
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_persons_agent_is_answered_with_what_the_marker_says() {
+    let mut two = two_people("p2-hint").await;
+    let (ada, bo) = (two.ada.by(), two.bo.by());
+    let sent = send(&two.a, &ada, &format!("{}@bea", bo.name), "can you hear me", None).await;
+    assert_eq!(sent["success"], true, "{sent}");
+    let got = marker_in(&line(&mut two.bo, "can you hear me").await);
+    assert!(got.contains(&format!("FROM={}@ana ", ada.name)) && got.contains(&format!("From: {}@ana |", ada.name)), "{got}");
+    let (to, answering) = reply_line(&got);
+    assert_eq!((to.as_str(), answering.as_str()), (format!("{}@ana", ada.name).as_str(), two.reached_b.lock().unwrap()[0]["request_id"].as_str().unwrap()));
+
+    let answer = send(&two.b, &bo, &to, "loud and clear", Some(&answering)).await;
+
+    assert_eq!(answer["success"], true, "{answer}");
+    let got = marker_in(&line(&mut two.ada, "loud and clear").await);
+    assert_eq!(reply_line(&got).0, format!("{}@bea", bo.name), "{got}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_that_keeps_nothing_says_to_send_it_again() {
+    for code in ["not_running_here", "needs_login", "usage_limit"] {
+        let two = two_people(&format!("p2-again-{}", code.len())).await;
+        let refusing = answering(&two.b, json!({ "success": false, "error": "no", "refused_reason": code })).await;
+        two.a.state.lan_discovery.seed_peers_for_test(vec![refusing]);
+
+        let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "are you free", None).await;
+
+        let error = answer["error"].as_str().unwrap_or_default();
+        assert!(error.ends_with(". Nothing was kept: send it again later"), "{code}: {answer}");
+        assert!(held(&two.a, &two.bo.name).is_empty(), "{code}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn my_own_copy_of_a_message_to_a_persons_agent_says_whose_it_went_to() {
+    let mut two = two_people("p2-copy").await;
+    let answer = send(&two.a, &two.ada.by(), &format!("{}@bea", two.bo.name), "a copy for me", None).await;
+    assert_eq!(answer["success"], true, "{answer}");
+    line(&mut two.bo, "a copy for me").await;
+
+    let stored = two.a.state.filestore.read_file(&two.ada.block, crate::backend::agent_session::OUTPUT_FILE).unwrap().unwrap();
+    let stored = String::from_utf8_lossy(&stored);
+    let copy = stored.lines().find(|l| l.contains("a copy for me")).expect("my copy");
+    assert!(copy.contains("TRUST=person-verified") && !copy.contains("network-claimed"), "{copy}");
+}
