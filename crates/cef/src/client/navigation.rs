@@ -430,14 +430,14 @@ fn takes_pane_path(kind: Option<&crate::state::BrowserKind>, client_is_browser_p
 }
 
 /// Does a browser that took the pane path still need the top-level reveal?
-/// On Linux, a cold floater (`open_floating_pane_window` when the pane pool
-/// was empty) is created hidden like any new window, and only the reveal path
-/// shows it: returning after the pane work left it unmapped forever. Pool
-/// floaters are shown by their promotion; Windows reveals floaters itself
+/// On Linux and macOS, a cold floater (`open_floating_pane_window` when the
+/// pane pool was empty) is created hidden like any new window, and only the
+/// reveal path shows it: returning after the pane work left it unshown forever.
+/// Pool floaters are shown by their promotion; Windows reveals floaters itself
 /// (`floating_pane::reveal`).
 fn reveals_after_pane_path(kind: Option<&crate::state::BrowserKind>) -> bool {
     use crate::state::BrowserKind;
-    cfg!(target_os = "linux") && matches!(kind, Some(BrowserKind::Floater { is_pool: false }))
+    !cfg!(target_os = "windows") && matches!(kind, Some(BrowserKind::Floater { is_pool: false }))
 }
 
 /// Native-layer visibility for a label's bound HWND. `None` when no HWND is
@@ -1349,7 +1349,7 @@ mod pane_path_tests {
     fn only_a_cold_floater_reveals_after_the_pane_path() {
         use super::reveals_after_pane_path;
         let cold = BrowserKind::Floater { is_pool: false };
-        assert_eq!(reveals_after_pane_path(Some(&cold)), cfg!(target_os = "linux"));
+        assert_eq!(reveals_after_pane_path(Some(&cold)), !cfg!(target_os = "windows"));
         assert!(!reveals_after_pane_path(Some(&BrowserKind::Floater { is_pool: true })));
         assert!(!reveals_after_pane_path(Some(&BrowserKind::Pane { block_id: "b".into() })));
         assert!(!reveals_after_pane_path(None));
