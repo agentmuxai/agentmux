@@ -1241,6 +1241,34 @@ mod tests {
         controller.stop(true, STATUS_DONE).unwrap();
     }
 
+    /// A message that waits for the turn before it has not reached the App Server: what waits for its notes runs when its
+    /// own turn starts.
+    #[tokio::test]
+    async fn a_note_counts_as_delivered_only_once_the_app_server_has_the_words() {
+        use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+        use crate::backend::reactive::held_notes;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let block = "blk-app-server-note";
+        let controller = Arc::new(AppServerController::new(block.to_string(), Some(Arc::new(mps::Broker::new())), None, None, None));
+        controller.set_self_ref();
+        controller.start(app_server_meta("requeue-after-turn-completes"), None, false).unwrap();
+        assert!(wait_until(|| controller.inner.lock().unwrap().session.is_some(), Duration::from_secs(5)).await);
+        controller.send_message("first message".to_string()).unwrap();
+        assert!(wait_until(|| session_turn_id(&controller).is_some(), Duration::from_secs(5)).await);
+        held_notes::hold(block, "note", "[AgentMux] a bulletin");
+        let seen = Arc::new(AtomicBool::new(false));
+        let flag = seen.clone();
+        held_notes::when_delivered(block, "note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+        let (message, attached) = held_notes::attach(block, "second");
+        let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
+        controller.send_message_from(message, Vec::new(), false, Some(&record)).unwrap();
+        attached.queued();
+        assert!(wait_until(|| controller.inner.lock().unwrap().pending_messages.len() == 1, Duration::from_secs(1)).await);
+        assert!(!seen.load(Ordering::SeqCst), "it waits for the turn before it");
+        assert!(wait_until(|| seen.load(Ordering::SeqCst), Duration::from_secs(5)).await, "written");
+        controller.stop(true, STATUS_DONE).unwrap();
+    }
+
     /// ReAgent P1 on PR #3215's third review: a handshake failure (here,
     /// the child dying before `initialize` completes) must not permanently
     /// brick the block. `start()`'s own guard (`process.is_some()`) means a

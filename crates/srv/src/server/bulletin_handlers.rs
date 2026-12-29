@@ -308,6 +308,22 @@ mod tests {
         assert_eq!((unseen("wanted"), unseen("stopped")), (0, 1));
     }
 
+    /// A bulletin the agent has read at `Tasks claim` is not given to it again with its next message.
+    #[tokio::test]
+    async fn a_bulletin_read_while_its_note_waits_is_not_given_again() {
+        let state = crate::server::tests::test_state();
+        let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        state.mstore.insert(&mut block).unwrap();
+        state.reactive_handler.register_agent("readsfirst", &block.oid, None).unwrap();
+        let b = Bulletin { id: "b-read".into(), key: "k".into(), author: "boss".into(), body: "bulletin-body-read".into(), expires_at: i64::MAX, ..Default::default() };
+        state.work_store.bulletin_put(&b, 1).unwrap();
+        let running: Vec<_> = state.reactive_handler.list_agents().into_iter().filter(|r| r.block_id == block.oid).collect();
+        assert_eq!(push_to_running(&state.mstore, &state.work_store, &b, &running), 1);
+        assert_eq!(take_unseen(&state, "readsfirst").await.unwrap().len(), 1);
+        let (next, _held) = crate::backend::reactive::held_notes::attach(&block.oid, "hello");
+        assert!(!next.contains("bulletin-body-read"), "{next}");
+    }
+
     async fn posted(message: &str, key: Option<&str>) -> (axum::http::StatusCode, serde_json::Value) {
         let state = crate::server::tests::test_state();
         let p = PostParams { message: Some(message.into()), key: key.map(Into::into), ..Default::default() };

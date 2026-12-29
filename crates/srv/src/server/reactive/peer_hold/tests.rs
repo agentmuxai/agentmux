@@ -354,6 +354,23 @@ fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_
     assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
 }
 
+/// A receiver that has only accepted a message has not given it to its agent: its sender must not be told "delivered".
+#[tokio::test]
+async fn a_copy_the_receiver_has_only_accepted_is_not_told_as_delivered() {
+    use crate::backend::jekt_receipts::{self, Kept, State};
+    let msg = "req-accepted-only";
+    jekt_receipts::record(msg, "hash-1", "tester", "otherbox", None, 1_790_000_000);
+    jekt_receipts::put_in_outbox(msg, agentmux_common::time::now_secs() + 300, true, 0);
+    let mut kept = jekt_receipts::to_keep(msg).unwrap();
+    kept.kept = Some(Kept { state: State::Accepted, reason: None, at: 1_790_000_000, probably: false });
+    jekt_receipts::restore(kept);
+    let (req, _) = request("Paccepted", msg);
+    let row = crate::server::jekt_hold::held_row(&req, msg.into(), agentmux_common::time::now_ms());
+    let used = first_copy(&row, msg).await;
+    assert_ne!(used, UsedKey::Gone, "accepted is not delivered");
+    assert_ne!(used, UsedKey::SendAnew, "the receiver has it");
+}
+
 #[tokio::test]
 async fn a_message_still_being_sent_again_says_so_when_no_relay_can_take_it() {
     let state = test_state();
