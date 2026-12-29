@@ -155,7 +155,7 @@ pub(super) fn check_lifted(mstore: &Store, block_id: &str, now_ms: u64) -> bool 
     crate::backend::limit_evidence::check_started(block_id, mstore);
     let started = !matches!(start_turn(block_id, LIFT_NOTE, now_ms), Check::NotStarted(_));
     if !started {
-        crate::backend::limit_evidence::check_not_started(block_id);
+        crate::backend::limit_evidence::check_over(block_id);
     }
     started
 }

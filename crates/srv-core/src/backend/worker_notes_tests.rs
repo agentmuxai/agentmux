@@ -433,6 +433,6 @@ fn a_check_that_finds_the_limit_still_there_is_not_the_worker_stopping() {
     crate::backend::limit_evidence::check_started(block, &store);
     assert!(!failed("usage_limit"));
     assert!(failed("auth"), "another failure still is");
-    crate::backend::limit_evidence::check_not_started(block);
+    crate::backend::limit_evidence::check_over(block);
     assert!(failed("usage_limit"));
 }

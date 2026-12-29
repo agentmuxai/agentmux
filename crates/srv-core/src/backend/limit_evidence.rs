@@ -32,40 +32,61 @@ pub const GRACE_MS: u64 = 30_000;
 /// The accounts with a pane whose stored failure is a usage limit.
 static LIMITED_ACCOUNTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// The panes whose turn is a check AgentMux started by itself: when it began, and the pane as it was then.
-static CHECKING: Mutex<Option<HashMap<String, (u64, super::limit_wake::Before)>>> = Mutex::new(None);
+/// A check AgentMux started by itself on a pane, while its turn may still be running.
+struct Checking {
+    /// Until when a usage limit reported on the pane is this check's.
+    until_ms: u64,
+    /// The pane as it was before the check; gone once the check failed.
+    before: Option<super::limit_wake::Before>,
+}
+
+/// By block id.
+static CHECKING: Mutex<Option<HashMap<String, Checking>>> = Mutex::new(None);
 /// How long after it started a check's turn may still be running.
 const CHECK_WINDOW_MS: u64 = 10 * 60 * 1000;
+/// How long after a check failed the same failure may still be reported.
+const LATE_REPORT_MS: u64 = 30_000;
 /// How long after a check worked its agent is told to carry on: by then the check's turn has ended, and what was held
 /// for the agent has started one of its own.
 const AFTER_CHECK_MS: u64 = 5_000;
 
-/// A check is about to start on `block_id` (`account_episodes::early_lift`). BLOCKING.
-pub fn check_started(block_id: &str, store: &Store) {
-    let before = super::limit_wake::before_clearing(store, block_id);
-    let began = agentmux_common::time::now_ms_u64();
-    CHECKING.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).insert(block_id.to_string(), (began, before));
+fn checking() -> std::sync::MutexGuard<'static, Option<HashMap<String, Checking>>> {
+    CHECKING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// It could not be started.
-pub fn check_not_started(block_id: &str) {
-    if let Some(checking) = CHECKING.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        checking.remove(block_id);
+/// A check is about to start on `block_id` (`account_episodes::early_lift`). BLOCKING.
+pub fn check_started(block_id: &str, store: &Store) {
+    let before = Some(super::limit_wake::before_clearing(store, block_id));
+    let until_ms = agentmux_common::time::now_ms_u64() + CHECK_WINDOW_MS;
+    checking().get_or_insert_with(HashMap::new).insert(block_id.to_string(), Checking { until_ms, before });
+}
+
+/// A failure was stored for `block_id`: a check running there did not work, so no later turn is taken for it.
+pub(crate) fn check_failed(block_id: &str) {
+    if let Some(check) = checking().as_mut().and_then(|c| c.get_mut(block_id)) {
+        check.before = None;
+        check.until_ms = check.until_ms.min(agentmux_common::time::now_ms_u64() + LATE_REPORT_MS);
+    }
+}
+
+/// No check's turn is left on `block_id`: it could not be started, or something else cleared the pane.
+pub fn check_over(block_id: &str) {
+    if let Some(checks) = checking().as_mut() {
+        checks.remove(block_id);
     }
 }
 
 /// Whether the turn of `block_id` is such a check: one that finds the limit still there is not the agent stopping.
 pub(crate) fn is_checking(block_id: &str) -> bool {
     let now_ms = agentmux_common::time::now_ms_u64();
-    let checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
-    checking.as_ref().and_then(|c| c.get(block_id)).is_some_and(|(began, _)| now_ms.saturating_sub(*began) < CHECK_WINDOW_MS)
+    checking().as_ref().and_then(|c| c.get(block_id)).is_some_and(|c| c.until_ms > now_ms)
 }
 
 /// The pane as it was before its check, once: for the clean turn that says the check worked.
 fn take_check(block_id: &str) -> Option<super::limit_wake::Before> {
     let now_ms = agentmux_common::time::now_ms_u64();
-    let taken = CHECKING.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(block_id);
-    taken.filter(|(began, _)| now_ms.saturating_sub(*began) < CHECK_WINDOW_MS).map(|(_, before)| before)
+    let taken = checking().as_mut()?.remove(block_id)?;
+    taken.before.filter(|_| taken.until_ms > now_ms)
 }
 
 /// Told the account of every turn that ends clean, for what is kept about an account outside its panes.
@@ -180,6 +201,7 @@ pub fn clean_turn(block_id: &str, mstore: &Option<Arc<Store>>, event_bus: &Optio
     // What waits for each agent is read before its limit is cleared: clearing lets it run.
     let waiting: Vec<_> = clear.iter().map(|id| super::limit_wake::before_clearing(store, id)).collect();
     for id in &clear {
+        check_over(id);
         super::blockcontroller::core::persist_last_failure(id, None, mstore, event_bus);
     }
     if !still_limited {
@@ -303,8 +325,12 @@ mod tests {
         assert!(take_check(&checked.oid).is_some());
         assert!(take_check(&checked.oid).is_none(), "one note for one check");
         check_started(&other.oid, &store);
-        check_not_started(&other.oid);
+        check_over(&other.oid);
         assert!(!is_checking(&other.oid));
+        check_started(&other.oid, &store);
+        check_failed(&other.oid);
+        assert!(is_checking(&other.oid), "the failure just stored is still the check's");
+        assert!(take_check(&other.oid).is_none(), "a later clean turn is not the check's");
     }
 
     #[test]

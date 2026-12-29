@@ -685,6 +685,9 @@ pub(crate) fn clear_pane_failure_and_mark(
     if !has_failure && !has_mark {
         return false;
     }
+    if has_failure {
+        crate::backend::limit_evidence::check_over(block_id);
+    }
 
     let oref_str = format!("block:{}", block_id);
     let mut meta_update = crate::backend::obj::MetaMapType::new();

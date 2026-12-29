@@ -114,6 +114,7 @@ fn limited_blocks(blocks: &[Block]) -> Vec<(String, u64)> {
 /// A failure was just stored for `block_id` (`persist_last_failure`): if it's a
 /// usage limit, note its account (`limit_evidence`) and, with a reset, schedule the wake.
 pub fn on_failure(block_id: &str, failure: &AgentFailure, store: &Store) {
+    super::limit_evidence::check_failed(block_id);
     if failure.code != FailureClass::UsageLimit {
         return;
     }
@@ -292,6 +293,7 @@ fn clear_failure(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id: &str,
         return None;
     }
     let before = before_clearing(mstore, block_id);
+    super::limit_evidence::check_over(block_id);
     crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &Some(mstore.clone()), &Some(event_bus.clone()));
     tracing::info!(block_id = %block_id, resets_at_ms, "limit wake: the reset has passed; failure cleared");
     crate::backend::reactive::held_jekt_wake().notify_one();
