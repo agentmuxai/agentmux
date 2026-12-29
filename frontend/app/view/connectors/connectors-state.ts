@@ -132,6 +132,22 @@ function cloudAccount(muxbus: MuxBusController) {
     };
 }
 
+/** Which rows of the open tile are open. */
+function useOpenRows() {
+    const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
+    return {
+        openRows,
+        openRow: (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row)),
+        toggleRow: (row: GoogleRow) =>
+            setOpenRows((s) => {
+                const n = new Set(s);
+                if (!n.delete(row)) n.add(row);
+                return n;
+            }),
+        closeRows: () => setOpenRows(new Set<GoogleRow>()),
+    };
+}
+
 export function useConnectorsState(): ConnectorsState {
     // Block-free: account CRUD goes through the module-level RPC and cache, so the blockId and nodeModel are inert.
     const model = new IdentityViewModel("connectors:accounts", {} as BlockNodeModel);
@@ -145,8 +161,7 @@ export function useConnectorsState(): ConnectorsState {
     const [filter, setFilter] = createSignal("");
     const [openKey, setOpenKey] = createSignal<string | null>(null);
     const [adding, setAdding] = createSignal(false);
-    const [openRows, setOpenRows] = createSignal<ReadonlySet<GoogleRow>>(new Set());
-    const openRow = (row: GoogleRow) => setOpenRows((s) => new Set(s).add(row));
+    const { openRows, openRow, toggleRow, closeRows } = useOpenRows();
     const [link, setLink] = createSignal<{ way: Way } | null>(null);
 
     const cloud = cloudAccount(muxbus);
@@ -159,7 +174,7 @@ export function useConnectorsState(): ConnectorsState {
         flashes.parked(untrack(openKey));
         setOpenKey(null);
         setAdding(false);
-        setOpenRows(new Set<GoogleRow>());
+        closeRows();
         setLink(null);
         model.setSelectedAccount(null);
     };
@@ -167,7 +182,7 @@ export function useConnectorsState(): ConnectorsState {
     const open = (e: ConnectorEntry, withAdd = false) => {
         if (!e.connected || withAdd) flashes.waiting(e);
         model.setSelectedAccount(null);
-        setOpenRows(new Set<GoogleRow>());
+        closeRows();
         setLink(null);
         setAdding(withAdd);
         setOpenKey(e.key);
@@ -200,12 +215,7 @@ export function useConnectorsState(): ConnectorsState {
             openRow(row);
             setLink({ way: connectWay(row) });
         },
-        toggleRow: (row) =>
-            setOpenRows((s) => {
-                const n = new Set(s);
-                if (!n.delete(row)) n.add(row);
-                return n;
-            }),
+        toggleRow,
         close,
         toggle: (e) => (openKey() === e.key ? close() : open(e)),
         show: (key) => {

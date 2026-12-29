@@ -135,7 +135,8 @@ function AccountBlock(props: { muxbus: MuxBusController; phase: Phase; who: stri
     );
 }
 
-export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
+/** A row per thing the account gives. */
+function ServiceRows(props: AgentMuxDetailsProps & { phase: Phase }): JSX.Element {
     const [openRows, setOpenRows] = createSignal<ReadonlySet<RowId>>(new Set());
     const toggle = (row: RowId) =>
         setOpenRows((s) => {
@@ -143,15 +144,9 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
             if (!n.delete(row)) n.add(row);
             return n;
         });
-    const delivery = () => muxbusDelivery()?.state;
-    const phase = (): Phase => {
-        if (!accountSignInOffered()) return "workspace";
-        if (props.entry().control === "unlock" || muxbusOnlyLocked(muxbusDelivery())) return "locked";
-        return props.entry().control === "reconnect" ? "lapsed" : "ok";
-    };
     // The rows that read the sign-in say what is wrong with it, instead of what they hold.
-    const broken = () => (phase() === "lapsed" || phase() === "locked" ? PHASE_WORDS[phase()]() : null);
-    const assistants = useAssistantNames(() => phase() === "ok" || phase() === "workspace");
+    const broken = () => (props.phase === "lapsed" || props.phase === "locked" ? PHASE_WORDS[props.phase]() : null);
+    const assistants = useAssistantNames(() => props.phase === "ok" || props.phase === "workspace");
 
     const signInAction = (row: string): TileRowAction => ({
         text: t("connectors.agentmux.signIn"),
@@ -162,12 +157,13 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
     });
     /** A lapsed sign-in comes first on every row; else the row's own button. */
     const action = (row: string, text: string, press: () => void): TileRowAction =>
-        phase() === "lapsed"
+        props.phase === "lapsed"
             ? signInAction(row)
             : { text, name: t("connectors.agentmux.actionName", { action: text, service: row }), onPress: press };
 
+    const delivery = () => muxbusDelivery()?.state;
     const messagesState = () => {
-        if (phase() === "workspace") return t("connectors.agentmux.notHere");
+        if (props.phase === "workspace") return t("connectors.agentmux.notHere");
         if (broken()) return broken()!;
         if (delivery() === "needs_sign_in") return t("connectors.state.needsSignIn");
         return delivery() === "reconnecting" ? t("connectors.agentmux.reconnecting") : t("connectors.agentmux.on");
@@ -185,50 +181,61 @@ export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
     const assistantsName = () => t("deeplinks.places.connectors.assistants");
 
     return (
+        <div class="tile-rows">
+            <TileRow
+                data-agentmux-row="messages"
+                icon={<i class="fa-solid fa-envelopes-bulk" aria-hidden="true" />}
+                name={messages()}
+                state={messagesState()}
+                open={openRows().has("messages")}
+                onToggle={() => toggle("messages")}
+                action={
+                    props.phase === "workspace"
+                        ? null
+                        : action(messages(), t("connectors.google.manage"), () => void openSettingsAt("devices"))
+                }
+            >
+                <div class="identity-detail-hint">{t("connectors.agentmux.messagesAbout")}</div>
+            </TileRow>
+            <TileRow
+                data-agentmux-row="github"
+                icon={<i class="fa-solid fa-code-branch" aria-hidden="true" />}
+                name={github()}
+                state={broken() ?? githubState(props.accounts())}
+                open={openRows().has("github")}
+                onToggle={() => toggle("github")}
+                action={action(github(), t("connectors.agentmux.open"), props.openGithub)}
+            >
+                <div class="identity-detail-hint">{t("connectors.agentmux.githubAbout")}</div>
+            </TileRow>
+            <TileRow
+                data-agentmux-row="assistants"
+                icon={<i class="fa-solid fa-robot" aria-hidden="true" />}
+                name={assistantsName()}
+                state={assistantsState()}
+                open={openRows().has("assistants")}
+                onToggle={() => toggle("assistants")}
+                action={action(assistantsName(), t("connectors.agentmux.open"), props.openAssistants)}
+            >
+                <div class="identity-detail-hint">{t("connectors.agentmux.assistantsAbout")}</div>
+            </TileRow>
+        </div>
+    );
+}
+
+export function AgentMuxDetails(props: AgentMuxDetailsProps): JSX.Element {
+    const phase = (): Phase => {
+        if (!accountSignInOffered()) return "workspace";
+        if (props.entry().control === "unlock" || muxbusOnlyLocked(muxbusDelivery())) return "locked";
+        return props.entry().control === "reconnect" ? "lapsed" : "ok";
+    };
+    return (
         <div class="agentmux-details">
             <Show when={props.muxbus.error()}>
                 {(why) => <CopyableErrorMessage class="identity-form-error" message={why()} />}
             </Show>
             <div class="identity-detail-section">{t("connectors.google.services")}</div>
-            <div class="tile-rows">
-                <TileRow
-                    data-agentmux-row="messages"
-                    icon={<i class="fa-solid fa-envelopes-bulk" aria-hidden="true" />}
-                    name={messages()}
-                    state={messagesState()}
-                    open={openRows().has("messages")}
-                    onToggle={() => toggle("messages")}
-                    action={
-                        phase() === "workspace"
-                            ? null
-                            : action(messages(), t("connectors.google.manage"), () => void openSettingsAt("devices"))
-                    }
-                >
-                    <div class="identity-detail-hint">{t("connectors.agentmux.messagesAbout")}</div>
-                </TileRow>
-                <TileRow
-                    data-agentmux-row="github"
-                    icon={<i class="fa-solid fa-code-branch" aria-hidden="true" />}
-                    name={github()}
-                    state={broken() ?? githubState(props.accounts())}
-                    open={openRows().has("github")}
-                    onToggle={() => toggle("github")}
-                    action={action(github(), t("connectors.agentmux.open"), props.openGithub)}
-                >
-                    <div class="identity-detail-hint">{t("connectors.agentmux.githubAbout")}</div>
-                </TileRow>
-                <TileRow
-                    data-agentmux-row="assistants"
-                    icon={<i class="fa-solid fa-robot" aria-hidden="true" />}
-                    name={assistantsName()}
-                    state={assistantsState()}
-                    open={openRows().has("assistants")}
-                    onToggle={() => toggle("assistants")}
-                    action={action(assistantsName(), t("connectors.agentmux.open"), props.openAssistants)}
-                >
-                    <div class="identity-detail-hint">{t("connectors.agentmux.assistantsAbout")}</div>
-                </TileRow>
-            </div>
+            <ServiceRows {...props} phase={phase()} />
             <div class="identity-detail-section">{t("connectors.agentmux.account")}</div>
             <AccountBlock
                 muxbus={props.muxbus}

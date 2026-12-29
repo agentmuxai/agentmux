@@ -1,6 +1,6 @@
 # Connectors: one AgentMux tile
 
-**Status:** approved 2026-12-28, with the name "AgentMux". The build is §1 to §4 and §6.
+**Status:** proposed, approved 2026-12-28 with the name "AgentMux". The change that adds this file builds §1 to §4 and §6.
 **Area:** connectors
 Extends `SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md`, which left the AgentMux card as it was (its §5).
 
@@ -68,7 +68,7 @@ The tile has no row for it. A later change may add one once the app can know tha
 ## 6. Links, filter, narrow panes
 
 - A link to `connectors:card` `agentmux` opens the tile. Signed out, it opens the sign-in panel and starts nothing.
-- The filter finds the tile by "AgentMux", "Cloud", "messages", "GitHub", "assistants", the account's address.
+- The filter finds the tile by "AgentMux", "Cloud", "messages", "GitHub", "assistants" and the account's address.
 - Narrow panes follow the Google tile: the state goes under the row's name, the button stays at the right, and a long address is shortened with the whole of it in its tooltip.
 
 ## 7. Build
