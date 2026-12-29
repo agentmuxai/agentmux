@@ -378,12 +378,14 @@ const lost = (a: Account) => ["warn", "error"].includes(accountState(a).tone);
 /** The sign-ins that work, then the lapsed ones: the order a service row names them in, in its words and its pieces. */
 const workingFirst = (list: Account[]) => [...list.filter((a) => !lost(a)), ...list.filter(lost)];
 
+/** Sign-ins' names, each once: one address can be two of them, Gmail having a connection of its own. */
+const namesOnce = (list: Account[], all: Account[]) => [...new Set(list.map((a) => accountLabel(a, all)))];
+
 export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const accounts = () => props.entry().accounts;
     const signIns = () => accounts().filter((a) => !isGeminiAccount(a));
     const gemini = () => accounts().filter(isGeminiAccount);
-    // One address can be two sign-ins (Gmail has a connection of its own): it is named once.
-    const names = (list: Account[]) => [...new Set(list.map((a) => accountLabel(a, accounts())))];
+    const names = (list: Account[]) => namesOnce(list, accounts());
     const who = (list: Account[]) => names(list).join(", ");
 
     answerDeleteWithItsLine(props.model, accounts);
