@@ -174,6 +174,8 @@ describe("files on their way back to the tray", () => {
         const draft = new AttachmentDraft("b3");
         const back = draft.restoreRefs([one]);
         expect(draft.processingCount()).toBe(1);
+        // Nothing is uploading: no bar with a Cancel that would drop them.
+        expect(draft.progress().count).toBe(0);
         expect(draft.refs()).toEqual([]);
         answer({ items: [info("a1")] });
         await back;

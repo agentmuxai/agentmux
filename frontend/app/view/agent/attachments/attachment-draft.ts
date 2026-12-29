@@ -176,7 +176,8 @@ export class AttachmentDraft {
      * counts in full (decoding has no byte progress).
      */
     progress = (): { done: number; total: number; count: number } => {
-        const inFlight = this.items().filter((i) => i.status === "processing");
+        // A file on its way back is being looked up, not uploaded: it has no bytes to count and nothing to cancel.
+        const inFlight = this.items().filter((i) => i.status === "processing" && !i.restoring);
         const total = inFlight.reduce((s, i) => s + i.bytes, 0);
         const done = inFlight.reduce((s, i) => s + (i.stage === "processing" ? i.bytes : Math.min(i.doneBytes, i.bytes)), 0);
         return { done, total, count: inFlight.length };
@@ -589,7 +590,7 @@ const drafts = new Map<string, AttachmentDraft>();
 // An upload in progress is an XHR in this page: a reload would cancel it. One that is still "in progress" after
 // hours with no input in the window is stuck, and must not hold the window for good.
 registerRecycleBlocker(
-    () => ([...drafts.values()].some((d) => d.items().some((i) => i.status === "processing" && !i.restoring) || d.ingestInFlight()) ? "a file is still uploading" : null),
+    () => ([...drafts.values()].some((d) => d.progress().count > 0 || d.ingestInFlight()) ? "a file is still uploading" : null),
     IN_FLIGHT_BLOCKER
 );
 

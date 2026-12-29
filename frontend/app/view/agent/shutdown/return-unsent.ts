@@ -143,7 +143,7 @@ export async function putBackUnsent(blockId: string, { messages }: Unsent): Prom
     if (files.size > 0) {
         // Loaded here: the tray brings the app's global store with it, which nothing else in this module needs.
         const { getAttachmentDraft } = await import("../attachments/attachment-draft");
-        await getAttachmentDraft(blockId).restoreRefs([...files.values()]);
+        void getAttachmentDraft(blockId).restoreRefs([...files.values()]);
     }
     for (const { text } of messages) restoreToComposer(blockId, text);
 }
