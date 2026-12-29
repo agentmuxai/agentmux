@@ -1,6 +1,6 @@
 # Connectors: one AgentMux tile
 
-**Status:** proposed, approved 2026-12-28 with the name "AgentMux". The change that adds this file builds §1 to §4 and §6.
+**Status:** implemented in PR #11782 (§1 to §4 and §6). Approved 2026-12-28 with the name "AgentMux".
 **Area:** connectors
 Extends `SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md`, which left the AgentMux card as it was (its §5).
 
