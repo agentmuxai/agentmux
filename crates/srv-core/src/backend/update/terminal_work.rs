@@ -82,8 +82,7 @@ fn lines_of(terminals: &[Terminal], table: Option<&[ProcInfo]>, now_ms: u64) -> 
             tree.extend(table.iter().filter(|p| p.is_child_of(parent)));
             i += 1;
         }
-        let of_the_shell = |p: &ProcInfo| (p.pid == *pid && !own_command) || HELPERS.iter().any(|h| p.name.to_ascii_lowercase().starts_with(h));
-        let work: Vec<TrackedProcess> = tree.into_iter().filter(|p| !of_the_shell(p)).map(tracked_process).filter(|p| !is_no_work(p)).collect();
+        let work = work_in(tree.into_iter().map(tracked_process).collect(), *pid, *own_command);
         out.extend(trees(label, "", &work).iter().map(|w| describe(w, now_ms)));
     }
     out
@@ -94,14 +93,39 @@ fn tracked_process(p: &ProcInfo) -> TrackedProcess {
     TrackedProcess { pid: p.pid, command, rss_bytes: 0, started_at_ms: p.started_at_ms.unwrap_or(0), parent_pid: p.ppid, exe: p.name.clone() }
 }
 
+/// What of a pane's processes, parents before children, is work: not the pane's own shell, not what belongs beside a shell.
+fn work_in(all: Vec<TrackedProcess>, root: u32, own_command: bool) -> Vec<TrackedProcess> {
+    let mut shell: Vec<&TrackedProcess> = all.iter().filter(|p| p.pid == root && !own_command).collect();
+    for p in &all {
+        if shell.iter().any(|s| p.parent_pid == Some(s.pid) && starts_again(s, p)) {
+            shell.push(p);
+        }
+    }
+    let shell: HashSet<u32> = shell.iter().map(|p| p.pid).collect();
+    let helper = |p: &TrackedProcess| HELPERS.iter().any(|h| p.exe.to_ascii_lowercase().starts_with(h));
+    all.iter().filter(|p| !shell.contains(&p.pid) && !helper(p) && !is_no_work(p)).cloned().collect()
+}
+
+/// Whether `child` only starts its parent's program once more with the same arguments, as Git's `bin\bash.exe` does with
+/// `usr\bin\bash.exe`: the two are one shell.
+fn starts_again(parent: &TrackedProcess, child: &TrackedProcess) -> bool {
+    image_of(&parent.exe) == image_of(&child.exe) && args_of(&parent.command) == args_of(&child.command)
+}
+
+/// A command line without its program.
+fn args_of(command: &str) -> &str {
+    let args = match command.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
+        Some((_, args)) => args,
+        None => command.split_once(char::is_whitespace).map_or("", |(_, args)| args),
+    };
+    args.trim()
+}
+
 /// Whether `p` is a shell with nothing to run, started with options alone and not with a script or a command, or the
 /// `agentmux update` that asks for this very list.
 fn is_no_work(p: &TrackedProcess) -> bool {
     let image = image_of(&p.exe);
-    let args = match p.command.strip_prefix('"').and_then(|rest| rest.split_once('"')) {
-        Some((_, args)) => args,
-        None => p.command.split_once(char::is_whitespace).map_or("", |(_, args)| args),
-    };
+    let args = args_of(&p.command);
     let option = |arg: &str| arg.starts_with(['-', '+']) || (image == "cmd" && arg.starts_with('/'));
     let idle_shell = SHELLS.contains(&image.as_str()) && (image == "su" || args.split_whitespace().all(option));
     idle_shell || (image == "agentmux" && args.starts_with("update"))

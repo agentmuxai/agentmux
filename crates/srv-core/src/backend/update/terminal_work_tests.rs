@@ -72,6 +72,21 @@ fn a_shell_started_with_options_alone_is_no_work() {
     }
 }
 
+#[test]
+fn a_shell_that_starts_itself_once_more_is_one_idle_shell() {
+    let run = |pid: u32, parent: u32, exe: &str, command: &str| TrackedProcess { pid, parent_pid: Some(parent), exe: exe.into(), command: command.into(), ..tracked_process(&p(1, 0, exe)) };
+    // Git's bash on Windows: the program the pane starts runs the real one with the arguments it was given.
+    let pane = [
+        run(1, 0, "bash.exe", r#""C:\Program Files\Git\bin\bash.exe" --rcfile C:/am/bash/.bashrc"#),
+        run(2, 1, "bash.exe", r#""C:\Program Files\Git\usr\bin\bash.exe" --rcfile C:/am/bash/.bashrc"#),
+    ];
+    assert!(work_in(pane.to_vec(), 1, false).is_empty());
+    // What is typed in it is still work, a script run by the same shell included.
+    let mut busy = pane.to_vec();
+    busy.push(run(3, 2, "bash.exe", "bash build.sh"));
+    assert_eq!(work_in(busy, 1, false).iter().map(|p| p.pid).collect::<Vec<_>>(), [3]);
+}
+
 /// The whole way: a pane's controller, its shell in the process table, and what the panel and an agent are told.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
