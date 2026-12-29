@@ -441,7 +441,7 @@ async fn run_loop(
             }
             Ok(Ok(None)) => (false, None),
             Ok(Err(e)) => {
-                tracing::warn!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
+                tracing::debug!(error = %e, "cloud_subscriber: muxbus_load failed — assuming credentials exist and retrying with backoff");
                 delivery_status::saw_session(None);
                 load_problem = Some(e.to_string());
                 (true, None)
@@ -491,7 +491,12 @@ async fn run_loop(
                 // Credentials present but refresh failed transiently — back off and retry.
                 // Loop inside the select! so AddAgent/RemoveAgent messages drain without
                 // cancelling the sleep; only ReloadToken (or sleep expiry) breaks out.
-                tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+                // A sign-in that can't be read has been said once already, by the store.
+                if load_problem.is_some() {
+                    tracing::debug!("cloud_subscriber: the sign-in can't be read, retrying in {}s", delay_secs);
+                } else {
+                    tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+                }
                 // The store's own words (a locked keyring says so) beat a generic sentence.
                 let why = load_problem.take().unwrap_or_else(|| "couldn't refresh the sign-in".to_string());
                 delivery_status::set_link(delivery_status::Link::Unreachable(why));

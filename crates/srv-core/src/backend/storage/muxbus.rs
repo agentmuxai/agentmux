@@ -866,12 +866,30 @@ impl Store {
         //     `muxbus_clear`'s writes, which already take the same lock.
         let _migration_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let _xproc = lock_namespace(&keychain_namespace())?;
-        self.muxbus_read_locked(allow_migration)
+        self.muxbus_read_stored(allow_migration, true)
     }
 
     /// The stored sign-in as a load reads it, for a caller that already holds the save lock and the channel's
-    /// cross-process lock. `None` with no row.
+    /// cross-process lock. `None` with no row. Always tries: the check before a refreshed sign-in is saved may not be
+    /// answered with an earlier failure.
     pub(super) fn muxbus_read_locked(&self, allow_migration: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
+        self.muxbus_read_stored(allow_migration, false)
+    }
+
+    /// A row that says this store is signed in, its tokens left to the keychain.
+    #[cfg(test)]
+    pub(crate) fn muxbus_row_for_test(&self) {
+        let sql = "INSERT OR REPLACE INTO db_muxbus_credentials (id, cognito_domain, client_id, user_sub) VALUES (?1, 'd', 'c', 'u')";
+        self.conn.lock().unwrap().execute(sql, params![current_row_id()]).unwrap();
+    }
+
+    /// Since when the stored sign-in could not be read (milliseconds since 1970), and why. `None` while it can.
+    pub fn muxbus_unreadable(&self) -> Option<(i64, String)> {
+        self.sign_in_reads.unreadable(crate::identity::linux_keyring::is_locked)
+    }
+
+    /// [`Self::muxbus_read_locked`]. With `wait`, a read that failed is not tried again before its next try is due.
+    fn muxbus_read_stored(&self, allow_migration: bool, wait: bool) -> Result<Option<MuxBusCredentials>, StoreError> {
         let row_id = current_row_id();
         let row = {
             let conn = self.conn.lock().unwrap();
@@ -893,16 +911,39 @@ impl Store {
                 ))
             }) {
                 Ok(r) => r,
-                Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+                // Signed out or deleted: there is nothing that can't be read.
+                Err(rusqlite::Error::QueryReturnedNoRows) => {
+                    self.sign_in_reads.readable();
+                    return Ok(None);
+                }
                 Err(e) => return Err(e.into()),
             }
         };
         let (cognito_domain, client_id, legacy_access, legacy_refresh, legacy_id, expires_at, user_email, user_sub) = row;
+        if wait {
+            if let Some(why) = self.sign_in_reads.not_yet(std::time::Instant::now(), crate::identity::linux_keyring::is_locked) {
+                return Err(StoreError::Other(why));
+            }
+        }
 
         // Refused whatever the row's columns hold: the keyring is read before them, and moving them into it is a write,
         // which asks to unlock too. They aren't used instead: beside a newer entry they may be a replaced sign-in.
-        crate::identity::linux_keyring::refuse_while_locked().map_err(|e| StoreError::Other(e.into()))?;
-        let tokens = self.muxbus_load_tokens(allow_migration, &legacy_access, &legacy_refresh, &legacy_id, &user_sub)?;
+        let tokens = crate::identity::linux_keyring::refuse_while_locked()
+            .map_err(|e| StoreError::Other(e.into()))
+            .and_then(|()| self.muxbus_load_tokens(allow_migration, &legacy_access, &legacy_refresh, &legacy_id, &user_sub));
+        let tokens = match tokens {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                let why = match &e {
+                    StoreError::Other(words) => words.clone(),
+                    other => other.to_string(),
+                };
+                let for_the_lock = crate::identity::linux_keyring::is_locked();
+                self.sign_in_reads.failed(std::time::Instant::now(), agentmux_common::time::now_ms(), &why, for_the_lock);
+                return Err(e);
+            }
+        };
+        self.sign_in_reads.readable();
         crate::backend::transcript::withhold_sources::cloud_sign_in(&tokens.access_token, &tokens.refresh_token, &tokens.id_token, expires_at);
 
         Ok(Some(MuxBusCredentials {
@@ -1019,6 +1060,7 @@ impl Store {
             self.muxbus_delete_scoped(crate::muxbus::gateway::sign_in_scope().as_deref(), &ns)?;
             return Ok(false);
         }
+        self.sign_in_reads.readable();
         Ok(true)
     }
 
@@ -1037,6 +1079,7 @@ impl Store {
         // Counted before the locks are asked for: a save that holds them now sees it too.
         self.muxbus_sign_outs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.muxbus_clear_scoped(crate::muxbus::gateway::sign_in_scope().as_deref())
+            .inspect(|_| self.sign_in_reads.readable())
     }
 }
 

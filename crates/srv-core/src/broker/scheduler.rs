@@ -378,7 +378,7 @@ impl RefreshScheduler {
                     continue;
                 }
                 if let Err(e) = self.ensure_fresh(&id).await {
-                    tracing::warn!(credential_id = %id, error = %e, "broker: proactive refresh failed");
+                    tracing::debug!(credential_id = %id, error = %e, "broker: proactive refresh failed");
                 }
             }
         }
@@ -412,6 +412,10 @@ impl RefreshScheduler {
                 Event::BecameFresh { id } => {
                     self.told.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
                     tracing::info!(target: "identity", credential_id = %id, "auth.broker.fresh: credential is fresh");
+                }
+                // Once a change of words: the same failure on every try is not news.
+                Event::BecameFailed { id, consecutive_failures, error } if !self.refusal_is_news(id, format!("failed: {error}")) => {
+                    tracing::debug!(target: "identity", credential_id = %id, consecutive_failures, error = %error, "auth.broker.failed: still failing");
                 }
                 Event::BecameFailed {
                     id,

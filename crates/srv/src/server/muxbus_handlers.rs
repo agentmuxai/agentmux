@@ -677,7 +677,8 @@ async fn credential_status_when(state: &AppState, relay_allowed: bool) -> Result
         // answering that shape keeps it so, and still carries
         // `delivery`, which is what says the sign-in is unreadable.
         Err(e) => {
-            tracing::warn!(error = %e, "muxbus.status: stored sign-in unreadable");
+            // Said once, by the store, when the sign-in stops being readable.
+            tracing::debug!(error = %e, "muxbus.status: stored sign-in unreadable");
             Ok(not_connected("", None))
         }
     }

@@ -24,6 +24,8 @@ struct Counts {
     asked: AtomicUsize,
     plain_sessions: AtomicUsize,
     encrypted_sessions: AtomicUsize,
+    searches: AtomicUsize,
+    failing: AtomicBool,
 }
 
 impl Counts {
@@ -53,8 +55,12 @@ impl FakeService {
         path(COLLECTION)
     }
 
-    fn search_items(&self, _attributes: HashMap<String, String>) -> (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) {
-        (Vec::new(), Vec::new())
+    fn search_items(&self, _attributes: HashMap<String, String>) -> zbus::fdo::Result<(Vec<OwnedObjectPath>, Vec<OwnedObjectPath>)> {
+        self.0.searches.fetch_add(1, SeqCst);
+        if self.0.failing.load(SeqCst) {
+            return Err(zbus::fdo::Error::Failed("the stand-in can't search".to_string()));
+        }
+        Ok((Vec::new(), Vec::new()))
     }
 }
 
@@ -194,4 +200,33 @@ fn on_a_bus_of_its_own_callers_share_a_question_and_reads_share_a_session() {
     assert_eq!((locked.1, locked.2), (0, 0), "sessions opened while locked");
     assert_eq!((open.1, open.2), (0, 1), "sessions for 5 reads");
     assert_eq!((restarted.1, restarted.2), (0, 1), "sessions after the keyring restarted");
+}
+
+#[test]
+#[ignore = "sets the message bus for its whole process and needs dbus-daemon: run by hand, alone"]
+fn on_a_bus_of_its_own_a_sign_in_that_cannot_be_read_is_not_tried_by_every_caller() {
+    let bus = Bus::start();
+    std::env::set_var("DBUS_SESSION_BUS_ADDRESS", &bus.address);
+    std::env::set_var("AGENTMUX_SECRET_STORE", "keychain");
+    let counts = Arc::new(Counts::default());
+    let _keyring = Keyring::start(&bus.address, counts.clone());
+    let store = crate::backend::storage::store::Store::open_in_memory().expect("a store");
+    store.muxbus_row_for_test();
+    counts.failing.store(true, SeqCst);
+
+    assert!(store.muxbus_load().is_err(), "the keyring refuses the search");
+    let one_try = counts.searches.swap(0, SeqCst);
+    assert!(one_try > 0, "the load reached the keyring");
+    for _ in 0..20 {
+        assert!(store.muxbus_load().is_err());
+    }
+    let twenty_loads = counts.searches.swap(0, SeqCst);
+    // Once the wait has passed it is tried again.
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(store.muxbus_load().is_err());
+    let later = counts.searches.load(SeqCst);
+
+    println!("searches: one load {one_try}, the next 20 loads {twenty_loads}, one after the wait {later}");
+    assert!(twenty_loads <= one_try, "20 more loads searched {twenty_loads} times");
+    assert!(later > 0, "not tried again after the wait");
 }
