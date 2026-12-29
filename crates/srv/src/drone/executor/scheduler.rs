@@ -572,7 +572,7 @@ impl<'a> Scheduler<'a> {
             let result = self.attempt(node, kind).await;
             ran += 1;
             if self.cancelled || !retry::again(retry, kind, &result, ran) || retry::repeats_work(node, kind, &result) {
-                return match result {
+                return match retry::refused_write(node, kind, result) {
                     Err(e) if ran > 1 => Err(format!("{e} (after {ran} tries)")),
                     Ok(Value::Object(mut out)) if ran > 1 => {
                         out.insert("tries".to_string(), json!(ran));

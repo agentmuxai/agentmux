@@ -14,17 +14,25 @@
 //!
 //! It goes through the path an agent's own `spawn` takes, so the leader must be running, a worker can
 //! not be a leader, at most `MAX_LIVE_WORKERS` are open at once, and unless the person's settings let
-//! agents start agents they are shown a card with a countdown first.
+//! agents start agents they are shown a card with a countdown first. The brief is then sent to the
+//! worker as its first message; the step fails when nothing takes it.
 //!
 //! Output: `{ "spawned": true, "agent_id": "<id>", "name": "<name>", "message_to": "<slug>",
-//! "block_id": "<pane>", "asked_user": bool }`.
+//! "block_id": "<pane>", "asked_user": bool, "keep": bool, "brief_held": bool }`.
+
+use std::future::Future;
 
 use serde_json::{json, Value};
 
+use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::drone::data_flow::ExecutionScope;
-use crate::drone::executor::blocks::message::quoted_text;
+use crate::drone::executor::blocks::message::{drone_request, outcome, quoted_for_delivery, send};
 use crate::drone::types::FlowNode;
+
+/// The bytes left for `worker_brief`'s lines about who the worker reports to: its words (about 250) and the leader's name
+/// three times, which is at most 64 characters of up to four bytes each.
+const AROUND_BRIEF_BYTES: usize = 1_200;
 
 /// What the block starts.
 #[derive(Debug, PartialEq)]
@@ -48,7 +56,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let worker = crate::server::app_api::agent_spawn::spawn_for_drone(state, &leader.id, &brief, spec.model, spec.account)
         .await
         .map_err(|e| format!("spawn block: {e}"))?;
-    Ok(json!({
+    let out = json!({
         "spawned": true,
         "agent_id": worker.agent_id,
         "name": worker.name,
@@ -56,7 +64,27 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         "block_id": worker.block_id,
         "asked_user": worker.asked_user,
         "keep": spec.keep_worker,
-    }))
+    });
+    brief_worker(out, &worker.agent_id, &worker.name, brief, scope, |req| send(state, scope, req)).await
+}
+
+/// Gives the worker that was just opened its brief, as its first message. Opening a worker only shows the brief on the
+/// person's card: without this the worker sits idle and the step reads done.
+async fn brief_worker<S, F>(mut out: Value, uid: &str, name: &str, brief: String, scope: &ExecutionScope, deliver: S) -> Result<Value, String>
+where
+    S: FnOnce(InjectionRequest) -> F,
+    F: Future<Output = Value>,
+{
+    let id = uuid::Uuid::new_v4().to_string();
+    let answer = deliver(drone_request(uid, brief, "none", &id, String::new(), scope)).await;
+    let no_brief = |why: String| format!("spawn block: {name} is open but has no brief, so close it: {why}");
+    let sent = outcome(&answer, name, &id).map_err(no_brief)?;
+    // The worker is on this computer: a brief only the cloud relay has is not on its way to it.
+    if sent["queued"].as_bool() == Some(true) {
+        return Err(no_brief("only the cloud relay has it".to_string()));
+    }
+    out["brief_held"] = sent["held"].clone();
+    Ok(out)
 }
 
 /// A graph-only text field: trimmed, empty when absent, never a `{{reference}}`.
@@ -76,7 +104,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<SpawnSp
         return Err("spawn block missing `leader`".to_string());
     }
     let template = node.data.get("brief").and_then(|v| v.as_str()).ok_or_else(|| "spawn block missing `brief`".to_string())?;
-    let brief = quoted_text(template, scope);
+    let brief = quoted_for_delivery(template, scope, AROUND_BRIEF_BYTES);
     if brief.trim().is_empty() {
         return Err("spawn block: the brief is empty".to_string());
     }
@@ -113,6 +141,38 @@ mod tests {
         let mut d = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
         d.slug = slug.to_string();
         d
+    }
+
+    #[tokio::test]
+    async fn the_worker_is_sent_its_brief_and_the_step_fails_when_nothing_takes_it() {
+        let scope = ExecutionScope::for_drone("sweep", json!({}));
+        let sent = std::sync::Mutex::new(None);
+        let out = brief_worker(json!({ "spawned": true }), "uid-9", "AgentY worker 1", "Check the notes".to_string(), &scope, |req| {
+            *sent.lock().unwrap() = Some((req.target_agent.clone(), req.message.clone()));
+            async { json!({ "success": true }) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(out, json!({ "spawned": true, "brief_held": false }));
+        assert_eq!(sent.lock().unwrap().take(), Some(("uid-9".to_string(), "Check the notes".to_string())));
+        let err = brief_worker(json!({}), "uid-9", "AgentY worker 1", "x".to_string(), &scope, |_| async { json!({ "success": false, "error": "agent not found" }) })
+            .await
+            .unwrap_err();
+        assert!(err.contains("AgentY worker 1 is open but has no brief") && err.contains("agent not found"), "{err}");
+        let relayed = crate::muxbus::relay_watch::queued_answer("inj-1".into(), Some(true), vec![], Some(1800), 0);
+        let err = brief_worker(json!({}), "uid-9", "AgentY worker 1", "x".to_string(), &scope, |_| async { relayed }).await.unwrap_err();
+        assert!(err.contains("has no brief") && err.contains("only the cloud relay has it"), "{err}");
+    }
+
+    #[test]
+    fn a_long_brief_fits_a_message_with_the_lines_about_the_leader() {
+        let mut scope = ExecutionScope::new();
+        scope.outputs.insert("a".to_string(), json!({ "log": "\u{e9}".repeat(6000) }));
+        let spec = compose(&node(json!({ "leader": "agenty", "brief": "Why: {{a.log}}" })), &scope).unwrap();
+        // The longest name an agent can have, in four-byte characters.
+        let sent = crate::server::job_actions::worker_brief(&"\u{1f980}".repeat(64), &spec.brief);
+        assert!(sent.len() <= agentmux_common::jekt_local::MAX_MESSAGE_BYTES, "{}", sent.len());
+        assert!(sent.contains("\u{201d}\n(cut: the first "), "{}", sent.len());
     }
 
     #[test]
