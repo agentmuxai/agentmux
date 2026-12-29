@@ -343,15 +343,35 @@ fn a_message_the_senders_hold_sends_hours_later_is_a_copy_of_the_one_delivered_a
 
 #[test]
 fn a_copy_the_relay_already_holds_ends_the_row_or_sends_it_anew_and_never_waits_past_its_window() {
+    use crate::backend::jekt_receipts::State;
     // It reached its target: by a receipt, or by the relay's word.
-    assert_eq!(after_used_key(true, Some("gave up"), Some(false)), UsedKey::Gone);
-    assert_eq!(after_used_key(false, Some("sent"), Some(true)), UsedKey::Gone);
+    assert_eq!(after_used_key(Some(State::Delivered), Some("gave up"), Some(false)), UsedKey::Gone);
+    assert_eq!(after_used_key(None, Some("sent"), Some(true)), UsedKey::Gone);
+    // The receiver only has it, whatever the relay says.
+    assert_eq!(after_used_key(Some(State::Accepted), Some("sent"), Some(true)), UsedKey::Taken);
     // Its window still runs: it may be picked up yet.
-    assert_eq!(after_used_key(false, Some("sent"), Some(false)), UsedKey::Later);
+    assert_eq!(after_used_key(None, Some("sent"), Some(false)), UsedKey::Later);
     // Its window ran out unpicked: the held one goes under a new id.
-    assert_eq!(after_used_key(false, Some("gave up"), Some(false)), UsedKey::SendAnew);
-    assert_eq!(after_used_key(false, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
-    assert_eq!(after_used_key(false, None, None), UsedKey::SendAnew, "nothing is watched any more");
+    assert_eq!(after_used_key(None, Some("gave up"), Some(false)), UsedKey::SendAnew);
+    assert_eq!(after_used_key(None, Some("gave up"), None), UsedKey::Later, "the relay could not be asked this time");
+    assert_eq!(after_used_key(None, None, None), UsedKey::SendAnew, "nothing is watched any more");
+}
+
+/// A receiver that has only accepted a message has not given it to its agent: its sender must not be told "delivered".
+#[tokio::test]
+async fn a_copy_the_receiver_has_only_accepted_is_not_told_as_delivered() {
+    use crate::backend::jekt_receipts::{self, Kept, State};
+    let msg = "req-accepted-only";
+    jekt_receipts::record(msg, "hash-1", "tester", "otherbox", None, 1_790_000_000);
+    jekt_receipts::put_in_outbox(msg, agentmux_common::time::now_secs() + 300, true, 0);
+    let mut kept = jekt_receipts::to_keep(msg).unwrap();
+    kept.kept = Some(Kept { state: State::Accepted, reason: None, at: 1_790_000_000, probably: false });
+    jekt_receipts::restore(kept);
+    let (req, _) = request("Paccepted", msg);
+    let row = crate::server::jekt_hold::held_row(&req, msg.into(), agentmux_common::time::now_ms());
+    let used = first_copy(&row, msg).await;
+    assert_ne!(used, UsedKey::Gone, "accepted is not delivered");
+    assert_ne!(used, UsedKey::SendAnew, "the receiver has it");
 }
 
 #[tokio::test]
@@ -447,11 +467,11 @@ async fn peer_that_takes_it() -> String {
 fn may_send_to_test_peers(state: &AppState) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let wan = std::sync::Arc::new(crate::backend::storage::wan_identity::WanIdentityStore::open(&dir.path().join("wan.db")).unwrap());
-    wan.instance_ensure("narko").unwrap();
+    wan.instance_ensure("thishost").unwrap();
     state.mstore.set_wan_identity(wan.clone());
     let public = ed25519_dalek::SigningKey::from_bytes(&[70u8; 32]).verifying_key().to_bytes();
     let older = agentmux_common::jekt_sign::wan_instance_id(&public);
-    wan.agent_instance_pin_get_or_set("clare", "stable", &older, "starpower", agentmux_common::time::now_secs()).unwrap();
+    wan.agent_instance_pin_get_or_set("nova", "stable", &older, "otherhost", agentmux_common::time::now_secs()).unwrap();
     dir
 }
 
@@ -492,7 +512,7 @@ async fn the_sender_of_a_held_message_is_told_once_it_is_back_that_it_arrived() 
 #[tokio::test]
 async fn a_held_message_that_expires_is_recorded_as_expired() {
     let state = test_state();
-    listed("Pheldlate", "charlie");
+    listed("Pheldlate", "farbox");
     let (req, resp) = request("Pheldlate", "req-held-late");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     // Past the 24 h hold and the sender's own limit, the local pass is what drops it.
@@ -505,7 +525,7 @@ async fn a_held_message_that_expires_is_recorded_as_expired() {
 #[tokio::test]
 async fn a_sender_hears_of_every_ending_however_many_there_are() {
     let state = test_state();
-    listed("Pmanyends", "charlie");
+    listed("Pmanyends", "farbox");
     for i in 0..12 {
         let (mut req, resp) = request("Pmanyends", &format!("req-many-{i:02}"));
         req.source_agent = Some("manyends".into());
@@ -523,7 +543,7 @@ async fn a_sender_hears_of_every_ending_however_many_there_are() {
 #[tokio::test]
 async fn an_answer_that_arrives_after_the_hold_ran_out_says_delivered() {
     let state = test_state();
-    listed("Prace", "charlie");
+    listed("Prace", "farbox");
     let (req, resp) = request("Prace", "req-race");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let row = state.mstore.jekt_held_for_target("peer:prace", 10).unwrap().remove(0);
@@ -537,7 +557,7 @@ async fn an_ending_is_told_again_until_its_note_has_gone_to_the_sender() {
     use crate::backend::reactive::held_notes;
     let state = test_state();
     let handler = crate::backend::reactive::get_global_handler();
-    listed("Pnotelost", "charlie");
+    listed("Pnotelost", "farbox");
     let (mut req, resp) = request("Pnotelost", "req-note-lost");
     req.source_agent = Some("notelost".into());
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
@@ -567,7 +587,7 @@ async fn an_ending_is_told_again_until_its_note_has_gone_to_the_sender() {
 #[tokio::test]
 async fn a_message_passed_on_after_the_hold_ran_out_is_not_called_expired() {
     let state = test_state();
-    listed("Ppassed", "charlie");
+    listed("Ppassed", "farbox");
     let (req, resp) = request("Ppassed", "req-passed");
     hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
     let row = state.mstore.jekt_held_for_target("peer:ppassed", 10).unwrap().remove(0);

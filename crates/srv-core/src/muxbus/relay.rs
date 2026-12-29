@@ -579,10 +579,10 @@ mod tests {
 
     #[test]
     fn a_busy_relay_answers_for_every_agent_and_another_refusal_for_none() {
-        let agents = ["Lark".to_string(), "wren ".to_string()];
+        let agents = ["Lark".to_string(), "teal ".to_string()];
         for status in [429u16, 503] {
             let answers = batch_refusal_answers(reqwest::StatusCode::from_u16(status).unwrap(), &agents);
-            assert_eq!(answers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["lark", "wren"], "{status}");
+            assert_eq!(answers.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["lark", "teal"], "{status}");
             assert!(answers.iter().all(|(_, a)| a["error"] == "busy"), "{status}: each is a failed pull");
         }
         for status in [400u16, 401, 500, 502] {

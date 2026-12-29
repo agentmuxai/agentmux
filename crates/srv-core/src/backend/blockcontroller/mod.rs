@@ -940,15 +940,11 @@ pub fn deliver_agent_message_from(
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
         let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
+        // A session agent says when it has written the words (`held_notes::written_in`).
+        held.queued();
         return Ok(match outcome {
-            SendOutcome::Sent => {
-                held.delivered();
-                AgentDelivery::Structured
-            }
-            SendOutcome::Deferred => {
-                held.queued();
-                AgentDelivery::StructuredDeferred
-            }
+            SendOutcome::Sent => AgentDelivery::Structured,
+            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
         });
     }
 
@@ -957,7 +953,7 @@ pub fn deliver_agent_message_from(
         .downcast_ref::<app_server_controller::AppServerController>()
     {
         app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        held.queued();
         return Ok(AgentDelivery::Structured);
     }
 

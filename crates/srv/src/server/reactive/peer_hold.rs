@@ -330,6 +330,8 @@ async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
         // The relay holds the copy sent at once under this message's id: what became of that one decides.
         super::CloudVerdict::KeyUsed => match first_copy(row, req.request_id.as_deref().unwrap_or_default()).await {
             UsedKey::Gone => Sent::Delivered,
+            // The receiver has it and may still refuse it or let it expire.
+            UsedKey::Taken => Sent::Gone,
             UsedKey::Later => Sent::Later,
             UsedKey::SendAnew => {
                 req.request_id = Some(format!("{}-again", row.request_id));
@@ -349,16 +351,24 @@ async fn send_over_relay(state: &AppState, row: &HeldJekt) -> Sent {
 enum UsedKey {
     /// The copy reached its target: the held row goes.
     Gone,
+    /// The receiver has the copy and has not said it gave it to its agent: the held row goes, as passed on.
+    Taken,
     /// The copy may still be picked up: the row stays.
     Later,
     /// The copy will not be: the row goes out as a message of its own.
     SendAnew,
 }
 
-/// `receipted`: a receipt says the target has it. `watched`: the relay watch's word on the copy (`sent` while its window runs,
+/// `receipt`: the state a receipt gave the copy. `watched`: the relay watch's word on the copy (`sent` while its window runs,
 /// `gave up` after), when it still watches it. `delivered`: whether the relay says it was picked up, `None` when it can't be asked.
-fn after_used_key(receipted: bool, watched: Option<&str>, delivered: Option<bool>) -> UsedKey {
-    if receipted || delivered == Some(true) {
+fn after_used_key(receipt: Option<crate::backend::jekt_receipts::State>, watched: Option<&str>, delivered: Option<bool>) -> UsedKey {
+    use crate::backend::jekt_receipts::State;
+    match receipt {
+        Some(State::Delivered) => return UsedKey::Gone,
+        Some(State::Accepted) => return UsedKey::Taken,
+        _ => {}
+    }
+    if delivered == Some(true) {
         return UsedKey::Gone;
     }
     match watched {
@@ -370,15 +380,14 @@ fn after_used_key(receipted: bool, watched: Option<&str>, delivered: Option<bool
 
 /// [`after_used_key`] with what this machine knows of the copy of `msg` that row's sender put on the relay.
 async fn first_copy(row: &HeldJekt, msg: &str) -> UsedKey {
-    use crate::backend::jekt_receipts::{self, State};
-    let receipted = jekt_receipts::state_of(msg).is_some_and(|kept| matches!(kept.state, State::Delivered | State::Accepted));
+    let receipt = crate::backend::jekt_receipts::state_of(msg).map(|kept| kept.state);
     let watched = crate::muxbus::relay_watch::receipt_of(&row.source_agent, msg);
     let delivered = match &watched {
         Some(copy) if copy.picked_up => Some(true),
         Some(copy) => crate::server::jekt_receipt_out::delivered_at_relay(row.source_agent.clone(), copy.injection_id.clone()).await,
         None => None,
     };
-    after_used_key(receipted, watched.as_ref().map(|copy| copy.state), delivered)
+    after_used_key(receipt, watched.as_ref().map(|copy| copy.state), delivered)
 }
 
 async fn settle(state: &AppState, row: &HeldJekt, sent: Sent) {

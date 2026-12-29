@@ -976,9 +976,9 @@ mod tests {
     #[test]
     fn a_held_lan_message_keeps_the_receipt_it_owes() {
         use crate::backend::jekt_v2::{Delivery, Due};
-        let due = Due { msg: "msg-held-lan-1".into(), env: "hash".into(), digest: "digest".into(), to: "lazo".into() };
+        let due = Due { msg: "msg-held-lan-1".into(), env: "hash".into(), digest: "digest".into(), to: "quill".into() };
         let v2 = Delivery { chain: None, kind: "work", reply: "optional", priority: "normal", expires: None, due: Some(Box::new(due)), quote: None, order: None, service: None };
-        let lan = InjectionRequest { target_agent: "lazo".into(), lan_verified: Some(true), v2: Some(v2), ..peer("lan") };
+        let lan = InjectionRequest { target_agent: "quill".into(), lan_verified: Some(true), v2: Some(v2), ..peer("lan") };
         let row = held_row(&lan, "r-lan".into(), 1);
         assert_eq!(row.owed().map(|o| o.msg).as_deref(), Some("msg-held-lan-1"), "how it ends is told too");
         assert_eq!(super::super::jekt_held::request_from_held(&row).wan_verified, None, "and it is no WAN verdict");
