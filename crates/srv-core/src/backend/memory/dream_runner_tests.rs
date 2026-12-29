@@ -98,14 +98,21 @@ async fn the_prompt_the_model_gets_is_the_built_one() {
 }
 
 #[tokio::test]
-async fn an_empty_proposal_is_ready_with_no_operations() {
-    let dir = tempfile::tempdir().unwrap();
-    let s = store(&dir);
-    queue(&s, "d1");
+async fn an_empty_proposal_waits_for_nobody_whatever_the_mode() {
     let fs = files();
-    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
-    assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
-    assert!(s.dream_ops("d1").unwrap().is_empty());
+    // No second check, review first, on its own: a pass that changes nothing ends the same way in each.
+    for (mode, autonomous) in [("off", None), ("review", Some(false)), ("autonomous", Some(true))] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let checker = autonomous.map(|a| second(a, |_p| async { panic!("there is nothing to check") }));
+        let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }, checker).await.unwrap();
+        assert_eq!(end, End::Nothing { dropped: 0 }, "{mode}");
+        let d = s.dream_get("d1").unwrap().unwrap();
+        assert_eq!((d.state.as_str(), d.decided_by.as_str()), (state::APPLIED, "auto"), "{mode}");
+        assert!(d.ended_at_ms.is_some() && d.read_set.contains("tests.md"), "{mode}: what it read is on record");
+        assert!(s.dream_ops("d1").unwrap().is_empty());
+    }
 }
 
 #[tokio::test]
@@ -118,7 +125,7 @@ async fn a_dropped_operation_is_named_in_the_entry() {
     let ops = json!([{ "op": "rewrite", "file": "tests.md", "new_text": "x\n", "reason": "r",
         "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
     let end = run(&s, &pass("d1", &fs, &[], &protected), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
-    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    assert_eq!(end, End::Nothing { dropped: 1 });
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("operation 0 dropped"), "{}", d.caps_hit);
 }
@@ -137,7 +144,7 @@ async fn a_dream_that_is_no_longer_queued_runs_nothing() {
     })
     .await
     .unwrap();
-    assert!(matches!(first, End::Ready { .. }));
+    assert!(matches!(first, End::Nothing { .. }));
     let second = run(&s, &p, NOW, |_| {
         calls.fetch_add(1, Ordering::SeqCst);
         async { Ok(answer(json!([]))) }
@@ -293,7 +300,7 @@ async fn an_add_onto_a_file_the_cap_left_out_is_dropped() {
     let ops = json!([{ "op": "add", "file": "notes.md", "new_text": "new text\n", "reason": "r",
         "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
     let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
-    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    assert_eq!(end, End::Nothing { dropped: 1 });
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("file omitted: notes.md") && d.caps_hit.contains("exists but was not read"), "{}", d.caps_hit);
 }
@@ -325,7 +332,7 @@ async fn a_merge_that_names_a_file_the_cap_left_out_is_dropped() {
     let ops = json!([{ "op": "merge", "file": "tests.md", "merged_from": ["notes.md"], "new_text": "merged\n", "reason": "r",
         "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
     let end = run(&s, &p, NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
-    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    assert_eq!(end, End::Nothing { dropped: 1 });
 }
 
 #[tokio::test]
@@ -357,7 +364,7 @@ async fn removing_an_older_index_without_merging_it_is_dropped_with_why() {
     fs.push(MemoryFile { name: "old.md".into(), hash: "h7".into(), text: "An old note.\n".into() });
     let ops = json!([{ "op": "remove", "file": "MEMORY__conflict_9d2eba81.md", "reason": "a duplicate index" }]);
     let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops)) }).await.unwrap();
-    assert_eq!(end, End::Ready { ops: 0, dropped: 1 });
+    assert_eq!(end, End::Nothing { dropped: 1 });
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("operation 0 dropped: the index would lose the entries for old.md"), "{}", d.caps_hit);
     assert!(s.dream_ops("d1").unwrap().is_empty());
@@ -371,7 +378,7 @@ async fn prose_after_the_answer_is_kept_as_a_note_and_changes_nothing() {
     let fs = files();
     let said = ModelAnswer { text: format!("```json\n{}\n```\n\nThe index is current; nothing to merge.", json!({ "ops": [] })), ..answer(json!([])) };
     let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(said) }).await.unwrap();
-    assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+    assert_eq!(end, End::Nothing { dropped: 0 });
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("the model also said: The index is current; nothing to merge."), "{}", d.caps_hit);
 }
@@ -780,7 +787,7 @@ mod offers {
         let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
         let no = json!([{ "offer": id, "decision": "decline", "reason": "not my area" }]);
         let end = run(&s, &p, NOW, |_| async { Ok(says(no)) }).await.unwrap();
-        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert_eq!(end, End::Nothing { dropped: 0 });
         let got = s.offer_get(&id).unwrap().unwrap();
         assert_eq!((got.state.as_str(), got.outcome_reason.as_str(), got.receiver_dream_id.as_str()), (ostate::DECLINED, "not my area", "d1"));
     }
@@ -837,7 +844,7 @@ mod gives {
         })
         .await
         .unwrap();
-        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert_eq!(end, End::Nothing { dropped: 0 });
         let prompt = seen.lock().unwrap().clone();
         assert!(prompt.contains("note=cache.md kind=fact") && prompt.contains("  agent id=agent-b name=Builder area=build cache"), "{prompt}");
         assert!(prompt.contains("you may give it to one agent listed under it"));
@@ -945,7 +952,7 @@ mod pointers {
         queue(&s, "d1");
         let (fs, id) = (memory(), kept(&s));
         let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
-        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert_eq!(end, End::Nothing { dropped: 0 });
         assert_eq!(s.offer_get(&id).unwrap().unwrap().pointer_op_id, "");
         // The model rewrites the same note itself (keeping the text): srv leaves the note to that operation.
         s.dream_insert(&Dream::queued("d2", memory_kind::PERSONAL, "agent-a", trigger::NIGHTLY, NOW + 1)).unwrap();
@@ -996,7 +1003,7 @@ mod routing {
         })
         .await
         .unwrap();
-        assert_eq!(end, End::Ready { ops: 0, dropped: 0 });
+        assert_eq!(end, End::Nothing { dropped: 0 });
         assert!(seen.lock().unwrap().contains("proposed for Global Memory instead"));
         let g = s.dream_get("d1-global").unwrap().unwrap();
         assert_eq!((g.memory_kind.as_str(), g.state.as_str(), g.agent_id.as_str()), ("global", "ready", ""));

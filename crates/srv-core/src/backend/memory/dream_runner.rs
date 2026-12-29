@@ -16,7 +16,8 @@
 //! The one real call site is the next step, with the account decision (§2.4, D5).
 //!
 //! How a pass ends, so a dream never stays `running`:
-//! - `ready`: the answer was the schema; its operations (possibly none) are recorded;
+//! - `ready`: the answer was the schema; its operations are recorded and wait for a person;
+//! - `applied`: the answer held no operation the rules let through, so there is nothing for a person to decide;
 //! - `held`: nothing was sent because a rule said wait (there is nothing to read),
 //!   so the dream can be queued again;
 //! - `failed`: the prompt could not be built, the call failed, or the answer was not the schema. What the call cost is
@@ -114,7 +115,7 @@ pub enum End {
     Checked { approved: usize, refused: usize, dropped: usize },
     /// A check stopped the whole pass (the dream is `refused`): nothing is applied.
     Refused(String),
-    /// The proposal was empty and the pass was autonomous: nothing to change, recorded as applied.
+    /// The proposal was empty: nothing to change, recorded as applied whatever the pass's mode.
     Nothing { dropped: usize },
 }
 
@@ -314,6 +315,10 @@ where
         }
         Ok(outcome) => match checker {
             None => {
+                if outcome.ops.is_empty() {
+                    start_checking(store, pass.dream_id, clock)?;
+                    return end_with_nothing(store, pass.dream_id, outcome.dropped.len(), clock);
+                }
                 store.dream_ops_insert(pass.dream_id, &outcome.ops).map_err(|e| e.to_string())?;
                 finish(store, pass.dream_id, state::READY, "", clock.stamp())?;
                 Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
@@ -535,6 +540,22 @@ fn move_from_checking(store: &Store, id: &str, to: &str, detail: &str, now_ms: i
     }
 }
 
+/// The proposal of a `running` dream is recorded: it is `checking` from here.
+fn start_checking(store: &Store, id: &str, clock: Clock) -> Result<(), String> {
+    if store.dream_move(id, state::RUNNING, state::CHECKING, "", "", clock.stamp()).map_err(|e| e.to_string())? {
+        Ok(())
+    } else {
+        Err(format!("dream {id} was not running when its proposal was recorded"))
+    }
+}
+
+/// End a `checking` dream that has no operation. It is applied, never `ready`: a dream waiting for a person holds up the
+/// agent's next passes, and here there is nothing to decide.
+fn end_with_nothing(store: &Store, id: &str, dropped: usize, clock: Clock) -> Result<End, String> {
+    move_from_checking(store, id, state::APPLIED, "", clock.stamp())?;
+    Ok(End::Nothing { dropped })
+}
+
 /// The proposal is valid: record its operations, have them checked and record what each check said. The dream is `running`
 /// when this starts and never `running` when it returns.
 async fn check_and_record<G, GFut>(
@@ -556,16 +577,9 @@ where
     // Read once, before the checker's call takes `checker.call`: the proposer has answered, so the flag is final.
     let autonomous = checker.autonomous();
     store.dream_ops_insert(id, &all).map_err(|e| e.to_string())?;
-    if !store.dream_move(id, state::RUNNING, state::CHECKING, "", "", clock.stamp()).map_err(|e| e.to_string())? {
-        return Err(format!("dream {id} was not running when its proposal was recorded"));
-    }
+    start_checking(store, id, clock)?;
     if all.is_empty() {
-        if autonomous {
-            move_from_checking(store, id, state::APPLIED, "", clock.stamp())?;
-            return Ok(End::Nothing { dropped });
-        }
-        move_from_checking(store, id, state::READY, "", clock.stamp())?;
-        return Ok(End::Ready { ops: 0, dropped });
+        return end_with_nothing(store, id, dropped, clock);
     }
 
     let (clean, flagged) = dream_check::split_flagged(all.clone());
