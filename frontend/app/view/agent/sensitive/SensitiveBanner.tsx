@@ -91,7 +91,7 @@ export const SensitiveBanner = (): JSX.Element => {
                         operatorOnly
                         sigil="⏻"
                         accent="error"
-                        title={[countdownText(c, secondsLeft(c, now())), lost.line(c.request_id)].filter(Boolean).join(" ")}
+                        title={[countdownText(c, secondsLeft(c, now())), c.recording ? undefined : lost.line(c.request_id)].filter(Boolean).join(" ")}
                         wrap
                         actions={c.recording ? [] : [
                             {
