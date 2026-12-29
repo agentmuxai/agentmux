@@ -17,12 +17,14 @@ struct Fake {
     /// What telling the lead answers.
     lead_is: Told,
     stopped: bool,
+    /// When a turn of the lead last failed (unix ms), and on what.
+    failed: Option<(u64, String)>,
     left: RefCell<Vec<(String, String)>>,
 }
 
 impl Fake {
     fn new() -> Fake {
-        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()), lead_is: Told::Yes, stopped: false, left: RefCell::new(Vec::new()) }
+        Fake { lead: Some(agenty()), tied_sender: true, gate_mark_of: Some("m-1".into()), told: RefCell::new(Vec::new()), lead_is: Told::Yes, stopped: false, failed: None, left: RefCell::new(Vec::new()) }
     }
     fn texts(&self) -> Vec<String> {
         self.told.borrow().iter().map(|(_, _, t)| t.clone()).collect()
@@ -51,6 +53,9 @@ impl Env for Fake {
     }
     fn is_stopped(&self, _lead: &str) -> bool {
         self.stopped
+    }
+    fn failed_since(&self, _lead: &str, told_at_ms: u64) -> Option<String> {
+        self.failed.clone().filter(|(at, _)| *at > told_at_ms).map(|(_, why)| why)
     }
     fn leave_note(&self, lead: &str, text: &str) {
         self.left.borrow_mut().push((lead.to_string(), text.to_string()));
@@ -81,6 +86,7 @@ fn stored_row(msg: &str, sender: &str) -> WaitingRow {
         asks_credential: false,
         origin: String::new(),
         digest: String::new(),
+        told_at_ms: 0,
     }
 }
 
@@ -613,6 +619,30 @@ fn only_the_messages_of_a_stopped_lead_are_passed_on_by_the_timer_before_their_t
     assert_eq!(pass_on_for_stopped_leads(&s, &env, NOW), 1);
     assert_eq!(pass_on_for_stopped_leads(&s, &env, NOW), 0, "once");
     assert_eq!(s.jekt_waiting_get("uid-beeb", "m-1").unwrap().unwrap().decided_by, "lead-stopped");
+}
+
+#[test]
+fn only_the_messages_a_lead_was_told_of_before_its_turn_failed_are_passed_on() {
+    let (s, mut env) = (store(), Fake::new());
+    with_beeb(&s);
+    arrive(&s, &env, &waiting("m-1", "drone"));
+    arrive(&s, &env, &waiting("m-2", "drone"));
+    s.jekt_waiting_told("uid-beeb", "m-1", 1_000).unwrap();
+    s.jekt_waiting_told("uid-beeb", "m-2", 3_000).unwrap();
+    // One that was recorded and whose lead is still being started for it.
+    s.jekt_waiting_add(&NewWaiting { lead: "uid-agenty", ..waiting("m-3", "drone") }, NOW - 60).unwrap();
+    env.told.borrow_mut().clear();
+    assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 0);
+
+    env.failed = Some((2_000, "Needs sign-in".into()));
+    assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 1);
+
+    let row = |id: &str| s.jekt_waiting_get("uid-beeb", id).unwrap().unwrap();
+    assert_eq!((row("m-1").state, row("m-1").decided_by.as_str()), (WaitState::Raised, "lead-failed"));
+    assert_eq!((row("m-2").state, row("m-3").state), (WaitState::Waiting, WaitState::Waiting));
+    let texts = env.texts();
+    assert!(texts.len() == 1 && texts[0].contains("m-1") && texts[0].contains("(Needs sign-in)"), "{texts:?}");
+    assert_eq!(pass_on_for_failed_leads(&s, &env, NOW), 0, "once");
 }
 
 /// The texts told since `before`, after one pass over seven messages of Beeb and one of another agent.

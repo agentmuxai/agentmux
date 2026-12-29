@@ -109,4 +109,14 @@ describe("JumpToLastMessageButton", () => {
         setPhase("idle");
         expect(button.getAttribute("aria-label")).toBe("Jump to your last message");
     });
+
+    it("shows no tip while the note over the transcript says the same", () => {
+        const [phase, setPhase] = createSignal<JumpPhase>("end");
+        const { container } = render(() => <JumpToLastMessageButton atOldest={() => true} phase={phase} onClick={() => {}} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        expect(button.hasAttribute("data-hover-tip")).toBe(false);
+        expect(button.getAttribute("aria-label")).toBe("No earlier message");
+        setPhase("idle"); // the note has gone by itself
+        expect(button.getAttribute("data-hover-tip")).toBe("No earlier message");
+    });
 });

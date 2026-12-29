@@ -116,19 +116,41 @@ async fn look(state: &AppState, uid: &str) {
 async fn give_in_order(state: &AppState, uid: &str, block_id: &str) {
     let deps = AgentTurnDeps::from_state(state);
     while !lock(&MOVING).contains_key(uid) {
-        let Some(message) = waiting_others::next_for(uid, now_ms()) else { return };
+        end_expired(state, uid).await;
+        let Some(message) = waiting_others::next_for(uid) else { return };
         if !give(state, &deps, uid, block_id, &message).await {
             return;
         }
     }
 }
 
+fn id_of(uid: &str, message: &WaitingOther) -> String {
+    message.origin.msg_id.clone().unwrap_or_else(|| format!("carried:{uid}"))
+}
+
+/// Drop what is carried for agent `uid` and has run out of time, and tell whoever heard that a try had failed.
+async fn end_expired(state: &AppState, uid: &str) {
+    for message in waiting_others::take_expired(uid, now_ms()) {
+        let id = id_of(uid, &message);
+        tracing::warn!(uid, id, "a message that went with the agent was not delivered in its time; dropped");
+        jekt_held::tell_end(state, &id, uid, false, HeldEnd::Expired).await;
+    }
+}
+
+/// [`end_expired`], unless the agent is being given its messages now: the one under way is not over while it goes, and that pass
+/// looks for itself.
+async fn end_expired_unless_giving(state: &AppState, uid: &str) {
+    if let Some(_giving) = Giving::to(uid) {
+        end_expired(state, uid).await;
+    }
+}
+
 /// Give agent `uid` one message. Whether that one is done with, and the next can be given.
 async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str, message: &WaitingOther) -> bool {
     held_notes::put_back(block_id, message.notes.clone());
-    let id = message.origin.msg_id.clone().unwrap_or_else(|| format!("carried:{uid}"));
+    let id = id_of(uid, message);
     let said = Arc::new(Mutex::new(waiting_others::refusal(uid, block_id)));
-    let turn = run_agent_turn_joining(deps, block_id.to_string(), message.text.clone(), None, TurnRegistration::Register, message.origin.clone(), Vec::new(), None, message.recorded);
+    let turn = run_agent_turn_joining(deps, block_id.to_string(), message.text.clone(), None, TurnRegistration::Register, message.origin.clone(), message.files.clone(), None, message.recorded);
     let mut turn = std::pin::pin!(TRYING.scope(Trying { uid: uid.to_string(), said: said.clone() }, turn));
     // Named, as a held message's try is: once the lead has been told why one failed, the next ones say nothing.
     let sent = std::future::poll_fn(|cx| as_held_try(&id, || turn.as_mut().poll(cx))).await;
@@ -147,7 +169,11 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     if jekt_held::no_try_changes(&error) || error == NO_LONGER_WANTED {
         tracing::warn!(uid, block_id, error, "a message that went with the agent is refused for good; dropped");
         waiting_others::given(uid, message);
-        jekt_held::tell_end(state, &id, uid, false, HeldEnd::Refused).await;
+        match end_of_refusal(&error) {
+            Some(end) => jekt_held::tell_end(state, &id, uid, false, end).await,
+            // Nothing to say, and no id stays behind for a message that is gone.
+            None => drop(crate::backend::worker_failure_note::take_failed_note(&id)),
+        }
         return true;
     }
     let refusal = lock(&said).take().map(|why| (block_id.to_string(), why));
@@ -160,6 +186,12 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
         tracing::info!(uid, block_id, error, "a message that went with the agent waits: it can't take it now");
     }
     given_up
+}
+
+/// What whoever watches the agent is told when a message is dropped unsent: a refusal only for a set-up no try changes. A
+/// continuation the Supervisor no longer wants is not one: the agent can run.
+fn end_of_refusal(error: &str) -> Option<HeldEnd> {
+    jekt_held::no_try_changes(error).then_some(HeldEnd::Refused)
 }
 
 /// The pane agent `uid` is in, when it can be given a message there now.
@@ -179,6 +211,8 @@ pub(crate) fn install(state: &AppState) {
         loop {
             tokio::time::sleep(LOOK_EVERY).await;
             for uid in waiting_others::agents() {
+                // Also of an agent that can't be reached, or whose next try is a while off.
+                end_expired_unless_giving(&state, &uid).await;
                 if waiting_others::due(&uid, now_ms()) {
                     look(&state, &uid).await;
                 }
@@ -190,6 +224,27 @@ pub(crate) fn install(state: &AppState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_setup_no_try_changes_is_told_as_a_refusal() {
+        let cannot_run = crate::backend::model_gateway::launch::CODEX_CONTAINER_ROUTE;
+        assert!(matches!(end_of_refusal(cannot_run), Some(HeldEnd::Refused)));
+        assert!(end_of_refusal(NO_LONGER_WANTED).is_none(), "a dropped continuation: the agent can run");
+    }
+
+    #[tokio::test]
+    async fn a_message_does_not_run_out_of_time_while_it_is_given() {
+        let (state, uid) = (crate::server::tests::test_state(), format!("uid-{}", uuid::Uuid::new_v4()));
+        let origin = crate::backend::message_origin::MessageOrigin::from_sender("agent1");
+        let late = WaitingOther { text: "late".into(), origin, files: Vec::new(), notes: Vec::new(), recorded: false, expires_at_ms: Some(now_ms() - 1) };
+        waiting_others::carry(&uid, vec![late.clone()], now_ms());
+        let giving = Giving::to(&uid).unwrap();
+        end_expired_unless_giving(&state, &uid).await;
+        assert_eq!(waiting_others::next_for(&uid), Some(late));
+        drop(giving);
+        end_expired_unless_giving(&state, &uid).await;
+        assert_eq!(waiting_others::next_for(&uid), None);
+    }
 
     #[tokio::test]
     async fn a_move_waits_for_the_message_that_is_being_given() {

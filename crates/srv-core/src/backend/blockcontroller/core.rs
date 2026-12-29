@@ -55,6 +55,8 @@ pub(super) fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
 pub const META_LAST_FAILURE: &str = "agent:last_failure";
 /// The field of the stored failure that says when it was recorded (unix ms).
 pub(crate) const META_FAILURE_AT_MS: &str = "atMs";
+/// The field that says when it was last hit (unix ms): the same failure hit again keeps [`META_FAILURE_AT_MS`] and moves this.
+pub(crate) const META_FAILURE_LAST_AT_MS: &str = "lastAtMs";
 /// Where a pane's model API calls go when that is not srv's own address: `{service, url}`
 /// (`connectivity::endpoint_meta`). Absent for a pane that calls the default.
 pub(crate) const META_API_ENDPOINT: &str = "agent:api_endpoint";
@@ -376,11 +378,10 @@ pub fn persist_last_failure(
                     .and_then(|b| b.meta.get(META_LAST_FAILURE).cloned())
                     .filter(|old| old.get("code") == v.get("code"))
                     .and_then(|old| old.get(META_FAILURE_AT_MS).cloned());
+                let now = serde_json::json!(agentmux_common::time::now_ms_u64());
                 if let Some(o) = v.as_object_mut() {
-                    o.insert(
-                        META_FAILURE_AT_MS.to_string(),
-                        first_at.unwrap_or_else(|| serde_json::json!(agentmux_common::time::now_ms_u64())),
-                    );
+                    o.insert(META_FAILURE_AT_MS.to_string(), first_at.unwrap_or_else(|| now.clone()));
+                    o.insert(META_FAILURE_LAST_AT_MS.to_string(), now);
                 }
                 v
             }

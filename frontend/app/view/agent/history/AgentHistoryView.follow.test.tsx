@@ -80,6 +80,7 @@ vi.mock("../components/AgentDocumentView", () => ({
 }));
 
 import { AgentHistoryView, HISTORY_PAGE, HISTORY_PUBLISH_MIN_INTERVAL_MS } from "./AgentHistoryView";
+import { resetHistoryPlacesForTests } from "./history-place";
 
 const ev = (event: object): string => JSON.stringify(event);
 const text = (content: string) => ev({ type: "text", content });
@@ -126,6 +127,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
+    resetHistoryPlacesForTests();
     vi.useRealTimers();
 });
 

@@ -461,6 +461,15 @@ pub fn account_key(account_id: &str) -> String {
 /// Set when [`use_file_store`] chose the file store; unset means the keychain.
 static FILE_STORE: OnceLock<PathBuf> = OnceLock::new();
 
+/// The file store's folder, when that is where this thread's secrets are kept.
+fn file_store() -> Option<&'static PathBuf> {
+    #[cfg(test)]
+    if stand_in::keychain_here() {
+        return None;
+    }
+    FILE_STORE.get()
+}
+
 /// Keep every secret in files under `dir` instead of the OS keychain, for
 /// the rest of this process. Called once at startup, before anything reads
 /// or writes a secret. Creates `dir` (mode `0700`) if needed.
@@ -475,7 +484,7 @@ pub fn use_file_store(dir: PathBuf) -> Result<(), String> {
 /// the first time it reads or makes the key. No-op when the file store is not in use (a keychain store
 /// is already sealed by the OS).
 pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
-    let Some(dir) = FILE_STORE.get() else { return };
+    let Some(dir) = file_store() else { return };
     if let Err(e) = file::seal_plain(dir, key) {
         tracing::warn!(error = %e, "secret store: could not seal every entry already in the file store");
     }
@@ -483,7 +492,7 @@ pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
 
 /// The file store's folder when the file store is in use, for a restore's verification of its entries.
 pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
-    FILE_STORE.get().map(|p| p.as_path())
+    file_store().map(|p| p.as_path())
 }
 
 /// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
@@ -491,7 +500,7 @@ pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
 /// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the
 /// start-up log.
 pub fn seal_plain_entries_at_startup() {
-    let Some(dir) = FILE_STORE.get() else { return };
+    let Some(dir) = file_store() else { return };
     if crate::identity::secret_sealing::active() {
         match file::seal_plain_system(dir) {
             Ok((sealed, problem)) => crate::identity::secret_sealing::note_migration(sealed, problem),
@@ -513,7 +522,7 @@ pub(crate) fn put_plain(account_id: &str, secret: &str) -> Result<(), String> {
     // The same registration `put` does, so a key made in this process is withheld from transcripts
     // before it is ever read back.
     crate::backend::transcript::withhold_sources::keychain(account_id, secret);
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::put_plain(dir, &account_key(account_id), secret);
     }
     put(account_id, secret)
@@ -595,7 +604,7 @@ fn probe_now() -> KeychainProbe {
 
 /// Where this process keeps `account_id`, in words that tell one secret store from another: never the secret.
 pub(crate) fn place_of(account_id: &str) -> String {
-    match FILE_STORE.get() {
+    match file_store() {
         Some(dir) => format!("the secret files in {}", dir.display()),
         None => format!("the system keychain (item {})", super::keychain_names::keychain_account(account_id)),
     }
@@ -603,7 +612,7 @@ pub(crate) fn place_of(account_id: &str) -> String {
 
 /// Which backend this process uses, for logs: `"keychain"` or `"file"`.
 pub fn backend_name() -> &'static str {
-    if FILE_STORE.get().is_some() {
+    if file_store().is_some() {
         "file"
     } else {
         "keychain"
@@ -619,7 +628,7 @@ pub fn backend_name() -> &'static str {
 pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
     // From the moment srv holds the value, whether or not the write below succeeds.
     crate::backend::transcript::withhold_sources::keychain(account_id, secret);
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::put(dir, &account_key(account_id), secret);
     }
     // No call is made to a locked keyring: it can answer one by opening the system's dialog, which only the person's
@@ -631,7 +640,7 @@ pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
 /// Read the secret for `account_id`. Returned wrapped in `Zeroizing` so it
 /// is wiped on drop. Resolved at agent spawn time when injecting env vars.
 pub fn get(account_id: &str) -> Result<Zeroizing<String>, String> {
-    if FILE_STORE.get().is_some() {
+    if file_store().is_some() {
         return get_optional(account_id)?.ok_or_else(|| "secret store read failed: no entry for this account".to_string());
     }
     get_optional(account_id)?
@@ -656,7 +665,7 @@ pub fn get_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, Strin
 }
 
 fn read_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, String> {
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::get_optional(dir, &account_key(account_id));
     }
     super::linux_keyring::refuse_while_locked()?;
@@ -696,7 +705,7 @@ fn get_optional_now(account_id: &str) -> Result<Option<Zeroizing<String>>, Strin
 /// Deliberately unbounded — see this module's doc comment for why a
 /// timeout is unsafe for a mutation specifically.
 pub fn delete(account_id: &str) -> Result<(), String> {
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::delete(dir, &account_key(account_id));
     }
     super::linux_keyring::refuse_call_while_locked("delete")?;
@@ -1004,6 +1013,7 @@ mod tests {
     #[test]
     fn no_keychain_call_is_made_while_the_keyring_is_locked() {
         use crate::identity::linux_keyring::fake;
+        stand_in::keep_to_the_keychain();
         let id = "locked-keyring-call";
         put(id, "kept").unwrap();
         fake::set_locked(true);

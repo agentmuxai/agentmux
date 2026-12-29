@@ -1237,6 +1237,56 @@ describe("useAgentActivitySummary — schedule (hardening PR 3)", () => {
         expect(hub.activitySummary.mock.calls[0][1].turn).toBe(2);
         dispose();
     });
+
+    it("drops a title request that was never scheduled when the next submission is unscheduled", async () => {
+        hub.activitySummary.mockImplementation(() => Promise.resolve({ summary: "New title", tokens: null }));
+        hub.meta = { "term:ambient_summary": "Fix the login race", "term:human_turns": 1 };
+        judgedNow(1);
+        const { setPhase, dispose } = setup();
+
+        // Turn 2 is submitted and would be scheduled for a title request
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "message 2 timed out before starting" });
+        // Turn 2 ends as Done.errored (e.g. submit timeout) without starting and without turn-start-failed
+        setPhase({ kind: "Done", outcome: "errored", finishedAt: 2500 });
+        setPhase({ kind: "Idle" });
+
+        // Turn 3 is submitted and is unscheduled
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "message 3 unscheduled" });
+        // Turn 3 starts normally
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
+        await flush();
+
+        // The unscheduled request from turn 2 must have been dropped; turn 3 makes no request
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+        dispose();
+    });
+
+    it("drops a title request that was never scheduled when the next submission is hidden or startup", async () => {
+        hub.activitySummary.mockImplementation(() => Promise.resolve({ summary: "New title", tokens: null }));
+        hub.meta = { "term:ambient_summary": "Fix the login race", "term:human_turns": 1 };
+        judgedNow(1);
+        const { setPhase, dispose } = setup();
+
+        // Turn 2 is submitted and would be scheduled for a title request
+        setPhase({ kind: "Submitting", submittedAt: 2, pendingContent: "message 2 timed out before starting" });
+        // Turn 2 ends as Done.errored without starting
+        setPhase({ kind: "Done", outcome: "errored", finishedAt: 2500 });
+        setPhase({ kind: "Idle" });
+
+        // A hidden or startup message is submitted
+        setPhase({ kind: "Submitting", submittedAt: 3, pendingContent: "# Agent startup instructions\nRun...", hidden: false });
+        // It starts streaming
+        setPhase({ kind: "Streaming", bufferSize: 0, toolsActive: 0, lastEventMs: 0 });
+
+        vi.advanceTimersByTime(TITLE_REQUEST_DELAY_MS);
+        await flush();
+
+        // The never-scheduled request from turn 2 must not be sent
+        expect(hub.activitySummary).not.toHaveBeenCalled();
+        dispose();
+    });
 });
 
 

@@ -167,6 +167,59 @@ async fn a_refusal_by_the_agent_reached_by_uid_is_returned_and_not_held() {
     assert_eq!(attempts(&t, "req-no"), None);
 }
 
+/// The same refusals the sender's own path waits for are waited for on this one: an account whose sign-in another start is
+/// renewing is an agent starting, so the message is held and goes once the sign-in is renewed.
+#[tokio::test]
+async fn a_message_that_meets_a_sign_in_renewal_by_uid_is_held_and_delivered_once() {
+    let t = starting_agent_under(Some("pane"));
+    let (renewed, deliveries) = (Arc::new(AtomicBool::new(false)), t.deliveries.clone());
+    let done = renewed.clone();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, message, _, _, _| {
+        if !done.load(Ordering::SeqCst) {
+            return Err(crate::identity::resolver::SpawnGateError::SignInRenewing.to_string());
+        }
+        deliveries.lock().unwrap().push(message.to_string());
+        Ok(SenderDelivery::Delivered)
+    }));
+    testing::controller_arrived(&t.block_id);
+
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-renew")).await;
+    assert_eq!(v["held"], true, "{v}");
+    assert_eq!(v["held_reason"], "starting", "{v}");
+    assert_eq!(attempts(&t, "req-renew"), Some(0));
+
+    renewed.store(true, Ordering::SeqCst);
+    let outcomes = replay_pass(&t.state).await;
+    assert!(outcomes.contains(&("req-renew".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1);
+    assert_eq!(attempts(&t, "req-renew"), None);
+}
+
+/// A turn the spawn gate refuses (signed out, or a model route that can't be used now) keeps the message here too, and
+/// the sender is told why, not that the agent refused it.
+#[tokio::test]
+async fn a_message_the_spawn_gate_refuses_by_uid_is_held_for_it() {
+    use crate::identity::resolver::SpawnGateError;
+    let cases = [
+        (SpawnGateError::MissingCredentials { provider: "claude".into(), linked: false }, "not signed in"),
+        (SpawnGateError::ModelRouteUnreadable, "model route can't be used"),
+    ];
+    for (refusal, why) in cases {
+        let t = starting_agent_under(Some("pane"));
+        let told = refusal.turn_error();
+        t.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| Err(told.clone())));
+        testing::controller_arrived(&t.block_id);
+
+        let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-gate")).await;
+        assert_eq!(v["held"], true, "{v}");
+        assert_eq!(v["held_reason"], "needs_login", "{v}");
+        assert!(v["error"].as_str().unwrap().contains(why), "{v}");
+        assert_eq!(attempts(&t, "req-gate"), Some(0), "{refusal:?}");
+        assert!(needs_login().lock().unwrap().contains_key(&t.uid), "not tried again until the gate passes: {refusal:?}");
+    }
+}
+
 /// An urgent resend that was itself held (its pane had no controller) lands through the replay: the copies it replaced are told then.
 #[tokio::test]
 async fn a_held_urgent_resend_that_is_replayed_tells_the_senders_of_the_copies_it_replaced() {

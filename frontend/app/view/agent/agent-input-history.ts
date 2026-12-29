@@ -244,10 +244,11 @@ export function movedCursor(pos: number, length: number, where: Arrival, n: numb
     return pos >= at + n ? pos - n : Math.min(pos, at);
 }
 
-/** The agent's draft as srv keeps it. */
-export async function agentDraft(agentId: string): Promise<string | undefined> {
+/** The agent's draft as srv keeps it, and when it was stored. */
+export async function agentDraft(agentId: string): Promise<{ text: string; savedAt: number } | undefined> {
     try {
-        return (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? undefined;
+        const { text, saved_at } = await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId });
+        return text ? { text, savedAt: saved_at ?? 0 } : undefined;
     } catch {
         return undefined;
     }

@@ -495,12 +495,45 @@ pub(super) fn refuse_sealed_env(deps: &AgentTurnDeps, block_id: &str, meta: &cra
     blockcontroller::refuse_sealed_env(block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
 }
 
+/// Whether a turn may start in this pane, asked before anything is prepared for it. What it answers is held until the turn runs.
+pub(super) fn may_start(
+    deps: &AgentTurnDeps,
+    ctrl: &Arc<dyn blockcontroller::Controller>,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<Option<blockcontroller::one_live_pane::Claim>, String> {
+    refuse_retired_harness(deps, block_id, meta)?;
+    refuse_sealed_env(deps, block_id, meta)?;
+    claim_turn(deps, ctrl, block_id, meta)
+}
+
+/// For an agent that runs one process per turn: the agent is this pane's until the turn has its process. Preparing one can take
+/// minutes (a container), and a message in a second pane of the agent must not start another meanwhile.
+fn claim_turn(
+    deps: &AgentTurnDeps,
+    ctrl: &Arc<dyn blockcontroller::Controller>,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+) -> Result<Option<blockcontroller::one_live_pane::Claim>, String> {
+    if ctrl.controller_type() != blockcontroller::BLOCK_CONTROLLER_SUBPROCESS {
+        return Ok(None);
+    }
+    blockcontroller::one_live_pane::claim_turn(&deps.mstore, block_id, meta).inspect_err(|said| surface_refusal(deps, block_id, said))
+}
+
+/// Whether the agent is leaving pane `block_id`, and the message is kept to go with it. A continuation of the Supervisor is not:
+/// it is dropped.
+pub(super) fn goes_with_its_agent(block_id: &str, message: &str, from: &crate::backend::message_origin::MessageOrigin, files: &[AttachmentRef], resend: bool) -> Result<bool, String> {
+    refuse_dropped_continuation(from, block_id)?;
+    Ok(crate::server::leaving_pane::keep(block_id, message, from, files, None, resend))
+}
+
 /// A continuation of the Supervisor is looked at once more after the awaits that prepare a turn (the spawn environment, a
-/// container runtime), just before it is dispatched: when the pane was turned off or taken over meanwhile, it is dropped
-/// with `NO_LONGER_WANTED`, which the Supervisor settles without a notice. Any other message goes on.
+/// container runtime), just before it is dispatched: when the pane was turned off or taken over meanwhile, or its agent is
+/// on its way to another pane, it is dropped with `NO_LONGER_WANTED`, which the Supervisor settles without a notice. Any other message goes on.
 pub(super) fn refuse_dropped_continuation(from: &crate::backend::message_origin::MessageOrigin, block_id: &str) -> Result<(), String> {
     let supervisor = from.kind == crate::backend::blockcontroller::health::TriggerKind::Supervisor;
-    if supervisor && !crate::backend::supervisor::watcher::continuation_wanted(block_id) {
+    if supervisor && (crate::server::leaving_pane::is_leaving(block_id) || !crate::backend::supervisor::watcher::continuation_wanted(block_id)) {
         return Err(crate::backend::supervisor::send_gate::NO_LONGER_WANTED.to_string());
     }
     Ok(())

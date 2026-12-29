@@ -677,6 +677,7 @@ fn tell(mstore: &Store, filestore: &FileStore, config: &ConfigState, def: &Agent
             text: crate::backend::reactive::sanitize::quote_in_system_note(&body),
             held_key: Some(format!("quiet:{}", def.id)),
             about: None,
+            closing: false,
         };
         super::note_outbox::queue(mstore, config, &watchers, &line, now_ms);
         true

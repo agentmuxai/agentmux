@@ -219,6 +219,9 @@ const SCHEMA: &str = "
         device_id  TEXT PRIMARY KEY,
         install_id TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS lan_computer_link_devices (
+        device_id  TEXT PRIMARY KEY
+    );
     CREATE TABLE IF NOT EXISTS lan_offer_counters (
         install_id TEXT    PRIMARY KEY,
         sent       INTEGER NOT NULL DEFAULT 0,
@@ -1248,6 +1251,7 @@ mod tests {
     /// once it is unlocked.
     #[test]
     fn a_locked_keyring_at_start_keeps_the_store_and_the_same_instance_is_back_once_unlocked() {
+        crate::identity::secret_store::stand_in::keep_to_the_keychain();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::fake;
         seal::use_test_key();

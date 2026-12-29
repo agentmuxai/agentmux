@@ -179,6 +179,22 @@ async fn the_model_changes_on_the_route_the_agent_is_on_and_the_agent_can_leave_
 }
 
 #[tokio::test]
+async fn a_stopped_agent_that_leaves_its_route_leaves_the_refusal_of_the_routes_key() {
+    let state = test_state();
+    let (me, target) = (agent(&state, "Editor"), agent(&state, "Refused"));
+    on_route(&state, &target);
+    let mut pane = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    let failed = crate::backend::blockcontroller::core::META_LAST_FAILURE;
+    for (key, value) in [("agentId", json!(target.id)), (crate::persist_subscriber::parked::PARKED_META_KEY, json!(true)), (failed, json!({ "code": "route_refused", "title": "Refused" }))] {
+        pane.meta.insert(key.to_string(), value);
+    }
+    state.mstore.insert(&mut pane).unwrap();
+    let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "route": "" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!state.mstore.get::<crate::backend::obj::Block>(&pane.oid).unwrap().unwrap().meta.contains_key(failed), "the route's refusal stays with the route");
+}
+
+#[tokio::test]
 async fn an_update_does_not_put_an_agent_on_a_route_because_that_spends_the_persons_key() {
     let state = test_state();
     let (me, target) = (agent(&state, "Editor"), agent(&state, "Plain"));
@@ -549,4 +565,39 @@ mod fresh_on_a_model_change {
         assert!(body["error"].as_str().unwrap().contains("4000") || body["error"].as_str().unwrap().contains("4,000"), "{body}");
         assert_eq!(model_of(&state, &target), before);
     }
+}
+
+#[tokio::test]
+async fn compact_at_is_set_by_an_acp_agent_itself_and_is_refused_where_it_does_nothing() {
+    let state = test_state();
+    let other = agent(&state, "Bystander");
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, "Compactor", "agy", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let target = state.mstore.agent_def_get(&id).unwrap().unwrap();
+    let own = || crate::backend::compact_point::own(&state.mstore, &target.id);
+    let set = |by: &AgentDefinition, agent: &AgentDefinition, value: Value| {
+        let (state, by, req) = (state.clone(), by.clone(), json!({ "agent": agent.slug, "compact_at": value }));
+        async move { update_call(&state, Some(&by), req).await }
+    };
+
+    let (status, body) = set(&target, &target, json!(150_000)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["changed"], json!(["compact_at"]));
+    assert!(body["note"].as_str().unwrap().contains("/compact"), "{body}");
+    assert_eq!(own(), Some(150_000));
+
+    for bad in [json!(20_000), json!("150K"), json!(-1)] {
+        let (status, body) = set(&target, &target, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    let (status, body) = set(&other, &target, json!(200_000)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not its leader: {body}");
+    let (status, body) = set(&other, &other, json!(200_000)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "a Claude agent: {body}");
+    assert_eq!(own(), Some(150_000), "a refusal changes nothing");
+
+    let (status, body) = set(&target, &target, json!("default")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(own(), None);
 }

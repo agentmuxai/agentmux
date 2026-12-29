@@ -106,6 +106,12 @@ pub fn ended_with_its_cli(block_id: &str, started_at_ms: i64) -> bool {
     ENDED_WITH_THE_AGENT.lock().get(block_id).is_some_and(|asked_at_ms| started_at_ms < *asked_at_ms)
 }
 
+/// Whether a call in `block_id` that ran from `started_at_ms` to `ended_at_ms` was ended by a stop: it ran when a stop was
+/// asked for that ends the agent's background work too.
+pub(crate) fn ended_by_a_stop(block_id: &str, started_at_ms: i64, ended_at_ms: i64) -> bool {
+    ENDED_WITH_THE_AGENT.lock().get(block_id).is_some_and(|asked_at_ms| (started_at_ms..ended_at_ms).contains(asked_at_ms))
+}
+
 /// The agent in `block_id` was stopped at `stopped_at_ms` and its background work ended with it: ends the rows of what is
 /// gone now, so its pane does not list them until the next pass. A row that began later is a new CLI's. A row without a pid
 /// (the call was moved to the background, or ended before it could say its pid) can't be checked, and ends if `all_ended`:
