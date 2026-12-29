@@ -274,6 +274,12 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     if crate::start_hidden::release_for_request(state, "open_new_window") {
         return Ok(serde_json::json!(crate::start_hidden::HELD_LABEL));
     }
+    open_new_window_now(state, args)
+}
+
+/// [`open_new_window`] without releasing a login start's hold: AgentMux bringing back a window of the last
+/// session is not the person asking for a window.
+pub(super) fn open_new_window_now(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let initial_view = args
         .get("initial_view")
         .and_then(|v| v.as_str())
