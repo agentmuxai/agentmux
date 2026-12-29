@@ -559,9 +559,11 @@
     }
 }
 
-// Why an answer did not get through: a line of its own above the buttons.
+// Why an answer did not get through: a line of its own above the buttons. A width, not a flex-basis: a narrow card
+// stacks its answers in a column, where a basis is a height and pushes the buttons out into a second column.
 .vault-use-answer-error {
-    flex-basis: 100%;
+    width: 100%;
+    box-sizing: border-box;
 }
 
 // A button that names a site or an agent ("Always on shop.example.com") wraps in a narrow pane, whole,

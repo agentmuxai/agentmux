@@ -284,6 +284,14 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(narrow).toContain(`${one} > .ui-button, ${one} > .vault-use-allow, ${one} .vault-use-allow > .ui-button { flex: 1 1 auto; }`);
     });
 
+    it("gives the line of a lost Deny the card's width, not a share of the stacked column's height", () => {
+        const scss = readFileSync(join(__dirname, "../../../vault/vault-view.scss"), "utf8").replace(/\s+/g, " ");
+        const rule = / \.vault-use-answer-error \{([^{}]*)\}/.exec(scss)?.[1];
+        expect(rule).toMatch(/width: 100%;/);
+        expect(rule).toMatch(/box-sizing: border-box;/);
+        expect(rule).not.toContain("flex-basis");
+    });
+
     it("draws a use as an Allow card, with its label", async () => {
         uses = [use()];
         await refreshVault();
