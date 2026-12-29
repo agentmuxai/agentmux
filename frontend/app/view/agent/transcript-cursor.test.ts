@@ -485,6 +485,18 @@ describe("catching up after a reconnect", () => {
         expect(h.delivered).toEqual(["b", "fragment", "reply"]);
     });
 
+    it("is not held back by a queued event whose lines the cursor already has", async () => {
+        const h = harness({ lines: ["a", "b", "c"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        let answer: (c: { count: number; stream: string; gen: string }) => void = () => {};
+        h.cursor.catchUp(() => new Promise((resolve) => (answer = resolve)));
+        h.cursor.push(append(["a"], [[G, 0]]));
+        answer({ count: 3, stream: G, gen: "g1" });
+        await flush();
+        expect(h.delivered).toEqual(["b", "c"]);
+        expect(h.cursor.stats.duplicates).toBe(1);
+    });
+
     it("places what waited when the count can't be read", async () => {
         const h = harness({ lines: ["a"] });
         h.cursor.settle({ stream: G, gen: "g1", next: 1 });

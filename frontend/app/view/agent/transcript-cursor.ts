@@ -388,11 +388,14 @@ export class TranscriptCursor {
         await this.handleCount({ count: Math.min(count, this.firstQueuedLine(stream, gen)), stream, gen });
     }
 
-    /** The first line of the stream that a queued append brings; Infinity when none does. */
+    /** The first line of the stream that a queued append has still to bring; Infinity when none does. */
     private firstQueuedLine(stream: string, gen: string): number {
+        // An append the cursor already has brings nothing, and must not hold back the lines after it.
+        const have = this.pin?.next ?? 0;
         const lines = this.queue.map((item) => {
             if (item.kind !== "event" || item.ev.fileop !== "append") return Infinity;
-            return item.ev.pos?.find((p) => p.stream === stream && p.gen === gen)?.line ?? Infinity;
+            const p = item.ev.pos?.find((q) => q.stream === stream && q.gen === gen);
+            return p && p.lines > have ? p.line : Infinity;
         });
         return lines.reduce((first, line) => Math.min(first, line), Infinity);
     }
