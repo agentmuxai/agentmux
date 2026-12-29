@@ -365,7 +365,7 @@ function DreamDetail(props: { dream: DreamView; state: string; onState: (state: 
                         <Show when={g().dream.error}>
                             <Notice tone="danger">{g().dream.error}</Notice>
                         </Show>
-                        <Show when={g().ops.length === 0 && !g().dream.error}>
+                        <Show when={g().ops.length === 0 && !g().dream.error && !(props.state === "applied" && allDropped(g().dream.caps_hit))}>
                             <p class="dreams-detail-none">{t(allDropped(g().dream.caps_hit) ? "memory.dreams.allDropped" : "memory.dreams.noProposals")}</p>
                         </Show>
                         <Show when={g().ops.length > 0}>
