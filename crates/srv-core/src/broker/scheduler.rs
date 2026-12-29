@@ -35,7 +35,7 @@
 //! responsibility of each registered `refresh` closure, since only the
 //! caller knows its own store's write semantics. See `broker::mod` doc.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -142,9 +142,10 @@ pub struct RefreshScheduler {
     // in-flight check/refresh (the reducer decides single-flight; this just
     // wakes waiters once that decision resolves).
     notifiers: Mutex<HashMap<String, Arc<Notify>>>,
-    // What each credential's last logged refusal said, until it is fresh again: a refusal that stands is said once, not on every
-    // attempt (an on-demand `ensure_fresh` re-attempts, and each attempt that fails the same way would say it again).
-    told: Mutex<HashMap<String, String>>,
+    // What has been logged of each credential's failure until it is fresh again: the last words, and in which ways they
+    // were said (failed, refused, stalled). A failure that stands is said once each way, not on every attempt (an
+    // on-demand `ensure_fresh` re-attempts, and each attempt that fails the same way would say it again).
+    told: Mutex<HashMap<String, (String, HashSet<&'static str>)>>,
 }
 
 impl Default for RefreshScheduler {
@@ -179,9 +180,16 @@ impl RefreshScheduler {
         }
     }
 
-    /// Whether a refusal (`said`) of credential `id` is news: the first since it was last fresh, or in other words than the last.
-    fn refusal_is_news(&self, id: &str, said: String) -> bool {
-        self.told.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), said.clone()) != Some(said)
+    /// Whether this failure of credential `id` is news: the first of its `kind` since the credential was last fresh, or
+    /// the first in these `words`. One failure is told as failed and then as stalled in turn, for as long as it lasts.
+    fn refusal_is_news(&self, id: &str, kind: &'static str, words: &str) -> bool {
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let (last, kinds) = told.entry(id.to_string()).or_default();
+        if last.as_str() != words {
+            *last = words.to_string();
+            kinds.clear();
+        }
+        kinds.insert(kind)
     }
 
     /// Register (or replace) a credential for proactive management.
@@ -425,7 +433,7 @@ impl RefreshScheduler {
                     tracing::info!(target: "identity", credential_id = %id, "auth.broker.fresh: credential is fresh");
                 }
                 // Once a change of words: the same failure on every try is not news.
-                Event::BecameFailed { id, consecutive_failures, error } if !self.refusal_is_news(id, format!("failed: {error}")) => {
+                Event::BecameFailed { id, consecutive_failures, error } if !self.refusal_is_news(id, "failed", error) => {
                     tracing::debug!(target: "identity", credential_id = %id, consecutive_failures, error = %error, "auth.broker.failed: still failing");
                 }
                 Event::BecameFailed {
@@ -449,7 +457,7 @@ impl RefreshScheduler {
                         "auth.broker.unreachable: couldn't reach the server to refresh; offline, will keep retrying"
                     );
                 }
-                Event::BecameNeedsReauth { id, reason, rejected: true } if !self.refusal_is_news(id, format!("refused: {reason}")) => {
+                Event::BecameNeedsReauth { id, reason, rejected: true } if !self.refusal_is_news(id, "refused", reason) => {
                     tracing::debug!(target: "identity", credential_id = %id, reason = %reason, "auth.broker.needs_reauth: still refused");
                 }
                 Event::BecameNeedsReauth { id, reason, rejected: true } => {
@@ -460,7 +468,7 @@ impl RefreshScheduler {
                         "auth.broker.needs_reauth: the server refused the credential; it needs a fresh login"
                     );
                 }
-                Event::BecameNeedsReauth { id, reason, rejected: false } if !self.refusal_is_news(id, format!("stalled: {reason}")) => {
+                Event::BecameNeedsReauth { id, reason, rejected: false } if !self.refusal_is_news(id, "stalled", reason) => {
                     tracing::debug!(target: "identity", credential_id = %id, reason = %reason, "auth.broker.stalled: still failing");
                 }
                 Event::BecameNeedsReauth { id, reason, rejected: false } => {
@@ -488,14 +496,27 @@ mod tests {
     #[test]
     fn a_refusal_that_stands_is_news_once_and_a_fresh_credential_makes_the_next_one_news_again() {
         let scheduler = RefreshScheduler::new();
-        assert!(scheduler.refusal_is_news("c", "refused: no muxbus credentials stored".into()));
+        assert!(scheduler.refusal_is_news("c", "refused", "no muxbus credentials stored"));
         for _ in 0..3 {
-            assert!(!scheduler.refusal_is_news("c", "refused: no muxbus credentials stored".into()), "the same refusal on the next attempt");
+            assert!(!scheduler.refusal_is_news("c", "refused", "no muxbus credentials stored"), "the same refusal on the next attempt");
         }
-        assert!(scheduler.refusal_is_news("c", "refused: invalid_grant".into()), "other words are news");
-        assert!(scheduler.refusal_is_news("other", "refused: invalid_grant".into()), "each credential has its own");
+        assert!(scheduler.refusal_is_news("c", "refused", "invalid_grant"), "other words are news");
+        assert!(scheduler.refusal_is_news("other", "refused", "invalid_grant"), "each credential has its own");
         scheduler.trace(&[Event::BecameFresh { id: "c".into() }]);
-        assert!(scheduler.refusal_is_news("c", "refused: invalid_grant".into()), "a refresh that worked ended the last refusal");
+        assert!(scheduler.refusal_is_news("c", "refused", "invalid_grant"), "a refresh that worked ended the last refusal");
+    }
+
+    #[test]
+    fn a_failure_told_as_failed_and_stalled_in_turn_is_said_once_each_way() {
+        let scheduler = RefreshScheduler::new();
+        assert!(scheduler.refusal_is_news("c", "failed", "the keyring is locked"));
+        assert!(scheduler.refusal_is_news("c", "stalled", "the keyring is locked"), "that it keeps failing is said once");
+        for _ in 0..3 {
+            assert!(!scheduler.refusal_is_news("c", "failed", "the keyring is locked"));
+            assert!(!scheduler.refusal_is_news("c", "stalled", "the keyring is locked"));
+        }
+        assert!(scheduler.refusal_is_news("c", "failed", "no answer"), "other words start over");
+        assert!(scheduler.refusal_is_news("c", "failed", "the keyring is locked"));
     }
 
     #[tokio::test]
