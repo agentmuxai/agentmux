@@ -52,8 +52,9 @@ vi.mock("./attachments/attachment-draft", () => ({
     }),
 }));
 
+import { flushAgentDraft, resetAgentInputHistoryForTests } from "./agent-input-history";
 import { noteComposerOpenedWith, useComposerRestore } from "./composer-restore";
-import { restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
+import { handleInput, restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
 import type { ComposerCtx } from "./components/composer-context";
 import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "./reload-persistence";
 import { registerReturnedWords } from "./returned-words";
@@ -82,6 +83,7 @@ function openBox(): HTMLTextAreaElement {
     } as unknown as ComposerCtx;
     createRoot((dispose) => {
         useComposerRestore(HERE, () => (ta.isConnected ? ta : undefined), (text) => setComposerValue(c, text));
+        ta.addEventListener("input", () => handleInput(c));
         restoreDraftOnMount(c);
         cleanups.push(() => (dispose(), ta.remove()));
     });
@@ -110,6 +112,8 @@ afterEach(() => {
     noteComposerOpenedWith(HERE, { text: "", savedAt: 0 });
     model.dispatchPane.mockReset();
     resetReloadPersistenceForTests();
+    // A draft write still waiting is this test's, not the next one's.
+    resetAgentInputHistoryForTests();
     sessionStorage.clear();
 });
 
@@ -186,6 +190,23 @@ describe("the message box of the pane that has the agent now", () => {
         expect(ta.value).toBe("half a line\n\none\n\ntwo");
     });
 
+    it("gets them while their files are still being looked up", async () => {
+        const ta = openBox();
+        await settled();
+        hub.tray_answer = new Promise(() => {});
+        await returned([], { messages: [{ text: "one", files: [{ id: "a", name: "a.txt" }], held: false }] });
+        expect(ta.value).toBe("one");
+    });
+
+    it("gets them while the files its own draft had are still being looked up", async () => {
+        hub.draftFiles = [{ id: "a", name: "a.txt" }];
+        hub.tray_answer = new Promise(() => {});
+        const ta = openBox();
+        await settled();
+        await returned(["first"]);
+        expect(ta.value).toBe("first");
+    });
+
     it("is left to the agent's draft while it is closed", async () => {
         hub.draft = "typed earlier\n\nfirst";
         await returned(["first"]);
@@ -207,6 +228,68 @@ describe("the message box of the pane that has the agent now", () => {
     it("keeps them while it is closed when srv could not", async () => {
         await returned(["first"], { in_draft: false, draft_saved_at: undefined });
         expect(getComposerDraft(HERE)).toBe("first");
+    });
+});
+
+/** A Shut down that keeps the agent's programs: the pane reopens on the same block, with this window's copy of the box. */
+describe("the message box of a pane that comes back with its own copy", () => {
+    const STORED = "half typed\n\nfirst\n\nsecond";
+
+    it("shows what srv added to the stored draft behind the copy", async () => {
+        setComposerDraft(HERE, "half typed");
+        hub.draft = STORED;
+        const ta = openBox();
+        await settled();
+        expect(ta.value).toBe(STORED);
+        expect(getComposerDraft(HERE)).toBe(STORED);
+    });
+
+    it.each([
+        ["with a copy of its own", "half typed", STORED, "half typedX", "half typedX\n\nfirst\n\nsecond"],
+        ["with none", "", "first", "X", "X\n\nfirst"],
+    ])("keeps a letter typed before the stored draft arrives, %s, and the cursor", async (_, copy, stored, typed, after) => {
+        let answer = () => {};
+        hub.answer = new Promise((r) => (answer = r));
+        if (copy) setComposerDraft(HERE, copy);
+        hub.draft = stored;
+        const ta = openBox();
+        await settled();
+        ta.value = typed;
+        ta.setSelectionRange(1, 1);
+        answer();
+        await settled();
+        expect(ta.value).toBe(after);
+        expect([ta.selectionStart, ta.selectionEnd]).toEqual([1, 1]);
+        expect(getComposerDraft(HERE)).toBe(after);
+    });
+
+    it.each([
+        ["first", "X\n\nfirst"],
+        ["", "X"],
+    ])("writes nothing over the stored draft before it has read it: %j", async (stored, after) => {
+        let answer = () => {};
+        hub.answer = new Promise((r) => (answer = r));
+        hub.draft = stored;
+        const ta = openBox();
+        await settled();
+        ta.value = "X";
+        ta.dispatchEvent(new Event("input"));
+        // What the timer of a draft write does, half a second later.
+        void flushAgentDraft("uid-a");
+        await settled();
+        expect(hub.draft).toBe(stored);
+        answer();
+        await settled();
+        await flushAgentDraft("uid-a");
+        expect(hub.draft).toBe(after);
+    });
+
+    it.each(["half typed", "half typed and more", "something else"])("stays as it is when nothing was added to it: %s", async (copy) => {
+        setComposerDraft(HERE, copy);
+        hub.draft = "half typed";
+        const ta = openBox();
+        await settled();
+        expect(ta.value).toBe(copy);
     });
 });
 

@@ -27,6 +27,7 @@ mod memory_read;
 mod outbound_scan;
 mod public_mark;
 mod pull;
+mod released;
 mod roster;
 #[cfg(test)]
 mod answer_tests;

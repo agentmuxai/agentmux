@@ -256,6 +256,7 @@ async fn accepted(
             reagent_verified: None,
             lan_verified: None,
             channel_verified: None,
+            person: None,
         },
         priority, req.files_delivery.as_ref(),
     );

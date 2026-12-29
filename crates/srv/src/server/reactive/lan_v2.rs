@@ -42,6 +42,11 @@ pub(super) fn receipt_note(req: &InjectionRequest) -> Option<&'static str> {
     if req.delivery_tier.as_deref() != Some("lan") {
         return None;
     }
+    // The gate checked this signature before it marked the message as theirs, and then cleared the verdict, which stands
+    // for an agent of my own.
+    if req.person_other() {
+        return Some("signature verified, another person's agent");
+    }
     Some(match req.lan_verified {
         Some(true) => "signature verified",
         Some(false) => "signature failed verification",

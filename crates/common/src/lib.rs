@@ -15,6 +15,8 @@ pub mod ui_screenshot_types;
 pub mod gateway_stamp;
 #[cfg(windows)]
 pub mod background_call;
+#[cfg(windows)]
+pub mod call_job;
 pub mod browser_control_types;
 pub mod build_kind;
 pub mod build_slot;
@@ -59,6 +61,7 @@ pub mod log_retention;
 pub mod macos_protected;
 pub mod muxbus_reconnect;
 pub mod incidents;
+pub mod left_running;
 pub mod log_address;
 pub mod login_pty;
 pub mod owner_only;

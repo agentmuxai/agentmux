@@ -101,14 +101,16 @@ function findHeadlessShell(l: BrowserLookup): string | null {
     return null;
 }
 
-/** Why layout tests skip on a machine with no usable browser. */
+/** Why layout tests skip: the run did not ask for them, or the machine has no usable browser. */
 export const NO_BROWSER_HINT =
-    "layout tests skipped: no headless browser. Install Chrome's headless shell with " +
+    "layout tests skipped: they start a headless browser only when asked (AGENTMUX_LAYOUT_TESTS=1; CI does). " +
+    "If you asked, there is no headless browser: install Chrome's headless shell with " +
     "`npx @puppeteer/browsers install chrome-headless-shell@stable --path ~/.cache/puppeteer`, or set AGENTMUX_TEST_BROWSER.";
 
 /**
- * The browser layout tests run in, or null (they then skip). In order:
- * `AGENTMUX_TEST_BROWSER`; Chrome's headless shell, which has no app bundle and
+ * The browser layout tests run in, or null (they then skip). Null unless the run asked for them, with
+ * `AGENTMUX_LAYOUT_TESTS=1` or by being CI: an ordinary test run starts no browser on the machine it is on.
+ * Asked, it looks in order for: `AGENTMUX_TEST_BROWSER`; Chrome's headless shell, which has no app bundle and
  * so never gets a Dock tile; then, anywhere but macOS, an installed Chrome or
  * Edge. On macOS the Chrome app is never launched: a direct launch with its
  * own profile gets a Dock tile and is kept in the Dock's recent apps
@@ -117,6 +119,7 @@ export const NO_BROWSER_HINT =
  * tests must not quietly pass or skip in CI.
  */
 export function findBrowser(lookup: BrowserLookup = realLookup()): string | null {
+    if (lookup.env.CI !== "true" && lookup.env.AGENTMUX_LAYOUT_TESTS !== "1") return null;
     const forced = lookup.env.AGENTMUX_TEST_BROWSER;
     if (forced && lookup.exists(forced)) return forced;
     const shell = findHeadlessShell(lookup);

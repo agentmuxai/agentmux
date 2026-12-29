@@ -143,6 +143,12 @@ impl LanDiscoveryController {
         shown
     }
 
+    /// Every key that was looked up is asked for again, as after the time an answer is kept.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn forget_lan_pubkeys_for_test(&self) {
+        self.pubkey_cache.write().unwrap().clear();
+    }
+
     /// Give the cached answer for `agent_id` a certificate, as a host's lookup answer carries.
     #[cfg(any(test, feature = "test-support"))]
     pub fn seed_lan_cert_for_test(&self, agent_id: &str, cert: agentmux_common::jekt_sign::WanKeyRecord) {

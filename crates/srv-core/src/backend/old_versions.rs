@@ -416,7 +416,7 @@ type Version = (u64, u64, u64);
 
 /// The newest write to the databases in `db_dir`: its `.db` files, and `-wal` files that hold anything (a read-only open can
 /// leave an empty one). `Ok(None)` when it has none; an error when that cannot be told.
-fn databases_written(db_dir: &Path) -> std::io::Result<Option<SystemTime>> {
+pub(crate) fn databases_written(db_dir: &Path) -> std::io::Result<Option<SystemTime>> {
     let entries = match std::fs::read_dir(db_dir) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),

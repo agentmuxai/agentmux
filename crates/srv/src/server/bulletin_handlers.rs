@@ -68,13 +68,12 @@ fn note_key(b: &Bulletin) -> String {
 
 /// Hand `b` to every registered agent it is for that can take a note (`decide` with `Intent::Note`),
 /// apart from its author: it joins the turn in flight, or waits to go after the next message the pane
-/// gets, and never starts a turn. Those agents have then seen it; one that is stopped and not wanted
-/// running has not, and gets the bulletin at its next `Tasks claim`. (A pane that already holds eight
-/// notes drops its oldest, which is then lost to it; that is rare and not recoverable here.) Returns how
-/// many agents that was.
+/// gets, and never starts a turn. An agent has seen it once a turn has taken it; one whose note is still
+/// waiting when AgentMux restarts, or that is stopped and not wanted running, gets the bulletin at its
+/// next `Tasks claim`. Returns how many agents it was handed to.
 pub(super) fn push_to_running(
     mstore: &crate::backend::storage::store::Store,
-    store: &crate::backend::storage::store::Store,
+    store: &std::sync::Arc<crate::backend::storage::store::Store>,
     b: &Bulletin,
     running: &[crate::backend::reactive::types::AgentRegistration],
 ) -> usize {
@@ -91,13 +90,17 @@ pub(super) fn push_to_running(
         if decide(&status, Intent::Note, || false) != Decision::Attach {
             continue;
         }
-        crate::backend::blockcontroller::system_note_into_turn_or_hold(&r.block_id, &note_key(b), &text);
+        let key = note_key(b);
+        let (store, reader, id) = (store.clone(), name.clone(), b.id.clone());
+        crate::backend::reactive::held_notes::when_delivered(&r.block_id, &key, &text, move || {
+            let _ = store.bulletins_mark_seen(&reader, std::slice::from_ref(&id));
+        });
+        if crate::backend::blockcontroller::system_note_into_turn_or_hold(&r.block_id, &key, &text) {
+            crate::backend::reactive::held_notes::note_delivered(&r.block_id, &key);
+        }
         if !reached.contains(&name) {
             reached.push(name);
         }
-    }
-    for name in &reached {
-        let _ = store.bulletins_mark_seen(name, std::slice::from_ref(&b.id));
     }
     reached.len()
 }
@@ -115,6 +118,12 @@ async fn take_unseen(state: &AppState, reader: &str) -> Result<Vec<serde_json::V
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
+    // A copy still waiting for the reader's next message would give it the same words twice.
+    for pane in state.reactive_handler.list_agents().iter().filter(|r| r.agent_id.eq_ignore_ascii_case(reader)) {
+        for b in &unseen {
+            crate::backend::reactive::held_notes::forget_key(&pane.block_id, &note_key(b));
+        }
+    }
     Ok(unseen
         .iter()
         .map(|b| json!({ "id": b.id, "from": b.author, "key": b.key, "text": bulletin::render(b) }))
@@ -273,7 +282,8 @@ mod tests {
     #[test]
     fn an_agent_with_no_known_state_still_gets_the_note() {
         use super::super::app_api::agent_attach::{DESIRED_RUNNING, DESIRED_STOPPED, META_DESIRED};
-        let store = crate::backend::storage::store::Store::open_in_memory().unwrap();
+        let store = std::sync::Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+        store.apply_identity_schema_for_tests().unwrap();
         let register = |name: &str, desired: &str| {
             let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
             block.meta.insert(META_DESIRED.to_string(), json!(desired));
@@ -289,13 +299,35 @@ mod tests {
             }
         };
         let (wanted, stopped) = (register("wanted", DESIRED_RUNNING), register("stopped", DESIRED_STOPPED));
-        let b = Bulletin { id: "b1".into(), key: "k".into(), author: "boss".into(), body: "bulletin-body-b1".into(), ..Default::default() };
+        let b = Bulletin { id: "b1".into(), key: "k".into(), author: "boss".into(), body: "bulletin-body-b1".into(), expires_at: i64::MAX, ..Default::default() };
+        store.bulletin_put(&b, 1).unwrap();
         let running = [wanted.clone(), stopped.clone()];
         assert_eq!(push_to_running(&store, &store, &b, &running), 2);
         let held = |r: &crate::backend::reactive::types::AgentRegistration| {
             crate::backend::reactive::held_notes::attach(&r.block_id, "hello").0.contains("bulletin-body-b1")
         };
         assert!(held(&wanted) && held(&stopped), "both hold the note");
+        // A held note is in memory only: nobody has seen it until a turn takes it.
+        let unseen = |name: &str| store.bulletins_unseen(name, 2).unwrap().len();
+        assert_eq!((unseen("wanted"), unseen("stopped")), (1, 1));
+        crate::backend::reactive::held_notes::attach(&wanted.block_id, "hello").1.delivered();
+        assert_eq!((unseen("wanted"), unseen("stopped")), (0, 1));
+    }
+
+    /// A bulletin the agent has read at `Tasks claim` is not given to it again with its next message.
+    #[tokio::test]
+    async fn a_bulletin_read_while_its_note_waits_is_not_given_again() {
+        let state = crate::server::tests::test_state();
+        let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+        state.mstore.insert(&mut block).unwrap();
+        state.reactive_handler.register_agent("readsfirst", &block.oid, None).unwrap();
+        let b = Bulletin { id: "b-read".into(), key: "k".into(), author: "boss".into(), body: "bulletin-body-read".into(), expires_at: i64::MAX, ..Default::default() };
+        state.work_store.bulletin_put(&b, 1).unwrap();
+        let running: Vec<_> = state.reactive_handler.list_agents().into_iter().filter(|r| r.block_id == block.oid).collect();
+        assert_eq!(push_to_running(&state.mstore, &state.work_store, &b, &running), 1);
+        assert_eq!(take_unseen(&state, "readsfirst").await.unwrap().len(), 1);
+        let (next, _held) = crate::backend::reactive::held_notes::attach(&block.oid, "hello");
+        assert!(!next.contains("bulletin-body-read"), "{next}");
     }
 
     async fn posted(message: &str, key: Option<&str>) -> (axum::http::StatusCode, serde_json::Value) {

@@ -15,9 +15,35 @@
 
 use std::path::Path;
 
+/// Why [`try_copy_database`] made no copy.
+pub struct CopyFailure {
+    pub why: String,
+    /// SQLite found `src` itself damaged, or no database: another try can't end otherwise.
+    pub damaged: bool,
+}
+
+impl From<String> for CopyFailure {
+    fn from(why: String) -> Self {
+        Self { why, damaged: false }
+    }
+}
+
+fn sqlite_failure(what: String) -> impl FnOnce(rusqlite::Error) -> CopyFailure {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    move |e| CopyFailure {
+        why: format!("{what}: {e}"),
+        damaged: matches!(&e, rusqlite::Error::SqliteFailure(f, _) if matches!(f.code, DatabaseCorrupt | NotADatabase)),
+    }
+}
+
 /// A consistent copy of the SQLite database `src` at `dst`. `dst` is replaced
 /// if it exists; a failed copy leaves no partial file behind.
 pub fn copy_database(src: &Path, dst: &Path) -> Result<(), String> {
+    try_copy_database(src, dst).map_err(|e| e.why)
+}
+
+/// [`copy_database`], telling a damaged source apart from every other failure.
+pub fn try_copy_database(src: &Path, dst: &Path) -> Result<(), CopyFailure> {
     let tmp = dst.with_extension("db.copying");
     let _ = std::fs::remove_file(&tmp);
     let result = (|| {
@@ -25,13 +51,13 @@ pub fn copy_database(src: &Path, dst: &Path) -> Result<(), String> {
             src,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
-        .map_err(|e| format!("open {}: {e}", src.display()))?;
+        .map_err(sqlite_failure(format!("open {}", src.display())))?;
         conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
-        let tmp_str = tmp.to_str().ok_or("the data path isn't UTF-8")?;
+        let tmp_str = tmp.to_str().ok_or_else(|| "the data path isn't UTF-8".to_string())?;
         conn.execute("VACUUM INTO ?1", [tmp_str])
-            .map_err(|e| format!("copy {}: {e}", src.display()))?;
+            .map_err(sqlite_failure(format!("copy {}", src.display())))?;
         drop(conn);
-        std::fs::rename(&tmp, dst).map_err(|e| format!("rename into {}: {e}", dst.display()))
+        std::fs::rename(&tmp, dst).map_err(|e| format!("rename into {}: {e}", dst.display()).into())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);

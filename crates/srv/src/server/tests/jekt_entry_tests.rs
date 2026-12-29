@@ -136,6 +136,7 @@ fn echo_trust_takes_every_verdict_from_the_request() {
             reagent_verified: Some(false),
             lan_verified: Some(true),
             channel_verified: Some(false),
+            person: None,
         }
     );
     assert_eq!(EchoTrust::of(&InjectionRequest::default()).delivery_tier, "host");

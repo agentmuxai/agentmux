@@ -125,7 +125,7 @@ pub fn current_uid() -> u32 {
     0
 }
 
-fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)

@@ -30,11 +30,12 @@ import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
 import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
 import { isConnectionLost } from "@/app/store/connection-lost";
+import { globalWS } from "@/app/store/ws";
 import { answerNoteRefused } from "../failure/refused-answer";
 import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
 import { isFollowed } from "../offline/held-sends";
 import { sendEnds, sendStarts } from "../offline/own-send";
-import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
+import { forgetOwed, owe, putBackUnsent, saveOwed, saveUnsent, type OwedDraft, type UnsentMessage } from "../shutdown/return-unsent";
 import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
 
@@ -92,6 +93,8 @@ interface Taken {
     resend: boolean;
     /** The note of an answer or a decline: the tool use id of its question. */
     answerFor?: string;
+    /** Kept for its agent's draft, until the agent has it or the draft does. */
+    owed?: OwedDraft;
 }
 
 /** How long a closing window waits for its panes' messages: it closes whether or not srv answers. */
@@ -215,6 +218,8 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         s.systemMessages.delete(item.id);
         s.resendMessages.delete(item.id);
     }
+    // With the connection down nothing of this leaves the window yet, and a reload would take it.
+    if (!newer && globalWS?.open === false) oweAll(opts.blockId, taken, agentNow);
 
     let open = keepsRunning && !isAuthFailure(snap.failure);
     await draining;
@@ -228,7 +233,10 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         let sending: Sending | undefined;
         if (open && sameAgent && !bad && !stale) {
             sending = await send(opts, held, turn, rows);
-            if (sending === "sent") continue;
+            if (sending === "sent") {
+                forgetOwed(held.owed);
+                continue;
+            }
             open = false; // nothing overtakes the one that failed
         }
         if (item.initiatedTurnOptimistically) {
@@ -248,7 +256,9 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
             giveBackUnconfirmed({ blockId: opts.blockId, model: newer }, { id: item.id, text: item.text, attachments: held.attachments, system: held.system });
         } else if (!isFollowed(item.id)) {
             unsent.push(held);
+            continue;
         }
+        forgetOwed(held.owed);
     }
     return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
 }
@@ -292,6 +302,14 @@ async function send(
 /** `lost`: the connection closed before srv answered, so nobody knows whether it went. */
 type Sending = "sent" | "refused" | "lost";
 
+/** Keep the person's messages for the drafts of the agents they were typed to. */
+function oweAll(blockId: string, held: Taken[], agentNow: unknown): void {
+    for (const h of held) {
+        if (h.system) continue;
+        h.owed ??= owe(blockId, historyAgentId({ agentId: h.item.agent ?? agentNow }), { text: h.item.text, attachments: h.attachments });
+    }
+}
+
 /** Into the message box of the agent each was typed to; AgentMux's own messages are not the person's to send again. */
 async function box(
     blockId: string,
@@ -301,17 +319,20 @@ async function box(
     moved: boolean
 ): Promise<UnsentMessage[]> {
     const boxed: UnsentMessage[] = [];
-    for (const { item, attachments, system } of unsent) {
+    // The newer pane's box has read the agent's draft already, so a message of this agent goes into the box itself.
+    const toBox = (item: HeldMessage) => moved && (item.agent === undefined || item.agent === agentNow);
+    // All of them now: each waits for those before it.
+    oweAll(blockId, unsent.filter((h) => !toBox(h.item)), agentNow);
+    for (const { item, attachments, system, owed } of unsent) {
         if (system) continue;
         const message = { text: item.text, ...(attachments?.length ? { attachments } : {}) };
-        // The newer pane's box has read the agent's draft already, so a message of this agent goes into the box itself.
-        if (moved && (item.agent === undefined || item.agent === agentNow)) {
+        if (toBox(item)) {
             await putBackUnsent(blockId, { agentId: null, messages: [message] });
             continue;
         }
         const agentId = historyAgentId({ agentId: item.agent ?? agentNow });
         if (agentId) await flushAgentDraft(agentId);
-        const saved = await saveUnsent({ agentId, messages: [message] });
+        const saved = owed ? await saveOwed(owed) : await saveUnsent({ agentId, messages: [message] });
         // Kept with the draft too: a window that stays has them taken out of it again.
         const draftOf = saved.kept_files && agentId ? agentId : undefined;
         // No agent to keep it for, or srv would not take it: the pane's own box, so it is not lost.

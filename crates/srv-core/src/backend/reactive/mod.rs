@@ -50,6 +50,8 @@ mod trust_property_tests;
 mod drone_run_tests;
 #[cfg(test)]
 mod trust_stop_label_tests;
+#[cfg(test)]
+mod request_fields_tests;
 #[cfg(kani)]
 mod trust_proofs;
 

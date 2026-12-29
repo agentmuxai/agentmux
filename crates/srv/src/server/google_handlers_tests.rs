@@ -418,3 +418,24 @@ async fn a_send_goes_only_on_a_click() {
     assert!(matches!(send_answer(Outcome::Stopped), Ok(Answer::No)));
     assert!(matches!(send_answer(Outcome::Gone), Ok(Answer::Unanswered)));
 }
+
+#[tokio::test]
+async fn the_gmail_connection_lists_an_agent_bound_to_the_older_sign_in_of_its_address() {
+    let state = state_with_agent().await;
+    let sign_in = |id: &str, email: &str, client: &str| {
+        let mut acct = crate::identity::oauth_tokens::tests::oauth_account(id, "google", "cid");
+        acct.context["email"] = json!(email);
+        acct.context["oauth_client"] = json!({ "mode": "builtin", "client_id": client });
+        state.identity_store.identity_upsert(&acct).unwrap();
+    };
+    sign_in("acc-1", "me@example.com", "main.apps.googleusercontent.com");
+    sign_in("gm-1", "Me@Example.com", crate::identity::gmail_early::CLIENT_ID);
+    sign_in("gm-2", "you@example.com", crate::identity::gmail_early::CLIENT_ID);
+    state.identity_store.agent_identity_link("def-1", "acc-1", "google").unwrap();
+
+    // With no grant on it at all, so that Off doesn't take the agent off the list.
+    let (_, body) = host(&state, HOST_TOKEN, json!({ "op": "account", "account_id": "gm-1" })).await;
+    assert_eq!(body["data"]["agents"], json!([{ "agentId": "def-1", "name": "Naki", "levels": {} }]));
+    let (_, body) = host(&state, HOST_TOKEN, json!({ "op": "account", "account_id": "gm-2" })).await;
+    assert_eq!(body["data"]["agents"], json!([]), "another address's connection doesn't take the agent over");
+}

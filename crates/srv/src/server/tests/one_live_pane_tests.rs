@@ -48,6 +48,20 @@ fs.appendFileSync(starts, process.pid + "\n"); setInterval(() => { if (fs.exists
     }
 }
 
+impl Drop for Agent {
+    /// Its processes end with it. A stop only asks a task to end one, and the test can be over before that task has run: then
+    /// the process stays, and on Windows the test waits without end for the output it still reads from it.
+    fn drop(&mut self) {
+        let what = sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always).without_tasks();
+        let mut now = sysinfo::System::new();
+        now.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, what);
+        let ours = |p: &&sysinfo::Process| p.cmd().iter().any(|arg| std::path::Path::new(arg).starts_with(self.dir.path()));
+        now.processes().values().filter(ours).for_each(|p| {
+            p.kill();
+        });
+    }
+}
+
 /// The pane is shown (a window reload, a restart): what the window asks for when it mounts one. Its process status after it.
 fn show(state: &AppState, id: &str) -> String {
     controller_resync(state, &RpcContext::default(), serde_json::json!({ "blockid": id, "tabid": "t", "forcerestart": false })).unwrap();

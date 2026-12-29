@@ -8,9 +8,8 @@
  * SPEC_KANBAN_REMINDER_OFF_BY_DEFAULT_2026_10_22.md.
  */
 
-import { RpcApi } from "@/store/rpc-api";
-import { TabRpcClient } from "@/store/rpc-util";
 import { fireAndForget } from "@/util/util";
+import { saveSettings } from "@/app/store/save-settings";
 
 export const KANBAN_REMINDERS_SETTING = "kanban:reminders";
 
@@ -24,5 +23,5 @@ export function kanbanRemindersOn(settings: Record<string, unknown> | null | und
 
 /** Turn reminders on or off for this install; srv picks it up at its next look (30 s). */
 export function setKanbanReminders(on: boolean): void {
-    fireAndForget(() => RpcApi.SetConfigCommand(TabRpcClient, { [KANBAN_REMINDERS_SETTING]: on } as any));
+    fireAndForget(() => saveSettings({ [KANBAN_REMINDERS_SETTING]: on }));
 }

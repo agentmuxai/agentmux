@@ -145,6 +145,14 @@ describe("what the pane holds at Shut down", () => {
         expect(getComposerDraft(BLOCK)).toBe("first\n\nsecond");
     });
 
+    it("goes back to the pane's own box while the files are still being looked up", async () => {
+        hub.restoreRefs.mockImplementationOnce(() => new Promise<void>(() => {}));
+        holds({ text: "held one", attachments: [file] });
+        void putBackUnsent(BLOCK, takeUnsentForShutdown(BLOCK));
+        await new Promise((r) => setTimeout(r, 5));
+        expect(getComposerDraft(BLOCK)).toBe("held one");
+    });
+
     it("goes back to the pane's own box, files too, when the shutdown does not happen", async () => {
         holds({ text: "held one", attachments: [file] });
         await putBackUnsent(BLOCK, takeUnsentForShutdown(BLOCK));

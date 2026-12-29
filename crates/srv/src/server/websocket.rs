@@ -267,14 +267,14 @@ impl WsConn {
         // `fair` always has >= 1 element (it contains at least `event`).
         let first = fair.remove(0);
         self.pending_priority.extend(fair);
-        forward_event(&mut self.socket, first, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
+        forward_event(&mut self.socket, push_filter::as_this_connection_may_see(&self.engine, first), &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Flush one fairly-ordered priority event per iteration: a branch guarded on
     /// `pending_priority` being non-empty, see its declaration for why it is not a loop.
     async fn flush_one_priority(&mut self) -> bool {
         let ev = self.pending_priority.pop_front().expect("guarded non-empty");
-        forward_event(&mut self.socket, ev, &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
+        forward_event(&mut self.socket, push_filter::as_this_connection_may_see(&self.engine, ev), &self.conn_id, self.liveness.as_deref()).await || self.report_drops().await
     }
 
     /// Background event lane → WebSocket. Droppable perf telemetry
@@ -831,6 +831,7 @@ async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSoc
                     reagent_verified: None,
                     lan_verified: None,
                     channel_verified: None,
+                    person: None,
                 },
                 incoming.priority.as_deref().unwrap_or("normal"),
             );
@@ -1481,6 +1482,8 @@ mod tests {
     }
 }
 
+#[path = "websocket_push_filter.rs"]
+mod push_filter;
 #[path = "websocket_one_shot.rs"]
 mod one_shot;
 

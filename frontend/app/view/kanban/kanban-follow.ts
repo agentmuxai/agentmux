@@ -221,6 +221,15 @@ function listRequest(index: boolean, since: number) {
     };
 }
 
+/** How many of the held tasks the server's list counts at `answer`'s time: every unfinished one, and the finished
+ *  ones of its window up to its limit, which is on those alone. */
+function listedCount(held: KanbanBoard, answer: KanbanBoard): number {
+    const cutoff = answer.now - FINISHED_WINDOW_MS;
+    const open = held.tasks.filter((t) => !isFinishedState(t.state)).length;
+    const recent = held.tasks.filter((t) => isFinishedState(t.state) && t.updated_at >= cutoff).length;
+    return open + (answer.task_limit != null ? Math.min(recent, answer.task_limit) : recent);
+}
+
 async function read(turn = Date.now()): Promise<void> {
     if (inflight) {
         again = true;
@@ -243,10 +252,7 @@ async function read(turn = Date.now()): Promise<void> {
             // Nothing moved (the server still answers the metadata and the live count): don't rebuild, publish or
             // rerender any follower for it. A count mismatch still takes the resync path below.
             if (answer.task_total == null) return unmoved(previous, answer);
-            const cutoff = answer.now - FINISHED_WINDOW_MS;
-            const heldInWindow = previous.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
-            const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
-            if (heldCount === answer.task_total) return unmoved(previous, answer);
+            if (listedCount(previous, answer) === answer.task_total) return unmoved(previous, answer);
         }
         let heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS || ((previous?.tasks.length ?? 0) > 500 && answer.partial === true);
         if (heavy) await yieldToMain();
@@ -256,10 +262,7 @@ async function read(turn = Date.now()): Promise<void> {
         // A delta cannot name a purged task: compare only the tasks in the server's live window (open, or finished
         // within the 7-day window), so paged-in older finished rows never look like a deletion.
         if (base && answer.partial && answer.page == null && answer.task_total != null) {
-            const cutoff = answer.now - FINISHED_WINDOW_MS;
-            const heldInWindow = board.tasks.filter((t) => !isFinishedState(t.state) || t.updated_at >= cutoff).length;
-            const heldCount = answer.task_limit != null ? Math.min(heldInWindow, answer.task_limit) : heldInWindow;
-            if (heldCount !== answer.task_total) {
+            if (listedCount(board, answer) !== answer.task_total) {
                 answer = await RpcApi.KanbanListCommand(TabRpcClient, listRequest(index, 0));
                 finalIndex = index;
                 heavy = (answer.tasks?.length ?? 0) > YIELD_TASKS;

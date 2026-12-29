@@ -135,14 +135,15 @@ fn maybe_apply(status: &AppUpdateStatus) {
     let Some(download) = status.download.as_ref() else { return };
     let now = agentmux_common::time::now_secs_u64();
     // An upgrade to this release that did not finish (the helper rolled back, or failed) is remembered by the
-    // handover record, which is read again at every start: this release is not applied by itself again. A newer
+    // handover record, which is read again at every start: this release is not applied by itself again. Nor is one the
+    // person went back from (`agentmux update --rollback`). A newer
     // staged release is another version and is applied as usual; a person's click still works.
-    let failed_before = super::handover::note_for(&download.version).is_some();
+    let failed_before = super::handover::held_from_the_timer(&download.version);
     if !auto_apply_due(status, download, now, failed_before) {
         if failed_before && auto_apply_due(status, download, now, false) {
             let mut logged = SKIP_LOGGED.lock().unwrap_or_else(|e| e.into_inner());
             if logged.as_deref() != Some(download.version.as_str()) {
-                tracing::info!(version = %download.version, "update: Headless auto-apply skipped; an upgrade to this release did not finish earlier, a newer release or a click is needed");
+                tracing::info!(version = %download.version, "update: Headless auto-apply skipped; an upgrade to this release did not finish earlier or the person went back from it, a newer release or a click is needed");
                 *logged = Some(download.version.clone());
             }
         }

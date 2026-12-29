@@ -288,6 +288,22 @@ function applyDevWindowTitle(windowId: string): void {
     }
 }
 
+/** What has to be there before the panes are drawn. A slow answer to any of it does not hold the window. */
+async function loadBeforeFirstRender(): Promise<void> {
+    // Words and files a left pane had not got into its agent's draft when the page was reloaded: in the drafts before a
+    // box reads one.
+    const { handOverOwedDrafts } = await import("@/app/view/agent/shutdown/return-unsent");
+    await withTimeout(handOverOwedDrafts(), RPC_TIMEOUT, "handOverOwedDrafts").catch((e) => console.warn("[owed-drafts] not all handed over yet", e));
+
+    // Third-party pane tabs from widgets.json (Pane Tab contract Phase 6), so a persisted `ext:` pane finds its
+    // manifest. Local files, so this is quick; the timeout only guards a stuck read — a widget that misses it still
+    // loads, for panes opened later.
+    const { startWidgetLoader } = await import("@/app/block/widget-loader");
+    await withTimeout(startWidgetLoader(), 2000, "LoadWidgets").catch((e) =>
+        console.warn("[widget-loader] first pass still running at first render:", e)
+    );
+}
+
 /** The notices a started window shows; none of them holds startup up. */
 function startStartupNotices(): void {
     // Issue #2977 WS4 — show what the background service did while no
@@ -1206,17 +1222,9 @@ async function initMux(initOpts: AgentMuxInitOpts) {
     tlog("GetFullConfig", t);
     setFullConfigAtom(fullConfig);
 
-    // Third-party pane tabs from widgets.json (Pane Tab contract Phase 6),
-    // loaded before the first render so a persisted `ext:` pane finds its
-    // manifest. Local files, so this is quick; the timeout only guards a
-    // stuck read — a widget that misses it still loads, for panes opened
-    // later.
     t = performance.now();
-    const { startWidgetLoader } = await import("@/app/block/widget-loader");
-    await withTimeout(startWidgetLoader(), 2000, "LoadWidgets").catch((e) =>
-        console.warn("[widget-loader] first pass still running at first render:", e)
-    );
-    tlog("LoadWidgets", t);
+    await loadBeforeFirstRender();
+    tlog("beforeFirstRender", t);
     // An agent's request to install a widget opens a prompt here.
     void import("@/app/block/widget-install-requests").then((m) => m.startWidgetInstallRequests());
     // An agent's request to upgrade AgentMux opens a prompt here.

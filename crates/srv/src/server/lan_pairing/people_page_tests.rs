@@ -20,7 +20,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::pairings::Relation;
 use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::jekt::still_stands;
-use crate::server::lan_gate::people::{person_of, shared_with};
+use crate::server::lan_gate::people::{person_of, shared_with, unclear_shares};
 use crate::server::lan_pairing::ops;
 use crate::server::leaving_pane::{self, Leaving};
 use crate::server::people::{COMMAND_PEOPLE_GET, COMMAND_PEOPLE_GRANT, COMMAND_PEOPLE_LIST, COMMAND_PEOPLE_REMOVE, COMMAND_PEOPLE_REVOKE, COMMAND_PEOPLE_SHARED};
@@ -73,8 +73,9 @@ async fn a_person_paired_here_is_on_the_people_page_and_leaves_it_on_unpair() {
 #[tokio::test]
 async fn what_someone_sent_to_an_agent_on_its_way_is_dropped_on_unpair_and_on_remove() {
     let _turn = TURN.lock().await;
-    let (state, _d, _wan) = install();
     for (n, remove) in [(186, false), (187, true)] {
+        // A machine of its own for each: here, another computer paired after the first would be a person of its own.
+        let (state, _d, _wan) = install();
         let (id, _) = make_pairing(&state, Relation::Other, n, PAT).await;
         let (agent, pane) = (format!("uid-{id}"), format!("pane-{id}"));
         let leaving = Leaving::start(&agent, &pane, "new-pane");
@@ -238,7 +239,7 @@ async fn a_message_that_waited_is_refused_once_the_person_is_removed() {
     assert!(still_stands(&state, &req).is_err());
 }
 
-/// Paired again, a computer can come back as a new entry. The open page is told of each change to a pairing, and Remove
+/// A computer paired afterwards is an entry of its own. The open page is told of each change to a pairing, and Remove
 /// on the old entry answers that it removed nothing.
 #[tokio::test]
 async fn a_change_of_pairing_is_told_to_the_page_and_the_old_entry_removes_nothing() {
@@ -261,11 +262,11 @@ async fn a_change_of_pairing_is_told_to_the_page_and_the_old_entry_removes_nothi
     ops::end(&state, &id, "peer").unwrap();
     assert!(count() > 0, "the end of a pairing");
 
-    make_pairing(&state, Relation::Other, 192, KIT).await;
+    let (other, _) = make_pairing(&state, Relation::Other, 193, KIT).await;
     let out = call(&state, COMMAND_PEOPLE_REMOVE, json!({ "person_id": PAT })).await.unwrap();
     assert_eq!(out["done"], false);
     assert!(listed(&state, KIT));
-    assert!(wan.lan_pairing_get(&id).unwrap().is_some(), "the new pairing is not touched");
+    assert!(wan.lan_pairing_get(&other).unwrap().is_some(), "the new pairing is not touched");
 }
 
 /// An agent of this computer named `name`, as the picker offers it. Returns its id and the name it signs as.
@@ -329,4 +330,27 @@ async fn an_agent_of_another_channel_is_shared_and_what_was_shared_stays() {
     assert!(done.not_shared.is_empty(), "{done:?}");
     assert_eq!(done.shared.len(), 2, "{done:?}");
     assert_eq!(wan.lan_shares_get(PAT, "agent").unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_share_covers_the_one_agent_it_means_and_a_name_two_agents_have_covers_neither() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan) = install();
+    let (id, _) = make_pairing(&state, Relation::Other, 196, PAT).await;
+    let (_, first) = agent(&state, "uid-one", "Claude Helper");
+    let (_, second) = agent(&state, "uid-two", "Claude Helper");
+    let pairing = wan.lan_pairing_get(&id).unwrap().unwrap();
+    let share = |item: &str| wan.lan_shares_set(PAT, "agent", &[item.to_string()], agentmux_common::time::now_secs()).unwrap();
+
+    // Kept by a display name that both now go by: neither is covered, and it is to be chosen again.
+    share("Claude Helper");
+    assert!(!shared_with(&state, &pairing, &first) && !shared_with(&state, &pairing, &second));
+    assert!(!shared_with(&state, &pairing, "Claude Helper"));
+    assert_eq!(unclear_shares(&state, PAT), vec!["Claude Helper".to_string()]);
+
+    // Kept by the name one signs as: that one and no other, whatever either is called.
+    share(&first);
+    assert!(shared_with(&state, &pairing, &first) && shared_with(&state, &pairing, "uid-one"));
+    assert!(!shared_with(&state, &pairing, &second) && !shared_with(&state, &pairing, "Claude Helper"));
+    assert!(unclear_shares(&state, PAT).is_empty());
 }

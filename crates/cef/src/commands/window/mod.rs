@@ -78,6 +78,8 @@ pub(crate) mod window_count_log;
 
 // The last session's other windows, reopened where they were after a restore.
 mod restored;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod placement;
 pub use restored::open_restored_window;
 #[cfg(target_os = "macos")]
 pub(crate) use restored::keep_on_a_display;

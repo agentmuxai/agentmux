@@ -22,10 +22,10 @@ use crate::test_support::ran_in_own_process;
 const WORKER_BLOCK: &str = "block-beeb";
 
 /// Beeb, whose message waits, in a pane with a running process.
-struct Worker(tokio::sync::mpsc::Receiver<String>);
+pub(super) struct Worker(tokio::sync::mpsc::Receiver<String>);
 
 impl Worker {
-    fn open() -> Worker {
+    pub(super) fn open() -> Worker {
         let controller = Arc::new(PersistentSubprocessController::new("tab-1".into(), WORKER_BLOCK.into(), None, None, None, None));
         controller.set_self_ref();
         let stdin = controller.take_stdin_for_test();
@@ -413,7 +413,7 @@ fn a_restart_of_agentmux_does_not_pass_a_waiting_message_to_the_person() {
     attach_desk(Box::new(Desk::default()));
     get_global_handler().unregister_agent("agenty");
     delete_controller(LEAD_BLOCK);
-    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "" };
+    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "", failed: Default::default() };
     store().unwrap().jekt_waiting_add(&waiting, agentmux_common::time::now_secs() as i64).unwrap();
 
     for _ in 0..3 {
