@@ -263,17 +263,24 @@ async fn a_held_message_with_files_waits_for_older_versions_attachments() {
     assert!(outcomes.contains(&("req-files".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
 }
 
+/// The queue of an agent whose process can't take a write: what it was given, as it came.
+type Queue = Arc<Mutex<Vec<crate::backend::message_origin::MessageOrigin>>>;
+
 /// An agent whose controller takes a message only into its own queue: its process is starting, restarting or stopping.
 /// Nothing is written to it.
-fn queueing_agent() -> Starting {
+fn queueing_agent() -> (Starting, Queue) {
     let t = starting_agent();
-    let received = t.deliveries.clone();
-    t.state.reactive_handler.set_message_sender(Arc::new(move |_, message, _, _, _| {
+    crate::server::jekt_queued::install(&t.state);
+    let (queue, received) = (Queue::default(), t.deliveries.clone());
+    let waiting = queue.clone();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, message, _, origin, _| {
         received.lock().unwrap().push(message.to_string());
+        origin.copy.queued();
+        waiting.lock().unwrap().push(origin.clone());
         Ok(SenderDelivery::Deferred)
     }));
     testing::controller_arrived(&t.block_id);
-    t
+    (t, queue)
 }
 
 /// The copies of `id` on disk, claimed or not.
@@ -292,7 +299,7 @@ fn held(t: &Starting, id: &str) {
 #[tokio::test]
 async fn a_replayed_message_that_is_only_queued_keeps_its_copy_and_is_not_called_delivered() {
     use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
-    let t = queueing_agent();
+    let (t, queue) = queueing_agent();
     held(&t, "req-queued");
     tell_when_resent("req-queued", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() }]);
 
@@ -303,12 +310,17 @@ async fn a_replayed_message_that_is_only_queued_keeps_its_copy_and_is_not_called
 
     replay_pass(&t.state).await;
     assert_eq!(t.deliveries.lock().unwrap().len(), 1, "not handed over again while it is queued");
+
+    queue.lock().unwrap()[0].copy.written();
+    replay_pass(&t.state).await;
+    assert_eq!((on_disk(&t, "req-queued"), take_waiting("req-queued").len()), (0, 0), "written: gone, and said delivered");
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1);
 }
 
 /// A send answered "queued" has a copy on disk, so stopping AgentMux before the write does not lose it.
 #[tokio::test]
 async fn a_send_answered_queued_has_a_copy_on_disk() {
-    let t = queueing_agent();
+    let (t, queue) = queueing_agent();
     let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-direct")).await;
     assert_eq!(t.deliveries.lock().unwrap().len(), 1, "handed to the controller's queue: {v}");
     assert_eq!(v["deferred"], true, "answered as queued: {v}");
@@ -316,6 +328,17 @@ async fn a_send_answered_queued_has_a_copy_on_disk() {
 
     replay_pass(&t.state).await;
     assert_eq!(t.deliveries.lock().unwrap().len(), 1, "not handed over again while it is queued");
+
+    // The agent is stopped: its queue drops the message.
+    queue.lock().unwrap().clear();
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 2, "handed over again from the copy");
+    assert_eq!(on_disk(&t, "req-direct"), 1, "queued again, so still kept");
+
+    queue.lock().unwrap()[0].copy.written();
+    replay_pass(&t.state).await;
+    assert_eq!(on_disk(&t, "req-direct"), 0);
+    assert_eq!(t.deliveries.lock().unwrap().len(), 2);
 }
 
 /// AgentMux stops after the write and before the held copy is removed: once the claim has run out, the message is not
@@ -338,4 +361,57 @@ async fn a_held_message_written_before_a_crash_is_not_written_again() {
     sql(&format!("UPDATE db_jekt_held SET claimed_at_ms = claimed_at_ms - {age} WHERE claimed_at_ms > 0;"));
     replay_pass(&t.state).await;
     assert_eq!(t.deliveries.lock().unwrap().len(), 1, "not written again");
+}
+
+/// A held message is still held when AgentMux starts again on the same store.
+#[test]
+fn a_held_message_is_still_held_when_the_store_is_opened_again() {
+    use crate::backend::storage::store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mux.db");
+    let mut row = crate::server::jekt_hold::held_row(&request("someone", "req-restart"), "req-restart".to_string(), agentmux_common::time::now_ms());
+    row.target_uid = "uid-restart".to_string();
+    Store::open(&path).unwrap().jekt_held_insert(&row).unwrap();
+    assert_eq!(Store::open(&path).unwrap().jekt_held_for_target("uid-restart", 10).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn held_messages_are_replayed_oldest_first() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    let now = agentmux_common::time::now_ms();
+    for (id, age) in [("req-second", 2_000), ("req-third", 1_000), ("req-first", 3_000)] {
+        let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, id), id.to_string(), now - age);
+        row.target_uid = t.uid.clone();
+        row.message = format!("words of {id}");
+        t.state.mstore.jekt_held_insert(&row).unwrap();
+    }
+    replay_pass(&t.state).await;
+    let names = ["req-first", "req-second", "req-third"];
+    let order: Vec<&str> =
+        t.deliveries.lock().unwrap().iter().filter_map(|m| names.into_iter().find(|id| m.contains(&format!("words of {id}")))).collect();
+    assert_eq!(order, names);
+}
+
+#[tokio::test]
+async fn a_held_message_the_agent_keeps_refusing_is_dropped_after_twenty_tries() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    let tries = Arc::new(AtomicUsize::new(0));
+    let count = tries.clone();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, _, _, _, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Err("made-up refusal".to_string())
+    }));
+    held(&t, "req-refused");
+    // The handler's rate limit lets ten through a second; a try it holds back is not counted.
+    for _ in 0..100 {
+        replay_pass(&t.state).await;
+        if on_disk(&t, "req-refused") == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    }
+    assert_eq!((tries.load(Ordering::SeqCst), on_disk(&t, "req-refused")), (20, 0), "(tries, copies left)");
 }

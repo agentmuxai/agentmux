@@ -86,6 +86,9 @@ impl PersistentSubprocessController {
             }
             format!("stdin send failed: {e}")
         })?;
+        if let Some((record, _)) = whose {
+            record.origin.copy.written();
+        }
         // codex P1 + reagent P1 on PR #3523, found independently by both:
         // track this into the CURRENT generation's retry batch, exactly as
         // `send_message`'s `DeliverDirect` branch does. That fix covered the
@@ -250,7 +253,7 @@ impl PersistentSubprocessController {
             // message was taken back (#4401).
             let label = if failure.is_none() && written.len() == 1 { origin } else { None };
             let was_active = (!written.is_empty()).then(|| self.mark_turn_active_locked_from(label));
-            (written, was_active, !inner.deferred_deliveries.is_empty(), failure)
+            (written, was_active, inner.still_queued(), failure)
         };
         // Anything still queued needs a guaranteed way out. Called after EVERY
         // enqueue that leaves the queue non-empty, so it cannot miss a watchdog

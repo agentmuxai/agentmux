@@ -568,7 +568,8 @@ async fn deliver_settled(
         replay.delivered();
         flow_notes::note_delivered(state, &req);
         echo_local_delivery(state, &req, &resp);
-        super::jekt_receipt_out::delivered(state, &req);
+        // A queued message's receipt goes when it is written (`jekt_queued`).
+        if !super::jekt_queued::is_waiting(state, &resp.request_id) { super::jekt_receipt_out::delivered(state, &req); }
         return super::jekt_files::with_count(serde_json::to_value(&resp).unwrap_or_default(), &req);
     }
 

@@ -241,12 +241,16 @@ impl PersistentSubprocessController {
         inner.deferred_deliveries.retain(|d| {
             let theirs = d.record.from_other_person_in(person_ids);
             if theirs {
+                d.record.origin.copy.discarded();
                 // srv's own notes that went with it are held again for the next message.
                 crate::backend::reactive::held_notes::put_back(&self.block_id, d.notes.clone());
             }
             !theirs
         });
-        inner.pending_send_messages.retain(|m| !m.record.as_ref().is_some_and(|r| r.from_other_person_in(person_ids)));
+        inner.pending_send_messages.retain(|m| {
+            let theirs = m.record.as_ref().filter(|r| r.from_other_person_in(person_ids));
+            theirs.inspect(|r| r.origin.copy.discarded()).is_none()
+        });
         before - inner.deferred_deliveries.len() - inner.pending_send_messages.len()
     }
 
@@ -378,6 +382,7 @@ impl PersistentSubprocessController {
         tx.send(line).await.map_err(|e| e.0)?;
         if let Some(record) = record {
             crate::backend::reactive::held_notes::written_with(block_id, &record.notes);
+            record.origin.copy.written();
         }
         Ok(())
     }
