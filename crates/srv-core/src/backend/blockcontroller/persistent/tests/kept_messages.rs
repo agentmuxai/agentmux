@@ -273,19 +273,64 @@ async fn a_resume_that_fails_before_a_word_gives_the_message_once() {
     assert_eq!(p.heard_after("second", 2).await, ["first", "second"]);
 }
 
-/// A Stop that lands just after the process ended has no kill to send. It ends the queue it finds all the same.
+fn queue(c: &PersistentSubprocessController, text: &str) {
+    let mut inner = c.inner.lock().unwrap();
+    let seq = inner.take_next_message_seq();
+    inner.pending_send_messages.push_back(QueuedMessage::already_persisted(seq, text.into()));
+}
+
+fn queued(c: &PersistentSubprocessController) -> Vec<String> {
+    c.inner.lock().unwrap().pending_send_messages.iter().map(|m| m.json_str.clone()).collect()
+}
+
+/// A Stop can have no kill to send while the process is still there (the kill was taken already, or its exit had won): the exit
+/// ends the queue all the same. What is sent after the Stop waits, and a restart for a new model ends no queue.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_stop_with_nothing_left_to_kill_still_ends_the_queue() {
-    let p = Pane::new();
-    {
-        let mut inner = p.c.inner.lock().unwrap();
-        let seq = inner.take_next_message_seq();
-        inner.pending_send_messages.push_back(QueuedMessage::already_persisted(seq, "queued before".into()));
+async fn a_stop_with_no_kill_to_send_ends_the_queue_when_the_process_exits() {
+    for (restart, left) in [(false, vec!["sent after"]), (true, vec!["queued before", "sent after"])] {
+        let p = Pane::new();
+        p.given(&["work"]).await;
+        queue(&p.c, "queued before");
+        // The kill channel is held here, so no kill arrives; the process leaves when its stdin is closed.
+        let (kill, stdin) = {
+            let mut inner = p.c.inner.lock().unwrap();
+            (inner.kill_tx.take(), inner.stdin_tx.take())
+        };
+        if restart {
+            p.c.stop_for_config_restart();
+        } else {
+            p.c.stop_process(false).unwrap();
+        }
+        queue(&p.c, "sent after");
+        drop(stdin);
+        p.gone().await;
+        assert_eq!(queued(&p.c), left, "restart {restart}");
+        drop(kill);
     }
-    p.c.stop_process(false).unwrap();
-    let mut inner = p.c.inner.lock().unwrap();
-    inner.end_queue_with_process();
-    assert!(inner.pending_send_messages.is_empty(), "a person's stop sends nothing later");
+}
+
+/// With no process and none starting there is no exit to end the queue: the Stop does it.
+#[test]
+fn a_stop_with_no_process_and_none_starting_ends_the_queue() {
+    let (c, _) = idle_with_a_line("blk-stop-idle");
+    queue(&c, "left over");
+    c.stop_for_config_restart();
+    assert_eq!(queued(&c), ["left over"], "a restart ends no queue");
+    c.stop_process(false).unwrap();
+    assert!(queued(&c).is_empty(), "a person's stop sends nothing later");
+    queue(&c, "sent after");
+    assert_eq!(queued(&c), ["sent after"]);
+
+    // A drain still holds its claim on a process that has gone: nothing is starting.
+    c.inner.lock().unwrap().spawning_in_progress = true;
+    c.stop_process(false).unwrap();
+    assert!(queued(&c).is_empty(), "a claim alone is no start");
+
+    // A start in flight keeps what waits for it.
+    c.inner.lock().unwrap().stop_watch.starts += 1;
+    queue(&c, "for the start");
+    c.stop_process(false).unwrap();
+    assert_eq!(queued(&c), ["for the start"]);
 }
 
 /// What a process leaves when it ends before it has said anything of the message it was given.
