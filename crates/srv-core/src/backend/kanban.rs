@@ -47,6 +47,8 @@ pub const RELEASED_WINDOW_MS: i64 = 60 * 60 * 1000;
 const TICK_MS: u64 = 30_000;
 /// How often the history of long-finished tasks is pruned (`EVENTS_RETENTION_MS`).
 const PRUNE_EVERY_MS: i64 = 60 * 60 * 1000;
+/// The most tasks with no steps yet that one look fills in: a board of years is filled over minutes, not at once.
+const STEPS_FILL_PER_TICK: usize = 500;
 /// The most tasks one reminder names.
 const MAX_NAMED: usize = 3;
 
@@ -198,11 +200,30 @@ fn prune_media(store: &crate::backend::storage::store::Store, now: i64) {
     crate::backend::task_media::sweep(&root, |sha| store.work_media_named(sha).unwrap_or(true));
 }
 
-/// The reminder loop, which also prunes the history of tasks finished more
+/// Write the steps that changed since `since_ms` (`work_steps.rs`), and a batch of the tasks that have none yet.
+/// Says whether there may be more of those.
+fn record_steps(store: &Store, since_ms: i64, fill: bool, now: i64) -> Result<bool, crate::backend::storage::StoreError> {
+    let mut ids = store.work_steps_changed_since(since_ms)?;
+    let mut more = false;
+    if fill {
+        let missing = store.work_steps_missing(STEPS_FILL_PER_TICK)?;
+        more = missing.len() == STEPS_FILL_PER_TICK;
+        ids.extend(missing);
+        ids.sort();
+        ids.dedup();
+    }
+    store.work_steps_record(&ids, now)?;
+    Ok(more)
+}
+
+/// The reminder loop, which also keeps each task's steps, and prunes the history of tasks finished more
 /// than 30 days ago, once an hour. Started once, after [`install`].
 pub async fn run_reminder_loop() {
     let mut idle_since: HashMap<String, i64> = HashMap::new();
     let mut last_prune = 0i64;
+    // What changed while AgentMux was closed is read from this far back.
+    let mut steps_since = agentmux_common::time::now_ms() - FINISHED_WINDOW_MS;
+    let mut steps_to_fill = true;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(TICK_MS)).await;
         let Some(ctx) = CONTEXT.get() else { continue };
@@ -225,6 +246,12 @@ pub async fn run_reminder_loop() {
                     tracing::info!(lines = n, "kanban: pruned the history of long-finished tasks");
                 }
             }
+        }
+        let (identity, since, fill) = (ctx.identity.clone(), steps_since, steps_to_fill);
+        match tokio::task::spawn_blocking(move || record_steps(&identity, since, fill, now)).await {
+            Ok(Ok(more)) => (steps_since, steps_to_fill) = (now, more),
+            Ok(Err(e)) => tracing::debug!(error = %e, "kanban: steps not written"),
+            Err(e) => tracing::debug!(error = %e, "kanban: steps not written"),
         }
         if !reminders_enabled(&ctx.config.get_settings().extra) {
             idle_since.clear();

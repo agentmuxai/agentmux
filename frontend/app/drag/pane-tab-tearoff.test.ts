@@ -16,6 +16,9 @@ const { svc, invokeCommand, removeMovedBlock, api, state } = vi.hoisted(() => ({
         GetWorkspace: vi.fn(),
         RedockFloatingPane: vi.fn(),
         DeleteWorkspace: vi.fn(),
+        CreateTab: vi.fn(),
+        MoveTabToWorkspace: vi.fn(),
+        SetActiveTab: vi.fn(),
     },
     invokeCommand: vi.fn(),
     removeMovedBlock: vi.fn(),
@@ -79,7 +82,9 @@ const opts = (platform: "win32" | "darwin" | "linux" = "win32") => ({
 beforeEach(() => {
     vi.clearAllMocks();
     svc.TearOffBlock.mockResolvedValue("ws-new");
-    svc.GetWorkspace.mockResolvedValue({ tabids: ["tab-floater"] });
+    svc.GetWorkspace.mockImplementation(async (id: string) => ({
+        tabids: id === "ws-new" ? ["tab-floater"] : ["tab-src"],
+    }));
     svc.RedockFloatingPane.mockResolvedValue({ redocked: true });
     svc.DeleteWorkspace.mockResolvedValue("");
     invokeCommand.mockResolvedValue({ window_label: "floater-1" });
@@ -180,6 +185,18 @@ describe("tearOffPaneTab", () => {
         invokeCommand.mockRejectedValue(new Error("host refused"));
         await tearOffPaneTab(payload("a"), opts());
         expect(svc.RedockFloatingPane).toHaveBeenCalledWith("a", "tab-floater", "ws-new", "tab-src", "ws-src");
+    });
+
+    it("window fails and the source window tab closed with the only tab → the torn-off tab goes back instead", async () => {
+        state.model = modelWithPane(["a"]);
+        invokeCommand.mockRejectedValue(new Error("host refused"));
+        svc.GetWorkspace.mockImplementation(async (id: string) => ({
+            tabids: id === "ws-new" ? ["tab-floater"] : ["tab-other"],
+        }));
+        expect(await tearOffPaneTab(payload("a"), opts())).toBe("rolled-back");
+        expect(svc.MoveTabToWorkspace).toHaveBeenCalledWith("tab-floater", "ws-new", "ws-src");
+        expect(svc.RedockFloatingPane).not.toHaveBeenCalled();
+        expect(svc.DeleteWorkspace).toHaveBeenCalledWith("ws-new");
     });
 
     it("retries once on the transient 'currently closing' error before rolling back", async () => {

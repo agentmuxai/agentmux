@@ -88,9 +88,13 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
     if !entries.iter().any(Entry::active) {
         return;
     }
+    answer_waiting(state, &base, &token, entries, listed_at).await;
+}
 
-    let url = calls_url(&base, &instance_name(), crate::backend::fleet_source::install_id().as_deref());
-    let Some(body) = get_text(state, &url, &token).await else { return };
+/// Pulls the calls waiting for this computer, runs each through the gate and posts its answer.
+pub(super) async fn answer_waiting(state: &AppState, base: &str, token: &str, entries: &[Entry], listed_at: &mut Option<Instant>) {
+    let url = calls_url(base, &instance_name(), crate::backend::fleet_source::install_id().as_deref());
+    let Some(body) = get_text(state, &url, token).await else { return };
     let Ok(pulled) = serde_json::from_str::<Value>(&body) else { return };
     for call in pulled.get("calls").and_then(Value::as_array).into_iter().flatten() {
         let Some(call_id) = call.get("id").and_then(Value::as_str) else { continue };
@@ -107,7 +111,7 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
             }
         };
         audit(state, entry.as_ref(), connection_id, tool, &args, &answer);
-        let accepted = post_answer(state, &base, &token, call_id, &answer).await;
+        let accepted = post_answer(state, base, token, call_id, &answer).await;
         if let Some(handed) = &answer.handed {
             super::mail::after_post(handed, accepted);
         }

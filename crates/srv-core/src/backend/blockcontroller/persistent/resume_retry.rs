@@ -541,6 +541,8 @@ impl PersistentSubprocessController {
             RetryBatchAction::Queued
         } else {
             inner.spawning_in_progress = true;
+            // A start like any other, to a Stop that comes before the process does.
+            inner.stop_watch.starts += 1;
             inner
                 .pending_send_messages
                 .push_back(QueuedMessage::already_persisted(first.seq, first.json.clone()));

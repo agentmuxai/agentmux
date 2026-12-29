@@ -31,4 +31,8 @@ sign_in_unreachable: boolean,
  * The keyring that holds the sign-in is locked. Said while still connected too: the sign-in can't be renewed
  * until it is unlocked.
  */
-keyring_locked: boolean, };
+keyring_locked: boolean, 
+/**
+ * Since when the stored sign-in could not be read (the keyring is locked, silent or gone). `None` while it can.
+ */
+sign_in_unreadable_since_ms?: number, };

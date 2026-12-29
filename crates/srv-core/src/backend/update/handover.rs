@@ -255,6 +255,8 @@ pub(crate) enum Recovery {
     Nothing,
     /// The upgrade to `to` did not finish: what the version panel says.
     Failed { to: String, line: String },
+    /// The person went back from this version, and what runs is what they went back to.
+    WentBack { from: String },
     /// A helper that may still be at work: look again in this many seconds.
     Later(u64),
 }
@@ -268,6 +270,8 @@ pub(crate) fn recover(base: &Path, running: &str, now: u64) -> Recovery {
     let said = |report: &Report| -> Recovery {
         match report.failure_line() {
             Some(line) if report.from == running => Recovery::Failed { to: report.to.clone(), line },
+            // Only a rollback goes to an older version.
+            None if report.to == running && crate::backend::update::check::is_newer(&report.from, running) => Recovery::WentBack { from: report.from.clone() },
             _ => Recovery::Nothing,
         }
     };
@@ -286,7 +290,7 @@ pub(crate) fn recover(base: &Path, running: &str, now: u64) -> Recovery {
     if running == plan.to {
         let report = Report { outcome: Outcome::Ok, from: plan.from, to: plan.to, reason: None, finished_unix: now };
         let _ = write_report(base, &report);
-        Recovery::Nothing
+        said(&report)
     } else if running == plan.from {
         let report = Report {
             outcome: Outcome::Failed,
@@ -313,6 +317,20 @@ pub(crate) fn note_for(version: &str) -> Option<String> {
 /// What to say of the last upgrade or rollback that did not finish, whichever release it was for.
 pub(crate) fn last_failure() -> Option<String> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, line)| line.clone())
+}
+
+/// The version the person went back from, while what they went back to runs.
+static LEFT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Whether the timer leaves `version` alone: an upgrade to it did not finish, or the person went back from it. A click still
+/// installs it.
+pub(crate) fn held_from_the_timer(version: &str) -> bool {
+    note_for(version).is_some() || LEFT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(version)
+}
+
+fn set_left(from: String) {
+    tracing::info!(%from, "update: the person went back from this version; it is not installed again without a click");
+    *LEFT.lock().unwrap_or_else(|e| e.into_inner()) = Some(from);
 }
 
 #[cfg(test)]
@@ -350,6 +368,7 @@ pub fn recover_at_start() {
             match found {
                 Recovery::Nothing => return,
                 Recovery::Failed { to, line } => return set_note(to, line),
+                Recovery::WentBack { from } => return set_left(from),
                 Recovery::Later(secs) => tokio::time::sleep(wait_before_looking_again(secs)).await,
             }
         }
@@ -492,6 +511,30 @@ mod tests {
         assert_eq!(recover(&base, "0.60.55", 5_000), Recovery::Nothing);
         write_report(&base, &report(Outcome::Ok, "0.60.54", "0.60.55", None, 2_000)).unwrap();
         assert_eq!(recover(&base, "0.60.54", 5_000), Recovery::Nothing);
+    }
+
+    #[test]
+    fn a_version_the_person_went_back_from_is_held_from_the_timer_and_a_newer_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = install(dir.path());
+        let back = report(Outcome::Ok, "0.60.55", "0.60.54", None, 2_000);
+        let went_back = Recovery::WentBack { from: "0.60.55".into() };
+        write_report(&base, &back).unwrap();
+        // At every start of the version they went back to, and only there.
+        assert_eq!(recover(&base, "0.60.54", 5_000), went_back);
+        assert_eq!(recover(&base, "0.60.54", 9_000_000), went_back);
+        assert_eq!(recover(&base, "0.60.55", 5_000), Recovery::Nothing);
+        // The same when the helper was gone before it could write its report.
+        let mut plan = plan_in(&base, 1_000);
+        (plan.from, plan.to, plan.rollback) = ("0.60.55".into(), "0.60.54".into(), true);
+        std::fs::remove_file(base.join(UPGRADE_DIR).join(RESULT_FILE)).unwrap();
+        write_plan(&plan).unwrap();
+        assert_eq!(recover(&base, "0.60.54", 1_000 + ABANDONED_AFTER_SECS), went_back);
+
+        set_left("9.8.1".into());
+        assert!(held_from_the_timer("9.8.1"));
+        assert!(!held_from_the_timer("9.8.2"), "a newer release is installed as usual");
+        assert_eq!(note_for("9.8.1"), None, "nothing went wrong, so nothing is said to have");
     }
 
     #[test]

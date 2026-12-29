@@ -2,4 +2,4 @@
 type: patch
 ---
 
-A message that arrives twice at the same moment is delivered once, and it waits when AgentMux can't read which messages it has delivered
+Two copies of a message that arrive together with no proof of who sent them are delivered once, and a message waits when AgentMux can't read which messages it has delivered

@@ -28,6 +28,8 @@ fn set_start_hidden(cmd: &mut tokio::process::Command) {
 fn set_launch_env(cmd: &mut tokio::process::Command) {
     set_start_hidden(cmd);
     crate::launch_link::set_host_env(cmd);
+    #[cfg(target_os = "windows")]
+    crate::quit_keep::name_job(cmd);
 }
 
 /// Set once the first host has been spawned, hidden or not.

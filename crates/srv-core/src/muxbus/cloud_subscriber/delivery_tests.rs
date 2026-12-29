@@ -822,3 +822,18 @@ async fn a_relayed_message_that_waits_for_a_start_is_given_back_once_and_no_note
     assert_eq!(message, "hi", "nothing to tell: the message only waited");
     global.unregister_block(&block);
 }
+
+/// A relayed message that only waits in its agent's queue has not landed: the copies it replaced are told when it is written.
+#[tokio::test]
+async fn a_relayed_message_that_only_waits_in_a_queue_is_not_called_delivered() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    crate::muxbus::server_hooks::TEST_QUEUED.lock().unwrap().push("inj-queued-1".to_string());
+    let owed = Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() };
+    tell_when_resent("inj-queued-1", vec![owed]);
+    let (base, _asked) = relay(vec![won(&["inj-queued-1"])]).await;
+    claim(&base, &agent, handler, rows(serde_json::json!([{ "id": "inj-queued-1", "message": "hello" }])), true).await;
+    assert_eq!(typed.lock().unwrap().join("").matches("hello").count(), 1);
+    assert_eq!(take_waiting("inj-queued-1").len(), 1, "not told while it waits");
+}

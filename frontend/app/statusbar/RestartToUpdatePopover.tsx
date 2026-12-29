@@ -80,6 +80,10 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
             <Show when={wait()}>
                 <For each={wait()!.lines}>{(line) => <div class="update-popover-wait">{line}</div>}</For>
                 <div class="update-popover-note">{t("restartPopover.thenNote", { interrupts: wait()!.interrupts })}</div>
+                <Show when={wait()!.terminal && staged()!.stopping.length > 0}>
+                    <div class="update-popover-note">{t("maintenanceRows.alsoStops")}</div>
+                    <For each={staged()!.stopping}>{(line) => <div class="update-popover-wait">{line}</div>}</For>
+                </Show>
             </Show>
             <Show when={restarting()}>
                 <div class="update-popover-wait">{restartingLine(staged()?.version, viaPackage())}</div>
@@ -109,8 +113,8 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
                         <Button density="compact" onClick={() => run(cancelUpgrade)}>
                             {t("restartPopover.cancel")}
                         </Button>
-                        {/* Not highlighted when going ahead loses unsaved changes. */}
-                        <Button density="compact" tone={wait()?.unsaved ? undefined : "accent"} onClick={() => run(() => upgradeAndRestart(true))}>
+                        {/* Not highlighted when going ahead loses unsaved changes or stops a command. */}
+                        <Button density="compact" tone={wait()?.unsaved || wait()?.terminal ? undefined : "accent"} onClick={() => run(() => upgradeAndRestart(true))}>
                             {t("restartPopover.restartAnyway")}
                         </Button>
                     </Show>

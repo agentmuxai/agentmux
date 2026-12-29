@@ -212,11 +212,11 @@ pub struct CardUpdate {
     pub doc: Option<String>,
 }
 
-const CARD_COLS: &str = "c.board_num AS num, c.board_id, c.repo, c.branch, c.pr_url, c.rank, c.review_required, c.checklist, \
+pub(super) const CARD_COLS: &str = "c.board_num AS num, c.board_id, c.repo, c.branch, c.pr_url, c.rank, c.review_required, c.checklist, \
                          c.question, c.note, c.requested_by, c.requested_by_kind, c.request_text, \
                          c.filed_by, c.last_reminded_at, c.updated_at";
 
-fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
+pub(super) fn row_to_card(row: &Row) -> rusqlite::Result<WorkCard> {
     let checklist: String = row.get("checklist")?;
     Ok(WorkCard {
         num: row.get("num")?,

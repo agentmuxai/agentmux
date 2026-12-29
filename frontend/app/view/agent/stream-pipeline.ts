@@ -450,7 +450,7 @@ function handleStreamEvent(p: StreamPipeline, event: StreamEvent, rawEvent: any)
         deps.queue.scheduleFlush();
         return;
     }
-    const node = st.parser.parseLine(JSON.stringify(event));
+    const node = st.parser.parseStreamEvent(event);
     pushReleasedJekts(st, deps.queue); // before `node`: they arrived before the event that released them
     if (!node) return;
     // Stamp a receive time on nodes that don't carry their own (markdown, tool, section).

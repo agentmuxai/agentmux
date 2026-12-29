@@ -2410,6 +2410,8 @@ export const GeneratedApi = {
       counts_only?: boolean;
       needs_tasks?: boolean;
       index_only?: boolean;
+      steps?: boolean;
+      finished_since?: number;
     },
     opts?: RpcOpts
   ): Promise<import("@/app/view/kanban/kanban-types").KanbanBoard> {

@@ -11,11 +11,15 @@
 //! put on a turn it wrote is the only thing that tells the two apart.
 //!
 //! The echo comes with the CLI's first answer, so it does not say when the CLI took a turn in. Its `command_lifecycle` frames
-//! do: "queued" once it has read the line, and "started" when the turn goes into the conversation, where a resumed session has
-//! it too. A turn that never started is lost when the process ends, so its line is kept here until then ([`SentPrompts::take_unread`]).
-//! Not longer than it waits, or it would come a second time: what the CLI had read when it says that it is idle does not wait.
+//! do: "queued" once it has read the line, and "started" when it takes the turn up. A turn that never started is lost when
+//! the process ends, so its line is kept here until then ([`SentPrompts::take_unread`]). Not longer than it waits, or it would
+//! come a second time: what the CLI had read when it says that it is idle does not wait.
+//!
+//! "started" does not say that a resumed session has the turn: in the first moments after it, it does not. So once srv has
+//! decided to end the process with turns still to begin with ([`SentPrompts::end_for_unbegun`]), what it says of them no longer
+//! counts, unless it has called a tool since, as then the turn has done something.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::Value;
@@ -34,8 +38,12 @@ pub struct Unread {
     pub line: String,
     pub record: RecordOrigin,
     pub expires_at_ms: Option<i64>,
+    /// Its number in the controller's queue (`QueuedMessage::seq`).
+    pub seq: u64,
     /// The CLI has it, and has said nothing of it but that.
     read: bool,
+    /// The CLI took it up only after its end was decided.
+    late: bool,
 }
 
 #[derive(Default)]
@@ -45,6 +53,31 @@ struct Sent {
     unread: VecDeque<Unread>,
     /// This CLI says when it begins a turn. One that doesn't has read nobody knows what.
     tells: bool,
+    /// It has written something. Before that it is still starting, and has begun with nothing.
+    wrote: bool,
+    /// The turns given again after a process ended without beginning with them, by [`Unread::seq`].
+    given_again: HashSet<u64>,
+    /// What the person typed is going back to them: see [`SentPrompts::give_back`].
+    going_back: bool,
+    /// The process is being ended with turns still to begin with: what it says from now does not make one of them begun.
+    ending: bool,
+    /// The process was ended for a restart srv asked for: see [`SentPrompts::ended_for_restart`].
+    restarted: bool,
+}
+
+impl Sent {
+    fn unbegun(&self) -> bool {
+        (self.tells || !self.wrote) && !self.unread.is_empty()
+    }
+
+    /// The CLI has taken up the turn `uuid`.
+    fn begun(&mut self, uuid: &str) {
+        if self.ending {
+            self.unread.iter_mut().filter(|u| u.uuid == uuid).for_each(|u| u.late = true);
+        } else {
+            self.unread.retain(|u| u.uuid != uuid);
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -77,13 +110,13 @@ impl SentPrompts {
 
     /// `line`, about to be sent to the CLI: as it is to go, and kept until the CLI begins with it. Before it goes, as the CLI
     /// can be faster than its sender.
-    pub fn keep(&self, line: &str, record: &RecordOrigin, expires_at_ms: Option<i64>) -> String {
+    pub fn keep(&self, line: &str, record: &RecordOrigin, expires_at_ms: Option<i64>, seq: u64) -> String {
         let Some((tagged, uuid)) = with_uuid(line) else { return line.to_string() };
         let mut g = self.sent();
         if g.unread.len() >= REMEMBERED {
             g.unread.pop_front();
         }
-        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, read: false });
+        g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, seq, read: false, late: false });
         tagged
     }
 
@@ -94,12 +127,36 @@ impl SentPrompts {
         }
     }
 
+    /// The store for the next process: empty, but for what has been given again.
+    pub fn successor(&self) -> SentPrompts {
+        let given_again = self.sent().given_again.clone();
+        SentPrompts(Arc::new(Mutex::new(Sent { given_again, ..Sent::default() })))
+    }
+
+    /// Whether the turn `seq` has not been given again before. From now on it has.
+    pub fn give_again_once(&self, seq: u64) -> bool {
+        self.sent().given_again.insert(seq)
+    }
+
     /// The turns `theirs` answers for are not to be given again, whatever becomes of the process that has them.
     pub fn forget(&self, theirs: impl Fn(&RecordOrigin) -> bool) {
         self.sent().unread.retain(|u| !theirs(&u.record));
     }
 
-    /// The CLI says that the turn `uuid` is in the conversation, or that it threw it away.
+    /// The CLI says that it takes the turn `uuid` up.
+    pub fn started(&self, uuid: &str) {
+        self.read(uuid);
+        let mut g = self.sent();
+        g.tells = true;
+        g.begun(uuid);
+    }
+
+    /// The CLI has called a tool. A turn it took up after its end was decided has then done something: it does not run again.
+    pub fn acted(&self) {
+        self.sent().unread.retain(|u| !u.late);
+    }
+
+    /// The CLI says that it has answered the turn `uuid`, or that it threw it away.
     pub fn done_with(&self, uuid: &str) {
         self.read(uuid);
         let mut g = self.sent();
@@ -115,19 +172,67 @@ impl SentPrompts {
         }
     }
 
+    /// The CLI has written a line, whatever it says.
+    pub fn wrote(&self) {
+        self.sent().wrote = true;
+    }
+
     /// The CLI says that it is idle: nothing it has read waits any more, whatever it said of it. A turn written since then, or
     /// just before, does.
     pub fn idle(&self) {
-        self.sent().unread.retain(|u| !u.read);
+        let mut g = self.sent();
+        if !g.ending {
+            g.unread.retain(|u| !u.read);
+        }
     }
 
     /// What `wanted` answers for among the turns the CLI never began with, taken out into `taken`. Ask only when the process is
     /// gone: until then it can still begin with them.
     pub fn take_unread<W>(&self, taken: &mut Vec<W>, wanted: impl Fn(&Unread) -> Option<W>) {
         let mut g = self.sent();
-        if g.tells {
+        if g.tells || !g.wrote {
             take_from(&mut g.unread, taken, wanted);
         }
+    }
+
+    /// Whether there may be a turn for [`Self::take_unread`] once the process is gone.
+    pub fn any_unread(&self) -> bool {
+        !self.sent().unread.is_empty()
+    }
+
+    /// What the person typed is going back to them, the process about to be ended: what it has not begun with of theirs
+    /// must not be begun with now.
+    pub fn give_back(&self) {
+        self.sent().going_back = true;
+    }
+
+    /// Whether [`Self::give_back`] was said and there is such a turn, `theirs`, still to begin with. If so the process is to be
+    /// ended at once, and from now that it takes one up does not count.
+    pub fn end_to_give_back(&self, theirs: impl Fn(&Unread) -> bool) -> bool {
+        let mut g = self.sent();
+        let waits = g.going_back && g.unbegun() && g.unread.iter().any(theirs);
+        g.ending |= waits;
+        waits
+    }
+
+    /// Whether there is a turn that [`Self::take_unread`] would find, as things stand.
+    pub fn has_unbegun(&self) -> bool {
+        self.sent().unbegun()
+    }
+
+    /// As [`Self::end_to_give_back`], for a process that another is to replace: whether there is a turn, anyone's, that it has
+    /// not begun with and that the next one is to get.
+    pub fn end_for_unbegun(&self) -> bool {
+        let mut g = self.sent();
+        let unbegun = g.unbegun();
+        g.ending |= unbegun;
+        g.restarted = true;
+        unbegun
+    }
+
+    /// Whether this process was ended for a restart ([`Self::end_for_unbegun`]): what it had not begun with did not end it.
+    pub fn ended_for_restart(&self) -> bool {
+        self.sent().restarted
     }
 
     /// True, and forgotten, if `uuid` is a turn srv wrote.
@@ -136,7 +241,7 @@ impl SentPrompts {
         match g.uuids.iter().position(|u| u == uuid) {
             Some(i) => {
                 g.uuids.remove(i);
-                g.unread.retain(|u| u.uuid != uuid);
+                g.begun(uuid);
                 true
             }
             None => false,
@@ -161,6 +266,17 @@ mod tests {
 
     fn uuid_of(line: &str) -> String {
         serde_json::from_str::<Value>(line).unwrap()["uuid"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_next_process_s_store_remembers_only_what_was_given_again() {
+        let first = SentPrompts::default();
+        kept(&first, "hello");
+        assert!(first.give_again_once(7));
+        let next = first.successor();
+        assert!(!next.any_unread());
+        assert!(!next.give_again_once(7), "it was, in the process before");
+        assert!(next.give_again_once(8));
     }
 
     #[test]
@@ -209,7 +325,7 @@ mod tests {
 
     fn kept(sent: &SentPrompts, text: &str) -> String {
         let line = json!({ "type": "user", "message": { "role": "user", "content": text } }).to_string();
-        sent.keep(&line, &RecordOrigin::new(MessageOrigin::user()), None)
+        sent.keep(&line, &RecordOrigin::new(MessageOrigin::user()), None, 0)
     }
 
     fn unread(sent: &SentPrompts) -> Vec<String> {
@@ -250,9 +366,55 @@ mod tests {
     }
 
     #[test]
+    fn what_is_begun_after_the_end_was_decided_is_still_unread_unless_a_tool_was_called_since() {
+        for (to_give_back, tool) in [(false, false), (false, true), (true, false), (true, true)] {
+            let sent = SentPrompts::default();
+            let [first, second, third, answered, waits] = ["first", "second", "third", "answered", "waits"].map(|text| kept(&sent, text));
+            sent.started(&uuid_of(&first));
+            if to_give_back {
+                sent.give_back();
+                assert!(sent.end_to_give_back(|_| true));
+            } else {
+                assert!(sent.end_for_unbegun());
+            }
+            sent.started(&uuid_of(&second));
+            sent.tag(&third);
+            assert!(sent.take(&uuid_of(&third)), "its echo is dropped all the same");
+            sent.done_with(&uuid_of(&answered));
+            sent.read(&uuid_of(&waits));
+            sent.idle();
+            if tool {
+                sent.acted();
+            }
+            let left: &[&str] = if tool { &["waits"] } else { &["second", "third", "waits"] };
+            assert_eq!(unread(&sent), left, "to give back {to_give_back}, tool {tool}");
+        }
+    }
+
+    #[test]
+    fn what_was_begun_before_the_end_was_decided_is_not_unread() {
+        let sent = SentPrompts::default();
+        let first = kept(&sent, "first");
+        sent.started(&uuid_of(&first));
+        assert!(!sent.end_for_unbegun(), "nothing waits");
+        let second = kept(&sent, "second");
+        sent.started(&uuid_of(&second));
+        assert!(unread(&sent).is_empty());
+    }
+
+    #[test]
     fn a_cli_that_does_not_tell_when_it_begins_leaves_nothing_unread() {
         let sent = SentPrompts::default();
         kept(&sent, "first");
+        sent.wrote();
         assert!(unread(&sent).is_empty());
+    }
+
+    #[test]
+    fn a_cli_that_has_written_nothing_yet_has_begun_with_nothing() {
+        let sent = SentPrompts::default();
+        kept(&sent, "first");
+        assert_eq!(unread(&sent), ["first"]);
+        assert!(unread(&sent).is_empty(), "once");
     }
 }

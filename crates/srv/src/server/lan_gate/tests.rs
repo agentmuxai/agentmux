@@ -1126,3 +1126,72 @@ async fn an_install_listed_before_the_first_listed_time_was_kept_counts_as_long_
     wan.lan_live_seen(&fresh, seen_at).unwrap();
     assert_eq!(wan.lan_live_first_at(&fresh).unwrap(), Some(seen_at));
 }
+
+// ── A sign-in that can't be read ───────────────────────────────────────────────────────────────
+
+/// A stored sign-in whose token has run out, on `state`'s own store.
+fn signed_in(state: &AppState) {
+    state
+        .id_store
+        .muxbus_save(&crate::backend::storage::muxbus::MuxBusCredentials {
+            cognito_domain: "d".into(),
+            client_id: "c".into(),
+            access_token: "a".into(),
+            refresh_token: "r".into(),
+            user_sub: "u".into(),
+            ..Default::default()
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_locked_keyring_leaves_what_the_directory_listed_lately_and_says_why_the_rest_is_refused() {
+    use crate::identity::linux_keyring::fake;
+    let (state, _d, _wan, _me) = machine();
+    signed_in(&state);
+    let (_, listed) = peer(70);
+    let (_, never) = peer(71);
+    let (_, revoked) = peer(72);
+    seed_directory_for_test(&listed, Dir::Live);
+    assert_eq!(classify(&state, &listed).await.state, PeerState::Account);
+    seed_directory_for_test(&revoked, Dir::Revoked);
+    assert_eq!(classify(&state, &revoked).await.state, PeerState::Unpaired);
+    for id in [&listed, &never, &revoked] {
+        forget_directory_for_test(id);
+    }
+
+    fake::set_locked(true);
+    assert!(state.id_store.muxbus_load().is_err(), "the sign-in can't be read");
+    assert_eq!(classify(&state, &listed).await.state, PeerState::Account, "listed within the day");
+    let c = classify(&state, &never).await;
+    assert_eq!((c.state, c.why.as_str()), (PeerState::Unpaired, super::classify::SIGN_IN_UNREADABLE));
+    let c = classify(&state, &revoked).await;
+    assert_eq!((c.state, c.why.as_str()), (PeerState::Unpaired, crate::server::reactive::lan_continuity::REVOKED), "a known revocation wins");
+    for id in [&listed, &never, &revoked] {
+        forget_directory_for_test(id);
+    }
+
+    // Signed out by the person: nothing is left standing.
+    fake::set_locked(false);
+    state.id_store.muxbus_clear().unwrap();
+    assert!(state.id_store.muxbus_load().unwrap().is_none());
+    assert_eq!(classify(&state, &listed).await.state, PeerState::Unpaired, "signed out: at once");
+    forget_directory_for_test(&listed);
+}
+
+#[test]
+fn the_refusal_another_computer_is_sent_names_no_keyring() {
+    let sent = super::classify::SIGN_IN_UNREADABLE.to_lowercase();
+    for word in ["keyring", "locked", "unlock"] {
+        assert!(!sent.contains(word), "it says \"{word}\": {sent}");
+    }
+}
+
+#[test]
+fn only_a_sign_in_that_cannot_be_read_and_was_not_refused_leaves_the_directory_unasked() {
+    use super::classify::without_a_token;
+    assert_eq!(without_a_token(false, true), Dir::Unknown);
+    assert_eq!(without_a_token(true, true), Dir::NoSignIn, "the server refused it");
+    assert_eq!(without_a_token(false, false), Dir::NoSignIn, "signed out, or the sign-in is gone");
+    assert_eq!(without_a_token(true, false), Dir::NoSignIn);
+}

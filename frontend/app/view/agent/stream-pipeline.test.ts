@@ -1426,7 +1426,7 @@ describe("stream-pipeline", () => {
                 { type: "markdown_event" } as any,
             ]);
 
-            vi.spyOn(st.parser, "parseLine")
+            vi.spyOn(st.parser, "parseStreamEvent")
                 .mockReturnValueOnce(nodeNoTs as any)
                 .mockReturnValueOnce(nodeNullTs as any)
                 .mockReturnValueOnce(nodeOwnTs as any);
