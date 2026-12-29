@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * What the Factory pane offers and opens on: factories only (a board with a factory record), the saved `factory:board` when it
- * is one, and only the templates when there is none. An already-open pane follows a later open that names another factory,
- * clears the selection, and drops the previous one's ledger (and its Undo) at once.
+ * What the Factory pane offers and opens on: cards of the factories only (a board with a factory record) and the templates,
+ * or the factory the saved `factory:board` names, when it is one. An already-open pane follows a later open that names
+ * another factory, closes the step being edited, and drops the previous one's ledger (and its Undo) at once.
  */
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
@@ -95,12 +95,16 @@ vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
-import { create } from "./factory-instance";
+import { CARDS_REREAD_MS, create } from "./factory-instance";
 import { MAKE_GUARD_MS } from "./factory-templates";
 
-afterEach(() => cleanup());
+afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+});
 
 beforeEach(() => {
+    localStorage.clear();
     world.boards = [
         { slug: "main", name: "Main", default: true },
         { slug: "alpha", name: "Alpha" },
@@ -125,10 +129,10 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     } as unknown as typeof ResizeObserver;
 }
 
-function mount(board?: string, shown: "active" | "dormant" = "active") {
+function mount(board?: string, visible: "active" | "dormant" = "active") {
     let api!: { view: ReturnType<typeof render>; setBoard: (board: string) => void; setShown: (shown: "active" | "dormant") => void };
     const dispose = createRoot((dispose) => {
-        const [visibility, setShown] = createSignal(shown);
+        const [visibility, setShown] = createSignal(visible);
         const [meta, setMeta] = createSignal<Record<string, unknown>>({ view: "factory", ...(board ? { "factory:board": board } : {}) });
         const ctx = {
             blockId: "factory-1",
@@ -146,46 +150,50 @@ function mount(board?: string, shown: "active" | "dormant" = "active") {
         return dispose;
     });
     const q = (selector: string) => api.view.container.querySelector(selector);
-    const select = () => q("select") as HTMLSelectElement | null;
-    const offered = () => [...(select()?.options ?? [])].map((o) => o.value);
-    return { ...api, dispose, q, select, offered };
+    const all = (selector: string) => [...api.view.container.querySelectorAll(selector)] as HTMLElement[];
+    /** The factory whose page is shown, by name; undefined on the cards. */
+    const shown = () => q(".factory-bar__name")?.textContent;
+    /** The factories on the cards, by name. */
+    const offered = () => all('section[aria-label="My factories"] .ui-card-title').map((e) => e.textContent);
+    const button = (words: string) => all("button").find((b) => b.textContent?.includes(words));
+    const card = (title: string) => all(".ui-card").find((c) => c.querySelector(".ui-card-title")?.textContent === title);
+    const tab = (name: string) => fireEvent.click(all(".ui-tab").find((e) => e.textContent === name)!);
+    return { ...api, dispose, q, shown, offered, button, card, tab };
 }
 
 describe("the factories the pane offers", () => {
-    it("lists only boards with a factory record, and opens on the first when nothing is saved", async () => {
+    it("lists only boards with a factory record, on cards, when nothing is saved", async () => {
         world.factories = new Set(["alpha"]);
         const pane = mount();
         try {
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
-            expect(pane.offered()).toEqual(["alpha"]);
+            await vi.waitFor(() => expect(pane.offered()).toEqual(["Alpha"]));
+            expect(pane.shown()).toBeUndefined();
         } finally {
             pane.dispose();
         }
     });
 
-    it("shows only what a factory is and the templates when there is none", async () => {
+    it("shows what a factory is and the templates when there is none", async () => {
         world.factories = new Set();
         const pane = mount();
         try {
-            await vi.waitFor(() => expect(pane.q(".factory-template-option")).toBeTruthy());
+            await vi.waitFor(() => expect(pane.card("Software factory")).toBeTruthy());
             expect(pane.view.container.textContent).toContain("A factory is a set path");
-            expect(pane.select()).toBeNull();
-            expect(pane.q(".factory-graph")).toBeNull();
-            expect(pane.q(".factory-zoom")).toBeNull();
-            expect(pane.q(".factory-toolbar")).toBeNull();
+            expect(pane.offered()).toEqual([]);
+            expect(pane.shown()).toBeUndefined();
         } finally {
             pane.dispose();
         }
     });
 
-    it("counts a saved plain board, or an archived one, as nothing saved", async () => {
+    it("shows the cards for a saved plain board, or an archived one", async () => {
         world.boards.push({ slug: "gone", name: "Gone", archived: true });
         world.factories.add("gone");
         for (const saved of ["main", "gone"]) {
             const pane = mount(saved);
             try {
-                await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
-                expect(pane.offered()).toEqual(["alpha", "beta"]);
+                await vi.waitFor(() => expect(pane.offered()).toEqual(["Alpha", "Beta"]));
+                expect(pane.shown()).toBeUndefined();
             } finally {
                 pane.dispose();
                 cleanup();
@@ -197,8 +205,7 @@ describe("the factories the pane offers", () => {
         world.broken = new Set(["alpha"]);
         const pane = mount("alpha");
         try {
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("beta"));
-            expect(pane.offered()).toEqual(["beta"]);
+            await vi.waitFor(() => expect(pane.offered()).toEqual(["Beta"]));
         } finally {
             pane.dispose();
         }
@@ -207,29 +214,26 @@ describe("the factories the pane offers", () => {
     it("draws the factory's own checkpoints, and the built-in ones only where its plan cannot be read", async () => {
         const pane = mount("alpha");
         try {
-            await vi.waitFor(() => expect(pane.q("[data-factory-gate='draft-read']")).toBeTruthy());
-            expect(pane.q("[data-factory-gate='spec-approval']")).toBeNull();
+            await vi.waitFor(() => expect(pane.button("Draft read")).toBeTruthy());
+            expect(pane.button("Spec approval")).toBeUndefined();
             pane.setBoard("beta");
-            await vi.waitFor(() => expect(pane.q("[data-factory-gate='spec-approval']")).toBeTruthy());
-            expect(pane.q("[data-factory-gate='draft-read']")).toBeNull();
+            await vi.waitFor(() => expect(pane.button("Spec approval")).toBeTruthy());
+            expect(pane.button("Draft read")).toBeUndefined();
         } finally {
             pane.dispose();
         }
     });
 
-    it("lands on another factory when an undo archives the one shown, and on the templates after the last", async () => {
+    it("goes back to the cards when an undo archives the factory shown", async () => {
         const pane = mount("alpha");
         try {
+            await vi.waitFor(() => expect(pane.shown()).toBe("Alpha"));
+            pane.tab("History");
             const undo = () => pane.q(".factory-ledger button") as HTMLButtonElement | null;
             await vi.waitFor(() => expect(undo()).toBeTruthy());
             fireEvent.click(undo()!);
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("beta"));
-            expect(pane.offered()).toEqual(["beta"]);
-            await vi.waitFor(() => expect(pane.q(".factory-ledger")?.textContent).toContain("beta made"));
-            fireEvent.click(undo()!);
-            await vi.waitFor(() => expect(pane.q(".factory-template-option")).toBeTruthy());
-            expect(pane.select()).toBeNull();
-            expect(pane.q(".factory-graph")).toBeNull();
+            await vi.waitFor(() => expect(pane.offered()).toEqual(["Beta"]));
+            expect(pane.shown()).toBeUndefined();
         } finally {
             pane.dispose();
         }
@@ -237,15 +241,15 @@ describe("the factories the pane offers", () => {
 });
 
 describe("an already-open Factory pane", () => {
-    it("switches to the factory a later open names, and clears the selection", async () => {
+    it("switches to the factory a later open names, and closes the step being edited", async () => {
         const pane = mount("alpha");
         try {
-            await vi.waitFor(() => expect(pane.q("[data-factory-gate]")).toBeTruthy());
-            fireEvent.click(pane.q("[data-factory-gate]")!);
-            expect(pane.q(".factory-detail")).toBeTruthy();
+            await vi.waitFor(() => expect(pane.button("Draft read")).toBeTruthy());
+            fireEvent.click(pane.button("Draft read")!);
+            expect(pane.q(".factory-editor")).toBeTruthy();
             pane.setBoard("beta");
-            expect(pane.select()?.value).toBe("beta");
-            expect(pane.q(".factory-detail")).toBeNull();
+            await vi.waitFor(() => expect(pane.shown()).toBe("Beta"));
+            expect(pane.q(".factory-editor")).toBeNull();
         } finally {
             pane.dispose();
         }
@@ -255,12 +259,11 @@ describe("an already-open Factory pane", () => {
         world.factories = new Set(["alpha"]);
         const pane = mount();
         try {
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
+            await vi.waitFor(() => expect(pane.offered()).toEqual(["Alpha"]));
             world.boards.push({ slug: "fresh", name: "Fresh" });
             world.factories.add("fresh");
             pane.setBoard("fresh");
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("fresh"));
-            expect(pane.offered()).toEqual(["alpha", "fresh"]);
+            await vi.waitFor(() => expect(pane.shown()).toBe("Fresh"));
         } finally {
             pane.dispose();
         }
@@ -270,11 +273,13 @@ describe("an already-open Factory pane", () => {
         world.silentAfterFirst = new Set(["beta"]);
         const pane = mount("alpha");
         try {
-            await vi.waitFor(() => expect(pane.q(".factory-ledger")?.textContent).toContain("alpha made"));
-            expect(pane.q(".factory-ledger button")).toBeTruthy();
+            await vi.waitFor(() => expect(pane.shown()).toBe("Alpha"));
+            pane.tab("History");
+            await vi.waitFor(() => expect(pane.q(".factory-ledger button")).toBeTruthy());
             pane.setBoard("beta");
-            expect(pane.select()?.value).toBe("beta");
-            expect(pane.q(".factory-ledger")).toBeNull();
+            await vi.waitFor(() => expect(pane.shown()).toBe("Beta"));
+            pane.tab("History");
+            expect(pane.q(".factory-ledger button")).toBeNull();
         } finally {
             pane.dispose();
         }
@@ -283,16 +288,38 @@ describe("an already-open Factory pane", () => {
 
 describe("when the boards are read", () => {
     const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const moveQueue = () => {
+        for (let i = 0; i < 10; i++) for (const run of world.queueMoved) run();
+    };
 
-    it("is not on the work queue's events, however many", async () => {
+    it("is not on the work queue's events while a factory is open, however many", async () => {
         const pane = mount("alpha");
         try {
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
+            await vi.waitFor(() => expect(pane.shown()).toBe("Alpha"));
             const before = world.lists;
             expect(world.queueMoved.size).toBeGreaterThan(0);
-            for (let i = 0; i < 10; i++) for (const run of world.queueMoved) run();
-            await settle();
+            vi.useFakeTimers();
+            moveQueue();
+            await vi.advanceTimersByTimeAsync(CARDS_REREAD_MS * 2);
             expect(world.lists).toBe(before);
+        } finally {
+            pane.dispose();
+        }
+    });
+
+    it("is once, after a wait, for many events on the cards, so a factory just made turns up", async () => {
+        const pane = mount();
+        try {
+            await vi.waitFor(() => expect(pane.offered()).toEqual(["Alpha", "Beta"]));
+            const before = world.lists;
+            world.boards.push({ slug: "fresh", name: "Fresh" });
+            world.factories.add("fresh");
+            vi.useFakeTimers();
+            moveQueue();
+            expect(world.lists).toBe(before);
+            await vi.advanceTimersByTimeAsync(CARDS_REREAD_MS);
+            expect(world.lists).toBe(before + 1);
+            expect(pane.offered()).toEqual(["Alpha", "Beta", "Fresh"]);
         } finally {
             pane.dispose();
         }
@@ -304,9 +331,9 @@ describe("when the boards are read", () => {
             pane.setBoard("fresh");
             await settle();
             expect(world.lists).toBe(0);
-            expect(pane.select()).toBeNull();
+            expect(pane.shown()).toBeUndefined();
             pane.setShown("active");
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("alpha"));
+            await vi.waitFor(() => expect(pane.offered()).toEqual(["Alpha", "Beta"]));
             expect(world.lists).toBe(1);
             // A factory made elsewhere while the pane was away is there when it returns.
             pane.setShown("dormant");
@@ -315,7 +342,7 @@ describe("when the boards are read", () => {
             await settle();
             expect(world.lists).toBe(1);
             pane.setShown("active");
-            await vi.waitFor(() => expect(pane.select()?.value).toBe("fresh"));
+            await vi.waitFor(() => expect(pane.shown()).toBe("Fresh"));
             expect(world.lists).toBe(2);
         } finally {
             pane.dispose();
@@ -324,7 +351,7 @@ describe("when the boards are read", () => {
 });
 
 describe("the factory's Kanban board", () => {
-    const link = (pane: ReturnType<typeof mount>) => pane.q(".factory-toolbar .factory-board-link") as HTMLButtonElement | null;
+    const link = (pane: ReturnType<typeof mount>) => pane.q(".factory-bar .factory-board-link") as HTMLButtonElement | null;
 
     it("is linked by name, and the link opens that board", async () => {
         const pane = mount("beta");
@@ -340,7 +367,7 @@ describe("the factory's Kanban board", () => {
         }
     });
 
-    it("is in a narrow pane too, where the zoom controls are not", async () => {
+    it("is in a narrow pane too", async () => {
         const widths: ((entries: { contentRect: { width: number; height: number } }[]) => void)[] = [];
         const real = globalThis.ResizeObserver;
         globalThis.ResizeObserver = class {
@@ -356,7 +383,6 @@ describe("the factory's Kanban board", () => {
             await vi.waitFor(() => expect(link(pane)).toBeTruthy());
             for (const run of widths) run([{ contentRect: { width: 320, height: 600 } }]);
             expect(pane.q(".factory--narrow")).toBeTruthy();
-            expect(pane.q(".factory-zoom")).toBeNull();
             expect(link(pane)).toBeTruthy();
         } finally {
             pane.dispose();
@@ -364,7 +390,7 @@ describe("the factory's Kanban board", () => {
         }
     });
 
-    it("says an archived or deleted board is, opens nothing, and leaves that factory", async () => {
+    it("says an archived or deleted board is, opens nothing, and goes back to the cards", async () => {
         const cases = [
             { change: () => (world.boards = world.boards.map((b) => (b.slug === "alpha" ? { ...b, archived: true } : b))), says: "The board “Alpha” is archived, so it was not opened." },
             { change: () => (world.boards = world.boards.filter((b) => b.slug !== "alpha")), says: "The board “Alpha” no longer exists." },
@@ -378,7 +404,7 @@ describe("the factory's Kanban board", () => {
                 change();
                 fireEvent.click(link(pane)!);
                 await vi.waitFor(() => expect(pane.q(".factory-created-note")?.textContent).toContain(says));
-                await vi.waitFor(() => expect(pane.select()?.value).toBe("beta"));
+                await vi.waitFor(() => expect(pane.offered()).toEqual(["Beta"]));
                 expect(world.opened).toEqual([]);
             } finally {
                 pane.dispose();
@@ -400,20 +426,20 @@ describe("the factory's Kanban board", () => {
         }
     });
 
-    it("is linked from the note that says a factory was made", async () => {
+    it("is linked on the page of a factory just made", async () => {
         world.factories = new Set();
         const pane = mount();
         try {
-            await vi.waitFor(() => expect(pane.q(".factory-template-option")).toBeTruthy());
-            fireEvent.click(pane.q(".factory-template-option")!);
+            await vi.waitFor(() => expect(pane.card("Software factory")).toBeTruthy());
+            fireEvent.click(pane.card("Software factory")!.querySelector("button") ?? pane.card("Software factory")!);
             expect(pane.view.container.textContent).toContain("Create also makes a Kanban board for this factory");
             const now = Date.now();
             const clock = vi.spyOn(Date, "now").mockReturnValue(now + MAKE_GUARD_MS);
             fireEvent.click([...pane.view.container.querySelectorAll("button")].find((b) => b.textContent === "Create this factory")!);
             clock.mockRestore();
-            const inNote = () => pane.q(".factory-created-note .factory-board-link") as HTMLButtonElement | null;
-            await vi.waitFor(() => expect(inNote()?.textContent).toBe("Open Kanban board “Software factory”"));
-            fireEvent.click(inNote()!);
+            await vi.waitFor(() => expect(link(pane)?.textContent).toBe("Open Kanban board “Software factory”"));
+            expect(pane.q(".factory-created-note")?.textContent).toContain("Factory created.");
+            fireEvent.click(link(pane)!);
             await vi.waitFor(() => expect(world.opened).toEqual(["made"]));
         } finally {
             pane.dispose();

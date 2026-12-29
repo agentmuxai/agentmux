@@ -33,7 +33,7 @@ const pane = (name: string, width: number) => `<div style="width:${width}px;heig
     <div class="factory${name === "narrow" ? " factory--narrow" : ""}" id="${name}">
       <div class="factory-toolbar">Factory</div>
       <div class="factory-main">
-        <div class="factory-graph factory-flow"><ol class="factory-flow__line">${'<li class="factory-flow__step"><button>Stage</button></li>'.repeat(30)}</ol></div>
+        <div class="factory-graph factory-flow"><ol class="factory-flow__line">${'<li class="factory-flow__step factory-flow__step--stage"><button>Stage</button></li>'.repeat(90)}</ol></div>
         <aside class="factory-detail">The rule</aside>
       </div>
     </div>

@@ -489,6 +489,29 @@ function useFactoryActions(deps: {
     return { onFactoryCreated, onUndoChange, undoError, switchBoard };
 }
 
+/** How long the cards wait after the work queue moves before they read the factories again: it moves often. */
+export const CARDS_REREAD_MS = 5_000;
+
+/** On the cards, a factory an agent has just made (a new board) turns up: at most one read per wait. An open factory is left
+ *  alone, so its page is not drawn again under the person. */
+function useCardsReread(changed: () => number, onCards: () => boolean, refresh: () => Promise<void>): void {
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    createEffect(
+        on(
+            changed,
+            () => {
+                if (!untrack(onCards) || waiting !== undefined) return;
+                waiting = setTimeout(() => {
+                    waiting = undefined;
+                    void refresh();
+                }, CARDS_REREAD_MS);
+            },
+            { defer: true }
+        )
+    );
+    onCleanup(() => clearTimeout(waiting));
+}
+
 /** The pane's section, kept in its meta as the Drone keeps its own, and left for Factories when a factory is opened. */
 function useFactorySection(ctx: PaneTabHostContext) {
     const section = () => sectionOf(FACTORY_SECTIONS, "factory", ctx.meta());
@@ -592,15 +615,15 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setHome(true);
         void ctx.setMeta({ "factory:board": null });
     };
-    // A factory an agent makes is a new board: read the factories again when the work queue moves, so it appears here.
-    createEffect(on(changed, () => void factories.refresh(), { defer: true }));
     const made = (next: string, summary: string) => {
         markFactoryUsed(next);
         onFactoryCreated(next, summary);
         say("Factory created.");
         setHome(false);
     };
-    const shownBoard = () => infoOf(boards(), slug());
+    // Only the factory asked for is shown: one that is gone leaves the cards, not some other factory.
+    const shownBoard = () => (factories.wanted() === slug() ? infoOf(boards(), slug()) : null);
+    useCardsReread(changed, () => home() || !shownBoard(), factories.refresh);
     const { section, select } = useFactorySection(ctx);
     const openFromWork = (next: string) => {
         select("factories");
@@ -615,10 +638,11 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
             ref={(el) => setContainerEl(el)}
         >
             <FactoryCreatedNote note={createdNote()} boards={boards()} onBoardRefused={boardRefused} onDismiss={() => setCreatedNote(null)} />
-            <Show when={!home() && shownBoard()} keyed fallback={<FactoryHome factories={boards()} onOpen={open} onMade={made} />}>
-                {(board) => (
+            {/* Keyed by the factory, not by its board record: a re-read of the factories keeps the page and its tab. */}
+            <Show when={!home() && shownBoard()?.slug} keyed fallback={<FactoryHome factories={boards()} onOpen={open} onMade={made} />}>
+                {(_slug) => (
                     <FactoryPage
-                        board={board}
+                        board={shownBoard()!}
                         chain={chain()}
                         gates={model().gates}
                         ledger={ledger()}
