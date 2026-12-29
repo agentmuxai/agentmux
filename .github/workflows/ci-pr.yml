@@ -163,6 +163,8 @@ jobs:
       srv: ${{ steps.classify.outputs.srv }}
       # The known-vulnerability check (the `advisories` job): a lock file, a manifest or the check itself changed (R11).
       deps: ${{ steps.classify.outputs.deps }}
+      # The machine-checked proofs (the `proofs` job): a file they are about changed (R14).
+      proofs: ${{ steps.classify.outputs.proofs }}
       version_only: ${{ steps.classify.outputs.version_only }}
       # Set only in a merge queue (below); every other run uses the defaults
       # each job's matrix falls back to.
@@ -234,12 +236,12 @@ jobs:
         # dependents skipped — i.e. green — which is the exact outcome this
         # whole design exists to prevent.
         run: |
-          # $2 is whether the agentmux-cef crate's checks and the `browser-look` job run too: yes unless a caller says no (a push to
-          # main, where the nightly owns that crate's builds and tests).
+          # $2 is whether the agentmux-cef crate's checks, the `browser-look` job and the proofs run too: yes unless a caller says no (a push
+          # to main, where the nightly owns that crate's builds and tests, and the proofs have run on the pull request and in the queue).
           # $3 is whether the known-vulnerability check runs: yes unless a caller says no (a push to main, where the
           # nightly owns it).
           run_everything() {
-            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\nproofs=%s\ndeps=%s\nsrv=true\n' "${2:-true}" "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
             echo "::notice::running all checks — $1"
           }
 
@@ -255,15 +257,16 @@ jobs:
           # documentation and frontend files no Rust crate reads has the Rust result of its base, so the Rust
           # job is skipped for it; an entry of text nothing reads (README, changesets, specs, reports) has nothing for vitest or
           # the build to read either, so those are skipped too (CI required counts a skipped job as passed); only an entry that changes what agentmux-cef is built from runs the Windows
-          # compile check. The files are the entry's own diff, base_sha to head_sha: GitHub builds each group on
+          # compile check, and only one that changes a file the proofs are about (R14) runs the proofs. The files are the entry's own diff, base_sha to head_sha: GitHub builds each group on
           # the one ahead of it (the branch name carries that base), so each entry is compared with the one
           # before it, not with main. Anything short of a clean answer (no sha, a failed fetch or diff, an empty
-          # list, a classifier error) leaves rust=true, frontend=true and cef=true (R2), and outputs are written once,
+          # list, a classifier error) leaves rust=true, frontend=true, cef=true and proofs=true (R2), and outputs are written once,
           # after the decision.
           if [ "${{ github.event_name }}" = "merge_group" ]; then
             QUEUE_RUST=true
             QUEUE_FRONTEND=true
             QUEUE_CEF=true
+            QUEUE_PROOFS=true
             FETCHED=false
             if [ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]; then
               for attempt in 1 2 3; do
@@ -281,12 +284,13 @@ jobs:
               if grep -qx 'rust=false' <<< "$VERDICT"; then QUEUE_RUST=false; fi
               if grep -qx 'frontend=false' <<< "$VERDICT"; then QUEUE_FRONTEND=false; fi
               if grep -qx 'cef=false' <<< "$VERDICT"; then QUEUE_CEF=false; fi
+              if grep -qx 'proofs=false' <<< "$VERDICT"; then QUEUE_PROOFS=false; fi
             else
-              echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
+              echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2), and the proofs"
             fi
-            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nproofs=%s\nlook=false\ndeps=false\nsrv=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" "$QUEUE_PROOFS" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
-            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
+            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF; proofs: $QUEUE_PROOFS)"
             exit 0
           fi
 
@@ -1360,6 +1364,16 @@ jobs:
       - name: Run the PAM check as a throwaway user
         run: bash scripts/vault-pam-check.sh
 
+  # The machine-checked proofs (the classifier's R14): how a message's trust, tier and stop are decided, who may confirm a waiting
+  # one, and the privacy floor of the dream runners. A pull request or a merge queue entry that changes a file they are about runs
+  # them, and a proof that fails blocks through `CI required`. For any other change the job is skipped, which counts as passed there.
+  proofs:
+    name: proofs
+    needs: changes
+    # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs them.
+    if: ${{ !cancelled() && needs.changes.outputs.proofs != 'false' }}
+    uses: ./.github/workflows/kani-proofs.yml
+
   docs:
     name: doc status + grep gates
     # Intentionally has NO `needs: changes` / `if:`. Its gates (status
@@ -2216,7 +2230,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows, browser-look]
+    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows, browser-look, proofs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15

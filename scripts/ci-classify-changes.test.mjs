@@ -674,20 +674,20 @@ describe("R8 in the merge queue — an entry that changes only documentation and
     describe("the command the workflow calls", () => {
         const run = (input) => spawnSync(process.execPath, [join(repo, "scripts", "ci-classify-changes.mjs"), "--queue"], { encoding: "utf8", input });
 
-        it("prints rust=, frontend= and cef= lines and exits 0", () => {
+        it("prints rust=, frontend=, cef= and proofs= lines and exits 0", () => {
             const skip = run("frontend/app/a.ts\nfrontend/app/b.ts\n");
             expect(skip.status).toBe(0);
-            expect(skip.stdout).toBe("rust=false\nfrontend=true\ncef=false\n");
+            expect(skip.stdout).toBe("rust=false\nfrontend=true\ncef=false\nproofs=false\n");
             const keep = run("frontend/app/a.ts\ncrates/srv/src/lib.rs\n");
-            expect(keep.stdout).toBe("rust=true\nfrontend=true\ncef=false\n");
+            expect(keep.stdout).toBe("rust=true\nfrontend=true\ncef=false\nproofs=false\n");
             const cef = run("frontend/app/a.ts\ncrates/cef/src/ipc.rs\n");
-            expect(cef.stdout).toBe("rust=true\nfrontend=true\ncef=true\n");
-            expect(run("README.md\n").stdout).toBe("rust=false\nfrontend=false\ncef=false\n");
+            expect(cef.stdout).toBe("rust=true\nfrontend=true\ncef=true\nproofs=false\n");
+            expect(run("README.md\n").stdout).toBe("rust=false\nfrontend=false\ncef=false\nproofs=false\n");
         });
 
         it("runs every job on empty input", () => {
-            expect(run("").stdout).toBe("rust=true\nfrontend=true\ncef=true\n");
-            expect(run("\n\n").stdout).toBe("rust=true\nfrontend=true\ncef=true\n");
+            expect(run("").stdout).toBe("rust=true\nfrontend=true\ncef=true\nproofs=true\n");
+            expect(run("\n\n").stdout).toBe("rust=true\nfrontend=true\ncef=true\nproofs=true\n");
         });
     });
 
