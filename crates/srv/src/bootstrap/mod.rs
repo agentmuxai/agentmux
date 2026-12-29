@@ -68,6 +68,7 @@ mod network;
 mod plumbing;
 mod shutdown;
 mod shutdown_deadline;
+mod runtime_end;
 mod delivery;
 mod state_services;
 
@@ -78,6 +79,7 @@ pub use background::*;
 pub use network::*;
 pub use plumbing::*;
 pub use shutdown::*;
+pub use runtime_end::end_runtime;
 pub use shutdown_deadline::*;
 pub use delivery::*;
 pub use state_services::*;

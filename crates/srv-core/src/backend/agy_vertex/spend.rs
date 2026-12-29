@@ -17,12 +17,12 @@ pub const SETTING_MONTHLY_CAP_USD: &str = "agy:vertex:monthly_cap_usd";
 pub const SETTING_OWNER_CONFIRMED: &str = "agy:vertex:owner_confirmed";
 pub const SETTING_CONFIRMED_PROJECT: &str = "agy:vertex:confirmed_project";
 
-/// Source: https://cloud.google.com/vertex-ai/generative-ai/pricing (read 2026-12-22): the standard, global, text
+/// Source: https://cloud.google.com/vertex-ai/generative-ai/pricing (read 2026-12-25): the standard, global, text
 /// prices, per million tokens, with reasoning billed as output. Maintained by the AgentMux model-catalog owner; a
 /// price change requires a new source date and review before a model is added or updated.
 pub const GOOGLE_VERTEX_PRICING_SOURCE: &str = "https://cloud.google.com/vertex-ai/generative-ai/pricing";
-pub const GOOGLE_VERTEX_PRICING_READ_DATE: &str = "2026-12-22";
-const PRICE_TABLE_VERSION: &str = "google-vertex-global-2026-12-22";
+pub const GOOGLE_VERTEX_PRICING_READ_DATE: &str = "2026-12-25";
+const PRICE_TABLE_VERSION: &str = "google-vertex-global-2026-12-25";
 /// The first release of the gate booked every turn at one million output tokens and never settled it with what was used, so
 /// what a ledger written under this version holds was never spend: a load drops it (see `load_persisted_from_connection`).
 /// Rows of any other version are kept, so a later price update does not erase a month's real spend.
@@ -42,11 +42,12 @@ const TURN_OUTPUT_TOKENS: u64 = 8_000;
 /// tokens. Gemini 3.6 to 3.8 Flash are at the price that holds from 2027-01-01 (half of it until then), and 3.1 Pro at its
 /// price above 200K tokens of context, so a booking is not under the bill for them. Cache writes are not priced by the page
 /// before 2027-01-12 (and for two models only): they are booked at the input price.
-const PRICES: [(&str, f64, f64, f64); 12] = [
+const PRICES: [(&str, f64, f64, f64); 14] = [
     (GEMINI_4_NEON, 3.0, 0.15, 15.0),
     (GEMINI_4_HYDROGEN, 1.5, 0.075, 7.5),
     (GEMINI_4_ARGON, 4.0, 0.20, 20.0),
     ("gemini-4-carbon", 4.0, 0.20, 20.0),
+    ("gemini-helium", 1.5, 0.075, 7.5),
     ("gemini-3.8-flash", 1.5, 0.15, 7.5),
     ("gemini-3.7-flash", 1.5, 0.15, 7.5),
     ("gemini-3.6-flash", 1.5, 0.15, 7.5),
@@ -54,6 +55,7 @@ const PRICES: [(&str, f64, f64, f64); 12] = [
     ("gemini-3.5-flash-medium", 1.5, 0.15, 9.0),
     ("gemini-3.5-flash-low", 1.5, 0.15, 9.0),
     ("gemini-3.1-pro-low-thinking", 4.0, 0.40, 18.0),
+    ("gemini-3.1-flash-lite", 0.25, 0.025, 1.5),
     ("gemini-3.1-flash-lite-preview", 0.25, 0.025, 1.5),
 ];
 
@@ -209,7 +211,7 @@ impl fmt::Display for ReserveError {
             Self::UnknownProject => write!(f, "Google Cloud project is unavailable"),
             Self::OwnerConfirmationRequired => write!(
                 f,
-                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+                "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and add this project to agy:vertex:confirmed_project"
             ),
             Self::CapExceeded { cap_usd, used_usd, requested_usd } => write!(
                 f,
@@ -419,10 +421,13 @@ fn ensure_loaded(ledger: &mut Ledger) -> bool {
     false
 }
 
-/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings.
-fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+/// Whether the person confirmed `project` for the billing guardrails: `get` reads one of the settings. The confirmed
+/// projects are a list, so that agents billing two projects do not take each other's confirmation away; one name alone is
+/// what an earlier build stored.
+pub(crate) fn confirmed_for<'a>(get: impl Fn(&str) -> Option<&'a serde_json::Value>, project: &str) -> bool {
+    let named = |value: &serde_json::Value| value.as_str() == Some(project);
     get(SETTING_OWNER_CONFIRMED).and_then(serde_json::Value::as_bool).unwrap_or(false)
-        && get(SETTING_CONFIRMED_PROJECT).and_then(serde_json::Value::as_str) == Some(project)
+        && get(SETTING_CONFIRMED_PROJECT).is_some_and(|stored| stored.as_array().map_or_else(|| named(stored), |all| all.iter().any(named)))
 }
 
 /// The refusal `reserve_prompt` would give a prompt billed to `project` because the guardrails are not confirmed for it, or
@@ -433,7 +438,11 @@ pub fn confirmation_error(project: &str) -> Option<String> {
         let settings = config.get_settings();
         confirmed_for(|key| settings.extra.get(key), project)
     });
-    (!confirmed).then(|| ReserveError::OwnerConfirmationRequired.to_string())
+    (!confirmed).then(|| unconfirmed(project))
+}
+
+fn unconfirmed(project: &str) -> String {
+    format!("{} (the project is {project})", ReserveError::OwnerConfirmationRequired)
 }
 
 /// Reserve the conservative preflight estimate for one agy Vertex prompt.
@@ -448,7 +457,7 @@ pub fn reserve_prompt(
     context_tokens: Option<u64>,
     first_prompt: bool,
 ) -> Result<u64, String> {
-    let config = CONFIG.get().ok_or_else(|| ReserveError::OwnerConfirmationRequired.to_string())?;
+    let config = CONFIG.get().ok_or_else(|| unconfirmed(project))?;
     let settings = config.get_settings();
     let cap_usd = settings
         .extra
@@ -457,7 +466,7 @@ pub fn reserve_prompt(
         .filter(|cap| cap.is_finite() && *cap >= 0.0)
         .unwrap_or(DEFAULT_MONTHLY_CAP_USD);
     if !confirmed_for(|key| settings.extra.get(key), project) {
-        return Err(ReserveError::OwnerConfirmationRequired.to_string());
+        return Err(unconfirmed(project));
     }
     let table = PriceTable::google_vertex_global();
     let estimate = preflight_estimate(
@@ -655,7 +664,7 @@ mod tests {
         let offered = [
             "gemini-4-carbon", "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.7-flash",
             "gemini-3.6-flash", "gemini-3.5-flash-medium", "gemini-3.5-flash", "gemini-3.5-flash-low", "gemini-3.1-pro-low-thinking",
-            "gemini-3.1-flash-lite-preview",
+            "gemini-3.1-flash-lite-preview", "gemini-3.1-flash-lite", "gemini-helium",
         ];
         for model in offered {
             assert!(google.get(model).is_some(), "{model} has a listed price");
@@ -663,6 +672,8 @@ mod tests {
         assert!(near(google.get("gemini-4-carbon").unwrap().output_usd_per_million, 20.0), "Carbon: $4 and $20 from December 1");
         assert!(near(google.get("gemini-3.5-flash").unwrap().input_usd_per_million, 1.5));
         assert!(near(google.get("gemini-3.1-flash-lite-preview").unwrap().output_usd_per_million, 1.5));
+        assert!(near(google.get("gemini-3.1-flash-lite").unwrap().input_usd_per_million, 0.25), "not the dearest price");
+        assert!(near(google.get("gemini-helium").unwrap().output_usd_per_million, 7.5));
     }
 
     #[test]
@@ -693,7 +704,7 @@ mod tests {
         assert_eq!(table.get(GEMINI_4_ARGON).unwrap().input_usd_per_million, 4.0);
         assert_eq!(table.get(GEMINI_4_ARGON).unwrap().output_usd_per_million, 20.0);
         assert!(table.get("unverified-model").is_none());
-        assert_eq!(GOOGLE_VERTEX_PRICING_READ_DATE, "2026-12-22");
+        assert_eq!(GOOGLE_VERTEX_PRICING_READ_DATE, "2026-12-25");
         assert!(GOOGLE_VERTEX_PRICING_SOURCE.starts_with("https://"));
     }
 
@@ -846,13 +857,16 @@ mod tests {
         assert!(!is(&settings(Some(false), Some("p1")), "p1"), "a cleared confirmation is not one");
         assert!(!is(&settings(Some(true), None), "p1"), "no project confirmed");
         assert!(!is(&settings(None, None), "p1"), "nothing set");
+        let mut two = settings(Some(true), None);
+        two.insert(SETTING_CONFIRMED_PROJECT.into(), serde_json::json!(["p1", "p2"]));
+        assert!(is(&two, "p1") && is(&two, "p2") && !is(&two, "p3"), "each confirmed project, and no other");
     }
 
     #[test]
     fn reservation_errors_explain_confirmation_and_cap_failures() {
         assert_eq!(
             ReserveError::OwnerConfirmationRequired.to_string(),
-            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and agy:vertex:confirmed_project to this project"
+            "billing guardrails require owner confirmation; in Settings set agy:vertex:owner_confirmed=true and add this project to agy:vertex:confirmed_project"
         );
         assert_eq!(
             ReserveError::CapExceeded { cap_usd: 1.0, used_usd: 0.5, requested_usd: 0.75 }.to_string(),

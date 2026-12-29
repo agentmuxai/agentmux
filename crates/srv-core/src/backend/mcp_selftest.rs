@@ -200,13 +200,15 @@ mod tests {
     }
 
     /// The real wrapper as the prefix and a stub server behind it: the handshake goes through, and a
-    /// server that cannot start is an error. Skipped when `agentmux-bashwrap` is not built next to srv.
+    /// server that cannot start is an error. Skipped when `agentmux-bashwrap` is not built next to srv, except where
+    /// `CI_BUILT_BASHWRAP` says it was built for this test (scripts/ci-nextest-run.sh).
     #[tokio::test]
     async fn a_server_behind_the_real_prefix_answers_and_one_that_cannot_start_does_not() {
         let exe = if cfg!(windows) { "agentmux-bashwrap.exe" } else { "agentmux-bashwrap" };
         let wrapper = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug").join(exe);
         let has_node = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join("node").is_file() || d.join("node.exe").is_file()));
         if !wrapper.is_file() || !has_node {
+            assert!(std::env::var_os("CI_BUILT_BASHWRAP").is_none(), "CI built the wrapper for this test, but it or node is missing");
             eprintln!("selftest wrapper test: agentmux-bashwrap or node missing: skipping");
             return;
         }

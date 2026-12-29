@@ -127,6 +127,13 @@ describe("the When-to-run card", () => {
         expect(container.textContent).not.toContain(line);
     });
 
+    it("lets a zone name under the cron box wrap after each slash, and inside no word", () => {
+        const { container } = mount([trigger({ id: "z", name: "Zoned", cron: "0 9 * * 1-5", tz: "America/Argentina/Buenos_Aires" })]);
+        fireEvent.click(tileNamed(container, "Zoned").querySelector(".drone-trigger-tile-main")!);
+        const hint = container.querySelector(".drone-when-editor .ui-field-hint")!;
+        expect(hint.textContent).toBe("weekdays 09:00 America/\u200BArgentina/\u200BBuenos_\u200BAires");
+    });
+
     it("gives each tile its kind's icon, and the by-hand tile a hand", () => {
         const { container } = mount([
             trigger({ id: "a", name: "Nightly" }),
@@ -246,6 +253,41 @@ describe("the When-to-run card", () => {
         await waitFor(() => expect(jobsAct).toHaveBeenCalledWith({ action: "pause", job_id: "a" }));
         await waitFor(() => expect(tileNamed(container, "Nightly").textContent).toContain("Paused by you"));
         expect(tileNamed(container, "Nightly").textContent).toContain("Resume");
+    });
+
+    it("says why srv refused a Resume", async () => {
+        jobsAct.mockRejectedValue(new Error("the drone's Agent step names no agent it may run as"));
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        (model as any).setDraftStore("id", "drone-1");
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() =>
+            expect(container.querySelector(".drone-trigger-note-error")?.textContent).toBe(
+                "That didn't happen: the drone's Agent step names no agent it may run as"
+            )
+        );
+    });
+
+    it("asks before a Resume that lets the drone change things outside, and resumes on yes", async () => {
+        jobsAct.mockResolvedValueOnce({
+            ok: false,
+            run_id: null,
+            outcome: null,
+            error: "Turning this drone on lets it change things outside AgentMux. Check what it will do, then confirm",
+            needs_confirmation: "turn_on",
+            lines: ["merge: sends POST https://api.example.com/merge"],
+        } as any);
+        const { container } = mount([trigger({ id: "a", name: "Nightly", enabled: false })]);
+        (model as any).setDraftStore("id", "drone-1");
+        const resume = [...tileNamed(container, "Nightly").querySelectorAll("button")].find((b) => b.textContent?.trim() === "Resume")!;
+        fireEvent.click(resume);
+        await waitFor(() => expect(container.querySelector(".ui-confirm-panel")).not.toBeNull());
+        const panel = container.querySelector(".ui-confirm-panel")!;
+        expect(panel.textContent).toContain("merge: sends POST https://api.example.com/merge");
+        expect(jobsAct).toHaveBeenCalledTimes(1);
+        fireEvent.click([...panel.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Turn it on")!);
+        await waitFor(() => expect(jobsAct).toHaveBeenLastCalledWith({ action: "resume", job_id: "a", confirm_turn_on: true }));
+        await waitFor(() => expect(container.querySelector(".ui-confirm-panel")).toBeNull());
     });
 
     it("deletes a trigger from the draft", async () => {

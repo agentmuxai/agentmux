@@ -130,6 +130,11 @@ fn idle_days_error(got: &str) -> String {
     format!("app query: idle_days is a whole number of days, 0 or more (got {got:?})")
 }
 
+fn max_chars_error(got: &str) -> String {
+    let got: String = got.chars().take(40).collect();
+    format!("app query: max_chars is a whole number of characters (got {got:?})")
+}
+
 /// Which page of an idle `tasks` query.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) enum Page {
@@ -344,10 +349,15 @@ pub(crate) fn plan(node: &FlowNode, scope: &ExecutionScope) -> Result<Query, Str
             if entry.contains("{{") {
                 return Err("app query: `entry` must name a Global Memory entry, not a {{reference}}".to_string());
             }
-            let max_chars = match node.data.get("max_chars").and_then(|v| v.as_u64()) {
-                Some(n) => (n as usize).clamp(1, MAX_MEMORY_CHARS),
-                None => DEFAULT_MEMORY_CHARS,
+            // A number, or the text of one (the pane stores what is typed). Anything else is an error, not the default.
+            let typed = match node.data.get("max_chars") {
+                None | Some(Value::Null) => None,
+                Some(Value::Number(n)) => Some(n.as_u64().ok_or_else(|| max_chars_error(&n.to_string()))?),
+                Some(Value::String(s)) if s.trim().is_empty() => None,
+                Some(Value::String(s)) => Some(s.trim().parse().map_err(|_| max_chars_error(s))?),
+                Some(other) => return Err(max_chars_error(&other.to_string())),
             };
+            let max_chars = typed.map_or(DEFAULT_MEMORY_CHARS, |n: u64| (n as usize).clamp(1, MAX_MEMORY_CHARS));
             Ok(Query::Memory(MemoryFilter { entry: entry.to_string(), max_chars }))
         }
         "presence" => {
@@ -369,7 +379,7 @@ pub(crate) fn muxbus_answer(s: &MuxBusDeliveryStatus) -> Value {
     let mut out = json!({
         "state": serde_json::to_value(s.state).unwrap_or(Value::Null),
         "connected": s.state == MuxBusDeliveryState::Connected,
-        "signed_in": matches!(s.state, MuxBusDeliveryState::Connected | MuxBusDeliveryState::Reconnecting),
+        "signed_in": matches!(s.state, MuxBusDeliveryState::Connected | MuxBusDeliveryState::Reconnecting | MuxBusDeliveryState::KeyringLocked),
         "since_ms": s.since_ms,
     });
     if let Some(ms) = s.last_ok_ms {
@@ -666,9 +676,25 @@ pub(crate) fn jobs_answer(jobs: &crate::backend::storage::store::Store, ledger: 
     if matched_drone {
         return drone_runs_answer(jobs, ledger, &ids, f, &triggers, &aliases);
     }
-    for job in jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))? {
+    let schedules = jobs.cron_list().map_err(|e| format!("app query: couldn't read the triggers: {e}"))?;
+    for job in &schedules {
         if (job.id == f.job || job.name == f.job) && !ids.contains(&job.id) {
-            ids.push(job.id);
+            ids.push(job.id.clone());
+        }
+    }
+    if ids.len() > 1 {
+        // The ledger keeps a deleted schedule's runs under its name. Where one that exists has the name, a deleted one
+        // is not a second candidate; a Drone or cloud job has no schedule to look for and stays.
+        let mut kept = Vec::new();
+        for id in &ids {
+            let newest = ledger.job_runs_for_job(id, 1, None).map_err(read)?;
+            let deleted = newest.first().is_some_and(|r| r.job_source == crate::backend::jobs::SOURCE_CRON) && !schedules.iter().any(|j| &j.id == id);
+            if !deleted {
+                kept.push(id.clone());
+            }
+        }
+        if !kept.is_empty() {
+            ids = kept;
         }
     }
     match ids.as_slice() {
@@ -1014,17 +1040,17 @@ mod tests {
     fn lan_peers_say_who_answered_the_poll_lately_and_leave_out_this_machines_own() {
         let own: std::collections::HashSet<std::net::IpAddr> = ["203.0.113.21".parse().unwrap()].into_iter().collect();
         let now = 10_000;
-        let peers = vec![peer("narko", "203.0.113.10", now - 5, now - 30), peer("charlie", "203.0.113.11", now - 5, now - 600), peer("area54", "203.0.113.12", now - 5, 0), peer("starpower-2", "203.0.113.21", now, now)];
+        let peers = vec![peer("niche", "203.0.113.10", now - 5, now - 30), peer("chamber", "203.0.113.11", now - 5, now - 600), peer("atrium", "203.0.113.12", now - 5, 0), peer("stockroom-2", "203.0.113.21", now, now)];
         let a = lan_peers_answer(&peers, &own, now);
         assert_eq!((a["count"].clone(), a["answered"].clone()), (json!(3), json!(1)), "this machine's own address is another channel here");
         let hosts: Vec<&str> = a["peers"].as_array().unwrap().iter().map(|p| p["host"].as_str().unwrap()).collect();
-        assert_eq!(hosts, vec!["area54", "charlie", "narko"], "by host name");
+        assert_eq!(hosts, vec!["atrium", "chamber", "niche"], "by host name");
         let by = |h: &str| a["peers"].as_array().unwrap().iter().find(|p| p["host"] == h).unwrap().clone();
-        assert_eq!(by("narko")["answered"], json!(true));
-        assert_eq!(by("charlie")["answered"], json!(false), "answered ten minutes ago");
-        assert!(by("area54").get("last_answered_ms").is_none() && by("area54")["answered"] == json!(false), "never answered");
-        assert_eq!(by("narko")["last_answered_ms"], json!((now - 30) * 1000));
-        assert_eq!(by("narko")["agents"], json!(2));
+        assert_eq!(by("niche")["answered"], json!(true));
+        assert_eq!(by("chamber")["answered"], json!(false), "answered ten minutes ago");
+        assert!(by("atrium").get("last_answered_ms").is_none() && by("atrium")["answered"] == json!(false), "never answered");
+        assert_eq!(by("niche")["last_answered_ms"], json!((now - 30) * 1000));
+        assert_eq!(by("niche")["agents"], json!(2));
     }
 
     /// A test state whose store holds the jobs and, through `job_runs_ensure_schema`, their runs.
@@ -1124,8 +1150,34 @@ mod tests {
     }
 
     #[test]
+    fn the_characters_of_a_memory_entry_may_be_typed_as_text() {
+        let s = ExecutionScope::new();
+        // The pane stores what is typed, so the number arrives as its text.
+        let typed = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "12000" })), &s).unwrap();
+        assert_eq!(typed, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: 12_000 }));
+        let blank = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": " " })), &s).unwrap();
+        assert_eq!(blank, Query::Memory(MemoryFilter { entry: "x".to_string(), max_chars: DEFAULT_MEMORY_CHARS }));
+        let err = plan(&node(json!({ "query": "memory", "entry": "x", "max_chars": "lots" })), &s).unwrap_err();
+        assert!(err.contains("max_chars"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_schedule_added_again_under_the_same_name_is_read_as_itself() {
+        use crate::backend::storage::job_runs::JobRun;
+        let state = ledger_with(&[("j2", "Nightly")], &[("r2", "j2", 300)]);
+        // The deleted schedule's runs stay in the ledger under its old id.
+        state.mstore.job_run_insert(&JobRun::new("r1", "j1", "cron", "Nightly", "schedule", "finished", 100)).unwrap();
+        let a = jobs_answer(&state.mstore, &state.mstore, &JobsFilter { job: "Nightly".to_string(), limit: 20 }).unwrap();
+        let ids: Vec<&str> = a["runs"].as_array().unwrap().iter().map(|r| r["id"].as_str().unwrap()).collect();
+        assert_eq!((a.get("ambiguous"), ids), (None, vec!["r2"]), "{a:#}");
+        let twins = ledger_with(&[("k1", "Twin"), ("k2", "Twin")], &[("t1", "k1", 100), ("t2", "k2", 200)]);
+        let a = jobs_answer(&twins.mstore, &twins.mstore, &JobsFilter { job: "Twin".to_string(), limit: 20 }).unwrap();
+        assert_eq!(a["ambiguous"], json!(true), "two that exist are still not guessed between");
+    }
+
+    #[test]
     fn muxbus_says_connected_and_signed_in_in_words_a_condition_can_test() {
-        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false };
+        let status = |state| MuxBusDeliveryStatus { state, since_ms: 5, last_ok_ms: None, last_error: Some("relay down".to_string()), account_email: None, sign_in_unreachable: false, keyring_locked: false };
         let up = muxbus_answer(&status(MuxBusDeliveryState::Connected));
         assert_eq!((up["connected"].clone(), up["signed_in"].clone()), (json!(true), json!(true)));
         let down = muxbus_answer(&status(MuxBusDeliveryState::Reconnecting));

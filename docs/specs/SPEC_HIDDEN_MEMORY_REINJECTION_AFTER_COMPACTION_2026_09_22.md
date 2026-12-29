@@ -1155,7 +1155,7 @@ Also worth surfacing, not just per-injection: a running total across a
 session of how many tokens this feature has spent reinjecting memory,
 displayed in the session-stats popover (`AgentSessionStats.tsx`) alongside
 existing cost/token totals — this is the same class of concern
-[`docs/analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md`](../analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md) already tracks for this
+`TOKEN_TAX_ANALYSIS_2026_06_19.md` already tracks for this
 codebase, and a feature that reinjects potentially-large content on every
 compaction is exactly the kind of thing that analysis line of work would
 want visibility into. Flagged as a should-have, not blocking v1.

@@ -24,6 +24,15 @@ const dlog = debugLog("wave:ws");
 
 const WarnWebSocketSendSize = 1024 * 1024; // 1MB
 const MaxWebSocketSendSize = 5 * 1024 * 1024; // 5MB
+// A save carries the whole file. The Editor opens files up to 10 MB (srv's MAX_EDITOR_FILE_BYTES) and JSON escaping makes
+// them longer, so a save gets more room, still under the 16 MB frame srv takes (axum's default).
+const MaxEditorSaveSendSize = 15 * 1024 * 1024;
+
+/** The most bytes this window sends in one message of this kind. */
+function maxSendSize(data: WSCommandType): number {
+    const command = data.wscommand === "rpc" ? (data as WSRpcCommand).message?.command : undefined;
+    return command === "writeeditorfile" ? MaxEditorSaveSendSize : MaxWebSocketSendSize;
+}
 const watchSlowHandler = createSlowHandlerWatch();
 const noteHandlerCost = createHandlerCostTally();
 const reconnectHandlers: (() => void)[] = [];
@@ -69,6 +78,16 @@ const closeHandlers: (() => void)[] = [];
 /** `handler` runs when an open connection closes, before the reconnect is scheduled. */
 function addWSCloseHandler(handler: () => void) {
     closeHandlers.push(handler);
+}
+
+const callsLostHandlers: ((unsent: ReadonlySet<string>) => void)[] = [];
+
+/**
+ * `handler` runs after the close handlers when an open connection closes: srv's answers to what went out on it will not
+ * come. `unsent` holds the ids of the calls still queued here, which go out on the next connection.
+ */
+function addWSCallsLostHandler(handler: (unsent: ReadonlySet<string>) => void) {
+    callsLostHandlers.push(handler);
 }
 
 type WSEventCallback = (arg0: WSEventType) => void;
@@ -203,6 +222,7 @@ class WSControl {
         this.baseHostPort = newBaseHostPort;
         this.reconnectTimes = 0;
         this.noReconnect = false;
+        const closing = this.open;
         if (this.wsConn) {
             // Detach the onclose handler before closing — the socket may already be
             // CLOSED (dead sidecar, gave up reconnecting) so calling .close() won't
@@ -214,6 +234,7 @@ class WSControl {
         }
         this.open = false;
         this.opening = false;
+        if (closing) this.connectionClosed();
         void this.connectWithTicket("changeEndpoint");
     }
 
@@ -335,9 +356,16 @@ class WSControl {
         if (this.open || this.opening) {
             this.open = false;
             this.opening = false;
-            for (const handler of closeHandlers) handler();
+            this.connectionClosed();
             this.reconnect();
         }
+    }
+
+    private connectionClosed() {
+        for (const handler of closeHandlers) handler();
+        const unsent = new Set<string>();
+        for (const msg of this.msgQueue) if (msg?.wscommand === "rpc" && msg.message?.reqid) unsent.add(msg.message.reqid);
+        for (const handler of callsLostHandlers) handler(unsent);
     }
 
     onopen(e: Event) {
@@ -486,7 +514,7 @@ class WSControl {
         }
         const msg = JSON.stringify(data);
         const byteSize = new Blob([msg]).size;
-        if (byteSize > MaxWebSocketSendSize) {
+        if (byteSize > maxSendSize(data)) {
             console.log("ws message too large", byteSize, data.wscommand, msg.substring(0, 100));
             this.failOversized(data);
             return;
@@ -552,6 +580,7 @@ function sendWSCommand(cmd: WSCommandType) {
 
 export {
     WSControl,
+    addWSCallsLostHandler,
     addWSCloseHandler,
     addWSReconnectHandler,
     addWSSubscriptionHandler,

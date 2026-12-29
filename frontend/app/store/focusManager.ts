@@ -169,7 +169,7 @@ class FocusManager {
      * screen, not in the one just left. The same guards as
      * `ensureSelectionFocused`; the "tab-activated" net runs again once the
      * commit lands and finds the caret already there.
-     * ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.3.
+     * ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.3.
      */
     focusShownTab(tabId: string): void {
         if (!windowHasFocus()) return;

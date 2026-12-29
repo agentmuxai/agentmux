@@ -23,6 +23,20 @@ pub fn run(program: &str, args: &[&str]) -> Result<Said, String> {
     Ok(Said { ok: out.status.success(), out: text(&out.stdout), err: text(&out.stderr) })
 }
 
+/// The XML of the Scheduled Task `name`, asked for as UTF-8 so every letter of its paths is intact; `None` when the
+/// scheduler has no such task.
+#[cfg(not(test))]
+pub fn task_xml(name: &str) -> Option<String> {
+    let out = agentmux_common::task_scheduler::query_xml_command(name).stdin(std::process::Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// In a test program the stand-in answers this question too.
+#[cfg(test)]
+pub fn task_xml(name: &str) -> Option<String> {
+    run("schtasks", &["/Query", "/TN", name, "/XML"]).ok().filter(|said| said.ok).map(|said| said.out)
+}
+
 #[cfg(test)]
 pub use stand_in::run;
 

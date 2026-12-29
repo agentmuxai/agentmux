@@ -4,6 +4,7 @@
 import { createEffect, createRoot, untrack } from "solid-js";
 import { createSignalAtom, type SignalAtom } from "@/util/util";
 import { getSettingsKeyAtom } from "@/app/store/global";
+import { getMuxObjectAtom, makeORef } from "@/app/store/mos";
 import { createWhisperVoiceSession } from "./whisperVoiceEngine";
 
 export interface PaneVoiceHandle {
@@ -280,6 +281,21 @@ export function toggleVoiceFor(blockId: string, handle: PaneVoiceHandle): void {
     if (!wasListening || wasMine) voice.toggleListening();
 }
 
+/** The pane being spoken into is closed: nothing left shows that the microphone is on, so it stops. A tab switch or a
+ *  move keeps the block, so it doesn't count. */
+function stopWhenItsPaneCloses(voice: VoiceSession): void {
+    let present: string | null = null;
+    createEffect(() => {
+        const id = voice.isListening() ? voice.currentTargetId() : null;
+        if (!id) {
+            present = null;
+            return;
+        }
+        if (getMuxObjectAtom(makeORef("block", id))()) present = id;
+        else if (present === id) untrack(() => voice.toggleListening());
+    });
+}
+
 /**
  * Returns a STABLE facade object (same identity forever) so long-lived
  * callers that cache the return value once at component setup — MicButton.tsx,
@@ -321,5 +337,6 @@ export function getVoiceSession(): VoiceSession {
             if (untrack(gap)?.missing === VOICE_OFF_GAP) gap._set(null);
         })
     );
+    createRoot(() => stopWhenItsPaneCloses(_facade!));
     return _facade;
 }

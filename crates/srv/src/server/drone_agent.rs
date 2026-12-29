@@ -206,12 +206,22 @@ async fn act(state: &AppState, who: (&str, &str), action: &str, body: &Value) ->
         "update" => write::update(state, who, body).await,
         "delete" => write::delete(state, who, body).await,
         "cancel" => control::cancel(state, who, body),
+        "resume" | "skip" | "rerun_step" if goes_on_to_the_host(state, who.1, body) => {
+            Err(format!("FORBIDDEN: {}", crate::drone::executor::blocks::run_host::NOT_FOR_A_CONTAINER_AGENT))
+        }
         "resume" => control::resume(state, who, body),
         "skip" => control::skip(state, who, body),
         "rerun_step" => control::rerun_step(state, who, body),
         "replay" => control::replay(state, who, body).await,
         other => Err(format!("INVALID_ARG: unknown action {other:?}; use list, get, fire, runs, run, schema, validate, versions, templates, create, update, delete, cancel, resume, skip, rerun_step or replay")),
     }
+}
+
+/// Whether steering this run would have a container agent carry on a drone with a step on this computer.
+fn goes_on_to_the_host(state: &AppState, agent: &str, body: &Value) -> bool {
+    let Ok(Some(run)) = state.mstore.drone_run_get(&text(body, "run_id")) else { return false };
+    let Ok(Some(drone)) = state.id_store.drone_get(&run.drone_id) else { return false };
+    crate::server::drone_host_run::has_host_step(&drone) && crate::server::drone_host_run::is_container_agent(state, agent)
 }
 
 /// Where an agent stands on starting a run of a drone.
@@ -233,6 +243,9 @@ pub(crate) fn stand(state: &AppState, (uid, agent): (&str, &str), drone: &DroneD
     if let Some(why) = why_vault_refuses(state, drone, agent) {
         return Err(format!("FORBIDDEN: {why}"));
     }
+    if let Some(why) = crate::server::drone_host_run::refusal_for_start(state, (uid, agent), drone) {
+        return Err(format!("FORBIDDEN: {why}"));
+    }
     let owns = state.id_store.access_get(&drone.id).map_err(|e| format!("drone: {e}"))?.allows(agent);
     if !owns {
         return Ok(Stand::Asks(crate::server::drone_fire::What::FireNotYours));
@@ -240,7 +253,9 @@ pub(crate) fn stand(state: &AppState, (uid, agent): (&str, &str), drone: &DroneD
     let seen = crate::drone::versions::graph_hash(&drone.graph);
     // An approval is for one graph, and a graph that calls another drone runs steps that are not in it: it never reuses one.
     let approved = !calls_a_drone(drone) && state.id_store.approval_has(&drone.id, uid, &seen).unwrap_or(false);
-    Ok(if why_not_fireable(drone).is_some() && !approved { Stand::Asks(crate::server::drone_fire::What::FirstRun) } else { Stand::Now })
+    // A step on this computer also needs the person's say-so for the files as they are now.
+    let host_asks = crate::server::drone_host_run::has_host_step(drone) && !crate::server::drone_host_run::all_let_run(state, drone);
+    Ok(if host_asks || (why_not_fireable(drone).is_some() && !approved) { Stand::Asks(crate::server::drone_fire::What::FirstRun) } else { Stand::Now })
 }
 
 /// Whether a run's output and error text are kept from `agent`: for a drone that is not its own, and for any graph that reads a

@@ -10,7 +10,7 @@ fn note(name: &str, text: &str, age_days: i64) -> Note {
     Note { name: name.into(), text: text.into(), changed_ms: NOW - age_days * DAY }
 }
 
-const LONG: &str = "the build for the windows installer must run on gamerlove because narko does not build rust and the \
+const LONG: &str = "the build for the windows installer must run on greenroom because niche does not build rust and the \
                     installer needs the signed binary from the release job before it can be tested by a person";
 
 #[test]
@@ -55,10 +55,10 @@ fn a_conflict_copy_of_a_note_is_a_twin_but_a_conflict_copy_of_the_index_is_not_a
 #[test]
 fn a_near_duplicate_is_found_by_its_shingles_and_a_different_note_is_not() {
     // One word changed in a text of about eighty words leaves nearly every five-word shingle in common.
-    let edited = LONG.replace("gamerlove", "gamerland");
+    let edited = LONG.replace("greenroom", "gamerland");
     let long2 = format!("{LONG} and then the person reads the result and decides whether to merge it or to send it back");
     let more = format!("{long2} so the release can go out on the same day if nothing else is waiting for it to finish");
-    let near = more.replace("gamerlove", "gamerland");
+    let near = more.replace("greenroom", "gamerland");
     let c = count_all(
         &[vec![note("a.md", &more, 1), note("b.md", &near, 1), note("c.md", "a completely different note about the status bar and its tiers", 1)]],
         NOW,

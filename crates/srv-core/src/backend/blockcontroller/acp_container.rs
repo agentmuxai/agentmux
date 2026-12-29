@@ -37,6 +37,8 @@ impl AcpController {
 
     /// Starts the harness of the agent on `meta` in its container. Everything but the container itself is done here: the session is
     /// registered, `initialize` is queued, and what the container needs is handed to a task.
+    // No account step here: a container is given no host sign-in folder (`GROK_HOME` is the agent's own volume), so
+    // a linked account reaches it neither as its folder nor as the shared one. Of these harnesses only Grok takes one.
     pub(super) fn start_in_container(
         &self,
         meta: &crate::backend::obj::MetaMapType,
@@ -60,10 +62,11 @@ impl AcpController {
 
         let host_env = self.spawn_env(meta);
         let agent_name = crate::backend::obj::meta_get_string(meta, "agentName", "");
-        let (env, home_config) = self.container_env(&host_env, &provider, &agent_name);
+        let compact_at = crate::backend::compact_point::point_for_meta(self.mstore.as_deref(), meta).at;
+        let (env, home_config) = self.container_env(&host_env, &provider, &agent_name, compact_at);
         let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd, &crate::backend::mcp_config_file::agent_of(meta));
         // A harness other than Claude Code has no Claude login or memory to bring in.
-        mount_spec.staged_login_config_dir = None;
+        mount_spec.claude_config_host_dir = None;
         mount_spec.memory_host_dir = None;
         let agent_id = crate::backend::obj::meta_get_string(meta, "agentId", "");
         if let Some(store) = &self.mstore {
@@ -96,6 +99,7 @@ impl AcpController {
         {
             let mut inner = self.inner.lock().unwrap();
             inner.in_container = true;
+            inner.turn_gate = Some(ContainerTurnGate::new(request.container_name.clone(), self.health_monitor.clone()));
             inner.mcp_json = mcp_json;
             inner.mcp_env = env;
         }
@@ -107,7 +111,13 @@ impl AcpController {
     /// The environment the harness is given in the container: this pane's own, as a container agent gets it (the token in the
     /// place of the instance key, host-only names left out), with what is the container's own for the harness, and the config
     /// file the harness's endpoint is written into.
-    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str, agent_name: &str) -> (HashMap<String, String>, Vec<HomeConfig>) {
+    fn container_env(
+        &self,
+        host_env: &HashMap<String, String>,
+        provider: &str,
+        agent_name: &str,
+        compact_at: u64,
+    ) -> (HashMap<String, String>, Vec<HomeConfig>) {
         let mut host = host_env.clone();
         let adapter = RuntimeKind::Container.adapter();
         if let Ok(local) = std::env::var("AGENTMUX_LOCAL_URL") {
@@ -122,7 +132,7 @@ impl AcpController {
             }
             "pi" => pi_container_env(&mut env),
             "grok" => grok_container_env(&mut env),
-            "dsh" => dsh_container_env(&mut env, crate::backend::dsh_key::vault_key(self.identity_store.as_deref(), agent_name)),
+            "dsh" => dsh_container_env(&mut env, crate::backend::dsh_key::vault_key(self.identity_store.as_deref(), agent_name), compact_at),
             _ => Vec::new(),
         };
         (env, home_config)
@@ -182,10 +192,69 @@ impl AcpController {
             Self::set_status(&mut inner, STATUS_DONE);
         }
         let turn_was_active = self.health_monitor.is_active_turn();
+        if turn_was_active {
+            self.health_monitor.note_turn_failed();
+        }
         self.health_monitor.set_active_turn(false);
         // The start's own rows (the image, the install) say where it stopped; this says why, as an error the person reads.
         error_in_pane(&self.block_id, self.broker.as_ref(), self.filestore.as_ref(), &self.mstore, error, turn_was_active);
         self.publish_status();
+    }
+}
+
+/// How often a held gate looks whether its turn is over.
+const GATE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// The update gate of the container a harness runs in (`drift::update_gate`), held shared while a turn runs there, as a
+/// subprocess turn holds it: an update or a cache clear is refused meanwhile, and one asked for runs when the turn ends.
+pub(super) struct ContainerTurnGate {
+    container_name: String,
+    health: Arc<TurnActivityTracker>,
+    held: Arc<Mutex<bool>>,
+}
+
+impl ContainerTurnGate {
+    pub(super) fn new(container_name: String, health: Arc<TurnActivityTracker>) -> Self {
+        Self { container_name, health, held: Arc::new(Mutex::new(false)) }
+    }
+
+    /// A prompt is on its way: call once the turn is marked active. A turn ends in many places (an answer, a stop, the
+    /// harness exiting), all of which mark it idle, so that is what the hold watches.
+    pub(super) fn hold(&self) {
+        let mut held = self.held.lock().unwrap();
+        if *held {
+            return;
+        }
+        let gate = crate::backend::container::drift::update_gate(&self.container_name);
+        // Held exclusively: an update is removing the container, so there is nothing left to hold.
+        let Ok(guard) = gate.clone().try_read_owned() else { return };
+        *held = true;
+        let (held, health, container_name) = (self.held.clone(), self.health.clone(), self.container_name.clone());
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(GATE_POLL).await;
+                let mut held = held.lock().unwrap();
+                if !health.is_active_turn() {
+                    *held = false;
+                    break;
+                }
+            }
+            drop(guard);
+            if let Some(action) = crate::backend::container::drift::take_deferred_update(&container_name) {
+                let updating = gate.write_owned().await;
+                action().await;
+                drop(updating);
+            }
+        });
+    }
+}
+
+impl AcpInner {
+    /// Holds the container's update gate for the turn just marked active; nothing for a harness that is not in one.
+    pub(super) fn hold_turn_gate(&self) {
+        if let Some(gate) = &self.turn_gate {
+            gate.hold();
+        }
     }
 }
 
@@ -341,7 +410,7 @@ pub(super) fn grok_container_env(env: &mut HashMap<String, String>) -> Vec<HomeC
 /// credential file of that home as the harness starts (`dsh_key::merge`) and read again by the harness while it runs. The file
 /// lives in the agent's volume only: never a host mount, and the key is in no environment variable, definition or transcript.
 /// `key` is `None` when the Vault holds none, and nothing is written.
-pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>) -> Vec<HomeConfig> {
+pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>, compact_at: u64) -> Vec<HomeConfig> {
     env.insert("DSH_HOME".to_string(), acp_start::provider_home("dsh"));
     // DeepSeek strips every variable with `KEY` in its name from the shells it runs, which would leave the container's git settings
     // (`GIT_CONFIG_KEY_0` ...) half there: they go in `GIT_CONFIG_PARAMETERS` instead, as for a host launch (`acp_prelaunch::prepare_env`).
@@ -349,7 +418,6 @@ pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<z
     crate::backend::publish_guard::git_config_as_parameters(env, |_| None);
     // The patch that turns the session-log upload to DeepSeek off, which the host's launch writes before the harness starts and a
     // container's never reaches.
-    let compact_at = crate::backend::providers::compact_at_setting();
     vec![
         acp_start::dsh_credentials(key),
         HomeConfig { file: "cordis.patch.yml".to_string(), edit: Box::new(move |existing, _| super::super::acp_prelaunch::dsh_container_patch(existing, compact_at)) },

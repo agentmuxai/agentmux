@@ -89,7 +89,7 @@ fn close_as_ledger_says(state: &AppState, run: &DroneRun, ended: &JobRun) {
         RunStatus::Cancelled
     };
     let error = if matches!(status, RunStatus::Done) { String::new() } else { ended.summary.clone() };
-    let row = DroneRun { status: status.as_str().to_string(), ended_at: ended.ended_at_ms.unwrap_or_default(), error, ..run.clone() };
+    let row = DroneRun { status: status.as_str().to_string(), ended_at: ended.ended_at_ms.unwrap_or_else(agentmux_common::time::now_ms), error, ..run.clone() };
     tracing::info!(run_id = %run.id, "drone: a run is not taken up again: the ledger says it ended");
     if let Err(e) = state.mstore.drone_run_update(&row) {
         tracing::warn!(run_id = %run.id, error = %e, "drone: couldn't close a run the ledger says ended");

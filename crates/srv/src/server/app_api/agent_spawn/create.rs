@@ -103,7 +103,7 @@ async fn create(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let account = match (&picked, signed_out) {
         (Some(_), _) if req.account.is_some() => return Err(refuse(StatusCode::BAD_REQUEST, "INVALID_ARG: an agent on a model route has no account; leave account out")),
         (Some(_), _) | (None, true) => None,
-        (None, false) => match choose_account(state, &leader, &provider, req.account.as_deref()) {
+        (None, false) => match choose_account_for(state, &leader, &provider, req.account.as_deref(), placement.is_container(&template)) {
             Ok(account) => Some(account),
             Err(e) if req.account.is_some() => return Err(e),
             Err(_) => None,

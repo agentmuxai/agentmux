@@ -18,6 +18,8 @@ use agentmux_common::win32::NoWindow;
 pub(super) struct Launch {
     child: tokio::process::Child,
     pid: u32,
+    /// Taken before anything can stop it.
+    started_at_ms: i64,
     spawn_args: Vec<String>,
     attempted_resume_sid: Option<String>,
     relocated_copy: Option<crate::backend::continuity_relocate::Relocated>,
@@ -57,6 +59,15 @@ pub(super) struct StdoutTask {
 }
 
 impl PersistentSubprocessController {
+    /// Starts the CLI in the block's tracker, before it runs (`spawn_tracked`).
+    fn start_tracked(&self, cmd: &mut tokio::process::Command) -> Result<tokio::process::Child, String> {
+        use crate::backend::process_tracker::registry::{spawn_tracked, Join};
+        spawn_tracked(&self.block_id, cmd, Join::Agent).map_err(|e| {
+            tracing::error!(block_id = %self.block_id, error = %e, "persistent process spawn failed");
+            format!("failed to spawn persistent process: {e}")
+        })
+    }
+
     /// Builds the command, takes the agent's lease, decides the resume and starts the child.
     pub(super) fn start_child(
         &self,
@@ -115,12 +126,9 @@ impl PersistentSubprocessController {
         // itself is made where the child is installed, below.
         Self::restart_spawn_still_permitted_locked(&mut self.inner.lock().unwrap())?;
 
-        // In the block's tracker before it runs (`spawn_tracked`).
-        let child = crate::backend::process_tracker::registry::spawn_tracked(&self.block_id, &mut cmd, crate::backend::process_tracker::registry::Join::Agent).map_err(|e| {
-            tracing::error!(block_id = %self.block_id, error = %e, "persistent process spawn failed");
-            format!("failed to spawn persistent process: {e}")
-        })?;
+        let child = self.start_tracked(&mut cmd)?;
 
+        let started_at_ms = agentmux_common::time::now_ms();
         let (child, my_generation, superseded_effects) =
             self.install_new_process(child, config, &attempted_resume_sid, resume_retry_payload)?;
         // Identity for this spawn's muxbus/registry registrations
@@ -145,6 +153,7 @@ impl PersistentSubprocessController {
         Ok(Launch {
             child,
             pid,
+            started_at_ms,
             spawn_args,
             attempted_resume_sid,
             relocated_copy,
@@ -167,6 +176,8 @@ impl PersistentSubprocessController {
             crate::backend::identity_spawn::SpawnPath::Persistent,
             &config.env_vars,
         );
+        // Not in the agent's own variables: only the stdout reader of this process knows what to do with the answer.
+        cmd.env(crate::backend::cli_native::frame::SAYS_ITS_STATE, "1");
 
         // On Windows: suppress console-window allocation. The srv runs without a
         // console of its own, so spawning the agent CLI without CREATE_NO_WINDOW
@@ -436,6 +447,7 @@ impl PersistentSubprocessController {
 
         // The user turns the stdin writer sends, by uuid: the CLI echoes them back (`cli_native::sent`).
         let sent_prompts = crate::backend::cli_native::sent::SentPrompts::default();
+        self.inner.lock().unwrap().sent = sent_prompts.clone();
         Self::spawn_stdin_writer(
             stdin,
             msg_rx,
@@ -466,8 +478,6 @@ impl PersistentSubprocessController {
         registered: &Registered,
         sent_prompts: crate::backend::cli_native::sent::SentPrompts,
     ) -> StdoutTask {
-        let my_generation = launch.my_generation;
-        let my_registration_nonce = launch.my_registration_nonce;
         let agent_lease = &launch.agent_lease;
         let segment_read = registered.segment_read.clone();
         let relocated_copy_read = registered.relocated_copy_read.clone();
@@ -486,7 +496,7 @@ impl PersistentSubprocessController {
         let self_ref_read = self.self_ref.lock().unwrap().clone();
         let stdout_seq_read = Arc::clone(&self.stdout_seq);
         let session_id_field = config.session_id_field.clone();
-        let my_generation_read = my_generation;
+        let my_generation_read = launch.my_generation;
         // Resolve the agent's GLOBAL transcript zone (`agent:<defId>:current`)
         // once, from the block's `agentId` meta, so every `output` line is also
         // mirrored to the cross-channel store. `None` for non-agent blocks.
@@ -543,7 +553,7 @@ impl PersistentSubprocessController {
                 stdout_seq_read,
                 session_id_field,
                 my_generation_read,
-                mcp_owner_read: my_registration_nonce,
+                mcp_owner_read: launch.my_registration_nonce,
                 global_output_zone,
                 record_fence,
                 segment_read,
@@ -551,6 +561,7 @@ impl PersistentSubprocessController {
                 forked_from_read,
                 sent_prompts,
                 model_api,
+                cli_started_at_ms: launch.started_at_ms,
             }));
         StdoutTask {
             handle: stdout_reader_handle,

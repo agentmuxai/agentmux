@@ -73,6 +73,11 @@ if (typeof window !== "undefined") {
     window.addEventListener("dragend", () => (dragStartedHere = false), true);
 }
 
+/** Whether the release of the current drag, or the last one, came to this window as a `drop`. */
+export function releasedAsDropHere(): boolean {
+    return droppedHere;
+}
+
 /**
  * Linux: whether the drag that just ended (its `dragend` drop effect) may have
  * been dropped onto another AgentMux window. Then the release isn't this
@@ -101,7 +106,9 @@ interface WindowTabDropTarget {
  */
 export function acceptWindowTabsFromOtherWindows(windowLabel: string, target: WindowTabDropTarget): () => void {
     if (!isLinux()) return () => {};
-    const onDragOver = (e: DragEvent) => {
+    // Both events: as the pointer comes onto another element Chromium asks with `dragenter` alone, and a release goes by
+    // the last answer, so a tab let go on the border between two tabs was refused.
+    const onDragEnterOrOver = (e: DragEvent) => {
         if (!isWindowTabFromElsewhere(e) || !target.accepts(e)) return;
         e.preventDefault();
         if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
@@ -122,10 +129,12 @@ export function acceptWindowTabsFromOtherWindows(windowLabel: string, target: Wi
         }
         target.merge(data, e);
     };
-    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragenter", onDragEnterOrOver);
+    window.addEventListener("dragover", onDragEnterOrOver);
     window.addEventListener("drop", onDrop);
     return () => {
-        window.removeEventListener("dragover", onDragOver);
+        window.removeEventListener("dragenter", onDragEnterOrOver);
+        window.removeEventListener("dragover", onDragEnterOrOver);
         window.removeEventListener("drop", onDrop);
     };
 }

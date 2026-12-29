@@ -39,7 +39,7 @@ fn what_the_requester_wrote_is_cleaned_and_never_becomes_the_summary() {
 fn an_unknown_operation_or_wrong_facts_are_refused() {
     let reg = Registry::new();
     let err = reg.request("u1", "s1", "format_disk", &BTreeMap::new(), "", 0).unwrap_err();
-    assert!(err.contains("unknown operation") && err.contains("quit_agentmux"), "{err}");
+    assert!(err.contains("unknown operation 'format_disk'") && !err.contains("quit_agentmux"), "it offers nothing that may not work: {err}");
     assert!(reg.request("u1", "s1", "upgrade", &BTreeMap::new(), "", 0).unwrap_err().contains("needs 'version'"));
     assert!(reg.request("u1", "s1", "upgrade", &facts(&[("version", "1"), ("x", "y")]), "", 0).unwrap_err().contains("no fact 'x'"));
     assert!(reg.list("u1", true).is_empty(), "nothing was filed");

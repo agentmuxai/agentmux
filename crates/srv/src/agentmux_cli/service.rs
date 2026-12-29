@@ -506,7 +506,7 @@ pub fn runs_elsewhere(user_home: &Path, channel: &str, data_home: Option<&Path>)
 /// unpacked by hand, the folder the install script used before the rename) does not count as using `base`.
 pub fn runs_from(user_home: &Path, channel: &str, base: &Path) -> bool {
     let definition = match manager() {
-        Some(Manager::Task) => run_output("schtasks", &["/Query", "/TN", &task_name(channel), "/XML"]).ok(),
+        Some(Manager::Task) => manager_program::task_xml(&task_name(channel)),
         Some(m) => std::fs::read_to_string(file_path(m, user_home, channel)).ok(),
         None => None,
     };

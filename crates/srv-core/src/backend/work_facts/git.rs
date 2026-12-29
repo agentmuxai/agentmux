@@ -192,7 +192,7 @@ pub async fn run_git_refresh_loop(mstore: Arc<Store>) {
         // Block meta lives in the store: read it off the async workers.
         let store = mstore.clone();
         let Ok(folders) = tokio::task::spawn_blocking(move || {
-            let home = dirs::home_dir();
+            let home = agentmux_common::home::dir();
             agents
                 .iter()
                 .filter_map(|a| {

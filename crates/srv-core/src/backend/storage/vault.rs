@@ -438,6 +438,10 @@ impl Store {
         tx.execute("DELETE FROM db_vault_link_aliases WHERE entry_id = ?1", params![id])?;
         tx.execute("DELETE FROM db_vault_link_ids WHERE entry_id = ?1", params![id])?;
         let n = tx.execute("DELETE FROM db_vault_entries WHERE id = ?1", params![id])?;
+        // What sync noted of tags still to send for this entry has nothing left to send.
+        if super::seal_probe::table_exists(&tx, "db_sync_vault_merged_tags")? {
+            tx.execute("DELETE FROM db_sync_vault_merged_tags WHERE entry_id = ?1", params![id])?;
+        }
         for table in ["db_sync_vault_seen", "db_sync_vault_grants_seen"] {
             if cleaned_up && super::seal_probe::table_exists(&tx, table)? {
                 tx.execute(&format!("DELETE FROM {table} WHERE entry_id = ?1"), params![id])?;
@@ -599,6 +603,12 @@ impl Store {
     pub fn vault_set(&self, id: &str, name: &str, agents: &str, agent_ids: &str) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         Ok(conn.execute("UPDATE db_vaults SET name = ?2, agents = ?3, agent_ids = ?4 WHERE id = ?1", params![id, name, agents, agent_ids])? > 0)
+    }
+
+    /// Renames a Vault, leaving who may use it as stored. False if there is no such Vault.
+    pub fn vault_rename(&self, id: &str, name: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.execute("UPDATE db_vaults SET name = ?2 WHERE id = ?1", params![id, name])? > 0)
     }
 
     /// Removes an empty Vault. False if it still holds entries or there is no such Vault.

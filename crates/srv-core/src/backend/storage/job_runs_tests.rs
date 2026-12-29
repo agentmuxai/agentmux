@@ -127,6 +127,26 @@ fn a_pending_fire_waits_until_superseded_or_expired() {
     assert!(!s.job_run_end_one_pending("p2", reason::EXPIRED, NOW + 3 * MIN).unwrap(), "once");
 }
 
+/// A fire that waited for its agent keeps when it first started, whatever later tries do to its start.
+#[test]
+fn a_run_that_waited_keeps_when_it_first_started() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store_at(&dir);
+    s.job_run_insert(&slot_run("r1", "j1", Some(NOW))).unwrap();
+    for at in [NOW, NOW + 10 * MIN] {
+        assert!(s.job_run_mark_running("r1", "", "", "", "", at).unwrap());
+        assert!(s.job_run_set_undelivered("r1", state::PENDING, reason::TARGET_STOPPED, at).unwrap());
+    }
+    assert!(s.job_run_mark_running("r1", "uid-y", "block-y", "", "", NOW + 20 * MIN).unwrap(), "sent");
+    let r = s.job_run_get("r1").unwrap().unwrap();
+    assert_eq!(r.started_at_ms, NOW + 20 * MIN, "timeouts are measured from the delivery");
+    assert_eq!(r.links["waited_since_ms"], serde_json::json!(NOW));
+
+    s.job_run_insert(&slot_run("r2", "j1", Some(NOW + MIN))).unwrap();
+    s.job_run_mark_running("r2", "", "", "", "", NOW + MIN).unwrap();
+    assert!(s.job_run_get("r2").unwrap().unwrap().links.get("waited_since_ms").is_none(), "one that never waited");
+}
+
 /// Startup cleanup reads only the rows its own channel wrote.
 #[test]
 fn open_runs_are_read_per_channel() {

@@ -180,6 +180,10 @@ declare global {
          *  trusts and agents can't impersonate. SPEC_USER_WIDGETS_AND_WIDGET_API_2026_10_09.md §8.3. */
         /** `shown` is the kind and permissions the prompt listed; an approval without them is refused. */
         decideWidget(id: string, hash: string, approve: boolean, signer?: string, shown?: { kind: string; permissions: string[] }): Promise<void>;
+        /** Answer a pack's question: install exactly the version (`hash`) and signer the person was shown, or cancel. */
+        decidePack(id: string, question: string, hash: string, approve: boolean, signer?: string): Promise<void>;
+        /** Remove an installed pack, keeping or deleting what its panes saved. */
+        removePack(id: string, deleteData: boolean): Promise<void>;
         /** Answer an agent's request to upgrade AgentMux: Upgrade now (for
          *  exactly the `version` the prompt showed) or Later. Relayed by the
          *  host, which srv trusts and agents can't impersonate.
@@ -427,8 +431,37 @@ declare global {
         setBadge?(blockId: string, badge: { text: string; color: string; background: string; border: string } | null): Promise<void>;
         /** Answer a camera/microphone request (`pane-media-permission-request`). */
         respondMediaPermission(requestId: number, allow: boolean): Promise<void>;
-        /** Stop a pane's camera/microphone capture. */
-        revokeMedia(blockId: string): Promise<void>;
+        /** The camera/microphone requests of this window's panes that still wait for an answer, oldest first. */
+        mediaQuestions(): Promise<PaneMediaQuestion[]>;
+        /** What this window's panes capture now (`pane-media-capture-changed` says what changes). */
+        mediaCaptures(): Promise<PaneMediaCapture[]>;
+        /** Stop a pane's camera/microphone capture: `live` when it had a page to reload, `capturing` while it isn't over. */
+        revokeMedia(blockId: string): Promise<{ live: boolean; capturing: boolean }>;
+    };
+
+    /** A page's request for the camera, the microphone or the screen (`media_prompt.rs`). */
+    type PaneMediaQuestion = {
+        requestId: number;
+        blockId: string;
+        origin: string;
+        /** `cef_media_access_permission_types_t`. */
+        requested: number;
+        /** When the host denies it on its own. */
+        expiresInMs: number;
+    };
+
+    /** What a browser pane captures. All false once it captures nothing. */
+    type PaneMediaCapture = {
+        blockId: string;
+        hasVideo: boolean;
+        hasAudio: boolean;
+        /** Which of the two the video, and the sound, is or may be. */
+        camera: boolean;
+        screen: boolean;
+        microphone: boolean;
+        systemAudio: boolean;
+        /** The site that was allowed, empty when it isn't known. */
+        origin: string;
     };
 
     /**
@@ -444,7 +477,8 @@ declare global {
         maximize(windowLabel?: string): Promise<void>;
         getPosition(windowLabel: string): Promise<{ x: number; y: number }>;
         setPosition(windowLabel: string, x: number, y: number): Promise<void>;
-        getRect(windowLabel: string): Promise<HostRect>;
+        /** In device pixels on Windows, with `border`: what Windows draws over each edge of the window. */
+        getRect(windowLabel: string): Promise<HostRect & { border?: number }>;
         setRect(windowLabel: string, rect: HostRect): Promise<void>;
         /** The cursor in screen coordinates. */
         getCursorScreenPoint(): Promise<{ x: number; y: number }>;
@@ -485,6 +519,12 @@ declare global {
         setFloatingAlwaysOnTop(windowLabel: string, blockId: string, on: boolean): Promise<void>;
         /** A tab- or window-level modal is open in this window (or not any more): tacked floaters step down under it. */
         setModalOpen(windowLabel: string, open: boolean): Promise<void>;
+        /** macOS: where the window's tabs are in its page of this size, each as left, top, width, height in CSS pixels. A
+         *  press on one reaches the page also when the window is not in front. */
+        setTabAreas(
+            windowLabel: string,
+            areas: { width: number; height: number; tabs: [number, number, number, number][] }
+        ): Promise<void>;
         /** Where a floating pane dragged over `windowLabel` would re-dock. */
         getFloatingRedockTarget(windowLabel: string): Promise<{ block_id?: string; dir?: number }>;
         updateFloatingRedockHover(args: {
@@ -531,8 +571,11 @@ declare global {
 
     /** A window opened at a user's click, to be pointed at a URL later (`AppApi.reserveExternalWindow`). */
     type ExternalWindow = {
-        /** Shows `url` (http or https) in the window, cut off from this page first. */
-        navigate(url: string): void;
+        /**
+         * Shows `url` (http or https) in the window, cut off from this page first. A promise when the host can't tell
+         * yet whether the window opened: it rejects if it did not.
+         */
+        navigate(url: string): void | Promise<void>;
         /** Closes it, when the URL never came. */
         close(): void;
     };
@@ -721,15 +764,25 @@ declare global {
         onQuicklook: (filePath: string) => void;
         /** Opens a folder in the file manager, or shows a file in its folder. Rejects with the host's reason. */
         revealInFileExplorer(filePath: string): Promise<void>;
+        /** Lets a window another process opens next come to the front (Windows; nothing elsewhere). */
+        allowForeground(): Promise<void>;
         /** Native "open file" dialog. Resolves to the chosen absolute path,
          *  or null if the user cancelled. See
          *  docs/specs/SPEC_MEDIA_PANE_2026_07_26.md. */
         showOpenFileDialog(): Promise<string | null>;
+        /** Native "choose a folder" dialog: the folder's path, or null when cancelled. */
+        showOpenFolderDialog(title?: string): Promise<string | null>;
         /** Native "open file" dialog filtered to `.abf` (Armory Bundle
          *  Format) files. Resolves to the chosen absolute path, or null if
          *  the user cancelled. See
          *  docs/specs/SPEC_ABF_IMPORT_UI_PHASE3_2026_08_02.md §4 Step 1. */
         showOpenBundleDialog(): Promise<string | null>;
+        /** Native "save file" dialog for a file the page holds, with
+         *  `defaultName` suggested. AgentMux's own windows have no download
+         *  handler, so saving asks here and srv writes the file. Resolves to
+         *  the chosen absolute path, or null if cancelled. Writes nothing
+         *  itself. */
+        showSaveFileDialog(defaultName: string): Promise<string | null>;
         /** Native "save file" dialog for an exported workspace
          *  (`*.agentmux-workspace.json`), opening in
          *  `~/.agentmux/shared/workspaces/` with `<defaultName>` suggested.
@@ -742,6 +795,10 @@ declare global {
          *  `~/.agentmux/shared/workspaces/`. Resolves to the chosen absolute
          *  path, or null if cancelled. Reads nothing itself. */
         showImportWorkspaceDialog(): Promise<string | null>;
+        /** Asks where to save `data` with the native "save file" dialog, `name` suggested, and writes it there once.
+         *  Resolves to true once the file is written and to false when the person cancels; rejects when it can't be
+         *  written. Never says where. Only on a host with `nativeDialogs`. */
+        saveFile?(name: string, data: Uint8Array): Promise<boolean>;
         captureScreenshot(rect: { x: number; y: number; width: number; height: number }): Promise<string>;
         openAgent: (agentId: string) => Promise<void>;
         setProviderAuth: (provider: string, token: string) => Promise<void>;
@@ -848,6 +905,8 @@ declare global {
         closeWindowByLabel: (label: string) => Promise<void>;
         /** Hide a floating window now, before its close tears it down (a floater whose last pane the person closed). */
         hideFloater: (label: string) => Promise<void>;
+        /** Show a floating window hidden by `hideFloater` again: the close it was hidden for did not happen. */
+        showFloater: (label: string) => Promise<void>;
         /** Cross-window tab remount (SPEC_CROSS_WINDOW_TAB_REMOUNT §4.1):
          *  arm the global mouse hook for an ordinary in-strip tab drag.
          *  On release over another AgentMux window, that window receives
@@ -867,8 +926,13 @@ declare global {
          *  degrades every mouse event on the system, so dragend calls
          *  this unconditionally. Idempotent. */
         stopTabDragTracking: () => Promise<void>;
-        /** Windows: the picture of the source window that follows the cursor once a window-tab drag is
-         *  below the tab strip (live_follow.rs). The sizes and offsets are DIP. */
+        /** macOS, Windows: this window takes the tab let go over it (`drag` of `tabdrag:merge-direct`), or leaves it to its
+         *  source. False when it is too late to say: the source has the tab, or it was dragged again. */
+        answerTabDrop?: (drag: number, taken: boolean) => Promise<boolean>;
+        /** macOS, Windows: whether another window takes the tab just let go. Waits for its answer, up to a second. */
+        tabDropTaken?: (tabId: string) => Promise<boolean>;
+        /** Windows: the picture of the source window that follows the cursor while a window-tab drag would
+         *  tear off (live_follow.rs). The sizes and offsets are DIP. */
         liveFollowBegin: (args: {
             sourceWindowLabel: string;
             /** Base64 JPEG of the window. */
@@ -880,6 +944,8 @@ declare global {
             offsetY: number;
             /** The viewport y below which a window tab's picture shows; none: a pane. */
             tearLineY?: number;
+            /** A window tab: its picture also shows this far out of the window, above and beside it. */
+            tearMargin?: number;
             /** A pane: the body of the layout its drag began in (CSS px of a viewport `viewportWidth` wide). The
              *  picture is not shown while the cursor is over it; none: shown everywhere from its first move. */
             quiet?: { left: number; top: number; width: number; height: number; viewportWidth: number };
@@ -1320,6 +1386,8 @@ declare global {
         paneBackend?: "views" | "hwnd";
         /** Windows and Linux: a Views pane under a menu is cut around it and stays live, where it used to hide whole. */
         paneClip?: boolean;
+        /** AgentMux stays up after its last window closes: the host's answer, not the setting's. */
+        keepsRunning?: boolean;
         arch?: string;
     }
 
@@ -1368,6 +1436,8 @@ declare global {
         rightIcon?: string;
         color?: "green" | "grey";
         disabled?: boolean;
+        /** Why only the person may press it: an agent driving the window does not. */
+        operatorOnly?: string;
     };
 
     /** What the toast's Copy button adds to its title and message, for a bug report. Never a secret

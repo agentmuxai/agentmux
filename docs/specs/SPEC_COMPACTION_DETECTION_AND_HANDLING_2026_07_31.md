@@ -116,7 +116,7 @@ So the authoritative signal was already on the wire, in the exact process AgentM
 
 ### 4.4 Observability (not yet implemented)
 
-- Log a structured line per compaction event (`identity`-prefix-style: `agent.compaction: trigger=… pre=… post=… duration_ms=…`) so compaction frequency/cost is greppable in the field — directly useful input to the existing [`docs/analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md`](../analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md) line of investigation already in this repo. Tracked as a follow-up; the data is already flowing through `AgentEvent::CompactionBoundary` so this is low-effort whenever prioritized.
+- Log a structured line per compaction event (`identity`-prefix-style: `agent.compaction: trigger=… pre=… post=… duration_ms=…`) so compaction frequency/cost is greppable in the field — directly useful input to the existing `TOKEN_TAX_ANALYSIS_2026_06_19.md` line of investigation already in this repo. Tracked as a follow-up; the data is already flowing through `AgentEvent::CompactionBoundary` so this is low-effort whenever prioritized.
 
 ## 5. What this does and doesn't fix
 

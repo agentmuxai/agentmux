@@ -8,6 +8,8 @@
 //! - `policy`: the rules, pure: when a turn is judged, the limits, and what a
 //!   verdict leads to.
 //! - `judge`: the prompt and the one reader of its reply.
+//! - `initiative`: an agent's lasting aims: what one is, who may change it, when a look or a reminder is due.
+//! - `initiative_judge`: what the judge is asked about them.
 //! - `runner`: who runs the judge, and on whose sign-in.
 //! - `send_gate`: whether a continuation may go now, and how it reaches a controller that starts a turn per message.
 //! - `message`: the continuation the agent receives.
@@ -19,7 +21,10 @@
 
 pub mod caps;
 pub mod control;
+pub mod initiative;
+pub mod initiative_judge;
 pub mod judge;
+pub mod judge_rules;
 mod lead_note;
 pub mod message;
 pub mod pacing;
@@ -47,6 +52,8 @@ pub const META_MODE: &str = "supervisor:mode";
 /// Block meta: the run state and recent decisions (`SupervisorState`), written
 /// by srv only, read by Swarm.
 pub const META_STATE: &str = "supervisor:state";
+/// Block meta: a summary of the agent's initiatives (how many, whether one has slipped), written by srv, read by Swarm.
+pub const META_INITIATIVES: &str = "supervisor:aims";
 
 /// How far the Supervisor keeps an agent going (spec §2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -220,6 +227,23 @@ pub struct SupervisorState {
     pub updated_at_ms: u64,
     #[serde(default)]
     pub history: Vec<SupervisorDecision>,
+    /// Who judged the latest turn: the model and, for a Claude judge, whose sign-in. Empty when nothing judged it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub judge: String,
+    /// The Connectors account of the sign-in that judged, or that would read the conversation when the switch keeps it from
+    /// doing so. Its id alone: the screen names it, so the account's label is in nothing that leaves this computer.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub judge_account: String,
+    /// When the pane is looked at next, if its agent stays quiet until then; 0 when no look is to come.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    #[ts(optional = nullable, type = "number")]
+    pub look_at_ms: u64,
+    /// The ask the person was last alerted to and has not answered; the same ask again raises no new alert.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(skip)]
+    pub asked: String,
     // Nobody set the mode: the agent is a worker holding a Kanban task, which `supervisor:autoworkers` puts in Steady.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -233,6 +257,10 @@ pub struct SupervisorState {
     #[serde(default)]
     #[ts(skip)]
     pub decisions: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 impl SupervisorState {
@@ -253,6 +281,7 @@ impl SupervisorState {
         self.no_progress = 0;
         self.backoff = 0;
         self.last_reply.clear();
+        self.asked.clear();
     }
 
     pub fn record(&mut self, decision: SupervisorDecision) {

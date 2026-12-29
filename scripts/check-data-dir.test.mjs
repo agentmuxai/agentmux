@@ -30,6 +30,13 @@ describe("check-data-dir", () => {
         expect(problemsOf(found, left, "")).toEqual([]);
     });
 
+    it("fails on a name listed as kept that the keep rule does not name", () => {
+        const found = new Map([["work", new Set(["a.rs"])]]);
+        const entries = [{ name: "work", answer: "kept", why: "a person's" }];
+        expect(problemsOf(found, entries, "", 'join("work")')).toEqual([]);
+        expect(problemsOf(found, entries, "", "")[0]).toContain("does not name it");
+    });
+
     it("fails on a name listed as carried that the carry does not name, and on an entry nothing uses", () => {
         const found = namesIn([file("a/src/x.rs", 'fn f(data_dir: &Path) { data_dir.join("kept"); }')]);
         const entries = [{ name: "kept", answer: "carried", why: "the person's" }];

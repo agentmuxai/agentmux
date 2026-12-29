@@ -10,6 +10,7 @@
 import { snapshot as snapshotLayout, type LayoutView } from "@/app/store/agent-pane-layout-store";
 import { onCleanup, type Accessor } from "solid-js";
 import { scrollTranscriptTo } from "../scroll/one-way-flow";
+import { drawAt } from "./keep-on-screen";
 import { scrollPreviewTo } from "../scroll/preview-follow";
 import { createNodeSettler, type NodeSettler } from "../scroll/settle-on-node";
 import { findRangeAt } from "../search/search-highlights";
@@ -29,6 +30,7 @@ interface JumpHost {
     partition: Accessor<{ splitIndex: number }>;
     input: { windowOpen: () => boolean; pointerHeld: () => boolean };
     settleNode: NodeSettler | null;
+    jumpToBottom: (reason?: string) => void;
 }
 
 /**
@@ -96,6 +98,14 @@ function clippedScroller(range: Range, row: HTMLElement): HTMLElement | null {
     return null;
 }
 
+/** Both heights come rounded to whole px and the scroll position does not: at a fractional zoom the end is up to this far off. */
+const END_ROUNDING_PX = 2;
+
+/** Whether the end of what `scroller` holds is in view. */
+export function endIsInView(scroller: HTMLElement): boolean {
+    return scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= END_ROUNDING_PX; // perf:allow-layout-read — once, as a jump the person asked for lands
+}
+
 /**
  * Bring a clipped occurrence into view inside its own scroll container(s) before the transcript aims at it, so the
  * match is visible inside the preview rather than clipped, and the outer aim lands on the row holding it. The inner
@@ -136,12 +146,12 @@ export function createJumpSettler(
             // virtualised region's height, which changes as rows above are measured.
             const el = s.scrollRef.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`);
             if (!el) return null;
-            if (targetAlign === "top") return reachableTop(s.scrollRef, el.offsetTop); // perf:allow-layout-read — a jump the person asked for, at most a few frames
+            if (targetAlign !== "center") return reachableTop(s.scrollRef, el.offsetTop); // perf:allow-layout-read — a jump the person asked for, at most a few frames
             return Math.max(0, el.offsetTop - s.scrollRef.clientHeight / 2 + el.clientHeight / 2); // perf:allow-layout-read — a jump the person asked for, at most a few frames
         }
         const row = props.layoutView?.()?.rows[idx];
         if (!row) return null;
-        if (targetAlign === "top") return reachableTop(s.scrollRef, row.start); // perf:allow-layout-read — same
+        if (targetAlign !== "center") return reachableTop(s.scrollRef, row.start); // perf:allow-layout-read — same
         return Math.max(0, row.start - s.scrollRef.clientHeight / 2 + row.height / 2); // perf:allow-layout-read — same
     };
     const aimAt = (): number | null => {
@@ -163,10 +173,17 @@ export function createJumpSettler(
     };
     s.settleNode = createNodeSettler({
         aim: aimAt,
-        write: (top) => s.scrollRef && scrollTranscriptTo(s.scrollRef, top),
+        write: (top) => {
+            if (!s.scrollRef) return;
+            scrollTranscriptTo(s.scrollRef, top);
+            drawAt(props.blockId, s.scrollRef.scrollTop, s.scrollRef.clientHeight); // perf:allow-layout-read — a jump the person asked for
+        },
         userActive: () => s.input.windowOpen() || s.input.pointerHeld(),
         viewKey: () => `${props.zoomFactor?.() ?? 1}:${s.scrollRef?.clientHeight ?? 0}`, // perf:allow-layout-read — same
         ready: () => layoutIsReady(props, s),
+        landed: () => {
+            if (targetAlign === "latest" && s.scrollRef && endIsInView(s.scrollRef)) s.jumpToBottom("latest-in-view");
+        },
         frame: (cb) => requestAnimationFrame(cb),
         cancelFrame: (id) => cancelAnimationFrame(id),
         now: () => performance.now(),

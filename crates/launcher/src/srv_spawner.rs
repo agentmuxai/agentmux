@@ -281,15 +281,22 @@ fn spawn_in_launcher_tree(
 /// [`spawn_in_launcher_tree`] for the daemon: on Windows the Vault key service is told its pid before it runs.
 fn spawn_daemon_in_launcher_tree(
     cmd: &mut Command,
+    data_dir: &Path,
     #[cfg(target_os = "windows")] job_handle: windows_sys::Win32::Foundation::HANDLE,
 ) -> Result<(Child, u32), SrvSpawnError> {
-    spawn_tree(
+    let spawned = spawn_tree(
         cmd,
         #[cfg(target_os = "windows")]
         job_handle,
         #[cfg(target_os = "windows")]
         true,
-    )
+    )?;
+    // Recorded for a fault (`fault_stop`); on Windows the job holds it.
+    #[cfg(unix)]
+    crate::fault_stop::STARTED.server(spawned.1, data_dir);
+    #[cfg(not(unix))]
+    let _ = data_dir;
+    Ok(spawned)
 }
 
 fn spawn_tree(
@@ -387,7 +394,7 @@ async fn run_prepare(
     };
     // Wait for the process, not for stderr's EOF: a grandchild that inherited
     // stderr would hold it open after migrate exits and leave the splash on
-    // "Updating data" forever (docs/analysis/ANALYSIS_MIGRATE_STDOUT_HANG_2026_06_26.md).
+    // "Updating data" forever (ANALYSIS_MIGRATE_STDOUT_HANG_2026_06_26).
     // The process itself gets no deadline: it may wait up to 30 minutes for
     // another instance's migration lock, and the splash shows that wait.
     let mut stderr = child.stderr.take().map(|s| BufReader::new(s).lines());
@@ -559,7 +566,7 @@ async fn spawn_srv_once(
     }
 
     let (mut child, pid) = spawn_daemon_in_launcher_tree(
-        &mut cmd,
+        &mut cmd, &paths.data_dir,
         #[cfg(target_os = "windows")]
         job_handle,
     )?;

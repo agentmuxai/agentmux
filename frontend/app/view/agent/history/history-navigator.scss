@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-// The Agent History reader's navigation (HistoryNavigator.tsx), in its header.
+// The Agent History reader's navigation (HistoryNavigator.tsx), in the bar under the transcript.
 
 .agent-history-nav {
     display: flex;
@@ -9,6 +9,7 @@
     align-items: center;
     gap: var(--space-2);
     min-width: 0;
+    max-width: 100%;
 
     .agent-history-nav-count {
         font-size: var(--text-xs);

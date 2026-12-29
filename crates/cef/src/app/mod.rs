@@ -42,7 +42,9 @@ pub(crate) use monitor::display_work_area_at;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::primary_work_area;
 #[cfg(target_os = "windows")]
-pub use monitor::{dpi_scale_at, get_monitor_work_area_physical, window_work_area_physical};
+pub(crate) use monitor::all_screens;
+#[cfg(target_os = "windows")]
+pub use monitor::{dpi_scale_at, get_monitor_work_area_physical};
 #[cfg(target_os = "linux")]
 pub use window_settings::{install_linux_window_properties_override, SELECTED_OZONE_PLATFORM};
 
@@ -348,6 +350,8 @@ wrap_window_delegate! {
                 crate::browser_panes::bounds::forget_window(label);
                 #[cfg(target_os = "macos")]
                 crate::ui_tasks::clear_window_pane_swizzle_statics(state, label);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(label);
                 tracing::info!(
                     window_label = %label,
                     "[browser-pane] unregistered Window on destroy"
@@ -861,7 +865,7 @@ wrap_app! {
                             if platform == "x11" {
                                 agentmux_common::xauthority::ensure_xauthority();
                             }
-                            tracing::info!(platform = %platform, "[startup] Linux ozone platform selected"); std::env::set_var(OZONE_CHOICE_ENV, &platform);
+                            tracing::info!(platform = %platform, answers_without_a_key_layout = crate::no_key_layout::in_place(), "[startup] Linux ozone platform selected"); std::env::set_var(OZONE_CHOICE_ENV, &platform);
                         }
                         let oz_val = CefString::from(platform.as_str());
                         cmd.append_switch_with_value(Some(&oz_key), Some(&oz_val));
@@ -1117,8 +1121,8 @@ wrap_app! {
                 // CEF4Delphi sets it by default for the same reason
                 // (sister binding hitting the same surface).
                 //
-                // Tracking: docs/research/
-                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25.md
+                // Tracking:
+                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25
                 // Upstream: https://github.com/chromiumembedded/cef/issues/3603
                 cmd.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
 
@@ -1267,7 +1271,7 @@ wrap_browser_process_handler! {
                 } else {
                     // Dev mode only: Vite HMR server. Honor AGENTMUX_VITE_PORT
                     // (per-clone port from Taskfile.yml dev:serve); see
-                    // docs/analysis/ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.md.
+                    // ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.
                     let port: u16 = std::env::var("AGENTMUX_VITE_PORT")
                         .ok()
                         .and_then(|s| s.parse().ok())

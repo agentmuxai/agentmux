@@ -4,7 +4,7 @@
 
 **Date:** 2026-07-14
 **Trigger:** Live repro during auth stress-testing (documented in
-[`docs/analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md`](../analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md)):
+`ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md`):
 deleting an Anthropic account in the Armory left a running agent fully
 authenticated, and — the part this retro is about — a *respawned* agent
 with no bound account fell all the way through to the user's real,

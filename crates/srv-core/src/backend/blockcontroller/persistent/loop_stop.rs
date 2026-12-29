@@ -91,10 +91,21 @@ pub(in super::super) const CAP_ENDED: &str = "the model route's daily spend cap 
 pub(in super::super) const SUPERVISOR_ENDED: &str = "the Supervisor cancelled it because it looked stuck";
 
 /// `line`, the `result` frame of a turn we ended, with our reason as its text: the CLI's own words for an interrupt
-/// are a generic "Agent encountered an error". The frame stays an error result, so the pane shows it as the turn's end.
+/// are a generic "Agent encountered an error". The frame stays an error result so the pane shows the reason, and
+/// carries `agentmux_stopped: true` so the translator does not mark the turn as failed.
 pub(in super::super) fn plain_end_frame(line: &str, why: &str) -> String {
     let Ok(mut frame) = serde_json::from_str::<serde_json::Value>(line) else { return line.to_string() };
     let Some(obj) = frame.as_object_mut() else { return line.to_string() };
     obj.insert("result".to_string(), serde_json::Value::String(format!("Stopped by AgentMux: {why}.")));
+    obj.insert("agentmux_stopped".to_string(), serde_json::Value::Bool(true));
+    frame.to_string()
+}
+
+/// Marks a `result` frame of a turn AgentMux interrupted on purpose (e.g. pane close) without rewriting its text,
+/// so the translator does not treat the CLI's `is_error: true` interrupt reply as a failed turn.
+pub(in super::super) fn mark_stopped_frame(line: &str) -> String {
+    let Ok(mut frame) = serde_json::from_str::<serde_json::Value>(line) else { return line.to_string() };
+    let Some(obj) = frame.as_object_mut() else { return line.to_string() };
+    obj.insert("agentmux_stopped".to_string(), serde_json::Value::Bool(true));
     frame.to_string()
 }

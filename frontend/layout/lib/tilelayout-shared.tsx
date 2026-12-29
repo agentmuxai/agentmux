@@ -173,6 +173,7 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
     const [showEphemeralBackdrop, setShowEphemeralBackdrop] = createSignal(!!ephemeralNode());
 
     const debouncedSetMagnifyBackdrop = debounce(100, () => setShowMagnifiedBackdrop(true));
+    onCleanup(() => debouncedSetMagnifyBackdrop.cancel());
 
     createEffect(() => {
         const mId = magnifiedNodeId();
@@ -181,6 +182,8 @@ export function NodeBackdrops(props: { layoutModel: LayoutModel }) {
             debouncedSetMagnifyBackdrop();
         }
         if (!mId) {
+            // Restored inside the delay: the backdrop would come up with nothing maximized, over every pane.
+            debouncedSetMagnifyBackdrop.cancel({ upcomingOnly: true });
             setShowMagnifiedBackdrop(false);
         }
         if (eph && !showEphemeralBackdrop()) {

@@ -50,7 +50,7 @@ pub(super) fn codex_home(env_vars: &std::collections::HashMap<String, String>) -
         .filter(|h| !h.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("CODEX_HOME").filter(|h| !h.is_empty()).map(PathBuf::from))
-        .or_else(|| dirs::home_dir().map(|h| h.join(".codex")))
+        .or_else(|| agentmux_common::home::dir().map(|h| h.join(".codex")))
 }
 
 /// The thread's context after its last turn, or None when its session file

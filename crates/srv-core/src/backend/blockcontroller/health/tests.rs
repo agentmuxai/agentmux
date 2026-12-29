@@ -326,6 +326,42 @@ fn process_exit_ends_the_turn() {
     assert_eq!(l.last_pass_ended_at_ms, l.ended_at_ms);
 }
 
+/// A stop in the middle of a turn, or just after it, and then the message the pane held during it: joined to that turn it
+/// would count as older than the stop, and the agent would stay recorded as stopped while it works.
+#[test]
+fn a_held_message_after_its_process_is_gone_starts_a_new_turn() {
+    for over_before_the_exit in [false, true] {
+        for labelled in [false, true] {
+            let (t, clock, _) = ledger_tracker();
+            t.mark_turn_active_from(Some(user("go")));
+            let old = t.ledger().unwrap();
+            advance(&clock, 700);
+            if over_before_the_exit {
+                t.set_active_turn(false);
+                advance(&clock, 20);
+            }
+            t.set_exited(-1);
+            advance(&clock, 300);
+            let held = TurnInput { from: MessageOrigin::user(), text: "held".into(), joins_turn: Some(old.turn_id) };
+            if labelled {
+                t.mark_turn_active_from(Some(held));
+            } else {
+                t.hint_next_turn(held);
+                t.set_active_turn(true); // the spawn starts the queued pass
+            }
+            let l = t.ledger().unwrap();
+            assert_ne!(l.turn_id, old.turn_id, "over before the exit {over_before_the_exit}, labelled {labelled}");
+            assert_eq!((l.started_at_ms, l.passes, l.active), (old.started_at_ms + if over_before_the_exit { 1_020 } else { 1_000 }, 1, true));
+
+            // The next turn's own held message joins that one as before.
+            t.set_active_turn(false);
+            let held = TurnInput { from: MessageOrigin::user(), text: "held".into(), joins_turn: Some(l.turn_id) };
+            t.mark_turn_active_from(Some(held));
+            assert_eq!(t.ledger().unwrap().turn_id, l.turn_id);
+        }
+    }
+}
+
 #[test]
 fn a_one_shot_turn_whose_process_exits_cleanly_is_completed_and_any_other_exit_is_not() {
     let (t, clock, _) = ledger_tracker();
@@ -836,6 +872,8 @@ fn a_cli_pass_with_no_task_has_no_trigger() {
         provenance: None,
         next_turn: None,
         ledger: None,
+        stopped_by_agentmux: false,
+        process_gone: false,
         input_during_pass: false,
         cli_wake_pending: false,
         continuation_expected: false,
@@ -955,4 +993,27 @@ fn the_first_total_of_a_resumed_start_on_a_route_is_the_turns_cost_and_on_a_plan
     plan.end_pass(Some(pass(4.0)));
     assert!(plan.ledger().unwrap().cost_usd.abs() < 1e-9, "a plan's first total is its session's history");
     assert!(!TurnActivityTracker::first_total_is_history(false, false), "a fresh session has no history");
+}
+
+#[test]
+fn the_exit_of_a_process_after_its_turn_ended_does_not_relabel_it() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("go")));
+    t.mark_turn_active_from(Some(jekt()));
+    advance(&clock, 1_000);
+    t.set_active_turn(false);
+    assert!(t.ledger().unwrap().settle_until_ms.is_some());
+    advance(&clock, 60 * 60 * 1000);
+    t.note_agentmux_stop(true);
+    t.set_turn_exited(-1, false);
+    let l = t.ledger().unwrap();
+    assert_eq!(l.end, Some(TurnEnd::Completed), "it had ended an hour before");
+    assert_eq!(l.ended_at_ms, l.last_pass_ended_at_ms);
+}
+
+#[test]
+fn an_exit_agentmux_brought_about_is_logged_as_its_own_stop() {
+    assert_eq!(super::turn_log_words("ended: the process exited", true), "ended: AgentMux stopped the process");
+    assert_eq!(super::turn_log_words("ended: the process exited", false), "ended: the process exited");
+    assert_eq!(super::turn_log_words("ended", true), "ended");
 }

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! `agentmux.exe --configure-lan-firewall` and `--remove-lan-firewall`: the one elevated step that lets other computers
-//! reach AgentMux on Windows (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` 4.1). Both programs that answer the
+//! reach AgentMux on Windows (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` 4.1). Both programs that answer the
 //! flags use this crate: the desktop launcher and the headless `agentmux` command.
 //!
 //! Started by a person's first LAN enable, the installer's "Allow LAN access" task, the headless install and the
@@ -149,3 +149,8 @@ mod tests {
         assert_eq!(requested_ports(&args(&[TCP_PORTS_FLAG, "22,80,x,*,7380-7381,8000,8001,8002,8003,8004"])), vec![8000, 8001, 8002, 8003]);
     }
 }
+
+// This test binary must hold this checkout's code, not another clone's from
+// a shared target directory (`agentmux_common::checkout`).
+#[cfg(test)]
+agentmux_common::checkout_guard!();

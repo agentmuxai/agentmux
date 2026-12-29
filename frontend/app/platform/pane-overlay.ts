@@ -356,7 +356,7 @@ async function flushClip(): Promise<void> {
     // != 100%: black voids where the hole misses the overlay, and the pane
     // covering the overlay where the hole is too small (the "offset menus /
     // black spots / hidden" airspace bug — see
-    // docs/analysis/ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30.md).
+    // ANALYSIS_BROWSER_PANE_AIRSPACE_ARCHITECTURE_2026_05_30).
     // Mirror use-pane-rect-sync.ts::paneRect's `Math.round(v * dpr)` convention
     // EXACTLY so the hole and the pane HWND share rounding and never leave a
     // 1px seam. The intersection gate above stays in CSS px because the

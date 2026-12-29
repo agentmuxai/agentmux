@@ -9,7 +9,7 @@
  */
 
 import { afterEach, describe, expect, it } from "vitest";
-import { findScrollParent, revealDetail } from "./detail-reveal";
+import { findScrollParent, revealDetail, revealQuestion } from "./detail-reveal";
 
 const rect = (top: number, bottom: number): DOMRect =>
     ({ top, bottom, left: 0, right: 100, width: 100, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
@@ -73,5 +73,27 @@ describe("revealDetail", () => {
         const card = document.createElement("div");
         document.body.append(card, panel);
         expect(() => revealDetail(panel, card)).not.toThrow();
+    });
+});
+
+describe("revealQuestion", () => {
+    it("scrolls back to a question that opened above the view, with its card when both fit", () => {
+        const { pane, card, panel } = build({ pane: [0, 500], card: [-300, -250], panel: [-240, -60] });
+        pane.scrollTop = 1000;
+        revealQuestion(panel, card);
+        expect(pane.scrollTop).toBe(700);
+    });
+
+    it("shows the question's title when it and its card are taller than the view", () => {
+        const { pane, card, panel } = build({ pane: [0, 300], card: [-600, -550], panel: [-540, -200], offsetHeight: 300 });
+        pane.scrollTop = 1000;
+        revealQuestion(panel, card);
+        expect(pane.scrollTop).toBe(460);
+    });
+
+    it("still brings up one that hangs below", () => {
+        const { pane, card, panel } = build({ pane: [0, 500], card: [300, 350], panel: [360, 540] });
+        revealQuestion(panel, card);
+        expect(pane.scrollTop).toBe(40);
     });
 });

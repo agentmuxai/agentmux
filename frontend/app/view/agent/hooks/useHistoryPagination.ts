@@ -38,7 +38,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { noteTaskFrame } from "../../../agent-model/task-outcomes";
-import { parseHistoryLines, type ParsedHistory } from "../parseHistoryLines";
+import { parseHistoryLines, parseHistoryLinesInSlices, type ParsedHistory } from "../parseHistoryLines";
 import { historyPin, type TranscriptSettleLatch } from "../transcript-cursor";
 
 import type { DocumentState, FilterState, LogFn } from "../../../agent-model/types";
@@ -144,6 +144,10 @@ interface UseHistoryPagination {
     historyTotal: Accessor<number>;
     loadingOlder: Accessor<boolean>;
     loadOlder: () => Promise<void>;
+    /** The first read has not ended yet: nothing is known of what is earlier. */
+    opening: Accessor<boolean>;
+    /** The first read ended without the history. */
+    openFailed: Accessor<boolean>;
     /**
      * True when this pane mounted against a v2 snapshot whose `sourceBlockId`
      * names a DIFFERENT block, AND no `definitionId` was available to resolve
@@ -184,10 +188,11 @@ export const HISTORY_RETRY_MS = [1_000, 3_000, 8_000] as const;
 /**
  * Whether a failed history read is worth trying again: srv says "retry" while it
  * can't serve the read yet (an index being rebuilt, a transcript repaired after
- * store damage), and a timed-out request may simply have been slow.
+ * store damage), a timed-out request may simply have been slow, and one whose
+ * connection closed is read again on the next.
  */
 export function isRetriableHistoryError(reason: string): boolean {
-    return /\bretry\b|unavailable right now|timed? ?out/i.test(reason);
+    return /\bretry\b|unavailable right now|timed? ?out|^EC-LOST/i.test(reason);
 }
 
 const whenIdle = (): Promise<void> =>
@@ -260,6 +265,8 @@ export function useHistoryPagination(opts: UseHistoryPaginationOptions): UseHist
         historyTotal: s.historyTotal,
         loadingOlder: s.loadingOlder,
         loadOlder: () => loadOlder(opts, s),
+        opening: s.opening,
+        openFailed: s.openFailed,
         snapshotIsForeignBlock: s.snapshotIsForeignBlock,
     };
 }
@@ -271,6 +278,10 @@ interface HistoryState {
     setHistoryTotal: Setter<number>;
     loadingOlder: Accessor<boolean>;
     setLoadingOlder: Setter<boolean>;
+    opening: Accessor<boolean>;
+    setOpening: Setter<boolean>;
+    openFailed: Accessor<boolean>;
+    setOpenFailed: Setter<boolean>;
     snapshotIsForeignBlock: Accessor<boolean>;
     setSnapshotIsForeignBlock: Setter<boolean>;
     /** Older pages (a scroll-up's, and the background fill's) read and prepend one at a time, so each starts where the last one ended. */
@@ -279,6 +290,8 @@ interface HistoryState {
     gen?: string;
     /** Whether the context meter needs no more seeding. A first screen that held no call turns it on, so an older page that has one seeds it instead. */
     contextSeeded: boolean;
+    /** How often a remote pane has started over on another transcript: a page read before the last time is not of it. */
+    startOvers: number;
     /** False once the pane has closed: nothing is dispatched after that. */
     mounted: boolean;
     /** The background fill is running: it reads the lines a look back would. */
@@ -291,6 +304,8 @@ function createHistoryState(): HistoryState {
     const [historyOffset, setHistoryOffset] = createSignal(0);
     const [historyTotal, setHistoryTotal] = createSignal(0);
     const [loadingOlder, setLoadingOlder] = createSignal(false);
+    const [opening, setOpening] = createSignal(true);
+    const [openFailed, setOpenFailed] = createSignal(false);
     const [snapshotIsForeignBlock, setSnapshotIsForeignBlock] = createSignal(false);
     return {
         historyOffset,
@@ -299,10 +314,15 @@ function createHistoryState(): HistoryState {
         setHistoryTotal,
         loadingOlder,
         setLoadingOlder,
+        opening,
+        setOpening,
+        openFailed,
+        setOpenFailed,
         snapshotIsForeignBlock,
         setSnapshotIsForeignBlock,
         pageChain: Promise.resolve(),
         contextSeeded: true,
+        startOvers: 0,
         mounted: true,
         filling: false,
         sought: { ids: new Set() },
@@ -391,7 +411,7 @@ async function fetchOlderPage(
     opts: UseHistoryPaginationOptions,
     s: HistoryState,
     maxLines: number,
-    extra?: { expectGen?: string; tailBytes?: number; alignFloor?: number },
+    extra?: { expectGen?: string; tailBytes?: number; alignFloor?: number; unloadResults?: boolean },
 ): Promise<{ lines: number; bytes: number; nodes: number; trimmed: boolean } | null> {
     const currentOffset = s.historyOffset();
     if (currentOffset === 0) return null; // already at the beginning
@@ -426,13 +446,13 @@ async function fetchOlderPage(
     let lines = resp.lines ?? [];
     let stamps = resp.stamps;
 
-    // A page of the restore window parses apart from the rows below it, and a
-    // streamed run that straddled the seam would get two ids and show as two
-    // rows; the usual open parses the window whole. So the fill's page starts at
-    // a turn start (`alignFloor` is the window's lowest line): the lines before
-    // the first one wait for the next page, and a page with none reads further
-    // back until it has one. A page the byte budget cut was already placed at a
-    // turn start by srv, and the window's own top is as the usual open leaves it.
+    // An older page parses apart from the rows below it, and a streamed run that
+    // straddled the seam would get two ids and show as two rows, or a tool row
+    // would lose its command. So a page starts at a turn start (`alignFloor` is
+    // the lowest line it may read): the lines before the first one wait for the
+    // next page, and a page with none reads further back until it has one. A page
+    // the byte budget cut was already placed at a turn start by srv. The window's
+    // own top is as the usual open leaves it, and the file's first line needs no cut.
     if (extra?.alignFloor !== undefined && !trimmed) {
         let first = lines.findIndex(startsAtTurn);
         while (first < 0 && readStart > extra.alignFloor) {
@@ -444,14 +464,15 @@ async function fetchOlderPage(
             readStart -= more;
             first = lines.findIndex(startsAtTurn);
         }
-        if (first > 0) {
+        if (first > 0 && readStart > 0) {
             lines = lines.slice(first);
             stamps = stamps?.slice(first);
             readStart += first;
         }
     }
 
-    const parsed = parseHistoryLines(lines, opts.outputFormat(), opts.agentName?.(), stamps, parseOptsAt(opts, resp, readStart));
+    const parsed = await parseHistoryLinesInSlices(lines, opts.outputFormat(), opts.agentName?.(), stamps, parseOptsAt(opts, resp, readStart));
+    if (!s.mounted) return null;
     const newNodes = parsed.nodes;
     if (newNodes.length > 0) {
         // batch() ensures HistoryLoaded's documentAtom write is not a
@@ -463,7 +484,7 @@ async function fetchOlderPage(
         // (SPEC_REPLACECHILD_CRASH_FULL_ANALYSIS_AND_FIX_2026-06-06.md §3.2)
         // The fill's rows are above the screen and collapsed: their results
         // would unload in the next pass, so they arrive unloaded.
-        batch(() => opts.model.dispatchDoc({ type: "HistoryLoaded", nodes: newNodes, unloadResults: extra?.alignFloor !== undefined }));
+        batch(() => opts.model.dispatchDoc({ type: "HistoryLoaded", nodes: newNodes, unloadResults: extra?.unloadResults === true }));
     }
     if (!s.contextSeeded && (parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0)) {
         s.contextSeeded = true;
@@ -488,7 +509,10 @@ async function loadOlder(opts: UseHistoryPaginationOptions, s: HistoryState): Pr
 
     s.setLoadingOlder(true);
     try {
-        const page = await exclusive(s, () => fetchOlderPage(opts, s, OLDER_PAGE_LINES));
+        // Turn starts can be told only in Claude's format; in another, the page is read as asked. A turn is
+        // looked for up to a restore window back, so one with no start in reach can't pull in the whole file.
+        const alignFloor = opts.outputFormat() === CLAUDE_FORMAT ? Math.max(0, s.historyOffset() - RESTORE_WINDOW_LINES) : undefined;
+        const page = await exclusive(s, () => fetchOlderPage(opts, s, OLDER_PAGE_LINES, { alignFloor }));
         if (page && page.nodes > 0) noteOlderHistoryLoaded(opts.blockId);
         opts.log("history", `loaded ${page?.nodes ?? 0} older messages (offset ${s.historyOffset()})`);
     } catch (err: any) {
@@ -521,7 +545,17 @@ function startInitialLoad(opts: UseHistoryPaginationOptions, s: HistoryState): v
     // replaceChild quick-win).
     opts.model.dispatchPane({ type: "InitStart" });
     markAgentOpen(opts.blockId, "history_start");
-    void (opts.remote ? openRemoteHistory(opts, s, opts.remote) : openHistory(opts, s));
+    if (opts.remote) onCleanup(followStartOvers(s, opts.remote));
+    const opened = opts.remote ? openRemoteHistory(opts, s, opts.remote) : openHistory(opts, s);
+    void opened.finally(() => s.setOpening(false));
+}
+
+/** The feed moved to another transcript: scrolling up reads from where the pane's copy of that one starts. */
+function followStartOvers(s: HistoryState, remote: RemotePaneSource): () => void {
+    return remote.onStartOver((from) => {
+        s.startOvers++;
+        s.setHistoryOffset(from);
+    });
 }
 
 /**
@@ -539,24 +573,28 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
         const parsed = parseHistoryLines(page.lines, opts.outputFormat(), opts.agentName?.(), undefined, remoteParseOpts(opts, page));
         if (parsed.nodes.length > 0) batch(() => opts.model.dispatchDoc({ type: "HistoryLoaded", nodes: parsed.nodes }));
         const next = page.from_line + page.lines.length;
+        // Before settling: that lets the held events through at once, and one of them may start the pane over.
+        s.setHistoryOffset(page.from_line);
+        s.setHistoryTotal(next);
         // Live lines follow on from the last one shown. A feed that never connected says nothing: they join at the first.
         opts.transcriptSettle?.settle(page.gen ? { stream: remote.stream, gen: page.gen, next } : null);
         seedContextFromHistory(opts.model, parsed);
         s.contextSeeded = !!parsed.lastContext || Object.keys(parsed.reportedContextWindows).length > 0;
-        s.setHistoryOffset(page.from_line);
-        s.setHistoryTotal(next);
         nameRowsFromBelow(opts, s, parsed.nodes, page.from_line, page.gen);
         opts.log("history", `remote: ${parsed.nodes.length} nodes from lines [${page.from_line}, ${next}) of ${remote.stream}`);
         opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
         opts.onHistoryReady?.();
     } catch (err: any) {
-        if (s.mounted) failHistoryLoad(opts, err?.message ?? String(err));
+        if (s.mounted) failHistoryLoad(opts, s, err?.message ?? String(err));
     }
 }
 
 /** A remote pane's page above what it shows. None: it shows the start, as far as it can be read. */
 async function fetchOlderRemotePage(opts: UseHistoryPaginationOptions, s: HistoryState, remote: RemotePaneSource, maxLines: number) {
+    const startOvers = s.startOvers;
     const page = await remote.older(s.historyOffset(), maxLines);
+    // Read for a transcript the pane has left since: neither its lines nor its end are this one's.
+    if (s.startOvers !== startOvers) return null;
     if (!page || page.lines.length === 0) {
         s.setHistoryOffset(0);
         return null;
@@ -779,7 +817,7 @@ async function fillRest(opts: UseHistoryPaginationOptions, s: HistoryState, gen:
         page: async (maxLines) => {
             try {
                 const budget = Number.isFinite(plan.budgetBytes) ? Math.max(1, plan.budgetBytes - fillBytes) : undefined;
-                const read = () => exclusive(s, () => fetchOlderPage(opts, s, maxLines, { expectGen: gen, tailBytes: budget, alignFloor: plan.floorLine }));
+                const read = () => exclusive(s, () => fetchOlderPage(opts, s, maxLines, { expectGen: gen, tailBytes: budget, alignFloor: plan.floorLine, unloadResults: true }));
                 // A hidden pane's page can wait behind other panes' pages: by its turn the pane may have been shown and scrolled
                 // up, or the person may be typing, and a prepend then would move what they read. The loop looks again instead.
                 let held = false;
@@ -913,7 +951,8 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     // fields and returns the window).
     const readStart = typeof rangeResp.offset === "number" ? rangeResp.offset : windowStart;
     markAgentOpen(opts.blockId, "history_read", { history_lines: rangeResp.lines?.length ?? 0 });
-    const parsed = parseHistoryLines(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, readStart));
+    const parsed = await parseHistoryLinesInSlices(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, readStart));
+    if (!s.mounted) return;
     const { nodes } = parsed;
     markAgentOpen(opts.blockId, "parsed");
     batch(() => opts.model.dispatchDoc({ type: "HistoryRestored", fromSnapshot: true, nodes }));
@@ -923,7 +962,7 @@ async function restoreV2Snapshot(opts: UseHistoryPaginationOptions, s: HistorySt
     // Hydrate the composer strip's context meter from the
     // resumed conversation's last main-agent call instead of
     // leaving it blank until the first live turn — see
-    // docs/plans/PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.md.
+    // PLAN_PANE_REOPEN_SESSION_RESUME_AND_STATS_BAR_2026_07_10.
     seedContextFromHistory(opts.model, parsed);
     // Apply DocumentState + pane overlay via caller callback.
     applySnapshotOverlay(opts, snapshot);
@@ -1051,7 +1090,8 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
             if (!s.mounted) return;
             markAgentOpen(opts.blockId, "history_read", { history_lines: rangeResp.lines?.length ?? 0 });
 
-            const parsed = parseHistoryLines(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, rangeResp.offset ?? offset));
+            const parsed = await parseHistoryLinesInSlices(rangeResp.lines ?? [], opts.outputFormat(), opts.agentName?.(), rangeResp.stamps, parseOptsAt(opts, rangeResp, rangeResp.offset ?? offset));
+            if (!s.mounted) return;
             const { nodes } = parsed;
             markAgentOpen(opts.blockId, "parsed");
             if (nodes.length > 0) {
@@ -1090,14 +1130,15 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
                 if (!s.mounted) return;
                 continue;
             }
-            failHistoryLoad(opts, reason);
+            failHistoryLoad(opts, s, reason);
             return;
         }
     }
 }
 
 /** Give up on the history: the pane opens empty and can still send. */
-function failHistoryLoad(opts: UseHistoryPaginationOptions, reason: string): void {
+function failHistoryLoad(opts: UseHistoryPaginationOptions, s: HistoryState, reason: string): void {
+    s.setOpenFailed(true);
     // Non-fatal — fresh session or backend not ready yet.
     // Surface the failure to the reducer so it can gate
     // turn-start and the UI can render an error state, then

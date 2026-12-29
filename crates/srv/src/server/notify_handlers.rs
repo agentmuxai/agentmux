@@ -506,7 +506,13 @@ pub(crate) async fn notify_ack(
     p: NotifyAckParams,
 ) -> Result<NotifyAckResult, String> {
     let kept = match p.action.as_deref() {
-        Some(action @ ("keep" | "now")) => press_from_toast(state, r, &p.id, action, p.proof.as_deref()),
+        // Off the async workers: a veto can wait for another program that holds the database.
+        Some(action @ ("keep" | "now")) => {
+            let (state, r, id, action, proof) = (state.clone(), r.clone(), p.id.clone(), action.to_string(), p.proof.clone());
+            tokio::task::spawn_blocking(move || press_from_toast(&state, &r, &id, &action, proof.as_deref()))
+                .await
+                .map_err(|e| format!("notify.ack: {e}"))?
+        }
         _ => None,
     };
     // A button is not a click on the body: it must not raise a window.

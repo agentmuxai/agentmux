@@ -26,6 +26,8 @@
 // This binary must hold this checkout's code (`agentmux_common::checkout`).
 agentmux_common::checkout_guard!();
 
+mod own_files;
+
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
@@ -48,6 +50,7 @@ async fn declared_background_invocation_detaches_into_its_own_session() {
     let b64_cmd = b64("sleep 5");
 
     let mut child = tokio::process::Command::new(bin)
+        .envs(own_files::vars())
         .args([
             "exec",
             "--tool-id=test-session-detach-bg",
@@ -118,6 +121,7 @@ async fn ordinary_invocation_does_not_detach_its_session() {
     let b64_cmd = b64(&format!(": > '{}'; sleep 5", started.display()));
 
     let mut child = tokio::process::Command::new(bin)
+        .envs(own_files::vars())
         .args(["exec", "--tool-id=test-session-detach-fg", &format!("--b64-cmd={b64_cmd}")])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -143,4 +147,5 @@ async fn ordinary_invocation_does_not_detach_its_session() {
     let _ = child.kill().await;
     let _ = child.wait().await;
     let _ = std::fs::remove_file(&started);
+    own_files::assert_used();
 }

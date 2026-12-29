@@ -24,6 +24,9 @@ use crate::backend::storage::store::Store;
 /// The pass exchanges a large file only once no conversation has been written for this long (`Options::quiet_ms`).
 const QUIET_BEFORE_LARGE_SWAP_MS: i64 = 30_000;
 
+/// The pass never exchanges a whole file over this while the server runs (`Options::max_running_swap`).
+const MAX_RUNNING_SWAP_BYTES: i64 = 64 << 20;
+
 /// How often it is said that large files wait for a quiet store: on a busy machine that can be days.
 const SAY_WAITING_EVERY_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -147,6 +150,11 @@ pub struct Summary {
     pub swap_bytes: i64,
     /// The longest a single swap held (or waited for) the store's writer this pass, in ms.
     pub swap_hold_max_ms: u64,
+    /// Recorded as compact without a rewrite, which would have given back little.
+    pub kept: usize,
+    /// Worth rewriting but too large to exchange while the server runs. Not counted against `settled`: each was read
+    /// and checked, and is in the store whole.
+    pub too_large: usize,
     /// The swaps that went over `hold_budget_ms`; `over_budget_zones` names the first of them.
     pub swap_holds_over_budget: usize,
     pub over_budget_zones: Vec<String>,
@@ -187,6 +195,8 @@ pub fn summarize(reports: &[Report], dry_run: bool, hold_budget_ms: u64) -> Summ
             Outcome::PlanMismatch | Outcome::OverCap => s.stale += 1,
             Outcome::Busy => s.busy += 1,
             Outcome::Deferred => s.deferred += 1,
+            Outcome::Kept => s.kept += 1,
+            Outcome::TooLarge => s.too_large += 1,
             Outcome::Failed(_) => s.failed += 1,
             Outcome::Stopped => s.stopped += 1,
         }
@@ -220,7 +230,12 @@ pub fn pass_global(policy: &Policy, stop: &AtomicBool) -> Option<Summary> {
         return None;
     }
     let global = crate::backend::agent_session::global_transcript_store()?;
-    let opts = Options { dry_run: policy.dry_run, quiet_ms: QUIET_BEFORE_LARGE_SWAP_MS, ..Options::default() };
+    let opts = Options {
+        dry_run: policy.dry_run,
+        quiet_ms: QUIET_BEFORE_LARGE_SWAP_MS,
+        max_running_swap: MAX_RUNNING_SWAP_BYTES,
+        ..Options::default()
+    };
     let reports = migrate_all(global, "agent:", &opts, stop);
     for r in &reports {
         if let Outcome::Failed(why) = &r.outcome {

@@ -54,13 +54,18 @@ vi.mock("../../../agent-model/task-outcomes", async (original) => ({
 vi.mock("../parseHistoryLines", async (original) => {
     const actual = await original<typeof import("../parseHistoryLines")>();
     hub.actualParse = actual.parseHistoryLines as never;
-    return { ...actual, parseHistoryLines: (...args: unknown[]) => hub.parse(...args) };
+    return {
+        ...actual,
+        parseHistoryLines: (...args: unknown[]) => hub.parse(...args),
+        parseHistoryLinesInSlices: async (...args: unknown[]) => hub.parse(...args),
+    };
 });
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { setLastInputForTests } from "@/app/store/last-input";
 import { sleep } from "@/util/util";
 import { __resetOpenTailForTests } from "./open-tail";
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import { isRetriableHistoryError, useHistoryPagination } from "./useHistoryPagination";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
@@ -161,10 +166,11 @@ afterEach(() => {
 });
 
 describe("isRetriableHistoryError", () => {
-    it("retries what srv says to retry, an unavailable index and a timeout, and nothing else", () => {
+    it("retries what srv says to retry, an unavailable index, a timeout and a closed connection, and nothing else", () => {
         expect(isRetriableHistoryError("please retry")).toBe(true);
         expect(isRetriableHistoryError("history is unavailable right now")).toBe(true);
         expect(isRetriableHistoryError("request timed out")).toBe(true);
+        expect(isRetriableHistoryError(CONNECTION_LOST)).toBe(true);
         expect(isRetriableHistoryError("no such file")).toBe(false);
     });
 });
@@ -389,6 +395,28 @@ describe("a history read that fails", () => {
         waiting.unmount();
         await vi.advanceTimersByTimeAsync(10_000);
         expect(vi.mocked(RpcApi.BlockfileLineCountCommand)).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("whether the first read has ended", () => {
+    it("is still opening until the history is there, and an offset of 0 says nothing before that", async () => {
+        count(500);
+        range();
+        const m = mount();
+        expect(m.hook.opening()).toBe(true);
+        expect(m.hook.historyOffset()).toBe(0);
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(false);
+        expect(m.hook.historyOffset()).toBe(300);
+    });
+
+    it("says when it ended without the history", async () => {
+        vi.mocked(RpcApi.BlockfileLineCountCommand).mockRejectedValue(new Error("no such block"));
+        const m = mount();
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(true);
     });
 });
 
@@ -1210,6 +1238,7 @@ describe("a remote pane (SPEC_REMOTE_PANES phase 2)", () => {
         stream: "r:c1:korp",
         open: vi.fn(async () => first),
         older: vi.fn(async () => pages.shift() ?? null),
+        onStartOver: (_fn: (from: number) => void) => () => {},
     });
 
     it("opens on its feed's newest lines and reads nothing of this block", async () => {
@@ -1244,6 +1273,46 @@ describe("a remote pane (SPEC_REMOTE_PANES phase 2)", () => {
         await flush();
         expect(m.settled).toEqual([null]);
         expect(m.paneEvents.at(-1)).toMatchObject({ type: "InitFailed", reason: "That computer isn't paired here." });
+    });
+
+    /** `remote`, with a way to say the feed's transcript started over at a line. */
+    const restartable = (first: { gen: string; from_line: number; lines: string[] }) => {
+        const listeners = new Set<(from: number) => void>();
+        return {
+            ...remote(first),
+            onStartOver: (fn: (from: number) => void) => (listeners.add(fn), () => listeners.delete(fn)),
+            startOver: (from: number) => listeners.forEach((fn) => fn(from)),
+        };
+    };
+
+    it("scrolls up from where a new transcript starts, and drops an older page still on its way from the old one", async () => {
+        const source = restartable({ gen: "g1", from_line: 0, lines: [user("a")] });
+        const m = mount({ remote: source });
+        await flush();
+        await m.hook.loadOlder();
+        expect(source.older).not.toHaveBeenCalled();
+
+        source.startOver(900);
+        expect(m.hook.historyOffset()).toBe(900);
+        let answer!: (page: unknown) => void;
+        source.older.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const loading = m.hook.loadOlder();
+        await flush();
+        expect(source.older).toHaveBeenLastCalledWith(900, 2000);
+        source.startOver(300);
+        const dispatched = m.docEvents.length;
+        answer(null);
+        await loading;
+        expect(m.hook.historyOffset()).toBe(300);
+        expect(m.docEvents).toHaveLength(dispatched);
+    });
+
+    it("keeps a new transcript the feed had waiting when the history settled", async () => {
+        const source = restartable({ gen: "g1", from_line: 40, lines: [user("a")] });
+        // Settling lets the held events through at once, the start-over among them.
+        const m = mount({ remote: source, transcriptSettle: { settle: () => source.startOver(700) } });
+        await flush();
+        expect(m.hook.historyOffset()).toBe(700);
     });
 
     it("scrolls up through its feed's older pages, and stops when there are none", async () => {

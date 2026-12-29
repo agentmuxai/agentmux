@@ -84,6 +84,15 @@ fn persist_oauth_direct_account(
         created_at: now,
         updated_at: now,
     };
+    // A new sign-in, maybe of someone else: unless it reports an address (a user name is not one), none from before stays.
+    let reports_address = account.context.get("email").and_then(|e| e.as_str()).is_some_and(|e| e.contains('@'));
+    if !reports_address {
+        for store in [mstore, identity_store] {
+            if let Err(e) = store.identity_forget_address(account_id) {
+                tracing::warn!(target: "identity", account_id, error = %e, "auth success (direct-account): old address not removed");
+            }
+        }
+    }
     // identity_upsert_with_mirror — reagentx P0 review on PR #2632: this
     // is THE primary OAuth account-creation path (auth.start), so without
     // the mirror write every newly-OAuth'd account had no fallback entry
@@ -236,6 +245,27 @@ mod tests {
                 acct.context.get("email").is_none(),
                 "blank email {email:?} must not create the key"
             );
+        }
+    }
+
+    // A user name is not an address: a sign-in that reports only one must not keep the address typed before it.
+    #[test]
+    fn a_new_sign_in_naming_only_a_user_drops_the_typed_address() {
+        let mstore = Arc::new(Store::open_in_memory().unwrap());
+        let identity_store = Arc::new(Store::open_in_memory().unwrap());
+        let broker = Arc::new(crate::backend::mps::Broker::new());
+        let sign_in = |user: &str| {
+            persist_oauth_direct_account(&mstore, &identity_store, &broker, "acc-1", "copilot", Some("/dir"), "sess", Some(user))
+        };
+        sign_in("octo-old");
+        mstore.identity_set_typed_address_with_mirror(&identity_store, "acc-1", Some(("old@example.com", None))).unwrap();
+
+        sign_in("octo-new");
+
+        for store in [&mstore, &identity_store] {
+            let context = store.identity_get("acc-1").unwrap().expect("account row").context;
+            assert_eq!(context["email"], "octo-new");
+            assert!(context.get("typed_email").is_none(), "{context}");
         }
     }
 

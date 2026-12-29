@@ -19,24 +19,24 @@ fn text(agent: &str) -> String {
     Note::new(agent, false, 35, &[48288], "waiting on the build").wire()
 }
 
-fn starpower() -> Vec<LanInstance> {
-    vec![peer("starpower", "stable", &["Wren", "Pulp"]), peer("charlie", "stable", &["Maricon"])]
+fn stockroom() -> Vec<LanInstance> {
+    vec![peer("stockroom", "stable", &["Wren", "Pulp"]), peer("chamber", "stable", &["Maricon"])]
 }
 
 /// Guarantee c: a note is accepted only from the machine that hosts the named worker, proven and approved.
 #[test]
 fn a_note_is_accepted_only_from_the_machine_that_hosts_the_worker_when_proven_and_approved() {
-    let peers = starpower();
-    let from = sent_by("starpower", "stable");
+    let peers = stockroom();
+    let from = sent_by("stockroom", "stable");
     match judge(&text("Wren"), &from, Some(true), true, &peers) {
-        Verdict::Accept { note, machine } => assert_eq!((note.agent.as_str(), machine.as_str(), note.minutes), ("Wren", "starpower", 35)),
+        Verdict::Accept { note, machine } => assert_eq!((note.agent.as_str(), machine.as_str(), note.minutes), ("Wren", "stockroom", 35)),
         other => panic!("{other:?}"),
     }
     assert!(matches!(judge(&text("Wren"), &from, None, true, &peers), Verdict::Refuse(_)), "nothing proven");
     assert!(matches!(judge(&text("Wren"), &from, Some(false), true, &peers), Verdict::Refuse(_)), "a signature that failed");
     assert!(matches!(judge(&text("Wren"), &from, Some(true), false, &peers), Verdict::Refuse(_)), "a new or revoked install");
-    // The worker is on another machine: charlie's sender key cannot speak for starpower's agent.
-    let other = sent_by("charlie", "stable");
+    // The worker is on another machine: chamber's sender key cannot speak for stockroom's agent.
+    let other = sent_by("chamber", "stable");
     assert!(matches!(judge(&text("Wren"), &other, Some(true), true, &peers), Verdict::Refuse(_)), "a note about another machine's agent");
     assert!(matches!(judge(&text("Maricon"), &other, Some(true), true, &peers), Verdict::Accept { .. }), "its own agent is fine");
     // A sender that is no listed peer.
@@ -50,9 +50,9 @@ fn a_note_is_accepted_only_from_the_machine_that_hosts_the_worker_when_proven_an
 /// is delivered as it was.
 #[test]
 fn every_other_jekt_goes_on_as_it_did() {
-    let peers = starpower();
-    assert_eq!(judge("hello", &sent_by("starpower", "stable"), Some(true), true, &peers), Verdict::Ordinary);
-    assert_eq!(judge("Swarm broadcast from starpower, sent by its operator to 1 agent:\n\nhi", &sent_by("starpower", "stable"), Some(true), true, &peers), Verdict::Ordinary);
+    let peers = stockroom();
+    assert_eq!(judge("hello", &sent_by("stockroom", "stable"), Some(true), true, &peers), Verdict::Ordinary);
+    assert_eq!(judge("Swarm broadcast from stockroom, sent by its operator to 1 agent:\n\nhi", &sent_by("stockroom", "stable"), Some(true), true, &peers), Verdict::Ordinary);
     // An agent that writes the words is delivered, under its own marker and trust line, as a message from that agent.
     assert_eq!(judge(&text("Wren"), "wren", Some(true), true, &peers), Verdict::Ordinary);
     assert_eq!(judge(&text("Wren"), "swarm", Some(true), true, &peers), Verdict::Ordinary, "not the shape of a machine's sender name");
@@ -62,12 +62,12 @@ fn every_other_jekt_goes_on_as_it_did() {
 /// Guarantee e: the sending side picks exactly one listed peer, never guesses.
 #[test]
 fn a_lead_is_sent_to_only_when_one_peer_of_that_name_lists_it() {
-    let peers = vec![peer("narko", "stable", &["AgentY", "AgentX"]), peer("charlie", "stable", &["Maricon"]), peer("charlie", "dev", &["Maricon"])];
-    assert_eq!(peer_for(&peers, "agenty", "NARKO").unwrap().channel, "stable", "any case");
-    assert!(peer_for(&peers, "AgentY", "starpower").is_err(), "a machine this one has not seen");
-    assert!(peer_for(&peers, "Clare", "narko").is_err(), "a machine that does not list the lead");
-    assert!(peer_for(&peers, "Maricon", "charlie").is_err(), "two peers list it: the seat has to say which");
-    assert!(peer_for(&[], "AgentY", "narko").is_err());
+    let peers = vec![peer("niche", "stable", &["AgentY", "AgentX"]), peer("chamber", "stable", &["Maricon"]), peer("chamber", "dev", &["Maricon"])];
+    assert_eq!(peer_for(&peers, "agenty", "NICHE").unwrap().channel, "stable", "any case");
+    assert!(peer_for(&peers, "AgentY", "stockroom").is_err(), "a machine this one has not seen");
+    assert!(peer_for(&peers, "Clare", "niche").is_err(), "a machine that does not list the lead");
+    assert!(peer_for(&peers, "Maricon", "chamber").is_err(), "two peers list it: the seat has to say which");
+    assert!(peer_for(&[], "AgentY", "niche").is_err());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn a_taken_note_cannot_be_replayed_and_a_refused_one_leaves_its_id_free() {
     let now = agentmux_common::time::now_secs();
     // Signed now, not before this process started: a message from before it is not counted verified (`replay`).
     let signed = |id: &str| InjectionRequest {
-        source_agent: Some("swarm-starpower-00000001".into()),
+        source_agent: Some("swarm-stockroom-00000001".into()),
         request_id: Some(id.into()),
         lan_sig: Some("sig".into()),
         lan_verified: Some(true),
@@ -102,7 +102,7 @@ fn a_taken_note_cannot_be_replayed_and_a_refused_one_leaves_its_id_free() {
     let mut copy = signed("quiet-note-taken");
     let _second = replay::reserve(&mut copy, now);
     assert_eq!(copy.lan_verified, Some(false), "a copy of a taken note no longer verifies");
-    assert!(matches!(judge(&text("Wren"), "swarm-starpower-00000001", copy.lan_verified, true, &starpower()), Verdict::Refuse(_)));
+    assert!(matches!(judge(&text("Wren"), "swarm-stockroom-00000001", copy.lan_verified, true, &stockroom()), Verdict::Refuse(_)));
 
     let mut once = signed("quiet-note-refused");
     let mut claim = replay::reserve(&mut once, now);
@@ -118,12 +118,12 @@ fn a_taken_note_cannot_be_replayed_and_a_refused_one_leaves_its_id_free() {
 #[test]
 fn notes_past_the_limit_are_one_held_line_that_each_next_one_replaces() {
     let n = Note::new("Wren", false, 35, &[1], "");
-    let (block, sender) = ("pane-quiet-fold-test", "swarm-starpower-00000001");
-    place(block, sender, "starpower", 5, &n, Admit::Fold { more: 1 });
-    place(block, sender, "starpower", 6, &n, Admit::Fold { more: 2 });
+    let (block, sender) = ("pane-quiet-fold-test", "swarm-stockroom-00000001");
+    place(block, sender, "stockroom", 5, &n, Admit::Fold { more: 1 });
+    place(block, sender, "stockroom", 6, &n, Admit::Fold { more: 2 });
     let (turn, _) = crate::backend::reactive::held_notes::attach(block, "hello");
     assert_eq!(turn.matches("more quiet note").count(), 1, "{turn}");
-    assert!(turn.contains("2 more quiet notes from starpower in the last hour"), "{turn}");
+    assert!(turn.contains("2 more quiet notes from stockroom in the last hour"), "{turn}");
     assert!(!turn.contains("1 more quiet note "), "{turn}");
 }
 
@@ -143,12 +143,12 @@ async fn a_signed_note_from_a_new_machine_is_taken_through_first_contact_with_it
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
     use super::super::reactive::replay;
     let state = crate::server::tests::test_state();
-    let (_sdir, sender_wan) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender_wan) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     state.mstore.set_wan_identity(receiver.clone());
-    let installed = sender_wan.instance_ensure("starpower").unwrap();
+    let installed = sender_wan.instance_ensure("stockroom").unwrap();
     receiver.agent_instance_pin_get_or_set("clare", "stable", &installed.instance_id, &installed.host_hint, agentmux_common::time::now_secs()).unwrap();
-    let sender = lan::instance_sender_id("starpower", "stable");
+    let sender = lan::instance_sender_id("stockroom", "stable");
     let (public, private) = generate_lan_keypair([5u8; 32]);
     let now = agentmux_common::time::now_secs();
     let cert = WanKeyRecord::certify(&installed.private_key, &sender, "lan", &public, &installed.host_hint, now).unwrap();
@@ -158,7 +158,7 @@ async fn a_signed_note_from_a_new_machine_is_taken_through_first_contact_with_it
     assert!(state.mstore.lan_peer_pubkey_pin_since(&sender).unwrap().is_none(), "never heard from");
     let (lead, block) = ("quiet-lead-e2e", "block-quiet-lead-e2e");
     state.reactive_handler.register_agent(lead, block, None).unwrap();
-    let mut peers = vec![peer("starpower", "stable", &["Wren"])];
+    let mut peers = vec![peer("stockroom", "stable", &["Wren"])];
     peers[0].address = "192.0.2.77".into();
 
     let signed = |id: &str, text: &str| {
@@ -176,7 +176,7 @@ async fn a_signed_note_from_a_new_machine_is_taken_through_first_contact_with_it
     drop(claim);
     let (turn, _) = crate::backend::reactive::held_notes::attach(block, "hello");
     assert!(turn.contains("[BULLETIN:FROM=") && turn.contains("TRUST=lan-verified INSTANCE_STATUS=approved"), "{turn}");
-    assert!(turn.contains("Your agent Wren (on starpower) has been quiet for 35 min on #48288. It is idle."), "{turn}");
+    assert!(turn.contains("Your agent Wren (on stockroom) has been quiet for 35 min on #48288. It is idle."), "{turn}");
     assert!(!turn.contains("[AgentMux]") && !turn.contains("AGENTMUX-QUOTED"), "{turn}");
 
     // The same signed note again is a copy: it no longer verifies, and nothing is held.
@@ -197,8 +197,8 @@ async fn a_signed_note_from_a_new_machine_is_taken_through_first_contact_with_it
 /// A worker whose definition name is not a route name is found among the agents its machine lists.
 #[test]
 fn a_worker_with_a_display_name_is_found_by_its_route_name() {
-    let peers = vec![peer("starpower", "stable", &["Loap-3"])];
-    let from = sent_by("starpower", "stable");
+    let peers = vec![peer("stockroom", "stable", &["Loap-3"])];
+    let from = sent_by("stockroom", "stable");
     let note = Note::new("Loap #3", false, 35, &[48288], "").wire();
     assert!(matches!(judge(&note, &from, Some(true), true, &peers), Verdict::Accept { .. }));
 }
@@ -207,7 +207,7 @@ fn a_worker_with_a_display_name_is_found_by_its_route_name() {
 #[test]
 fn a_worker_with_a_64_character_route_name_is_accepted() {
     let long = "w".repeat(64);
-    let peers = vec![peer("starpower", "stable", &[long.as_str()])];
+    let peers = vec![peer("stockroom", "stable", &[long.as_str()])];
     let note = Note::new(&long, false, 35, &[48288], "").wire();
-    assert!(matches!(judge(&note, &sent_by("starpower", "stable"), Some(true), true, &peers), Verdict::Accept { .. }));
+    assert!(matches!(judge(&note, &sent_by("stockroom", "stable"), Some(true), true, &peers), Verdict::Accept { .. }));
 }

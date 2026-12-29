@@ -21,6 +21,8 @@
 //! program, which also leaves the usual prefix free for a person who starts their own tmux
 //! inside ours.
 
+use agentmux_remote::locale::UTF8_CTYPE_SH;
+
 use super::version::Version;
 
 /// The `TERM` a pane's pty is given, which is also the tmux server's `default-terminal` (the
@@ -36,6 +38,16 @@ pub const SESSION_NAME_MAX: usize = 64;
 /// options and keep their default second prefix; setting an option the server does not know would
 /// make that command fail and could take the client down with it.
 pub const PREFIX2_MIN: (u32, u32) = (3, 1);
+
+/// What Windows' console answers when tmux asks what the terminal is (`ESC [ c`). Windows' ssh can
+/// hand the console tmux's opening output twice, so one question gets this answer twice. tmux takes
+/// the first; from 3.3 on it types a second one into the pane's program. Naming the sequence a user
+/// key, with nothing bound to it, makes tmux drop it instead.
+pub const CONSOLE_DA_ANSWER: &str = "\x1b[?1;0c";
+
+/// The oldest tmux given that user key. `user-keys` is older, but a server that cannot set it would
+/// fail the whole attach command, so older servers are left as they were.
+pub const USER_KEYS_MIN: (u32, u32) = (3, 0);
 
 /// A session name tmux will be given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +112,14 @@ pub fn attach_argv(name: &SessionName, term: &str, version: Version) -> Vec<Stri
             option.1.to_string(),
         ]);
     }
+    if version.at_least(USER_KEYS_MIN.0, USER_KEYS_MIN.1) {
+        commands.push(
+            ["set-option", "-s", "user-keys[0]", CONSOLE_DA_ANSWER]
+                .iter()
+                .map(|w| w.to_string())
+                .collect(),
+        );
+    }
     // The history limit is a session option tmux copies to each window as it is created, so it is
     // set as the global default before the first one exists.
     commands.push(
@@ -159,11 +179,35 @@ pub fn attach_words(name: &SessionName, term: &str, version: Version) -> Vec<Str
     words
 }
 
+/// [`attach_words`] behind a POSIX shell that gives a far machine with no locale a UTF-8 character set
+/// ([`UTF8_CTYPE_SH`]) before it becomes the tmux `program`: the server this starts hands it to the session's shell.
+/// Returns the command and its arguments, as `ssh::launch` takes them.
+pub fn with_utf8_ctype(program: &str, words: Vec<String>) -> (&'static str, Vec<String>) {
+    let script = format!("{UTF8_CTYPE_SH}; exec \"$0\" \"$@\"");
+    let mut args = vec!["-c".to_string(), script, program.to_string()];
+    args.extend(words);
+    ("sh", args)
+}
+
 /// The words that end a pane's session (`kill-session`), run over a short ssh command when the
 /// pane closes (§4.4). A session already gone is not an error worth acting on.
 pub fn kill_session_argv(name: &SessionName) -> Vec<String> {
     let mut args = words(&["kill-session", "-t"]);
     args.push(name.as_str().to_string());
+    args
+}
+
+/// What [`end_detached_argv`] prints when it left the session alone.
+pub const STILL_ATTACHED: &str = "attached";
+
+/// Ends the session unless a client is attached to it, in one step on the server; then it prints [`STILL_ATTACHED`]. The name
+/// is letters, digits, `-` and `_` only ([`SessionName`]), so it is safe inside tmux's own command strings.
+pub fn end_detached_argv(name: &SessionName) -> Vec<String> {
+    let name = name.as_str();
+    // `has-session` first: for a session that is gone, tmux works the format out on another one.
+    let keep = format!("has-session -t {name} ; display-message -p {STILL_ATTACHED}");
+    let mut args = words(&["if-shell", "-F", "-t"]);
+    args.extend(words(&[&format!("{name}:"), "#{session_attached}", &keep, &format!("kill-session -t {name}")]));
     args
 }
 

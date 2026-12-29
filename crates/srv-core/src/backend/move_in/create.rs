@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::backend::rpc_types::{AgentDefineResult, CommandAgentDefineData};
 
+use crate::backend::agent_folders;
 use super::domains::{normalise, Domain, DomainState, SessionRef};
 use super::team::{Instruction, ProposedAgent, TeamState};
 
@@ -118,6 +119,16 @@ pub fn holds(ready: &ReadyState, proposed_id: &str) -> bool {
     ready.agents.iter().chain(&ready.removed).any(|agent| agent.proposed_id == proposed_id)
 }
 
+/// Of the agents a create could not make, those still wanted: not made since, and, when there is a team, still
+/// ticked in it. One the person unticked, or whose proposal is gone from a team proposed again, is not wanted.
+pub fn still_failed(failures: Vec<CreateFailure>, ready: Option<&ReadyState>, team: Option<&TeamState>) -> Vec<CreateFailure> {
+    let wanted = |id: &str| team.is_none_or(|team| team.agents.iter().any(|agent| agent.id == id && agent.included));
+    failures
+        .into_iter()
+        .filter(|failure| !ready.is_some_and(|ready| holds(ready, &failure.proposed_id)) && wanted(&failure.proposed_id))
+        .collect()
+}
+
 /// Add one made agent to the record.
 pub fn record(ready: &mut ReadyState, agent: CreatedAgent) {
     if !holds(ready, &agent.proposed_id) {
@@ -170,14 +181,14 @@ pub fn duplicate_names(pending: &[&ProposedAgent]) -> Vec<Refusal> {
 }
 
 /// Everything the host needs to make the agent, or the reason it cannot be made.
-pub fn prepare(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Prepared, String> {
+pub fn prepare(proposed: &ProposedAgent, moved_in_root: &Path, agents: &[PathBuf]) -> Result<Prepared, String> {
     // A private domain never gets a cloud route (§11, decision 3): this build has no local harness to give it,
     // so its agent is refused with the reason rather than made on Claude and sent the domain's corrections.
     if proposed.private {
         return Err("this domain is private and this build has no local model to run its agent, so it was not made".to_string());
     }
     let name = checked_name(&proposed.name)?;
-    let workspace = workspace_for(proposed, moved_in_root)?;
+    let workspace = workspace_for(proposed, moved_in_root, agents)?;
     Ok(Prepared {
         name,
         provider: provider_for(proposed.model.as_deref()).to_string(),
@@ -231,7 +242,8 @@ pub fn created(proposed: &ProposedAgent, prepared: &Prepared, result: AgentDefin
 
 /// Gives an agent made from this plan the new sessions of a folder that is wholly its own, so that a memory pass
 /// reads what "keep importing" brings in: the agent's domain is the only one with sessions in that folder, and it is
-/// neither private nor skipped. A session the map already holds elsewhere is never added. How many were added.
+/// neither private nor skipped, and the folder is not inside a private one. A session the map already holds
+/// elsewhere is never added. How many were added.
 pub fn take_new_sessions(ready: &mut ReadyState, map: &DomainState, found: &[super::inventory::SessionRow]) -> usize {
     if ready.undone_ms.is_some() {
         return 0;
@@ -249,11 +261,14 @@ pub fn take_new_sessions(ready: &mut ReadyState, map: &DomainState, found: &[sup
             }
         }
     }
+    let private = map.private_folders();
     let mut added = 0;
     for row in found {
-        let Some(&Some(domain)) = row.cwd.as_deref().and_then(|cwd| owners.get(&normalise(cwd))) else { continue };
+        let Some(folder) = row.cwd.as_deref().map(normalise) else { continue };
+        let Some(&Some(domain)) = owners.get(&folder) else { continue };
+        let held = private.iter().any(|above| Path::new(&folder).starts_with(above));
         let elsewhere = listed.get(&(row.tool.as_str(), row.session_id.as_str())).is_some_and(|id| *id != domain.id);
-        if domain.private || domain.skipped || elsewhere {
+        if domain.private || domain.skipped || held || elsewhere {
             continue;
         }
         let holds = |s: &SessionRef| s.tool == row.tool && s.session_id == row.session_id;
@@ -301,7 +316,8 @@ pub fn provider_for(model: Option<&str>) -> &'static str {
 
 /// The folder the agent works in. A folder the person already has is used as it is; the one this step makes is
 /// always under `moved-in/`, so a proposal cannot make a folder anywhere on the disk.
-fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Workspace, String> {
+/// A made folder is never one of `agents`' folders.
+fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path, agents: &[PathBuf]) -> Result<Workspace, String> {
     let path = PathBuf::from(proposed.workspace.trim());
     if path.as_os_str().is_empty() {
         return Err("the proposal has no workspace".to_string());
@@ -317,9 +333,11 @@ fn workspace_for(proposed: &ProposedAgent, moved_in_root: &Path) -> Result<Works
         }
         return Ok(Workspace { path: path.to_string_lossy().into_owned(), created: false });
     }
+    let path = agent_folders::current_place(&path, moved_in_root);
     if !path.starts_with(moved_in_root) {
         return Err(format!("a new workspace is only made under {}: {}", moved_in_root.display(), path.display()));
     }
+    let path = agent_folders::free_of_agents(path, agents)?;
     // The proposal said the folder was not there, but an earlier move-in may have made it since: only a folder
     // this call makes is one undo may take back, so an existing one is used and never claimed.
     if path.is_dir() {
@@ -440,6 +458,24 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_is_named_only_while_its_agent_is_still_wanted() {
+        let failure = |id: &str| CreateFailure { proposed_id: id.into(), name: id.into(), reason: "the name is taken".into() };
+        let failures = vec![failure("a-made"), failure("a-unticked"), failure("a-gone"), failure("a-wanted")];
+        let mut ready = new_ready("p1", 5);
+        record(&mut ready, created_of("a-made", "Webby"));
+        // The person skipped or merged away the domain of "a-gone" and had the team proposed again.
+        let proposed = team(vec![
+            agent("a-made", "Webby", "/w/site", true, true),
+            agent("a-unticked", "Finny", "/w/books", true, false),
+            agent("a-wanted", "Ada", "/w/new", false, true),
+        ]);
+        let ids = |left: Vec<CreateFailure>| left.into_iter().map(|f| f.proposed_id).collect::<Vec<_>>();
+        assert_eq!(ids(still_failed(failures.clone(), Some(&ready), Some(&proposed))), vec!["a-wanted"]);
+        // With no team to ask, only what has been made since is dropped.
+        assert_eq!(ids(still_failed(failures, Some(&ready), None)), vec!["a-unticked", "a-gone", "a-wanted"]);
+    }
+
+    #[test]
     fn two_approved_agents_with_one_name_refuse_the_later_one() {
         let agents = [agent("a-1", "Webby", "/w/site", true, true), agent("a-2", "webby", "/w/books", true, true)];
         let pending: Vec<&ProposedAgent> = agents.iter().collect();
@@ -470,7 +506,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut private = agent("a-1", "Webby", &dir.path().join("moved-in/site").to_string_lossy(), false, true);
         private.private = true;
-        let err = prepare(&private, &dir.path().join("moved-in")).unwrap_err();
+        let err = prepare(&private, &dir.path().join("moved-in"), &[]).unwrap_err();
         assert!(err.contains("private"), "{err}");
         assert!(!dir.path().join("moved-in").exists(), "nothing is made for a refused proposal");
     }
@@ -481,18 +517,18 @@ mod tests {
         let moved_in = dir.path().join("agents").join("moved-in");
         std::fs::create_dir_all(dir.path().join("agents").join("site")).unwrap();
         let existing = agent("a-1", "Webby", &dir.path().join("agents/site").to_string_lossy(), true, true);
-        let made = workspace_for(&existing, &moved_in).unwrap();
+        let made = workspace_for(&existing, &moved_in, &[]).unwrap();
         assert!(!made.created);
         assert!(std::path::Path::new(&made.path).is_dir());
 
         let fresh = agent("a-2", "Ada", &moved_in.join("site").to_string_lossy(), false, true);
-        let made = workspace_for(&fresh, &moved_in).unwrap();
+        let made = workspace_for(&fresh, &moved_in, &[]).unwrap();
         assert!(made.created);
         assert!(std::path::Path::new(&made.path).is_dir());
 
         // A folder an earlier move-in already made is used, not claimed by this one: undo must not take it back.
         let again = agent("a-3", "Ada", &moved_in.join("site").to_string_lossy(), false, true);
-        let made = workspace_for(&again, &moved_in).unwrap();
+        let made = workspace_for(&again, &moved_in, &[]).unwrap();
         assert!(!made.created, "an existing folder is not this call's to remove");
     }
 
@@ -501,7 +537,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let moved_in = dir.path().join("agents").join("moved-in");
         let outside = agent("a-1", "Webby", &dir.path().join("elsewhere").to_string_lossy(), false, true);
-        let err = workspace_for(&outside, &moved_in).unwrap_err();
+        let err = workspace_for(&outside, &moved_in, &[]).unwrap_err();
         assert!(err.contains("only made under"), "{err}");
         assert!(!dir.path().join("elsewhere").exists(), "nothing is made for a refused proposal");
     }
@@ -512,7 +548,7 @@ mod tests {
         let moved_in = dir.path().join("agents").join("moved-in");
         let climbed = moved_in.join("..").join("..").join("elsewhere");
         let outside = agent("a-1", "Webby", &climbed.to_string_lossy(), false, true);
-        let err = workspace_for(&outside, &moved_in).unwrap_err();
+        let err = workspace_for(&outside, &moved_in, &[]).unwrap_err();
         assert!(err.contains("cannot go up"), "{err}");
         assert!(!dir.path().join("elsewhere").exists(), "nothing is made for a refused proposal");
     }
@@ -521,7 +557,7 @@ mod tests {
     fn a_folder_that_is_gone_is_named_rather_than_made_again() {
         let dir = tempfile::tempdir().unwrap();
         let gone = agent("a-1", "Webby", &dir.path().join("gone").to_string_lossy(), true, true);
-        let err = workspace_for(&gone, &dir.path().join("moved-in")).unwrap_err();
+        let err = workspace_for(&gone, &dir.path().join("moved-in"), &[]).unwrap_err();
         assert!(err.contains("the folder is gone"), "{err}");
     }
 
@@ -596,7 +632,7 @@ mod tests {
             private: false,
             skipped: false,
         };
-        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain] };
+        let map = DomainState { version: 1, plan_id: "p1".into(), updated_ms: 1, domains: vec![domain], privacy: Default::default() };
         let found = [SessionRow {
             tool: "claude_code".into(),
             session_id: "s1".into(),

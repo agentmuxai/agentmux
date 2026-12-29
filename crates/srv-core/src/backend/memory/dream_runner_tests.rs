@@ -22,7 +22,7 @@ fn files() -> Vec<MemoryFile> {
     vec![
         f("MEMORY.md", "h0", "- [Tests](tests.md)\n"),
         f("tests.md", "h1", "Run cargo tests one at a time.\n"),
-        f("tests__conflict_ab12.md", "h2", "Run cargo tests one at a time on narko.\n"),
+        f("tests__conflict_ab12.md", "h2", "Run cargo tests one at a time on niche.\n"),
     ]
 }
 
@@ -169,6 +169,24 @@ async fn a_failed_call_fails_the_dream_with_the_reason() {
     let d = s.dream_get("d1").unwrap().unwrap();
     assert_eq!(d.state, state::FAILED);
     assert!(d.error.contains("timed out"));
+}
+
+/// The end is when the pass ends, not when it started: the panel keeps a finished pass for a day from its end.
+#[tokio::test]
+async fn an_end_is_stamped_with_the_time_the_pass_ended() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let fs = files();
+    run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        Err("timed out".to_string().into())
+    })
+    .await
+    .unwrap();
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert_eq!(d.started_at_ms, Some(NOW));
+    assert!(d.ended_at_ms >= Some(NOW + 30), "{:?}", d.ended_at_ms);
 }
 
 #[tokio::test]
@@ -377,7 +395,7 @@ fn said(text: String) -> ModelAnswer {
 }
 
 fn second<G>(autonomous: bool, call: G) -> Checker<G> {
-    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, proposer_trusted: None, price: None, call }
+    Checker { proposer_family: "anthropic".into(), checker_family: "openai".into(), model: "gpt-oss".into(), autonomous, proposer_trusted: None, price: None, proposer_priced: true, call }
 }
 
 fn two_ops() -> serde_json::Value {
@@ -458,6 +476,33 @@ async fn a_check_that_could_take_the_pass_past_its_cap_is_not_made() {
         };
         let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| costly(), Some(checker)).await.unwrap();
         assert_eq!(matches!(&end, End::Held(why) if why.contains("budget")), held, "{end:?}");
+        assert_eq!(calls.load(Ordering::SeqCst), usize::from(!held));
+    }
+}
+
+#[tokio::test]
+async fn a_check_too_dear_for_any_pass_holds_it_before_the_first_model_is_paid() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    // $25 a million tokens out, 12,000 tokens: 30 cents, over the 25 a pass may spend.
+    for (proposer_priced, held) in [(true, true), (false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let fs = files();
+        let calls = AtomicUsize::new(0);
+        let checker = Checker {
+            price: Some(CheckerPrice { input_per_million: 5.0, output_per_million: 25.0, max_output_tokens: 12_000 }),
+            proposer_priced,
+            ..second(true, |_p| async { Ok(said(verdicts(&[("tests__conflict_ab12.md", "approve")]))) })
+        };
+        let proposer = || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let mut a = answer(remove_conflict_copy());
+            a.cost_usd = proposer_priced.then_some(0.01);
+            Ok::<_, CallFailed>(a)
+        };
+        let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| proposer(), Some(checker)).await.unwrap();
+        assert_eq!(matches!(&end, End::Held(why) if why.contains("dreams:checkmodel")), held, "{end:?}");
         assert_eq!(calls.load(Ordering::SeqCst), usize::from(!held));
     }
 }

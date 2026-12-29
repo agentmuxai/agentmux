@@ -114,6 +114,8 @@ pub mod state {
 /// (§3.1; the ones P1 writes).
 pub mod reason {
     pub const APP_NOT_RUNNING: &str = "app_not_running";
+    /// The computer slept through the slot, with AgentMux running.
+    pub const COMPUTER_ASLEEP: &str = "computer_asleep";
     /// A cloud job's expected slot and its grace passed with no event for it (§4.4).
     pub const NO_REPORT: &str = "no_report";
     /// A local job's slot passed while AgentMux was running and nothing started it: the job's
@@ -635,6 +637,9 @@ impl Store {
                     SET state = ?2, reason = '', block_id = ?3,
                         account_id = CASE WHEN ?4 <> '' THEN ?4 ELSE account_id END, provider = ?5,
                         target_agent_uid = CASE WHEN ?6 <> '' THEN ?6 ELSE target_agent_uid END,
+                        links = CASE WHEN state = 'pending' AND json_valid(links)
+                                THEN json_set(links, '$.waited_since_ms', COALESCE(json_extract(links, '$.waited_since_ms'), started_at_ms))
+                                ELSE links END,
                         started_at_ms = ?7, ended_at_ms = NULL
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
@@ -657,17 +662,32 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// A fire that reached no one: `missed` (closed) or, under catch-up
-    /// `latest`, `pending` (waiting for its agent), with `why`.
-    pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
-        let ended = (new_state != state::PENDING).then_some(now_ms);
+    /// `job_id` was paused: mark its runs that are being delivered (admitted, no answer yet; not a Run now), so one that
+    /// reaches nobody doesn't wait to be sent later, and none is retried.
+    pub fn job_runs_call_off(&self, job_id: &str) -> Result<usize, StoreError> {
         let conn = self.conn().lock().unwrap();
+        Ok(conn.execute(
+            "UPDATE db_job_runs
+                SET links = json_set(CASE WHEN json_valid(links) THEN links ELSE '{}' END, '$.called_off', json('true'))
+              WHERE job_id = ?1 AND state = 'scheduled' AND reason = '' AND ended_at_ms IS NULL AND trigger_kind <> 'manual'",
+            params![job_id],
+        )?)
+    }
+
+    /// A fire that reached no one: `missed` (closed) or, under catch-up
+    /// `latest`, `pending` (waiting for its agent), with `why`. One called off
+    /// meanwhile ([`Self::job_runs_call_off`]) waits for nobody: it ends as `paused`.
+    pub fn job_run_set_undelivered(&self, id: &str, new_state: &str, why: &str, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        const CALLED_OFF: &str = "(?2 = 'pending' AND json_valid(links) AND json_extract(links, '$.called_off') = 1)";
         let n = conn.execute(
             &format!(
-                "UPDATE db_job_runs SET state = ?2, reason = ?3, ended_at_ms = ?4
+                "UPDATE db_job_runs
+                    SET state = ?2, reason = CASE WHEN {CALLED_OFF} THEN ?5 ELSE ?3 END,
+                        ended_at_ms = CASE WHEN ?2 <> 'pending' OR {CALLED_OFF} THEN ?4 ELSE NULL END
                   WHERE id = ?1 AND {OPEN_NOT_ENDED}"
             ),
-            params![id, new_state, why, ended],
+            params![id, new_state, why, now_ms, reason::PAUSED],
         )?;
         Ok(n > 0)
     }

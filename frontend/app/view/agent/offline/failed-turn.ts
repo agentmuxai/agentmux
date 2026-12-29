@@ -33,7 +33,7 @@
  * tests drive it with plain signals; `useOfflineInput.ts` wires the real ones.
  */
 
-import { type Accessor, createEffect, createSignal, onCleanup, type Setter, untrack } from "solid-js";
+import { type Accessor, createEffect, createMemo, createSignal, onCleanup, type Setter, untrack } from "solid-js";
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
@@ -42,6 +42,8 @@ import { isTurnNote } from "../../../agent-model/cli-wrappers";
 import type { DocumentNode, UserMessageNode } from "../../../agent-model/types";
 import { type DeliveryOutcome, newNoticeId, type OfflineInputDeps, type OfflineNotice, UNKNOWN_HOLD_MS } from "./offline-input";
 import type { OwnSend } from "./own-send";
+import { type AcceptedSend, sameSend } from "../failure/refusal-rows";
+import { turnFailure } from "../failure/refused-message";
 
 /** A message as a retry re-sends it. */
 interface TurnMessage {
@@ -191,6 +193,10 @@ interface FailedTurnDeps {
     retrying: Accessor<boolean>;
     ready: Accessor<boolean>;
     working: Accessor<boolean>;
+    /** A refused message's row is about to go up: a restored one must not take its place. */
+    refusalUnsaid: Accessor<boolean>;
+    /** The person's last message that srv took ({@link lastAccepted}). */
+    accepted: Accessor<AcceptedSend | undefined>;
     /** Held messages not sent yet: typed since, and they go first. */
     held: Accessor<number>;
     document: () => readonly DocumentNode[];
@@ -278,6 +284,10 @@ interface RecoveryState {
     lastFailureAt: number;
     /** A retry that didn't go, or whose answer never came, waits here for the pane to be idle. */
     putBackDue: Accessor<FailedTurn | null>;
+    /** A row that is no turn's failure is up, or about to be (a message not sent): it goes ahead of a restored one. */
+    otherRowUp: Accessor<boolean>;
+    /** The failed turn (its failure's time) whose put-back has had to wait behind such a row. */
+    heldBehindAt: number | null;
     setPutBackDue: Setter<FailedTurn | null>;
 }
 
@@ -331,7 +341,8 @@ function watchFailure(r: RecoveryState): void {
         untrack(() => {
             const t = r.turn();
             if (!f) {
-                if (!t || t.offered || flying(r)) return;
+                // One waiting to be put back is away already: the row seen going is not its own.
+                if (!t || t.offered || flying(r) || isTurn(r.putBackDue(), t.failure.at)) return;
                 if (!t.typedSince) r.setTurn(null);
                 // Its Retry went with the row: decide again, to offer it once their message has gone.
                 else if (t.decided) r.setTurn({ ...t, decided: false });
@@ -385,7 +396,12 @@ function putBack(r: RecoveryState, t: FailedTurn): void {
 function watchPutBack(r: RecoveryState): void {
     createEffect(() => {
         const t = r.putBackDue();
-        if (!t || r.deps.working()) return;
+        if (!t) return;
+        if (r.otherRowUp()) {
+            r.heldBehindAt = t.failure.at;
+            return;
+        }
+        if (r.deps.working()) return;
         untrack(() => {
             r.setPutBackDue(null);
             const cur = r.turn();
@@ -574,6 +590,35 @@ function typed(r: RecoveryState): void {
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
 
+/** Something sent at `sentAt`, after the failed turn, went through while its Retry waited behind a not-sent row: that
+ *  Retry, still waiting or already back, is over. The pane reads idle before it reports a turn's end, so it may be
+ *  back by now. */
+function overtaken(r: RecoveryState, sentAt: number): void {
+    const t = untrack(r.turn);
+    if (!t || t.failure.at !== r.heldBehindAt || sentAt <= t.failure.at) return;
+    const up = untrack(r.deps.failure)?.at === t.failure.at;
+    if (!up && !isTurn(untrack(r.putBackDue), t.failure.at)) return;
+    r.setPutBackDue(null);
+    r.setTurn(null);
+    if (up) r.deps.clearFailure();
+}
+
+// A message of the person's that srv took ends it at once: they may stop its turn, and then no turn completes.
+function watchAccepted(r: RecoveryState): void {
+    const accepted = createMemo(() => r.deps.accepted());
+    createEffect(() => {
+        const a = accepted();
+        if (!a) return;
+        untrack(() => {
+            const t = r.turn();
+            if (!t) return;
+            const m = snapshotOf(r, t).message;
+            // The same message may be the Retry's own send, which what its delivery answers settles.
+            if (!m || sameSend(m.text, m.attachments) !== sameSend(a.text, a.attachments)) overtaken(r, a.sentAt);
+        });
+    });
+}
+
 function turnCompleted(r: RecoveryState): void {
     const m = untrack(r.deps.storage.mark);
     const s = untrack(r.deps.started);
@@ -583,6 +628,7 @@ function turnCompleted(r: RecoveryState): void {
         const t = untrack(r.turn);
         if (t && untrack(() => snapshotOf(r, t)).message?.text === m.text) untrack(() => went(r, t, m, null, m.auto));
     }
+    if (s && !s.hidden) overtaken(r, s.at);
     // A turn that completed is done with its retry.
     if (untrack(r.deps.storage.mark)?.state === "sent") r.deps.storage.saveMark(null);
 }
@@ -598,7 +644,8 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
     const [unknownTooLong, setUnknownTooLong] = createSignal(false);
     const [putBackDue, setPutBackDue] = createSignal<FailedTurn | null>(null);
     const r: RecoveryState = {
-        deps,
+        // A row for a message that was not sent is no turn's failure: it ends no wait and hides no offer.
+        deps: { ...deps, failure: () => turnFailure(deps.failure()) },
         now: deps.now ?? Date.now,
         clock: deps.clockTime ?? defaultClock,
         turn,
@@ -614,6 +661,8 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
         lastFailureAt: -Infinity,
         putBackDue,
         setPutBackDue,
+        otherRowUp: () => deps.refusalUnsaid() || (!!deps.failure() && !turnFailure(deps.failure())),
+        heldBehindAt: null,
     };
     onCleanup(() => {
         r.disposed = true;
@@ -623,6 +672,7 @@ export function createFailedTurnRecovery(deps: FailedTurnDeps): FailedTurnRecove
     watchUnknownApi(r);
     watchFailure(r);
     watchPutBack(r);
+    watchAccepted(r);
     watchSettleDue(r);
     watchPriorAttempt(r);
     watchTranscript(r);

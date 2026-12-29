@@ -9,8 +9,8 @@
 // Agent launch has two independent meta-building paths: the backend's
 // `agent.open` RPC (agent_open.rs::register_agent_open) and this frontend's
 // `launchAgentDefinition` (agent-model.ts). Whichever assigns a colour FIRST
-// persists it via SetAgentContentCommand/agent_content_set, and every later
-// reader just reads that stored value back. See
+// gives it to the agent (agent_content_give, which adds the colour and nothing
+// else), and every later reader just reads that stored value back. See
 // docs/specs/SPEC_AGENT_COLOR_2026_08_08.md and
 // docs/specs/SPEC_SHARED_PERCEPTUAL_PALETTE_16_2026_11_01.md.
 

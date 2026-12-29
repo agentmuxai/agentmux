@@ -308,7 +308,7 @@ fn files_meta(meta: &mut MetaMapType, cmd: &CommandPaneOpenData) -> Result<(), S
         .filter(|s| !s.is_empty())
         .or_else(|| cmd.cwd.as_deref().filter(|s| !s.is_empty()))
         .map(str::to_string)
-        .or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().into_owned()))
+        .or_else(|| agentmux_common::home::dir().map(|h| h.to_string_lossy().into_owned()))
         .ok_or_else(|| "MISSING_ARG: view=files requires 'file' (no home directory to default to)".to_string())?;
     meta.insert("view".to_string(), json!("files"));
     meta.insert("files:path".to_string(), json!(path));
@@ -443,7 +443,7 @@ const META_OFFSET: &str = "editor:offset";
 const META_PAGE: &str = "editor:page";
 
 /// The viewers the Editor opens a file in (frontend `VIEWER_IDS`).
-const VIEWERS: [&str; 7] = ["text", "large", "image", "media", "pdf", "hex", "info"];
+const VIEWERS: [&str; 8] = ["text", "large", "table", "image", "media", "pdf", "hex", "info"];
 
 /// pane.open's `viewer`, checked against the Editor's viewers.
 pub(crate) fn requested_viewer(cmd: &CommandPaneOpenData) -> Result<Option<&'static str>, String> {
@@ -853,14 +853,16 @@ pub(crate) async fn close_pane_as(
 
     // The target alone closes, and its pane goes with it only when nothing else is left in it (the
     // close saga prunes just the closed tab otherwise).
-    let Some(pane_closes) = closes_its_pane(state, &target_block_id).await else {
-        let err = format!("block not found: {target_block_id}");
-        let request_id = uuid::Uuid::new_v4().to_string();
+    // A refused close is audited as one, with why.
+    let refused = |code: StatusCode, err: String| {
         state.reactive_handler.log_fleet_action_audit(
             Some(&caller_agent_id), &target_agent, &target_block_id,
-            "pane.close", false, Some(&err), &request_id, reason,
+            "pane.close", false, Some(&err), &uuid::Uuid::new_v4().to_string(), reason,
         );
-        return (StatusCode::NOT_FOUND, json!({ "error": err }));
+        (code, json!({ "error": err }))
+    };
+    let Some(pane_closes) = closes_its_pane(state, &target_block_id).await else {
+        return refused(StatusCode::NOT_FOUND, format!("block not found: {target_block_id}"));
     };
     let pane_block_ids = vec![target_block_id.clone()];
 
@@ -873,15 +875,13 @@ pub(crate) async fn close_pane_as(
         pane_block_ids.iter().filter(|b| crate::sagas::orphan_reaper::is_agent_block(state, b)).collect();
     if !agents.is_empty() {
         let names = agents.iter().map(|b| b.as_str()).collect::<Vec<_>>().join(", ");
-        let err = format!(
+        return refused(StatusCode::CONFLICT, format!(
             "not a tab to close this way: it is an agent (block {names}). Use Stop with action \"agents\" and targets [{names}], which closes the agent's tab and leaves the others in the pane running"
-        );
-        let request_id = uuid::Uuid::new_v4().to_string();
-        state.reactive_handler.log_fleet_action_audit(
-            Some(&caller_agent_id), &target_agent, &target_block_id,
-            "pane.close", false, Some(&err), &request_id, reason,
-        );
-        return (StatusCode::CONFLICT, json!({ "error": err }));
+        ));
+    }
+    // An Editor's unsaved text goes with its pane (`unsaved_editor.rs`).
+    if let Some((code, why)) = crate::server::unsaved_editor::refusal(state, &target_block_id, crate::server::unsaved_editor::Act::Close).await {
+        return refused(code, why);
     }
 
     // Its user has 10 s to keep it (§6.5), whoever's tab it

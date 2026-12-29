@@ -566,7 +566,7 @@ fn emit_window_edge_resize_event(
 /// while Shift is held, plus the one tick where Shift is released (to fall
 /// back to proportional scaling). Every other tick used to cost the renderer
 /// an `ExecuteJavaScript` task and a forced layout on every frame of a plain
-/// window drag (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §3.4, R4).
+/// window drag (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §3.4, R4).
 #[cfg(target_os = "windows")]
 fn should_send_resize_tick(shift_held: bool, shift_held_last_tick: bool) -> bool {
     shift_held || shift_held_last_tick
@@ -1078,7 +1078,7 @@ unsafe extern "system" fn close_routing_wndproc(
             ) {
                 // The window's page is asked first: it warns when the close stops working agents.
                 if crate::commands::window::close_ask::os_close(state, &label) == crate::commands::window::close_ask::OsClose::Ask {
-                    return 0; // swallowed — the page closes the window, or the request times out
+                    return 0; // swallowed — the page closes the window, or the host posts the close
                 }
                 tracing::info!(
                     "[close-routing] WM_CLOSE on HWND {:p} label={} — rerouting through CloseWindowTask",

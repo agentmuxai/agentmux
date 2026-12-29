@@ -13,8 +13,8 @@ const texts = (svg: string) => Array.from(parse(svg).querySelectorAll("text"));
 describe("the name on the tile", () => {
     it("is the display name only, with no host part", () => {
         expect(watermarkName("Naki-2")).toBe("Naki-2");
-        expect(watermarkName("Naki-2@narko")).toBe("Naki-2");
-        expect(watermarkName("  Agent1@Area54 ")).toBe("Agent1");
+        expect(watermarkName("Naki-2@niche")).toBe("Naki-2");
+        expect(watermarkName("  Agent1@Atrium ")).toBe("Agent1");
     });
 
     it("is cut with an ellipsis past 16 characters, by letters and not by code units", () => {
@@ -170,7 +170,7 @@ describe("the CSS value", () => {
 
     it("is one string per name, colour and opacity: every pane of an agent shares the same image", () => {
         const a = watermarkUrl("Korp", "#00aa88", 0.05);
-        const b = watermarkUrl("Korp@narko", "#00aa88", 0.05);
+        const b = watermarkUrl("Korp@niche", "#00aa88", 0.05);
         expect(a).toBe(b);
         expect(a).not.toBe(watermarkUrl("Korp", "#00aa88", 0.1));
         expect(a).not.toBe(watermarkUrl("Korp", "#aa0088", 0.05));

@@ -223,3 +223,39 @@ async fn saving_a_one_time_trigger_as_off_ends_its_waiting_run() {
     let run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
     assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), ("paused", true), "{run:?}");
 }
+
+/// Each try of a message run whose agent isn't there replaces the unsent try before it: one run, not one more failed
+/// run every time.
+#[tokio::test]
+async fn a_waiting_message_run_keeps_one_drone_run_however_often_it_is_tried() {
+    let state = state_with_jobs();
+    let ledger = crate::backend::jobs::RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger.clone());
+    let job = CronJob {
+        id: "job-w".into(),
+        name: "Remind".into(),
+        prompt: "stretch".into(),
+        target: "nobody-here".into(),
+        action_kind: "message".into(),
+        trigger_kind: "cron".into(),
+        expression: "0 9 * * *".into(),
+        tz: "UTC".into(),
+        ..Default::default()
+    };
+    let wf = DroneDefinition { id: "d-wait".into(), name: "Remind".into(), graph: crate::backend::storage::drone_types::one_step_graph(&job), ..Default::default() };
+    state.id_store.drone_upsert(&wf).unwrap();
+    let now = agentmux_common::time::now_ms();
+    let crate::backend::jobs::Begin::Run(run_id) = ledger.begin_cron(&job, "schedule", Some(now), "scheduler") else { panic!("no ledger row") };
+
+    for _ in 0..3 {
+        let tried = crate::server::drone_handlers::start_job_drone_run(&state, "d-wait", serde_json::json!({}), (&run_id, None)).await;
+        assert!(tried.is_err(), "nobody to send it to");
+        state.identity_store.job_run_set_undelivered(&run_id, "pending", "target_stopped", now).unwrap();
+    }
+
+    let runs = state.mstore.drone_runs_for("d-wait", 10).unwrap();
+    assert_eq!(runs.len(), 1, "{:?}", runs.iter().map(|r| (&r.status, &r.error)).collect::<Vec<_>>());
+    let row = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+    assert_eq!(row.links["drone_run_id"], serde_json::json!(runs[0].id), "the row points at the run that is kept");
+}

@@ -28,8 +28,23 @@ describe("formatElapsedCompact", () => {
     });
 
     it("renders minutes + seconds at/above a minute", () => {
-        expect(formatElapsedCompact(60_000)).toBe("1m 0s");
-        expect(formatElapsedCompact(185_000)).toBe("3m 5s");
+        expect(formatElapsedCompact(60_000)).toBe("1m0s");
+        expect(formatElapsedCompact(185_000)).toBe("3m5s");
+        expect(formatElapsedCompact(300_000)).toBe("5m0s");
+        expect(formatElapsedCompact(3_599_000)).toBe("59m59s");
+    });
+
+    it("adds hours from an hour on, seconds still shown", () => {
+        expect(formatElapsedCompact(3_600_000)).toBe("1h0m0s");
+        expect(formatElapsedCompact(3_605_000)).toBe("1h0m5s");
+        expect(formatElapsedCompact(3_760_000)).toBe("1h2m40s");
+        expect(formatElapsedCompact(3_823_000)).toBe("1h3m43s");
+        expect(formatElapsedCompact(86_399_000)).toBe("23h59m59s");
+    });
+
+    it("adds days from 24 hours on", () => {
+        expect(formatElapsedCompact(86_400_000)).toBe("1d0h0m0s");
+        expect(formatElapsedCompact(93_823_000)).toBe("1d2h3m43s");
     });
 
     it("floors negative durations to 0s", () => {
@@ -149,8 +164,8 @@ describe("formatCountdownCompact", () => {
         expect(formatCountdownCompact(1)).toBe("1s");
         expect(formatCountdownCompact(0)).toBe("0s");
         expect(formatCountdownCompact(-500)).toBe("0s");
-        expect(formatCountdownCompact(59_001)).toBe("1m 0s");
-        expect(formatCountdownCompact(75_000)).toBe("1m 15s");
+        expect(formatCountdownCompact(59_001)).toBe("1m0s");
+        expect(formatCountdownCompact(75_000)).toBe("1m15s");
     });
 });
 

@@ -313,7 +313,11 @@ fn flag_words(e: &Value) -> String {
                 _ => format!("{v} elements"),
             };
             let content = e["content_pct"].as_i64().map_or(String::new(), |p| format!("; its rows changed by {p}% in that day"));
-            format!("{key} grew two days running: about +{} a day at {} (the day before +{}){content}", amount(n("rise")), amount(n("level")), amount(n("rise_before")))
+            if e["by"].as_str() == Some("age") {
+                format!("{key} holds about {} more than earlier loads did at the same age (now {}){content}", amount(n("rise")), amount(n("level")))
+            } else {
+                format!("{key} grew two days running: about +{} a day at {} (the day before +{}){content}", amount(n("rise")), amount(n("level")), amount(n("rise_before")))
+            }
         }
         other => format!("{other} {key}"),
     }
@@ -619,5 +623,36 @@ mod tests {
         assert!(cut_by_route.starts_with("The window holds 900 lines and one answer holds 3: the older 897 are not here."), "{cut_by_route}");
         assert!(text.len() < EXPORT_BYTES + 400, "{}", text.len());
         assert!(text.contains("\"h\":399") && !text.contains("\"h\":0,"), "the newest lines are kept");
+    }
+
+    #[test]
+    fn flag_words_distinguishes_same_age_growth_from_two_days_running() {
+        let continuous = json!({
+            "kind": "flag",
+            "rule": "growth",
+            "key": "page:main:dom",
+            "unit": "elements",
+            "level": 36_000,
+            "rise": 12_000,
+            "rise_before": 12_000,
+        });
+        assert_eq!(
+            flag_words(&continuous),
+            "page:main:dom grew two days running: about +12000 elements a day at 36000 elements (the day before +12000 elements)"
+        );
+
+        let segmented = json!({
+            "kind": "flag",
+            "rule": "growth",
+            "key": "page:main:dom",
+            "unit": "elements",
+            "level": 36_000,
+            "rise": 12_000,
+            "by": "age",
+        });
+        assert_eq!(
+            flag_words(&segmented),
+            "page:main:dom holds about 12000 elements more than earlier loads did at the same age (now 36000 elements)"
+        );
     }
 }

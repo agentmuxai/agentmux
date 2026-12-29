@@ -331,7 +331,7 @@ use agentmux_common::github_broker_shim::{GH_FUNCTION_BODY, GH_FUNCTION_NAME, GI
 /// The machine's name for a commit trailer, set with the git setup (read by `agentmux-bashwrap`).
 const GIT_HOST_ENV: &str = "AGENTMUX_GIT_HOST";
 
-/// This machine's name as the fleet writes it (`narko`): lower case, without a domain.
+/// This machine's name as the fleet writes it (`niche`): lower case, without a domain.
 pub(crate) fn host_label() -> Option<String> {
     let name = whoami::fallible::hostname().ok()?;
     short_host(&name)
@@ -486,6 +486,17 @@ pub fn apply_agent_git(env: &mut HashMap<String, String>) {
     let enabled = agents_use_broker(env);
     let hooks = enabled.then(crate::identity::github_hooks::hooks_dir).flatten();
     apply_agent_git_in(env, |k| std::env::var(k).ok(), enabled, hooks.as_deref());
+}
+
+/// [`Tokens::token_for`] as a task of its own, waited for: it runs to the end even when whoever asked stops waiting
+/// (a `git` that is stopped closes its request). A stale link is checked with the person's GitHub grant, whose refresh
+/// token works once, so a refresh that has started has to be saved.
+pub async fn token_for_to_the_end<B>(tokens: &'static Tokens, backend: B, want: Want, now: i64) -> Result<Minted, TokenError>
+where
+    B: Backend + Send + Sync + 'static,
+{
+    let lookup = tokio::spawn(async move { tokens.token_for(&backend, &want, now).await });
+    lookup.await.unwrap_or_else(|e| Err(TokenError::Broker(BrokerError::Unavailable(format!("the token lookup stopped: {e}")))))
 }
 
 /// srv's tokens: one cache for the process.
@@ -864,8 +875,8 @@ mod tests {
 
     #[test]
     fn the_host_is_the_machines_short_lower_case_name() {
-        assert_eq!(short_host("NARKO").as_deref(), Some("narko"));
-        assert_eq!(short_host(" Area54.lan. ").as_deref(), Some("area54"));
+        assert_eq!(short_host("NICHE").as_deref(), Some("niche"));
+        assert_eq!(short_host(" Host42.lan. ").as_deref(), Some("host42"));
         assert_eq!(short_host("").as_deref(), None);
         assert_eq!(short_host(".local").as_deref(), None);
     }
@@ -956,6 +967,46 @@ mod tests {
         let minted = tokens.token_for(&fake, &want("o", "r"), NOW).await.unwrap();
         assert_eq!(minted.expires_at, NOW + 3600);
         assert_eq!((*fake.revalidated.lock().unwrap(), fake.asked.lock().unwrap().len()), (1, 2));
+    }
+
+    /// A broker whose revalidation takes a while between changing the grant and saving it, as a refresh does.
+    struct SlowSave {
+        fake: Fake,
+        changed: Arc<tokio::sync::Notify>,
+        go_on: Arc<tokio::sync::Notify>,
+        saved: Arc<tokio::sync::Notify>,
+    }
+
+    impl Backend for SlowSave {
+        async fn installations(&self) -> Result<Vec<LinkedInstallation>, BrokerError> {
+            self.fake.installations().await
+        }
+        async fn mint(&self, request: MintRequest) -> Result<InstallationToken, BrokerError> {
+            self.fake.mint(request).await
+        }
+        async fn connection(&self) -> Result<String, TokenError> {
+            self.fake.connection().await
+        }
+        async fn revalidate(&self) -> Result<(), TokenError> {
+            self.changed.notify_one();
+            self.go_on.notified().await;
+            self.saved.notify_one();
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_dropped_during_a_refresh_still_saves_it() {
+        let fake = Fake::new(vec![vec![link(5, "o", "active", "active")]], vec![Err(BrokerError::LinkStale), Ok(ok_for(3600))]);
+        let (changed, go_on, saved) = (Arc::default(), Arc::default(), Arc::default());
+        let backend = SlowSave { fake, changed: Arc::clone(&changed), go_on: Arc::clone(&go_on), saved: Arc::clone(&saved) };
+        let tokens: &'static Tokens = Box::leak(Box::default());
+        let request = tokio::spawn(token_for_to_the_end(tokens, backend, want("o", "r"), NOW));
+        changed.notified().await;
+        request.abort();
+        assert!(request.await.is_err(), "the request is gone between the change and the save");
+        go_on.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(5), saved.notified()).await.expect("the new grant is saved");
     }
 
     #[tokio::test]

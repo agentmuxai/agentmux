@@ -22,8 +22,14 @@ use serde_json::{json, Value};
 /// The timeout a call the CLI would stop gets when the model set none: long enough for a push or a clone.
 pub const LONG_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 
+/// The CLI waits no longer than this for a call, whatever `timeout` it sets, unless [`MAX_ENV`] says otherwise.
+const MAX_TIMEOUT_MS: u64 = 10 * 60 * 1000;
+
 /// The CLI's default Bash timeout, which AgentMux sets at launch (`backend/bash_background.rs` in srv).
 const DEFAULT_ENV: &str = "BASH_DEFAULT_TIMEOUT_MS";
+
+/// The longest `timeout` a call may set, where a person has changed it.
+const MAX_ENV: &str = "BASH_MAX_TIMEOUT_MS";
 
 /// Spellings that make the CLI stop a command at the timeout instead of moving it to the background.
 /// Wider than what was measured on purpose: a `{` alone, or one inside quotes, is also taken as one, so
@@ -76,6 +82,20 @@ pub fn timeout_for(fields: &serde_json::Map<String, Value>, default_ms: Option<u
     set.filter(|t| *t > default_ms).map(|_| default_ms)
 }
 
+/// The timeout the call runs with, [`timeout_for`] applied. Once it is over, the CLI has stopped the call or moved it to the
+/// background: one that still runs no longer has the agent waiting for it.
+pub fn waited_for(tool_input: &Value, default_ms: Option<u64>, max_ms: Option<u64>) -> Option<u64> {
+    timeout_for(tool_input.as_object()?, default_ms).or_else(|| waited_for_as_made(tool_input, default_ms, max_ms))
+}
+
+/// The same for a call whose timeout the hook leaves as the model made it. `max_ms` is [`MAX_ENV`]; as in the CLI, the
+/// longest timeout is never shorter than the default.
+pub fn waited_for_as_made(tool_input: &Value, default_ms: Option<u64>, max_ms: Option<u64>) -> Option<u64> {
+    let set = timeout_of(tool_input.as_object()?).ok()?;
+    let longest = max_ms.unwrap_or(MAX_TIMEOUT_MS).max(default_ms.unwrap_or(0));
+    set.or(default_ms).map(|t| t.min(longest))
+}
+
 /// The hook's `updatedInput` answer for this Bash call, or `None` to leave it alone. Every other field the
 /// model set is carried through, as `updatedInput` replaces the whole input.
 pub fn response(tool_input: &Value, default_ms: Option<u64>) -> Option<Value> {
@@ -88,7 +108,16 @@ pub fn response(tool_input: &Value, default_ms: Option<u64>) -> Option<Value> {
 
 /// [`response`] with the default read from this process's environment (the CLI's, which it inherits).
 pub fn response_from_env(tool_input: &Value) -> Option<Value> {
-    response(tool_input, std::env::var(DEFAULT_ENV).ok().and_then(|v| v.trim().parse().ok()))
+    response(tool_input, default_from_env())
+}
+
+pub fn default_from_env() -> Option<u64> {
+    std::env::var(DEFAULT_ENV).ok().and_then(|v| v.trim().parse().ok())
+}
+
+/// [`MAX_ENV`] when a person has set it. The CLI ignores a zero, and so does this.
+pub fn max_from_env() -> Option<u64> {
+    std::env::var(MAX_ENV).ok().and_then(|v| v.trim().parse().ok()).filter(|ms| *ms > 0)
 }
 
 #[cfg(test)]

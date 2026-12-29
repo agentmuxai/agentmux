@@ -35,7 +35,7 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 |---|---|
 | `connect({ applyTheme?, timeoutMs? })` | The handshake. Resolves to the client; applies the app's theme as CSS variables and keeps it current. |
 | `am.info` | The widget's id, version and pane; AgentMux's version; granted permissions; theme; this pane's meta. |
-| `am.on(event, cb)` | `visibility`, `focus`, `theme`, `meta`, `action`, `command` (one of its palette commands or status items, below), `storage` (the widget's storage changed, in any of its panes), `dispose`. Returns an unsubscribe. |
+| `am.on(event, cb)` | `visibility`, `focus`, `theme`, `meta`, `action`, `command` (one of its palette commands or status items, below), `storage` (the widget's storage changed, in any of its panes), `dispose` (the pane is closing: calls still work for about a second, so a last save fits here; save as you go too). Returns an unsubscribe. |
 | `am.meta.get()`, `am.meta.set(patch)` | This pane's own state, kept with the pane. |
 | `am.ui.setTitle`, `setHeaderActions`, `setContextMenu`, `toast`, `openUrl` | The pane's chrome, drawn by AgentMux. `openUrl` needs `links:open`. |
 | `am.ui.setStatusItem(id, { text, icon, tooltip, tone, hidden })` | Update one of the widget's status bar items while this pane is open. |
@@ -46,9 +46,14 @@ That bundles a copy into your widget, which works with any AgentMux that speaks 
 | `am.files.pick()`, `am.files.save()` | Files the user picks (`files`). |
 | `am.clipboard.writeText()` | `clipboard:write`. |
 | `am.agents.list()`, `am.agents.send()` | `agents:read`, `agents:send`. |
+| `am.agents.details()` | Each agent's seat and leads, state, status line, tasks, today's spend and plan use (`agents:details`), for every agent on this computer, running or not, and, for agents on the user's own other computers, only their names, states and seats, and which computer they are on. An account's name also needs `agents:accounts`. A fact nobody has is `null`: show it as unknown, not as zero. |
 | `am.tasks.list()` | The Kanban's tasks: number, title, state, agent, repository, PR, checklist progress (`tasks:read`). |
+| `am.waiting.list()`, `am.waiting.open(id)` | What waits on the user: kind, agent and since when, never what is asked (`waiting:read`). `open` takes them to where it is answered, only on a click. The `waiting` event says the list changed. |
+| `am.drones.list()` | The user's drones: their names, agents, trigger, state, next run, last run, cost and caps, never what a drone tells its agent (`drones:read`). |
 | `useVisibility(am, { onActive, onDormant })` | Pause work while the pane is hidden. |
 | `AgentMuxError` | `code`, `name` (`permission_denied`, …), `message`, `data`. |
+
+`agents:details`, `agents:accounts`, `waiting:read` and `drones:read` are new: an AgentMux older than this change refuses a manifest that lists any of them.
 
 `links:open` is new: an AgentMux older than this change refuses a manifest that lists it, and one that has it refuses `am.ui.openUrl` to a widget that doesn't list it. A method a widget wasn't granted rejects with `AgentMuxError` named `permission_denied`; `err.data.permission` names what it needs.
 

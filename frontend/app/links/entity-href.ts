@@ -11,6 +11,8 @@ export function hrefOf(dest: Destination): string {
     switch (dest.kind) {
         case "url":
             return dest.url;
+        case "place":
+            return dest.href;
         case "pull":
             return pullUrl(dest);
         case "task":

@@ -27,7 +27,6 @@ import { PaneLoadingCover } from "@/app/element/PaneLoadingCover";
 import { registerPaneMounted } from "@/app/store/pane-content-holds";
 import { createPaneReadiness, PANE_REVEAL_BOUND_MS, type PaneReadinessPhase } from "@/app/store/pane-readiness";
 import { keepInactiveTabsLaidOut, useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
-import { ErrorBoundary } from "@/element/errorboundary";
 import { CenteredDiv } from "@/element/quickelems";
 import { NodeModel, useDebouncedNodeInnerRect } from "@/layout/index";
 import { afterControlPaint } from "@/layout/lib/controls/controlPath";
@@ -418,16 +417,14 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
                     ref={(el) => { contentRef.current = el; }}
                     style={blockContentStyle()}
                 >
-                    <ErrorBoundary>
-                        {/* A view that suspends AFTER the pane is live stays where it is, with
-                            its size and scroll (PaneViewBoundary); a read that stays pending
-                            gets a mark over it. Not folded into the cover (not initial
-                            assembly), but suppressed while the cover is up over this box:
-                            "two brains at once". SPEC_PANE_LOADING_CONSOLIDATION §5.3. */}
-                        <PaneViewBoundary fallback={<Show when={!covered?.()}><BlockSuspenseSpinner blockId={nodeModel.blockId} agent={() => agentNameOf(blockData())} /></Show>}>
-                            {catchPaneErrors(nodeModel.blockId, "body", () => <PaneView blockId={nodeModel.blockId} blockRef={blockRef} contentRef={contentRef} viewType={blockViewType()} viewModel={viewModel} />)}
-                        </PaneViewBoundary>
-                    </ErrorBoundary>
+                    {/* A view that suspends AFTER the pane is live stays where it is, with
+                        its size and scroll (PaneViewBoundary); a read that stays pending
+                        gets a mark over it. Not folded into the cover (not initial
+                        assembly), but suppressed while the cover is up over this box:
+                        "two brains at once". SPEC_PANE_LOADING_CONSOLIDATION §5.3. */}
+                    <PaneViewBoundary fallback={<Show when={!covered?.()}><BlockSuspenseSpinner blockId={nodeModel.blockId} agent={() => agentNameOf(blockData())} /></Show>}>
+                        {catchPaneErrors(nodeModel.blockId, "body", () => <PaneView blockId={nodeModel.blockId} blockRef={blockRef} contentRef={contentRef} viewType={blockViewType()} viewModel={viewModel} />)}
+                    </PaneViewBoundary>
                 </div>
             </PaneModalHost>
         </BlockFrame>

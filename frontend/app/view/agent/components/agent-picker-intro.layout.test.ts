@@ -28,7 +28,7 @@ const INTRO = `<div class="agent-picker-templates-intro">
 <div data-testid="agent-templates-hint">
 <p>Your agents work in a <strong>software factory</strong>.</p>
 <ul data-first-list>
-<li>Each card is a <strong>harness</strong>: the machine that does the work (Claude Code, Codex and others).</li>
+<li>Each tile below is a <strong>harness</strong>: the machine that does the work (Claude Code, Codex and others).</li>
 <li>Next, you pick the <strong>model</strong>: the brain that drives it.</li>
 </ul>
 </div>
@@ -37,10 +37,9 @@ const INTRO = `<div class="agent-picker-templates-intro">
 <p>Each agent's <strong>login and settings</strong> are kept in its own folders.</p>
 <p><strong>AgentMux keeps its files in its own folders.</strong> What it does outside them is what you choose or what the installer sets up:</p>
 <ul>
-<li>its folder on your <strong>PATH</strong></li>
+<li>the <strong>agentmux</strong> command on your <strong>PATH</strong></li>
 <li>a <strong>start-at-login</strong> entry, if you switch it on</li>
 <li>optional <strong>pairing</strong> with your other computers (your system may ask about it)</li>
-<li>on Windows, a small <strong>service that guards the Vault key</strong></li>
 </ul>
 <p><strong>What an agent can touch depends on its kind:</strong></p>
 <ul>

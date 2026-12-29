@@ -17,6 +17,8 @@
 // This binary must hold this checkout's code (`agentmux_common::checkout`).
 agentmux_common::checkout_guard!();
 
+mod own_files;
+
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 
@@ -63,6 +65,7 @@ fn main() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agentmux-bashwrap"))
         .arg(me)
         .env(CHILD_ENV, "1")
+        .envs(own_files::vars())
         .env("CLAUDE_CODE_SHELL_PREFIX", env!("CARGO_BIN_EXE_agentmux-bashwrap"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -79,5 +82,6 @@ fn main() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(out.status.code(), Some(7), "the server's exit code comes back");
+    own_files::assert_used();
     println!("ok: a one-word program runs through the prefix with clean stdio");
 }

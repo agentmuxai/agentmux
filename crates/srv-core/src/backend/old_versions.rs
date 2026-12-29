@@ -38,6 +38,7 @@
 //! [`run`] with `dry_run` only reads. `old_versions_service` calls it daily and the
 //! `/agentmux/old-versions` route lets an agent look at the plan, or carry out what it shows.
 
+use crate::backend::agent_folders;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -161,6 +162,8 @@ pub enum Keep {
     NotCarried,
     /// Its data holds a copy that was undone, or its data folder cannot be read to tell.
     HoldsUndoneWork,
+    /// An agent's working folder is in it, or whether one is cannot be read.
+    HoldsAgentFolder,
     /// A folder that is not an AgentMux version or not one the updater unpacked for this channel,
     /// or a symlink.
     NotOurs,
@@ -202,6 +205,8 @@ pub struct ProcView {
 pub struct InUse {
     /// `None` when the processes could not be read.
     pub procs: Option<Vec<ProcView>>,
+    /// The folders the agents work in; `None` when they could not be read.
+    pub agent_folders: Option<Vec<PathBuf>>,
 }
 
 fn normal(s: &str) -> String {
@@ -211,8 +216,8 @@ fn normal(s: &str) -> String {
 }
 
 impl InUse {
-    /// Everything about the processes this machine runs.
-    pub fn scan() -> Self {
+    /// Everything about the processes this machine runs, with the agents' folders as the caller read them.
+    pub fn scan(agent_folders: Option<Vec<PathBuf>>) -> Self {
         let mut sys = sysinfo::System::new();
         sys.refresh_processes_specifics(
             sysinfo::ProcessesToUpdate::All,
@@ -236,7 +241,7 @@ impl InUse {
             })
             .collect();
         // Even a nearly idle machine runs dozens: an empty list means the scan did not work.
-        Self { procs: (!procs.is_empty()).then_some(procs) }
+        Self { procs: (!procs.is_empty()).then_some(procs), agent_folders }
     }
 
     /// Whether any process names `dir` or something inside it. A name that continues the last
@@ -342,6 +347,9 @@ fn recorded_srv_pid(dir: &Path) -> Option<u32> {
 fn in_use_reason(dir: &Path, policy: &Policy, now: SystemTime, in_use: &InUse) -> Option<Keep> {
     if in_use.procs.is_none() {
         return Some(Keep::ScanFailed);
+    }
+    if agent_folders::holds_agent_folder(dir, in_use.agent_folders.as_deref()) {
+        return Some(Keep::HoldsAgentFolder);
     }
     if in_use.mentions(dir) || recorded_srv_pid(dir).is_some_and(|p| in_use.agentmux_alive(p)) {
         return Some(Keep::InUse);
@@ -820,14 +828,22 @@ pub struct Run {
 
 /// Plans, and unless `dry_run`, removes. `only` limits a removal to folders an earlier dry run
 /// listed: what became removable since is left alone, so a removal is what the caller was shown.
-pub fn run(layout: &Layout, policy: &Policy, dry_run: bool, only: Option<&[String]>, now: SystemTime) -> Run {
-    let in_use = InUse::scan();
+pub fn run(
+    layout: &Layout,
+    policy: &Policy,
+    dry_run: bool,
+    only: Option<&[String]>,
+    now: SystemTime,
+    agent_folders: &dyn Fn() -> Option<Vec<PathBuf>>,
+) -> Run {
+    let scan = || InUse::scan(agent_folders());
+    let in_use = scan();
     let scan_ok = in_use.procs.is_some();
     let mut plan = plan(layout, policy, now, &in_use);
     if let Some(only) = only {
         plan.removable.retain(|c| only.iter().any(|d| Path::new(d) == c.dir));
     }
-    let report = (!dry_run).then(|| remove(&plan, layout, policy, now, &InUse::scan));
+    let report = (!dry_run).then(|| remove(&plan, layout, policy, now, &scan));
     Run { plan, report, scan_ok }
 }
 

@@ -55,7 +55,7 @@ fn live_trust_inputs() -> TrustInputs {
             .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())
             .map(|i| i.instance_id),
         layouts_dir: crate::registry::shared_guard::host_dir().map(|dir| dir.join("layouts")),
-        home: dirs::home_dir(),
+        home: agentmux_common::home::dir(),
     }
 }
 

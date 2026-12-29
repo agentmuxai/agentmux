@@ -165,6 +165,7 @@ vi.mock("@/store/tab-reveal", () => h.stub("scheduleRevealLift"));
 vi.mock("@/util/launcher-events", () => h.stub("installLauncherEventBridge"));
 vi.mock("@/util/srv-events", () => h.stub("installSrvEventBridge"));
 vi.mock("@/app/store/ambient-spend", () => h.stub("installAmbientSpendListener"));
+vi.mock("@/app/deeplinks/refusal-notice", () => h.stub("listenForRefusedLinks"));
 vi.mock("@/app/workspace/redock-ghost", () => h.stub("installFloatingRedockHoverListener"));
 vi.mock("@/app/store/launcher-event-store", () => ({
     seedKnownEntriesFromSnapshot: h.seedKnownEntriesFromSnapshot,

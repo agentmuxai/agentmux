@@ -18,6 +18,11 @@ describe("history start-at requests", () => {
         expect(parseHistoryAt(JSON.parse(JSON.stringify(end)))).toEqual(end);
     });
 
+    it("tells two requests made in the same moment apart", () => {
+        const [a, b] = [makeHistoryAt({ at_byte: 1 }), makeHistoryAt({ at_byte: 2 })];
+        expect(b.n).toBeGreaterThan(a.n);
+    });
+
     it("ignores anything without a position", () => {
         expect(parseHistoryAt(null)).toBeNull();
         expect(parseHistoryAt("x")).toBeNull();

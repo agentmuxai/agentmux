@@ -458,6 +458,31 @@ fn a_reader_that_waits_for_a_build_in_progress_does_not_find_a_released_value_wi
     });
 }
 
+#[test]
+fn a_reader_that_waits_does_not_use_the_matcher_a_running_build_replaces() {
+    let lock = RwLock::new(Registry::default());
+    with_write_in(&lock, |r| r.add(Some("acct:released"), "canary-begun-0001-released", None));
+    assert!(holds_in(&read_from(&lock, true).expect("a matcher"), "canary-begun-0001-released"));
+
+    // The owner is released first, then another reader begins the build: it covers every change, so none is due.
+    with_write_in(&lock, |r| r.release("acct:released"));
+    let job = with_write_in(&lock, |r| r.begin_build(0)).expect("a build is due");
+    let meanwhile = read_from(&lock, false).expect("a matcher");
+    assert!(holds_in(&meanwhile, "canary-begun-0001-released"), "a reader that does not wait uses the matcher it had");
+
+    let lock = &lock;
+    std::thread::scope(|s| {
+        // As above: the pause only makes it likely that the reader finds the build running.
+        s.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let built = job.run();
+            with_write_in(lock, |r| r.finish_and_read(built));
+        });
+        let waited = read_from(lock, true);
+        assert!(!waited.is_some_and(|built| holds_in(&built, "canary-begun-0001-released")), "a reader that waits finds it released");
+    });
+}
+
 /// Whether `built` finds a value in `text`, as [`holds`] does.
 fn holds_in(built: &Built, text: &str) -> bool {
     replaced(built, text).as_ref() != text
@@ -579,7 +604,7 @@ fn when_even_the_exact_search_is_over_its_limit_every_line_reads_as_the_mark() {
     let mut registry = Registry::default();
     registry.add(Some("acct:a"), "canary-closed-0001-value", None);
     registry.limits = Some((0, 1));
-    assert!(matches!(registry.matcher(0).unwrap().small, Some(Matcher::Closed)));
+    assert!(registry.matcher(0).unwrap().closed());
     assert!(registry.alerts.iter().any(|a| a.contains("degraded to closed")), "{:?}", registry.alerts);
     let closed = Built { small: Some(Matcher::Closed), large: Arc::new(Vec::new()), extra: Arc::default() };
     assert_eq!(replaced(&closed, "an ordinary line"), MARK, "never the text");

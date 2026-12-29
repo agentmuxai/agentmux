@@ -15,6 +15,7 @@
 import { createMemo, createSignal, type Accessor } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 
 import { WpsEvent } from "@/app/store/mps-events";
@@ -50,7 +51,8 @@ export class BundleSkillModel {
             return this.skillsAtom().find((s) => s.id === id) ?? null;
         });
         void this.refresh();
-        this.unsubChanged = onMuxEvent(WpsEvent.SkillsChanged, () => void this.refresh());
+        const stops = [onMuxEvent(WpsEvent.SkillsChanged, () => void this.refresh()), onReconnectRefresh(() => void this.refresh())];
+        this.unsubChanged = () => stops.forEach((stop) => stop());
     }
 
     async refresh(): Promise<void> {

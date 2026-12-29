@@ -143,7 +143,7 @@ const finite = (v: unknown): number | undefined => (typeof v === "number" && Num
  * image's dimensions). A document's base64 is dropped: a PDF can be many
  * megabytes, and nothing in the pane renders it. Null when the blocks hold
  * neither an image nor a document.
- * docs/analysis/ANALYSIS_READ_TOOL_PREVIEW_2026_10_01.md §6.
+ * ANALYSIS_READ_TOOL_PREVIEW_2026_10_01 §6.
  */
 function mediaResultOf(content: unknown, structured: unknown): Record<string, unknown> | null {
     if (!Array.isArray(content)) return null;
@@ -214,6 +214,9 @@ export class ClaudeTranslator implements OutputTranslator {
     /** Text, or thinking, fragments arrived since the last complete line that ended a message's text or tool call. */
     private textPending = false;
     private thinkingPending = false;
+    /** The words drawn from fragments since the message started, or since its last complete line of that kind. */
+    private fragmentText = "";
+    private fragmentThinking = "";
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -234,7 +237,11 @@ export class ClaudeTranslator implements OutputTranslator {
             // via stream_event → content_block_delta before each snapshot,
             // so processing it here would produce duplicate document nodes.
             if (rawEvent.partial === true) return [];
-            return this.handleAssistantMessage(rawEvent.message, rawEvent.parent_tool_use_id == null);
+            return this.handleAssistantMessage(
+                rawEvent.message,
+                rawEvent.parent_tool_use_id == null,
+                rawEvent.isApiErrorMessage === true || rawEvent.error != null,
+            );
         }
 
         // Case 4: Top-level "user" event (tool results). Pass the full
@@ -262,76 +269,7 @@ export class ClaudeTranslator implements OutputTranslator {
 
         // Case 5a: Top-level "result" event — session complete with stats
         if (rawEvent.type === "result") {
-            const events: StreamEvent[] = [];
-            // Surface errors as an inline transcript node so the user sees the
-            // failure reason in context. Covers both HTTP API errors (401/429/…
-            // with api_error_status) and CLI-level/network errors (is_error:true
-            // but no numeric api_error_status). Spec: SPEC_AGENT_ERROR_FRAMEWORK §P1.3
-            if (rawEvent.is_error === true) {
-                const code = typeof rawEvent.api_error_status === "number"
-                    ? rawEvent.api_error_status
-                    : 0; // 0 = non-HTTP error (network / CLI crash)
-                // Field priority: result → error.message → error (string)
-                // → generic fallback. NOTE this deliberately differs from
-                // the backend classifier's frame_error_text
-                // (agents/failure.rs), which checks error.message FIRST —
-                // real Claude-CLI error frames put their primary text in
-                // `result`, and keeping it first preserves that existing
-                // behavior; the new fields only fill the gap when `result`
-                // is absent. That gap: AgentMux's own synthesized frames
-                // (e.g. the identity spawn gate's error_during_execution
-                // refusal, agent_io.rs/input.rs) carry their detail in
-                // `error.message` with no `result` at all — reading only
-                // `result` rendered every gate refusal as a bare "Agent
-                // encountered an error" with the actionable "bind an
-                // account in Connectors" text silently dropped (live
-                // repro: claudius v0.54.14 Agent1, 2026-08-09). The CLI's own
-                // failures before a turn ("No conversation found with session
-                // ID: …") come only in `errors`.
-                const firstError = Array.isArray(rawEvent.errors) ? rawEvent.errors.find((e: unknown) => typeof e === "string" && e) : undefined;
-                const message = typeof rawEvent.result === "string"
-                    ? rawEvent.result
-                    : typeof rawEvent.error?.message === "string"
-                        ? rawEvent.error.message
-                        : typeof rawEvent.error === "string"
-                            ? rawEvent.error
-                            : firstError ?? (code > 0 ? `API error ${code}` : "Agent encountered an error");
-                // A `--resume` the CLI can't find (the session was recorded under another account or
-                // config dir) is not a failure of the turn: srv clears the id and starts the agent
-                // fresh with its record, and the pane's resume notice says so. No error row.
-                const unresumable = typeof rawEvent.result !== "string" && /^No conversation found with session ID/.test(message);
-                if (!unresumable) events.push({ type: "error_result", code, message });
-            }
-            const stats: SessionStats = {};
-            if (typeof rawEvent.cost_usd === "number") stats.cost_usd = rawEvent.cost_usd;
-            if (typeof rawEvent.duration_ms === "number") stats.duration_ms = rawEvent.duration_ms;
-            if (typeof rawEvent.num_turns === "number") stats.num_turns = rawEvent.num_turns;
-            // input_tokens is only the uncached prompt; cache_creation/cache_read
-            // carry the rest of the real prompt size. Preserve the split (not
-            // just the sum) — see SessionStats' fresh_input_tokens doc comment.
-            const usage = rawEvent.usage;
-            if (usage && typeof usage === "object") {
-                const cacheCreation = usage.cache_creation_input_tokens ?? 0;
-                const cacheRead = usage.cache_read_input_tokens ?? 0;
-                // Claude: input_tokens is the uncached share. A CLI whose
-                // input_tokens already counts the cache would be summed twice.
-                const input = this.opts.inputIncludesCache
-                    ? (usage.input_tokens ?? 0)
-                    : (usage.input_tokens ?? 0) + cacheCreation + cacheRead;
-                const freshInput = this.opts.inputIncludesCache
-                    ? Math.max(0, input - cacheCreation - cacheRead)
-                    : (usage.input_tokens ?? 0);
-                const output = usage.output_tokens ?? 0;
-                if (input > 0) {
-                    stats.input_tokens = input;
-                    stats.fresh_input_tokens = freshInput;
-                    stats.cache_creation_input_tokens = cacheCreation;
-                    stats.cache_read_input_tokens = cacheRead;
-                }
-                if (output > 0) stats.output_tokens = output;
-            }
-            events.push({ type: "session_end", stats });
-            return events;
+            return this.handleResultEvent(rawEvent);
         }
 
         // Case 5: Raw Anthropic API event (content_block_delta, etc.)
@@ -343,12 +281,94 @@ export class ClaudeTranslator implements OutputTranslator {
         return [];
     }
 
+    private handleResultEvent(rawEvent: any): StreamEvent[] {
+        const events: StreamEvent[] = [];
+        // Surface errors as an inline transcript node so the user sees the
+        // failure reason in context. Covers both HTTP API errors (401/429/…
+        // with api_error_status) and CLI-level/network errors (is_error:true
+        // but no numeric api_error_status). Spec: SPEC_AGENT_ERROR_FRAMEWORK §P1.3
+        let failed = false;
+        if (rawEvent.is_error === true) {
+            const code = typeof rawEvent.api_error_status === "number"
+                ? rawEvent.api_error_status
+                : 0; // 0 = non-HTTP error (network / CLI crash)
+            // Field priority: result → error.message → error (string)
+            // → generic fallback. NOTE this deliberately differs from
+            // the backend classifier's frame_error_text
+            // (agents/failure.rs), which checks error.message FIRST —
+            // real Claude-CLI error frames put their primary text in
+            // `result`, and keeping it first preserves that existing
+            // behavior; the new fields only fill the gap when `result`
+            // is absent. That gap: AgentMux's own synthesized frames
+            // (e.g. the identity spawn gate's error_during_execution
+            // refusal, agent_io.rs/input.rs) carry their detail in
+            // `error.message` with no `result` at all — reading only
+            // `result` rendered every gate refusal as a bare "Agent
+            // encountered an error" with the actionable "bind an
+            // account in Connectors" text silently dropped (live
+            // repro: claudius v0.54.14 Agent1, 2026-08-09). The CLI's own
+            // failures before a turn ("No conversation found with session
+            // ID: …") come only in `errors`.
+            const firstError = Array.isArray(rawEvent.errors) ? rawEvent.errors.find((e: unknown) => typeof e === "string" && e) : undefined;
+            const message = typeof rawEvent.result === "string"
+                ? rawEvent.result
+                : typeof rawEvent.error?.message === "string"
+                    ? rawEvent.error.message
+                    : typeof rawEvent.error === "string"
+                        ? rawEvent.error
+                        : firstError ?? (code > 0 ? `API error ${code}` : "Agent encountered an error");
+            // A `--resume` the CLI can't find (the session was recorded under another account or
+            // config dir) is not a failure of the turn: srv clears the id and starts the agent
+            // fresh with its record, and the pane's resume notice says so. No error row.
+            const unresumable = typeof rawEvent.result !== "string" && /^No conversation found with session ID/.test(message);
+            if (!unresumable) {
+                // Turns AgentMux interrupted on purpose (loop guard, spend cap, Supervisor cancel, pane close)
+                // carry `agentmux_stopped: true`: show their reason, but do not mark the turn failed.
+                if (rawEvent.agentmux_stopped !== true) {
+                    failed = true;
+                }
+                events.push({ type: "error_result", code, message });
+            }
+        }
+        const stats: SessionStats = {};
+        if (typeof rawEvent.cost_usd === "number") stats.cost_usd = rawEvent.cost_usd;
+        if (typeof rawEvent.duration_ms === "number") stats.duration_ms = rawEvent.duration_ms;
+        if (typeof rawEvent.num_turns === "number") stats.num_turns = rawEvent.num_turns;
+        // input_tokens is only the uncached prompt; cache_creation/cache_read
+        // carry the rest of the real prompt size. Preserve the split (not
+        // just the sum) — see SessionStats' fresh_input_tokens doc comment.
+        const usage = rawEvent.usage;
+        if (usage && typeof usage === "object") {
+            const cacheCreation = usage.cache_creation_input_tokens ?? 0;
+            const cacheRead = usage.cache_read_input_tokens ?? 0;
+            // Claude: input_tokens is the uncached share. A CLI whose
+            // input_tokens already counts the cache would be summed twice.
+            const input = this.opts.inputIncludesCache
+                ? (usage.input_tokens ?? 0)
+                : (usage.input_tokens ?? 0) + cacheCreation + cacheRead;
+            const freshInput = this.opts.inputIncludesCache
+                ? Math.max(0, input - cacheCreation - cacheRead)
+                : (usage.input_tokens ?? 0);
+            const output = usage.output_tokens ?? 0;
+            if (input > 0) {
+                stats.input_tokens = input;
+                stats.fresh_input_tokens = freshInput;
+                stats.cache_creation_input_tokens = cacheCreation;
+                stats.cache_read_input_tokens = cacheRead;
+            }
+            if (output > 0) stats.output_tokens = output;
+        }
+        events.push({ type: "session_end", stats, ...(failed ? { failed: true } : {}) });
+        return events;
+    }
+
     reset(): void {
         this.streamingMessageId = null;
         this.streamedText.clear();
         this.streamedThinking.clear();
         this.textPending = false;
         this.thinkingPending = false;
+        this.forgetFragments();
         this.currentToolCallId = null;
         this.currentToolName = null;
         this.toolInputBuffer = "";
@@ -375,7 +395,23 @@ export class ClaudeTranslator implements OutputTranslator {
             this.textPending = false;
             this.thinkingPending = false;
             this.streamingMessageId = null;
+            this.forgetFragments();
         }
+    }
+
+    private forgetFragments(): void {
+        this.fragmentText = "";
+        this.fragmentThinking = "";
+    }
+
+    /**
+     * Whether the fragments drawn are short of a complete block's words: the pane joined the reply part way (a window
+     * reloaded mid-reply; the transcript it loads has none of the reply in progress), or lost some of them. Only a line
+     * with one block of the kind can say which words the fragments were.
+     */
+    private isShort(content: any[], kind: "text" | "thinking", whole: unknown, drawn: string): whole is string {
+        return drawn !== "" && typeof whole === "string" && whole.length > drawn.length
+            && content.filter((b) => b?.type === kind).length === 1;
     }
 
     private isStreamEvent(event: any): boolean {
@@ -430,15 +466,16 @@ export class ClaudeTranslator implements OutputTranslator {
     /**
      * Top-level "assistant" event contains the complete message.
      *
-     * Text and thinking are drawn here only when no fragments of that kind arrived for the message: a live feed that
+     * Text and thinking are drawn here when no fragments of that kind arrived for the message: a live feed that
      * streams them has already drawn them (drawing again would duplicate the nodes), but a pane that fills from the
      * transcript poll, and a replay, never get fragments, and the complete line is the only place the reply is.
+     * Where the fragments drawn are only part of a block (`isShort`), the whole of it takes their place.
      *
      * Tool_use blocks are always extracted: they carry the final parsed params that content_block_start +
      * content_block_stop may not have fully resolved yet. Node-ID deduplication in useAgentStream handles the case
      * where the tool node was already added via streaming.
      */
-    private handleAssistantMessage(message: any, mainThread = true): StreamEvent[] {
+    private handleAssistantMessage(message: any, mainThread = true, apiError = false): StreamEvent[] {
         if (!message || !Array.isArray(message.content)) return [];
 
         const events: StreamEvent[] = [];
@@ -448,6 +485,12 @@ export class ClaudeTranslator implements OutputTranslator {
         const textStreamed = this.textPending || (id !== null && this.streamedText.has(id));
         const thinkingStreamed = this.thinkingPending || (id !== null && this.streamedThinking.has(id));
         for (const block of message.content) {
+            if (mainThread && block.type === "text" && this.isShort(message.content, "text", block.text, this.fragmentText)) {
+                events.push({ type: "text", content: block.text, replaces: this.fragmentText });
+            }
+            if (mainThread && block.type === "thinking" && this.isShort(message.content, "thinking", block.thinking, this.fragmentThinking)) {
+                events.push({ type: "thinking", content: block.thinking, replaces: this.fragmentThinking });
+            }
             if (block.type === "text" && mainThread && !textStreamed) {
                 if (typeof block.text === "string") {
                     if (block.text.length > 0) events.push({ type: "text", content: block.text });
@@ -482,6 +525,8 @@ export class ClaudeTranslator implements OutputTranslator {
                 hasText = true;
             }
         }
+        if (mainThread && message.content.some((b: any) => b?.type === "text")) this.fragmentText = "";
+        if (mainThread && message.content.some((b: any) => b?.type === "thinking")) this.fragmentThinking = "";
         if (hasToolUse || hasText) {
             this.textPending = false;
             this.thinkingPending = false;
@@ -513,7 +558,7 @@ export class ClaudeTranslator implements OutputTranslator {
         // doesn't stamp it) and every terminal reason still end the turn, so
         // this cannot reintroduce #1757's stuck-forever failure; the 180s
         // liveness watchdog remains the backstop either way.
-        if (!hasToolUse && hasText && message.stop_reason !== "tool_use") {
+        if (!hasToolUse && hasText && message.stop_reason !== "tool_use" && !apiError) {
             events.push({ type: "session_end", stats: {} });
         }
         return events;
@@ -595,6 +640,7 @@ export class ClaudeTranslator implements OutputTranslator {
     private handleMessageStart(event: any): StreamEvent[] {
         const message = event.message;
         if (!message) return [];
+        if (message.role === "assistant") this.forgetFragments();
         if (message.role === "assistant" && typeof message.id === "string") this.streamingMessageId = message.id;
 
         // Check for tool_result blocks in user messages
@@ -739,12 +785,14 @@ export class ClaudeTranslator implements OutputTranslator {
         switch (delta.type) {
             case "text_delta":
                 if (delta.text) {
+                    this.fragmentText += delta.text;
                     return [{ type: "text", content: delta.text }];
                 }
                 break;
 
             case "thinking_delta":
                 if (delta.thinking) {
+                    this.fragmentThinking += delta.thinking;
                     return [{ type: "thinking", content: delta.thinking }];
                 }
                 break;

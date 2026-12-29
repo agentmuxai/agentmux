@@ -96,7 +96,7 @@ impl AgentCapacity {
     }
 
     /// Take one slot for `owner` if the fleet limit allows it now.
-    pub(crate) fn try_acquire(self: &Arc<Self>, owner: &str) -> Option<AgentSlot> {
+    pub fn try_acquire(self: &Arc<Self>, owner: &str) -> Option<AgentSlot> {
         let _gate = self.lock_admission();
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut after = state.held.clone();

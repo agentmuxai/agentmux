@@ -9,6 +9,9 @@
  */
 
 import { createBlock } from "@/app/store/block-layout-actions";
+import { atoms } from "@/app/store/global";
+import { RpcApi } from "@/app/store/rpc-api";
+import { TabRpcClient } from "@/app/store/rpc-util";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { t } from "@/app/i18n/i18n";
 import { currentPlatform } from "@/app/store/toolchain-catalog";
@@ -26,8 +29,9 @@ export function runnableVendorCommand(provider: ProviderDefinition | undefined, 
 const READ_MS = 60_000;
 
 /**
- * The terminal pane's metadata: the system shell running the vendor's command as written. The pane closes a minute after
- * the installer ends, so a pane saved with the tab is never restored and runs the remote script again without a click.
+ * The terminal pane's metadata: the system shell running the vendor's command as written. It does not run on start: the
+ * click starts it once, so nothing that rebuilds the pane later (a reload, a backend restart) runs the remote script
+ * again. The pane closes a minute after the installer ends.
  */
 export function vendorInstallerMeta(command: string, platform: Platform, title: string): Record<string, unknown> {
     const shell =
@@ -40,20 +44,23 @@ export function vendorInstallerMeta(command: string, platform: Platform, title: 
         cmd: shell.cmd,
         "cmd:args": shell.args,
         "cmd:interactive": true,
-        "cmd:runonstart": true,
+        "cmd:runonstart": false,
         "cmd:closeonexit": true,
         "cmd:closeonexitdelay": READ_MS,
         "frame:title": title,
     };
 }
 
-/** Open the terminal pane running `provider`'s installer. False when there is nothing it may run or the pane did not open. */
+/** Open the terminal pane running `provider`'s installer. False when there is nothing it may run, or the pane did not open
+ *  or start. */
 export async function runVendorInstaller(provider: ProviderDefinition | undefined): Promise<boolean> {
     const platform = currentPlatform();
     const command = runnableVendorCommand(provider, platform);
     if (!provider || !command) return false;
     try {
-        await createBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
+        const blockid = await createBlock({ meta: vendorInstallerMeta(command, platform, provider.displayName) });
+        // The one start: forced, past the pane's own "not on start".
+        await RpcApi.ControllerResyncCommand(TabRpcClient, { tabid: atoms.staticTabId(), blockid, forcerestart: true });
         return true;
     } catch (e) {
         pushNotification({

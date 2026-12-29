@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The fixed port range srv's listeners live in, so a firewall rule can name
-//! them (`docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md` §4.1).
+//! them (`SPEC_LAN_FIREWALL_SETUP_2026_10_01` §4.1).
 //!
 //! srv used to let the OS choose its web and ws ports on every start. A
 //! firewall rule that must survive updates, new portable builds and reinstalls
@@ -211,8 +211,10 @@ mod tests {
         assert!(web.ip().is_loopback() && ws.ip().is_loopback());
         assert_ne!(web.port(), ws.port());
         assert_ne!(web.port(), taken_port);
-        // The lone free port was released again, not left half-bound.
-        assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, only_one_free)).is_ok());
+        // The lone free port was released again, not left half-bound. The OS may have picked that very port for one of the two.
+        if ![web.port(), ws.port()].contains(&only_one_free) {
+            assert!(std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, only_one_free)).is_ok());
+        }
         drop(taken);
     }
 

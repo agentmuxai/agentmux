@@ -345,6 +345,8 @@ export const AgentCard = (props: AgentCardProps): JSX.Element => {
             onClick={(e) => handleCardClick(s, e)}
             onContextMenu={(e) => handleContextMenu(s, e)}
             onKeyDown={(e) => handleKeyDown(s, e)}
+            // Typed letters go on to the pane's filter box (typeToFilter); early-boot.js reads this too.
+            data-types-to-filter=""
             role="button"
             tabIndex={props.disabled ? -1 : 0}
             aria-disabled={props.disabled}

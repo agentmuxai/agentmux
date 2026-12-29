@@ -228,16 +228,59 @@ describe("the model panel's routes", () => {
         expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("false");
     });
 
-    it("does not start a fresh session when a harness model is picked from a route, and keeps the choice on", async () => {
+    it("starts a fresh session when a harness's own model is picked with the switch on, saving first without a restart", async () => {
         panelCommand.mockResolvedValue(panelOf());
         mount(onRoute);
         await openPanel();
         fireEvent.click(option(/Start a fresh session/));
         await flush();
-        fireEvent.click(option(/Opus/));
+        fireEvent.click(option(/Haiku/));
         await flush();
-        expect(switchCommand).toHaveBeenCalledWith({}, { blockid: "block-1", route: "", model: "", restart: false, fresh: false, handoff: null }, { timeout: 120000 });
-        expect(patchRuntime.mock.calls[0][2]).toEqual({ model: "opus" });
+        expect(patchRuntime).toHaveBeenCalledTimes(1);
+        expect(patchRuntime.mock.calls[0][2]).toEqual({ model: "haiku" });
+        expect(patchRuntime.mock.calls[0][4]).toEqual({ restart: false });
+        expect(switchCommand).toHaveBeenCalledTimes(1);
+        expect(switchCommand).toHaveBeenCalledWith(
+            {},
+            { blockid: "block-1", route: "", model: "haiku", restart: false, fresh: true, handoff: null },
+            { timeout: 120000 }
+        );
+        await flush();
+        // The choice was for that change.
+        expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("false");
+    });
+
+    it("starts a fresh session on a harness's own model off a route too", async () => {
+        panelCommand.mockResolvedValue(panelOf());
+        mount(plain);
+        await openPanel();
+        fireEvent.click(option(/Start a fresh session/));
+        await flush();
+        fireEvent.click(option(/Haiku/));
+        await flush();
+        expect(patchRuntime.mock.calls[0][2]).toEqual({ model: "haiku" });
+        expect(patchRuntime.mock.calls[0][4]).toEqual({ restart: false });
+        expect(switchCommand).toHaveBeenCalledTimes(1);
+        expect(switchCommand).toHaveBeenCalledWith(
+            {},
+            { blockid: "block-1", route: "", model: "haiku", restart: false, fresh: true, handoff: null },
+            { timeout: 120000 }
+        );
+        await flush();
+        expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("false");
+    });
+
+    it("makes no switch call when saving the runtime fails with the fresh choice on", async () => {
+        panelCommand.mockResolvedValue(panelOf());
+        patchRuntime.mockRejectedValueOnce(new Error("rpc down"));
+        mount(onRoute);
+        await openPanel();
+        fireEvent.click(option(/Start a fresh session/));
+        await flush();
+        fireEvent.click(option(/Haiku/));
+        await flush();
+        expect(switchCommand).not.toHaveBeenCalled();
+        expect(trigger().title).toContain("rpc down");
         expect(option(/Start a fresh session/).getAttribute("aria-selected")).toBe("true");
     });
 

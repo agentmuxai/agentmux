@@ -141,7 +141,7 @@ describe("KanbanDrawer: a leader's acceptance", () => {
     afterEach(cleanup);
 
     const accepted = (over: Partial<KanbanTask> = {}) =>
-        claimed({ state: "done", holder: null, holder_unavailable: null, accepted_by: { name: "AgentY", said: "accept them", at: 5 }, ...over });
+        claimed({ state: "done", holder: null, holder_unavailable: null, reopen_by: { name: "AgentY", you: false }, ...over });
 
     it("lets the operator reopen what a leader accepted on their word", async () => {
         const act = mount(accepted(), [{ ok: true }]);
@@ -150,8 +150,13 @@ describe("KanbanDrawer: a leader's acceptance", () => {
         expect(act.mock.calls[0][0]).toEqual({ id: "w1", action: "reopen", text: "" });
     });
 
-    it("offers no Reopen for a task the operator accepted themselves", () => {
-        mount(accepted({ accepted_by: null }), []);
+    it("offers Reopen on a task the operator accepted themselves", () => {
+        mount(accepted({ reopen_by: { name: "operator", you: true } }), []);
+        expect(screen.getByRole("button", { name: "Reopen" }).title).toBe("You accepted it. This puts it back in Review.");
+    });
+
+    it("offers no Reopen on a task nobody accepted this week", () => {
+        mount(accepted({ reopen_by: null }), []);
         expect(screen.queryByText("Reopen")).toBeNull();
     });
 });

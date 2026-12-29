@@ -12,6 +12,7 @@ import { cleanup, fireEvent, render } from "@solidjs/testing-library";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { t } from "@/app/i18n/i18n";
 import type { RecentSessionRow } from "@/types/rpc/RecentSessionRow";
 
 vi.mock("@/app/element/tooltip", () => ({
@@ -587,8 +588,8 @@ describe("where the agent runs", () => {
         return host;
     };
     it("shows this computer's name on a tile when the list has one", () => {
-        const host = mountWith({}, () => "Narko");
-        expect(host.querySelector(".agent-computer-tag")?.textContent).toBe("Narko");
+        const host = mountWith({}, () => "Niche");
+        expect(host.querySelector(".agent-computer-tag")?.textContent).toBe("Niche");
         expect(host.querySelector(".agent-moved-tag")).toBeNull();
     });
     it("shows no computer chip when the list has none", () => {
@@ -596,13 +597,18 @@ describe("where the agent runs", () => {
         expect(host.querySelector(".agent-computer-tag")).toBeNull();
     });
     it("says an agent that waits for its route's key needs one, and names the key in the detail", () => {
-        const host = mountWith({ needs_key: "OpenRouter API key" }, () => "Narko");
+        const host = mountWith({ needs_key: "OpenRouter API key" }, () => "Niche");
         expect(host.querySelector(".agent-needs-key-tag")?.textContent).toBe("Needs a key");
-        expect(mountWith({}, () => "Narko").querySelector(".agent-needs-key-tag")).toBeNull();
+        expect(mountWith({}, () => "Niche").querySelector(".agent-needs-key-tag")).toBeNull();
+    });
+    it("says in that detail that the route is then taken by itself and costs money", () => {
+        const detail = t("agentCard.needsKeyDetail", { key: "OpenRouter API key" });
+        expect(detail).toContain("by itself");
+        expect(detail).toContain("costs money for every turn until it is stopped");
     });
     it("says where a moved agent went, in place of the computer chip", () => {
-        const host = mountWith({ handover: { state: "moved", to: "starpower", at_ms: 5 } }, () => "Narko");
-        expect(host.querySelector(".agent-moved-tag")?.textContent).toBe("Moved to starpower");
+        const host = mountWith({ handover: { state: "moved", to: "stockroom", at_ms: 5 } }, () => "Niche");
+        expect(host.querySelector(".agent-moved-tag")?.textContent).toBe("Moved to stockroom");
         expect(host.querySelector(".agent-computer-tag")).toBeNull();
     });
 });

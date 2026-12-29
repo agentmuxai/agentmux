@@ -237,6 +237,7 @@
     position: absolute;
     right: var(--space-3);
     bottom: var(--space-2);
+    background: var(--elevated-bg-color);
 }
 
 .chat-composer {
@@ -252,6 +253,20 @@
     display: flex;
     align-items: flex-end;
     gap: var(--space-2);
+}
+
+// Why a message was not sent can run to several sentences: in a narrow pane its words take a line of their own
+// rather than what is left between the class word and Dismiss.
+.chat-composer .ui-notice {
+    flex-wrap: wrap;
+
+    .ui-notice-body {
+        flex-basis: 16em;
+    }
+
+    .ui-notice-actions {
+        margin-left: auto;
+    }
 }
 
 .chat-composer-input {

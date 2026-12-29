@@ -24,7 +24,7 @@ Nothing failed, so it was found only by reading branch names in output.
   - prefix mode: an `agent_id` field on the call record (`prefix.rs`).
 - **`CwdState::load(agent)`:**
   - The main conversation keeps the instance's file, `<instance>.cwd`, unchanged. srv's reader of it (`work_facts/paths.rs`) is unaffected, and it no longer sees helpers' directories.
-  - A subagent uses `<instance>.agent-<agent_id>.cwd`. It starts from its own file, or on its first call from the instance's, so a new helper starts where the main agent is. It writes only its own file.
+  - A subagent uses `<instance>.agent-<agent_id>.cwd`. It starts from its own file, or on its first call from the instance's, so a new helper starts where the main agent is. It writes only its own file. Except a helper the CLI starts in another folder than the main agent's (a worktree): it starts there. The main agent's calls record that folder in `<instance>.start`.
 - **Sweep:** the main conversation's calls delete subagent files untouched for 7 days. Subagent ids are per spawn, so their files would otherwise pile up. An instance's own file is never swept.
 
 ### 2.1 Two agents, one identical command at once

@@ -50,7 +50,7 @@ impl ImportTrust {
                 .and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok())
                 .map(|i| i.instance_id),
             dirs: shared.map(|s| vec![s.join("workspaces"), s.join("layouts")]).unwrap_or_default(),
-            home: dirs::home_dir(),
+            home: agentmux_common::home::dir(),
         }
     }
 

@@ -17,7 +17,6 @@ const NO_KEY: Omit<LoginKeyEntryProps, "subject"> = {
 export function createLoginKeyEntry(
     subject: Accessor<LoginSubject | null>,
     blockId: Accessor<string | undefined>,
-    agentName: Accessor<string | undefined>,
     onChosen: () => void,
 ): Accessor<Omit<LoginKeyEntryProps, "subject"> | undefined> {
     const [saved] = createResource(
@@ -36,8 +35,8 @@ export function createLoginKeyEntry(
         if (!agent) return undefined;
         return {
             savedKeyName: saved()?.name,
-            onSave: async (key) => {
-                const done = await saveKey(agent, agentName() || "agent", service, key);
+            onSave: async (key, name) => {
+                const done = await saveKey(agent, name, service, key);
                 if (done.error) return done.error;
                 onChosen();
                 return null;

@@ -31,14 +31,49 @@ pub(super) fn agent_host_config(mounts: Vec<Mount>) -> HostConfig {
     }
 }
 
-/// Whether an existing container already drops [`DRIFT_REQUIRED`]. Docker cannot drop a capability from a container that
-/// exists, so one made before this is recreated, as for the mounts and `extra_hosts` (`container_drift`). Inspect data with
-/// no `HostConfig` says nothing, and the container is left alone.
-pub(super) fn drops_net_raw(details: &ContainerInspectResponse) -> bool {
-    let Some(host_config) = details.host_config.as_ref() else { return true };
+/// What Docker's inspect alone settles about [`DRIFT_REQUIRED`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NetRaw {
+    /// Listed as dropped, and nothing in the answer gives it back.
+    Dropped,
+    /// Added back, or the container is privileged.
+    Held,
+    /// Not listed as dropped. Podman lists drops against its own default set, which has no `NET_RAW`, so a container
+    /// that never had it looks like this there: only Podman's own inspect can say (`podman_caps`).
+    Unlisted,
+}
+
+/// Whether `list` names `want`, itself or as one of `ALL`, with or without `CAP_`.
+fn names(list: &[String], want: &str) -> bool {
+    list.iter().any(|cap| {
+        let cap = cap.to_ascii_uppercase();
+        let cap = cap.strip_prefix("CAP_").unwrap_or(&cap);
+        cap == want || cap == "ALL"
+    })
+}
+
+/// Reads Docker's inspect answer. Docker cannot drop a capability from a container that exists, so one made before the
+/// drop is recreated, as for the mounts and `extra_hosts` (`container_drift`).
+pub(super) fn net_raw(details: &ContainerInspectResponse) -> NetRaw {
+    let Some(host_config) = details.host_config.as_ref() else { return NetRaw::Unlisted };
+    let added = host_config.cap_add.as_deref().unwrap_or_default();
+    if host_config.privileged == Some(true) || DRIFT_REQUIRED.iter().any(|want| names(added, want)) {
+        return NetRaw::Held;
+    }
     let dropped = host_config.cap_drop.as_deref().unwrap_or_default();
-    dropped.iter().any(|c| c.eq_ignore_ascii_case("ALL"))
-        || DRIFT_REQUIRED.iter().all(|want| dropped.iter().any(|c| c.trim_start_matches("CAP_").eq_ignore_ascii_case(want)))
+    if DRIFT_REQUIRED.iter().all(|want| names(dropped, want)) {
+        NetRaw::Dropped
+    } else {
+        NetRaw::Unlisted
+    }
+}
+
+/// Whether the capability sets stated for a container lack [`DRIFT_REQUIRED`]. The bounding set is the limit on what
+/// anything in the container can get, as root or not, so it has to be stated. Podman states no effective set for a
+/// container run as a user other than root; one that is stated has to lack it too.
+pub(super) fn sets_lack_net_raw(bounding: Option<&[String]>, effective: Option<&[String]>) -> bool {
+    let has = |set: &[String]| DRIFT_REQUIRED.iter().any(|want| names(set, want));
+    bounding.is_some_and(|set| !has(set)) && !effective.is_some_and(has)
 }
 
 #[cfg(test)]
@@ -57,17 +92,17 @@ mod tests {
     }
 
     #[test]
-    fn a_container_made_before_the_drop_is_recreated_and_one_that_has_it_is_not() {
+    fn docker_s_answer_says_dropped_only_when_the_drop_is_listed_and_not_undone() {
         let with = |cap_drop: Option<Vec<&str>>| ContainerInspectResponse {
             host_config: Some(HostConfig { cap_drop: cap_drop.map(|c| c.into_iter().map(String::from).collect()), ..Default::default() }),
             ..Default::default()
         };
-        assert!(!drops_net_raw(&with(None)), "an older container drops nothing");
-        assert!(!drops_net_raw(&with(Some(vec!["MKNOD"]))), "another capability is not this one");
-        assert!(drops_net_raw(&with(Some(vec!["NET_RAW"]))));
-        assert!(drops_net_raw(&with(Some(vec!["CAP_NET_RAW", "MKNOD"]))));
-        assert!(drops_net_raw(&with(Some(vec!["ALL"]))), "dropping everything includes it");
-        assert!(drops_net_raw(&ContainerInspectResponse::default()), "no host config in the answer: left alone");
+        assert_eq!(net_raw(&with(None)), NetRaw::Unlisted, "an older container drops nothing");
+        assert_eq!(net_raw(&with(Some(vec!["MKNOD"]))), NetRaw::Unlisted, "another capability is not this one");
+        assert_eq!(net_raw(&with(Some(vec!["NET_RAW"]))), NetRaw::Dropped);
+        assert_eq!(net_raw(&with(Some(vec!["CAP_NET_RAW", "MKNOD"]))), NetRaw::Dropped);
+        assert_eq!(net_raw(&with(Some(vec!["ALL"]))), NetRaw::Dropped, "dropping everything includes it");
+        assert_eq!(net_raw(&ContainerInspectResponse::default()), NetRaw::Unlisted, "no host config proves nothing");
     }
 
     /// The gateway's per-container guarantee rests on two things about an agent's container: it cannot take another's address
@@ -78,7 +113,6 @@ mod tests {
         use crate::backend::container::{cli_dir_mount, mounts::agent_home_mounts, ContainerMountSpec};
         let spec = ContainerMountSpec {
             claude_config_host_dir: Some("/home/u/.claude-acct".to_string()),
-            staged_login_config_dir: Some("/tmp/staged".to_string()),
             workspace_host_dir: Some("/home/u/work".to_string()),
             ..Default::default()
         };

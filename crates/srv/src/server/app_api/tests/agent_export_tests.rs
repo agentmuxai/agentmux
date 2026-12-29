@@ -144,7 +144,7 @@ async fn the_archive_of_a_move_is_written_where_it_is_told_and_never_in_an_agent
 
 #[test]
 fn only_a_move_asks_for_its_archive_to_be_kept_in_the_data_folder() {
-    assert!(ExportRequest::for_move("someone", "narko").kept_by_move);
+    assert!(ExportRequest::for_move("someone", "niche").kept_by_move);
     // No caller of the tool can set it, whatever the body says.
     let body: ExportRequest = serde_json::from_value(json!({ "agent": "someone", "hand_over": true, "kept_by_move": true })).unwrap();
     assert!(!body.kept_by_move);

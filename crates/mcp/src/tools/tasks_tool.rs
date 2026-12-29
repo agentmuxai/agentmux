@@ -64,7 +64,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
 
 /// Fields of `enqueue` that travel to another machine's board. Not `target_group` (a group is local),
 /// not `for: "me"` (this agent has no backlog there), and never a filer: srv names the agent itself.
-const ENQUEUE_FIELDS: &[&str] = &["title", "payload", "kind", "target_agent", "priority", "max_attempts", "not_before", "repo", "hold", "review", "after", "first", "ui_change", "board"];
+const ENQUEUE_FIELDS: &[&str] = &["title", "payload", "kind", "target_agent", "priority", "max_attempts", "not_before", "repo", "hold", "review", "after", "first", "ui_change", "board", "done_when"];
 
 /// `enqueue` and `list` with a `host`: this agent's request to that machine's board.
 async fn remote(host: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
@@ -122,7 +122,7 @@ mod tests {
 
     #[test]
     fn an_enqueue_for_another_machine_carries_only_what_that_board_takes() {
-        let args = json!({ "action": "enqueue", "host": "starpower", "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec",
+        let args = json!({ "action": "enqueue", "host": "stockroom", "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec",
             "reason": "x", "created_by": "forged", "files": ["a.png"] });
         let p = enqueue_params(&args).unwrap();
         assert_eq!(p, json!({ "title": "Verify", "payload": "run it", "target_agent": "clare", "first": "spec" }));

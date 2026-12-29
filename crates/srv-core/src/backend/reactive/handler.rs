@@ -87,14 +87,13 @@ pub struct Handler {
     /// Tries an unbound name as a display name's route or a former name (`former_slug.rs`).
     alias_resolvers: former_slug::AliasResolvers,
     pub(super) audit_log: Vec<AuditLogEntry>,
-    /// The UID of the delivery in flight
-    /// (`InjectionRequest::audit_source_uid`), copied onto every audit entry
-    /// it writes. Set and restored around one `inject_message_inner` call,
-    /// under this handler's mutex, so no other delivery can see it.
+    pub(super) heard: super::heard::Heard,
+    /// The UID of the delivery in flight (`InjectionRequest::audit_source_uid`),
+    /// copied onto every audit entry it writes. Set and restored around one
+    /// `inject_message_inner` call, under this handler's mutex, so no other delivery can see it.
     pub(super) delivery_source_uid: String,
-    /// The WAN verdict of the delivery in flight (W3-S audit), copied onto
-    /// its audit entries. Same set-and-restore discipline as
-    /// `delivery_source_uid`.
+    /// The WAN verdict of the delivery in flight (W3-S audit), copied onto its
+    /// audit entries. Same set-and-restore discipline as `delivery_source_uid`.
     pub(super) delivery_wan: Option<super::types::WanAudit>,
     /// The LAN-claimed UID of the delivery in flight (identity M4d-6), same
     /// set-and-restore discipline.
@@ -185,6 +184,7 @@ impl Handler {
             block_liveness: None,
             alias_resolvers: Default::default(),
             audit_log: Vec::with_capacity(AUDIT_LOG_MAX),
+            heard: Default::default(),
             delivery_source_uid: String::new(),
             delivery_wan: None,
             delivery_lan_claimed_uid: String::new(),
@@ -846,9 +846,9 @@ impl Handler {
 
         let request_id = self.prepare_request(&mut req);
 
-        // Rate limit check
-        if !self.rate_limiter.check() {
-            return deliver_steps::early_refusal(request_id, None, "rate limit exceeded".to_string(), now);
+        // Too many at once, or something no agent is ever given.
+        if let Some(why) = deliver_steps::refused_outright(&mut self.rate_limiter, &req.message) {
+            return deliver_steps::early_refusal(request_id, None, why, now);
         }
 
         // Validate agent ID; a display name as the target means its route name.

@@ -82,11 +82,9 @@ impl EditorFileWatcher {
         tokio::spawn(async move {
             loop {
                 match events.recv().await {
-                    // Match the pre-migration filter exactly: only Create/Modify
-                    // trigger a reload wake — a Removed event otherwise makes a
-                    // pane try to reload a file that's no longer there (reagent
-                    // P1 on PR #2458).
-                    Ok(ev) if matches!(ev.kind, FsWatchEventKind::Created | FsWatchEventKind::Modified) => {
+                    // A removal is passed on too: the publish says `removed` for a
+                    // file that is gone, so a pane marks its tab and reads nothing.
+                    Ok(ev) if matches!(ev.kind, FsWatchEventKind::Created | FsWatchEventKind::Modified | FsWatchEventKind::Removed) => {
                         worker.handle_fs_event(ev.path)
                     }
                     Ok(_) => continue,
@@ -194,24 +192,10 @@ impl EditorFileWatcher {
             if block_ids.is_empty() {
                 return; // last watcher unsubscribed while we were debouncing
             }
-            // Belt-and-suspenders on top of the `Created | Modified` filter
-            // in `new()`'s event loop: on macOS, FSEvents (without the
-            // per-file-events flag `notify`'s recommended_watcher doesn't
-            // request) reports changes at directory granularity, and the
-            // crate's own heuristic for turning that into an EventKind can
-            // misclassify a plain `remove_file` as `Modify` rather than
-            // `Remove` — confirmed failing on macOS CI
-            // (test_removed_event_does_not_trigger_publish) while passing on
-            // Windows/Linux, whose backends report Remove correctly for this
-            // exact case. Re-check real existence at publish time rather
-            // than trusting the EventKind alone — this also correctly keeps
-            // firing for the legitimate "temp-write-then-rename" atomic-save
-            // pattern, since the file exists again well before DEBOUNCE
-            // elapses.
-            if !path.exists() {
-                return;
-            }
-            publish_editor_file_changed(&this.broker, &path, &block_ids);
+            // Existence is checked here rather than trusting the EventKind: macOS
+            // FSEvents can report a plain `remove_file` as `Modify`, and a
+            // temp-write-then-rename save has the file back before DEBOUNCE ends.
+            publish_editor_file_changed(&this.broker, &path, &block_ids, !path.exists());
         });
     }
 }
@@ -219,8 +203,8 @@ impl EditorFileWatcher {
 /// Publish `EVENT_EDITOR_FILE_CHANGED`, scoped to every block that has a tab
 /// open on `path`. Mirrors `publish_block_activity`'s per-block scoping
 /// (`crates/srv-core/src/backend/mps.rs`) — not a global broadcast.
-fn publish_editor_file_changed(broker: &Broker, path: &Path, block_ids: &[String]) {
-    crate::backend::mps_events::publish_path_changed::<crate::backend::mps_events::EditorFileChanged>(broker, path, block_ids);
+fn publish_editor_file_changed(broker: &Broker, path: &Path, block_ids: &[String], removed: bool) {
+    crate::backend::mps_events::publish_path_changed::<crate::backend::mps_events::EditorFileChanged>(broker, path, block_ids, removed);
 }
 
 #[cfg(test)]
@@ -306,7 +290,7 @@ mod tests {
             },
         );
 
-        publish_editor_file_changed(&broker, Path::new("/tmp/foo.md"), &["abc".to_string(), "xyz".to_string()]);
+        publish_editor_file_changed(&broker, Path::new("/tmp/foo.md"), &["abc".to_string(), "xyz".to_string()], false);
 
         let events = client.received_events();
         assert_eq!(events.len(), 1);
@@ -361,11 +345,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_removed_event_does_not_trigger_publish() {
-        // reagent P1 on PR #2458: the migration to FsWatchPool initially
-        // dropped the pre-migration Create/Modify-only filter, so a Removed
-        // event (deleting the watched file) would wake the pane to reload a
-        // file that's no longer there. Confirm the filter is back.
+    async fn test_a_removed_file_is_published_as_removed() {
+        // The pane must hear of it, and must not take it for new content to
+        // reload (#2458).
         let broker = Arc::new(Broker::new());
         let client = Arc::new(RecordingWpsClient::default());
         broker.set_client(Box::new(client.clone()));
@@ -391,13 +373,17 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(200)).await;
         std::fs::remove_file(&file).unwrap();
 
-        // Give the pool's fs backend time to deliver (and this watcher time
-        // to wrongly act on) the Removed event before asserting silence.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(
-            client.received_events().is_empty(),
-            "a Removed event must not trigger EVENT_EDITOR_FILE_CHANGED"
-        );
+        let event = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(first) = client.received_events().first() {
+                    return first.1.clone();
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("a removal must be published");
+        assert_eq!(event.data.as_ref().and_then(|d| d["removed"].as_bool()), Some(true));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

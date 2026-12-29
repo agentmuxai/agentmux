@@ -66,39 +66,39 @@ fn cases() -> Vec<Case> {
         // On another machine, the same tools go through that machine's srv as an operation.
         c(
             "IdentityAccounts",
-            json!({ "host": " charlie " }),
+            json!({ "host": " chamber " }),
             done.clone(),
             &["/api/v1/agent/remote/op"],
-            json!({ "agent_id": "tester", "host": "charlie", "op": "identity.accounts", "params": {}, "reason": "Identity accounts" }),
-            &["From charlie:\n{\n  \"accounts\": [\n    \"a1\"\n  ]\n}"],
+            json!({ "agent_id": "tester", "host": "chamber", "op": "identity.accounts", "params": {}, "reason": "Identity accounts" }),
+            &["From chamber:\n{\n  \"accounts\": [\n    \"a1\"\n  ]\n}"],
         ),
         c(
             "IdentityAccounts",
-            json!({ "host": "charlie", "reason": "checking quota" }),
+            json!({ "host": "chamber", "reason": "checking quota" }),
             done.clone(),
             &["/api/v1/agent/remote/op"],
             json!({ "reason": "checking quota" }),
-            &["From charlie:"],
+            &["From chamber:"],
         ),
         c(
             "IdentitySwitch",
-            json!({ "host": "charlie", "agent": "Opaz", "account": "any with quota", "when": "now" }),
+            json!({ "host": "chamber", "agent": "Opaz", "account": "any with quota", "when": "now" }),
             json!({ "status": "queued", "result": { "queued": true } }),
             &["/api/v1/agent/remote/op"],
-            json!({ "host": "charlie", "op": "identity.switch", "params": { "agent_id": "Opaz", "account": "any with quota", "when": "now" }, "reason": "Identity switch" }),
-            &["From charlie [queued]:"],
+            json!({ "host": "chamber", "op": "identity.switch", "params": { "agent_id": "Opaz", "account": "any with quota", "when": "now" }, "reason": "Identity switch" }),
+            &["From chamber [queued]:"],
         ),
         c(
             "IdentitySignin",
-            json!({ "host": "charlie", "provider": "codex", "account": "me" }),
+            json!({ "host": "chamber", "provider": "codex", "account": "me" }),
             json!({ "status": "done", "result": { "session": "s1" } }),
             &["/api/v1/agent/remote/op"],
             json!({ "op": "identity.signin.start", "params": { "provider": "codex", "account": "me" }, "reason": "Identity signin.start" }),
-            &["From charlie:", "\"session\": \"s1\""],
+            &["From chamber:", "\"session\": \"s1\""],
         ),
         c(
             "IdentitySignin",
-            json!({ "host": "charlie", "session": "s1", "code": "abc" }),
+            json!({ "host": "chamber", "session": "s1", "code": "abc" }),
             json!({ "status": "done", "result": { "signed_in": true } }),
             &["/api/v1/agent/remote/op"],
             json!({ "op": "identity.signin.finish", "params": { "session": "s1", "code": "abc" } }),
@@ -107,11 +107,11 @@ fn cases() -> Vec<Case> {
         // A started sign-in's link is also shown where the person is, when this machine's srv says it was.
         c(
             "IdentitySignin",
-            json!({ "host": "charlie" }),
-            json!({ "status": "done", "result": { "url": "https://x/y", "device_code": "dc-1" }, "shown_on": "narko" }),
+            json!({ "host": "chamber" }),
+            json!({ "status": "done", "result": { "url": "https://x/y", "device_code": "dc-1" }, "shown_on": "niche" }),
             &["/api/v1/agent/remote/op", "/api/v1/agent/identity/signin/notice"],
-            json!({ "agent_id": "tester", "provider": "claude", "machine": "charlie", "url": "https://x/y", "code": "dc-1" }),
-            &["\"url\": \"https://x/y\"", "\n\nThe link is also on narko as a notice with an Open button."],
+            json!({ "agent_id": "tester", "provider": "claude", "machine": "chamber", "url": "https://x/y", "code": "dc-1" }),
+            &["\"url\": \"https://x/y\"", "\n\nThe link is also on niche as a notice with an Open button."],
         ),
     ]
 }
@@ -146,7 +146,7 @@ async fn a_sign_in_whose_link_is_not_shown_says_nothing_more() {
     for reply in [json!({ "status": "done", "result": { "session": "s" } }), json!({ "status": "done", "result": { "url": "https://x" } })] {
         let srv = stub_srv("200 OK", reply);
         let fx = Fixture::new(&srv);
-        let said = call("IdentitySignin", &json!({ "host": "charlie" }), &fx.cx()).await.unwrap();
+        let said = call("IdentitySignin", &json!({ "host": "chamber" }), &fx.cx()).await.unwrap();
         assert!(!said.contains("notice"), "{said}");
     }
 }
@@ -164,13 +164,13 @@ async fn a_tool_missing_what_it_needs_refuses_before_it_asks_srv() {
         ("IdentitySwitch", json!({}), fx.cx(), "missing required parameter: account"),
         ("IdentitySignin", json!({}), fx.cx(), "signin needs a host: it signs an account in on another machine"),
         ("IdentitySignin", json!({ "host": "  " }), fx.cx(), "signin needs a host"),
-        ("IdentitySwitch", json!({ "host": "charlie", "agent": "Opaz" }), fx.cx(), "missing required parameter: account"),
-        ("IdentitySwitch", json!({ "host": "charlie", "account": "x" }), fx.cx(), "with a host, name the agent on that machine"),
+        ("IdentitySwitch", json!({ "host": "chamber", "agent": "Opaz" }), fx.cx(), "missing required parameter: account"),
+        ("IdentitySwitch", json!({ "host": "chamber", "account": "x" }), fx.cx(), "with a host, name the agent on that machine"),
         ("IdentityAccounts", json!({}), no_url, unset),
         ("IdentityAccounts", json!({}), no_key, unset),
         ("IdentityValidate", json!({ "account_id": "a" }), no_url, unset),
         ("IdentitySwitch", json!({ "account": "a" }), no_key, unset),
-        ("IdentityAccounts", json!({ "host": "charlie" }), no_url, unset),
+        ("IdentityAccounts", json!({ "host": "chamber" }), no_url, unset),
         // The arguments are checked before the environment.
         ("IdentityValidate", json!({}), no_url, "missing required parameter: account_id"),
     ];
@@ -187,7 +187,7 @@ async fn a_refusal_from_srv_names_the_endpoint_and_the_status() {
         ("IdentityAccounts", json!({}), "identity/accounts failed: HTTP 500 Internal Server Error — \"boom\""),
         ("IdentityValidate", json!({ "account_id": "a" }), "identity/validate failed: HTTP 500 Internal Server Error — \"boom\""),
         ("IdentitySwitch", json!({ "account": "a" }), "identity/switch failed: HTTP 500 Internal Server Error — \"boom\""),
-        ("IdentityAccounts", json!({ "host": "charlie" }), "identity.accounts on charlie: srv answered 500 Internal Server Error: \"boom\""),
+        ("IdentityAccounts", json!({ "host": "chamber" }), "identity.accounts on chamber: srv answered 500 Internal Server Error: \"boom\""),
     ];
     for (tool, args, wanted) in failures {
         let srv = stub_srv("500 Internal Server Error", json!("boom"));
@@ -202,12 +202,12 @@ async fn a_machine_that_refuses_or_fails_says_so_instead_of_returning_its_answer
     let refused = json!({ "status": "refused", "refused_reason": "remote_ops_off", "result": { "message": "off" } });
     let failed = json!({ "status": "failed", "result": { "error": "disk full" } });
     for (reply, wanted) in [
-        (refused, "charlie refused identity.accounts (remote_ops_off): off. That machine has turned remote operations off"),
-        (failed, "identity.accounts on charlie failed: disk full"),
+        (refused, "chamber refused identity.accounts (remote_ops_off): off. That machine has turned remote operations off"),
+        (failed, "identity.accounts on chamber failed: disk full"),
     ] {
         let srv = stub_srv("200 OK", reply);
         let fx = Fixture::new(&srv);
-        let err = call("IdentityAccounts", &json!({ "host": "charlie" }), &fx.cx()).await.unwrap_err().to_string();
+        let err = call("IdentityAccounts", &json!({ "host": "chamber" }), &fx.cx()).await.unwrap_err().to_string();
         assert!(err.starts_with(wanted), "{err}");
     }
 }

@@ -92,6 +92,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
     let lan_discovery = state.lan_discovery.clone();
     let http = state.local_http_client.clone();
     let id_store = state.id_store.clone();
+    let gate = state.clone();
     // The response stays `Value`: the frontend models the snapshot with its own
     // types (swarm-remote.ts), which the stub keeps (generated-manifest.json `returns`).
     engine.register_typed(COMMAND_SWARM_OTHER_INSTANCES, move |_data: serde_json::Value, _ctx| {
@@ -100,6 +101,7 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
         let lan_peers = lan_discovery.get_instances();
         let http = http.clone();
         let id_store = id_store.clone();
+        let gate = gate.clone();
         async move {
                 // Directory, file and store reads; off the async runtime's worker
                 // threads. The definitions give an older channel's agents their
@@ -133,6 +135,9 @@ fn register_swarm_other_instances(engine: &Arc<WshRpcEngine>, state: &AppState) 
                 );
                 crate::backend::swarm_remote::fill_defined_providers(&mut snapshot, &entries, &defined);
                 crate::backend::swarm_remote::fill_account_labels(&mut snapshot, &account_labels);
+                crate::backend::swarm_remote::mark_mine(&mut snapshot, &lan_peers, |id| crate::server::lan_computers::is_mine_now(&gate, id));
+                // Not waited for: what it learns shows at the next read.
+                crate::server::lan_computers::ask_about(&gate, lan_peers.iter().map(|p| (p.install_id.clone(), p.address.clone())).collect());
                 let cloud = crate::muxbus::cloud_installs::view().await;
                 crate::backend::swarm_cloud::add_cloud(&mut snapshot, cloud.as_ref(), own_wan_id.as_deref(), &lan_peers, now_ms);
                 serde_json::to_value(&snapshot).map_err(|e| format!("swarm.other-instances: {e}"))
@@ -418,9 +423,8 @@ fn show_refused_spawn(state: &AppState, block_id: &str, reason: &str) {
     // PR #2164 round 2). And to the agent's global zone,
     // which is what a pane with an agentId reloads from
     // (Phase 5a-3c).
-    // Not for the refusal a pane bound with Open here expects and answers with Move here: it reaches
-    // the recovery row below, and stays out of the history (open_here_mark.rs).
-    if !crate::backend::open_here_mark::expected_for_block(&state.mstore, block_id, reason) {
+    // Not for an agent that is open in another pane, which reads the same history: the recovery row below says that.
+    if !blockcontroller::one_live_pane::only_in_the_notice(reason) {
         let global_zone = crate::backend::transcript::append::resolve_global_output_zone(
             &Some(state.mstore.clone()),
             block_id,
@@ -572,6 +576,13 @@ async fn send_via_subprocess(
     Ok(())
 }
 
+/// The controller a sent message goes to. A turn is asked of the agent from here on, whatever then refuses or fails it.
+fn controller_for_send(block_id: &str) -> Result<Arc<dyn blockcontroller::Controller>, String> {
+    let ctrl = blockcontroller::get_controller(block_id).ok_or_else(|| format!("NOT_RUNNING: no controller for block {block_id}"))?;
+    crate::backend::worker_failure_note::note_turn_asked(block_id);
+    Ok(ctrl)
+}
+
 /// `agent.send`: deliver a message to the agent running in a block, by
 /// whichever controller type the block has.
 pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> Result<AgentSendResult, String> {
@@ -581,8 +592,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         crate::backend::message_origin::MessageOrigin::of(crate::backend::blockcontroller::health::TriggerKind::Agent),
     );
 
-    let ctrl = blockcontroller::get_controller(&cmd.block_id)
-        .ok_or_else(|| format!("NOT_RUNNING: no controller for block {}", cmd.block_id))?;
+    let ctrl = controller_for_send(&cmd.block_id)?;
 
     // Re-read spawn config from block metadata (same pattern as agentinput)
     let block: Block = state
@@ -602,7 +612,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
     folder_gate(state, &block).await?;
     crate::backend::blockcontroller::refuse_sealed_env(&cmd.block_id, &block.meta)?;
     // Same backstop as `agentinput`: this path has no frontend rebuild.
-    let cli_args = crate::backend::agent_runtime::with_runtime_flags(&block.meta, cli_args);
+    let cli_args = crate::backend::agent_runtime::turn_flags(&block.meta, cli_args);
     let working_dir = obj::meta_get_string(&block.meta, "cmd:cwd", "");
     // Identity M4b-1 (spec §6.5.8): the same env builder as
     // `agentinput`, so a row-backed block's process carries its
@@ -630,6 +640,9 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
     );
     let launch = SendLaunch { cli_command, cli_args, working_dir, env_vars, session_id_field };
 
+    // The notes waiting for the agent go with this message as with any other, a change of its factory rules among them.
+    let (message, notes) = crate::backend::reactive::held_notes::attach_unless_command(&cmd.block_id, &cmd.message);
+    let record = crate::backend::message_origin::RecordOrigin { notes: notes.note_texts(), ..record };
     // Dispatch to persistent or subprocess controller
     let mut session_id = None;
     // App Server owns a persistent thread/turn process and has its own
@@ -642,27 +655,29 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
         .as_any()
         .downcast_ref::<blockcontroller::app_server_controller::AppServerController>()
     {
-        app_server_ctrl.send_message_from(cmd.message, Vec::new(), false, Some(&record))?;
+        blockcontroller::Controller::start(app_server_ctrl, block.meta.clone(), None, false)?;
+        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&record))?;
     } else if let Some(persistent_ctrl) = ctrl
         .as_any()
         .downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>()
     {
-        session_id = send_via_persistent(persistent_ctrl, &block, launch, cmd.message, record)?;
+        session_id = send_via_persistent(persistent_ctrl, &block, launch, message, record)?;
     } else if let Some(subprocess_ctrl) = ctrl
         .as_any()
         .downcast_ref::<blockcontroller::subprocess::SubprocessController>()
     {
-        send_via_subprocess(state, subprocess_ctrl, &block, &cmd.block_id, launch, cmd.message, record).await?;
+        send_via_subprocess(state, subprocess_ctrl, &block, &cmd.block_id, launch, message, record).await?;
     } else if let Some(acp_ctrl) =
         blockcontroller::session_agent::session_agent(ctrl.as_ref())
     {
         // If the agent exited, start it again; the message waits
         // for the new session.
         acp_ctrl.ensure_started(block.meta.clone())?;
-        acp_ctrl.send_message(cmd.message, None, Some(&record))?;
+        acp_ctrl.send_message(message, None, Some(&record))?;
     } else {
         return Err("NOT_RUNNING: controller type not supported".to_string());
     }
+    notes.delivered();
 
     Ok(AgentSendResult {
         block_id: cmd.block_id,

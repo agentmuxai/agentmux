@@ -49,10 +49,12 @@ function VaultEditor(props: { vault: VaultInfo | null; onDone: (created?: string
         const m = mode();
         return m === "named" ? { mode: m, agents: parseAgentIds(ids()) } : { mode: m };
     };
+    // Sent with a change only when the person changed it here: the Vault may have been changed since this form opened.
+    const agentsChanged = () => mode() !== opened.mode || (mode() === "named" && parseAgentIds(ids()).join() !== parseAgentIds(opened.ids).join());
     const save = () =>
         run(async () => {
             if (props.vault) {
-                await updateVault(props.vault.id, name(), agents());
+                await updateVault(props.vault.id, name(), agentsChanged() ? agents() : undefined);
                 props.onDone();
             } else {
                 props.onDone((await createVault(name(), agents()))?.id);

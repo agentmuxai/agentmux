@@ -1,0 +1,68 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A pane that joins a reply part way (a window reloaded mid-reply) gets only the fragments sent from then on: the
+ * transcript it loads has no fragments of the reply in progress. The complete line, when it lands, has all of it.
+ */
+
+import { describe, expect, it } from "vitest";
+import { ClaudeTranslator } from "./providers/claude-translator";
+import { ClaudeCodeStreamParser } from "./stream-parser";
+
+const delta = (text: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+const thought = (thinking: string) => ({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking } } });
+const start = (type: "text" | "thinking") => ({ type: "stream_event", event: { type: "content_block_start", content_block: { type } } });
+const complete = (...content: object[]) => ({ type: "assistant", message: { id: "m1", content, stop_reason: "end_turn" } });
+/** A block's complete line with more of the message to come: it does not end the turn, so the row stays open. */
+const midTurn = (...content: object[]) => ({ type: "assistant", message: { id: "m1", content, stop_reason: "tool_use" } });
+const text = (value: string) => ({ type: "text", text: value });
+
+/** The rows a pane shows after these records: each row's last content, in the order the rows were made. */
+function rows(...records: object[]): string[] {
+    const translator = new ClaudeTranslator();
+    const parser = new ClaudeCodeStreamParser();
+    const shown = new Map<string, string>();
+    for (const record of records) {
+        for (const event of translator.translate(record)) {
+            const node = parser.parseLine(JSON.stringify(event));
+            if (node?.type === "markdown") shown.set(node.id, node.content);
+        }
+    }
+    return [...shown.values()];
+}
+
+describe("a reply joined part way", () => {
+    it("shows the whole reply once its complete line lands", () => {
+        expect(rows(delta("three "), delta("four"), complete(text("one two three four")))).toEqual(["one two three four"]);
+    });
+
+    it("shows the whole of the thinking too", () => {
+        expect(rows(thought("then b"), complete({ type: "thinking", thinking: "first a, then b" }))).toEqual(["first a, then b"]);
+    });
+
+    it("completes a reply that lost fragments in the middle", () => {
+        expect(rows(start("text"), delta("one "), delta("four"), complete(text("one two three four")))).toEqual(["one two three four"]);
+    });
+
+    it("keeps the text of an earlier block in the same row", () => {
+        expect(rows(start("text"), delta("Alpha. "), midTurn(text("Alpha. ")), delta("gamma."), complete(text("Beta and gamma.")))).toEqual([
+            "Alpha. Beta and gamma.",
+        ]);
+    });
+
+    it("leaves a reply that arrived whole alone", () => {
+        expect(rows(start("text"), delta("one "), delta("two"), complete(text("one two")))).toEqual(["one two"]);
+    });
+
+    it("does not guess when a line holds several text blocks", () => {
+        expect(rows(delta("one "), delta("two"), complete(text("one "), text("two")))).toEqual(["one two"]);
+        // Joined inside the second block: its own tail stays as it arrived rather than taking the first block's words.
+        expect(rows(delta("wo"), complete(text("the first block"), text("two")))).toEqual(["wo"]);
+    });
+
+    it("does not carry an earlier message's fragments into the next one", () => {
+        const next = { type: "stream_event", event: { type: "message_start", message: { id: "m2", role: "assistant" } } };
+        expect(rows(delta("cut off"), next, delta("short"), complete(text("short")))).toEqual(["cut offshort"]);
+    });
+});

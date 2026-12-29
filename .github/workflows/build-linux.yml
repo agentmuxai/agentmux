@@ -376,7 +376,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ env.CEF_RUNTIME_DIR }}
-          key: cef-runtime-${{ steps.cef.outputs.tag }}
+          key: cef-runtime-${{ steps.cef.outputs.tag }}-${{ hashFiles('scripts/cef-build/cef-runtime-pins.sh') }}
 
       - name: Download patched libcef.so
         if: steps.cef-cache.outputs.cache-hit != 'true'

@@ -190,6 +190,12 @@ $kanban-narrow: 760px;
     }
 }
 
+// The counted strip is the board's first row and is only as tall as its words. With two `auto` rows the grid splits a
+// tall pane's spare height between the strip and the columns, which leaves a blank band above the columns.
+.kanban-board:has(> .kanban-stage-strip) {
+    grid-template-rows: min-content;
+}
+
 // Narrow panes: one long list with one scrollbar, each column a section under its sticky header, Needs you
 // first; empty sections are a header line, Merged and Released folded until opened (§8).
 @container kanban (max-width: #{$kanban-narrow}) {
@@ -572,6 +578,8 @@ $kanban-narrow: 760px;
     cursor: pointer;
     font-size: var(--text-sm);
     transition: border-color var(--duration-fast);
+    // A word with nowhere to break (a file's path in a question) wraps in the card, on any of its lines.
+    overflow-wrap: anywhere;
 
     // Not the left edge: that is the agent's colour.
     &:hover {
@@ -610,7 +618,6 @@ $kanban-narrow: 760px;
 // a strip beside a column of its own.
 .kanban-card__title {
     line-height: 1.35;
-    overflow-wrap: anywhere;
 }
 
 .kanban-card__num {
@@ -744,6 +751,8 @@ $kanban-narrow: 760px;
 
 // The age's hover target is larger than its text, without moving the foot: the padding is taken back by the margin.
 .kanban-card__age {
+    // A short label stays whole: the card's rule for long words would let it split beside a long requester.
+    white-space: nowrap;
     padding: var(--space-1) 0 var(--space-1) var(--space-2);
     margin: calc(-1 * var(--space-1)) 0;
 }
@@ -814,6 +823,28 @@ $kanban-narrow: 760px;
     border-left: 2px solid var(--accent-color);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+}
+
+.kanban-gate-marks {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+
+    li {
+        display: flex;
+        flex-direction: column;
+    }
+}
+
+.kanban-gate-marks__failed {
+    // The plain error text is just under 4.5:1 on the drawer's menu surface in several dark themes.
+    // The menu's danger text is the existing colour kept at 4.5:1 on that surface.
+    color: var(--menu-danger-text-color);
 }
 
 .kanban-drawer__doc {

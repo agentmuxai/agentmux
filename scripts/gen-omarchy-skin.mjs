@@ -171,7 +171,7 @@ export function settled(hex, others, surfaces, light, apartBar = 9.5, bar = 3.05
 }
 
 /** The Swarm's seat and model hues, as theme.scss derives them: from the base colours and the palette's own accent and bright yellow. */
-const SEATS = ["leader", "super", "specialist", "platform-tester", "analyst", "worker"];
+const SEATS = ["foreman", "leader", "super", "specialist", "platform-tester", "analyst", "worker"];
 const MODELS = ["fable", "opus", "sonnet", "haiku", "gpt", "gemini", "other"];
 
 // ---- the palette layer --------------------------------------------------------------------------------------------
@@ -336,7 +336,7 @@ export function tokensFor(name, p) {
     );
     const attention = light ? "#c4009b" : "#ff2bd6";
     const hueBase = {
-        "seat-leader": p.accent, "seat-super": attention, "seat-specialist": "#ef476f", "seat-platform-tester": p.bright_yellow,
+        "seat-foreman": "#fda7fd", "seat-leader": p.accent, "seat-super": attention, "seat-specialist": "#ef476f", "seat-platform-tester": p.bright_yellow,
         "seat-analyst": "#9b6ce0", "seat-worker": "#58c142",
         "model-fable": "#fda7fd", "model-opus": "#ffa24e", "model-sonnet": "#497bf8", "model-haiku": "#dbde52",
         "model-gpt": "#58c142", "model-gemini": "#aa67ff", "model-other": secondaryText,

@@ -36,12 +36,16 @@ impl PersistentSubprocessController {
     /// update and this write, so no concurrent sender or watchdog tick can
     /// slip between them.
     ///
+    /// `whose`: who the message is from and when it expires, for one that is not
+    /// to be lost when the process ends before it began with it (`cli_native::sent`).
+    ///
     /// On success the line is also tracked into the current generation's
     /// resume retry batch, so every write site (the send path and the
     /// watchdog) gets it without having to remember to.
     pub(super) fn try_write_stdin_locked(
         inner: &mut PersistentInner,
         line: &str,
+        whose: Option<(&RecordOrigin, Option<i64>)>,
     ) -> Result<(), String> {
         // reagentx P1 on PR #2360 (sixth review pass, round 7):
         // `spawn_process` sets `stdin_tx` synchronously, well before the
@@ -73,8 +77,13 @@ impl PersistentSubprocessController {
             .stdin_tx
             .as_ref()
             .ok_or("persistent process not running")?;
-        tx.try_send(line.to_string())
-            .map_err(|e| format!("stdin send failed: {e}"))?;
+        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms));
+        tx.try_send(kept.clone().unwrap_or_else(|| line.to_string())).map_err(|e| {
+            if let Some(kept) = &kept {
+                inner.sent.not_sent(kept);
+            }
+            format!("stdin send failed: {e}")
+        })?;
         // codex P1 + reagent P1 on PR #3523, found independently by both:
         // track this into the CURRENT generation's retry batch, exactly as
         // `send_message`'s `DeliverDirect` branch does. That fix covered the
@@ -290,7 +299,7 @@ impl PersistentSubprocessController {
             let can_join = self.health_monitor.is_active_turn()
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
-            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line).is_ok();
+            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
             if !joined {
                 crate::backend::reactive::held_notes::hold(&self.block_id, key, text);
             }
@@ -413,7 +422,7 @@ impl PersistentSubprocessController {
                 );
                 continue;
             }
-            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line) {
+            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line, Some((&head.record, head.expires_at_ms))) {
                 tracing::warn!(
                     block_id = %block_id,
                     error = %e,

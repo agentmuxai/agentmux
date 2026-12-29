@@ -3,6 +3,7 @@
 
 /** The panel's rows and what the keyboard and the mouse do with them: build the list, move, apply, open. */
 
+import { t } from "@/app/i18n/i18n";
 import { getProvider } from "../providers";
 import { refreshCodexModels } from "../providers/codex-models-refresh";
 import { refreshHarnessModels } from "../harness-options";
@@ -11,6 +12,7 @@ import { dropUnusableRouteFailure } from "../failure/unusable-route-row";
 import { runningModelNote } from "../resolved-model";
 import { isPersistentLaunch } from "../launch-args";
 import {
+    CONTAINER_MODES,
     codexModeFor,
     codexModes,
     effortApplies,
@@ -45,7 +47,7 @@ import {
 } from "./runtime-dropup-options";
 import type { DropupState } from "./runtime-dropup-state";
 
-/** The mode section's options: Codex's own three sandbox modes, or Claude's five with what each does for this controller. */
+/** The mode section's options: Codex's own three sandbox modes, or Claude's (those this pane can run) with what each does for this controller. */
 function modeOptions(s: DropupState) {
     // What each mode does depends on the controller: a persistent agent's
     // permission prompts are answered for the user (see permissionModeText).
@@ -55,9 +57,9 @@ function modeOptions(s: DropupState) {
     // Codex: its own three sandbox modes; a Claude-only mode it holds shows as the one it runs.
     return s.isCodex()
         ? codexModes().map((m) => ({ value: m.value, label: m.label, menuLabel: m.menuLabel, description: m.note }))
-        : MODE_OPTIONS.map((o) => {
-              const t = permissionModeText(o.value, autoAnswers, s.props.providerId);
-              return { ...o, menuLabel: t.label, description: t.note, detail: t.detail };
+        : MODE_OPTIONS.filter((o) => !s.containerModes() || CONTAINER_MODES.includes(o.value)).map((o) => {
+              const text = permissionModeText(o.value, autoAnswers, s.props.providerId);
+              return { ...o, menuLabel: text.label, description: text.note, detail: text.detail };
           });
 }
 
@@ -184,6 +186,7 @@ function buildRows(s: DropupState, a: DropupAgreement): { rows: Row[]; options: 
     };
 
     addSection("mode", modeOptions(s), s.isCodex() ? codexModeFor(r.permissionMode).value : r.permissionMode, true);
+    if (s.containerModes()) rows.push({ kind: "note", section: "mode", text: t("runtimeModes.containerOnly") });
     addModelSection(s, rows, options, r.model);
     rows.push(runningModelRow(s, a));
     // Claude: the five rows whether or not effort applies (Haiku), so picking
@@ -223,10 +226,11 @@ function createRouteOpening(s: DropupState, build: () => { options: OptionRow[] 
 /** Applying a row of the Model section. */
 function createModelPick(s: DropupState) {
     // A route model or Back moves the agent through srv; a harness model off a route is the runtime setting it always was,
-    // and from a route it first leaves the route (without a restart of its own: the runtime change restarts).
+    // and from a route it first leaves the route (without a restart of its own: the runtime change restarts). With the
+    // fresh choice on, any model is saved without a restart first, then srv starts the fresh session on it.
     const pickModel = async (value: string) => {
         const panel = s.routes.panel();
-        // The choice to start a fresh session is for a route model or Back, not for leaving the route to a harness model.
+        // Moves the agent through srv (an empty route and model is leaving a route); fresh starts a new session on it.
         const move = async (route: string, model: string, restart: boolean, fresh = false) => {
             try {
                 const { failed } = await s.routes.moveTo(route, model, restart, fresh);
@@ -255,15 +259,22 @@ function createModelPick(s: DropupState) {
         } else if (value === BACK_VALUE && panel?.previous) moved = await move(panel.previous.route, panel.previous.model, true, fresh);
         else if (target) moved = await move(target.route, target.model, true, fresh);
         // An ACP harness's own model: moved onto its open session. From a route that session is the route's, so the pick is
-        // saved first and the restart that leaves the route opens with it.
+        // saved first and the restart that leaves the route opens with it. With fresh on, save the pick and runtime
+        // without restarting, then ask srv to start the fresh session on it.
         else if (s.isHarness()) {
-            if (!(s.routeModel() || s.routes.onSavedRoute())) moved = await s.pickHarness("model", value);
+            if (fresh) {
+                const saved = await s.pickHarness("model", value, false, { restart: false });
+                if (saved) moved = await move("", value, false, true);
+            } else if (!(s.routeModel() || s.routes.onSavedRoute())) moved = await s.pickHarness("model", value);
             else moved = (await s.pickHarness("model", value, false)) && (await move("", "", true));
         }
         // A harness model: the runtime setting it always was (which shows its own failure), from a route after leaving it.
-        else if (!(s.routeModel() || s.routes.onSavedRoute()) || (await move("", "", false))) {
-            await s.updateRuntime({ model: value });
-            moved = true;
+        // With fresh on, save the runtime without restarting, then ask srv to start the fresh session on it.
+        else if (fresh) {
+            const saved = await s.updateRuntime({ model: value }, { restart: false });
+            if (saved) moved = await move("", value, false, true);
+        } else if (!(s.routeModel() || s.routes.onSavedRoute()) || (await move("", "", false))) {
+            moved = await s.updateRuntime({ model: value });
         }
         // A pane whose launch stopped at "sign in" has no agent to restart: on a route it needs no sign-in, so launch it.
         if (moved && (target || compactTarget || (value === BACK_VALUE && panel?.previous?.route))) s.props.onMovedToRoute?.();
@@ -272,7 +283,7 @@ function createModelPick(s: DropupState) {
         // A saved route that could not be used is put right by the pick: its failure goes now.
         if (moved && s.props.blockId) await dropUnusableRouteFailure(s.props.blockId);
         // The choice was for this change: a later pick in the same opening resumes the conversation unless it is turned on again.
-        if (moved && fresh && (compactTarget || target || value === BACK_VALUE)) s.routes.resetFresh();
+        if (moved && fresh) s.routes.resetFresh();
     };
 
     return pickModel;

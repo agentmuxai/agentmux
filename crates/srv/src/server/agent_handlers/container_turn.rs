@@ -24,7 +24,7 @@ use crate::backend::container::{CliProvision, ContainerError, ContainerManager, 
 use crate::backend::container::if_dropped::IfDropped;
 use crate::backend::container::cli::CliInstall;
 use crate::backend::container::image::resolve_container_image;
-use crate::backend::container::keychain_credentials::StageRefusal;
+use crate::backend::container::own_login;
 use crate::backend::runtime_adapter::{ContainerAdapter, ContainerLaunch, RuntimeAdapter, RuntimeKind};
 
 /// Everything needed to get a container agent's container ready, owned, so it
@@ -39,6 +39,8 @@ pub(crate) struct ContainerStartup {
     pub mount_spec: ContainerMountSpec,
     /// The agent is pointed at a gateway route: a missing Claude login does not stop its container from starting.
     pub login_optional: bool,
+    /// The agent's own environment as its turn gets it: what the sign-in question is asked with.
+    pub auth_env: Vec<(String, String)>,
     pub provider_id: String,
     pub container_command: String,
     pub broker: Arc<crate::backend::mps::Broker>,
@@ -46,13 +48,51 @@ pub(crate) struct ContainerStartup {
     pub mstore: Arc<crate::backend::storage::store::Store>,
 }
 
+/// Why a container is not ready for a turn; each carries the text the pane gets.
+enum Refused {
+    /// Everything is up and only the Claude sign-in is missing.
+    SignIn(String),
+    Other(String),
+}
+
+impl Refused {
+    fn message(self) -> String {
+        match self {
+            Self::SignIn(message) | Self::Other(message) => message,
+        }
+    }
+}
+
 /// The step the controller runs at the start of each container turn.
 pub(crate) fn startup_step(startup: ContainerStartup) -> crate::backend::blockcontroller::subprocess::StartupStep {
+    use crate::backend::blockcontroller::subprocess::StartupFailure;
     let startup = Arc::new(startup);
     Arc::new(move || {
         let startup = Arc::clone(&startup);
-        Box::pin(async move { startup.run().await })
+        Box::pin(async move {
+            startup.run_reporting(true).await.map_err(|refused| match refused {
+                Refused::SignIn(message) => {
+                    let asked = Arc::clone(&startup);
+                    let signed_in: crate::backend::blockcontroller::subprocess::SignInCheck = Arc::new(move || {
+                        let asked = Arc::clone(&asked);
+                        Box::pin(async move { asked.signed_in_now().await })
+                    });
+                    StartupFailure { message, signed_in: Some(signed_in) }
+                }
+                Refused::Other(message) => message.into(),
+            })
+        })
     })
+}
+
+/// What `claude auth status` is asked with: the turn's environment, without what is the host's alone and without
+/// AgentMux's own credentials, which the question has no use for.
+fn sign_in_question_env(env_vars: &std::collections::HashMap<String, String>) -> Vec<(String, String)> {
+    env_vars
+        .iter()
+        .filter(|(name, _)| !crate::backend::agent_env_scope::host_only(name) && !name.starts_with("AGENTMUX_"))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
 }
 
 impl ContainerStartup {
@@ -73,6 +113,7 @@ impl ContainerStartup {
     ) -> Self {
         let mut spec = ContainerSpec::of(block_meta, env_vars, working_dir);
         let login_optional = crate::backend::container::mounts::on_a_gateway_route(env_vars);
+        let auth_env = sign_in_question_env(env_vars);
         spec.mount_spec.limits = crate::backend::container::limits::ContainerLimits::of_agent(&mstore, &crate::backend::obj::meta_get_string(block_meta, "agentId", ""));
         // What `set_files` may upload from: the folder the container sees as /workspace.
         crate::backend::spawn_env::workspaces::record_container_workspace(block_id, spec.mount_spec.workspace_host_dir.as_deref());
@@ -84,6 +125,7 @@ impl ContainerStartup {
             volumes: spec.volumes,
             mount_spec: spec.mount_spec,
             login_optional,
+            auth_env,
             provider_id: spec.provider_id,
             container_command: spec.container_command,
             broker,
@@ -337,17 +379,35 @@ fn before_the_container_has_the_folder(dir: &str) {
     crate::backend::mcp_json_identity::strip_workspace_signing_keys(dir);
 }
 
-/// What staging the agent's Claude login means for its start: the folder to mount; nothing, for an agent on a gateway route
-/// that has no login to copy (it is billed to its route's key and carries the gateway's token); or the refusal. A mount that
-/// would expose the containers' copies of other logins is refused for every agent.
-fn login_outcome(staged: Result<String, StageRefusal>, optional: bool) -> Result<Option<String>, ContainerError> {
-    match staged {
-        Ok(dir) => Ok(Some(dir)),
-        Err(StageRefusal::NoLogin(reason)) if optional => {
-            tracing::info!(reason = %reason, "container agent: no login to copy; it runs on its route's key");
+/// The containers whose CLI has answered that it is signed in to Claude, so a turn does not ask again. Each is kept with the
+/// login folder it answered for: an agent moved to another account gets a container of the same name on another folder.
+fn signed_in_containers() -> std::sync::MutexGuard<'static, std::collections::HashSet<(String, String)>> {
+    static SIGNED_IN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(String, String)>>> = std::sync::OnceLock::new();
+    SIGNED_IN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A container started anew is asked again.
+fn forget_signed_in(container: &str) {
+    signed_in_containers().retain(|(name, _)| name != container);
+}
+
+/// The container's own Claude login folder is there to be mounted. A mount that would expose the other accounts' logins is
+/// refused for every agent; a folder that can't be made stops a plan agent with the reason, and only drops the mount for an
+/// agent on a gateway route, which has no Claude login to use.
+fn own_login_outcome(spec: &ContainerMountSpec, optional: bool) -> Result<Option<String>, ContainerError> {
+    let Some(dir) = spec.claude_config_host_dir.clone() else { return Ok(None) };
+    if let Some(root) = own_login::logins_home() {
+        if own_login::is_exposed(&root, &spec.bound_host_dirs()) {
+            return Err(ContainerError::NoLogin("the folder that holds the containers' Claude logins would be visible inside a container".to_string()));
+        }
+    }
+    match own_login::ensure_dir(&dir) {
+        Ok(()) => Ok(Some(dir)),
+        Err(reason) if optional => {
+            tracing::info!(reason = %reason, "container agent: no login folder to mount; it runs on its route's key");
             Ok(None)
         }
-        Err(refusal) => Err(ContainerError::NoLogin(refusal.reason().to_string())),
+        Err(reason) => Err(ContainerError::NoLogin(reason)),
     }
 }
 
@@ -365,7 +425,7 @@ impl ContainerStartup {
     /// reload). On failure it gets a plain-language error frame and the same
     /// text is returned.
     pub(crate) async fn run(&self) -> Result<(), String> {
-        self.run_reporting(true).await
+        self.run_reporting(true).await.map_err(Refused::message)
     }
 
     /// [`run`](Self::run) for a start nobody asked for yet (the pre-start): a failure shows as its start or
@@ -385,7 +445,7 @@ impl ContainerStartup {
             &self.mstore,
         )
         .await;
-        self.run_reporting(false).await
+        self.run_reporting(false).await.map_err(Refused::message)
     }
 
     /// The image the pane says now: a message queued behind a turn captured its image when it was sent, and the image
@@ -394,34 +454,25 @@ impl ContainerStartup {
         image_the_pane_says(&self.mstore, &self.block_id, &self.image)
     }
 
-    async fn run_reporting(&self, report_failure: bool) -> Result<(), String> {
+    async fn run_reporting(&self, report_failure: bool) -> Result<(), Refused> {
         // The workspace is mounted into the container: signing keys an earlier launch wrote into its
         // .mcp.json come out before it starts (and a launch no longer writes them), and it is marked.
         if let Some(dir) = self.mount_spec.workspace_host_dir.clone() {
             let _ = tokio::task::spawn_blocking(move || before_the_container_has_the_folder(&dir)).await;
         }
-        // The container is never given the account's own credentials file: its login is staged as a copy for this container.
+        // The container is never given the host's Claude login: it signs in on its own, in a file of its own that AgentMux only mounts.
         let mut mount_spec = self.mount_spec.clone();
-        if mount_spec.claude_config_host_dir.is_none() {
-            if let Some(config_dir) = mount_spec.staged_login_config_dir.clone() {
-                match login_outcome(self.cm.stage_login(&self.container_name, &config_dir, &mount_spec).await, self.login_optional) {
-                    Ok(dir) => mount_spec.claude_config_host_dir = dir,
-                    // Stop before anything is pulled: a container with no login can only sit there signed out.
-                    Err(e) => return Err(self.fail(&e, report_failure)),
-                }
-            }
+        match own_login_outcome(&mount_spec, self.login_optional) {
+            Ok(dir) => mount_spec.claude_config_host_dir = dir,
+            Err(e) => return Err(Refused::Other(self.fail(&e, report_failure))),
         }
         let image = resolve_container_image(&self.current_image());
-        let began = Instant::now();
-        let start_id = uuid::Uuid::new_v4().to_string();
+        let row = cli_notice::ContainerStartRow::new(&self.provider_id);
         // Whether anything was shown: a container that was already up says
         // nothing, so a normal turn gets no start-up row.
         let shown = AtomicBool::new(false);
-        let start_row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| {
-            let seconds = matches!(state, ContainerStartState::Ready).then(|| began.elapsed().as_secs_f64());
-            let frame = cli_notice::container_start_frame(&start_id, &self.provider_id, image, state, percent, seconds, error);
-            cli_notice::append_to_pane(&self.broker, &self.filestore, &self.mstore, &self.block_id, &frame);
-        };
+        let say = |frame: Value| cli_notice::append_to_pane(&self.broker, &self.filestore, &self.mstore, &self.block_id, &frame);
+        let start_row = |state: ContainerStartState, percent: Option<u8>, image: &str, error: Option<&str>| say(row.frame(state, percent, image, error));
         // A stop drops this future while the row says "Downloading…"; the
         // guard then ends that row so a reload doesn't show it for good.
         let row_open = IfDropped::new(|| {
@@ -431,19 +482,14 @@ impl ContainerStartup {
         });
         let observe = |event: StartEvent<'_>| {
             shown.store(true, Ordering::Relaxed);
-            match event {
-                StartEvent::Pulling { image, progress } => {
-                    start_row(ContainerStartState::Pulling, progress.map(|p| p.percent()), image, None)
-                }
-                StartEvent::Starting => start_row(ContainerStartState::Starting, None, &image, None),
-            }
+            say(row.on(event, &image));
         };
         if let Err(e) = self.ensure_container(&image, &mount_spec, &observe).await {
             if shown.load(Ordering::Relaxed) {
                 start_row(ContainerStartState::Failed, None, &image, Some(&e.user_message()));
             }
             row_open.disarm();
-            return Err(self.fail(&e, report_failure));
+            return Err(Refused::Other(self.fail(&e, report_failure)));
         }
         // Dev servers the agent asked to have kept up come back with the container.
         crate::backend::dev_keepalive::restore_in_background(&self.cm, &self.container_name);
@@ -481,10 +527,10 @@ impl ContainerStartup {
             .await;
         install_open.disarm();
         match outcome {
-            Ok(CliProvision::Present) => Ok(()),
+            Ok(CliProvision::Present) => self.require_sign_in(report_failure).await,
             Ok(CliProvision::Installed { seconds }) => {
                 notice(InstallState::Installed, Some(seconds), None);
-                Ok(())
+                self.require_sign_in(report_failure).await
             }
             Err(e) => {
                 if started_install.load(Ordering::Relaxed) {
@@ -494,8 +540,54 @@ impl ContainerStartup {
                     };
                     notice(InstallState::Failed, None, Some(&detail));
                 }
-                Err(self.fail(&e, report_failure))
+                Err(Refused::Other(self.fail(&e, report_failure)))
             }
+        }
+    }
+
+    /// A plan agent whose container has no Claude sign-in stops here with what to do, in plain words, instead of failing its turn
+    /// on a refused request. The container's own CLI is asked (`claude auth status`, its exit code only): AgentMux does not
+    /// read the login folder. A CLI that can't be asked, or an agent that needs no Claude login (a gateway route, a key, another
+    /// harness), is let through.
+    async fn require_sign_in(&self, report_failure: bool) -> Result<(), Refused> {
+        match self.ask_sign_in().await {
+            Some(false) => Err(Refused::SignIn(self.fail(&ContainerError::NoLogin(own_login::sign_in_message()), report_failure))),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the container's CLI says it is signed in. `None` when it can't be asked, or there is nothing to ask
+    /// (no Claude login is needed). A yes is remembered, so later turns do not ask.
+    async fn ask_sign_in(&self) -> Option<bool> {
+        let login = self.mount_spec.claude_config_host_dir.clone()?;
+        if self.login_optional || self.provider_id != "claude" {
+            return None;
+        }
+        let asked = (self.container_name.clone(), login);
+        // Asked until it answers signed in: a sign-in is not lost between turns, and a turn that fails on a refused login says so itself.
+        if signed_in_containers().contains(&asked) {
+            return Some(true);
+        }
+        use crate::backend::container::acp_channel::{DockerExec, ExecApi, ExecRequest, AGENT_USER};
+        let exec = DockerExec::new(self.cm.clone(), self.container_name.clone());
+        let argv = crate::backend::container::acp_start::harness_argv(&self.container_command, &["auth".to_string(), "status".to_string()]);
+        let request = ExecRequest { argv, env: self.auth_env.clone(), working_dir: Some(crate::backend::container::CONTAINER_WORKSPACE_DIR.to_string()), user: AGENT_USER.to_string(), attach_stdin: false };
+        let signed_in = match exec.run_short(request).await.ok()?.exit {
+            Some(code) => code == 0,
+            None => return None,
+        };
+        if signed_in {
+            signed_in_containers().insert(asked);
+        }
+        Some(signed_in)
+    }
+
+    /// The watch for a sign-in that a kept message waits for. A container that can't be asked (stopped since) is
+    /// started again, quietly, which asks once more.
+    async fn signed_in_now(&self) -> bool {
+        match self.ask_sign_in().await {
+            Some(signed_in) => signed_in,
+            None => self.run_reporting(false).await.is_ok(),
         }
     }
 
@@ -504,6 +596,7 @@ impl ContainerStartup {
     async fn ensure_container(&self, image: &str, mount_spec: &ContainerMountSpec, observe: StartObserver<'_>) -> Result<(), ContainerError> {
         let started = self.cm.ensure_running_observed(&self.container_name, image, &self.volumes, &[], mount_spec, observe).await?;
         if started {
+            forget_signed_in(&self.container_name);
             crate::backend::background_task_exit::end_for_restarted_container(&self.mstore, &self.broker, &self.block_id);
         }
         self.cm.check_image_tools(&self.container_name, image).await
@@ -566,18 +659,31 @@ impl ContainerStartup {
 mod tests {
     use super::*;
 
-    /// A container agent on a gateway route has no Claude login to copy and starts anyway; a plan agent without one is
-    /// refused, with the sign-in message; a login that was staged is mounted either way.
     #[test]
-    fn a_missing_login_stops_a_plan_agent_but_not_an_agent_on_a_gateway_route() {
-        let no_login = || Err(StageRefusal::NoLogin("this account has no login in the Keychain; sign in with it first".to_string()));
-        assert!(matches!(login_outcome(no_login(), true), Ok(None)));
-        assert!(matches!(login_outcome(no_login(), false), Err(ContainerError::NoLogin(_))));
+    fn a_sign_in_answered_for_one_login_folder_says_nothing_of_another_or_of_a_container_started_anew() {
+        let name = format!("signed-in-test-{}", uuid::Uuid::new_v4());
+        signed_in_containers().insert((name.clone(), "/logins/a".to_string()));
+        assert!(!signed_in_containers().contains(&(name.clone(), "/logins/b".to_string())), "moved to another account: asked again");
+        forget_signed_in(&name);
+        assert!(!signed_in_containers().contains(&(name, "/logins/a".to_string())), "started anew: asked again");
+    }
+
+    #[test]
+    fn the_containers_login_file_is_mounted_unless_it_would_expose_the_others() {
+        let none = ContainerMountSpec::default();
+        assert!(matches!(own_login_outcome(&none, false), Ok(None)), "an agent with no bound account mounts none");
+        // A folder that is not one of the container logins is mounted as given and not touched.
+        let elsewhere = ContainerMountSpec { claude_config_host_dir: Some("/elsewhere/login".to_string()), ..Default::default() };
+        assert!(matches!(own_login_outcome(&elsewhere, false), Ok(Some(dir)) if dir == "/elsewhere/login"));
         // The safety refusal is never skipped, whatever the agent is on.
-        let exposed = || Err(StageRefusal::Exposed("the folder that holds the container's copy of the login would be visible".to_string()));
-        assert!(matches!(login_outcome(exposed(), true), Err(ContainerError::NoLogin(_))));
-        assert!(matches!(login_outcome(Ok("/staged".to_string()), true), Ok(Some(dir)) if dir == "/staged"));
-        assert!(matches!(login_outcome(Ok("/staged".to_string()), false), Ok(Some(_))));
+        let root = agentmux_common::data_paths::agentmux_root().unwrap();
+        let exposed = ContainerMountSpec {
+            claude_config_host_dir: Some("/elsewhere/login".to_string()),
+            workspace_host_dir: Some(root.to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        assert!(matches!(own_login_outcome(&exposed, true), Err(ContainerError::NoLogin(_))));
+        assert!(matches!(own_login_outcome(&exposed, false), Err(ContainerError::NoLogin(_))));
     }
 
     #[test]
@@ -661,6 +767,20 @@ mod tests {
         state.mstore.insert(&mut bare).unwrap();
         assert_eq!(image_the_pane_says(&state.mstore, "block-image-bare", "example/agent:captured"), "example/agent:captured");
         assert_eq!(image_the_pane_says(&state.mstore, "block-never-made", "example/agent:captured"), "example/agent:captured");
+    }
+
+    #[test]
+    fn the_sign_in_question_gets_the_turns_environment_but_not_what_is_the_hosts() {
+        let env: std::collections::HashMap<String, String> = [
+            ("CLAUDE_CODE_OAUTH_TOKEN", "placeholder"),
+            ("CLAUDE_CONFIG_DIR", "/host/only"),
+            ("AGENTMUX_AUTH_KEY", "placeholder"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+        let names: Vec<String> = sign_in_question_env(&env).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["CLAUDE_CODE_OAUTH_TOKEN"]);
     }
 
     #[test]

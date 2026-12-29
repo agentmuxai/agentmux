@@ -6,8 +6,8 @@
  * stores on its block (SPEC_AGENT_MCP_SELF_HEAL_2026_10_10.md §4.2).
  */
 
-import { cleanup, render } from "@solidjs/testing-library";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { McpHealthNote, mcpHealthState } from "./swarm-row-notes";
 
@@ -40,5 +40,11 @@ describe("McpHealthNote", () => {
         down.unmount();
         const fine = render(() => <McpHealthNote meta={{}} />);
         expect(fine.container.querySelector(".swarm-mcp-health")).toBeNull();
+    });
+
+    it("opens its tooltip with its words, which a narrow row may cut", async () => {
+        const { container } = render(() => <McpHealthNote meta={meta("gave_up")} />);
+        fireEvent.mouseEnter(container.querySelector(".swarm-mcp-health")!);
+        await vi.waitFor(() => expect(document.querySelector(".tip-title")?.textContent).toBe("Tools down"));
     });
 });

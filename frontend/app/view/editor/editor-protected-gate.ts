@@ -12,6 +12,7 @@ import { createSignal } from "solid-js";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { srvPlatform } from "@/app/store/srv-info";
+import { askThroughCuts } from "./editor-connection";
 import { loadConsentedFolders, macProtectedFolder, rememberConsentedFolder, type MacProtectedFolder } from "@/util/mac-protected-folders";
 
 export class ProtectedFolderGate {
@@ -31,7 +32,8 @@ export class ProtectedFolderGate {
     private homeFolder(): Promise<string | null> {
         this.home ??= (async () => {
             try {
-                return (await RpcApi.FsPlacesCommand(TabRpcClient, {})).home || null;
+                // Until it is answered: without the home folder, a file in a protected one would be read with no notice.
+                return (await askThroughCuts(() => RpcApi.FsPlacesCommand(TabRpcClient, {}), () => true, Infinity)).home || null;
             } catch {
                 return null;
             }

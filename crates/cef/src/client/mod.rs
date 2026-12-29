@@ -61,7 +61,7 @@ mod stopped_page;
 mod pane_frontend_guard;
 mod ipc_credentials;
 pub(crate) mod downloads;
-mod save_answer;
+pub(crate) mod save_answer;
 pub(crate) mod agent_notice;
 pub(crate) mod agent_downloads;
 pub(crate) mod download_place;
@@ -114,7 +114,7 @@ pub(crate) use wndproc::install_main_window_floater_cascade_hook;
 // `on_before_close`'s backend cleanup (which never fires for parked
 // pool-window browsers).
 pub(crate) use helpers::{
-    backend_browser_attention, backend_browser_bypass, backend_browser_pause, backend_vault, backend_google, backend_lan_pairing, backend_widget_approval, backend_upgrade_request, backend_desktop_request, backend_desktop_stop, backend_operator_attest, backend_app_update, backend_browser_navigation, backend_browser_popup, backend_browser_popup_window,
+    backend_browser_attention, backend_browser_bypass, backend_browser_pause, backend_vault, backend_google, backend_lan_pairing, backend_widget_approval, backend_pack_approval, backend_upgrade_request, backend_desktop_request, backend_desktop_stop, backend_operator_attest, backend_app_update, backend_browser_navigation, backend_browser_popup, backend_browser_popup_window,
     backend_browser_dialog, backend_browser_permission, backend_deeplink_open,
 };
 pub(crate) use helpers::backend_close_window;

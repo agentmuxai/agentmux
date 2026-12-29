@@ -27,6 +27,7 @@ pub mod app_server;
 mod app_server_input;
 pub mod app_server_controller;
 pub mod app_server_protocol;
+pub mod asked_exit;
 pub mod core;
 pub(crate) mod launch_note;
 pub mod durable_mode;
@@ -34,6 +35,7 @@ pub mod durable_ssh;
 pub mod durable_tmux;
 pub mod health;
 pub mod loop_stop;
+pub mod message_states;
 pub mod msp;
 mod msp_workspace_mcp;
 pub mod msp_protocol;
@@ -43,7 +45,11 @@ pub mod persistent_resume;
 pub mod pidregistry;
 pub mod prompt_record;
 mod queued_from;
+pub mod waiting_others;
+mod waiting_prompt;
+pub(crate) mod waiting_typed;
 pub use queued_from::drop_queued_from;
+pub mod one_live_pane;
 pub mod resync_lock;
 pub mod resync_steps;
 pub mod process_tree;
@@ -129,12 +135,19 @@ pub fn meta_string_map(meta: &MetaMapType, key: &str) -> HashMap<String, String>
     map
 }
 
+/// A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
+fn refuse_removed_harness(meta: &MetaMapType) -> Result<(), String> {
+    let provider = super::obj::meta_get_string(meta, "agentProvider", "");
+    super::providers::retired_reason(&provider).map_or(Ok(()), |why| Err(why.to_string()))
+}
+
 /// Stops a launch whose pane environment holds a value the Vault key could not open (it is still sealed text): the
 /// process would run without it, against the provider's defaults. Names the pane and says how to fix it.
 pub fn refuse_sealed_env(block_id: &str, meta: &MetaMapType) -> Result<(), String> {
     match crate::backend::storage::block_env_seal::unopened_var(meta) {
         Some(name) => Err(format!(
-            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now. Restore the Vault key and open it again"
+            "pane {block_id} is not started: its environment variable {name} is sealed with the Vault key, which is not available to AgentMux right now; {}",
+            crate::identity::linux_keyring::vault_key_fix()
         )),
         None => Ok(()),
     }
@@ -357,6 +370,18 @@ pub trait Controller: Send + Sync {
         self.stop(true, new_status)
     }
 
+    /// Take out of this controller's queue the messages the person typed that no turn has run, as they typed them
+    /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
+    fn take_waiting_typed(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Take out the messages of others that no turn has run, in the order they came ([`waiting_others`]). Move here carries
+    /// them to the pane the agent goes to.
+    fn take_waiting_others(&self) -> Vec<waiting_others::WaitingOther> {
+        Vec::new()
+    }
+
     /// Stop gracefully because the block is being CLOSED: end any turn in
     /// progress, ask the process to exit, force-kill at `deadline`. The
     /// returned future resolves once the process has actually exited (or
@@ -372,6 +397,12 @@ pub trait Controller: Send + Sync {
     fn shutdown(&self, _deadline: std::time::Instant) -> ShutdownFuture {
         let _ = self.stop(true, STATUS_DONE);
         Box::pin(async { StopOutcome::Stopped })
+    }
+
+    /// [`Self::shutdown`] for a pane whose window closes and is kept (it reopens later, or with its workspace): what the pane
+    /// holds elsewhere, a session on another computer, is left running for it. Default: the same as a close.
+    fn shutdown_keeping(&self, deadline: std::time::Instant) -> ShutdownFuture {
+        self.shutdown(deadline)
     }
 
     /// Get the current runtime status.
@@ -881,7 +912,7 @@ pub fn deliver_agent_message_from(
     let ctrl =
         get_controller(block_id).ok_or_else(|| format!("no controller for block {block_id}"))?;
     // The person's own words carry the mark only srv writes; every other origin has its marker in the text already.
-    let marked = from.as_model_text(message);
+    let marked = from.as_harness_text(message, crate::backend::message_origin::HarnessCommands::for_controller(ctrl.as_ref(), ""));
     let names = [ctrl.agent_id(), ctrl.stable_agent_id()];
     let names: Vec<&str> = names.iter().flatten().map(String::as_str).collect();
     crate::backend::jekt_quotes::note_person_input(&from, &names, message, &marked);
@@ -894,7 +925,7 @@ pub fn deliver_agent_message_from(
         .as_any()
         .downcast_ref::<persistent::PersistentSubprocessController>()
     {
-        let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false };
+        let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
         held.delivered();
         return Ok(match outcome {
@@ -904,7 +935,7 @@ pub fn deliver_agent_message_from(
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
-        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
         held.delivered();
         return Ok(match outcome {
             SendOutcome::Sent => AgentDelivery::Structured,
@@ -916,7 +947,7 @@ pub fn deliver_agent_message_from(
         .as_any()
         .downcast_ref::<app_server_controller::AppServerController>()
     {
-        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false }))?;
+        app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
         held.delivered();
         return Ok(AgentDelivery::Structured);
     }
@@ -942,6 +973,12 @@ pub fn system_note_into_turn_or_hold(block_id: &str, key: &str, text: &str) -> b
     false
 }
 
+/// The one line a pane gets when the conversation it was to resume turned out not to be there.
+pub(crate) fn tell_conversation_gone(block_id: &str) {
+    let text = "[AgentMux] The conversation this pane was in could not be loaded, so this is a new session. The pane still shows it. Read your history and your Personal Memory before you go on.";
+    system_note_into_turn_or_hold(block_id, "account:conversation", text);
+}
+
 /// Is this forced replace merely a runtime-config change (model / effort /
 /// permission) on a controller that stays persistent — i.e. the one case that
 /// may be deferred to the end of an in-flight turn rather than killing it?
@@ -964,10 +1001,10 @@ fn is_runtime_config_only_replace(existing_type: &str, target_type: &str, force:
 
 /// A controller is about to (re)start an agent: what an upgrade left behind of its files outside the folder is
 /// written again, then its bound skills, so a skill bound after its first launch is on disk when the CLI reads its project.
-fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, identity_store: &Option<Arc<Store>>) {
+fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, id_store: &Option<Arc<Store>>, identity_store: &Option<Arc<Store>>) {
     crate::backend::agent_outside_files::before_a_start(meta);
     if let (Some(m), Some(i)) = (mstore, identity_store) {
-        crate::backend::agent_skill_files::refresh_for_block(meta, m, i);
+        crate::backend::agent_skill_files::refresh_for_block(meta, m, id_store.as_ref().unwrap_or(m), i);
     }
 }
 
@@ -979,6 +1016,13 @@ fn refresh_agent_skill_files(meta: &MetaMapType, mstore: &Option<Arc<Store>>, id
 /// 2. If the existing controller needs replacing (type changed, conn changed, force), stop it
 /// 3. Create a new controller if needed
 /// 4. Start it if status is init, or done when `respawn_if_done` allows (below)
+///
+/// `force`: `true` replaces the existing controller, `Force::IfEnded` only one whose process
+/// has ended by the time it is this call's turn.
+///
+/// An agent somebody stopped stays stopped: unless a start is asked for (any `force` but `false`), a block that records
+/// such a stop (`core::stopped_on_purpose`) gets its controller registered as a stop leaves one, with no process, so a pane
+/// shown again (a window reload, a restart, an upgrade) does not run it. A message or a start then does, in the same session.
 ///
 /// `respawn_if_done`: when the existing controller's status is
 /// `STATUS_DONE` (its process already exited), should this call revive it
@@ -999,7 +1043,7 @@ pub fn resync_controller(
     block: &Block,
     tab_id: &str,
     rt_opts: Option<serde_json::Value>,
-    force: bool,
+    force: impl Into<resync_steps::Force>,
     respawn_if_done: bool,
     broker: Option<Arc<Broker>>,
     event_bus: Option<Arc<EventBus>>,
@@ -1049,13 +1093,10 @@ pub fn resync_controller(
     if is_closing(block_id) {
         return Err(format!("resync_controller: block {block_id} is closing"));
     }
+    let asked: resync_steps::Force = force.into();
+    let force = asked.applies_to(block_id);
 
-    // A pane saved from a harness that was removed starts nothing: its saved command would launch the removed CLI.
-    let provider = super::obj::meta_get_string(&block.meta, "agentProvider", "");
-    if let Some(why) = super::providers::retired_reason(&provider) {
-        return Err(why.to_string());
-    }
-
+    refuse_removed_harness(&block.meta)?;
     refuse_sealed_env(block_id, &block.meta)?;
 
     let controller_type = resync_steps::effective_controller_type(block, controller_type)?;
@@ -1071,6 +1112,7 @@ pub fn resync_controller(
 
     let ctx = resync_steps::ResyncCtx {
         block,
+        leave_stopped: resync_steps::leaves_stopped(block, &controller_type, asked),
         tab_id,
         rt_opts,
         force,
@@ -1086,12 +1128,7 @@ pub fn resync_controller(
         auth_key,
         config,
     };
-    if let Some(ctrl) = get_controller(block_id) {
-        if let Some(result) = ctx.resync_existing(&ctrl, &controller_type) {
-            return result;
-        }
-    }
-    ctx.create_and_start(&controller_type)
+    ctx.run(&controller_type, asked)
 }
 
 /// Publish a controller status event via MPS broker. The sole publish point
@@ -1158,6 +1195,7 @@ pub struct MessageAcceptedEvent {
 /// Publish `agent-message-accepted` for `message_id` on `block:<id>`, telling
 /// the frontend to promote that pending entry from queued to in-document.
 pub(crate) fn publish_message_accepted(broker: &super::mps::Broker, block_id: &str, message_id: &str) {
+    message_states::note_accepted(message_id);
     let payload = MessageAcceptedEvent { block_id: block_id.to_string(), message_id: message_id.to_string() };
     broker.publish_event::<super::mps_events::AgentMessageAccepted>(&payload, vec![format!("block:{}", block_id)], 0);
 }
@@ -1175,7 +1213,8 @@ pub struct MessageQueuedEvent {
 
 /// Publish `agent-message-queued` for `message_id` on `block:<id>`: the agent's process is still alive, so the message
 /// waits for it, behind `ahead` others.
-pub(crate) fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
+pub fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
+    message_states::note_queued(message_id);
     let payload = MessageQueuedEvent { block_id: block_id.to_string(), message_id: message_id.to_string(), ahead };
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }

@@ -19,7 +19,7 @@ import { linkContext, type SurfaceContext } from "./link-context";
 import "./linkified.scss";
 
 /** The kinds this plugin makes links of, and the sanitizer lets through with their class. */
-export const ENTITY_LINK_CLASSES = ["entity-link", "entity-link--agent", "entity-link--task", "entity-link--pull", "entity-link--file", "entity-link--dead", "entity-link--plain"];
+export const ENTITY_LINK_CLASSES = ["entity-link", "entity-link--agent", "entity-link--task", "entity-link--pull", "entity-link--file", "entity-link--place", "entity-link--dead", "entity-link--plain"];
 
 const SKIP_ANCESTORS = new Set(["a", "code", "pre", "script", "style", "button"]);
 
@@ -49,11 +49,12 @@ function nodesOf(segments: Segment[]): ElementContent[] {
     return nodes;
 }
 
-function textNodesOf(tree: Root): Array<{ node: Text; parent: Element | Root }> {
-    const found: Array<{ node: Text; parent: Element | Root }> = [];
+function textNodesOf(tree: Root): Array<{ node: Text; parent: Element | Root; quoted: boolean }> {
+    const found: Array<{ node: Text; parent: Element | Root; quoted: boolean }> = [];
     visitParents(tree, "text", (node: Text, ancestors) => {
         if (ancestors.some((a) => a.type === "element" && SKIP_ANCESTORS.has((a as Element).tagName))) return SKIP;
-        found.push({ node, parent: ancestors[ancestors.length - 1] as Element | Root });
+        const quoted = ancestors.some((a) => a.type === "element" && (a as Element).tagName === "blockquote");
+        found.push({ node, parent: ancestors[ancestors.length - 1] as Element | Root, quoted });
     });
     return found;
 }
@@ -69,9 +70,10 @@ export function rehypeEntities(surface: () => SurfaceContext | undefined): Retur
         followAgentNames();
         const texts = textNodesOf(tree);
         const open = Boolean((file?.data as { open?: boolean } | undefined)?.open);
-        texts.forEach(({ node, parent }, i) => {
+        texts.forEach(({ node, parent, quoted }, i) => {
             const final = !(open && i === texts.length - 1);
-            const segments = linkify(node.value, linkContext({ ...base, final }));
+            // Quoted words are someone else's or a tool's: they name no place.
+            const segments = linkify(node.value, linkContext({ ...base, final, places: base.places && !quoted }));
             if (!segments.some(linkable)) return;
             const at = parent.children.indexOf(node as ElementContent);
             if (at >= 0) parent.children.splice(at, 1, ...nodesOf(segments));

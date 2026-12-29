@@ -67,11 +67,12 @@ pub(super) async fn ask(state: &AppState, attention_block: &str, mut request: Us
     let target = target_of(&request);
     let attention_block = if request.block_id.is_empty() { attention_block.to_string() } else { request.block_id.clone() };
     let headline = notice(headline, uses::goes_ahead(&request));
+    let about = if request.agent_typed { "changed-password" } else { "" };
     let standing = request.standing.clone();
     let answer = uses::uses().ask(request, wait);
     let mut waiting = Waiting::new(id, state.clone());
     super::vault_handlers::publish(state);
-    let _asking = crate::backend::user_attention::Asking::start(&state.broker, &state.mstore, &attention_block, "vault", &headline);
+    let _asking = crate::backend::user_attention::Asking::start_about(&state.broker, &state.mstore, &attention_block, "vault", about, &headline);
     let answer = match wait_for_answer(answer, wait + GRACE).await {
         AnswerWait::Answer(Some(a)) => Some(a),
         // The request was taken down without an answer: as a no.

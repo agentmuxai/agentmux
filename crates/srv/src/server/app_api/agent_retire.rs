@@ -17,7 +17,7 @@
 //! Every request, and every refusal, is recorded in the audit log under the one who asked.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -137,10 +137,19 @@ fn act(state: &AppState, actor: &Actor, req: RetireRequest) -> Result<Value, Ref
 
 /// What is counting down and what is retired.
 fn list(state: &AppState) -> Result<Value, Refusal> {
-    Ok(json!({
-        "retiring": state.id_store.retirements_in(record::state::PROPOSED).map_err(internal)?,
-        "retired": state.id_store.retirements_in(record::state::RETIRED).map_err(internal)?,
-    }))
+    let dir = retired_dir();
+    let retired: Vec<Retirement> = state.id_store.retirements_in(record::state::RETIRED).map_err(internal)?.into_iter().map(|r| in_this_store(r, &dir)).collect();
+    Ok(json!({ "retiring": state.id_store.retirements_in(record::state::PROPOSED).map_err(internal)?, "retired": retired }))
+}
+
+/// A retirement as it is told. The record keeps the path the archive was written at, under the data folder of the version
+/// that retired the agent; an update carries the archive into the new version's store, `dir`, and that copy is the one to
+/// name. With no copy there, the path is told as recorded.
+pub(crate) fn in_this_store(mut r: Retirement, dir: &Path) -> Retirement {
+    if let Some(here) = Path::new(&r.archive_path).file_name().map(|name| dir.join(name)).filter(|p| p.is_file()) {
+        r.archive_path = here.to_string_lossy().replace('\\', "/");
+    }
+    r
 }
 
 fn proposal_json(p: Proposal) -> Value {
@@ -148,11 +157,11 @@ fn proposal_json(p: Proposal) -> Value {
         Proposal::Created(r) => json!({ "proposed": true, "retirement": r, "note": "a 24 hour countdown started; anyone can keep it with Agents retire_keep" }),
         Proposal::AlreadyOpen(r) => json!({ "proposed": false, "retirement": r, "note": "a countdown is already running" }),
         Proposal::KeptUntil { until_ms } => json!({ "proposed": false, "kept_until_ms": until_ms, "note": "someone kept it lately, so it is not proposed again yet" }),
-        Proposal::AlreadyRetired(r) => json!({ "proposed": false, "retirement": r, "note": "it is retired already; Agents retire_restore brings it back" }),
+        Proposal::AlreadyRetired(r) => json!({ "proposed": false, "retirement": in_this_store(r, &retired_dir()), "note": "it is retired already; Agents retire_restore brings it back" }),
     }
 }
 
-/// The agent's lead, a leader or the super agent, or a person at this computer.
+/// The agent's lead, a leader, the foreman or the super agent, or a person at this computer.
 fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> bool {
     if actor.is_person() {
         return true;
@@ -160,7 +169,7 @@ fn may_retire_now(state: &AppState, actor: &Actor, target: &AgentDefinition) -> 
     if crate::backend::agent_seat::lead_relation(&state.mstore, actor.uid(), &target.id).is_primary() {
         return true;
     }
-    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| s.role == "leader" || s.role == crate::backend::agent_seat::SUPER_ROLE)
+    crate::backend::agent_seat::effective_seat_by_id(&state.mstore, actor.uid()).is_some_and(|s| crate::backend::agent_seat::leads_the_roster(&s.role))
 }
 
 /// What is true of each agent now, for the rules. Reads the roster, the seats, the tasks and the history; asks no model.
@@ -362,7 +371,7 @@ fn restore(state: &AppState, def: &AgentDefinition, by: &str, now_ms: i64) -> Re
     };
     Ok(json!({
         "restored": true,
-        "retirement": back.unwrap_or(latest),
+        "retirement": in_this_store(back.unwrap_or(latest), &retired_dir()),
         "paused_jobs": paused_json,
         "note": format!("it is in My Agents again; its archive stays where it was written{paused_note}"),
     }))

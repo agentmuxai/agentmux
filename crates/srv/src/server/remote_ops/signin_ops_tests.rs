@@ -11,7 +11,7 @@ fn caller(slug: &str) -> RemoteCaller {
     RemoteCaller {
         agent_uid: "uid-claimed-by-the-requester".into(),
         slug: slug.into(),
-        machine: "narko".into(),
+        machine: "niche".into(),
         instance_id: "inst-1".into(),
         install_trusted: true,
         verification: Verification::Lan,
@@ -65,7 +65,7 @@ async fn a_session_belongs_to_the_caller_and_never_shows_a_path_or_a_token() {
     remember(&state, &session, &caller("agenty").actor());
 
     // Someone else, on the same machine or not, can't read it or finish it.
-    for other in [caller("naki"), RemoteCaller { machine: "area54".into(), ..caller("agenty") }] {
+    for other in [caller("naki"), RemoteCaller { machine: "atrium".into(), ..caller("agenty") }] {
         let refused = finish(&state, &other, json!({ "session": session, "code": "x" })).await.unwrap_err();
         assert!(refused.message.contains("no sign-in of yours"), "{}", refused.message);
     }

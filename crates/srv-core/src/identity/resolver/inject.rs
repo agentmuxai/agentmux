@@ -26,7 +26,7 @@ use crate::backend::storage::StoreError;
 use crate::backend::mps::Broker;
 
 use super::errors::{refusal_linked, SpawnGateError};
-use super::oauth_probe::{oauth_status, probe_oauth_status};
+use super::oauth_probe::{oauth_status, probe_oauth_status, probe_oauth_status_twice};
 use super::provider::{provider_class, ProviderClass};
 use super::secret::{resolve_account_secret, resolve_secret};
 
@@ -347,7 +347,7 @@ pub fn resolve_account(
 /// is retained for display paths precisely so that continuity fix isn't lost
 /// where it was actually about *describing* an account rather than *launching*
 /// with one. See
-/// `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md` §2 (#1).
+/// `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31` §2 (#1).
 ///
 /// No dangling-link deadlock results from the stricter lookup:
 /// `db_agent_identity_links` is `PRIMARY KEY (agent_id, provider)`, so a
@@ -564,9 +564,9 @@ pub fn inject_identity_env_for_spawn(
     steps::recheck_agent_not_deleted(&mstore, &instance)
 }
 
-#[path = "inject_steps.rs"]
-pub mod steps;
+#[path = "inject_steps.rs"] pub mod steps;
 #[path = "inject_sole_login.rs"] mod sole_login;
+#[path = "inject_linked.rs"] pub mod linked;
 
 #[cfg(test)]
 mod tests {
@@ -805,9 +805,9 @@ mod tests {
             env.get("CLAUDE_CONFIG_DIR").cloned(),
             Some(test_config_dir("id-oauth")),
         );
-        // And does NOT set the anthropic api-key env var — dispatch
-        // is by provider class, not by token shape.
-        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        // And puts no anthropic api key in — dispatch is by provider
+        // class, not by token shape. It is left empty, not unset.
+        assert_eq!(env.get("ANTHROPIC_API_KEY").map(String::as_str), Some(""));
     }
 
     /// docs/specs/SPEC_BLOCK_AMBIENT_HOME_DIR_IDENTITY_BINDING_2026_08_25.md —
@@ -936,7 +936,7 @@ mod tests {
     /// `MissingCredentials` auth card, and the user logs in for this channel.
     /// The old continuity guarantee is intentionally given up here; the
     /// fallback survives only for read-only/display callers.
-    /// See `docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md`.
+    /// See `ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31`.
     #[cfg(debug_assertions)]
     #[test]
     fn inject_refuses_an_account_that_only_exists_in_the_global_mirror() {
@@ -1492,6 +1492,7 @@ mod tests {
         // Agent definition.
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1584,6 +1585,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1651,6 +1653,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1720,6 +1723,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1797,6 +1801,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -1868,8 +1873,8 @@ mod tests {
         // GitHub injection succeeded.
         assert_eq!(env.get("GITHUB_TOKEN").map(String::as_str), Some("ghp_good"));
         assert_eq!(env.get("GH_TOKEN").map(String::as_str), Some("ghp_good"));
-        // Anthropic was skipped (env var missing) but didn't abort.
-        assert!(env.get("ANTHROPIC_API_KEY").is_none());
+        // Anthropic was skipped (env var missing) but didn't abort: its variable is empty, not one srv inherited.
+        assert_eq!(env.get("ANTHROPIC_API_KEY").map(String::as_str), Some(""));
     }
 
     #[cfg(debug_assertions)]
@@ -1879,6 +1884,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),
@@ -2239,6 +2245,7 @@ mod tests {
 
         let mut def = crate::backend::storage::store::AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: "def-1".to_string(),
             slug: String::new(),

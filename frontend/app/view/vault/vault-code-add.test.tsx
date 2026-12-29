@@ -138,6 +138,17 @@ describe("Add one-time code", () => {
         expect(screen.queryByText(/of 5 export codes: add/)).toBeNull();
     });
 
+    it("counts export links pasted as text along with the codes read from pictures", async () => {
+        const parts = [0, 1, 2, 3, 4].map((i) => exportLink(7, 5, i));
+        readQrCodes.mockResolvedValueOnce(parts.slice(0, 3));
+        render(() => <VaultCodeAdd onDone={() => {}} />);
+        const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+        fireEvent.change(input, { target: { files: [new File(["x"], "some.png", { type: "image/png" })] } });
+        await waitFor(() => expect(screen.getByText("Read 3 of 5 export codes: add 4, 5.")).toBeTruthy());
+        fireEvent.input(document.querySelector("textarea")!, { target: { value: `${parts[3]}\n${parts[4]}` } });
+        await waitFor(() => expect(screen.getByText("All 5 export codes were read.")).toBeTruthy());
+    });
+
     it("names the paste shortcut of the platform", () => {
         setPlatform("darwin");
         render(() => <VaultCodeAdd onDone={() => {}} />);

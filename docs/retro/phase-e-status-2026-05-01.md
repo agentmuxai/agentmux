@@ -8,7 +8,7 @@
 This doc consolidates and supersedes:
 - [`docs/retro/phase-e-status-2026-04-30.md`](phase-e-status-2026-04-30.md) (pre-E.2c, now stale)
 - [`docs/retro/phase-e-tear-off-and-remaining-2026-04-30.md`](phase-e-tear-off-and-remaining-2026-04-30.md) (analysis that motivated E.5)
-- Sub-phase rows in [`docs/retro/multi-reducer-status-2026-04-29.md`](multi-reducer-status-2026-04-29.md)
+- Sub-phase rows in `multi-reducer-status-2026-04-29.md`
 
 It's the single authoritative read for "where Phase E stands and what's next."
 
@@ -247,7 +247,7 @@ If smoke is clean, the natural next user-visible work is **E.2c.5b** (renderer d
 
 ## 9. Cross-references
 
-- [`docs/retro/multi-reducer-status-2026-04-29.md`](multi-reducer-status-2026-04-29.md) — sub-phase table (the row-by-row record); use §1-§4 for high-level vision.
+- `multi-reducer-status-2026-04-29.md` — sub-phase table (the row-by-row record); use §1-§4 for high-level vision.
 - [`docs/retro/saga-coordinator-location-analysis-2026-04-30.md`](saga-coordinator-location-analysis-2026-04-30.md) — Path A vs B decision + robustness audit + gap analysis. Read before any saga work.
 - [`docs/specs/SPEC_PHASE_E_SAGAS_2026-04-30.md`](../specs/SPEC_PHASE_E_SAGAS_2026-04-30.md) §13 — what E.5 explicitly does NOT close.
 - [`docs/specs/PHASE_E_SAGAS_EXECUTION_PLAN_2026-04-30.md`](../specs/PHASE_E_SAGAS_EXECUTION_PLAN_2026-04-30.md) §9b — F1.A / F1.B follow-ups (now both done).

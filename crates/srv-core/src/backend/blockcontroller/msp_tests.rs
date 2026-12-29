@@ -75,6 +75,7 @@ fn the_handshake_initializes_then_starts_a_session_with_the_mcp_servers() {
     assert!(!fx.hide, "the handshake's answers stay in the transcript");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(fx.new_session, "a started session is a new conversation");
     assert_eq!(s.session_id(), Some("s1"));
 }
 
@@ -652,6 +653,7 @@ fn a_compaction_that_finds_the_session_unloaded_reopens_it_once() {
     assert_eq!(s.reopen(), None, "it is being opened: not asked again");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&line), "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(!fx.new_session, "a resumed one is not");
     assert!(s.compact().is_ok(), "the retry finds it open");
 }
 
@@ -927,6 +929,49 @@ fn a_session_started_on_the_model_asked_for_is_not_set_again() {
     assert_eq!(methods(&fx), ["model/list"]);
 }
 
+/// The person's command never waits unmarked where another agent's message is joined to it.
+#[test]
+fn a_persons_command_waiting_with_another_agents_message_keeps_its_mark() {
+    use crate::backend::blockcontroller::{deliver_agent_message_from, delete_controller, register_controller};
+    use crate::backend::message_origin::MessageOrigin;
+    let block = format!("msp-cmd-{}", uuid::Uuid::new_v4());
+    let c = Arc::new(MspController::new(block.clone(), None, None, None, None));
+    let (tx, _rx) = mpsc::channel::<String>(8);
+    let init = {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session.begin("C:/agents/m".into(), agentmux_mcp(), None)
+    };
+    register_controller(&block, c.clone());
+    deliver_agent_message_from(&block, "/review", None, MessageOrigin::user(), &[], None).unwrap();
+    deliver_agent_message_from(&block, "[JEKT:FROM=agent1 TO=me]\nhello", None, MessageOrigin::from_sender("agent1"), &[], None).unwrap();
+    let turn = {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}, "viewCursor": ""}}));
+        fx.send.iter().map(|l| parse(l)).find(|m| m["method"] == "turn/start").expect("what waited is sent")
+    };
+    let text = turn["params"]["input"][0]["text"].as_str().unwrap().to_string();
+    assert!(text.starts_with("[USER:FROM=user TS=") && text.contains("/review") && text.ends_with("hello"), "{text}");
+    let _ = delete_controller(&block);
+}
+
+#[test]
+fn a_failed_turn_is_marked_before_its_end_is_published() {
+    let controller = MspController::new("msp-failed".to_string(), None, None, None, None);
+    let outlet = controller.outlet();
+    let marked = crate::backend::turn_failed::marks_at_end(&controller.health_monitor, &controller.block_id);
+    let mut s = opened(None);
+    let (id, _) = send(&mut s, "say hello");
+    let started = ack(&mut s, id, "t1", "started");
+    let ended = s.on_message(&json!({"jsonrpc": "2.0", "method": "turn/completed", "params": {"sessionId": "s1", "turnId": "t1", "terminal": "failed"}}));
+    let inner = controller.inner.lock().unwrap();
+    outlet.turn_of(&inner, &Effects { turn_active: Some(true), ..started });
+    outlet.turn_of(&inner, &ended);
+    assert_eq!(*marked.lock().unwrap(), [true]);
+}
+
 /// Muse's own record of a user message, as it writes it.
 fn echo(text: &str) -> String {
     json!({"jsonrpc": "2.0", "method": "item/completed", "params": {"sessionId": "s1", "item": {"itemId": "u1", "kind": "userMessage", "status": "completed", "text": text}}}).to_string()
@@ -950,7 +995,7 @@ async fn muses_record_of_a_delivered_message_says_who_sent_it() {
     let sent = [
         (person.as_model_text("say hello").into_owned(), RecordOrigin::new(person)),
         ("[JEKT:FROM=agent1]\nhi".to_string(), RecordOrigin::new(MessageOrigin::from_sender("agent1"))),
-        (format!("go on\n\n{note}"), RecordOrigin { origin: MessageOrigin::system(), notes: vec![note.clone()], resend: false }),
+        (format!("go on\n\n{note}"), RecordOrigin { origin: MessageOrigin::system(), notes: vec![note.clone()], resend: false, unshown: false }),
     ];
     for (text, record) in &sent {
         c.send_message(text.clone(), None, Some(record)).unwrap();

@@ -839,6 +839,8 @@ pub fn save_client(provider: &str, client: &SavedClient) -> Result<(), String> {
 /// each keeps its own copy of what a refresh needs. Returns whether one was
 /// saved. Blocking.
 pub fn clear_saved_client(provider: &str) -> Result<bool, String> {
+    // Before anything goes: a locked keyring would keep an older copy, which the next read would take up again.
+    crate::identity::linux_keyring::refuse_call_while_locked("delete")?;
     let mut existed = false;
     if let Some(store) = connector_store() {
         existed = store.connector_client_load(provider).ok().flatten().is_some();
@@ -904,8 +906,9 @@ pub async fn refresh_blob<H: OAuthHttp>(
 }
 
 /// One lock per account, so two callers needing a token at once make one
-/// refresh, not two.
-fn refresh_lock(account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+/// refresh, not two. A reconnect takes it too, so a refresh in progress never
+/// saves over the new grant.
+pub(super) fn refresh_lock(account_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
     let mut map = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
     map.entry(account_id.to_string()).or_default().clone()
@@ -992,6 +995,13 @@ pub async fn access_token_for<H: OAuthHttp, S: TokenSecrets>(
         };
         refresh_blob(http, &cfg, &client_id, &blob, now).await
     };
+    // The grant may have been replaced while the provider was answering, by something the lock doesn't reach (another
+    // process): the newer one stays, and this answer about the old one is dropped.
+    if let Some(newer) = read().await.ok().and_then(|raw| TokenBlob::parse(&raw)) {
+        if newer.refresh_token != blob.refresh_token {
+            return Ok(Zeroizing::new(newer.access_token.clone()));
+        }
+    }
     match refreshed {
         Ok(fresh) => {
             // A refresh that cannot persist the pair keeps it in memory and goes on: the provider may

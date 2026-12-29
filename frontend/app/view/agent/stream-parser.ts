@@ -39,6 +39,7 @@ import { parseCliTurn } from "../../agent-model/cli-wrappers";
 import { splitSystemNotes } from "./system-notes";
 import { toolDetailOf, toolIcon } from "../../agent-model/tool-descriptors";
 import { agentRouteName } from "./agent-slug";
+import { notChecked } from "./components/jekt-trust-wording";
 import { parseSupervisorHeader } from "@/app/store/supervisor";
 import type { MessageOrigin } from "@/types/rpc/MessageOrigin";
 import { t } from "@/app/i18n/i18n";
@@ -205,6 +206,12 @@ function stripJektEnvelope(body: string, tier: JektTier): string {
  */
 const EMPTY_SKIP_SET: ReadonlySet<string> = new Set<string>();
 const STATIC_EMPTY_SKIP_SET_FN = (): ReadonlySet<string> => EMPTY_SKIP_SET;
+
+/** The open row with `drawn`, the part of a block it ends with, made the `whole` block; null when it doesn't end with it. */
+function rowMadeWhole<T extends { content: string }>(row: T | null, drawn: string, whole: string): T | null {
+    if (!row?.content.endsWith(drawn)) return null;
+    return { ...row, content: row.content.slice(0, row.content.length - drawn.length) + whole };
+}
 
 export class ClaudeCodeStreamParser {
     private buffer: string = "";
@@ -593,10 +600,8 @@ export class ClaudeCodeStreamParser {
             // but history replay re-parses every persisted line through here —
             // returning null silently avoids a warn-spam flood (one per turn).
             case "session_end":
-                // The turn ended, so its last block did: release held jekts
-                // for whoever drains next (Codex P2 on #3977 — parseEvent /
-                // parseLine callers see session_end here, not in their own
-                // code), and close the open runs (`endTurn`).
+            case "attempt_end":
+                // Release held jekts and close open runs (#3977).
                 this.endTurn();
                 return null;
             case "provider_waiting":
@@ -613,7 +618,12 @@ export class ClaudeCodeStreamParser {
      * Consecutive text deltas accumulate into the same mutable node (same id,
      * content appended). Switches away from thinking accumulation.
      */
-    private textToNode(event: TextEvent): DocumentNode {
+    private textToNode(event: TextEvent): DocumentNode | null {
+        if (event.replaces !== undefined) {
+            const row = rowMadeWhole(this.currentTextNode, event.replaces, event.content);
+            if (row) this.currentTextNode = row;
+            return row && { ...row };
+        }
         if (this.currentThinkingNode) this.releaseHeldJekts(); // thinking block ended
         this.currentThinkingNode = null;
         if (!this.currentTextNode) {
@@ -631,7 +641,12 @@ export class ClaudeCodeStreamParser {
      * Consecutive thinking deltas accumulate into the same logical node.
      * Switches away from text accumulation.
      */
-    private thinkingToNode(event: ThinkingEvent): DocumentNode {
+    private thinkingToNode(event: ThinkingEvent): DocumentNode | null {
+        if (event.replaces !== undefined) {
+            const row = rowMadeWhole(this.currentThinkingNode, event.replaces, event.content);
+            if (row) this.currentThinkingNode = row;
+            return row && { ...row };
+        }
         if (this.currentTextNode) this.releaseHeldJekts(); // text block ended
         this.currentTextNode = null;
         if (!this.currentThinkingNode) {
@@ -1050,7 +1065,7 @@ export class ClaudeCodeStreamParser {
     /** One user turn's message (a jekt block, a broadcast, the human's own words), with no notes in it. */
     private messageToNode(event: UserMessageEvent): DocumentNode {
         const jekt = this.tryParseJekt(event);
-        if (jekt) return jekt;
+        if (jekt) return notChecked(jekt); // no origin srv verified (that is `typedMessageToNodes`)
 
         // A Swarm broadcast: show the user's words with a "Broadcast" note, not the
         // header line srv put in front of them.

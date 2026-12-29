@@ -13,7 +13,6 @@
 
 import { atoms, getApi } from "@/store/global";
 import { redockFloaterPane } from "@/app/workspace/floater-panes";
-import { deleteLayoutModelForTab } from "@/layout/index";
 import { Logger } from "@/util/logger";
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import type { JSX } from "solid-js";
@@ -114,14 +113,6 @@ function CrossWindowDropOverlay(): JSX.Element {
                 // window's tab strip, through the strip's own merge (the
                 // hooks' tabdrag:merge-direct, or a Linux strip drop), and
                 // anywhere else it tears off, as in Chrome.
-            }
-
-            // Source window: clean up the LayoutModel for a tab that was successfully dragged out.
-            // The model lives in this window's layoutModelMap; the destination window has no model to clean.
-            if (data.result === "drop" && data.sourceWindow === wl && data.targetWindow !== wl) {
-                if (data.dragType === "tab" && data.payload.tabId) {
-                    deleteLayoutModelForTab(data.payload.tabId);
-                }
             }
         }).then((fn) => { unlistenEnd = fn; });
 

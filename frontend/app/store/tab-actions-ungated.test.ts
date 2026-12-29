@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24.md §6.4: with
+// ANALYSIS_WINDOW_TAB_SWITCH_SMOOTHNESS_2026_09_24 §6.4: with
 // `window:keepinactivetabslaidout`, switching to a tab that has already been
 // shown skips the reveal gate (nothing is left to hide: measured on #3686);
 // a tab's first reveal, and every switch with the setting off, stay gated.

@@ -132,14 +132,21 @@ describe("a read that starts below a tool's call", () => {
     });
 
     it("names the first row of an older page", async () => {
-        // The newest 200 lines, then a page of 2,000 that starts at the result.
+        // The newest 200 lines, then a page of 2,000 that would start at the result: it starts at the turn after it,
+        // and the call and its result arrive together in the page before.
         transcript([call("t1", "/a.ts"), result("t1"), ...filler(2199)]);
         const m = mount();
         await flush();
         await m.hook.loadOlder();
         await flush();
 
-        expect(m.hook.historyOffset()).toBe(1);
+        expect(m.hook.historyOffset()).toBe(2);
+        expect(m.rows()).toEqual([]);
+
+        await m.hook.loadOlder();
+        await flush();
+
+        expect(m.hook.historyOffset()).toBe(0);
         expect(m.rows()).toEqual([["Read", "/a.ts", "success"]]);
     });
 

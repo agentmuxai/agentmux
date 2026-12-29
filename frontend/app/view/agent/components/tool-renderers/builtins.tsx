@@ -104,7 +104,7 @@ function FilePreview(props: {
                         which owns the scroll. (Scrollable markdown used to
                         build an OverlayScrollbars instance per mount, 46% of
                         `flushPendingNodes` under load:
-                        ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §2.) */}
+                        ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §2.) */}
                 <Markdown text={props.markdown} scrollable={false} />
             </div>
             <Show when={props.doc.hidden}>
@@ -324,7 +324,7 @@ export function renderAgent(node: ToolNode): JSX.Element {
             >
                 <div class="agent-tool-agent-report">
                     {/* scrollable={false} — see renderRead's markdown branch. */}
-                    <Markdown text={report!.text} scrollable={false} />
+                    <Markdown text={report!.text} scrollable={false} linkIcons />
                 </div>
                 <Show when={report!.hiddenLines > 0}>
                     <OutputHiddenMarker hidden={report!.hiddenLines} noun="line" from="head" />

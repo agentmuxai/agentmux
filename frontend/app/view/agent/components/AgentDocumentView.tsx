@@ -74,6 +74,8 @@ interface AgentDocumentViewProps {
      * Re-engages stick-to-bottom as a side effect.
      */
     scrollToBottomRef?: (fn: (reason?: string) => void) => void;
+    /** Hands the parent a way to read the next older page with the reader's place kept (AgentDocumentVirtualList.tsx). */
+    pageOlderRef?: (fn: () => boolean) => void;
     /**
      * Hands the parent whether the reader is following the bottom (the
      * list's stick-to-bottom state) — History uses it to recover from a
@@ -105,6 +107,8 @@ interface AgentDocumentViewProps {
      * measurements through the slice (INV-3).
      */
     blockId?: string;
+    /** Forwarded to the list: the row the pane was scrolled to can be put back now. */
+    placeReady?: Accessor<boolean>;
     /** Derived layout view from the agent-pane-layout slice (Phase 3) —
      *  forwarded to the list, which renders rows from its prefix-sum positions. */
     layoutView?: Accessor<LayoutView | null>;
@@ -225,14 +229,14 @@ export const AgentDocumentView = (props: AgentDocumentViewProps): JSX.Element =>
             hasOlderHistory={props.hasOlderHistory}
             {...rowMarks(props)}
             scrollCommand={props.scrollCommand}
-            scrollToBottomRef={props.scrollToBottomRef}
+            scrollToBottomRef={props.scrollToBottomRef} pageOlderRef={props.pageOlderRef}
             onToggleCollapse={toggleCollapse}
             onTogglePin={togglePin}
             onHoldNodeOpen={holdNodeOpen}
             awayArrivals={away}
             onReleaseNodeHold={releaseNodeHold}
             zoomFactor={props.zoomFactor}
-            blockId={props.blockId}
+            blockId={props.blockId} placeReady={props.placeReady}
             layoutView={props.layoutView}
             tailPolicy={props.tailPolicy ?? resolveTailPolicy(untrack(() => getSettingsKeyAtom("agent:turnscopedtail")()))}
             onOpenHistory={props.onOpenHistory}
@@ -272,8 +276,6 @@ interface AgentAuthPanelProps {
     onUseTerminal?: () => void;
     /** The pane: names who the sign-in is for and where an API key in place of it is saved. */
     blockId?: string;
-    /** The agent's display name, for the account its key is kept under. */
-    agentName?: string;
     /** A key was saved or chosen: the login in the panel is over and the agent starts on it. */
     onKeyChosen?: () => void;
 }
@@ -293,7 +295,7 @@ interface AgentAuthPanelProps {
  */
 export function AgentAuthPanel(props: AgentAuthPanelProps): JSX.Element {
     const subject = () => (props.blockId ? loginSubjectOf(props.blockId)() : null);
-    const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.agentName, () => props.onKeyChosen?.());
+    const keyEntry = createLoginKeyEntry(subject, () => props.blockId, () => props.onKeyChosen?.());
     return (
         <>
             {/* A provider with only a key (OpenRouter) has no sign-in link to wait for: its key box is the panel. */}

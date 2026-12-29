@@ -26,7 +26,7 @@ export function TrayHeader(props: Part) {
     return (
         <div class="agent-attachment-tray__header">
             <Show
-                when={d.processingCount() > 0}
+                when={d.progress().count > 0}
                 fallback={
                     <span class={clsx("agent-attachment-tray__summary", `is-${level()}`)}>
                         {summary()}

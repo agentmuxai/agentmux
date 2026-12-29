@@ -36,6 +36,10 @@ impl ServerHooks for Hooks {
         super::jekt_hold::give_back_for_unavailable(mstore, handler, req)
     }
 
+    fn waits_for_a_start(&self, mstore: &Store, handler: &ReactiveHandler, req: &InjectionRequest) -> bool {
+        super::jekt_hold::waits_here(mstore, handler, req)
+    }
+
     fn agent_unavailable(&self, mstore: &Store, handler: &ReactiveHandler, target: &str) -> bool {
         super::jekt_hold::agent_unavailable(mstore, handler, target)
     }

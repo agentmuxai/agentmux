@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use rusqlite::{params, Connection};
+use zeroize::Zeroizing;
 
 use super::*;
 
@@ -134,6 +135,30 @@ fn discarding_removes_the_sealed_rows_and_nothing_else() {
     let record: Value = serde_json::from_slice(&std::fs::read(home.join(DEFINITION)).unwrap()).unwrap();
     assert_eq!(record["data"]["name"], "One");
     assert_eq!(record["data"]["content"], serde_json::json!([{ "content_type": "other", "content": "stays" }]));
+}
+
+/// With the tables as the app makes them.
+#[test]
+fn a_reset_takes_the_invitations_sealed_with_a_lost_key_and_the_check_passes_after_it() {
+    use crate::backend::storage::contact_lobby::NewInvitation;
+    use crate::backend::storage::seal_probe::probe_connection;
+    use crate::backend::storage::store::Store;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(IDENTITY);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let store = Store::open_identity_store(&file).unwrap();
+    let (lost, new) = (Zeroizing::new([1u8; 32]), Zeroizing::new([2u8; 32]));
+    let invitation = NewInvitation { label: "For a friend", scope: &["a1".to_string()], ceiling: "info", expires_at: i64::MAX };
+    store.contact_invitation_create(&lost, &invitation).unwrap();
+    let conn = Connection::open(&file).unwrap();
+    assert!(!probe_connection(&conn, &new).unwrap().passed(), "sealed with the lost key");
+
+    let paths = ProbePaths { home_dir: Some(dir.path().to_path_buf()), shared_dir: None, extra: Vec::new() };
+    let items = found(&paths);
+    assert_eq!(counts(&items).get(&What::Invitation), Some(&1));
+    discard(&items).unwrap();
+    assert!(probe_connection(&conn, &new).unwrap().passed(), "nothing sealed with the lost key is left");
 }
 
 #[test]

@@ -242,7 +242,7 @@ fn ssh_connection_of(req: &crate::backend::rpc_types::CommandPaneOpenData) -> Op
 ///
 /// Called by `agentmux-mcp`'s `OpenAgent` tool. Thin HTTP wrapper over
 /// `app_api::open_agent_impl` — the same logic the WebSocket `agent.open`
-/// RPC uses. Body is `CommandAgentOpenData` (`agent_id` by id or name;
+/// RPC uses. Body is `CommandAgentOpenData` (`agent_id` by id, name or slug;
 /// optional `tab_id`/`focus`/split placement).
 pub(super) async fn handle_agent_open(
     State(state): State<AppState>,
@@ -265,7 +265,7 @@ pub(super) async fn handle_agent_open(
 }
 
 /// The HTTP status for `agent.open`'s own error vocabulary. AGENT_NOT_FOUND /
-/// TEMPLATE_NOT_OPENABLE / INVALID_PROVIDER / CLI_NOT_AVAILABLE are the caller's
+/// AGENT_AMBIGUOUS / AGENT_ELSEWHERE / TEMPLATE_NOT_OPENABLE / INVALID_PROVIDER / CLI_NOT_AVAILABLE are the caller's
 /// problem (a bad target, or a CLI that could not be installed); CLI_INSTALLING
 /// is neither — the CLI is on its way, so the same request will succeed shortly
 /// (503, retryable); anything else is a server-side failure.
@@ -273,6 +273,8 @@ fn open_error_status(e: &str) -> StatusCode {
     if e.starts_with("CLI_INSTALLING") {
         StatusCode::SERVICE_UNAVAILABLE
     } else if e.starts_with("AGENT_NOT_FOUND")
+        || e.starts_with("AGENT_AMBIGUOUS")
+        || e.starts_with("AGENT_ELSEWHERE")
         || e.starts_with("TEMPLATE_NOT_OPENABLE")
         || e.starts_with("INVALID_PROVIDER")
         || e.starts_with("CLI_NOT_AVAILABLE")
@@ -456,6 +458,8 @@ mod open_error_status_tests {
     fn the_callers_own_mistakes_are_400s() {
         for e in [
             "AGENT_NOT_FOUND: x",
+            "AGENT_AMBIGUOUS: x",
+            "AGENT_ELSEWHERE: x",
             "TEMPLATE_NOT_OPENABLE: x",
             "INVALID_PROVIDER: x",
             "CLI_NOT_AVAILABLE: x could not be installed",

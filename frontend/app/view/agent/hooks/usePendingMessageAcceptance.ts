@@ -25,9 +25,11 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import type { Accessor } from "solid-js";
 import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
-import { rememberOwnSend } from "../offline/own-send";
+import { giveBackUnconfirmed, takeReturned } from "../failure/unconfirmed-send";
+import { noteSrvHas, noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
+import { askSrvAfterReconnect } from "./ask-after-reconnect";
 
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
 export const SETTLE_WITHOUT_EVENT_MS = 15_000;
@@ -81,6 +83,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     // `startTurn` false: the settle fallback, which acts on srv's answer long after the fact. The agent may have
     // finished meanwhile, and a turn it already ended must not be started again.
     const accept = (messageId: string, startTurn = true): void => {
+            noteSrvRuns(opts.blockId, messageId);
             const pending = getPending().find((m) => m.id === messageId);
             if (!pending) {
                 // Accepted event for an id we don't know about.
@@ -153,7 +156,9 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     const acceptedUnsub = onMuxEvent(
         WpsEvent.AgentMessageAccepted,
         (data) => {
-            if (data.message_id) accept(data.message_id);
+            if (!data.message_id) return;
+            noteSrvHas(data.message_id);
+            accept(data.message_id);
         },
         MOS.makeORef("block", opts.blockId),
     );
@@ -161,12 +166,54 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
 
     settleDeliveredWithoutEvent(opts.blockId, getPending, accept);
 
-    // srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to
-    // the background): it says so, and how many messages are ahead, so the panel doesn't promise "any moment".
+    followSrvQueue(opts.blockId, opts.model, getPending);
+
+    askAfterReconnect(opts, getPending, accept);
+}
+
+/** What srv published of the pane's messages while the connection was down is asked for (ask-after-reconnect.ts). */
+function askAfterReconnect(
+    opts: UsePendingMessageAcceptanceOptions,
+    getPending: Accessor<PendingMessage[]>,
+    accept: (messageId: string, startTurn: boolean) => void,
+): void {
+    const unlist = (id: string) => {
+        // Not `Rejected`, after which what sends by itself would send it again: it is in a box or a draft now.
+        opts.model.dispatchPane({ type: "PendingMessageExpired", id, connectionLost: true });
+        opts.onPendingLeft?.();
+    };
+    askSrvAfterReconnect({
+        blockId: opts.blockId,
+        pending: getPending,
+        // As the settle fallback: the turn may be over by now.
+        accepted: (id) => accept(id, false),
+        waiting: (id, ahead) => opts.model.dispatchPane({ type: "PendingMessageWaiting", id, ahead }),
+        returned: (message) => {
+            unlist(message.id);
+            takeReturned(opts.blockId, message);
+        },
+        moved: unlist,
+        unconfirmed: (message) => {
+            // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
+            opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });
+            opts.onPendingLeft?.();
+            giveBackUnconfirmed(opts, message);
+        },
+    });
+}
+
+/**
+ * srv holds a message while the agent's process is alive (a turn running, or only a command the model sent to the
+ * background): it says so, and how many messages are ahead, so the panel doesn't promise "any moment". Said of a
+ * message already in the conversation, its turn could not start, and srv holds it (own-send.ts).
+ */
+function followSrvQueue(blockId: string, model: AgentPaneModel, getPending: Accessor<PendingMessage[]>): void {
     const queuedUnsub = onMuxEvent(WpsEvent.AgentMessageQueued, (data) => {
-        if (!data.message_id || !getPending().some((m) => m.id === data.message_id)) return;
-        opts.model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
-    }, MOS.makeORef("block", opts.blockId));
+        if (!data.message_id) return;
+        noteSrvHas(data.message_id);
+        if (!getPending().some((m) => m.id === data.message_id)) return noteSrvHolds(blockId, data.message_id);
+        model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
+    }, MOS.makeORef("block", blockId));
     onCleanup(() => queuedUnsub());
 }
 

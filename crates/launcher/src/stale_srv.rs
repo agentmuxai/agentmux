@@ -44,13 +44,24 @@ pub enum Reclaim {
 
 /// The title and the words for a person who opens AgentMux while an srv started headless holds its folder: it is running,
 /// without a window; here is how to use it, and how to get the app window instead. Not the splash's bare "interrupted".
-pub fn headless_running_words(pid: i32) -> (&'static str, String) {
+/// `stable_exe` is what started this launcher: the portable tarball's start script has no `open` or `stop` of its own.
+pub fn headless_running_words(pid: i32, stable_exe: Option<&Path>) -> (&'static str, String) {
+    let tarball = stable_exe.and_then(Path::file_name).is_some_and(|name| name == "agentmux.sh");
+    let what_to_do = if tarball {
+        format!("To use the app window instead, stop it with `kill {pid}` in a terminal, then open AgentMux again.")
+    } else {
+        "Open it in your browser with `agentmux open` in a terminal.\n\nTo use the app window instead, stop it with `agentmux stop`, then open AgentMux again.".to_string()
+    };
     (
         "AgentMux is already running",
-        format!(
-            "AgentMux is already running without a window on this computer (process {pid}).\n\nOpen it in your browser with `agentmux open` in a terminal.\n\nTo use the app window instead, stop it with `agentmux stop`, then open AgentMux again."
-        ),
+        format!("AgentMux is already running without a window on this computer (process {pid}).\n\n{what_to_do}"),
     )
+}
+
+/// [`headless_running_words`] for this launch. What started it was noted, and its name taken out of the environment,
+/// before anything else ran (`autostart::take_stable_exe_env`), so it is asked for there.
+fn headless_running_words_here(pid: i32) -> (&'static str, String) {
+    headless_running_words(pid, crate::autostart::stable_target().ok().as_deref())
 }
 
 /// [`reclaim_stale_srv_lock`], and when a server started headless runs this folder: say what is running and how to use it
@@ -58,7 +69,7 @@ pub fn headless_running_words(pid: i32) -> (&'static str, String) {
 /// The single-instance socket goes before the box, so a launch made while it is up is not handed to this one.
 pub fn reclaim_or_say_headless_running(data_dir: &Path, socket_path: &str) {
     if let Reclaim::HeadlessRunning { pid } = reclaim_stale_srv_lock(data_dir) {
-        let (title, body) = headless_running_words(pid);
+        let (title, body) = headless_running_words_here(pid);
         crate::log(&format!("a headless srv (pid {pid}) holds the data dir; told the person and exiting"));
         let _ = std::fs::remove_file(socket_path);
         tell_the_person(title, &body);
@@ -290,7 +301,7 @@ mod tests {
     #[test]
     fn a_running_headless_server_is_said_in_a_box_not_only_printed() {
         if crate::install_gate::box_probe::inside() {
-            let (title, body) = headless_running_words(4242);
+            let (title, body) = headless_running_words(4242, None);
             tell_the_person(title, &body);
             return;
         }
@@ -360,10 +371,47 @@ mod tests {
 
     #[test]
     fn the_words_for_a_running_headless_srv_say_what_it_is_and_what_to_do() {
-        let (title, body) = headless_running_words(4242);
+        let (title, body) = headless_running_words(4242, None);
         assert_eq!(title, "AgentMux is already running");
         assert!(body.contains("without a window") && body.contains("4242"), "{body}");
         assert!(body.contains("`agentmux open`") && body.contains("`agentmux stop`"), "{body}");
         assert!(!body.to_lowercase().contains("interrupted"));
+    }
+
+    /// The portable tarball's `agentmux` command is its start script, which has no `stop` or `open`: naming them would
+    /// only bring this box back.
+    #[test]
+    fn a_tarball_install_is_told_a_command_that_stops_the_server() {
+        let script = Path::new("/home/person/.local/share/agentmux/AgentMux/agentmux.sh");
+        let (_, body) = headless_running_words(4242, Some(script));
+        assert!(body.contains("`kill 4242`"), "{body}");
+        assert!(!body.contains("agentmux stop") && !body.contains("agentmux open"), "{body}");
+        let (_, other) = headless_running_words(4242, Some(Path::new("/home/person/AgentMux.AppImage")));
+        assert!(other.contains("`agentmux stop`"), "{other}");
+    }
+
+    /// The same, as a launch learns it: from the environment at startup, which is then emptied. Runs again in a process of
+    /// its own, since what startup notes is the whole launcher's.
+    #[test]
+    fn a_tarball_start_is_still_known_after_startup_took_its_name_from_the_environment() {
+        const ALONE: &str = "AGENTMUX_TEST_TARBALL_BOX";
+        if std::env::var_os(ALONE).is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("agentmux.sh");
+            std::fs::write(&script, "#!/bin/sh\n").unwrap();
+            let test = concat!(module_path!(), "::a_tarball_start_is_still_known_after_startup_took_its_name_from_the_environment");
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([test.split_once("::").unwrap().1, "--exact"])
+                .env(ALONE, "1")
+                .env("AGENTMUX_STABLE_EXE", &script)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        crate::autostart::take_stable_exe_env();
+        let (_, body) = headless_running_words_here(4242);
+        assert!(body.contains("`kill 4242`"), "{body}");
     }
 }

@@ -13,12 +13,14 @@ import { contextCompactedNodeId } from "./compact-boundary";
 import { CompactionSummaryTracker } from "./context-delivery";
 import { interceptFrame, type FrameSink } from "./frame-intercepts";
 import { createTranslator } from "./providers/translator-factory";
+import { translateFrame } from "./providers/translate-frame";
 import { writtenInContainer } from "./providers/translator";
 import { sessionOutcomeNodeId } from "@/app/store/agent-document/session-outcome";
 import { buildMemoryInjectedNode, supersededCard } from "./memory-injected";
 import { ClaudeCodeStreamParser } from "./stream-parser";
 import { mainAgentUsage, readsMainAgentUsage } from "./main-agent-usage";
 import { contextReaderFor, type ContextReader } from "./context-reader";
+import { pageClock, type PassClock } from "./search/transcript-index";
 import { reportedContextWindowsFromResult } from "@/app/store/agent-pane-state/context-reading";
 import type { ContextCompactedNode, DocumentNode, SessionOutcomeNode } from "../../agent-model/types";
 
@@ -76,11 +78,44 @@ export function parseHistoryLines(
 ): ParsedHistory {
     const parser = new HistoryParser(outputFormat, agentName, opts);
     parser.feed(lines, stamps);
+    return parsedBy(parser);
+}
+
+function parsedBy(parser: HistoryParser): ParsedHistory {
     return {
         nodes: parser.nodes,
         lastContext: parser.lastContext,
         reportedContextWindows: parser.reportedContextWindows,
     };
+}
+
+/** How many lines `parseHistoryLinesInSlices` parses at a time, and how long it holds the page before it yields. */
+const SLICE_LINES = 200;
+const SLICE_MS = 8;
+
+/**
+ * `parseHistoryLines` that lets the page take input and draw between runs of lines: a pane's first read can be
+ * thousands of lines and tens of MB, and one pass held every pane for its length (#49429). The nodes are those of one
+ * pass (`HistoryParser`).
+ */
+export async function parseHistoryLinesInSlices(
+    lines: string[],
+    outputFormat: string,
+    agentName?: string,
+    stamps?: number[],
+    opts?: HistoryParserOptions,
+    clock: PassClock = pageClock
+): Promise<ParsedHistory> {
+    const parser = new HistoryParser(outputFormat, agentName, opts);
+    let began = clock.now();
+    for (let at = 0; at < lines.length; at += SLICE_LINES) {
+        if (at > 0 && clock.now() - began >= SLICE_MS) {
+            await clock.yieldNow();
+            began = clock.now();
+        }
+        parser.feed(lines.slice(at, at + SLICE_LINES), stamps?.slice(at, at + SLICE_LINES));
+    }
+    return parsedBy(parser);
 }
 
 interface HistoryParserOptions {
@@ -121,7 +156,7 @@ interface HistoryParserOptions {
 /** `translator`'s events for `rawEvent`, with `parser` told whether a container agent wrote the record (`writtenInContainer`). */
 function translateAs(parser: ClaudeCodeStreamParser, translator: ReturnType<typeof createTranslator>, rawEvent: unknown) {
     parser.setFromContainer(writtenInContainer(rawEvent));
-    return translator.translate(rawEvent);
+    return translateFrame(translator, rawEvent);
 }
 
 /**
@@ -343,7 +378,7 @@ export class HistoryParser {
             const line = lines[lineIdx];
             const trimmed = line.trim();
             if (!trimmed || !trimmed.startsWith("{")) continue;
-            parser.setSourceLine(source ? { stream: source.stream, gen: source.gen, line: source.firstLine + lineIdx } : null);
+            parser.setSourceLine(source ? { stream: source.stream, gen: source.gen, line: source.firstLine + linesBefore + lineIdx } : null);
             parser.setIdLine(idFirstLine != null ? idFirstLine + linesBefore + lineIdx : null, opts?.idGen);
 
             let rawEvent: any;

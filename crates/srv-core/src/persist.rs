@@ -28,10 +28,13 @@ use crate::backend::storage::store::Store;
 use crate::state::{BlockRecord, State, TabRecord, WindowRecord, WorkspaceRecord};
 
 mod pins;
+mod unplaced;
 
-/// A block `Command::ParkBlock` left in no tab, which boot keeps (see `PARKED_META_KEY`).
+/// A block `Command::ParkBlock` left in no tab, which boot keeps (see `PARKED_META_KEY`). An agent pane that
+/// names no agent holds nothing to keep.
 fn is_parked(block: &Block) -> bool {
     crate::backend::obj::meta_get_bool(&block.meta, crate::persist_subscriber::parked::PARKED_META_KEY, false)
+        && !crate::backend::obj::is_empty_agent_pane(&block.meta)
 }
 
 /// Whether `block` is a child of a block that is in the store (`parentoref` is `block:<id>`).
@@ -74,7 +77,12 @@ fn heal_loaded_layouts(state: &mut State, mstore: &Store, blocks_loaded: bool, b
     let tab_ids: Vec<String> = state.tabs.keys().cloned().collect();
     for tab_id in tab_ids {
         let parked_here = parked_from_tab(blocks, &tab_id);
-        for ev in crate::reducer::heal_loaded_layout(state, &tab_id, blocks_loaded, &parked_here) {
+        let mut events = crate::reducer::heal_loaded_layout(state, &tab_id, blocks_loaded, &parked_here);
+        if blocks_loaded {
+            let may_place = unplaced::may_place(state, mstore, blocks, &tab_id);
+            events.extend(crate::reducer::place_unplaced_blocks(state, &tab_id, &may_place));
+        }
+        for ev in events {
             if let Err(e) = crate::persist_subscriber::apply_event_to_mstore(&ev, mstore) {
                 tracing::warn!(target: "srv-persist", tab_id = %tab_id, "[srv-persist] bootstrap: storing the healed layout failed: {}", e);
             }
@@ -328,6 +336,20 @@ mod tests {
         assert_eq!(s.blocks.get(&parked).map(|b| b.tab_id.as_str()), Some(""));
         assert!(!s.blocks.contains_key(&orphan));
         assert_eq!(s.tabs["t1"].block_ids, vec![shown]);
+    }
+
+    /// An agent pane kept after its agent had left it holds nothing to come back to.
+    #[tokio::test]
+    async fn boot_drops_a_parked_agent_pane_that_names_no_agent() {
+        let store = Store::open_in_memory().unwrap();
+        let empty = block(&store, "", true);
+        let mut stored: Block = store.get(&empty).unwrap().unwrap();
+        stored.meta.insert("view".to_string(), serde_json::json!("agent"));
+        store.update(&mut stored).unwrap();
+
+        let state = Arc::new(Mutex::new(State::default()));
+        bootstrap_state_from_mstore(&state, &store).await;
+        assert!(!state.lock().await.blocks.contains_key(&empty));
     }
 
     /// An agent pane's shell is a child of the agent's block, in no tab. With its parent in the store

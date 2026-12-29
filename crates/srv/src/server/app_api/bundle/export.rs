@@ -78,7 +78,7 @@ pub(super) fn bundle_export_impl(
     req: ExportReq,
 ) -> Result<BundleExportResponse, String> {
     let bundle = id_store
-        .bundle_get(&req.id)
+        .bundle_get_undeleted(&req.id)
         .map_err(|e| format!("bundle.export: {e}"))?
         .ok_or_else(|| format!("bundle.export: no instruction set with id {}", req.id))?;
 

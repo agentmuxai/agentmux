@@ -13,6 +13,7 @@
 // What stays as view-model state (pure UI editing, no event-folded):
 //   - draft graph, selection, running button-flag, runs list, errors
 
+import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { BlockNodeModel } from "@/app/block/blocktypes";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -113,6 +114,10 @@ export interface OpenTriggerForm {
     /** Put it in the draft; false when the form shows errors instead. */
     commit(): boolean;
 }
+
+/** A pane's draft lives only in the page, so the idle reload waits for one with unsaved edits. */
+const live = new Set<{ hasUnsavedEdits(): boolean }>();
+registerRecycleBlocker(() => ([...live].some((m) => m.hasUnsavedEdits()) ? "a drone has unsaved changes" : null));
 
 export class DroneViewModel {
     viewType = "drone";
@@ -516,6 +521,7 @@ export class DroneViewModel {
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
     // (drone.tsx); its own block's meta comes from the host context.
     constructor(ctx: PaneTabHostContext) {
+        live.add(this);
         this.blockId = ctx.blockId;
         this.meta = ctx.meta;
         this.setMeta = (patch) => {
@@ -620,6 +626,11 @@ export class DroneViewModel {
 
     private unsaved(): boolean {
         return droneContent(this.draftAtom()) !== this.kept || !!this.openForm?.edited();
+    }
+
+    /** Would a reload of the page lose something typed here? */
+    hasUnsavedEdits(): boolean {
+        return this.unsaved();
     }
 
     /** Puts back what "Discard changes" let go of, for a drone that then could not be opened in the draft's place. */
@@ -904,6 +915,7 @@ export class DroneViewModel {
             // (Phase 1.5 PR 3, #830).
             await this.refreshRuns(id);
             if (this.disposed) return;
+            this.seedFromRunningRow(r.run_id);
             // Race recovery: ultra-fast drones can finish + persist
             // their final row before we subscribe (codex P2 on #843).
             // Dispatched as `BackfilledFromRow`, the reducer treats
@@ -1004,6 +1016,9 @@ export class DroneViewModel {
                     });
                 }
                 break;
+            case "agent_slot":
+                if (ev.block_id) this.dispatchIfAlive({ type: "BlockAgentSlot", blockId: ev.block_id, waiting: ev.waiting });
+                break;
             case "wait_ended":
                 if (ev.block_id) this.dispatchIfAlive({ type: "BlockWaitEnded", blockId: ev.block_id });
                 break;
@@ -1047,6 +1062,20 @@ export class DroneViewModel {
             },
             "system",
         );
+    }
+
+    /** Show on the canvas the steps that started before we subscribed: their events went to no one, the row has them. */
+    private seedFromRunningRow(runId: string): void {
+        const row = this.runsAtom().find((r) => r.id === runId);
+        if (!row || this.terminalRow(runId)) return;
+        const blocks: { blockId: string; status: "running" | "waiting-for-slot" }[] = [];
+        for (const [blockId, step] of Object.entries(row.block_states ?? {})) {
+            // srv marks a step that waits for an agent slot `pending`. A run that is waiting or needs attention may hold
+            // a step at its Wait or Approval under `running`, so those are left to their own events.
+            if (step.status === "pending") blocks.push({ blockId, status: "waiting-for-slot" });
+            else if (step.status === "running" && row.status === "running") blocks.push({ blockId, status: "running" });
+        }
+        if (blocks.length > 0) this.dispatchIfAlive({ type: "SeededFromRow", runId, blocks }, "system");
     }
 
     private terminalRow(runId: string): DroneRun | undefined {
@@ -1293,8 +1322,8 @@ export class DroneViewModel {
      * pause/resume the recorded state is re-read into the draft's matching trigger; run-now
      * only reports its outcome.
      */
-    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now"): Promise<JobsActResult> {
-        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id });
+    async actOnTrigger(id: string, action: "pause" | "resume" | "run_now", confirmTurnOn = false): Promise<JobsActResult> {
+        const result = await RpcApi.JobsActCommand(TabRpcClient, { action, job_id: id, ...(confirmTurnOn ? { confirm_turn_on: true } : {}) });
         if (result.ok && action !== "run_now") await this.refreshTriggerState(id);
         return result;
     }
@@ -1340,6 +1369,7 @@ export class DroneViewModel {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        live.delete(this);
         this.dronesChangedUnsub?.();
         this.dronesChangedUnsub = null;
         this.reconnectUnsub?.();

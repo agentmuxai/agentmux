@@ -94,6 +94,19 @@ pub(super) fn read_heads(target: &dyn Target, ops: &[DreamOp]) -> Result<HashMap
     Ok(heads)
 }
 
+/// Whether this dream already ran a step whose file is as the step leaves it (`dream_apply::Ran`). A write has its proof
+/// in the file's latest version. A removal writes no version: it counts once an apply of this dream has begun changing
+/// files (`began`), or when its merge's destination carries the proof.
+pub(super) fn ran_before<'a>(target: &'a dyn Target, dream_id: &'a str, ops: &'a [DreamOp], began: bool) -> impl Fn(&Step) -> bool + 'a {
+    move |s: &Step| match &s.change {
+        Change::Write(text) => target.wrote(&s.file, text, dream_id, &s.op_id),
+        Change::Delete => {
+            let merged = |o: &DreamOp| o.id == s.op_id && o.op == crate::backend::storage::dreams::op::MERGE && target.wrote(&o.filename, &o.new_text, dream_id, &o.id);
+            began || ops.iter().any(merged)
+        }
+    }
+}
+
 /// Run one step after checking its file once more.
 fn run_step(target: &dyn Target, s: &Step, source: &str, detail: &str) -> Result<(), String> {
     let now = target.head(&s.file)?;
@@ -193,7 +206,8 @@ fn apply_inner(state: &AppState, dream_id: &str, decided_by: &str, now_ms: i64, 
         return Err(format!("{L}: no operation of this dream may be applied"));
     }
     let heads = read_heads(&*target, &todo).map_err(|e| format!("{L}: {e}"))?;
-    let steps = match plan_apply(&todo, &|f| heads.get(f).cloned().flatten()) {
+    let ran = ran_before(&*target, &dream.id, &todo, dream.hold_reason == APPLYING);
+    let steps = match plan_apply(&todo, &|f| heads.get(f).cloned().flatten(), &ran) {
         Plan::Ready(s) => s,
         Plan::Stale(files) => {
             if from == dstate::CHECKING {
@@ -294,18 +308,31 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     if !stopped && !dstate::is_applied(&dream.state) {
         return Err(format!("{L}: the dream is {}, not applied", dream.state));
     }
+    // A person's revert tells against the proposer, whether it runs or stops at a file changed since. Taking back an
+    // apply that could not finish says nothing of what was proposed.
+    let blame = || {
+        if decided_by == trigger::PERSON && !stopped {
+            super::dream_trust_wire::record_revert(state, dream_id, now_ms);
+        }
+    };
     let target = target_of(state, &dream, L)?;
     let standing = standing(state, dream_id, &ops, L)?;
     let unfinished = unfinished(state, &dream, &ops, L)?;
     let touched: Vec<DreamOp> = standing.iter().chain(&unfinished).cloned().collect();
     let heads = read_heads(&*target, &touched).map_err(|e| format!("{L}: {e}"))?;
-    let steps = match plan_take_back(&standing, &unfinished, &|f| heads.get(f).cloned().flatten()) {
+    // Only a marked dream has unfinished operations, so their removals count.
+    let ran = ran_before(&*target, &dream.id, &unfinished, true);
+    let steps = match plan_take_back(&standing, &unfinished, &|f| heads.get(f).cloned().flatten(), &ran) {
         Plan::Ready(s) => s,
-        Plan::Stale(files) => return Ok(Ran::Stale(files)),
+        Plan::Stale(files) => {
+            blame();
+            return Ok(Ran::Stale(files));
+        }
         Plan::Malformed(why) => return Err(format!("{L}: {why}")),
     };
     // A pointer a source wrote for a note this dream kept goes first, so the source holds its fact again (Pollination §6.5).
     if let Some(stale) = dream_offers::undo_pointers(state, dream_id, &standing, false, decided_by, now_ms)? {
+        blame();
         return Ok(Ran::Stale(stale));
     }
     let n = steps.len();
@@ -317,10 +344,7 @@ pub(crate) fn dream_revert_impl(state: &AppState, dream_id: &str, decided_by: &s
     }
     dream_offers::undone(state, dream_id, &standing, now_ms);
     move_to(state, &dream, &dream.state, dstate::REVERTED, decided_by, now_ms, L)?;
-    // Taking back an apply that could not finish says nothing of what was proposed.
-    if decided_by == trigger::PERSON && !stopped {
-        super::dream_trust_wire::record_revert(state, dream_id, now_ms);
-    }
+    blame();
     Ok(Ran::Done { steps: n })
 }
 

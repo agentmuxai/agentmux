@@ -20,6 +20,7 @@ import { VaultChangesStrip } from "./vault-changes";
 import { isNarrowing, narrowedEntries, VaultEntries } from "./vault-entries";
 import { expiryOf } from "./vault-format";
 import { VaultKept } from "./vault-kept";
+import { VaultKeyringLocked } from "./vault-keyring-locked";
 import { VaultReview } from "./vault-review";
 import type { VaultPaneSection } from "./vault-kinds";
 import type { VaultViewModel } from "./vault-model";
@@ -106,6 +107,7 @@ export function VaultList(props: { model: VaultViewModel; vault?: string; onShow
                     </Button>
                 </Show>
             </div>
+            <VaultKeyringLocked shown={props.model.shown()} />
             <VaultChangesStrip onShowEntry={showEntry} />
             <VaultAgentUse />
             <VaultNotices />

@@ -6,12 +6,18 @@ import { createRoot, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
 import { describe, expect, it, vi } from "vitest";
 import { useAuthHealth, useSyntheticAuthRow } from "./useAuthHealth";
+import { useKeptSendReturn } from "./useKeptSendReturn";
+import { forgetRefusedSend, refusedSendOf, rememberRefusedSend } from "./refused-send";
+import { registerComposerRestore } from "../composer-restore";
 
 type Cmd = { type: string; failure?: PaneFailure["data"]; turnAttempted?: boolean };
 
 /** A pane model reduced to `state.failure` and a dispatch that applies the two failure commands. */
 function fakePane(initial: PaneFailure | null = null) {
-    const [state, setState] = createStore<{ failure: PaneFailure | null }>({ failure: initial });
+    const [state, setState] = createStore<{ failure: PaneFailure | null; turnPhase: { kind: string } }>({
+        failure: initial,
+        turnPhase: { kind: "Idle" },
+    });
     const dispatched: Cmd[] = [];
     const dispatchPane = (cmd: Cmd) => {
         dispatched.push(cmd);
@@ -63,7 +69,14 @@ describe("useSyntheticAuthRow", () => {
 });
 
 describe("useAuthHealth", () => {
-    function mount(opts: { failure?: PaneFailure | null; canRetry?: boolean; recheck?: () => Promise<boolean> }) {
+    function mount(opts: {
+        failure?: PaneFailure | null;
+        canRetry?: boolean;
+        recheck?: () => Promise<boolean>;
+        account?: () => { id: string; status: string; updated_at: string } | undefined;
+        signingIn?: boolean;
+        container?: boolean;
+    }) {
         const pane = fakePane(opts.failure ?? null);
         const notifyControllerHealthy = vi.fn();
         const refreshLinkedAccountId = vi.fn(async () => {});
@@ -77,8 +90,9 @@ describe("useAuthHealth", () => {
                     canRetry: () => opts.canRetry ?? false,
                     notifyControllerHealthy,
                     recheckAuthAfterBind: opts.recheck ?? (async () => true),
+                    loginWaiting: () => opts.signingIn ?? false,
                 },
-                refreshLinkedAccountId,
+                account: { currentAccount: (opts.account ?? (() => undefined)) as never, refreshLinkedAccountId },
                 deps: {
                     failureCode: () => pane.state.failure?.data.code,
                     subscribe: (eventType, handler) => {
@@ -86,6 +100,7 @@ describe("useAuthHealth", () => {
                         return () => delete handlers[eventType];
                     },
                     sleep: async () => {},
+                    container: () => opts.container ?? false,
                 },
             });
             return { ...h, dispose };
@@ -125,6 +140,123 @@ describe("useAuthHealth", () => {
         // A passing recheck is proof of health: the auth row clears.
         expect(blocked.pane.state.failure).toBeNull();
         blocked.dispose();
+    });
+
+    it("an active turn does not restore a message kept for open_in_other_pane", () => {
+        const box: string[] = [];
+        const unregister = registerComposerRestore("b1", (text) => box.push(text));
+        rememberRefusedSend("b1", { text: "held for other pane", attachments: [] });
+        const m = mount({ failure: failure("open_in_other_pane") });
+
+        m.declareAuthHealthy();
+
+        expect(box).toEqual([]);
+        expect(refusedSendOf("b1")).toBeDefined();
+
+        unregister();
+        forgetRefusedSend("b1");
+        m.dispose();
+    });
+
+    it("an identity change drops the auth failure and useKeptSendReturn restores the kept send once after the wait, but not while loginWaiting", async () => {
+        vi.useFakeTimers();
+        try {
+            const box: string[] = [];
+            const unregister = registerComposerRestore("b1", (text) => box.push(text));
+            rememberRefusedSend("b1", { text: "hello after refusal", attachments: [] });
+
+            // 1. With loginWaiting true: link event clears the card, but message is not restored and stays kept.
+            const recheck = vi.fn(async () => true);
+            const blockedWaiting = mount({ failure: failure("auth"), recheck, signingIn: true });
+            createRoot((d) => {
+                useKeptSendReturn({
+                    blockId: "b1",
+                    loginWaiting: () => true,
+                    paneModel: blockedWaiting.pane as never,
+                });
+                return d;
+            });
+
+            blockedWaiting.handlers["agentidentities:changed:agent-1"]();
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(recheck).toHaveBeenCalled();
+            expect(blockedWaiting.pane.state.failure).toBeNull();
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(box).toEqual([]);
+            expect(refusedSendOf("b1")).toBeDefined();
+            blockedWaiting.dispose();
+
+            // 2. With loginWaiting false: linking drops the card and useKeptSendReturn restores text once after the wait.
+            const blocked = mount({ failure: failure("auth"), recheck, signingIn: false });
+            createRoot((d) => {
+                useKeptSendReturn({
+                    blockId: "b1",
+                    loginWaiting: () => false,
+                    paneModel: blocked.pane as never,
+                });
+                return d;
+            });
+
+            blocked.handlers["agentidentities:changed:agent-1"]();
+            await vi.advanceTimersByTimeAsync(0);
+
+            expect(blocked.pane.state.failure).toBeNull();
+            expect(box).toEqual([]); // not yet before the 1-second wait
+            await vi.advanceTimersByTimeAsync(1100);
+            expect(box).toEqual(["hello after refusal"]);
+            expect(refusedSendOf("b1")).toBeUndefined();
+
+            // Further wait or events do not restore again:
+            await vi.advanceTimersByTimeAsync(2000);
+            expect(box).toEqual(["hello after refusal"]);
+
+            unregister();
+            forgetRefusedSend("b1");
+            blocked.dispose();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // A sign-in redone in Connectors changes the linked account and no link, so no identity event comes.
+    type Linked = { id: string; status: string; updated_at: string };
+    const linkedAt = (status: string, updated_at: string, id = "a1"): Linked => ({ id, status, updated_at });
+    async function accountRedone(over: { from?: Linked; to: Linked; failure?: PaneFailure | null; signingIn?: boolean; container?: boolean }) {
+        const recheck = vi.fn(async () => true);
+        const [account, setAccount] = createSignal<Linked | undefined>(over.from ?? linkedAt("needs_reauth", "1"));
+        const m = mount({
+            recheck,
+            failure: over.failure === undefined ? failure("auth") : over.failure,
+            account,
+            signingIn: over.signingIn,
+            container: over.container,
+        });
+        setAccount(over.to);
+        await new Promise((r) => setTimeout(r, 0));
+        const left = m.pane.state.failure;
+        m.dispose();
+        return { recheck, left };
+    }
+
+    it("rechecks a signed-out pane when its linked account is signed in again", async () => {
+        const redone = await accountRedone({ to: linkedAt("valid", "2") });
+        expect(redone.recheck).toHaveBeenCalled();
+        expect(redone.left).toBeNull();
+        // Already "valid" (nothing had noticed the refusal): the new sign-in shows by its time alone.
+        const again = await accountRedone({ from: linkedAt("valid", "1"), to: linkedAt("valid", "2") });
+        expect(again.recheck).toHaveBeenCalled();
+    });
+
+    it.each([
+        ["the account still needs a sign-in", { to: linkedAt("needs_reauth", "2") }],
+        ["nothing about the account changed", { from: linkedAt("valid", "1"), to: linkedAt("valid", "1") }],
+        ["the pane is not signed out", { to: linkedAt("valid", "2"), failure: null }],
+        ["a sign-in made from this pane is under way", { to: linkedAt("valid", "2"), signingIn: true }],
+        ["the agent signs in inside its container", { to: linkedAt("valid", "2"), container: true }],
+        ["another account was linked (the identity event's job)", { to: linkedAt("valid", "2", "a2") }],
+    ])("does not recheck on an account change when %s", async (_name, over) => {
+        expect((await accountRedone(over)).recheck).not.toHaveBeenCalled();
     });
 
     it("unsubscribes when disposed", () => {

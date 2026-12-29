@@ -428,14 +428,15 @@ describe("useHistoryPagination — restore only the live feed's turns (SPEC_AGEN
         const text = (content: string) => JSON.stringify({ type: "text", content });
         vi.mocked(RpcApi.BlockfileReadRangeCommand)
             .mockResolvedValueOnce({ lines: [text("NEW-1"), text("NEW-2")], total: HWM, offset: HWM - 2 })
-            .mockResolvedValueOnce({ lines: [text("OLD-1"), text("OLD-2")], total: HWM, offset: HWM - 2 - OLDER_PAGE_LINES });
+            .mockResolvedValueOnce({ lines: ['{"type":"user","message":{"content":"OLD-1"}}', text("OLD-2")], total: HWM, offset: HWM - 2 - OLDER_PAGE_LINES });
         const { model, hook } = mount(() => 7);
         await flush();
         await hook().loadOlder();
         const restored = model.docEvents.find((e) => e.type === "HistoryRestored").nodes.map((n: any) => n.id);
         const older = model.docEvents.find((e) => e.type === "HistoryLoaded").nodes.map((n: any) => n.id);
         expect(restored).toEqual([`node_L${HWM - 2}_0`]);
-        expect(older[0]).toBe(`node_L${HWM - 2 - OLDER_PAGE_LINES}_0`);
+        // The page starts at a turn's start, as a scroll up does.
+        expect(older[0]).toMatch(new RegExp(`_L${HWM - 2 - OLDER_PAGE_LINES}_\\d+$`));
         expect(older.filter((id: string) => restored.includes(id))).toEqual([]);
     });
 

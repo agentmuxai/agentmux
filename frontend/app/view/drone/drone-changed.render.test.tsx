@@ -154,6 +154,18 @@ describe("the notice that someone else saved the open drone", () => {
         expect(rpc.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ updated_at: 2 }));
     });
 
+    it("does not save over an edit that lands between reading the revision and reading the drone", async () => {
+        const { container } = render(() => <DroneView model={model} />);
+        model.setName("Mine, renamed");
+        // The revision is read before the edit, the definition after it.
+        current = { ...drone("Theirs"), updated_at: 2 };
+        rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-changed: saved since it was read"));
+        expect(await model.save()).toBeNull();
+        expect(rpc.upsert).toHaveBeenCalledOnce();
+        await waitFor(() => expect(button(container, "Keep mine")).toBeTruthy());
+        expect(model.draftAtom().name).toBe("Mine, renamed");
+    });
+
     it("says a deleted drone was deleted, and saves it as a new one only when asked", async () => {
         const { container } = render(() => <DroneView model={model} />);
         rpc.upsert.mockRejectedValueOnce(new Error("upsertdrone: drone-deleted: it is not there any more"));

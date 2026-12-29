@@ -582,6 +582,8 @@ export type AgentPaneCommand =
     | {
           type: "TurnEnd";
           stats: SessionStats | null;
+          /** True when the turn ended in an error (e.g. ACP stopReason "error" or Claude is_error result). */
+          failed?: boolean;
       }
     /**
      * Truncate path: the doc was reset (or whatever caused the local
@@ -661,6 +663,8 @@ export type AgentPaneCommand =
           system?: boolean;
           /** The same message again (a Retry): acceptance takes it off the queue and adds no second node. */
           resend?: boolean;
+          /** The note of an answer or a decline: the tool use id of its question. */
+          answerFor?: string;
           /**
            * True when the user sent this while a turn was in flight (isWorking was true before
            * TurnStart); false for idle sends. Stored on the PendingMessage entry;
@@ -694,8 +698,10 @@ export type AgentPaneCommand =
      * Pending entry ageing watchdog fired (caller-scheduled setTimeout). Removes the entry by id;
      * idempotent. Prevents zombie pending rows when the backend never acknowledges a queued message
      * (RPC hang post-send; #728 gap 2).
+     * `connectionLost`: the pane has asked srv, or can't any more, and nobody knows whether the agent got it. It goes
+     * even when it was `waiting`; whoever dispatches this has the text.
      */
-    | { type: "PendingMessageExpired"; id: string }
+    | { type: "PendingMessageExpired"; id: string; connectionLost?: true }
 
     /**
      * Provider is rate-limited (429) and waiting to retry. Updates `lastEventMs` (keeps the
@@ -1026,6 +1032,8 @@ export type AgentPaneEvent =
           /** How many questions the pending call asks — the toast adds
            *  " (+N more)" when it's more than one. */
           questionCount?: number;
+          /** What waits raises an OS notification itself, so the bridge raises none. */
+          ownNotice?: boolean;
       }
     /**
      * Emitted when the waiting state ends — user submitted or started

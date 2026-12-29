@@ -226,7 +226,7 @@ describe("toolActivities — backgrounded calls", () => {
         // a single session got stuck exactly this way.
         const fastFinish = mkBgBash({
             duration: 13.38,
-            result: { stdout: "<exited 0 in 13.38s>\n707M    /c/Users/area54/.cargo", stderr: "", exitCode: 0 },
+            result: { stdout: "<exited 0 in 13.38s>\n707M    /c/Users/atrium/.cargo", stderr: "", exitCode: 0 },
         });
         // Long after it finished — must resolve via the ordinary
         // duration/threshold rules, not the "wait for notification" path.

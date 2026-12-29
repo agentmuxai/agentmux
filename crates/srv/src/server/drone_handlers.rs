@@ -373,7 +373,7 @@ async fn note_attention(
         RunEvent::NeedsAttention { reason, .. } => *current = (RunStatus::NeedsAttention, reason.clone()),
         RunEvent::AttentionAnswered { .. } | RunEvent::WaitEnded { .. } => *current = (RunStatus::Running, String::new()),
         RunEvent::Waiting { .. } => *current = (RunStatus::Waiting, String::new()),
-        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } => {}
+        RunEvent::BlockStarted { .. } | RunEvent::BlockDone { .. } | RunEvent::BlockError { .. } | RunEvent::AgentSlot { .. } => {}
         _ => return,
     }
     let row = DroneRun {
@@ -700,7 +700,14 @@ pub(crate) async fn start_job_drone_run(
         .map_err(|e| format!("rundrone: {e}"))?
         .ok_or_else(|| format!("rundrone: drone {drone_id} not found"))?;
     let wait_message = one_step_kind(&wf.graph).as_deref() == Some("message");
+    // Read before the launch points the row at its new run.
+    let unsent = unsent_try(state, job_run_id);
     let launched = launch_loaded_inner(state, wf, trigger, Some(job_run_id), run_cap_usd, None, wait_message).await?;
+    if let Some(run_id) = unsent {
+        if let Err(e) = state.mstore.drone_run_delete(&run_id) {
+            tracing::warn!(run_id, error = %e, "rundrone: couldn't remove the unsent try before this one");
+        }
+    }
     match launched.job_outcome {
         Some(rx) => match rx.await {
             Ok(outcome) if outcome.delivered => Ok(JobDroneStart::MessageDelivered { block_id: outcome.block_id }),
@@ -709,6 +716,18 @@ pub(crate) async fn start_job_drone_run(
         },
         None => Ok(JobDroneStart::Started),
     }
+}
+
+/// The Drone run of the try before this one, when job run `job_run_id` still waits to be sent: it found no agent, and
+/// keeping each would leave one more failed run for every try.
+fn unsent_try(state: &AppState, job_run_id: &str) -> Option<String> {
+    let row = state.cron_scheduler.runs()?.store().job_run_get(job_run_id).ok().flatten()?;
+    if row.state != crate::backend::storage::job_runs::state::PENDING {
+        return None;
+    }
+    let before = row.links.get("drone_run_id")?.as_str()?;
+    let failed = state.mstore.drone_run_get(before).ok().flatten()?.status == RunStatus::Failed.as_str();
+    failed.then(|| before.to_string())
 }
 
 /// The graph a run starts on: its hash, and the number of the saved version
@@ -823,6 +842,9 @@ pub struct ResolveRunReq {
     /// `run_again` (the step may repeat what it did before the restart), `skip`
     /// (carry on as if it had finished with `output`) or `cancel` (end the run).
     pub action: String,
+    /// With `run_again` and `skip`: the step being answered. Refused when another step is the one waiting.
+    #[serde(default)]
+    pub block_id: String,
     /// With `skip`: what the step is taken to have said. It is treated as
     /// outside text (tainted) whoever sends it. At most 64 KB.
     #[serde(default)]
@@ -848,19 +870,19 @@ pub(crate) fn resolve_drone_run_as(ctx: &RpcContext, cmd: ResolveRunReq) -> Resu
 /// `resolvedronerun`: answer a run that is waiting, `needs_attention`, for what to
 /// do with the step that was running when AgentMux stopped.
 pub(crate) fn resolve_drone_run(cmd: ResolveRunReq) -> Result<ResolveRunResp, String> {
-    let ResolveRunReq { run_id, action, output } = cmd;
+    let ResolveRunReq { run_id, action, block_id, output } = cmd;
     if !drone_decision::is_waiting(&run_id) {
         return Err(format!("resolvedronerun: run {run_id} is not waiting for an answer"));
     }
     match action.as_str() {
-        "run_again" => drone_decision::decide(&run_id, Decision::RunAgain),
+        "run_again" => drone_decision::decide(&run_id, &block_id, Decision::RunAgain),
         "skip" => {
             let output = output.ok_or("resolvedronerun: `skip` needs `output`, what the step is taken to have said")?;
             let size = output.to_string().len();
             if size > MAX_INPUT_BYTES {
                 return Err(format!("resolvedronerun: the output is {size} bytes; at most {MAX_INPUT_BYTES}"));
             }
-            drone_decision::decide(&run_id, Decision::Skip { output })
+            drone_decision::decide(&run_id, &block_id, Decision::Skip { output })
         }
         "cancel" => crate::backend::drone_cancel::cancel_run(&run_id, "cancelled when asked what to do with a step that needed attention")
             .then_some(())

@@ -12,7 +12,8 @@ use crate::backend::storage::wan_identity;
 use crate::backend::user_sync::ops;
 use crate::backend::user_sync::within::Identity;
 use crate::backend::vault::sync_record::Known;
-use crate::backend::vault::{seal, sharing, sharing_rejoin, sharing_remove, sharing_stop, sync_pass};
+use crate::backend::vault::{seal, sharing, sharing_rejoin, sharing_remove, sharing_review, sharing_stop, sync_pass};
+use crate::backend::vault::sharing_question;
 
 /// Turns LAN on for the Vault `vault_id` (Personal too: its collection gets an id of its own). Refuses a Vault that is not here
 /// or is already shared, and an install that does not hold the computer's sync lock, with a reason the person can read. Runs on a
@@ -63,7 +64,28 @@ pub(crate) fn stop_syncing(state: &AppState, vault_id: &str) -> Result<sharing_s
     let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
     let key = seal::cached();
     let profiles = person_profiles();
-    sharing_stop::stop(&state.identity_store, &id, key.as_ref(), &Known(&profiles), vault_id, agentmux_common::time::now_ms()).map_err(|e| e.to_string())
+    // Asked here and again whatever the question before the person's yes heard: the maker can change between them.
+    let maker_shares = maker_still_shares(state, &id, vault_id);
+    sharing_stop::stop(&state.identity_store, &id, key.as_ref(), &Known(&profiles), vault_id, agentmux_common::time::now_ms(), maker_shares).map_err(|e| e.to_string())
+}
+
+/// How many entries the shared Vault `vault_id` has and how many would stay here if this machine stopped now (`sharing_stop`):
+/// what its question says. Nothing is changed.
+pub(crate) fn stop_preview(state: &AppState, vault_id: &str) -> Result<(usize, usize), String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    let profiles = person_profiles();
+    let maker_shares = maker_still_shares(state, &id, vault_id);
+    sharing_stop::preview(&state.identity_store, &id, &key, &Known(&profiles), vault_id, agentmux_common::time::now_ms(), maker_shares).map_err(|e| e.to_string())
+}
+
+/// Whether the machine that made the shared Vault `vault_id` says now that it still shares it with this one. Asked over
+/// the network before the store is held for the stop.
+fn maker_still_shares(state: &AppState, me: &Identity, vault_id: &str) -> bool {
+    sharing_stop::maker_to_ask(&state.identity_store, me, vault_id, agentmux_common::time::now_ms())
+        .is_some_and(|(collection, maker)| super::sync_loop::still_names(state, &maker, &collection))
 }
 
 /// This machine's browser profiles, which a sign-in's entry names by name.
@@ -86,6 +108,35 @@ pub(crate) fn remove_machine(state: &AppState, vault_id: &str, machine: &str) ->
     Ok(removed)
 }
 
+/// The person's answer to which computers leave the shared Vault `vault_id` (`sharing_question`). The loop is woken and the other
+/// machines are told. Runs on a blocking thread, as a host op does.
+pub(crate) fn answer_question(state: &AppState, vault_id: &str, asked: &[String], out: &[String]) -> Result<(), String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    sharing_question::answer(&state.identity_store, &id, &key, vault_id, asked, out, agentmux_common::time::now_ms()).map_err(|e| e.to_string())?;
+    super::sync_loop::wake();
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
+    Ok(())
+}
+
+/// Keeps the machine `machine` in the shared Vault `vault_id` when removing it did not go through and nobody can sign that
+/// removal again (`sharing_remove::keep_machine`): the person's own yes. The loop is woken and the other machines are told,
+/// so what was held back goes out. Runs on a blocking thread, as a host op does.
+pub(crate) fn keep_machine(state: &AppState, vault_id: &str, machine: &str) -> Result<String, String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+    let name = sharing_remove::keep_machine(&state.identity_store, &id, &key, vault_id, machine, agentmux_common::time::now_ms()).map_err(|e| e.to_string())?;
+    super::sync_loop::wake();
+    let told = state.clone();
+    tokio::spawn(async move { super::sync_loop::knock_peers(&told).await });
+    Ok(name)
+}
+
 /// The person asks to join the shared Vault `vault_id` again, after this machine was removed from it (`sharing_rejoin`): nothing is sent from
 /// here. The loop asks the machines in the Vault until one lets this machine in, which a person on it does. Runs on a blocking thread, as a host op does.
 pub(crate) fn ask_rejoin(state: &AppState, vault_id: &str) -> Result<(), String> {
@@ -100,6 +151,23 @@ pub(crate) fn ask_rejoin(state: &AppState, vault_id: &str) -> Result<(), String>
     Ok(())
 }
 
+/// The person's answer for an entry only this machine still has (`sharing_review`): kept, the others get it again; deleted, it goes
+/// here. Nothing is sent from here: the loop is woken. Runs on a blocking thread, as a host op does.
+pub(crate) fn answer_only_here(state: &AppState, vault_id: &str, entry_id: &str, keep: bool) -> Result<(), String> {
+    let wan = state.mstore.wan_identity().or_else(wan_identity::global).ok_or_else(|| "this install has no identity yet".to_string())?;
+    let me = wan.instance_ensure(&crate::backend::reactive::registry::local_host_label()).map_err(|e| e.to_string())?;
+    let id = Identity { instance_id: &me.instance_id, public_key: me.public_key, private_key: me.private_key };
+    let now = agentmux_common::time::now_ms();
+    if keep {
+        let key = seal::cached().ok_or_else(|| "the Vault is locked on this machine: open it first".to_string())?;
+        sharing_review::keep(&state.identity_store, &id, &key, vault_id, entry_id, now).map_err(|e| e.to_string())?;
+    } else {
+        sharing_review::delete(&state.identity_store, &id, vault_id, entry_id, now).map_err(|e| e.to_string())?;
+    }
+    super::sync_loop::wake();
+    Ok(())
+}
+
 /// This machine's install id, when it has one (a pane's list does not make one).
 pub(crate) fn own_machine(state: &AppState) -> Option<String> {
     let wan = state.mstore.wan_identity().or_else(wan_identity::global)?;
@@ -107,11 +175,12 @@ pub(crate) fn own_machine(state: &AppState) -> Option<String> {
 }
 
 /// One pass of the Vault's side of sync (`sync_pass`): what changed in the shared Vaults goes into the log, and what the rounds
-/// brought into it goes into the Vaults. Whether it changed anything: the loop looks at its peers again when it did. It does
+/// brought into it goes into the Vaults. It answers whether it changed anything (the loop looks at its peers again when it
+/// did) and whether it put a record off (the loop runs every round again before that record is taken). It does
 /// nothing before the Vault key has been read this run (a pass never asks the keychain), or on a machine that shares no Vault.
-pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::collections::BTreeSet<String>) -> bool {
-    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return false };
-    let Some(key) = seal::cached() else { return false };
+pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::collections::BTreeSet<String>) -> (bool, bool) {
+    let Some(wan) = state.mstore.wan_identity().or_else(wan_identity::global) else { return (false, false) };
+    let Some(key) = seal::cached() else { return (false, false) };
     let store = state.identity_store.clone();
     let verified = verified.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<sync_pass::Pass, String> {
@@ -123,15 +192,20 @@ pub(crate) async fn pass(state: &AppState, after_round: bool, verified: &std::co
     .await;
     match done {
         Ok(Ok(pass)) => {
+            // What the pane says of records that wait (`sharing_history::sync_line`) is read again.
+            if pass.waiting + pass.unreadable > 0 {
+                crate::server::vault_handlers::publish_event(&state.broker);
+            }
             if pass.taken + pass.waiting > 0 || pass.changed() {
                 tracing::debug!(vaults = pass.vaults, taken = pass.taken, waiting = pass.waiting, written = pass.captured.written, ended = pass.captured.tombstoned, "sync: a pass over the shared Vaults");
             }
-            pass.changed()
+            (pass.changed(), pass.put_off > 0)
         }
         Ok(Err(e)) => {
             tracing::warn!(error = %e, "sync: a pass over the shared Vaults did not finish");
-            false
+            crate::server::vault_handlers::publish_event(&state.broker);
+            (false, false)
         }
-        Err(_) => false,
+        Err(_) => (false, false),
     }
 }

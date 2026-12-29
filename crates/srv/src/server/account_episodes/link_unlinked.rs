@@ -6,9 +6,10 @@
 //! Signing a pane in to a working account clears the signed-out state of every pane on that account ([`super::after_sign_in`]), but an
 //! agent that has no account of its provider at all is on no account, so the sign-in never reached it: it stayed signed out until a
 //! person linked it by hand, one agent at a time. On the harnesses that keep their login in a folder of the account (Codex, Grok,
-//! Muse, Antigravity) the sign-in is for the machine's login, so the agents with no account of that provider are linked to the
+//! Muse) the sign-in is for the machine's login, so the agents with no account of that provider are linked to the
 //! account that just signed in, and the clearing that follows reaches them. Claude is left out: an unlinked Claude agent runs on the
-//! machine's own login, which a link would replace.
+//! machine's own login, which a link would replace. So is Antigravity, whose account is optional: an agy agent with none runs on
+//! the computer's own sign-in (SPEC_AGY_MULTIPLE_ACCOUNTS), and adding an account is not asking to move it.
 //!
 //! Only an agent with no link of that provider is touched: an agent bound to another account of it (a person's choice, or a move
 //! onto an account with quota) keeps it. A template is not an agent, and a key account (an API key) is never linked this way.
@@ -47,7 +48,8 @@ pub(super) fn link(state: &AppState, account_id: &str) -> Vec<String> {
         return Vec::new();
     }
     let provider = canonical(&account.provider);
-    if !super::login_recheck::FILE_PROVIDERS.contains(&provider.as_str()) {
+    let optional = crate::identity::resolver::provider::account_is_optional(&provider);
+    if optional || !super::login_recheck::FILE_PROVIDERS.contains(&provider.as_str()) {
         return Vec::new();
     }
     let defs: Vec<Def> = state

@@ -458,7 +458,8 @@ impl Store {
     /// Remove the original of an attachment that has no metadata under any
     /// fingerprint, i.e. one whose processing failed after [`Self::place`]
     /// stored it. Without this, a file that sniffs as an image but won't
-    /// decode would sit in `blobs/` until the retention sweep.
+    /// decode would sit in `blobs/` until the retention sweep. A sent one stays,
+    /// and so does one stored unopened, which may still be waiting to be delivered.
     pub fn discard_if_unprocessed(&self, id: &str) {
         if !is_valid_id(id) {
             return;
@@ -478,15 +479,24 @@ impl Store {
                 })
                 .unwrap_or_default()
         };
-        let processed = names("derived")
-            .iter()
-            .any(|p| p.extension().is_some_and(|e| e == "json"));
-        if processed {
+        if self.has_metadata(id) || self.is_sent(id) || self.is_unread(id) {
             return;
         }
         for blob in names("blobs") {
             let _ = std::fs::remove_file(blob);
         }
+    }
+
+    /// Whether `id` has metadata under any fingerprint.
+    fn has_metadata(&self, id: &str) -> bool {
+        let prefix = format!("{id}.");
+        std::fs::read_dir(self.root.join("derived").join(Self::shard(id))).is_ok_and(|rd| {
+            rd.filter_map(Result::ok).any(|e| {
+                let name = e.file_name();
+                let name = name.to_string_lossy();
+                name.starts_with(&prefix) && name.ends_with(".json")
+            })
+        })
     }
 
     /// Copy `src` into `incoming/`, hashing as it goes. `on_progress` is
@@ -581,6 +591,10 @@ impl Store {
         if let Some(existing) = self.existing_blob(id) {
             cleanup();
             let _ = set_mtime(&existing, filetime_now());
+            // Stored by a job that may still fail and discard it: claim it as unopened.
+            if !self.has_metadata(id) {
+                self.mark_unread(id);
+            }
             // The marker lives as long as the file does.
             let _ = set_mtime(&self.unread_path(id), filetime_now());
             return Ok(());

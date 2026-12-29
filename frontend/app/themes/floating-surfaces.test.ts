@@ -112,6 +112,25 @@ describe("nothing that floats over a pane is see-through", () => {
     });
 });
 
+/**
+ * A panel that a scrim holds floats although it has no position of its own (the scrim has it), so the scan above
+ * cannot find it: each one is named here, with its rule's whole selector path.
+ */
+const HELD_BY_A_SCRIM: [file: string, selector: string][] = [
+    ["element/modal.scss", ".modal-panel"],
+    ["view/accounts/accounts-gallery.scss", ".accounts-chooser"],
+    ["view/identity/styles/_form-overlay.scss", ".identity-form"],
+];
+
+describe("a panel on a scrim is opaque", () => {
+    it.each(HELD_BY_A_SCRIM)("%s: %s paints an opaque surface", (file, selector) => {
+        const rules = rulesOf(readFileSync(join(ROOTS[0], file), "utf8")).filter((r) => r.path === selector);
+        const own = rules.map((r) => r.own).join("");
+        expect(own).toMatch(/@include [\w-]+\.menu-surface|background(-color)?:\s*var\(--modal-bg-color\)/);
+        expect(backgroundOf(own) ?? "").not.toMatch(TRANSLUCENT);
+    });
+});
+
 describe("the dialog colour is opaque on every theme", () => {
     it.each(bundledThemeIds())("--modal-bg-color on %s is a literal colour that ignores the window opacity", (id) => {
         const raw = resolveTheme(id).raw("modal-bg-color") ?? "";

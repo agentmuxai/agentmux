@@ -46,6 +46,8 @@ export interface TranscriptFileEvent {
     data64?: string;
     pos?: StreamPos[];
     echo?: string;
+    /** On a `truncate` that moves to another transcript (a remote pane's feed): the line its shown part starts at. */
+    startsAt?: number;
 }
 
 /** Where the history load ended: it showed lines `< next` of `stream`/`gen`. */
@@ -81,7 +83,7 @@ export interface TranscriptCursorDeps {
      */
     isOwnEcho(line: string, at?: { gen: string; line: number }): boolean;
     /** A `truncate`, `replace` or `delete` of the stream: today's reset. */
-    reset(fileop: "truncate" | "replace" | "delete"): void;
+    reset(fileop: "truncate" | "replace" | "delete", startsAt?: number): void;
     /** Read lines `[offset, offset + limit)` of generation `expectGen`. */
     readRange(offset: number, limit: number, expectGen: string): Promise<CursorReadResult>;
     log(message: string, level?: "warn"): void;
@@ -282,10 +284,11 @@ export class TranscriptCursor {
     private handleEvent(ev: TranscriptFileEvent): Promise<void> | void {
         if (ev.fileop === "truncate" || ev.fileop === "delete") {
             this.flushBatch();
-            this.deps.reset(ev.fileop);
-            // The stream starts again from nothing.
+            this.deps.reset(ev.fileop, ev.startsAt);
+            // The stream starts again from nothing, or joins another transcript where the feed starts showing it:
+            // the lines before that are read by scrolling up.
             this.pin = null;
-            this.unpinned = "empty";
+            this.unpinned = ev.startsAt === undefined ? "empty" : "unknown";
             return;
         }
         if (ev.fileop === "replace") {

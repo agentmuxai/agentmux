@@ -317,7 +317,7 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
     });
 
     it("SplitHorizontal with nodesizefraction — sizes derive from the target's CURRENT size, not a default", async () => {
-        // ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md Root Cause 1:
+        // ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04 Root Cause 1:
         // a target that isn't at DefaultNodeSize (e.g. user-resized) must still land
         // at the ghost's exact ratio. Simulate a resized target (size 20, not 10).
         const model = createLayoutModel();
@@ -347,7 +347,7 @@ describe("processPendingBackendActions — Phase 4b Split routes", () => {
     });
 
     it("SplitHorizontal with no size and no fraction — the new pane weighs what its target does (an agent opening beside another)", async () => {
-        // RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07.md: a fixed default weight (10) against a target that had drifted
+        // RCA_PANE_RESIZE_STUCK_IN_ONE_TAB_2026_12_07: a fixed default weight (10) against a target that had drifted
         // to 2.826 left the target 22% of the slot, under its floor, and the borders beside it would not move. srv
         // gives the two equal weights (`split`, intent.rs); the mirror must build the same tree.
         const model = createLayoutModel();

@@ -212,15 +212,15 @@ describe("what an event wakes", () => {
             const seen: (string | undefined)[] = [];
             createEffect(() => seen.push(store.rowOfBlock("blk4")?.handover?.to));
             await Promise.resolve();
-            const moved = () => row("a4", "stopped", { block_id: "blk4", handover: { state: "moved", to: "charlie", at_ms: 5 } });
+            const moved = () => row("a4", "stopped", { block_id: "blk4", handover: { state: "moved", to: "chamber", at_ms: 5 } });
             f.handlers.get("a4")!(moved());
             await Promise.resolve();
             f.handlers.get("a4")!(moved());
             await Promise.resolve();
-            expect(seen).toEqual([undefined, "charlie"]);
+            expect(seen).toEqual([undefined, "chamber"]);
             f.handlers.get("a4")!(row("a4", "stopped", { block_id: "blk4" }));
             await Promise.resolve();
-            expect(seen).toEqual([undefined, "charlie", undefined]);
+            expect(seen).toEqual([undefined, "chamber", undefined]);
             dispose();
         });
     });

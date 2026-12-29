@@ -27,6 +27,7 @@ use crate::backend::rpc_types::{
     COMMAND_GET_AI_RATE_LIMIT, COMMAND_GET_FULL_CONFIG, COMMAND_GET_META, COMMAND_LIST_BACKGROUND_TASKS,
     COMMAND_ROUTE_ANNOUNCE, COMMAND_ROUTE_UNANNOUNCE, COMMAND_SET_CONFIG, COMMAND_SET_META, COMMAND_TOOL_DECISION,
 };
+use super::app_api::agent_attach::{desired_of, runs_when_shown, set_running_unless_stopped_since, stopped_on_purpose, DESIRED_STOPPED};
 use super::service::{schedule_agent_zoom_mirror, update_object_meta};
 use super::websocket::{parse_block_input, refuse_agent_input, with_question_controller};
 use super::AppState;
@@ -45,7 +46,7 @@ pub(super) fn register_handlers(engine: &Arc<WshRpcEngine>, state: AppState, con
     register_background_tasks(engine, &state);
     register_background_task_list(engine, &state);
     register_agent_questions(engine, &state);
-    register_feature_handlers(engine, &state);
+    register_feature_handlers(engine, &state, &conn_id);
     register_event_history_and_settings(engine, &state);
     register_person_time_zone(engine, &state, &conn_id);
     register_service_handlers(engine, &state, &conn_id);
@@ -210,7 +211,7 @@ fn register_object_meta(engine: &Arc<WshRpcEngine>, state: &AppState) {
 fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let event_bus = state.event_bus.clone();
-    let cmd: CommandSetMetaData =
+    let mut cmd: CommandSetMetaData =
         serde_json::from_value(data).map_err(|e| format!("setmeta: {e}"))?;
     let oref_str = cmd.oref.to_string();
     refuse_agent_meta_write(&mstore, ctx, &oref_str, &cmd.meta)?;
@@ -222,6 +223,14 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
     // this is now suppressed unless RUST_LOG=debug is set.
     tracing::debug!(oref = %oref_str, keys = ?meta_keys, "SetMeta");
     crate::server::browser_owner::guard_client_meta_write(&oref_str, &cmd.meta)?;
+    // The window launching an agent into a pane, or taking it out: the Supervisor's settings go with their agent.
+    if ctx.agent_id.is_empty() {
+        let held = oref_str.strip_prefix("block:").and_then(|id| mstore.get::<Block>(id).ok().flatten());
+        if let Some(block) = held {
+            let also = crate::backend::supervisor::control::carried_settings(&block.meta, &cmd.meta);
+            cmd.meta.extend(also);
+        }
+    }
     // Text kept to be sent as the person's is stored only for the person's window.
     let (theirs, rest): (MetaMapType, MetaMapType) = cmd.meta.clone().into_iter().partition(|(key, _)| person_text::is_key(key));
     if !theirs.is_empty() {
@@ -272,13 +281,17 @@ fn set_meta(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Resu
 
 /// `setmeta` from a connection registered as an agent: a block's meta is written only on the pane that agent runs, the
 /// meta of any other object (tab, window, workspace) is the person's, and Take over (clearing a browser pane's owner) is
-/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`].
+/// the person's too, so an agent never writes it. On its own pane it writes only [`AGENT_PANE_KEYS`], so never a
+/// `supervisor:*` key: such a write is refused by name, since the Supervisor tool is the way in.
 fn refuse_agent_meta_write(mstore: &Store, ctx: &RpcContext, oref: &str, meta: &MetaMapType) -> Result<(), String> {
     if ctx.agent_id.is_empty() {
         return Ok(());
     }
     if meta.get(crate::server::browser_owner::OWNER_META_KEY).is_some_and(serde_json::Value::is_null) {
         return Err("FORBIDDEN: Take over a browser pane is the person's act; an agent that is done with a pane closes it or leaves it".to_string());
+    }
+    if meta.keys().any(|key| key.starts_with("supervisor:")) {
+        return Err("FORBIDDEN: a pane's supervisor settings are not written with setmeta; use the Supervisor tool, or ask the person".to_string());
     }
     super::pane_caller::agent_writes_meta_of(mstore, ctx, oref)?;
     if let Some(key) = meta.keys().find(|key| !AGENT_PANE_KEYS.contains(&key.as_str())) {
@@ -317,7 +330,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     let s = state.clone();
     engine.register_typed(COMMAND_CONTROLLER_RESYNC, move |data: serde_json::Value, ctx| {
         let s = s.clone();
-        async move { controller_resync(&s, &ctx, data) }
+        async move { show_pane(&s, &ctx, data).await }
     });
 
     // controllerinput → route keyboard input / signals / resize to block controller
@@ -349,7 +362,7 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // `blockinput` arm below, which has the same lock check via
     // `dispatch_blockinput` (closed 2026-09-16, previously `agent_lock`'s
     // documented "Known gap" — see its module doc history). See also
-    // docs/analysis/ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.md.
+    // ANALYSIS_CROSS_PANE_INPUT_DELAY_REGRESSION_2026_09_15.
     engine.register_typed(
         COMMAND_CONTROLLER_INPUT,
         move |cmd: CommandBlockInputData, ctx| {
@@ -391,7 +404,17 @@ fn register_block_controller(engine: &Arc<WshRpcEngine>, state: &AppState) {
     );
 }
 
+/// [`controller_resync`], after the agent of a pane that was closed has come to the one that is shown.
+async fn show_pane(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
+    let block_id = data.get("blockid").and_then(|v| v.as_str()).unwrap_or_default();
+    super::pane_caller::agent_acts_on_own_pane(&state.mstore, ctx, block_id, "restarting a pane's controller")?;
+    super::agent_move_here::take_from_a_closed_pane(&super::agent_move_here::Panes::of(state), block_id).await;
+    controller_resync(state, ctx, data)
+}
+
 /// `controllerresync`: load the block from the store and create or restart its controller.
+/// An agent AgentMux stopped by itself (idle with no view) that runs again when its pane is shown is recorded as
+/// wanted running, which its pane and its Fleet row read.
 fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value) -> Result<(), String> {
     let mstore = state.mstore.clone();
     let broker = state.broker.clone();
@@ -416,7 +439,10 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         .get(&cmd.blockid)
         .map_err(|e| format!("controllerresync: load block: {e}"))?
         .ok_or_else(|| format!("controllerresync: block {} not found", cmd.blockid))?;
+    let block = blockcontroller::one_live_pane::settled(block, &mstore, &event_bus, &broker);
     let registry = mstore.shared_agent_registry();
+    let stopped_by_agentmux = desired_of(&block).as_deref() == Some(DESIRED_STOPPED) && !stopped_on_purpose(&block);
+    let asked_at_ms = agentmux_common::time::now_ms_u64();
     blockcontroller::resync_controller(
         &block,
         &cmd.tabid,
@@ -437,6 +463,11 @@ fn controller_resync(state: &AppState, ctx: &RpcContext, data: serde_json::Value
         &auth_key,
         Some(config_watcher),
     )?;
+    // Not over a stop that was decided while it was being shown.
+    if stopped_by_agentmux && runs_when_shown(&block) && set_running_unless_stopped_since(&state.mstore, &block.oid, asked_at_ms) {
+        tracing::info!(block_id = %block.oid, "the pane of an agent AgentMux had stopped is shown: it is wanted running again");
+        blockcontroller::core::broadcast_block_update(&state.mstore, &state.event_bus, &block.oid);
+    }
     Ok(())
 }
 
@@ -998,7 +1029,7 @@ fn agent_cancel(cmd: CommandAgentCancelData) -> Result<(), String> {
 }
 
 /// The features that register their own commands: agent input, shells, files, LSP, CLI, widgets, tools.
-fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
+fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_id: &str) {
     // Agent input/stop + subprocess spawn handlers
     super::agent_handlers::register_agent_input_handlers(engine, &state);
 
@@ -1016,7 +1047,7 @@ fn register_feature_handlers(engine: &Arc<WshRpcEngine>, state: &AppState) {
     super::fs_handlers::register_fs_handlers(engine, &state);
 
     // LSP handlers (lspstart, lspsend, lspstop)
-    super::lsp_handlers::register_lsp_handlers(engine, &state);
+    super::lsp_handlers::register_lsp_handlers(engine, &state, conn_id);
 
     // CLI handlers (resolvecli, checkcliauth, runclilogin), then widget packages (widgets.*)
     super::cli_handlers::register_cli_handlers(engine, &state);
@@ -1201,3 +1232,7 @@ fn register_service_handlers(engine: &Arc<WshRpcEngine>, state: &AppState, conn_
 #[cfg(test)]
 #[path = "tests/ws_register_tests.rs"]
 mod ws_register_tests;
+
+#[cfg(test)]
+#[path = "tests/one_live_pane_tests.rs"]
+mod one_live_pane_tests;
