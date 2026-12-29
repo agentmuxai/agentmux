@@ -70,6 +70,30 @@ async fn two_copies_at_once_are_delivered_once() {
     assert_eq!(rig.times_given(), 0, "the first was delivered; the second is not");
 }
 
+/// The claims of two proven copies at the same moment: the second waits until the first is delivered, and is then dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_proven_second_copy_waits_and_is_dropped_once_the_first_is_delivered() {
+    let copy = || InjectionRequest {
+        target_agent: "once-proven".into(),
+        source_agent: Some("sevi".into()),
+        request_id: Some("m-once-proven".into()),
+        message: "the words".into(),
+        delivery_tier: Some("lan".into()),
+        lan_verified: Some(true),
+        ..Default::default()
+    };
+    let mut first = replay::reserve_in_turn(&mut copy()).await.unwrap();
+    let second = tokio::spawn(async move {
+        let mut again = copy();
+        let claim = replay::reserve_in_turn(&mut again).await.unwrap();
+        (claim.is_redelivery(), again.lan_verified)
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!second.is_finished(), "it waits while the first is on its way");
+    first.delivered();
+    assert_eq!(second.await.unwrap(), (true, Some(true)));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_copy_is_delivered_when_the_first_fails() {
     let rig = running_agent();

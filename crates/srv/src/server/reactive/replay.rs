@@ -4,6 +4,11 @@
 //! with `wan_seen_sigs` (`muxbus/wan_verify.rs`). A signature stays fresh for
 //! minutes; within that time it proves its sender for one delivery.
 //!
+//! A proven message from the network that says what a proven one with its id said is that message, sent again by a sender that did
+//! not hear how the first ended: it is dropped once that one is delivered, and waits while it is on its way. It is not shown to the
+//! agent a second time, as proven or as failed. One whose files did not all arrive is not the whole message: a copy of it is let in,
+//! once ([`Seen::may_come_again`]).
+//!
 //! Used by `deliver()` and by the files path (`jekt_files::receive`). The
 //! check and the reservation are one step under one lock, so two copies
 //! arriving together can't both pass. A message counts once it is delivered
@@ -55,11 +60,13 @@ struct Entry {
     taken: bool,
     /// The copies on their way to being delivered here (kept for the records of a network message, [`Seen::long_key`]).
     under_way: Vec<Way>,
+    /// What the proven network message that made this entry says (the digest of its words).
+    words: Option<String>,
 }
 
 impl Entry {
     fn new(until: i64, taken: bool) -> Self {
-        Self { until, taken, under_way: Vec::new() }
+        Self { until, taken, under_way: Vec::new(), words: None }
     }
 
     /// Still counted: a copy that is on its way counts for as long as it takes.
@@ -102,12 +109,14 @@ pub(super) struct Claim {
     way: Option<(Key, u64)>,
     /// Nothing is claimed: the copy is neither delivered nor dropped, and is looked at again.
     wait: Option<Wait>,
+    /// Some of its files did not arrive.
+    in_part: bool,
 }
 
 impl Claim {
     /// A copy that made no reservation.
     fn found(key: Key, redelivery: bool) -> Self {
-        Self { key, first: false, long: None, redelivery, proven: None, way: None, wait: None }
+        Self { key, first: false, long: None, redelivery, proven: None, way: None, wait: None, in_part: false }
     }
 
     fn waits(key: Key, why: Wait) -> Self {
@@ -153,6 +162,20 @@ impl Seen {
             if self.entries.get(&k).is_some_and(|e| e.taken && e.until > now) || self.delivered_before_restart(&k, now)? {
                 return Ok(true);
             }
+        }
+        Ok(false)
+    }
+
+    /// Whether a proven network message that says `words` is the one delivered here under `key`, whose signature may still be fresh.
+    /// `Err` while that one is on its way, or when the store can't be read.
+    fn sent_again(&self, key: &Key, words: &str, hops: u8, now: i64) -> Result<bool, Wait> {
+        let proven = Self::proven_key(key, words);
+        if self.entries.get(&proven).is_some_and(|e| e.taken && e.until > now) || self.delivered_before_restart(&proven, now)? {
+            return Ok(true);
+        }
+        let same = self.entries.get(key).is_some_and(|e| e.words.as_deref() == Some(words));
+        if same && self.waits_for_another(&Self::long_key(key), hops) {
+            return Err(Wait::Copy);
         }
         Ok(false)
     }
@@ -218,7 +241,8 @@ impl Seen {
     }
 
     /// Check and reserve in one step. A signed message already seen here has
-    /// every verified verdict turned into a failure; a signed message not seen
+    /// every verified verdict turned into a failure, unless it is the same
+    /// network message sent again ([`Self::sent_again`]); one not seen
     /// yet is reserved. Either way the claim lets a delivered copy keep the
     /// entry, so the first copy failing later can't free it for a third. A
     /// signed message with no message id or sender can't be counted, so it
@@ -243,14 +267,24 @@ impl Seen {
             Ok(known) => known,
             Err(why) => return Some(Claim::waits(key, why)),
         };
+        let words = Self::networked(req).then(|| crate::backend::storage::jekt_drone_sent::words_digest(&req.message));
         if known {
+            if let Some(words) = &words {
+                match self.sent_again(&key, words, req.forward_hops, now) {
+                    Err(why) => return Some(Claim::waits(key, why)),
+                    Ok(true) => {
+                        tracing::info!(source = %key.0, target = %key.1, msgid = %key.2, "a message delivered here was sent again: not delivered again");
+                        return Some(Claim::found(key, true));
+                    }
+                    Ok(false) => {}
+                }
+            }
             Self::fail_verdicts(req);
             tracing::warn!(source = %key.0, target = %key.1, msgid = %key.2, "signed jekt already delivered here; counted as failed");
             return Some(Claim::found(key, false));
         }
         // A sender that never heard how the first copy ended sends it again, signed afresh, for as long as it holds it: past the
         // signature's window that copy is no replay of a signature, but it is still the message delivered here before.
-        let words = Self::networked(req).then(|| crate::backend::storage::jekt_drone_sent::words_digest(&req.message));
         if let Some(words) = &words {
             match self.proven_before(&key, words, now) {
                 Err(why) => return Some(Claim::waits(key, why)),
@@ -269,12 +303,12 @@ impl Seen {
                 return None;
             }
         }
-        self.entries.insert(key.clone(), Entry::new(now + WINDOW_SECS, false));
+        self.entries.insert(key.clone(), Entry { words: words.clone(), ..Entry::new(now + WINDOW_SECS, false) });
         let long = Self::networked(req).then(|| Self::long_key(&key));
         // A copy of it that nobody can prove waits for this one. It never holds this one up.
         let way = long.as_ref().and_then(|long| self.on_its_way(long, req.forward_hops, now));
         let proven = words.map(|words| Self::proven_key(&key, &words));
-        Some(Claim { key, first: true, long, redelivery: false, proven, way, wait: None })
+        Some(Claim { key, first: true, long, redelivery: false, proven, way, wait: None, in_part: false })
     }
 
     /// A network message no signature proves: nothing about it fails, but a copy of one delivered here before is dropped, and a copy
@@ -313,6 +347,9 @@ impl Seen {
         if claim.wait.is_some() {
             return;
         }
+        if claim.in_part && self.may_come_again(claim, now) {
+            return self.release(claim);
+        }
         if let Some((key, id)) = &claim.way {
             if let Some(entry) = self.entries.get_mut(key) {
                 entry.under_way.retain(|w| w.id != *id);
@@ -339,6 +376,18 @@ impl Seen {
                 }
             }
         }
+    }
+
+    /// The proven message of `claim` was delivered without some of its files: whether the next copy of it is let in as the message. Once,
+    /// so that a signature someone caught does not deliver it again and again.
+    fn may_come_again(&mut self, claim: &Claim, now: i64) -> bool {
+        let Some((source, target, said)) = claim.proven.clone() else { return false };
+        let key = (format!("%{source}"), target, said);
+        if self.entries.contains_key(&key) || self.entries.len() >= MAX_ENTRIES {
+            return false;
+        }
+        self.entries.insert(key, Entry::new(now + DELIVERED_MEMORY_SECS, true));
+        true
     }
 
     /// A message the cloud relay delivered here, or held here for its agent, made no reservation (it does not pass `reserve`): its
@@ -421,6 +470,13 @@ impl Reservation {
     pub(in crate::server) fn passed_on(&self) {
         if let Some(claim) = &self.0 {
             seen().passed_on(claim);
+        }
+    }
+
+    /// Some of the message's files did not arrive: once delivered, it does not stand for the whole message.
+    pub(in crate::server) fn came_in_part(&mut self) {
+        if let Some(claim) = &mut self.0 {
+            claim.in_part = true;
         }
     }
 
