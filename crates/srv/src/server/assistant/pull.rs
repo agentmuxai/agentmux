@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::entry::{parse_list, Entry};
+use super::entry::{parse_list, read_list, Entry};
 use super::gate::{ensure_board, run, seed_first_task, Answer};
 use crate::server::AppState;
 
@@ -67,6 +67,10 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         *entries = parse_list(&body);
         super::roster::remember(entries);
         *listed_at = Some(Instant::now());
+        // One ended in Cloud or from another computer never reaches this computer's revoke: its tasks go back here.
+        if let Some(list) = read_list(&body) {
+            super::released::give_back_gone(state, &crate::muxbus::pkce::token_sub(&token), &list);
+        }
         // A connection another computer answers gets no board here; a board this one already has is left as it is.
         let install = crate::backend::fleet_source::install_id();
         for entry in entries.iter().filter(|e| e.active() && !e.answered_elsewhere(install.as_deref())) {
