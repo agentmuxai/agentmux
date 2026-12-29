@@ -227,7 +227,7 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
     let (a, b) = (file('a', "a.txt"), file('b', "b.txt"));
     let held = serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1, "attachments": [b.clone()] }]);
     let from = block_holding(&state, held);
-    let queue = Queue(from.clone(), std::sync::Mutex::new(vec!["first".to_string(), sent_with("look", &[a.clone()], &[])]), Default::default());
+    let queue = Queue(from.clone(), std::sync::Mutex::new(vec!["first".to_string(), sent_with("look", &[a.clone()], &[])]), Default::default(), Default::default());
     blockcontroller::register_controller(&from, Arc::new(queue));
     state.mstore.input_draft_set("uid-r", "half typed", 1).unwrap();
     let told = told(&state);
