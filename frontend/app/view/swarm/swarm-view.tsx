@@ -545,6 +545,7 @@ function RowChildren({ s }: { s: RowState }) {
                     <BackgroundTaskBucket
                         blockId={current.blockId}
                         tasks={s.ownBackgroundRows()}
+                        all={current.backgroundTasks}
                         left={current.leftRunning}
                         shells={current.shellRows.length}
                     />

@@ -48,10 +48,12 @@ export function otherLines(left: AgentLeftRunning | undefined): number {
     return (left?.programs.length ? 1 : 0) + (left?.container ? 1 : 0);
 }
 
-/** Pure: whether the agent is stopped with something of it still running, which one Stop ends. `shells` is how many
- *  `Shell()` sessions of it run. */
-export function canStopLeftovers(left: AgentLeftRunning | undefined, own: readonly BackgroundTaskView[], shells: number): boolean {
-    return !!left?.stopped && (otherLines(left) > 0 || shells > 0 || own.some((task) => task.status === "running"));
+/** Pure: whether the agent is stopped with something of it still running, which one Stop ends: also a task that a
+ *  subagent of it started and that is listed under that one. `shells` is how many `Shell()` sessions of it run. */
+export function canStopLeftovers(left: AgentLeftRunning | undefined, tasks: AgentBackgroundTasks, shells: number): boolean {
+    if (!left?.stopped) return false;
+    const runs = (list: readonly BackgroundTaskView[]) => list.some((task) => task.status === "running");
+    return otherLines(left) > 0 || shells > 0 || runs(tasks.own) || [...tasks.bySubagent.values()].some(runs);
 }
 
 /** Pure: `tasks` (the whole fleet) narrowed to `blockId` and split by owner.

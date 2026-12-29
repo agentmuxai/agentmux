@@ -17,6 +17,7 @@ import { showCopyContextMenu } from "@/app/store/contextmenu";
 import { useTick } from "@/app/hook/useTick";
 import { formatElapsedClock } from "@/util/format-time";
 import { canStopLeftovers, isBackgroundTaskVisible } from "./swarm-background";
+import type { AgentBackgroundTasks } from "./swarm-background";
 import "./swarm-background-tasks.scss";
 import { tip } from "@/app/element/tip";
 import { t } from "@/app/i18n/i18n";
@@ -44,12 +45,14 @@ export function visibleBackgroundTasks(tasks: readonly BackgroundTaskView[], now
 export function BackgroundTaskBucket(props: {
     blockId: string | null;
     tasks: BackgroundTaskView[];
+    /** All of the agent's tasks, those listed under a subagent too: its Stop ends them as well. */
+    all: AgentBackgroundTasks;
     left?: AgentLeftRunning;
     /** How many `Shell()` sessions of the agent run: they have a list of their own, and end with the rest. */
     shells?: number;
 }): JSX.Element {
     const count = () => props.tasks.length + (props.left?.programs.length ?? 0) + (props.left?.container ? 1 : 0);
-    const stoppable = () => canStopLeftovers(props.left, props.tasks, props.shells ?? 0);
+    const stoppable = () => canStopLeftovers(props.left, props.all, props.shells ?? 0);
     return (
         <Show when={count() > 0 || stoppable()}>
             <div class="swarm-bucket swarm-bucket--background">

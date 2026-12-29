@@ -76,7 +76,9 @@ describe("isBackgroundTaskVisible", () => {
 
 describe("what a stopped agent left running", () => {
     const left = (over = {}) => ({ block_id: "b", stopped: true, programs: [], container: false, ...over });
-    const own = (status: "running" | "done") => [{ ...task(), status }];
+    const none = NO_BACKGROUND_TASKS;
+    const own = (status: "running" | "done") => ({ ...none, own: [{ ...task(), status }] });
+    const ofSubagent = (status: "running" | "done") => ({ ...none, bySubagent: new Map([["toolu_agent", [{ ...task(), status }]]]) });
 
     it("has one line for other programs and one for the container", () => {
         expect(otherLines(undefined)).toBe(0);
@@ -85,12 +87,14 @@ describe("what a stopped agent left running", () => {
     });
 
     it("can be stopped while any of it runs, and only when the agent is stopped", () => {
-        expect(canStopLeftovers(left(), [], 0)).toBe(false);
+        expect(canStopLeftovers(left(), none, 0)).toBe(false);
         expect(canStopLeftovers(left(), own("done"), 0)).toBe(false);
         expect(canStopLeftovers(left(), own("running"), 0)).toBe(true);
-        expect(canStopLeftovers(left(), [], 1)).toBe(true);
-        expect(canStopLeftovers(left({ programs: ["vite"] }), [], 0)).toBe(true);
-        expect(canStopLeftovers(left({ container: true }), [], 0)).toBe(true);
+        expect(canStopLeftovers(left(), ofSubagent("running"), 0)).toBe(true);
+        expect(canStopLeftovers(left(), ofSubagent("done"), 0)).toBe(false);
+        expect(canStopLeftovers(left(), none, 1)).toBe(true);
+        expect(canStopLeftovers(left({ programs: ["vite"] }), none, 0)).toBe(true);
+        expect(canStopLeftovers(left({ container: true }), none, 0)).toBe(true);
         expect(canStopLeftovers(left({ programs: ["vite"], stopped: false }), own("running"), 1)).toBe(false);
         expect(canStopLeftovers(undefined, own("running"), 1)).toBe(false);
     });

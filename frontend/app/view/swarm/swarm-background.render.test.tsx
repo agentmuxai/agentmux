@@ -182,6 +182,13 @@ describe("what a stopped agent left running", () => {
         expect(stopButton(container)).not.toBeNull();
     });
 
+    it("has the Stop also when only a subagent's task goes on, which is listed under that one", () => {
+        const node = { ...treeNode([task({ owner_tool_use_id: SPAWN })], [subagent()]), leftRunning: stopped({ programs: [] }).leftRunning };
+        const { container } = renderRow(node);
+        expect(container.querySelector(".swarm-subagent-background .swarm-background-title")).not.toBeNull();
+        expect(stopButton(container)).not.toBeNull();
+    });
+
     it("has no Stop for an agent that isn't stopped", () => {
         const { container } = renderRow(stopped({ stopped: false }));
         expect(container.querySelector(".swarm-background-row--other")).not.toBeNull();
