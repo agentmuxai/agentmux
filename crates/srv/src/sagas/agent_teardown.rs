@@ -913,9 +913,10 @@ const VERIFY_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 /// still running (same PID and start time) gets one forced kill of its tree;
 /// whatever is left after that is returned. Never kills a PID the OS has
 /// reused: `survivors` re-checks the start time right before the kill. Nor one
-/// a closed terminal left running: a second teardown of the pane can find the
-/// tracker already taken, and learns of them here.
-async fn verify_gone(before: &[agent_resources::ProcessEntry], registry: &AgentProcessRegistry) -> Vec<agent_resources::ProcessEntry> {
+/// a closed terminal left running, or what that started: the kill's tree stops
+/// there. It asks at the kill, so a second teardown of the pane, which finds the
+/// tracker already taken, learns of them too.
+async fn verify_gone(before: &[agent_resources::ProcessEntry], registry: &std::sync::Arc<AgentProcessRegistry>) -> Vec<agent_resources::ProcessEntry> {
     if before.is_empty() {
         return Vec::new();
     }
@@ -927,7 +928,11 @@ async fn verify_gone(before: &[agent_resources::ProcessEntry], registry: &AgentP
     for p in &left {
         tracing::warn!(pid = p.pid, command = %p.command, "agent_teardown: forcing a survivor");
         let (pid, started) = (p.pid, p.started_at_ms);
-        let _ = tokio::task::spawn_blocking(move || agent_resources::kill_tree_if_same_process(pid, started)).await;
+        let registry = registry.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            agent_resources::kill_tree_sparing(pid, started, &|pid| registry.was_left_running(pid))
+        })
+        .await;
     }
     left = wait_gone(left).await;
     left
