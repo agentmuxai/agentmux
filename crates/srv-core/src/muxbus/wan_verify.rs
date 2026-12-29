@@ -90,7 +90,15 @@ pub(crate) struct WanVerdict {
     pub instance_key: Option<Box<[u8; 32]>>,
 }
 
+/// The record of delivered signatures can't be read: whether this is a replay is not known.
+pub(crate) const SEEN_UNREADABLE: &str = "wan_seen_unreadable";
+
 impl WanVerdict {
+    /// Whether nothing can be said of the message until a later pull: it is neither delivered nor dropped, and its claim goes back.
+    pub(crate) fn must_wait(&self) -> bool {
+        self.reason == Some(SEEN_UNREADABLE)
+    }
+
     fn none(reason: &'static str) -> Self {
         Self { verified: None, instance: None, reason: Some(reason), detail: None, agent_key: None, instance_key: None }
     }
@@ -503,6 +511,24 @@ async fn instance_status(
     }
 }
 
+/// How long to wait before each new read of the record of delivered signatures, when it can't be read.
+const READ_AGAIN: [std::time::Duration; 2] = [std::time::Duration::from_millis(200), std::time::Duration::from_secs(1)];
+
+/// Whether this signature was delivered here before. `Err` when the record can't be read, a few tries on.
+async fn seen_before(wan: &WanIdentityStore, instance: &str, agent: &str, msg_id: &str) -> Result<bool, String> {
+    let mut waits = READ_AGAIN.iter();
+    loop {
+        match wan.seen_sig_contains(instance, agent, msg_id) {
+            Ok(seen) => return Ok(seen),
+            Err(e) => {
+                tracing::warn!(msg_id, error = %e, "wan verify: the record of delivered signatures can't be read");
+                let Some(wait) = waits.next() else { return Err(e.to_string()) };
+                tokio::time::sleep(*wait).await;
+            }
+        }
+    }
+}
+
 /// The §2.3 table, in order.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn verify(
@@ -574,8 +600,10 @@ pub(crate) async fn verify(
     // Only a record that passed its chain is ever cached.
     let _ = wan.peer_record_put(&record);
 
-    if wan.seen_sig_contains(&record.instance_id, source_agent, msg_id).unwrap_or(false) {
-        return WanVerdict::failed("wan_sig_replay");
+    match seen_before(wan, &record.instance_id, source_agent, msg_id).await {
+        Ok(false) => {}
+        Ok(true) => return WanVerdict::failed("wan_sig_replay"),
+        Err(cause) => return WanVerdict::unchecked(SEEN_UNREADABLE, cause),
     }
 
     if record.instance_id != own_instance_id {

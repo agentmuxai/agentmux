@@ -1101,6 +1101,19 @@ impl TurnActivityTracker {
         }
     }
 
+    /// A queued message is about to be written to the process. Its sender was told when it was queued, but it can be
+    /// written again, into a later turn: one not the user's, or of nobody known, taints the turn it reaches.
+    pub fn note_queued_write(&self, origin: Option<TurnOrigin>) {
+        if origin == Some(TurnOrigin::User) {
+            return;
+        }
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        for turn in [inner.provenance.as_mut(), inner.next_turn.as_mut()].into_iter().flatten() {
+            turn.tainted = true;
+        }
+    }
+
     /// The turn is active because messages already accounted for are being
     /// delivered — the queue drained after a spawn, a retry flush. Not new
     /// input: an idle tracker starts the turn with whatever was queued for it,

@@ -160,12 +160,13 @@
       "name": "browser bookmarks, profiles and start page",
       "paths": [
         "browser-bookmarks.json",
+        "browser-bookmarks.json.lock",
         "browser-profiles.json",
         "browser-start-page.json"
       ],
       "why": "A person's bookmarks and browser profiles are the same in every install.",
       "gate": "None.",
-      "lock": "Written to a temporary file and renamed; srv-writers across versions.",
+      "lock": "Written to a temporary file and renamed; browser-bookmarks.json.lock, an OS file lock, spans each change of the bookmarks; srv-writers across versions.",
       "users": [
         "crates/srv-core/src/backend/bookmarks_store.rs",
         "crates/srv-core/src/backend/browser_profiles_store.rs",

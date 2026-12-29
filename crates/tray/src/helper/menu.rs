@@ -73,7 +73,7 @@ pub enum UpdateLine {
     RunUpdate { version: String },
     /// The release is downloaded, verified and staged: **Restart to update to v*y*** is clickable.
     Ready { version: String },
-    /// The restart is waiting for agents or under way.
+    /// The restart is waiting (for agents, or for files to be saved) or under way.
     Updating { version: String },
 }
 
@@ -103,7 +103,7 @@ impl UpdateLine {
             UpdateLine::Available { version } => Some(format!("Update available: v{version}")),
             UpdateLine::RunUpdate { version } => Some(format!("Update available: v{version} — run `agentmux update`")),
             UpdateLine::Ready { version } => Some(format!("Restart to update to v{version}")),
-            UpdateLine::Updating { version } => Some(format!("Updating to v{version} — waiting for agents")),
+            UpdateLine::Updating { version } => Some(format!("Updating to v{version} — waiting to restart")),
         }
     }
 
@@ -341,7 +341,7 @@ mod tests {
         assert_eq!(ready.label().as_deref(), Some("Restart to update to v0.60.89"));
         let waiting = UpdateLine::from_status(&update_status("available", Some("0.60.89"), true, Some(("0.60.89", "waiting"))));
         assert_eq!(waiting, UpdateLine::Updating { version: "0.60.89".into() });
-        assert_eq!(waiting.label().as_deref(), Some("Updating to v0.60.89 — waiting for agents"));
+        assert_eq!(waiting.label().as_deref(), Some("Updating to v0.60.89 — waiting to restart"));
         assert!(waiting.is_updating());
     }
 
@@ -396,7 +396,7 @@ mod tests {
             vec![
                 "AgentMux Headless v0.60.88",
                 "Running — idle",
-                "Updating to v0.60.89 — waiting for agents",
+                "Updating to v0.60.89 — waiting to restart",
                 "---",
                 "Open in browser",
                 "---",

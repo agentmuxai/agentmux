@@ -8,6 +8,8 @@ import { cleanup, fireEvent, render, screen, within } from "@solidjs/testing-lib
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const setConfig = vi.fn(async (_client: unknown, _data: unknown) => {});
+const notice = vi.hoisted(() => vi.fn());
+vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: notice }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SetConfigCommand: (client: unknown, data: unknown) => setConfig(client, data) } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/store/global", async () => {
@@ -84,5 +86,14 @@ describe("WidgetBarSettings", () => {
         render(() => <WidgetBarSettings />);
         fireEvent.click(screen.getByRole("button", { name: /Reset/ }));
         expect(setConfig.mock.calls[0][1]).toEqual({ "widget:pinned": null, "widget:hidden": null });
+    });
+
+    it.each(["Reset", "Hidden"])("says a refused write once, in place, after %s", async (press) => {
+        setConfig.mockRejectedValueOnce(new Error("setconfig write: settings.json has a mistake on line 3"));
+        render(() => <WidgetBarSettings />);
+        const row = document.querySelector('.widget-bar-row[data-widget-key="defwidget@terminal"]') as HTMLElement;
+        fireEvent.click(press === "Reset" ? screen.getByRole("button", { name: /Reset/ }) : within(row).getByRole("radio", { name: press }));
+        expect((await screen.findByRole("alert")).textContent).toBe("settings.json has a mistake on line 3");
+        expect(notice).not.toHaveBeenCalled();
     });
 });

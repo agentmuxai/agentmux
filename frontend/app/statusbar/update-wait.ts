@@ -4,10 +4,11 @@
 /**
  * What a restart into a staged release says while it waits: who it waits for,
  * in words a person can act on, and what "Restart anyway" would cut short.
- * srv waits for agents in the middle of a turn and for nothing else
+ * srv waits for agents in the middle of a turn and for Editor files with unsaved changes
  * (`crates/srv-core/src/backend/update/restart.rs`), and says so for each one.
  */
 
+import { t } from "@/app/i18n/i18n";
 import type { WaitingOn } from "@/types/rpc/WaitingOn";
 
 /**
@@ -29,6 +30,8 @@ interface UpdateWait {
     lines: string[];
     /** What going ahead now cuts short. */
     interrupts: string;
+    /** Set when files must be saved first: going ahead now loses their changes. */
+    unsaved?: true;
 }
 
 /** "Vmer", "Vmer and Deke", "Vmer, Deke and Posa". */
@@ -62,6 +65,17 @@ function acpLine(w: WaitingOn): string {
  */
 export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: number): UpdateWait | null {
     const on = waitingOn ?? [];
+    const unsaved = on.find((w) => w.why === "unsaved_files");
+    if (unsaved) {
+        const agents = updateWait(on.filter((w) => w !== unsaved), 0);
+        // No number: srv couldn't read it.
+        const files = unsaved.files === undefined ? t("restartPopover.unsavedUnknown") : t("restartPopover.unsaved", { count: unsaved.files });
+        return {
+            lines: [files, ...(agents?.lines ?? [])],
+            interrupts: [t("restartPopover.losesUnsaved"), ...(agents ? [agents.interrupts] : [])].join(" "),
+            unsaved: true,
+        };
+    }
     const n = on.length || count;
     if (n <= 0) return null;
     const retrying = on.filter(isRetry);

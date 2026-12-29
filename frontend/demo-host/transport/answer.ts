@@ -673,7 +673,7 @@ function seededRpc(command: string, data?: Obj, store?: DemoStore): { data: unkn
     if (command === "agent:memory:pollination") return { data: { answer: {} }, answer: "shape" };
     // The shell drawer's header lists what the agent left running: nothing, here.
     if (command === "agent.process-list") return { data: { block_id: String(data?.block_id ?? ""), confidence: "high", processes: [] }, answer: "shape" };
-    if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS }, answer: "seed" };
+    if (command === "agent.tracked-blocks") return { data: { block_ids: AGENT_BLOCK_IDS, left_running: [] }, answer: "seed" };
     // An agent pane checks for its command-line tool as it opens; the demo's is always there.
     if (command === "resolvecli") return { data: { cli_path: "/acme-web/bin/agent", version: "1.0.0", source: "system" }, answer: "shape" };
     if (command === "agentruntime.list") return { data: seedRuntime(store?.story), answer: "seed" };
