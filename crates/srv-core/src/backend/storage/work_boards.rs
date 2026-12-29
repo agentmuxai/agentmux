@@ -901,6 +901,12 @@ impl Store {
             params![item.id, new_id],
         )?;
         let to_ref = target.task_ref(num);
+        // A job's incident reads its task's state and writes to its history, so it follows the task. Its short number
+        // only names a task of the default board.
+        tx.execute(
+            "UPDATE db_job_incidents SET work_id = ?2, task_num = ?3 WHERE work_id = ?1",
+            params![item.id, new_id, (to_ref == format!("#{num}")).then_some(num)],
+        )?;
         let (opened, closed) = (format!("moved from {from_ref} by {actor}"), format!("moved to {to_ref} by {actor}"));
         for (work_id, kind, from, to, body) in [
             (&new_id, "moved", "", moved_item.state.as_str(), opened.as_str()),
