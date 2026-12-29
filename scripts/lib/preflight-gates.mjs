@@ -185,7 +185,6 @@ export const NOT_RUN = Object.fromEntries(
         "scripts/ci-install-go-task.test.sh",
         "scripts/build-slot/build-slot.test.sh",
         "scripts/ci-nextest-run.test.sh",
-        "scripts/ci-srv-single-process.test.sh",
         "scripts/check-taskfile-target-dir.test.sh",
         "scripts/check-taskfile-dev-cargo-env.test.sh",
         "scripts/resolve-cef-runtime.test.sh",
