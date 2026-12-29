@@ -6063,7 +6063,7 @@
     "maintenanceRows.updateFailed": "Update failed",
     "maintenanceRows.updatedByCloud": "Updated by AgentMux Cloud: restart your workspace to get the newest",
     "maintenanceRows.releasePage": "Release page",
-    "maintenanceRows.alsoStops": "The restart also stops what agents left running:",
+    "maintenanceRows.alsoStops": "The restart also stops what still runs:",
     "maintenanceRows.installFirst": "This version is older than v{{version}} upgrades from: install v{{first}} first, then upgrade.",
     "maintenanceRows.storeBelowFloor": "This version is older than v{{version}} upgrades from (v{{first}} or later). The Microsoft Store can only install the latest version, so AgentMux does not offer the update here. To update, move to the GitHub build: install v{{first}} from GitHub first, then the latest.",
     "maintenanceRows.moveOffStore": "How to move off the Store build",

@@ -85,7 +85,7 @@ const FIXTURES: Record<string, { m: Fix; texts: string[]; buttons: string[] }> =
     failed: { m: { updaterStatus: () => "error", download: dl({ state: "failed", error: LONG }) }, texts: [`Download failed: ${LONG}`], buttons: ["Try again", "Release page"] },
     stopping: {
         m: { updaterStatus: () => "ready", download: dl({ state: "waiting", stopping: ["a build in agent x", "a test run in agent y"] }) },
-        texts: ["The restart also stops what agents left running:", "a build in agent x", "a test run in agent y"],
+        texts: ["The restart also stops what still runs:", "a build in agent x", "a test run in agent y"],
         buttons: [],
     },
     "upgrade-notice": {

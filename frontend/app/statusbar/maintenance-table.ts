@@ -166,7 +166,7 @@ export const UPDATE_ROWS: RowDef[] = [
 
 // ── The lines under the update row ──────────────────────────────────────────────────────────────
 
-/** What agents left running that the restart stops (srv's background_work): a heading, then a line each. */
+/** What agents left running and what runs in terminals that the restart stops (srv's `update::restart`): a heading, then a line each. */
 const stopping = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     const lines = d?.stopping ?? [];

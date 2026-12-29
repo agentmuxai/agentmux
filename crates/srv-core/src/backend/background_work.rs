@@ -87,6 +87,11 @@ pub struct Work {
 /// Lowercased executable name without directory or `.exe`.
 fn image(p: &TrackedProcess) -> String {
     let path = if p.exe.is_empty() { p.command.split_whitespace().next().unwrap_or("") } else { &p.exe };
+    image_of(path)
+}
+
+/// The name of the program at `path`: lowercased, without directory or `.exe`.
+pub(crate) fn image_of(path: &str) -> String {
     let base = path.trim_matches('"').rsplit(['\\', '/']).next().unwrap_or(path).to_ascii_lowercase();
     base.strip_suffix(".exe").map(str::to_string).unwrap_or(base)
 }

@@ -166,7 +166,7 @@ pub(crate) async fn begin_upgrade(state: &AppState, version: String, mut askers:
     askers.extend(upgrade_request::resolve_started(&state.broker, &state.mstore, &version));
     crate::sagas::sensitive_window::answered_by_another(state, "upgrade", "version", &version, "The person's own request started this upgrade");
     upgrade_request::start_upgrade_with(version.clone(), askers, now);
-    upgrade_request::Outcome::Started { version, stopping: crate::backend::update::restart::stopping_now().await }
+    upgrade_request::Outcome::Started { version, stopping: crate::backend::update::restart::stopping_of_agents_now().await }
 }
 
 /// `POST /api/v1/agent/self/upgrade`: the `App` tool's `upgrade`. Starts the

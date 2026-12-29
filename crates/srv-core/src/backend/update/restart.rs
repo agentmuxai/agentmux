@@ -44,7 +44,7 @@ use agentmux_common::srv_stderr::{UpgradeTarget, INSTALL_RESULT_FILE, UPGRADE_DE
 
 use crate::backend::blockcontroller::{BlockControllerRuntimeStatus, STATUS_DONE};
 use crate::backend::update::check::{self, AppUpdateStatus, DownloadStatus, WaitingOn};
-use crate::backend::update::{restart_acp, unsaved_files};
+use crate::backend::update::{restart_acp, terminal_work, unsaved_files};
 
 pub(super) const POLL: Duration = Duration::from_secs(2);
 /// How long the launcher has to quit and restart (or, for a prompt it still has to show, to ask the user). Longer
@@ -70,10 +70,9 @@ pub(super) fn if_current(run: u64, f: impl FnOnce()) -> bool {
     true
 }
 
-/// While the restart waits or is asked for, `stopping` (what agents left
-/// running that it stops, [`stopping`]) is listed with it; the launcher's
-/// dialog lists it too. Gathered by the caller, outside [`RUN`]: it scans
-/// every agent pane's processes.
+/// While the restart waits or is asked for, `stopping` ([`stopping_now`]) is
+/// listed with it; the launcher's dialog lists it too. Gathered by the caller,
+/// outside [`RUN`]: it scans every agent's and terminal's processes.
 fn set(d: &DownloadStatus, state: &str, waiting_on: Vec<WaitingOn>, error: Option<String>, stopping: Vec<String>) {
     let stopping = if matches!(state, "waiting" | "restarting") { stopping } else { Vec::new() };
     crate::backend::background_work::write_for_launcher(&stopping);
@@ -162,8 +161,18 @@ fn not_confirmed(run: u64, d: &DownloadStatus, why: &str, askers: &[String]) {
     }
 }
 
-/// [`stopping`] off the async threads.
+/// What the restart stops, a line each: what agents left running, then what runs in terminal panes.
 pub async fn stopping_now() -> Vec<String> {
+    let all = || {
+        let mut lines = stopping();
+        lines.extend(terminal_work::lines(agentmux_common::time::now_ms_u64()));
+        lines
+    };
+    tokio::task::spawn_blocking(all).await.unwrap_or_default()
+}
+
+/// The part of [`stopping_now`] that an agent is told: a person's own command lines stay with the person.
+pub async fn stopping_of_agents_now() -> Vec<String> {
     tokio::task::spawn_blocking(stopping).await.unwrap_or_default()
 }
 

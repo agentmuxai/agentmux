@@ -1,0 +1,139 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+
+/// A process of a made-up table: none runs under that pid, so its name stands for its command line.
+fn p(pid: u32, ppid: u32, name: &str) -> ProcInfo {
+    ProcInfo {
+        pid: 4_000_000_000 + pid,
+        ppid: Some(4_000_000_000 + ppid),
+        start_key: 1,
+        started_at_ms: Some(1_000 + u64::from(pid)),
+        name: name.into(),
+        cpu_ns: None,
+        mem_private: None,
+        mem_resident: None,
+        mem_commit: None,
+    }
+}
+
+fn terminal(title: &str, pid: u32, program: &str, own_command: bool) -> Terminal {
+    let mut meta = MetaMapType::new();
+    meta.insert("frame:title".into(), title.into());
+    Terminal { label: label(&meta), pid: 4_000_000_000 + pid, program: image_of(program), own_command }
+}
+
+#[test]
+fn what_a_shell_started_is_named_and_what_belongs_to_the_shell_is_not() {
+    let table = [
+        p(1, 0, "zsh"),
+        p(2, 1, "gitstatusd-linux"),
+        p(3, 1, "bash"),
+        p(4, 1, "sudo"),
+        p(5, 4, "bash"),
+        p(6, 5, "make"),
+        p(7, 6, "cc1"),
+        p(8, 0, "somebody else's"),
+        p(9, 0, "bash"),
+        p(10, 0, "npm"),
+    ];
+    let terminals = [terminal("Build", 1, "/bin/zsh", false), terminal("", 9, "bash", false), terminal("Dev", 10, "npm", true)];
+    let lines = lines_of(&terminals, Some(&table), 0);
+    assert_eq!(lines, ["Terminal \"Build\": `make`", "Terminal \"Dev\": `npm`"]);
+}
+
+#[test]
+fn what_cannot_be_seen_is_said() {
+    let table = [p(1, 0, "ssh"), p(2, 0, "ssh")];
+    let there = [terminal("web", 1, "/usr/bin/ssh", false), terminal("copy", 2, "ssh", true)];
+    let lines = lines_of(&there, Some(&table), 0);
+    assert_eq!(lines, ["Terminal \"web\": connected through `ssh`. AgentMux can't see what runs there.", "Terminal \"copy\": `ssh`"]);
+    assert_eq!(lines_of(&there, None, 0).len(), 1, "one line for all of them");
+    assert!(lines_of(&there, None, 0)[0].contains("can't see whether a command runs"));
+}
+
+#[test]
+fn a_shell_started_with_options_alone_is_no_work() {
+    let waits = |exe: &str, command: &str| is_no_work(&TrackedProcess { exe: exe.into(), command: command.into(), ..tracked_process(&p(1, 0, exe)) });
+    for (exe, command) in [
+        ("bash", "-bash"),
+        ("zsh", "/usr/bin/zsh -i"),
+        ("cmd.exe", r"C:\Windows\System32\cmd.exe /q"),
+        ("bash.exe", r#""C:\Program Files\Git\bin\bash.exe" --login -i"#),
+        ("sudo", "sudo -i"),
+        ("su", "su - somebody"),
+        ("agentmux", "agentmux update"),
+    ] {
+        assert!(waits(exe, command), "{command}");
+    }
+    for (exe, command) in [("bash", "bash build.sh"), ("sh", "sh -c make"), ("cmd.exe", "cmd /c npm run dev"), ("make", "make"), ("sudo", "sudo make"), ("agentmux", "agentmux")] {
+        assert!(!waits(exe, command), "{command}");
+    }
+}
+
+/// The whole way: a pane's controller, its shell in the process table, and what the panel and an agent are told.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_typed_in_a_terminal_is_told_to_the_person_and_not_to_an_agent() {
+    use crate::backend::blockcontroller::{delete_controller, register_controller, BlockControllerRuntimeStatus, BlockInputUnion, Controller};
+    use crate::backend::update::restart::{stopping_now, stopping_of_agents_now};
+    use std::io::Write;
+
+    struct Pane(u32);
+    impl Controller for Pane {
+        fn start(&self, _: MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop(&self, _: bool, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {
+            BlockControllerRuntimeStatus {
+                shellprocstatus: STATUS_RUNNING.into(),
+                shellprocpid: Some(self.0),
+                shellprocname: "sh".into(),
+                ..Default::default()
+            }
+        }
+        fn send_input(&self, _: BlockInputUnion, _: Option<u64>) -> Result<(), String> {
+            Ok(())
+        }
+        fn controller_type(&self) -> &str {
+            "shell"
+        }
+        fn block_id(&self) -> &str {
+            "terminal-work"
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let mut shell = std::process::Command::new("sh").stdin(std::process::Stdio::piped()).spawn().unwrap();
+    register_controller("terminal-work", std::sync::Arc::new(Pane(shell.id())));
+    let idle = stopping_now().await;
+    let mut typed = shell.stdin.take().unwrap();
+    writeln!(typed, "sleep 47.25").unwrap();
+    let mut busy = Vec::new();
+    for _ in 0..100 {
+        busy = stopping_now().await;
+        if busy.iter().any(|l| l.contains("sleep")) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let told = stopping_of_agents_now().await;
+    let table = agentmux_procstats::snapshot().unwrap();
+    for child in table.iter().filter(|c| c.ppid == Some(shell.id())) {
+        // SAFETY: ends the command this test started.
+        unsafe { libc::kill(child.pid as i32, libc::SIGKILL) };
+    }
+    drop(typed);
+    let _ = shell.wait();
+    delete_controller("terminal-work");
+
+    assert!(idle.is_empty(), "an idle shell is no work: {idle:?}");
+    assert_eq!(busy, ["Terminal: `sleep 47.25`, running a moment"]);
+    assert!(told.is_empty(), "{told:?}");
+}

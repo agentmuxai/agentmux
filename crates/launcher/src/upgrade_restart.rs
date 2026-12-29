@@ -480,8 +480,8 @@ fn restart_question(version: &str, from: &Path, stopping: &[String]) -> String {
 }
 
 /// The list srv leaves beside the staged update (`updates/stopping.txt` in
-/// this version's data folder; srv's `background_work`) of what agents left
-/// running that the restart stops: a dev server, another AgentMux. One
+/// this version's data folder; srv's `update::restart`) of what agents left
+/// running and what runs in terminals that the restart stops. One
 /// written more than 15 minutes ago is from an earlier attempt and ignored.
 pub fn stopping_note(data_dir: &Path) -> Vec<String> {
     let path = data_dir.join("updates").join("stopping.txt");
@@ -493,14 +493,14 @@ pub fn stopping_note(data_dir: &Path) -> Vec<String> {
     if !fresh {
         return Vec::new();
     }
-    std::fs::read_to_string(&path)
-        .unwrap_or_default()
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .take(8)
-        .map(|l| l.chars().take(160).collect())
-        .collect()
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(160).collect()).collect();
+    let more = lines.len().saturating_sub(8);
+    if more > 0 {
+        lines.truncate(8);
+        lines.push(format!("and {more} more"));
+    }
+    lines
 }
 
 /// The dialog's paragraph naming what the restart stops, or nothing.
@@ -510,7 +510,7 @@ fn stopping_paragraph(stopping: &[String]) -> String {
     }
     let lines: Vec<String> = stopping.iter().map(|l| format!("- {l}")).collect();
     format!(
-        "\n\nThis also stops what agents left running in the background; each agent is told afterwards:\n{}",
+        "\n\nThis also stops what still runs; an agent is told afterwards what it lost:\n{}",
         lines.join("\n")
     )
 }
@@ -1011,7 +1011,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     }
 
     #[test]
-    fn the_dialog_names_what_agents_left_running() {
+    fn the_dialog_names_what_still_runs() {
         let dir = tempfile::tempdir().unwrap();
         assert!(stopping_note(dir.path()).is_empty(), "no list: nothing to say");
         std::fs::create_dir_all(dir.path().join("updates")).unwrap();
@@ -1026,9 +1026,14 @@ Naki-2: `node server.js`
         let note = stopping_note(dir.path());
         assert_eq!(note, ["Korp: an AgentMux instance (`task dev`), running 9 h", "Naki-2: `node server.js`"]);
         let question = restart_question("0.59.33", Path::new("C:/apps/agentmux-0.59.33"), &note);
-        assert!(question.contains("also stops what agents left running"), "{question}");
+        assert!(question.contains("also stops what still runs"), "{question}");
         assert!(question.ends_with("- Naki-2: `node server.js`"), "{question}");
         assert!(!restart_question("0.59.33", Path::new("C:/x"), &[]).contains("also stops"));
+
+        // A long list is cut, and says so: what is left out may be the terminals at its end.
+        std::fs::write(dir.path().join("updates").join("stopping.txt"), "Korp: `a`\n".repeat(11)).unwrap();
+        let note = stopping_note(dir.path());
+        assert_eq!((note.len(), note[8].as_str()), (9, "and 3 more"));
     }
 
     #[test]
