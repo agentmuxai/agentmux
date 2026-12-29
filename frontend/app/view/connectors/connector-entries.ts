@@ -157,16 +157,18 @@ function accountsState(
     return { tone, state, parts: { lead: state } };
 }
 
-/** A state word with the address it is about, when one is known. */
-const withWho = (word: string, who: string | undefined) => (who ? t("connectors.state.withWho", { state: word, who }) : word);
+/** A state word with the address it is about, when one is known: in parts too, so the card shortens the address and
+ *  keeps the whole of it in a tooltip, as on an account's tile. */
+const withWho = (word: string, who: string | undefined): { state: string; parts?: StateParts } =>
+    who ? { state: t("connectors.state.withWho", { state: word, who }), parts: { lead: word, who } } : { state: word };
 
-function cloudState(s: CloudSession): { tone: StatusTone; state: string; signIn: boolean } {
+function cloudState(s: CloudSession): { tone: StatusTone; state: string; parts?: StateParts; signIn: boolean } {
     if (s.workspace) return { tone: "ok", state: t("connectors.state.fromWorkspace"), signIn: false };
     // An expired token that renews itself is still a sign-in: only one that can't work anymore asks for a new one.
     if (muxbusNeedsSignInAgain(s)) {
-        return { tone: "warn", state: withWho(t("connectors.state.needsSignIn"), s.email), signIn: true };
+        return { tone: "warn", ...withWho(t("connectors.state.needsSignIn"), s.email), signIn: true };
     }
-    return { tone: "ok", state: withWho(t("connectors.state.connected"), s.email), signIn: false };
+    return { tone: "ok", ...withWho(t("connectors.state.connected"), s.email), signIn: false };
 }
 
 /**
@@ -208,12 +210,13 @@ export function connectorEntries(accounts: readonly Account[], cloud: CloudSessi
         };
         if (tile.id === "agentmux" && cloud?.keyringLocked) {
             // The card stays where it was, with the unlock on it.
-            const state = withWho(t("connectors.state.keyringLocked"), cloud.email);
-            return { ...base, connected: true, tone: "warn", state, control: "unlock" };
+            const said = withWho(t("connectors.state.keyringLocked"), cloud.email);
+            return { ...base, connected: true, tone: "warn", ...said, control: "unlock" };
         }
         if (tile.id === "agentmux" && cloud?.connected) {
             const c = cloudState(cloud);
-            return { ...base, connected: true, tone: c.tone, state: c.state, control: c.signIn ? "reconnect" : "open" };
+            const control = c.signIn ? "reconnect" : "open";
+            return { ...base, connected: true, tone: c.tone, state: c.state, parts: c.parts, control };
         }
         if (mine.length > 0) {
             const plain = accountsState(mine, tile.id === "google" ? googleAddress : undefined);

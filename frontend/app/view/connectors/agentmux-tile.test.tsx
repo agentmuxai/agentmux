@@ -101,6 +101,30 @@ async function openTile() {
     await waitFor(() => expect(account()).toBeTruthy());
 }
 
+describe("the closed tile's line", () => {
+    // The address is its own part, as on an account's tile: the part that is shortened, with the whole in its tooltip.
+    const address = () => tile()?.querySelector(".connector-card-address")?.textContent;
+
+    it.each([
+        ["Connected", SIGNED_IN],
+        ["Needs sign-in again", LAPSED],
+    ])("has the address apart when it says %s", async (word, status) => {
+        rpc.MuxBusStatusCommand.mockResolvedValue(status);
+        render(() => <ConnectorsList />);
+        await waitFor(() => expect(address()).toBe(EMAIL));
+        expect(line()).toBe(`${word} · ${EMAIL}`);
+    });
+
+    it("has the address apart when the keyring is locked", async () => {
+        const delivery = { state: "keyring_locked", keyring_locked: true, account_email: EMAIL, since_ms: 5 };
+        rpc.MuxBusStatusCommand.mockResolvedValue({ ...SIGNED_OUT, delivery });
+        acceptMuxbusDelivery(delivery);
+        render(() => <ConnectorsList />);
+        await waitFor(() => expect(address()).toBe(EMAIL));
+        expect(line()).toBe(`Keyring locked · ${EMAIL}`);
+    });
+});
+
 describe("signed out", () => {
     beforeEach(() => rpc.MuxBusStatusCommand.mockResolvedValue(SIGNED_OUT));
 
