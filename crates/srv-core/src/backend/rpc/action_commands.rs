@@ -449,6 +449,7 @@ pub const READ_ONLY: &[&str] = &[
     "agent:session:read",
     "agentapiretry",
     "agentdeflisthiddentemplates",
+    "agentmessagestates",
     "agentruntime.list",
     "ambient.outcomes",
     "app.update-check",

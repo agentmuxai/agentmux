@@ -198,11 +198,11 @@ impl Store {
         Ok(inserted)
     }
 
-    /// The lead of the message `msg_id` was told of it at `now_ms` (unix ms).
-    pub fn jekt_waiting_told(&self, target: &str, msg_id: &str, now_ms: i64) -> Result<(), StoreError> {
+    /// The lead of the message `msg_id` was told of it, and not before `told_at_ms` (unix ms).
+    pub fn jekt_waiting_told(&self, target: &str, msg_id: &str, told_at_ms: i64) -> Result<(), StoreError> {
         let conn = self.conn.lock().unwrap();
         ready(&conn)?;
-        conn.execute("UPDATE db_jekt_waiting SET told_at_ms = ?3 WHERE target = ?1 AND msg_id = ?2", params![target.to_lowercase(), msg_id, now_ms])?;
+        conn.execute("UPDATE db_jekt_waiting SET told_at_ms = ?3 WHERE target = ?1 AND msg_id = ?2", params![target.to_lowercase(), msg_id, told_at_ms])?;
         Ok(())
     }
 

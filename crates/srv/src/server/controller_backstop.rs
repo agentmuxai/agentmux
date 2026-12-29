@@ -14,6 +14,7 @@
 //! (`agent:desired` = stopped) and one a terminal view starts. One out of quota is started when its limit is over
 //! (`restart_resume::start_after_limit`).
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use crate::backend::blockcontroller;
@@ -59,13 +60,14 @@ const OUT_OF_QUOTA: &str = "its account is out of quota";
 
 /// The agent blocks in a tab that have no controller and should have one: `(block_id, tab_id)`. Each
 /// one it leaves alone is logged with the reason, so an agent a restart did not bring back says why.
-fn candidates(state: &AppState) -> Vec<(String, String)> {
+fn candidates(state: &AppState, only: Option<&HashSet<String>>) -> Vec<(String, String)> {
     let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
         return Vec::new();
     };
     blocks
         .into_iter()
         .filter_map(|(block, tab)| Some((block, tab?)))
+        .filter(|(block, _)| only.is_none_or(|ids| ids.contains(&block.oid)))
         .filter(|(block, _)| crate::sagas::park_agents::is_parkable(state, &block.oid) && blockcontroller::get_controller(&block.oid).is_none())
         .filter(|(block, _)| match left_alone(block) {
             Some(why) => {
@@ -116,8 +118,17 @@ pub(super) fn starts_no_controller(block: &obj::Block) -> Option<&'static str> {
 
 /// Register the controllers [`candidates`] names. Returns how many.
 pub(crate) async fn run_once(state: &AppState) -> usize {
+    register(state, candidates(state, None)).await
+}
+
+/// [`run_once`] for the blocks of `only`: the ones the keyring's lock held back, once it is open.
+pub(super) async fn run_for(state: &AppState, only: &HashSet<String>) -> usize {
+    register(state, candidates(state, Some(only))).await
+}
+
+async fn register(state: &AppState, found: Vec<(String, String)>) -> usize {
     let mut registered = 0;
-    for (block_id, tab_id) in candidates(state) {
+    for (block_id, tab_id) in found {
         let Ok(Some(block)) = state.mstore.get::<obj::Block>(&block_id) else {
             continue;
         };
@@ -144,7 +155,10 @@ pub(crate) async fn run_once(state: &AppState) -> usize {
             Some(state.config_watcher.clone()),
         ) {
             Ok(()) => registered += 1,
-            Err(e) => tracing::warn!(block_id = %block_id, "startup backstop: could not register its controller: {e}"),
+            Err(e) => {
+                tracing::warn!(block_id = %block_id, "startup backstop: could not register its controller: {e}");
+                super::restart_resume::lock_wait::note_if_locked(super::restart_resume::lock_wait::Waiting::InTab { block_id: block_id.clone() });
+            }
         }
         tokio::time::sleep(GAP).await;
     }

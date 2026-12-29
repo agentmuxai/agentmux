@@ -295,7 +295,7 @@ describe("useQuestionAnswers", () => {
     });
 
     describe("exact outcome format", () => {
-        it("sends answers, answer_text, answers_map keyed by question text (trimmed Other wins), tool_use_id", () => {
+        it("sends answers, answer_text, answers_map keyed by question text (trimmed Other after the ticks, or in place of a single choice), tool_use_id", () => {
             const req = makeRequest(
                 [
                     { question: "Which environment?", header: "Env", multiSelect: false },
@@ -303,6 +303,7 @@ describe("useQuestionAnswers", () => {
                     { question: "Justification?", header: "Why", multiSelect: false },
                     { question: "Multi without other:", header: "MultiClean", multiSelect: true },
                     { question: "Multi one picked:", header: "MultiOne", multiSelect: true },
+                    { question: "Multi only other:", header: "MultiOther", multiSelect: true },
                 ],
                 "tool-call-7788",
             );
@@ -327,6 +328,9 @@ describe("useQuestionAnswers", () => {
             // answers_map must hold a list with one label, not a bare label string
             h.toggleOption(4, "SinglePick", true);
 
+            // Q5: several choices allowed, none picked, only other typed: a list too
+            h.setOther(5, "  Neither  ", true);
+
             expect(h.allAnswered()).toBe(true);
             h.submit();
 
@@ -342,6 +346,7 @@ describe("useQuestionAnswers", () => {
                 { header: "Why", selected: [], other: "Emergency rollback" },
                 { header: "MultiClean", selected: ["Option A", "Option B"] },
                 { header: "MultiOne", selected: ["SinglePick"] },
+                { header: "MultiOther", selected: [], other: "Neither" },
             ]);
 
             // answer_text: exact words and line breaks
@@ -351,16 +356,18 @@ describe("useQuestionAnswers", () => {
                 "Why: Other: Emergency rollback",
                 "MultiClean: Option A, Option B",
                 "MultiOne: SinglePick",
+                "MultiOther: Other: Neither",
             ].join("\n");
             expect(outcome.answer_text).toBe(expectedText);
 
             // answers_map keyed by question's text (not header)
             expect(outcome.answers_map).toEqual({
                 "Which environment?": "Staging",
-                "Select features:": "Custom log sink", // trimmed Other wins over multiSelect array
+                "Select features:": ["Metrics", "Tracing", "Custom log sink"], // multiSelect: the ticks, then trimmed Other
                 "Justification?": "Emergency rollback", // trimmed Other wins
                 "Multi without other:": ["Option A", "Option B"], // multiSelect array
                 "Multi one picked:": ["SinglePick"], // list with one label, NOT a bare label string
+                "Multi only other:": ["Neither"], // list with the text alone
             });
 
             h.dispose();

@@ -190,9 +190,12 @@ impl Store {
     /// Saves a blob that may be added to the agent's shared record but never put over it: a default the app gives on its
     /// own. The record gets the one blob, only where it has none of that type, and this data folder's row gets what is
     /// then in force, which is returned. [`Self::agent_content_set`] rewrites the whole record from this data folder's
-    /// rows, which can be older than the record (two installs sharing it, or an earlier version run again). Not for the
-    /// sealed environment.
+    /// rows, which can be older than the record (two installs sharing it, or an earlier version run again). The sealed
+    /// environment is refused.
     pub fn agent_content_give(&self, content: &AgentContent) -> Result<String, StoreError> {
+        if content.content_type == crate::backend::agent_env::CONTENT_TYPE {
+            return Err(StoreError::Other("an environment is not given as a default".to_string()));
+        }
         let _writing = crate::backend::vault::write_lock();
         let shared = self.shared_def_registry().filter(|reg| reg.exists(&content.agent_id));
         let in_force = match &shared {

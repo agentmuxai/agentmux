@@ -483,37 +483,14 @@ pub(super) fn pane_identity_meta(mstore: &Store, agent: &AgentDefinition, provid
         }
     }
     // Per-agent color (SPEC_AGENT_COLOR_2026_08_08.md): seed the new block's frame border
-    // colors from the agent's stored ui:color so the existing pane-frame rendering shows
+    // colors from the agent's ui:color so the existing pane-frame rendering shows
     // it (frame:activebordercolor; the unfocused border is the same hue's own tone, drawn
-    // by pane-color-scheme.ts, so nothing dimmed is stored). Assign-if-missing write-through covers defs
+    // by pane-color-scheme.ts, so nothing dimmed is stored). Assign-if-missing covers defs
     // created by paths the createagent handler doesn't own (forks, imports) and any def
     // that predates migration m0020 on this channel. Strict #rrggbb validation so a
     // corrupt row can't inject arbitrary CSS.
     {
-        use crate::backend::agent_color::{color_for_new_agent, is_valid_agent_color};
-        let stored = mstore
-            .agent_content_get(&agent.id, "ui:color")
-            .ok()
-            .flatten()
-            .map(|c| c.content.trim().to_string())
-            .filter(|c| is_valid_agent_color(c));
-        let color = match stored {
-            Some(c) => c,
-            None => {
-                let picked = color_for_new_agent(&mstore, &agent.id);
-                let now_ms = agentmux_common::time::now_ms();
-                // Best-effort: a store error here shouldn't block
-                // opening the agent — the pane just stays uncolored
-                // this session and we retry next open.
-                let _ = mstore.agent_content_set(&crate::backend::storage::store::AgentContent {
-                    agent_id: agent.id.clone(),
-                    content_type: "ui:color".to_string(),
-                    content: picked.clone(),
-                    updated_at: now_ms,
-                });
-                picked
-            }
-        };
+        let color = crate::backend::agent_color::for_new_pane(mstore, &agent.id);
         meta.insert("frame:activebordercolor".to_string(), json!(&color));
         // The agent's backdrop, saved the first time it has none; a terminal takes none.
         if provider.controller_type != providers::ControllerType::Terminal {

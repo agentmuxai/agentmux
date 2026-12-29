@@ -3,4 +3,9 @@
 /**
  * Input for setagentcontent
  */
-export type CommandSetAgentContentData = { agent_id: string, content_type: string, content: string, };
+export type CommandSetAgentContentData = { agent_id: string, content_type: string, content: string, 
+/**
+ * A default the app gives on its own, not someone's choice: added to the agent's shared definition only where it
+ * has none of this type, with nothing else in it touched. The answer holds the content in force.
+ */
+only_if_missing?: boolean, };

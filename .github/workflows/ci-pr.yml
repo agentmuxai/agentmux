@@ -335,11 +335,15 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.changes.outputs.rust_os || '["windows-latest", "ubuntu-latest"]') }}
-        # In the merge queue (Ubuntu only) the tests run as two legs on two runners, because one runner compiled the two
-        # server harnesses one after the other and was cut at the job's limit (2026-12-25). `server` builds the server
-        # layer's and mcp's tests and checks the other crates; `core` builds the library tests, the server core's among
-        # them. Together they run what the one leg ran (scripts/ci-nextest-run.sh, CI_QUEUE_HALF). A PR keeps one leg.
-        half: ${{ fromJSON(needs.changes.outputs.queue == 'true' && '["server", "core"]' || '["all"]') }}
+        # On Ubuntu the tests run as two legs on two runners: in the merge queue since 2026-12-25, when one runner
+        # compiling the two server harnesses one after the other was cut at the job's limit, and on a pull request and
+        # a push to main since 2026-12-28, when the one leg there took 54 to 66 minutes. `core` builds the library tests,
+        # the server core's among them; `server` builds the other targets, the server layer's harness among them (and in
+        # the queue checks the other crates). Together they run what one leg would (scripts/ci-nextest-run.sh,
+        # CI_QUEUE_HALF). Windows only compile-checks, so it has the one leg.
+        half: [server, core]
+        exclude:
+          - { os: windows-latest, half: core }
     runs-on: ${{ matrix.os }}
     # Test binaries with line tables only, not full debug info: backtraces
     # keep file and line, and the biggest part of codegen and link time for 18
@@ -565,7 +569,8 @@ jobs:
           # copy of what main saves a few minutes after the merge, and the repository's Actions cache is capped at
           # 10 GB, where every copy evicts the least recently used entry, and the nightly's, read once a day, is that.
           # Every job below that also runs on a push to main does the same; the `cef-crate` job is the one that does not.
-          save-if: ${{ github.event_name == 'push' }}
+          # The two Ubuntu legs have the same cache key, so one of them saves.
+          save-if: ${{ github.event_name == 'push' && matrix.half != 'core' }}
 
       # CEF-free crates only — see the workflow header comment for why
       # agentmux-cef is excluded here (it has its own path-conditional
@@ -575,7 +580,7 @@ jobs:
       # `cfg` break in agentmux-cef itself (#1823, #10544) is caught by
       # `cef-windows` before merge.
       # The `rust-macos` job checks the same crate list; keep them identical.
-      # Not on the Ubuntu leg of a PR: its nextest step below compiles every
+      # Not on the Ubuntu legs of a PR: between them their nextest steps below compile every
       # test target of these same crates (lib, bin, integration, examples) with
       # the same features and cfgs, a superset of what a check does, and fails
       # the job on the same errors, so a check first only added about 2.5 min to
@@ -630,6 +635,9 @@ jobs:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
           CI_PHASE: build
           CI_QUEUE_HALF: ${{ matrix.half }}
+          # The compile's memory ceiling, under the script's 14 GB: at 14 GB the build reached the ceiling and left the
+          # runner about 1.6 GB of its 15.6 (2026-12-28). What it wants past this is swapped inside its own cgroup.
+          CI_MEM_MAX: 12G
           # The attempt limits of the compile. A PR compiles for 21 to 27 minutes: the first attempt is ended at 40 and
           # tried once more, with 30: the retry reuses the crates that finished, but compiles again whatever was being
           # compiled. In the merge queue (80 successful runs of 2026-12-24, one step then) the step's median is 16.7
@@ -677,11 +685,11 @@ jobs:
       # one-process time is the sum of ~6400 tests at ~0.14 s each, steady from the first decile to the last, not a
       # slowdown with the process's age). With 15 the step passed or failed on the runner's speed.
       - name: srv tests in one process (the nightly's way)
-        if: matrix.os == 'ubuntu-latest' && needs.changes.outputs.srv != 'false' && needs.changes.outputs.queue != 'true'
+        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && needs.changes.outputs.srv != 'false' && needs.changes.outputs.queue != 'true'
         timeout-minutes: 25
         run: bash scripts/ci-srv-single-process.sh
       - name: srv tests in one process skipped
-        if: matrix.os == 'ubuntu-latest' && (needs.changes.outputs.srv == 'false' || needs.changes.outputs.queue == 'true')
+        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && (needs.changes.outputs.srv == 'false' || needs.changes.outputs.queue == 'true')
         run: echo "::notice::the srv single-process step did not run (no srv crate changed in this PR, or this is a merge queue entry); the nightly still runs it"
       # What a stalled or failed step leaves: the 5-second resource trace (the script's watchdog also prints why it
       # killed a process), and the kernel's out-of-memory lines.
@@ -702,7 +710,7 @@ jobs:
       # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs
       # the same four).
       - name: cargo test --doc (CEF-free crates)
-        if: matrix.os != 'windows-latest' && needs.changes.outputs.queue != 'true'
+        if: matrix.half == 'core' && needs.changes.outputs.queue != 'true'
         run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
 
       # frontend/types/rpc/*.ts is generated from the Rust request/response
@@ -722,7 +730,8 @@ jobs:
       # Ubuntu only. The output is platform-independent (.gitattributes
       # normalizes every text file to LF, so generated files cannot differ by
       # line ending between platforms), and --check-only needs the export tests
-      # to have just run, which only the ubuntu leg does.
+      # to have just run, which only the ubuntu legs do: each checks the types its own export tests wrote (the server
+      # core's and common's on `core`, the server layer's on `server`).
       # See scripts/check-rpc-bindings.sh.
       - name: RPC bindings are current
         if: matrix.os == 'ubuntu-latest'

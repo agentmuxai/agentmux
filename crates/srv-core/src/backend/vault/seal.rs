@@ -307,14 +307,20 @@ pub fn open(key: &Key, entry_id: &str, sealed: &[u8]) -> Result<Parts, String> {
     Ok(Parts(map))
 }
 
+/// Puts [`test_key`] in a test's stand-in keychain, as a run that made the Vault key leaves it: a later read finds it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn store_test_key() {
+    crate::identity::secret_store::put_plain(KEY_ID, &hex::encode(&test_key()[..])).expect("the stand-in keychain takes the key");
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_key() -> Key {
     Zeroizing::new([7u8; KEY_LEN])
 }
 
 /// Empties the process's copy of the key, as a new process would start.
-#[cfg(test)]
-pub(crate) fn forget_cached() {
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_cached() {
     *CACHED.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 

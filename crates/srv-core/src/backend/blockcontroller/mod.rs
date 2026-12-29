@@ -35,6 +35,7 @@ pub mod durable_ssh;
 pub mod durable_tmux;
 pub mod health;
 pub mod loop_stop;
+pub mod message_states;
 pub mod msp;
 mod msp_workspace_mcp;
 pub mod msp_protocol;
@@ -1194,6 +1195,7 @@ pub struct MessageAcceptedEvent {
 /// Publish `agent-message-accepted` for `message_id` on `block:<id>`, telling
 /// the frontend to promote that pending entry from queued to in-document.
 pub(crate) fn publish_message_accepted(broker: &super::mps::Broker, block_id: &str, message_id: &str) {
+    message_states::note_accepted(message_id);
     let payload = MessageAcceptedEvent { block_id: block_id.to_string(), message_id: message_id.to_string() };
     broker.publish_event::<super::mps_events::AgentMessageAccepted>(&payload, vec![format!("block:{}", block_id)], 0);
 }
@@ -1212,6 +1214,7 @@ pub struct MessageQueuedEvent {
 /// Publish `agent-message-queued` for `message_id` on `block:<id>`: the agent's process is still alive, so the message
 /// waits for it, behind `ahead` others.
 pub fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
+    message_states::note_queued(message_id);
     let payload = MessageQueuedEvent { block_id: block_id.to_string(), message_id: message_id.to_string(), ahead };
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }
