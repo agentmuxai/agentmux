@@ -11,13 +11,14 @@ import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import * as sass from "sass";
 import { createSignal } from "solid-js";
 import { afterEach, describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 import { createRemoteDrive } from "./remote-pane-drive";
 import { RemoteComposer } from "./RemoteComposer";
 
 afterEach(() => cleanup());
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const ui = sass.compile(join(__dirname, "../../element/ui/ui.scss")).css;
 const composer = sass.compile(join(__dirname, "styles/_remote-composer.scss")).css;
 const TOKENS = `:root{--text-sm:12px;--space-1:4px;--space-2:8px;--space-3:12px;--ui-height:24px;--leading-normal:1.4;
