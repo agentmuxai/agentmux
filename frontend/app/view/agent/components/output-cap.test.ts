@@ -374,3 +374,34 @@ describe("createSpinnerCollapser (incremental sibling of collapseSpinnerChunks)"
         expect(second).toEqual(collapseSpinnerChunks(chunks));
     });
 });
+
+describe("lines that have ended are never merged", () => {
+    const line = (content: string) => ({ kind: "stdout", content });
+    const log = [
+        "GET /api/orders/1041 200\n",
+        "GET /api/orders/1042 500\n",
+        "GET /api/orders/1043 200\n",
+        "GET /api/orders/1044 200\n",
+    ].map(line);
+
+    it("keeps similar neighbouring lines, in one pass and as they arrive", () => {
+        expect(collapseSpinnerChunks(log)).toEqual({ display: log, spinnerSlot: null });
+        const collapse = createSpinnerCollapser<(typeof log)[number]>();
+        for (let i = 1; i <= log.length; i++) {
+            expect(collapse(log.slice(0, i))).toEqual({ display: log.slice(0, i), spinnerSlot: null });
+        }
+    });
+
+    it("keeps a bare spinner glyph that was printed as a line", () => {
+        const chunks = [line("⠋\n"), line("⠙\n")];
+        expect(collapseSpinnerChunks(chunks)).toEqual({ display: chunks, spinnerSlot: null });
+        expect(createSpinnerCollapser<(typeof chunks)[number]>()(chunks)).toEqual({ display: chunks, spinnerSlot: null });
+    });
+
+    it("still lets a finished line replace the open frames it redraws", () => {
+        const chunks = [line("Downloading 45%"), line("Downloading 99%"), line("Downloading 100%\n"), line("Downloading 100%\n")];
+        const expected = { display: [{ kind: "stdout", content: "Downloading 100%" }, chunks[3]], spinnerSlot: null };
+        expect(collapseSpinnerChunks(chunks)).toEqual(expected);
+        expect(createSpinnerCollapser<(typeof chunks)[number]>()(chunks)).toEqual(expected);
+    });
+});
