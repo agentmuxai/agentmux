@@ -35,8 +35,20 @@ fn queued_messages_come_before_held_ones_without_the_list_of_files_srv_added() {
 fn what_the_box_holds_stays_and_what_does_not_fit_is_left_out() {
     let typed = |text: String| Typed { text, ..Default::default() };
     let messages = [typed("x".repeat(INPUT_HISTORY_MAX_TEXT)), typed("short".into())];
-    let (draft, added) = add_to("half typed\n".to_string(), &messages);
+    let (draft, added) = add_to("half typed\n", &messages, "");
     assert_eq!((draft.as_str(), added), ("half typed\n\nshort", vec![&messages[1]]));
+}
+
+#[test]
+fn what_the_process_had_goes_in_front_of_what_waited_behind_it() {
+    let typed = |text: &str| Typed { text: text.into(), ..Default::default() };
+    let messages = [typed("first"), typed("second")];
+    let add = |draft: &str, last: &str| add_to(draft, &messages, last).0;
+    assert_eq!(add("half typed\n\nthird", "third"), "half typed\n\nfirst\n\nsecond\n\nthird");
+    assert_eq!(add("third", "third"), "first\n\nsecond\n\nthird");
+    assert_eq!(add("third, and edited since", "third"), "third, and edited since\n\nfirst\n\nsecond");
+    let long = "x".repeat(INPUT_HISTORY_MAX_TEXT - 6);
+    assert_eq!(add_to(&long, &messages, &long), (long.clone(), Vec::new()), "what is there never makes room");
 }
 
 #[tokio::test]
@@ -71,8 +83,8 @@ async fn a_close_returns_what_srv_held_and_app_exit_leaves_it_on_the_block() {
     assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("held"));
 }
 
-/// The agent on block `0`, with messages still in its queue.
-struct Queue(String, std::sync::Mutex<Vec<String>>);
+/// The agent on block `0`, with messages still in its queue, and those its process never began with.
+struct Queue(String, std::sync::Mutex<Vec<String>>, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
 impl blockcontroller::Controller for Queue {
     fn start(&self, _: crate::backend::obj::MetaMapType, _: Option<serde_json::Value>, _: bool) -> Result<(), String> {
@@ -83,6 +95,11 @@ impl blockcontroller::Controller for Queue {
     }
     fn take_waiting_typed(&self) -> Vec<String> {
         std::mem::take(&mut *self.1.lock().unwrap())
+    }
+    fn take_typed_left_by_process(&self) -> blockcontroller::TypedFuture {
+        // Still in the registry: its process has not been ended.
+        let ended = blockcontroller::get_controller(&self.0).is_none();
+        Box::pin(std::future::ready(if ended { std::mem::take(&mut *self.2.lock().unwrap()) } else { Vec::new() }))
     }
     fn get_runtime_status(&self) -> blockcontroller::BlockControllerRuntimeStatus {
         blockcontroller::BlockControllerRuntimeStatus { blockid: self.0.clone(), ..Default::default() }
@@ -98,6 +115,25 @@ impl blockcontroller::Controller for Queue {
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+/// Shut down and closing the pane ask twice: before the process ends for its queue, and after it for what it never began with.
+#[tokio::test]
+async fn what_the_process_never_began_with_comes_back_once_and_in_its_order() {
+    use crate::sagas::agent_teardown::{run, Policy};
+    for policy in [Policy::quit(), Policy::close()] {
+        let state = test_state();
+        define_agent(&state);
+        let block = block_holding(&state, serde_json::json!([{ "id": "m1", "text": "third", "heldAt": 1 }]));
+        state.mstore.input_draft_set("uid-r", "half typed", 1).unwrap();
+        let left = std::sync::Arc::new(std::sync::Mutex::new(vec!["first".to_string()]));
+        blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(vec!["second".into()]), left)));
+        let report = run(&state, &block, policy).await;
+        assert_eq!((report.typed.saved, report.typed.unsaved), (3, 0));
+        run(&state, &block, policy).await;
+        assert_eq!(state.mstore.input_draft_get("uid-r").unwrap().as_deref(), Some("half typed\n\nfirst\n\nsecond\n\nthird"));
+        blockcontroller::unmark_closing(&block);
     }
 }
 
@@ -124,7 +160,7 @@ fn returned(queued: Vec<String>, held: serde_json::Value) -> (Returned, String, 
     let state = test_state();
     define_agent(&state);
     let block = block_holding(&state, held);
-    blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(queued))));
+    blockcontroller::register_controller(&block, std::sync::Arc::new(Queue(block.clone(), std::sync::Mutex::new(queued), Default::default())));
     let returned = return_waiting_typed(&state, &block);
     let draft = state.mstore.input_draft_get("uid-r").unwrap().unwrap_or_default();
     (returned, draft, state.mstore.input_draft_files_take("uid-r").unwrap())
@@ -172,7 +208,7 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
     let (a, b) = (file('a', "a.txt"), file('b', "b.txt"));
     let held = serde_json::json!([{ "id": "m1", "text": "held", "heldAt": 1, "attachments": [b.clone()] }]);
     let from = block_holding(&state, held);
-    let queue = Queue(from.clone(), std::sync::Mutex::new(vec!["first".to_string(), sent_with("look", &[a.clone()], &[])]));
+    let queue = Queue(from.clone(), std::sync::Mutex::new(vec!["first".to_string(), sent_with("look", &[a.clone()], &[])]), Default::default());
     blockcontroller::register_controller(&from, Arc::new(queue));
     state.mstore.input_draft_set("uid-r", "half typed", 1).unwrap();
     let told = told(&state);

@@ -1417,7 +1417,7 @@ impl Controller for PersistentSubprocessController {
     }
 
     fn take_waiting_typed(&self) -> Vec<String> { self.take_typed() }
-
+    fn take_typed_left_by_process(&self) -> super::TypedFuture { self.typed_left_by_process() }
     fn take_waiting_others(&self) -> Vec<super::waiting_others::WaitingOther> { self.take_others() }
 
     fn get_runtime_status(&self) -> BlockControllerRuntimeStatus {

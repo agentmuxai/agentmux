@@ -130,6 +130,11 @@ impl SentPrompts {
         }
     }
 
+    /// Whether there may be a turn for [`Self::take_unread`] once the process is gone.
+    pub fn any_unread(&self) -> bool {
+        !self.sent().unread.is_empty()
+    }
+
     /// True, and forgotten, if `uuid` is a turn srv wrote.
     pub fn take(&self, uuid: &str) -> bool {
         let mut g = self.sent();

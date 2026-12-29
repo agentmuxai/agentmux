@@ -332,6 +332,7 @@ impl StopOutcome {
 }
 
 pub type ShutdownFuture = std::pin::Pin<Box<dyn std::future::Future<Output = StopOutcome> + Send>>;
+pub type TypedFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Vec<String>> + Send>>;
 
 /// Grace period for closing agents: one deadline per close, shared by every
 /// agent it stops (spec §9.2). Matches the kill task's long-standing 5s.
@@ -374,6 +375,12 @@ pub trait Controller: Send + Sync {
     /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
     fn take_waiting_typed(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Ask again after [`Self::shutdown`]: what the person typed that the process had been given and never began with, which
+    /// can be told only once it is gone. Typed before anything that waited in the queue.
+    fn take_typed_left_by_process(&self) -> TypedFuture {
+        Box::pin(std::future::ready(Vec::new()))
     }
 
     /// Take out the messages of others that no turn has run, in the order they came ([`waiting_others`]). Move here carries

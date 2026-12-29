@@ -7,6 +7,9 @@
 
 use super::*;
 
+/// A little more than the process waiter gives the readers of a process that is gone (`settle_reader_tasks`).
+const READ_TO_THE_END: std::time::Duration = std::time::Duration::from_secs(12);
+
 impl PersistentSubprocessController {
     /// Atomically decides what to do with `json_str`, given the caller
     /// wants it delivered to the persistent process — see
@@ -173,6 +176,30 @@ impl PersistentSubprocessController {
             typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), m.record.as_ref().map(|r| &r.origin))
         });
         words
+    }
+
+    /// [`crate::backend::blockcontroller::Controller::take_typed_left_by_process`]. `shutdown` answers before what the process
+    /// wrote last is read, and that can say that it began with a message. Waited for only when there is one.
+    pub(super) fn typed_left_by_process(&self) -> crate::backend::blockcontroller::TypedFuture {
+        use crate::backend::blockcontroller::waiting_typed::typed_words_of_line;
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let give_up = std::time::Instant::now() + READ_TO_THE_END;
+            loop {
+                {
+                    let inner = inner.lock().unwrap();
+                    if inner.current_pid.is_none() {
+                        let mut words = Vec::new();
+                        inner.sent.take_unread(&mut words, |u| typed_words_of_line(&u.line, &u.record.notes, Some(&u.record.origin)));
+                        return words;
+                    }
+                    if !inner.sent.any_unread() || std::time::Instant::now() >= give_up {
+                        return Vec::new();
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
     }
 
     /// [`crate::backend::blockcontroller::Controller::take_waiting_others`] for the same.

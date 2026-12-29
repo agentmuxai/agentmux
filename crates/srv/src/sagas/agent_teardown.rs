@@ -176,6 +176,9 @@ pub struct TeardownReport {
     /// Processes from `before` still running after the teardown and one more
     /// forced kill each (spec §6.2 step 8). Empty is the goal.
     pub survivors: Vec<agent_resources::ProcessEntry>,
+    /// What the person typed that nothing had run, put in the agent's draft (`Policy::keep_typed`).
+    #[serde(skip)]
+    pub(crate) typed: super::return_typed::Returned,
     /// What it owned when the teardown began.
     pub before: AgentResources,
 }
@@ -513,10 +516,9 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
             }
         }
         CliStop::Graceful => {
-            if policy.keep_typed {
-                // Before the CLI goes: its queue goes with it.
-                super::return_typed::return_waiting_typed(state, block_id);
-            }
+            // Before the CLI goes: its queue goes with it. What it was given and never began with shows only once it is gone.
+            let waited = policy.keep_typed.then(|| super::return_typed::return_waiting_typed(state, block_id));
+            let ctrl = blockcontroller::get_controller(block_id);
             // PtyShell drawers first (spec §6.6), so teardown doesn't depend on
             // the pane being mounted to send `deletesubblock`.
             close_sub_blocks(state, &before.sub_blocks, deadline).await;
@@ -528,6 +530,9 @@ async fn run_one(state: &AppState, block_id: &str, policy: Policy, deadline: std
                 Vec::new()
             };
             report.survivors = close_cli(state, block_id, &who, &before, policy.keeps_sessions, deadline, started).await;
+            if let Some(waited) = waited {
+                report.typed = super::return_typed::return_left_by_process(state, block_id, ctrl, waited).await;
+            }
             super::park_agents::forget_unheld_names(state, &dropped);
             if policy.stop_container {
                 report.stopped_container = stop_container(state, block_id, &before, deadline).await;
