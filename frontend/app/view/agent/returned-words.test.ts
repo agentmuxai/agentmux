@@ -227,6 +227,47 @@ describe("the message box of the pane that has the agent now", () => {
     });
 });
 
+/** A Shut down that keeps the agent's programs: the pane reopens on the same block, with this window's copy of the box. */
+describe("the message box of a pane that comes back with its own copy", () => {
+    const STORED = "half typed\n\nfirst\n\nsecond";
+
+    it("shows what srv added to the stored draft behind the copy", async () => {
+        setComposerDraft(HERE, "half typed");
+        hub.draft = STORED;
+        const ta = openBox();
+        await settled();
+        expect(ta.value).toBe(STORED);
+        expect(getComposerDraft(HERE)).toBe(STORED);
+    });
+
+    it.each([
+        ["with a copy of its own", "half typed", STORED, "half typedX", "half typedX\n\nfirst\n\nsecond"],
+        ["with none", "", "first", "X", "X\n\nfirst"],
+    ])("keeps a letter typed before the stored draft arrives, %s, and the cursor", async (_, copy, stored, typed, after) => {
+        let answer = () => {};
+        hub.answer = new Promise((r) => (answer = r));
+        if (copy) setComposerDraft(HERE, copy);
+        hub.draft = stored;
+        const ta = openBox();
+        await settled();
+        ta.value = typed;
+        ta.setSelectionRange(1, 1);
+        answer();
+        await settled();
+        expect(ta.value).toBe(after);
+        expect([ta.selectionStart, ta.selectionEnd]).toEqual([1, 1]);
+        expect(getComposerDraft(HERE)).toBe(after);
+    });
+
+    it.each(["half typed", "half typed and more", "something else"])("stays as it is when nothing was added to it: %s", async (copy) => {
+        setComposerDraft(HERE, copy);
+        hub.draft = "half typed";
+        const ta = openBox();
+        await settled();
+        expect(ta.value).toBe(copy);
+    });
+});
+
 it("the pane they waited in lists them no more, and keeps its own", async () => {
     const at = 1;
     model.state.pending = [
