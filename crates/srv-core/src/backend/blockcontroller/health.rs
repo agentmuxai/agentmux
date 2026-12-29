@@ -911,8 +911,8 @@ impl TurnActivityTracker {
 
     /// The CLI began a pass with no input from srv (`system/init` while idle).
     /// Marked active only when something explains it (a task notification, or
-    /// input that reached it during the last pass), so a stray line can never
-    /// leave the agent reported busy with nothing to end it.
+    /// something written to it that it still owes a pass for), so a stray line
+    /// can never leave the agent reported busy with nothing to end it.
     /// Returns whether the pass was marked (the caller then publishes status
     /// and re-arms the heartbeat).
     pub fn mark_turn_active_from_cli(&self) -> bool {
