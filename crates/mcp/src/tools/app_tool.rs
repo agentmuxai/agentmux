@@ -653,7 +653,8 @@ mod tests {
         for (why, words) in [("turn", "waiting for agents to finish"), ("unsaved_files", "waiting for the person to save Editor files")] {
             let mut waiting = st.clone();
             waiting["download"]["state"] = json!("waiting");
-            waiting["download"]["waiting_on"] = json!([{ "agent": "", "why": why }]);
+            // As a remote answer sends it: the word alone (srv `download_summary`).
+            waiting["download"]["waiting_on"] = json!([{ "why": why }]);
             assert!(describe_status(&waiting).contains(words), "{why}");
         }
 

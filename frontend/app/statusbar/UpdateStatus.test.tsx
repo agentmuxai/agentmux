@@ -535,7 +535,7 @@ describe("Maintenance: Upgrade & restart", () => {
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 2, waiting_on }));
         upgradeRestart.mockResolvedValue(download("restarting", FOLDER));
         render(() => <MaintenanceSection />);
-        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
+        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
         expect(await screen.findByText(said)).toBeTruthy();
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));

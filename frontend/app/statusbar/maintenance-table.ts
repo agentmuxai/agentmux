@@ -92,7 +92,7 @@ const waiting = (m: MaintenanceState): RowSpec[] => {
     return one({
         icon: { glyph: "↑", tone: "working" },
         tone: wait?.unsaved ? "warn" : "dim",
-        text: wait?.unsaved ? [...wait.lines, wait.interrupts].join(" ") : d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
+        text: wait?.unsaved ? [...wait.lines, t("restartPopover.thenNote", { interrupts: wait.interrupts })].join(" ") : d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
         actions: [
             { label: wait?.unsaved ? t("restartPopover.restartAnyway") : t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
             { label: t("restartPopover.cancel"), onClick: () => void m.cancelRestart() },
