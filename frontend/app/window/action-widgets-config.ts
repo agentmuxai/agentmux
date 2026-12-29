@@ -569,11 +569,12 @@ export async function setWidgetBarState(
     key: string,
     state: WidgetBarState,
     settings: Record<string, any>,
-    wmap: Record<string, WidgetConfigType>
+    wmap: Record<string, WidgetConfigType>,
+    save = saveSettings
 ): Promise<void> {
     const next = nextWidgetBarConfig(key, state, settings, wmap);
     if (Object.keys(next).length === 0) return;
-    await saveSettings(next);
+    await save(next);
 }
 
 /** Move a pinned entry one place left (-1) or right (+1). */
@@ -581,7 +582,8 @@ export async function movePinnedWidget(
     shortName: string,
     delta: -1 | 1,
     settings: Record<string, any>,
-    wmap: Record<string, WidgetConfigType>
+    wmap: Record<string, WidgetConfigType>,
+    save = saveSettings
 ): Promise<void> {
     const visible = getPinnedKeys(settings, wmap);
     const from = visible.indexOf(shortName);
@@ -589,10 +591,10 @@ export async function movePinnedWidget(
     if (from < 0 || to < 0 || to >= visible.length) return;
     const next = [...visible];
     [next[from], next[to]] = [next[to], next[from]];
-    await saveSettings({ "widget:pinned": pinsToSave(withVisibleOrder(getSavedPinNames(settings, wmap), next), settings) });
+    await save({ "widget:pinned": pinsToSave(withVisibleOrder(getSavedPinNames(settings, wmap), next), settings) });
 }
 
 /** Back to the fresh-install bar: the default pins, nothing hidden. */
-export async function resetWidgetBar(): Promise<void> {
-    await saveSettings({ "widget:pinned": null, "widget:hidden": null });
+export async function resetWidgetBar(save = saveSettings): Promise<void> {
+    await save({ "widget:pinned": null, "widget:hidden": null });
 }
