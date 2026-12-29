@@ -48,13 +48,14 @@ fn agent_zone_for_block_meta_none_when_missing_or_invalid() {
     assert_eq!(agent_zone_for_block_meta(&bad), None);
 }
 
-// NOTE: the global transcript store is a process-global `OnceLock`, so only
-// ONE test may install it deterministically (a second `set_` is a silent
-// no-op under parallel test execution). This single test therefore owns the
-// singleton and exercises both global-dependent behaviours: the read
+// NOTE: the global transcript store is a process-global `OnceLock`, and other tests of this program install one too (the first
+// wins). So this test runs in a program of its own. It exercises both global-dependent behaviours: the read
 // fallback AND the archive-clears-global lifecycle (codex P1 on #1399).
 #[test]
 fn global_store_read_fallback_and_archive_clear() {
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
     let per_channel = fresh_filestore();
     let global = fresh_filestore();
     set_global_transcript_store(global.clone());
@@ -239,8 +240,8 @@ fn archive_moves_content_and_clears_current() {
     let still_output = fs.stat(&current_zone, OUTPUT_FILE).unwrap();
     assert!(still_output.is_none(), ":current output must be cleared");
 
-    // Subsequent read returns None (fresh).
-    let (content, _) = read_session_state(&fs, "def-a").unwrap();
+    // Subsequent read returns None (fresh). Without the shared store, as the archive was: another test's "def-a" may be in it.
+    let (content, _) = super::session_io::read_session_state_in(&fs, None, &current_zone).unwrap();
     assert!(content.is_none());
 }
 
