@@ -49,6 +49,13 @@ describe("handleAgentOpened", () => {
         expect([...away.pushed, ...here.pushed]).toEqual([]);
     });
 
+    it("says it when the new pane held the focus for a moment as the event came", async () => {
+        let asked = 0;
+        const { deps, pushed } = fakes({ focused: () => ++asked > 1 });
+        expect(await handleAgentOpened(event, deps)).toBe(true);
+        expect(pushed).toHaveLength(1);
+    });
+
     it("names the pane by the agent's title, else its own name, else its view", async () => {
         const named = fakes({ nameOf: async () => "Parlo" });
         await handleAgentOpened({ ...event, view: "agent" }, named.deps);
