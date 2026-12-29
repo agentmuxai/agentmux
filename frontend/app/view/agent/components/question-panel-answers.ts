@@ -5,6 +5,7 @@
 
 import { createEffect, createMemo } from "solid-js";
 import type { AskUserQuestionAnswer } from "../../../agent-model/types";
+import { answerToFillIn } from "../failure/refused-answer";
 import type { AnswerOutcome, QState } from "./question-panel-model";
 import type { QuestionState } from "./question-panel-state";
 
@@ -12,11 +13,12 @@ import type { QuestionState } from "./question-panel-state";
 export function useQuestionAnswers(s: QuestionState) {
     // Reset working state whenever the head question changes (new tool_use_id,
     // queue advance). Keyed on tool_use_id so we never inherit a prior
-    // question's selections.
+    // question's selections. A question that came back because its answer was
+    // refused starts with that answer (failure/refused-answer.ts).
     createEffect(() => {
         const r = s.request();
-        void r?.tool_use_id; // touch so the effect re-runs on change
-        s.setState((r?.questions ?? []).map(() => ({ selected: [], other: "" })));
+        const given = r ? answerToFillIn(s.props.blockId, r.tool_use_id) : undefined; // reads the id, so the effect re-runs on change
+        s.setState((r?.questions ?? []).map((_, i) => ({ selected: given?.[i]?.selected ?? [], other: given?.[i]?.other ?? "" })));
     });
 
     const setQ = (i: number, next: Partial<QState>) => {
@@ -71,13 +73,13 @@ export function useQuestionAnswers(s: QuestionState) {
             })
             .join("\n");
         // Control-protocol answers map, keyed by each question's TEXT (not header).
-        // Free-text "Other" wins; multiSelect → label array; else single label.
+        // multiSelect → an array: the picked labels, then free-text "Other". Single choice: "Other" wins, else the label.
         const answers_map: Record<string, string | string[]> = {};
         r.questions.forEach((q, i) => {
             const st = s.state()[i] ?? { selected: [], other: "" };
             const other = st.other.trim();
-            if (other) answers_map[q.question] = other;
-            else if (q.multiSelect) answers_map[q.question] = st.selected;
+            if (q.multiSelect) answers_map[q.question] = other ? [...st.selected, other] : st.selected;
+            else if (other) answers_map[q.question] = other;
             else answers_map[q.question] = st.selected[0] ?? "";
         });
         return {

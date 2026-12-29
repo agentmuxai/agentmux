@@ -55,7 +55,9 @@ function Group(props: {
                 minCardWidth={MIN_CARD_WIDTH}
                 maxColumns={MAX_COLUMNS}
                 maxCardWidth={MAX_CARD_WIDTH}
-                selectedKey={s.openIn(props.items)}
+                // Every group gets the open card, and shows its details only if it holds that card. So the key changes
+                // when a card is opened or closed, not when a filter or a refresh takes the card off the list and back.
+                selectedKey={s.openKey()}
                 detailId={props.detailId}
                 detailLabel={(e) => t("connectors.detailsLabel", { name: e.name })}
                 focusDetails

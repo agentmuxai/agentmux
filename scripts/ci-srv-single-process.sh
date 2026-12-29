@@ -16,15 +16,16 @@
 # CI_SRV_BINARY=<path> runs that binary instead of looking one up (for scripts/ci-srv-single-process.test.sh).
 set -euo pipefail
 
-# Keep this list identical to CRATES in ci-nextest-run.sh: it is what makes `list` resolve to that build.
-CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
+# Keep this list identical to CRATES in ci-nextest-run.sh: it is what makes `list` resolve to that build. The targets
+# are those of the `server` leg, which this step runs on: without them `list` would build the libraries' tests too.
+CRATES="-p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-launcher -p agentmux-tray -p agentmux-local-proof -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats"
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 bin="${CI_SRV_BINARY:-}"
 if [ -z "$bin" ]; then
     log="${RUNNER_TEMP:-/tmp}/srv-single-process-list.log"
     # shellcheck disable=SC2086 # CRATES is a list of arguments
-    json="$(cd "$repo" && cargo nextest list --profile ci $CRATES --list-type binaries-only --message-format json 2> "$log")" || {
+    json="$(cd "$repo" && cargo nextest list --profile ci $CRATES --bins --test '*' --list-type binaries-only --message-format json 2> "$log")" || {
         cat "$log" >&2
         echo "::error::cargo nextest list failed"
         exit 1
