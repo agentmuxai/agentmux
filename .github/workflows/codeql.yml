@@ -100,7 +100,6 @@ jobs:
           # The API lists at most 3000 files: a longer pull request is not fully seen.
           [ "$(printf '%s' "$files" | jq 'length')" -lt 3000 ]
           printf '%s' "$files" | node scripts/ci-classify-changes.mjs >> "$GITHUB_OUTPUT"
-          echo "rust=false" >> "$GITHUB_OUTPUT" # temporary: prove the upload path on this pull request
 
       - name: Fetch main's Rust scan result
         id: main_result
