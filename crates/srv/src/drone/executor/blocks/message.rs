@@ -102,19 +102,16 @@ pub(crate) fn as_job_message(req: &mut InjectionRequest, id: &mut String) {
     }
 }
 
+/// The job run this drone run was started for, from its trigger; empty when no job started it.
+pub(crate) fn job_run_id(scope: &ExecutionScope) -> &str {
+    scope.trigger.get("run_id").and_then(Value::as_str).map_or("", str::trim)
+}
+
 /// A one-step Message job's prompt with the jobs ledger's closing line (and the late note for a catch-up run), as
 /// `cron::fire_message` wrote it; a slash command keeps exactly its own text.
 pub(crate) fn with_scheduled_run_line(body: String, scope: &ExecutionScope) -> String {
-    let Some(run_id) = scope
-        .trigger
-        .get("run_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return body;
-    };
-    if body.trim_start().starts_with('/') {
+    let run_id = job_run_id(scope);
+    if run_id.is_empty() || body.trim_start().starts_with('/') {
         return body;
     }
     let late_for = if scope.trigger.get("kind").and_then(Value::as_str) == Some(crate::backend::jobs::TRIGGER_CATCH_UP) {
@@ -195,15 +192,8 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
         Some("ok") => "ok",
         _ => "none",
     };
-    let job_run_id = scope
-        .trigger
-        .get("run_id")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
     let id = uuid::Uuid::new_v4().to_string();
-    let req = drone_request(to, body, reply, &id, job_run_id.unwrap_or_default(), scope);
+    let req = drone_request(to, body, reply, &id, job_run_id(scope).to_string(), scope);
     Ok((req, id))
 }
 
