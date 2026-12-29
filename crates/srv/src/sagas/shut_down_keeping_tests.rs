@@ -62,6 +62,8 @@ struct Agent {
     state: AppState,
     block_id: String,
     program: Option<u32>,
+    /// What else it runs: it waits for that.
+    waits_for: Vec<u32>,
 }
 
 impl Drop for Agent {
@@ -105,14 +107,16 @@ impl Agent {
             child.stdin.take().unwrap().write_all(b"go\n").unwrap();
         }
         blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
-        let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None };
+        let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None, waits_for: Vec::new() };
         if leaves_a_program {
             let until = Instant::now() + Duration::from_secs(15);
-            while preview(state, block_id).await.programs.len() != 1 {
+            while preview(state, block_id).await.programs.len() != 1 || agent.waits_for.is_empty() {
                 assert!(Instant::now() < until, "the CLI has left no program: {:?}", preview(state, block_id).await);
                 tokio::time::sleep(Duration::from_millis(100)).await;
+                agent.program = agent.left().first().copied();
+                let listed = state.process_tracker.list_block_now(block_id).into_iter().map(|p| p.pid);
+                agent.waits_for = listed.filter(|pid| Some(*pid) != agent.program).collect();
             }
-            agent.program = agent.left().first().copied();
         }
         agent
     }
@@ -126,10 +130,13 @@ impl Agent {
 
     /// Whether its program runs, asked again for a moment when it should not.
     fn program_runs(&self, expected: bool) -> bool {
-        let pid = self.program.unwrap();
+        Self::any_runs(&[self.program.unwrap()], expected)
+    }
+
+    fn any_runs(pids: &[u32], expected: bool) -> bool {
         let until = Instant::now() + Duration::from_secs(10);
         loop {
-            let runs = start_times(&[pid]).contains_key(&pid);
+            let runs = !start_times(pids).is_empty();
             if runs == expected || Instant::now() >= until {
                 return runs;
             }
@@ -144,6 +151,13 @@ impl Agent {
 
 fn block_of(state: &AppState, block_id: &str) -> Option<Block> {
     state.mstore.get::<Block>(block_id).unwrap()
+}
+
+/// What Fleet lists of the agent, which is stopped, when it is asked once.
+fn fleet_lists(state: &AppState, block: &String) -> Vec<String> {
+    let mut rows = unlisted(state, std::slice::from_ref(block));
+    assert!(rows.len() == 1 && rows[0].stopped, "{rows:?}");
+    rows.remove(0).programs
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -161,19 +175,14 @@ async fn shut_down_without_the_box_ends_the_agent_and_its_program_goes_on_where_
         assert_eq!((summary.status, summary.kept_programs.len()), ("quit", 1), "{summary:?}");
         assert!(agent.program_runs(true), "the person kept it");
         assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "the agent's block stays, without a pane");
-        let row = &unlisted(&state, std::slice::from_ref(&block))[0];
-        assert!(row.stopped, "{row:?}");
-        assert_eq!(row.programs, summary.kept_programs);
+        let first_list = fleet_lists(&state, &block);
+        assert!(!Agent::any_runs(&agent.waits_for, false), "what the agent waited for went on; Fleet lists {first_list:?}");
+        assert_eq!(first_list, summary.kept_programs, "the first list after the shutdown");
 
         // Fleet's Stop.
         super::agent_teardown::stop(&state, &block, true, Some(true)).await.unwrap();
         assert!(!agent.program_runs(false), "it went on after Fleet's Stop");
-        // Fleet's list is from a read that is shared, and may be a moment old.
-        let until = Instant::now() + Duration::from_secs(10);
-        while !unlisted(&state, std::slice::from_ref(&block))[0].programs.is_empty() {
-            assert!(Instant::now() < until, "Fleet still lists it");
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        assert!(fleet_lists(&state, &block).is_empty(), "the first list after the stop");
         assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "the agent is still there");
     }
 }
