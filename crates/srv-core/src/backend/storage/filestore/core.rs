@@ -210,6 +210,9 @@ impl FileStore {
     /// which every srv shares. It is stamped [`GLOBAL_TRANSCRIPT_STORE_VERSION`], so
     /// builds that predate it (and bundle the SQLite with the WAL-reset bug) refuse it.
     pub fn open_global_transcripts(path: &Path) -> Result<Self, StoreError> {
+        if super::reclaim::is_aside(path) {
+            return Err(StoreError::Other("the history was moved aside by a repair and is not back yet".to_string()));
+        }
         Self::open_at(path, GLOBAL_TRANSCRIPT_STORE_API_DELTAS_VERSION, GLOBAL_TRANSCRIPT_STORE_VERSION, true, true)
     }
 
