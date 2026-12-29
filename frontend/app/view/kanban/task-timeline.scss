@@ -25,7 +25,7 @@
     display: block;
     min-width: 0;
     height: 18px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: color-mix(in srgb, var(--main-text-color) 6%, transparent);
 }
 
@@ -41,9 +41,9 @@
     justify-content: center;
     // The gap between parts is the surface showing through.
     border-right: 2px solid var(--main-bg-color);
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background-color: color-mix(in srgb, var(--kanban-stage) 70%, transparent);
-    font-size: 11px;
+    font-size: var(--text-xs);
     line-height: 1;
 }
 
@@ -70,7 +70,7 @@
     flex: 0 0 auto;
     width: 10px;
     height: 10px;
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
     background-color: color-mix(in srgb, var(--kanban-stage) 70%, transparent);
 
     &.task-track__bar--waiting {
@@ -107,5 +107,5 @@
 
 .task-time__note {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--text-sm);
 }
