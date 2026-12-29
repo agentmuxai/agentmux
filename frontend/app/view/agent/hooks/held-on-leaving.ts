@@ -68,7 +68,7 @@ interface PaneOptions {
 interface PaneState {
     heldQueue: HeldMessage[];
     attachmentsByMessage: Map<string, AttachmentRef[]>;
-    systemMessages: Set<string>;
+    systemMessages: Pick<Set<string>, "has" | "delete">;
     resendMessages: Set<string>;
     inFlightHeldFlush: Promise<void> | null;
     controllerRefreshPendingUntilIdle: boolean;

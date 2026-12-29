@@ -215,7 +215,7 @@ export interface UseAgentCommands {
      * output is visible. `resend`: the same message again (a Retry), which the conversation
      * already holds: srv delivers it and records no second copy, and the pane adds no second node.
      */
-    sendWithState: (message: string, attachments?: AttachmentRef[], system?: boolean, resend?: boolean) => Promise<void>;
+    sendWithState: (message: string, attachments?: AttachmentRef[], system?: boolean, resend?: boolean, answerFor?: string) => Promise<void>;
     /**
      * Esc on an empty composer: a message held behind the running turn goes out now, otherwise
      * the turn is stopped. Never both: stopping would kill the session the delivery wrote into.
@@ -325,7 +325,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
     return {
         sendMessage: (message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend) =>
             sendMessage(opts, s, message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend),
-        sendWithState: (message, attachments, system, resend) => sendWithState(opts, s, message, attachments, system, resend),
+        sendWithState: (message, attachments, system, resend, answerFor) => sendWithState(opts, s, message, attachments, system, resend, answerFor),
         escapeOnEmptyComposer: () => escapeOnEmptyComposer(opts, s),
         flushHeldMessages: () => flushHeldMessages(opts, s),
         recallLatestHeld: () => recallLatestHeld(opts, s),
@@ -359,7 +359,7 @@ interface CommandsState {
     /** Images per message id, beside the queue rather than in each entry. */
     attachmentsByMessage: Map<string, AttachmentRef[]>;
     /** Ids of the messages the pane sends on AgentMux's behalf, until their send is made. */
-    systemMessages: Set<string>;
+    systemMessages: Map<string, string | undefined>;
     /** Ids of the messages sent again (a Retry), until their send is made: srv records no second copy of them. */
     resendMessages: Set<string>;
     /** The failure row that was up when the last message was sent: `TurnStart` takes it down before srv answers. */
@@ -408,7 +408,7 @@ function createCommandsState(opts: UseAgentCommandsOptions): CommandsState {
     // SPEC_AGENT_PANE_IMAGE_ATTACHMENTS_2026_09_26.md §6.6.
     const attachmentsByMessage = new Map<string, AttachmentRef[]>();
     // Ids of the messages the pane sends on AgentMux's behalf, until their send is made.
-    const systemMessages = new Set<string>();
+    const systemMessages = new Map<string, string | undefined>(); // the value: an answer note's question (tool use id)
 
     const heldQueue: HeldMessage[] = [];
     const s: CommandsState = {
@@ -692,7 +692,7 @@ async function sendMessage(
     authFailureToPreserve: PaneFailure | null = null,
     attachments: AttachmentRef[] = [],
     system = false,
-    resend = false,
+    resend = false, answerFor?: string,
 ): Promise<void> {
     // Crash trace for "user pressed send": BlockErrorBoundary dumps the
     // trail on a renderer fault (frontend/log/render-trail.ts).
@@ -730,7 +730,7 @@ async function sendMessage(
     // `useAgentStream` then promotes the entry into a `user_message` node.
     const messageId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     if (attachments.length > 0) s.attachmentsByMessage.set(messageId, attachments);
-    if (system) s.systemMessages.add(messageId);
+    if (system) s.systemMessages.set(messageId, answerFor);
     if (resend) s.resendMessages.add(messageId);
     takeKeptIfSending(opts.blockId, message, attachments);
     if (system) noteSystemSend(opts.blockId, message);
@@ -1276,7 +1276,7 @@ function keepUnsent(
     if (stillShown) return;
     const attachments = (known ? known.attachments : s.attachmentsByMessage.get(messageId)) ?? [];
     const system = known ? known.system : s.systemMessages.has(messageId);
-    rememberRefusedSend(opts.blockId, { text, attachments, ...(system ? { system: true } : {}) });
+    rememberRefusedSend(opts.blockId, { text, attachments, ...(system ? { system: true } : {}), answerFor: s.systemMessages.get(messageId) });
 }
 
 /** Refuse a held item: its auth was bad, or turned bad, so it is never sent. */
@@ -1426,8 +1426,8 @@ function stopRetrying(opts: UseAgentCommandsOptions): void {
     });
 }
 
-function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[] = [], system = false, resend = false): Promise<void> {
-    const send = () => startSend(opts, s, message, attachments, system, resend);
+function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[] = [], system = false, resend = false, answerFor?: string): Promise<void> {
+    const send = () => startSend(opts, s, message, attachments, system, resend, answerFor);
     // A start-up document refused while signed out goes ahead of the person's next words to the agent (not a command).
     const isCommand = attachments.length === 0 && /^[!/]/.test(message.trim());
     const owed = system || isCommand ? undefined : owedDocumentOf(opts.blockId);
@@ -1435,7 +1435,7 @@ function sendWithState(opts: UseAgentCommandsOptions, s: CommandsState, message:
     return startSend(opts, s, owed.text, owed.attachments, true, false).then(send);
 }
 
-function startSend(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[], system: boolean, resend: boolean): Promise<void> {
+function startSend(opts: UseAgentCommandsOptions, s: CommandsState, message: string, attachments: AttachmentRef[], system: boolean, resend: boolean, answerFor?: string): Promise<void> {
     if (isBangCommand(message)) opts.model.dispatchPane({ type: "DetailsExpand" }, "user");
     // Read before `TurnStart`, which clears the failure and moves the phase: the queue marks a
     // message `enqueuedWhileBusy` from the first, and a rejected send puts the auth row back from
@@ -1446,7 +1446,7 @@ function startSend(opts: UseAgentCommandsOptions, s: CommandsState, message: str
     const authFailureToPreserve = isAuthFailure(live) ? live : null;
     // A running turn is not restarted: that would flicker it back to "Submitting".
     if (!wasAlreadyWorking) opts.model.dispatchPane({ type: "TurnStart", at: Date.now(), content: message }, "user");
-    return sendMessage(opts, s, message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend);
+    return sendMessage(opts, s, message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend, answerFor);
 }
 
 /** False when there was nothing to deliver or stop, so the key is left for others (restoring a maximized pane). */

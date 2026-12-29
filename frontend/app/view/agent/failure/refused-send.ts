@@ -17,13 +17,15 @@ import { createSignal, untrack } from "solid-js";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { readSession, writeSession } from "../reload-persistence";
 import { STARTUP_HEADING_RE } from "../stream-parser";
-import { answerNoteRefused, answerNoteSentAgain, isAnswerNote } from "./refused-answer";
+import { answerNoteRefused, answerNoteSentAgain } from "./refused-answer";
 
 interface RefusedSend {
     text: string;
     attachments: AttachmentRef[];
     /** AgentMux's own message (the start-up document), sent by the pane on its behalf: a resend keeps that. */
     system?: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
 }
 
 /** Whether `error` is srv's refusal because the agent is open in another pane of this AgentMux. */
@@ -38,7 +40,7 @@ interface Kept {
     own?: RefusedSend;
 }
 
-type Send = (text: string, attachments: AttachmentRef[], system?: boolean) => Promise<void>;
+type Send = (text: string, attachments: AttachmentRef[], system?: boolean, resend?: boolean, answerFor?: string) => Promise<void>;
 
 const [refused, setRefused] = createSignal<ReadonlyMap<string, Kept>>(new Map());
 
@@ -71,26 +73,26 @@ function withKept(prev: ReadonlyMap<string, Kept>, blockId: string, kept: Kept):
     return next;
 }
 
-function rememberAnswer(blockId: string, send: RefusedSend): void {
+function rememberAnswer(blockId: string, send: RefusedSend, answerFor: string): void {
     update(blockId, (prev) => {
         const kept = prev.get(blockId) ?? {};
-        const others = (kept.answers ?? []).filter((a) => a.text !== send.text);
+        const others = (kept.answers ?? []).filter((a) => a.answerFor !== answerFor);
         return withKept(prev, blockId, { ...kept, answers: [...others, send] });
     });
-    answerNoteRefused(blockId, send.text);
+    answerNoteRefused(blockId, answerFor);
 }
 
 /** The question a kept note answers was answered or declined anew: that note is not sent any more. */
-export function forgetRefusedAnswer(blockId: string, text: string): void {
+export function forgetRefusedAnswer(blockId: string, toolUseId: string): void {
     update(blockId, (prev) => {
         const kept = prev.get(blockId);
-        if (!kept?.answers?.some((a) => a.text === text)) return prev;
-        return withKept(prev, blockId, { ...kept, answers: kept.answers.filter((a) => a.text !== text) });
+        if (!kept?.answers?.some((a) => a.answerFor === toolUseId)) return prev;
+        return withKept(prev, blockId, { ...kept, answers: kept.answers.filter((a) => a.answerFor !== toolUseId) });
     });
 }
 
 export function rememberRefusedSend(blockId: string, send: RefusedSend): void {
-    if (send.system && isAnswerNote(blockId, send.text)) return rememberAnswer(blockId, send);
+    if (send.answerFor) return rememberAnswer(blockId, send, send.answerFor);
     const slot = send.system ? "system" : "own";
     update(blockId, (prev) => {
         // A second refusal adds to the first, so neither message is dropped; the kept message
@@ -159,12 +161,12 @@ export function noteSystemSend(blockId: string, text: string): void {
 function takeAll(blockId: string): RefusedSend[] {
     const kept = refused().get(blockId);
     forgetRefusedSend(blockId);
-    for (const a of kept?.answers ?? []) answerNoteSentAgain(blockId, a.text);
+    for (const a of kept?.answers ?? []) answerNoteSentAgain(blockId, a.answerFor!);
     return [kept?.system, ...(kept?.answers ?? []), kept?.own].filter((s): s is RefusedSend => !!s);
 }
 
 async function sendEach(list: RefusedSend[], send: Send): Promise<void> {
-    for (const s of list) await send(s.text, s.attachments, s.system);
+    for (const s of list) await (s.answerFor ? send(s.text, s.attachments, s.system, false, s.answerFor) : send(s.text, s.attachments, s.system));
 }
 
 /** Sends what pane `blockId` was refused, each as what it is; undefined when nothing is kept. */
@@ -177,6 +179,6 @@ export function sendRefused(blockId: string, send: Send): Promise<void> | undefi
 export async function sendAfterFirstSignIn(blockId: string, startup: () => unknown, send: Send): Promise<void> {
     const list = takeAll(blockId);
     // Unless the start-up document was refused too, it has not been written yet.
-    if (!list.some((s) => s.system && !isAnswerNote(blockId, s.text))) await startup();
+    if (!list.some((s) => s.system && !s.answerFor)) await startup();
     await sendEach(list, send);
 }
