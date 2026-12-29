@@ -286,7 +286,8 @@ impl PersistentSubprocessController {
     /// exactly as before.
     ///
     /// Also `true`, with the process restarted in this controller, when it
-    /// is idle and still holds messages: a replacement would lose them.
+    /// is idle and still holds messages: a replacement would lose them. And
+    /// while such a restart is under way.
     ///
     /// Called from `resync_controller`'s forced-replace path. See
     /// [`PersistentInner::restart_when_idle`] for what the old
@@ -311,6 +312,12 @@ impl PersistentSubprocessController {
         // `TurnActivityTracker` never holds its own lock across an `inner`
         // acquisition, so the order can't invert.
         let mut inner = self.inner.lock().unwrap();
+        // A restart is already under way, and its replacement comes up in this controller: one asked for now must not replace
+        // the controller either. It is counted, for a replacement that has read its settings by now.
+        if inner.config_restart_generation.is_some() {
+            inner.stop_watch.restarts_asked += 1;
+            return true;
+        }
         if !self.health_monitor.is_active_turn() {
             // The pane reads as idle between an answer and the CLI's start on what waits.
             let live = inner.stdin_tx.is_some() && !inner.stop_pending;
@@ -497,7 +504,7 @@ impl PersistentSubprocessController {
     /// restart (`turn_boundary_locked`, `respawn_after_config_restart`). The
     /// turn check and the flag share one acquisition, as in
     /// [`Self::request_restart_when_idle`].
-    fn restart_now_or_after_turn(&self) {
+    pub(super) fn restart_now_or_after_turn(&self) {
         let mut inner = self.inner.lock().unwrap();
         if inner.stdin_tx.is_none() || inner.stop_pending {
             return;

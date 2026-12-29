@@ -302,6 +302,23 @@ async fn a_stop_wins_over_restarts_asked_for_close_together() {
     crate::backend::blockcontroller::remove_controller_entry_only(&p.c.block_id);
 }
 
+/// The replacement may have read its settings before a second change: it is restarted once more, and only then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replacement_is_restarted_once_more_only_when_asked_since_it_read_its_settings() {
+    let p = Pane::new();
+    p.given(&["hold"]).await;
+    p.type_in("second");
+    until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
+    let asked = p.c.inner.lock().unwrap().stop_watch.restarts_asked;
+    p.c.restart_again_if_asked(asked);
+    assert!(!p.c.inner.lock().unwrap().restart_pending, "nothing was asked");
+    p.c.inner.lock().unwrap().stop_watch.restarts_asked += 1;
+    p.c.restart_again_if_asked(asked);
+    assert!(p.c.inner.lock().unwrap().restart_pending, "restarted once more");
+    p.gone().await;
+    assert_eq!(p.heard_after("third", 4).await, ["hold", "second", "second", "third"]);
+}
+
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_sent_while_the_old_process_leaves_is_given_to_the_next_one_once_and_in_order() {

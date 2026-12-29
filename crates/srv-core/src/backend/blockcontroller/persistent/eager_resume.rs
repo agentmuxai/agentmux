@@ -324,12 +324,14 @@ impl PersistentSubprocessController {
             );
             return;
         }
-        {
+        // Read before the settings are: a restart asked for after this may not be in them.
+        let asked = {
             let inner = self.inner.lock().unwrap();
             if inner.stdin_tx.is_some() || inner.spawning_in_progress {
                 return;
             }
-        }
+            inner.stop_watch.restarts_asked
+        };
         let block_meta = self
             .mstore
             .as_ref()
@@ -351,6 +353,7 @@ impl PersistentSubprocessController {
                     session_id = %session_id,
                     "config restart: replacement process resumed the session"
                 );
+                self.restart_again_if_asked(asked);
             }
             EagerResumeOutcome::DeclinedTo(reason) => {
                 self.close_restart_window_without_process();
@@ -361,6 +364,15 @@ impl PersistentSubprocessController {
                      message, and queued deliveries follow the no-process rules"
                 );
             }
+        }
+    }
+
+    /// The replacement is up. A restart asked for since `asked` was read gets one more: the replacement may have read the
+    /// settings from before it.
+    pub(super) fn restart_again_if_asked(&self, asked: u64) {
+        let again = self.inner.lock().unwrap().stop_watch.restarts_asked != asked;
+        if again {
+            self.restart_now_or_after_turn();
         }
     }
 
@@ -401,6 +413,8 @@ pub(super) struct StopWatch {
     stops_at_install: u64,
     /// The last message that was queued when a process was last asked to go, by its number.
     pub(super) last_before_stop: u64,
+    /// How many restarts were asked for while one was already under way.
+    pub(super) restarts_asked: u64,
 }
 
 impl StopWatch {
