@@ -24,7 +24,7 @@
 
 use serde_json::{json, Value};
 
-use crate::backend::reactive::sanitize::quote_in_system_note;
+use crate::backend::reactive::sanitize::{neutralize_markers, quote_in_system_note, sanitize_text};
 use crate::backend::reactive::types::InjectionRequest;
 use crate::drone::data_flow::ExecutionScope;
 use crate::drone::types::FlowNode;
@@ -33,8 +33,8 @@ use crate::drone::types::FlowNode;
 const QUOTED_VALUE_MAX_CHARS: usize = 8_000;
 /// The same for a value in a one-line title.
 pub(crate) const QUOTED_TITLE_VALUE_MAX_CHARS: usize = 500;
-/// The longest body assembled with quoted values, in characters; the rest is cut, and the text says so. Under what a
-/// delivered message holds (`MAX_MESSAGE_LENGTH`), so the standing line and these notes fit too.
+/// The longest task or notice body assembled with quoted values, in characters; the rest is cut, and the text says so.
+/// A body that is delivered as a message is measured in bytes instead ([`quoted_for_delivery`]).
 const BODY_MAX_CHARS: usize = 9_000;
 /// Said once, ahead of the body, when it holds a quoted value.
 pub(crate) const STANDING_LINE: &str =
@@ -170,7 +170,8 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
         return Err("message block: `to` must name an agent, not a {{reference}}".to_string());
     }
     let template = node.data.get("body").and_then(|v| v.as_str()).ok_or_else(|| "message block missing `body`".to_string())?;
-    let body = quoted_text(template, scope);
+    // A scheduled job's message gets its run line appended afterwards (`run`): leave it room.
+    let body = quoted_for_delivery(template, scope, with_scheduled_run_line(String::new(), scope).len());
     if body.trim().is_empty() {
         return Err("message block: the body is empty".to_string());
     }
@@ -222,21 +223,51 @@ pub(crate) fn quoted_text_within(template: &str, scope: &ExecutionScope, value_m
     let text = scope.resolve_with(template, |v| quote_value(v, value_max));
     // The cap guards a body assembled from outside references; a plain body (a migrated job's whole prompt) is sent
     // as written so migration never truncates old prompts.
-    let total = text.chars().count();
-    let text = if has_refs && total > BODY_MAX_CHARS {
-        let kept: String = text.chars().take(BODY_MAX_CHARS).collect();
-        // A cut inside a value leaves its quote open: close it, so the note reads as ours and not as the value's.
-        let open = kept.matches('\u{201c}').count() > kept.matches('\u{201d}').count();
-        let close = if open { "\u{201d}" } else { "" };
-        format!("{kept}{close}\n(cut: the first {BODY_MAX_CHARS} of {total} characters)")
-    } else {
-        text
-    };
-    if has_refs {
-        format!("{STANDING_LINE}\n{text}")
-    } else {
-        text
+    if !has_refs {
+        return text;
     }
+    let total = text.chars().count();
+    let text = if total > BODY_MAX_CHARS { cut_to(&text, BODY_MAX_CHARS, total) } else { text };
+    format!("{STANDING_LINE}\n{text}")
+}
+
+/// [`quoted_text`] for a text that is delivered as a message (Message, Spawn). Delivery cuts at
+/// `MAX_MESSAGE_BYTES` wherever that falls, inside a value too, which would drop its closing quote and let what follows
+/// read as ours. So the whole text, standing line and notes included, is kept within that many bytes, less `reserve`
+/// for what the caller adds around it.
+pub(crate) fn quoted_for_delivery(template: &str, scope: &ExecutionScope, reserve: usize) -> String {
+    let has_refs = template.contains("{{");
+    let text = scope.resolve_with(template, |v| quote_value(v, QUOTED_VALUE_MAX_CHARS));
+    if !has_refs {
+        return text;
+    }
+    let max = agentmux_common::jekt_local::MAX_MESSAGE_BYTES.saturating_sub(reserve);
+    // Measured as delivery will leave it, which can be longer than it is here.
+    let fits = |s: &str| neutralize_markers(&sanitize_text(s)).len() <= max;
+    let whole = format!("{STANDING_LINE}\n{text}");
+    if fits(&whole) {
+        return whole;
+    }
+    let total = text.chars().count();
+    let cut = |keep: usize| format!("{STANDING_LINE}\n{}", cut_to(&text, keep, total));
+    let (mut fit, mut over) = (0, total);
+    while over - fit > 1 {
+        let mid = (fit + over) / 2;
+        if fits(&cut(mid)) {
+            fit = mid;
+        } else {
+            over = mid;
+        }
+    }
+    cut(fit)
+}
+
+/// The first `keep` characters of `text`, and a note saying so.
+fn cut_to(text: &str, keep: usize, total: usize) -> String {
+    let kept: String = text.chars().take(keep).collect();
+    // A cut inside a value leaves its quote open: close it, so the note reads as ours and not as the value's.
+    let close = if kept.rfind('\u{201c}') > kept.rfind('\u{201d}') { "\u{201d}" } else { "" };
+    format!("{kept}{close}\n(cut: the first {keep} of {total} characters)")
 }
 
 /// `text` without the standing line [`quoted_text`] puts first, when it has one.
@@ -422,12 +453,28 @@ mod tests {
     }
 
     #[test]
-    fn a_body_too_long_is_cut_with_its_quote_closed_and_says_so() {
+    fn a_task_body_too_long_is_cut_with_its_quote_closed_and_says_so() {
         let scope = scope_with("a", json!({ "log": "x".repeat(6000) }));
-        let n = node(json!({ "kind": "message", "to": "loap", "body": "{{a.log}} and {{a.log}}" }));
-        let (req, _) = build_request(&n, &scope).unwrap();
-        assert!(req.message.contains("\u{201d}\n(cut: the first 9000 of 12009 characters)"), "{}", req.message.len());
-        assert!(req.message.len() < agentmux_common::jekt_local::MAX_MESSAGE_BYTES, "delivery cuts nothing more");
+        let text = quoted_text("{{a.log}} and {{a.log}}", &scope);
+        assert!(text.ends_with("\u{201d}\n(cut: the first 9000 of 12009 characters)"), "{}", text.len());
+    }
+
+    /// A message body of one, two and four bytes a character: within what delivery takes, its quote closed, the cut said.
+    #[test]
+    fn a_message_body_too_long_in_bytes_is_cut_before_delivery_would_cut_it() {
+        const MAX: usize = agentmux_common::jekt_local::MAX_MESSAGE_BYTES;
+        for (ch, times) in [("x", 6000), ("\u{e9}", 3000), ("\u{1f980}", 1500)] {
+            let mut scope = scope_with("a", json!({ "log": ch.repeat(times) }));
+            let n = node(json!({ "kind": "message", "to": "loap", "body": "{{a.log}} and {{a.log}}" }));
+            for trigger in [json!({}), json!({ "kind": "schedule", "run_id": "job-run-7" })] {
+                scope.trigger = trigger;
+                let (req, _) = build_request(&n, &scope).unwrap();
+                let sent = with_scheduled_run_line(req.message.clone(), &scope);
+                assert!(sent.len() <= MAX && sent.len() > MAX - 500, "{times}: {}", sent.len());
+                assert!(req.message.contains("\u{201d}\n(cut: the first "), "{times}");
+                assert!(req.message.rfind('\u{201d}') > req.message.rfind('\u{201c}'), "{times}: no quote is left open");
+            }
+        }
     }
 
     #[test]

@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::drone::data_flow::ExecutionScope;
-use crate::drone::executor::blocks::message::{drone_request, outcome, quoted_text, send};
+use crate::drone::executor::blocks::message::{drone_request, outcome, quoted_for_delivery, send};
 use crate::drone::types::FlowNode;
 
 /// What the block starts.
@@ -48,7 +48,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let state = crate::drone::host::state()?;
     let defs = state.mstore.agent_def_list().map_err(|e| format!("spawn block: {e}"))?;
     let leader = pick_leader(&defs, &spec.leader)?;
-    let brief = crate::server::job_actions::worker_brief(&leader.name, &spec.brief);
+    let brief = brief_for(&leader.name, node, scope);
     let worker = crate::server::app_api::agent_spawn::spawn_for_drone(state, &leader.id, &brief, spec.model, spec.account)
         .await
         .map_err(|e| format!("spawn block: {e}"))?;
@@ -62,6 +62,14 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         "keep": spec.keep_worker,
     });
     brief_worker(out, &worker.agent_id, &worker.name, brief, scope, |req| send(state, scope, req)).await
+}
+
+/// The worker's first message: `worker_brief`'s lines about who it reports to, then the graph's brief, the two
+/// together within what a delivered message holds.
+fn brief_for(leader: &str, node: &FlowNode, scope: &ExecutionScope) -> String {
+    let template = node.data.get("brief").and_then(Value::as_str).unwrap_or("");
+    let around = crate::server::job_actions::worker_brief(leader, "").len();
+    crate::server::job_actions::worker_brief(leader, &quoted_for_delivery(template, scope, around))
 }
 
 /// Gives the worker that was just opened its brief, as its first message. Opening a worker only shows the brief on the
@@ -95,7 +103,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<SpawnSp
         return Err("spawn block missing `leader`".to_string());
     }
     let template = node.data.get("brief").and_then(|v| v.as_str()).ok_or_else(|| "spawn block missing `brief`".to_string())?;
-    let brief = quoted_text(template, scope);
+    let brief = quoted_for_delivery(template, scope, 0);
     if brief.trim().is_empty() {
         return Err("spawn block: the brief is empty".to_string());
     }
@@ -150,6 +158,15 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("AgentY worker 1 is open but has no brief") && err.contains("agent not found"), "{err}");
+    }
+
+    #[test]
+    fn a_long_brief_fits_a_message_with_the_lines_about_the_leader() {
+        let mut scope = ExecutionScope::new();
+        scope.outputs.insert("a".to_string(), json!({ "log": "\u{e9}".repeat(6000) }));
+        let brief = brief_for("AgentY", &node(json!({ "leader": "agenty", "brief": "Why: {{a.log}}" })), &scope);
+        assert!(brief.len() <= agentmux_common::jekt_local::MAX_MESSAGE_BYTES, "{}", brief.len());
+        assert!(brief.starts_with("You are a worker of AgentY") && brief.contains("\u{201d}\n(cut: the first "), "{}", brief.len());
     }
 
     #[test]
