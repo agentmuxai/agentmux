@@ -415,3 +415,23 @@ async fn a_held_message_the_agent_keeps_refusing_is_dropped_after_twenty_tries()
     }
     assert_eq!((tries.load(Ordering::SeqCst), on_disk(&t, "req-refused")), (20, 0), "(tries, copies left)");
 }
+
+/// A new message does not pass one that was held for the same agent and can go now.
+#[tokio::test]
+async fn a_new_message_goes_after_one_held_for_its_agent_earlier() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, "req-older"), "req-older".to_string(), agentmux_common::time::now_ms() - 1_000);
+    row.target_uid = t.uid.clone();
+    row.message = "the older words".to_string();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+
+    let newer = InjectionRequest { message: "the newer words".to_string(), ..request(&t.slug, "req-newer") };
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", newer).await;
+
+    let order: Vec<&str> =
+        t.deliveries.lock().unwrap().iter().filter_map(|m| ["older", "newer"].into_iter().find(|w| m.contains(&format!("the {w} words")))).collect();
+    assert_eq!(order, ["older", "newer"], "{v}");
+    assert_eq!(on_disk(&t, "req-older"), 0);
+}
