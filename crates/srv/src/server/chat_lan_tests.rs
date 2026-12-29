@@ -776,3 +776,39 @@ async fn the_sending_machines_own_person_is_named_by_the_pairing_not_by_what_it_
     apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: told }).unwrap();
     assert_eq!(state.mstore.chat_message("01-BOB-9", &local_person()).unwrap().author.name, "Bob");
 }
+
+/// A paired person's words are theirs on every path, whatever id their computer is kept under.
+#[tokio::test]
+async fn another_persons_computer_never_acts_as_me_on_the_home_paths() {
+    let state = crate::server::tests::test_state();
+    let id = started_here(&state);
+    let mine = NewMessage { body: "mine".into(), id: Some("01-ME-9".into()), ..Default::default() };
+    state.mstore.chat_post(&id, &local_person(), &mine, 2).unwrap();
+    let them = peer("install-them", ME, "Pat");
+    let ids = ids_of(ME, &them);
+    let change = |change: WireChange| WireOp::Change { v: WIRE_VERSION, conversation: id.clone(), message: "01-ME-9".into(), change };
+    let ops = [
+        WireOp::Post { v: WIRE_VERSION, message: message("01-THEM-1", &id, ME, "as you") },
+        change(WireChange::Edit { body: "rewritten".into() }),
+        change(WireChange::Delete),
+        WireOp::Members { v: WIRE_VERSION, conversation: id.clone(), change: crate::backend::chat::wire::WireMembers::Add { person: "loc:dee".into(), name: "Dee".into() } },
+    ];
+    for op in ops {
+        assert!(apply(&state, &them, &ids, op.clone()).is_err(), "{op:?}");
+    }
+    assert_eq!(state.mstore.chat_message("01-ME-9", &local_person()).unwrap().body, "mine");
+}
+
+/// A file in a conversation another computer keeps is sent only to that computer.
+#[tokio::test]
+async fn a_file_in_a_copied_conversation_is_sent_only_to_its_keeper() {
+    let state = crate::server::tests::test_state();
+    let id = "01-COPY".to_string();
+    copy_of(&state, &id, "install-bob");
+    let file = "ab".repeat(32);
+    let attachments = vec![crate::backend::chat::ChatAttachmentRef { hash: file.clone(), name: "notes.txt".into() }];
+    state.mstore.chat_post(&id, &local_person(), &NewMessage { attachments, sending: true, ..Default::default() }, 6).unwrap();
+    let cy = peer("install-cy", "loc:cy", "Cy");
+    let answer = serve_file(&state, &cy, &ids_of(ME, &cy), &file, 0).await;
+    assert_eq!((answer.ok, answer.why.as_str()), (false, "that file is not one you may read here"));
+}

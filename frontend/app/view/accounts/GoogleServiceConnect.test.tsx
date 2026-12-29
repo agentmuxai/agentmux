@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const rpc = vi.hoisted(() => ({ clientGet: vi.fn() }));
 vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { AccountOAuthClientGetCommand: rpc.clientGet } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+const caps = vi.hoisted(() => ({ pageAccess: "host-proves" }));
+vi.mock("@/app/store/server-caps", () => ({ serverCapIs: (id: string, value: string) => id === "page.access" && value === caps.pageAccess }));
 vi.mock("./OAuthConnectPanel", () => ({
     OAuthConnectPanel: () => {
         const el = document.createElement("div");
@@ -30,6 +32,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    caps.pageAccess = "host-proves";
     cleanup();
     rpc.clientGet.mockReset();
 });
@@ -42,6 +45,14 @@ describe("GoogleServiceConnect", () => {
         expect(notice.textContent).toContain("click Advanced");
         expect(notice.textContent).toContain("first 100 people");
         expect(screen.getByTestId("connect-panel")).toBeTruthy();
+    });
+
+    it("says to connect from the desktop app in a cloud workspace, and offers no sign-in there", () => {
+        caps.pageAccess = "cloud-gateway";
+        render(() => <GoogleServiceConnect info={gmail} onClose={() => {}} />);
+        expect(screen.getByText(/Gmail can't be connected from a cloud workspace yet/)).toBeTruthy();
+        expect(screen.queryByTestId("connect-panel")).toBeNull();
+        expect(screen.queryByTestId("gmail-early-notice")).toBeNull();
     });
 
     it("says early access is full instead of sending the person to Google", async () => {
