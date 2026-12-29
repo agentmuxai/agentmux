@@ -123,6 +123,22 @@ fn waiting_for_person(dreams: &[Dream]) -> bool {
     dreams.iter().any(|d| d.state == dstate::READY)
 }
 
+/// Settle a pass that waits for the person with nothing to decide (an earlier version left those `ready`): it would hold up
+/// the next passes for good. It is decided as of the time it ended, so nothing written since counts as read.
+fn settle_empty(state: &AppState, dreams: &mut [Dream]) {
+    for d in dreams.iter_mut().filter(|d| d.state == dstate::READY) {
+        if !state.id_store.dream_ops(&d.id).is_ok_and(|ops| ops.is_empty()) {
+            continue;
+        }
+        let at = d.ended_at_ms.unwrap_or(d.created_at_ms);
+        match state.id_store.dream_move(&d.id, dstate::READY, dstate::APPLIED, "", "auto", at) {
+            Ok(true) => d.state = dstate::APPLIED.to_string(),
+            Ok(false) => {}
+            Err(e) => tracing::warn!(dream = %d.id, "dream: an empty pass could not be settled: {e}"),
+        }
+    }
+}
+
 /// Queue the nightly sweep of every agent whose memory changed and has not been swept today, when `now` is in the night.
 /// Returns how many were queued. A store error on one agent leaves that agent for the next round.
 pub(crate) fn queue_nightly(state: &AppState, now_ms: i64) -> usize {
@@ -142,13 +158,14 @@ pub(crate) fn queue_nightly_at(state: &AppState, now_ms: i64, today: LocalTime) 
     };
     let mut queued = 0;
     for agent in agents.iter().filter(|a| a.is_seeded == 0) {
-        let dreams = match state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50) {
+        let mut dreams = match state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(&agent.id), None, 50) {
             Ok(d) => d,
             Err(e) => {
                 tracing::warn!(agent = %agent.id, "dream.nightly: {e}");
                 continue;
             }
         };
+        settle_empty(state, &mut dreams);
         let last_sweep = dreams.iter().find(|d| d.trigger_kind == trigger::NIGHTLY).map(|d| local_time(d.created_at_ms).day);
         if !nightly_due(last_sweep, today.day) || waiting_for_person(&dreams) {
             continue;
@@ -198,13 +215,14 @@ fn global_changed(state: &AppState, passes: &[Dream]) -> Result<bool, String> {
 /// one was queued. The pass runs when `dream_run` lets it (the person away, the machine quiet, the caps).
 pub(crate) fn queue_nightly_global(state: &AppState, now_ms: i64, today: LocalTime) -> bool {
     const L: &str = "dream.nightly: Global Memory";
-    let passes: Vec<Dream> = match state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, 50) {
+    let mut passes: Vec<Dream> = match state.id_store.dream_list(Some(memory_kind::GLOBAL), None, None, 50) {
         Ok(all) => all.into_iter().filter(|d| d.agent_id == GLOBAL_ID).collect(),
         Err(e) => {
             tracing::warn!("{L}: {e}");
             return false;
         }
     };
+    settle_empty(state, &mut passes);
     let last_sweep = passes.iter().find(|d| d.trigger_kind == trigger::NIGHTLY).map(|d| local_time(d.created_at_ms).day);
     if !nightly_due(last_sweep, today.day) || passes.iter().any(|d| d.state == dstate::READY) {
         return false;
@@ -234,7 +252,8 @@ pub(crate) fn on_compaction(state: &AppState, agent_id: &str, now_ms: i64) {
         return;
     }
     let due = || -> Result<bool, String> {
-        let dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
+        let mut dreams = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
+        settle_empty(state, &mut dreams);
         Ok(!waiting_for_person(&dreams) && memory_changed(state, agent_id)?)
     };
     match due() {

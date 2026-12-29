@@ -419,3 +419,16 @@ async fn a_passs_own_write_to_an_entry_is_no_change_but_a_later_write_by_anyone_
     put_global(&state, "names-1", "Names", NOW);
     assert!(queue_nightly_global(&state, NOW, night()), "a write by someone else is a change");
 }
+
+#[tokio::test]
+async fn an_empty_pass_left_waiting_is_settled_and_holds_up_nothing() {
+    let state = crate::server::tests::test_state();
+    let _dir = agent_with_memory(&state, "a-empty");
+    state.id_store.dream_insert(&Dream::queued("p-empty", memory_kind::PERSONAL, "a-empty", trigger::NIGHTLY, 1)).unwrap();
+    for (from, to) in [(dstate::QUEUED, dstate::RUNNING), (dstate::RUNNING, dstate::CHECKING), (dstate::CHECKING, dstate::READY)] {
+        assert!(state.id_store.dream_move("p-empty", from, to, "", "", 2).unwrap());
+    }
+    on_compaction(&state, "a-empty", 3);
+    let d = state.id_store.dream_get("p-empty").unwrap().unwrap();
+    assert_eq!((d.state.as_str(), d.decided_by.as_str()), (dstate::APPLIED, "auto"));
+}
