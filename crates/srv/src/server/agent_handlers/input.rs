@@ -281,7 +281,7 @@ pub async fn run_agent_turn_joining(
                 .to_string(),
         );
     }
-    held_notes.handed_to(ctrl.as_ref());
+    held_notes.queued(); // each controller says when it has written the words
 
     // Registration is skipped on the reactive-delivery path — see
     // `TurnRegistration::Skip` for why that is both redundant AND a hard

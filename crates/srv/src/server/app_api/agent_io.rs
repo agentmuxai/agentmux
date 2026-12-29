@@ -677,7 +677,7 @@ pub(crate) async fn agent_send(state: &AppState, cmd: CommandAgentSendData) -> R
     } else {
         return Err("NOT_RUNNING: controller type not supported".to_string());
     }
-    notes.handed_to(ctrl.as_ref());
+    notes.queued(); // each controller says when it has written the words
 
     Ok(AgentSendResult {
         block_id: cmd.block_id,
