@@ -41,6 +41,7 @@ jobs:
       contents: read
       security-events: write
       actions: read
+      pull-requests: read # the pull request's file list
     strategy:
       fail-fast: false
       matrix:
@@ -55,7 +56,7 @@ jobs:
             build-mode: none
     steps:
       # The queue's run skips Rust (about 23 minutes, against 4 for the other languages): the pull request's own run and the push to
-      # main analyse it.
+      # main analyse it. A pull request with no Rust change does not analyse it either (below).
       - name: Check out the repository
         if: github.event_name != 'merge_group' || matrix.language != 'rust'
         uses: actions/checkout@v4
@@ -78,8 +79,59 @@ jobs:
         uses: actions/checkout@v4
         if: ${{ steps.retry_check_out_the_repository.outcome == 'failure' && (github.event_name != 'merge_group' || matrix.language != 'rust') }}
 
+      # A pull request that changes no Rust has main's Rust result, so it uploads that one instead of scanning the whole
+      # workspace again (34 to 46 minutes). Uploading nothing is not enough: a pull request that lacks a language main
+      # has can be held by the code scanning rule, and an empty result would read as every alert on main being fixed.
+      # Anything short of a clean answer (the file list, the classifier, main's result, the upload) scans.
+      # "Changes Rust" is ci-pr.yml's own answer (scripts/ci-classify-changes.mjs): a version-only release change is no.
+      - name: Find whether the pull request changes Rust
+        id: changes
+        if: github.event_name == 'pull_request' && matrix.language == 'rust'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -eo pipefail
+          files="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[] | {filename, patch, previous_filename}')"
+          files="$(printf '%s' "$files" | jq -s '.')"
+          # The API lists at most 3000 files: a longer pull request is not fully seen.
+          [ "$(printf '%s' "$files" | jq 'length')" -lt 3000 ]
+          printf '%s' "$files" | node scripts/ci-classify-changes.mjs >> "$GITHUB_OUTPUT"
+
+      - name: Fetch main's Rust scan result
+        id: main_result
+        if: steps.changes.outcome == 'success' && steps.changes.outputs.rust == 'false'
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eo pipefail
+          id="$(gh api "repos/$REPO/code-scanning/analyses?ref=refs/heads/main&tool_name=CodeQL&per_page=100" \
+            --jq '[.[] | select(.category == "/language:rust" and .error == "")][0].id // empty')"
+          [ -n "$id" ]
+          mkdir -p "$RUNNER_TEMP/rust-sarif"
+          # Without its automationDetails the upload takes the category given below.
+          gh api -H 'Accept: application/sarif+json' "repos/$REPO/code-scanning/analyses/$id" |
+            jq 'del(.runs[].automationDetails)' > "$RUNNER_TEMP/rust-sarif/rust.sarif"
+          jq -e '(.runs | length) == 1 and .runs[0].tool.driver.name == "CodeQL"' "$RUNNER_TEMP/rust-sarif/rust.sarif"
+          echo "::notice::no Rust change: uploading main's Rust scan result (analysis $id) instead of scanning"
+
+      - name: Upload main's Rust result for this pull request
+        id: reuse
+        if: steps.main_result.outcome == 'success'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: ${{ runner.temp }}/rust-sarif/rust.sarif
+          category: "/language:rust"
+
       - name: Initialize CodeQL
-        if: github.event_name != 'merge_group' || matrix.language != 'rust'
+        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.reuse.outcome != 'success'
         uses: github/codeql-action/init@v3
         with:
           languages: ${{ matrix.language }}
@@ -87,7 +139,7 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       - name: Analyze
-        if: github.event_name != 'merge_group' || matrix.language != 'rust'
+        if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.reuse.outcome != 'success'
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:${{ matrix.language }}"

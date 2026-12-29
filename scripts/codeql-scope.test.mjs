@@ -84,14 +84,43 @@ describe("code scanning workflow", () => {
         expect(on).toMatch(/\n {2}push:\n {4}branches: \[main\]\n/);
     });
 
-    it("skips the Rust analysis in the merge queue only, in every CodeQL step", () => {
-        const steps = workflow.slice(workflow.indexOf("\n    steps:")).split(/\n {6}- name: /).slice(1);
-        const codeqlSteps = steps.filter((step) => /uses: (actions\/checkout|github\/codeql-action)/.test(step));
+    const steps = workflow.slice(workflow.indexOf("\n    steps:")).split(/\n {6}- name: /).slice(1);
+    const step = (name) => steps.find((s) => s.startsWith(`${name}\n`)) ?? "";
+
+    it("skips the Rust checkout and analysis in the merge queue", () => {
+        const codeqlSteps = steps.filter((s) => /uses: (actions\/checkout|github\/codeql-action\/(init|analyze))/.test(s));
         expect(codeqlSteps).toHaveLength(5);
         for (const step of codeqlSteps) {
             expect(step).toContain("github.event_name != 'merge_group' || matrix.language != 'rust'");
         }
         // The checkout retries wait only after a failed attempt, which cannot happen when the checkout was skipped.
         expect(steps.filter((step) => /run: sleep 60/.test(step))).toHaveLength(2);
+    });
+
+    it("takes main's Rust result only for a pull request the classifier says changes no Rust", () => {
+        expect(step("Find whether the pull request changes Rust")).toContain(
+            "if: github.event_name == 'pull_request' && matrix.language == 'rust'"
+        );
+        expect(step("Find whether the pull request changes Rust")).toContain("node scripts/ci-classify-changes.mjs");
+        expect(step("Fetch main's Rust scan result")).toContain(
+            "if: steps.changes.outcome == 'success' && steps.changes.outputs.rust == 'false'"
+        );
+        expect(step("Upload main's Rust result for this pull request")).toContain(
+            "if: steps.main_result.outcome == 'success'"
+        );
+    });
+
+    it("scans whenever main's result was not uploaded", () => {
+        for (const name of ["Initialize CodeQL", "Analyze"]) {
+            expect(step(name)).toContain("&& steps.reuse.outcome != 'success'");
+        }
+        // Each of the three may fail without failing the job, so the scan can still run.
+        for (const name of [
+            "Find whether the pull request changes Rust",
+            "Fetch main's Rust scan result",
+            "Upload main's Rust result for this pull request",
+        ]) {
+            expect(step(name)).toContain("continue-on-error: true");
+        }
     });
 });
