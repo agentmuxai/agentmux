@@ -312,9 +312,11 @@ impl PersistentSubprocessController {
         // `TurnActivityTracker` never holds its own lock across an `inner`
         // acquisition, so the order can't invert.
         let mut inner = self.inner.lock().unwrap();
-        // A restart is already under way, and its replacement comes up in this controller: one asked for now must not replace
-        // the controller either. It is counted, for a replacement that has read its settings by now.
-        if inner.config_restart_generation.is_some() {
+        // A restart is under way, and its replacement comes up in this controller: one asked for now must not replace the
+        // controller either. It is counted, for a replacement that has read its settings by now. Nothing is under way once
+        // nothing is coming (a start that failed).
+        let coming = inner.stdin_tx.is_some() || inner.spawning_in_progress || inner.config_restart_generation.is_some();
+        if inner.stop_watch.restart_under_way && coming {
             inner.stop_watch.restarts_asked += 1;
             return true;
         }
@@ -517,6 +519,7 @@ impl PersistentSubprocessController {
         }
         inner.restart_pending = true;
         inner.config_restart_generation = Some(inner.spawn_generation);
+        inner.stop_watch.restart_under_way = true;
         drop(inner);
         tracing::info!(block_id = %self.block_id, "restarting the agent's process in this controller");
         self.stop_for_config_restart();

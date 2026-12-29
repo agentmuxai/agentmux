@@ -319,6 +319,23 @@ async fn a_replacement_is_restarted_once_more_only_when_asked_since_it_read_its_
     assert_eq!(p.heard_after("third", 4).await, ["hold", "second", "second", "third"]);
 }
 
+/// Installed and not yet written to: the restart's token is gone and there is no stdin, and it is still under way.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_asked_before_the_next_process_can_be_written_to_replaces_nothing() {
+    let p = Pane::new();
+    p.given(&["hold"]).await;
+    p.type_in("second");
+    until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
+    assert!(p.c.request_restart_when_idle(), "restarted in place");
+    p.gone().await;
+    let generation = p.c.inner.lock().unwrap().config_restart_generation;
+    assert!(p.c.try_claim_eager_resume_spawn_for(generation), "the replacement's start");
+    PersistentSubprocessController::commit_restart_spawn_locked(&mut p.c.inner.lock().unwrap()).unwrap();
+    assert!(p.c.request_restart_when_idle(), "installed, and not yet written to");
+    p.c.stop_process(false).unwrap();
+    assert!(!p.c.request_restart_when_idle(), "a Stop ends the restart");
+}
+
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.
 #[tokio::test(flavor = "multi_thread")]
 async fn what_is_sent_while_the_old_process_leaves_is_given_to_the_next_one_once_and_in_order() {

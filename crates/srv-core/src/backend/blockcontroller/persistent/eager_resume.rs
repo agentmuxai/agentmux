@@ -388,6 +388,7 @@ impl PersistentSubprocessController {
             inner.restart_spawn_for = None;
             inner.restart_pending = false;
             inner.stop_pending = false;
+            inner.stop_watch.restart_under_way = false;
         }
     }
 }
@@ -415,11 +416,14 @@ pub(super) struct StopWatch {
     pub(super) last_before_stop: u64,
     /// How many restarts were asked for while one was already under way.
     pub(super) restarts_asked: u64,
+    /// A restart has been decided, and its replacement can't be written to yet. A stop ends it.
+    pub(super) restart_under_way: bool,
 }
 
 impl StopWatch {
     pub(super) fn note_stop(&mut self) {
         self.stops += 1;
+        self.restart_under_way = false;
     }
 
     pub(super) fn installed(&mut self) {
