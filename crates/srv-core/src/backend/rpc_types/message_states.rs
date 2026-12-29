@@ -27,6 +27,8 @@ pub enum MessageState {
     Starting,
     /// The agent has it.
     Accepted,
+    /// srv took it from its queue and put it back in a message box or the agent's draft. The agent has not got it.
+    Returned,
     /// This srv knows nothing of it. It may have restarted since, so the message may or may not have gone.
     Unknown,
 }

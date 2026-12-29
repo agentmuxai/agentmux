@@ -13,6 +13,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { restoreToComposer } from "../composer-restore";
 import { isFollowed } from "../offline/held-sends";
+import { getComposerDraft } from "../reload-persistence";
 import { raiseFailure } from "./failure-writer";
 import { answerNoteRefused } from "./refused-answer";
 import { oweUnconfirmedDocument } from "./refused-send";
@@ -40,6 +41,16 @@ export function giveBackUnconfirmed(pane: { blockId: string; model: Pick<AgentPa
     if (message.answerFor) answerNoteRefused(pane.blockId, message.answerFor);
     else if (message.system) oweUnconfirmedDocument(pane.blockId, message.text, message.attachments ?? []);
     else void putBack(pane.blockId, message);
+}
+
+/**
+ * A message srv took from its queue and put back in the agent's draft, whose notice the pane did not get. Nothing failed.
+ * The box gets the words unless it has them already: it writes over the draft with what it holds.
+ */
+export function takeReturned(blockId: string, message: Unconfirmed): void {
+    if (message.answerFor) answerNoteRefused(blockId, message.answerFor);
+    if (message.system || isFollowed(message.id)) return;
+    if (!(getComposerDraft(blockId) ?? "").includes(message.text)) void putBack(blockId, message);
 }
 
 /** The files first: words sent before the tray has them would go without them. */

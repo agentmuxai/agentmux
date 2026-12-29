@@ -83,6 +83,10 @@ export async function saveUnsent({ agentId, messages }: Unsent): Promise<Returne
     };
 }
 
+function paneAgent(blockId: string): unknown {
+    return MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta?.["agentId"];
+}
+
 /** The agent in the pane of `blockId` that has a draft. */
 export function draftAgentOf(blockId: string): string | null {
     return historyAgentId(MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta);
@@ -98,6 +102,9 @@ export async function keepForLeftAgent(blockId: string, agentId: string | null, 
     const words = saved.unsaved_typed > 0 ? message.text : "";
     const files = saved.returned_files ? message.attachments : undefined;
     if (words || files) return putBackUnsent(blockId, { agentId, messages: [{ text: words, attachments: files }] });
+    // Another agent may have the pane by now: what is in its box is that one's.
+    const now = paneAgent(blockId);
+    if (now && (agentId === null || historyAgentId({ agentId: now }) !== agentId)) return;
     // The pane's own draft is read before the agent's: words still typed there would hide this one.
     const typed = getComposerDraft(blockId);
     if (typed) setComposerDraft(blockId, joinDraft(typed, message.text));

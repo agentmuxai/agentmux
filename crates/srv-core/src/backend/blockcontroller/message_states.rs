@@ -18,23 +18,25 @@ const REMEMBERED: usize = 1_000;
 
 #[derive(Default)]
 struct Told {
-    accepted: HashMap<String, bool>,
+    last: HashMap<String, MessageState>,
     order: VecDeque<String>,
 }
 
 impl Told {
-    fn note(&mut self, message_id: &str, accepted: bool) {
-        if let Some(had) = self.accepted.get_mut(message_id) {
-            // The notice that it was queued is published after the queue's lock is let go, so it can come after the
-            // one that says the agent has it. What the agent has stays so.
-            *had |= accepted;
+    fn note(&mut self, message_id: &str, state: MessageState) {
+        if let Some(had) = self.last.get_mut(message_id) {
+            // The notice that it was queued is published after the queue's lock is let go, so it can come after what
+            // became of the message. That stays.
+            if state != MessageState::Starting {
+                *had = state;
+            }
             return;
         }
-        self.accepted.insert(message_id.to_string(), accepted);
+        self.last.insert(message_id.to_string(), state);
         self.order.push_back(message_id.to_string());
         if self.order.len() > REMEMBERED {
             if let Some(oldest) = self.order.pop_front() {
-                self.accepted.remove(&oldest);
+                self.last.remove(&oldest);
             }
         }
     }
@@ -48,18 +50,23 @@ fn told() -> MutexGuard<'static, Told> {
 
 /// The event that says so is about to be published.
 pub(super) fn note_accepted(message_id: &str) {
-    told().note(message_id, true);
+    told().note(message_id, MessageState::Accepted);
 }
 
 /// As [`note_accepted`], for a message that is put in a queue.
 pub(super) fn note_queued(message_id: &str) {
-    told().note(message_id, false);
+    told().note(message_id, MessageState::Starting);
+}
+
+/// The message was taken from its queue to be put back in a message box or the agent's draft.
+pub fn note_returned(message_id: &str) {
+    told().note(message_id, MessageState::Returned);
 }
 
 /// The person took the message back: srv has it no more, and the agent never will.
 pub fn forget(message_id: &str) {
     let mut told = told();
-    if told.accepted.remove(message_id).is_some() {
+    if told.last.remove(message_id).is_some() {
         told.order.retain(|id| id != message_id);
     }
 }
@@ -72,11 +79,7 @@ pub fn message_state(block_id: &str, message_id: &str) -> MessageState {
     if let Some(ahead) = ahead {
         return MessageState::Waiting { ahead };
     }
-    match told().accepted.get(message_id) {
-        Some(true) => MessageState::Accepted,
-        Some(false) => MessageState::Starting,
-        None => MessageState::Unknown,
-    }
+    told().last.get(message_id).cloned().unwrap_or(MessageState::Unknown)
 }
 
 #[cfg(test)]
@@ -91,6 +94,11 @@ mod tests {
         assert_eq!(state(), MessageState::Starting, "off its queue, and the agent has not taken it yet");
         forget("states-1");
         assert_eq!(state(), MessageState::Unknown, "taken back");
+        note_queued("states-1");
+        note_returned("states-1");
+        assert_eq!(state(), MessageState::Returned);
+        note_queued("states-1");
+        assert_eq!(state(), MessageState::Returned, "a late queued notice does not put it back in the queue");
         note_accepted("states-1");
         assert_eq!(state(), MessageState::Accepted);
         note_queued("states-1");
@@ -101,10 +109,10 @@ mod tests {
     fn only_the_latest_are_remembered() {
         let mut told = Told::default();
         for n in 0..=REMEMBERED {
-            told.note(&n.to_string(), true);
-            told.note(&n.to_string(), true);
+            told.note(&n.to_string(), MessageState::Accepted);
+            told.note(&n.to_string(), MessageState::Accepted);
         }
-        assert_eq!((told.accepted.len(), told.order.len()), (REMEMBERED, REMEMBERED));
-        assert!(!told.accepted.contains_key("0") && told.accepted.contains_key(&REMEMBERED.to_string()));
+        assert_eq!((told.last.len(), told.order.len()), (REMEMBERED, REMEMBERED));
+        assert!(!told.last.contains_key("0") && told.last.contains_key(&REMEMBERED.to_string()));
     }
 }

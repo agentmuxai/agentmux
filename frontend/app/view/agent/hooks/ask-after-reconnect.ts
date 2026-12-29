@@ -27,6 +27,8 @@ interface Pane {
     /** The agent has it. */
     accepted: (id: string) => void;
     waiting: (id: string, ahead: number) => void;
+    /** srv took it from its queue and put it back in a message box itself. */
+    returned: (message: PendingMessage) => void;
     /** srv knows nothing of it: it may have reached the agent before srv restarted, or not. */
     unconfirmed: (message: PendingMessage) => void;
 }
@@ -83,6 +85,7 @@ function settle(pane: Pane, asked: PendingMessage[], states: MessageState[], las
         const state = states[at];
         if (state?.kind === "accepted") pane.accepted(id);
         else if (state?.kind === "waiting") pane.waiting(id, state.ahead);
+        else if (state?.kind === "returned") pane.returned(message);
         // One that does not wait in a queue is settled by its own timer (`settleDeliveredWithoutEvent`).
         else if (!message.waiting) continue;
         else if (state?.kind === "starting" && !last) onItsWay = true;

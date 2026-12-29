@@ -25,7 +25,7 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import type { Accessor } from "solid-js";
 import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
-import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
+import { giveBackUnconfirmed, takeReturned } from "../failure/unconfirmed-send";
 import { noteSrvHas, noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
@@ -183,6 +183,12 @@ function askAfterReconnect(
         // As the settle fallback: the turn may be over by now.
         accepted: (id) => accept(id, false),
         waiting: (id, ahead) => opts.model.dispatchPane({ type: "PendingMessageWaiting", id, ahead }),
+        returned: (message) => {
+            // Not `Rejected`, after which what sends by itself would send it again: it is in a box or a draft now.
+            opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });
+            opts.onPendingLeft?.();
+            takeReturned(opts.blockId, message);
+        },
         unconfirmed: (message) => {
             // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
             opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });

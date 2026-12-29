@@ -92,6 +92,8 @@ impl Leaving {
                 std::mem::take(&mut m.kept)
             })
             .unwrap_or_default();
+        // Each is on its way to a message box: the window that shows it as waiting may ask.
+        kept.iter().filter_map(|(id, _)| id.as_deref()).for_each(blockcontroller::message_states::note_returned);
         kept.into_iter().map(|(_, typed)| typed).collect()
     }
 

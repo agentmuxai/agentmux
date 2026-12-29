@@ -18,12 +18,16 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+vi.mock("@/app/store/mos", async (original) => ({
+    ...(await original<typeof import("@/app/store/mos")>()),
+    getMuxObjectAtom: () => () => ({ meta }),
+}));
 
 import { __resetAllSlots as resetDoc } from "@/app/store/agent-document-store";
 import { registerPane, unregisterPane } from "@/app/store/agent-pane-registration";
 import { __resetAllSlots as resetPane } from "@/app/store/agent-pane-state-store";
 import { refusedSendOf } from "../failure/refused-send";
-import { getComposerDraft } from "../reload-persistence";
+import { getComposerDraft, setComposerDraft } from "../reload-persistence";
 import { useAgentCommands } from "./useAgentCommands";
 
 const BLOCK = "left-agent";
@@ -54,6 +58,7 @@ afterEach(() => {
     unregisterPane(BLOCK);
     resetDoc();
     resetPane();
+    setComposerDraft(BLOCK, "");
 });
 
 async function refusedAfter(send: () => Promise<void>, change: () => void): Promise<void> {
@@ -76,4 +81,16 @@ it("is the draft of the agent it was typed to, and nothing for the next one to s
 it("is not kept twice when it was a Retry: the conversation holds it", async () => {
     await refusedAfter(() => commands.sendWithState("sent before", [], false, true), () => (meta = {}));
     expect(hub.drafts.size).toBe(0);
+});
+
+it("stays out of the box of the agent that has the pane by then, where something is typed", async () => {
+    await refusedAfter(
+        () => commands.sendWithState("words for the first"),
+        () => {
+            meta = { agentId: "agent-2" };
+            setComposerDraft(BLOCK, "typed to the second");
+        }
+    );
+    expect([...hub.drafts]).toEqual([["agent-1", "words for the first"]]);
+    expect(getComposerDraft(BLOCK)).toBe("typed to the second");
 });

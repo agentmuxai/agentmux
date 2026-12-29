@@ -193,6 +193,24 @@ describe("a waiting message over a reconnect", () => {
         resetRefusedAnswersForTests();
     });
 
+    it.each([
+        ["", "next thing"],
+        ["next thing", "next thing"],
+        ["half a thought", "half a thought\n\nnext thing"],
+    ])("takes back once one that srv has put back itself, with %j in the box", async (before, after) => {
+        // Its own id: an earlier test leaves "m1" followed.
+        waits("r1", "next thing", 0);
+        setComposerDraft(BLOCK, before);
+        hub.states.mockResolvedValue({ states: [{ kind: "returned" }] });
+        reconnect();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(listed()).toEqual([]);
+        expect(getComposerDraft(BLOCK)).toBe(after);
+        expect(model.state.failure).toBeNull();
+        expect(hub.agentInput).not.toHaveBeenCalled();
+        expect(hub.states).toHaveBeenCalledTimes(1);
+    });
+
     it("asks nothing when nothing waits", async () => {
         reconnect();
         await vi.advanceTimersByTimeAsync(60_000);
