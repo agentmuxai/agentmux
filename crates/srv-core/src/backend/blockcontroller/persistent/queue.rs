@@ -124,6 +124,7 @@ impl PersistentSubprocessController {
             )
         } else {
             inner.spawning_in_progress = true;
+            inner.stop_watch.starts += 1;
             let own_seq = skip_if_seq_queued.unwrap_or_else(|| inner.take_next_message_seq());
             inner
                 .pending_send_messages
@@ -388,6 +389,7 @@ impl PersistentSubprocessController {
         let inner_arc = Arc::clone(&self.inner);
         let block_id = self.block_id.clone();
         let self_ref = self.self_ref.lock().unwrap().clone().unwrap_or_default();
+        let starts = self.inner.lock().unwrap().stop_watch.starts;
         tokio::spawn(async move {
             // The message `spawn_process` already seeded synchronously
             // into the retry batch in `inner.resume` (before this task even
@@ -455,11 +457,8 @@ impl PersistentSubprocessController {
                         drop(inner);
                         continue;
                     }
-                    let stalled = inner.stdin_tx.is_none() && !inner.pending_send_messages.is_empty();
-                    if !(stalled && allow_fallback_respawn) {
-                        claim.release(&mut inner);
-                    }
-                    break stalled;
+                    let left = inner.stdin_tx.is_none() && !inner.pending_send_messages.is_empty();
+                    break claim.end(&mut inner, starts, allow_fallback_respawn, left);
                 };
                 let QueuedMessage { seq, json_str, already_persisted, record } = queued;
                 let delivered_copy = json_str.clone();
@@ -486,16 +485,16 @@ impl PersistentSubprocessController {
                     // The channel's gone, so no send from here will ever
                     // succeed again — put the message back (rather than
                     // silently discarding it) for a future spawn to pick
-                    // up. Same claim-retention rule as above.
+                    // up, unless a stop has ended the queue it was in.
+                    // Same claim-retention rule as above.
                     let mut inner = inner_arc.lock().unwrap();
                     inner.drain_send_in_flight = false;
                     inner.sent.not_sent(&line);
-                    inner.pending_send_messages.push_front(QueuedMessage { seq, json_str, already_persisted, record });
-                    let stalled = !inner.pending_send_messages.is_empty();
-                    if !(stalled && allow_fallback_respawn) {
-                        claim.release(&mut inner);
+                    if seq > inner.stop_watch.last_before_stop {
+                        inner.pending_send_messages.push_front(QueuedMessage { seq, json_str, already_persisted, record });
                     }
-                    break stalled;
+                    let left = !inner.pending_send_messages.is_empty();
+                    break claim.end(&mut inner, starts, allow_fallback_respawn, left);
                 }
                 // codex P1 on PR #2360 (sixth review pass, round 5): track
                 // every message actually handed to this process's stdin

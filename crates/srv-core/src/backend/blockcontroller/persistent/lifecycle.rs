@@ -191,7 +191,16 @@ impl PersistentSubprocessController {
         } else {
             Vec::new()
         };
-        (inner.kill_tx.take(), drained)
+        let kill_tx = if config_restart { inner.kill_tx.take() } else { Self::take_kill_locked(inner) };
+        (kill_tx, drained)
+    }
+
+    /// To end the process for good: what is queued by now goes with it (`end_queue_with_process`).
+    pub(super) fn take_kill_locked(inner: &mut PersistentInner) -> Option<tokio::sync::oneshot::Sender<KillRequest>> {
+        if inner.kill_tx.is_some() {
+            inner.stop_watch.last_before_stop = inner.next_message_seq;
+        }
+        inner.kill_tx.take()
     }
 
     pub fn session_id(&self) -> Option<String> {
@@ -584,7 +593,7 @@ impl PersistentSubprocessController {
             }
             // A deferred runtime-config restart must not respawn the agent this hands away.
             inner.config_restart_generation = None;
-            inner.kill_tx.take()
+            Self::take_kill_locked(&mut inner)
         };
         tracing::info!(block_id = %self.block_id, "agent_admission.takeover: handing this agent to another instance");
         match kill {

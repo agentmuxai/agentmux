@@ -1207,7 +1207,7 @@ impl PersistentSubprocessController {
     /// Kill the current CLI process after its lease was lost — the holder
     /// stops rather than racing the new one (spec §4.3).
     pub(super) fn stop_after_lease_loss(inner: &Arc<Mutex<PersistentInner>>, block_id: &str, why: &str) {
-        let kill = inner.lock().unwrap().kill_tx.take();
+        let kill = Self::take_kill_locked(&mut inner.lock().unwrap());
         tracing::error!(block_id, why, "agent_admission.fenced: stopping this pane's CLI process");
         if let Some(tx) = kill {
             let _ = tx.send(KillRequest::Force);

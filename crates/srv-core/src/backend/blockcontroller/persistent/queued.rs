@@ -114,7 +114,34 @@ pub(super) enum QueueDrainClaim {
     RetryFlush,
 }
 
+impl PersistentInner {
+    /// The process is ending because it was asked to: what was queued when a stop asked goes with it, and so does the claim it was
+    /// started under. What was sent since waits for the next start (a restart ends no queue), and a claim on that start is not
+    /// this process's to release.
+    pub(super) fn end_queue_with_process(&mut self) {
+        let last = self.stop_watch.last_before_stop;
+        self.pending_send_messages.retain(|m| m.seq > last);
+        if !self.stop_watch.next_start_claimed() {
+            self.spawning_in_progress = false;
+        }
+    }
+}
+
 impl QueueDrainClaim {
+    /// The drain that began when `starts` starts had been claimed is over, with messages `left` and no process to give them to, or
+    /// none. Whether its caller has something to do about those: with `respawns` it starts a process for them and keeps the
+    /// claim. Nothing, when a message has claimed the next start or a restart is due: that one delivers them.
+    pub(super) fn end(self, inner: &mut PersistentInner, starts: u64, respawns: bool, left: bool) -> bool {
+        if self == QueueDrainClaim::SpawnClaim && inner.stop_watch.starts != starts {
+            return false;
+        }
+        let left = left && inner.config_restart_generation.is_none();
+        if !(left && respawns) {
+            self.release(inner);
+        }
+        left
+    }
+
     pub(super) fn release(self, inner: &mut PersistentInner) {
         match self {
             QueueDrainClaim::SpawnClaim => inner.spawning_in_progress = false,

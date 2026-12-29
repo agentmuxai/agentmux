@@ -395,6 +395,11 @@ pub(super) const STOPPED_WHILE_STARTING: &str = "a stop or a replacement landed 
 pub(super) struct StopWatch {
     stops: u64,
     claimed_at: Option<u64>,
+    /// How many starts a message or an eager resume has claimed, and how many when the current process was installed.
+    pub(super) starts: u64,
+    starts_at_install: u64,
+    /// The last message that was queued when a process was last asked to go, by its number.
+    pub(super) last_before_stop: u64,
 }
 
 impl StopWatch {
@@ -402,8 +407,18 @@ impl StopWatch {
         self.stops += 1;
     }
 
+    pub(super) fn installed(&mut self) {
+        self.starts_at_install = self.starts;
+    }
+
+    /// The start after the current process, which is still leaving, is claimed.
+    pub(super) fn next_start_claimed(&self) -> bool {
+        self.starts != self.starts_at_install
+    }
+
     /// Records the count as it stands now, at the claim of an eager resume's spawn.
     pub(super) fn claim(&mut self) {
+        self.starts += 1;
         self.claimed_at = Some(self.stops);
     }
 

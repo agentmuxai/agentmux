@@ -736,9 +736,7 @@ impl ProcessWaiter {
             {
                 let mut inner = self.inner.lock().unwrap();
                 inner.stdin_tx = None; // drops the sender → stdin writer exits → stdin closes
-                // reagentx P0 on PR #2360 (sixth review pass,
-                // round 10): must clear pending_send_messages/
-                // spawning_in_progress in this SAME lock
+                // The queue and the process's claim end in this SAME lock
                 // acquisition as stdin_tx, not only later
                 // (after child.wait()/the 5s timeout below).
                 // During that window,
@@ -756,8 +754,7 @@ impl ProcessWaiter {
                 // resolves), only this graceful one, since it
                 // specifically needs stdin_tx gone early to
                 // trigger EOF.
-                inner.pending_send_messages.clear();
-                inner.spawning_in_progress = false;
+                inner.end_queue_with_process();
             }
             // Wait until the caller's deadline (a close shares
             // one deadline across every agent it stops — spec
@@ -830,15 +827,16 @@ impl ProcessWaiter {
         // still queued, treat that as a stall, and hand off to
         // `respawn_once_for_leftover_queue` — silently
         // reviving the agent moments after the user explicitly
-        // stopped it. Clearing the queue AND releasing the
+        // stopped it. Ending the queue AND the process's
         // claim here means that same check instead sees an
         // empty queue and just concludes normally, with no
-        // fallback respawn triggered. Gated the same way as
+        // fallback respawn triggered. A message sent since the
+        // process was asked to go has a claim of its own on the
+        // next start, and stays. Gated the same way as
         // the process state — a NEWER generation's own claim/queue must
         // never be cleared by this stale one's cleanup.
         if is_current_generation {
-            inner.pending_send_messages.clear();
-            inner.spawning_in_progress = false;
+            inner.end_queue_with_process();
             PersistentSubprocessController::set_status(&mut inner, STATUS_DONE);
         }
         // This kill was a deferred config restart of THIS

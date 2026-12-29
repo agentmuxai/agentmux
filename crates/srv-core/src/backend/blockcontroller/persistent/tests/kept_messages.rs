@@ -56,8 +56,8 @@ impl Pane {
         Pane { c, dir }
     }
 
-    fn type_in(&self, text: &str) {
-        let config = PersistentSpawnConfig {
+    fn config(&self) -> PersistentSpawnConfig {
+        PersistentSpawnConfig {
             cli_command: "node".into(),
             cli_args: ["stub.js", "log"].map(|name| self.dir.path().join(name).to_string_lossy().into()).to_vec(),
             working_dir: String::new(),
@@ -66,13 +66,44 @@ impl Pane {
             resume_flag: "--resume".into(),
             session_id: String::new(),
             message_id: None,
-        };
-        self.c.send_message(format!("{}1]\n{text}", crate::backend::reactive::sanitize::USER_MARK_HEAD), config).unwrap();
+        }
+    }
+
+    fn type_in(&self, text: &str) {
+        self.c.send_message(format!("{}1]\n{text}", crate::backend::reactive::sanitize::USER_MARK_HEAD), self.config()).unwrap();
     }
 
     /// Every message the stub was given, over all its processes.
     fn heard(&self) -> Vec<String> {
         std::fs::read_to_string(self.dir.path().join("log")).unwrap_or_default().lines().map(str::to_string).collect()
+    }
+
+    /// A message takes the next start, as `send_message` does before it prepares the process, and waits.
+    fn claim(&self, text: &str) -> u64 {
+        let line = crate::backend::attachments::prompt::claude_user_line(text.to_string(), Vec::new());
+        match self.c.decide_send_action(&line, None) {
+            SendAction::BecomeSpawner { own_seq } => own_seq,
+            _ => panic!("{text} does not start a process"),
+        }
+    }
+
+    /// Ends the process, for good or for a new model; its stdin is closed and it is still there.
+    async fn leaving(&self, restart: bool) {
+        if restart {
+            let mut inner = self.c.inner.lock().unwrap();
+            inner.restart_pending = true;
+            inner.config_restart_generation = Some(inner.spawn_generation);
+            drop(inner);
+            self.c.stop_for_config_restart();
+        } else {
+            self.c.stop_process(false).unwrap();
+        }
+        until("stdin to be closed", || self.c.inner.lock().unwrap().stdin_tx.is_none()).await;
+        assert!(self.c.inner.lock().unwrap().current_pid.is_some(), "the old one is still leaving");
+    }
+
+    async fn gone(&self) {
+        until("the process to be gone", || self.c.inner.lock().unwrap().current_pid.is_none()).await;
     }
 
     async fn given(&self, all: &[&str]) {
@@ -107,4 +138,43 @@ async fn shut_down_does_not_give_back_what_the_process_began_with_at_the_last_mo
     p.given(&["late", "second"]).await;
     p.given(&["late", "second", "third"]).await;
     assert_eq!(p.shut_down().await, ["third"]);
+}
+
+/// It claims the next start while the old process leaves, and that one ends before the new one is there.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_sent_while_the_old_process_leaves_is_given_to_the_next_one_once_and_in_order() {
+    for restart in [true, false] {
+        let p = Pane::new();
+        p.given(&["work"]).await;
+        p.leaving(restart).await;
+        let own_seq = p.claim("first");
+        assert!(matches!(p.c.decide_send_action(&crate::backend::attachments::prompt::claude_user_line("next".into(), Vec::new()), None), SendAction::Queued));
+        p.gone().await;
+        assert!(p.c.inner.lock().unwrap().spawning_in_progress, "restart {restart}: nobody else may start one");
+        p.c.spawn_process(p.config(), None).unwrap();
+        p.c.release_spawn_claim_and_drain_queue(true, p.config(), own_seq);
+        until("both to be given", || p.heard().len() >= 3).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(p.heard(), ["work", "first", "next"], "restart {restart}");
+        let inner = p.c.inner.lock().unwrap();
+        assert!(!inner.spawning_in_progress && inner.pending_send_messages.is_empty(), "restart {restart}: the claim is released");
+    }
+}
+
+/// Only what is sent after the stop waits for the next start; the restart for a new model ends no queue.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_ends_the_queue_it_finds_and_a_new_model_does_not() {
+    for (restart, left) in [(true, 2), (false, 1)] {
+        let p = Pane::new();
+        p.given(&["work"]).await;
+        {
+            let mut inner = p.c.inner.lock().unwrap();
+            let seq = inner.take_next_message_seq();
+            inner.pending_send_messages.push_back(QueuedMessage::already_persisted(seq, "queued before".into()));
+        }
+        p.leaving(restart).await;
+        p.claim("after");
+        p.gone().await;
+        assert_eq!(p.c.inner.lock().unwrap().pending_send_messages.len(), left, "restart {restart}");
+    }
 }
