@@ -871,6 +871,7 @@ async fn two_unlocks_start_the_waiting_agents_in_turn_and_an_exit_between_two_ke
 async fn an_agent_two_start_up_paths_came_to_waits_once() {
     let _alone = alone_with_the_list().await;
     let state = test_state();
+    crate::backend::vault::seal::store_test_key();
     start_with_the_keyring_locked();
 
     lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: "ag-both".into(), block_id: "no-such-block".into(), was_running: true });
