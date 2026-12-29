@@ -359,7 +359,8 @@ impl PersistentSubprocessController {
     }
 
     /// The drain's send of one message, kept until the CLI began with it when it says who it is from. The line back if the process is gone.
-    async fn send_from_queue(inner: &Mutex<PersistentInner>, tx: &mpsc::Sender<String>, line: &str, record: Option<&RecordOrigin>, seq: u64, block_id: &str) -> Result<(), String> {
+    async fn send_from_queue((inner, health): (&Mutex<PersistentInner>, &TurnActivityTracker), tx: &mpsc::Sender<String>, line: &str, record: Option<&RecordOrigin>, seq: u64, block_id: &str) -> Result<(), String> {
+        health.note_queued_write(record.map(|record| record.origin.turn_origin()));
         let line = {
             let mut inner = inner.lock().unwrap();
             inner.drain_send_in_flight = true;
@@ -393,7 +394,7 @@ impl PersistentSubprocessController {
             "a retry flush never respawns — see this function's doc comment"
         );
         let inner_arc = Arc::clone(&self.inner);
-        let block_id = self.block_id.clone();
+        let (block_id, health) = (self.block_id.clone(), Arc::clone(&self.health_monitor));
         let self_ref = self.self_ref.lock().unwrap().clone().unwrap_or_default();
         let starts = self.inner.lock().unwrap().stop_watch.starts;
         tokio::spawn(async move {
@@ -483,7 +484,7 @@ impl PersistentSubprocessController {
                 // exit-handling can `.take()` the confirmed retry batch
                 // in the gap between a successful send and this task
                 // getting back around to recording it there).
-                if let Err(line) = Self::send_from_queue(&inner_arc, &tx, &json_str, record.as_ref(), seq, &block_id).await {
+                if let Err(line) = Self::send_from_queue((&inner_arc, &health), &tx, &json_str, record.as_ref(), seq, &block_id).await {
                     tracing::warn!(
                         block_id = %block_id,
                         "failed to deliver a queued message — receiver dropped, process likely exited"
