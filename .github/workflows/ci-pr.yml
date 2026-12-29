@@ -672,7 +672,10 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          CI_PHASE: test
+          # Outside the merge queue the server half's tests run on the `rust-linux-tests` runners, so here they are only
+          # packed for them.
+          CI_PHASE: ${{ matrix.half == 'server' && needs.changes.outputs.queue != 'true' && 'archive' || 'test' }}
+          CI_ARCHIVE_FILE: ${{ runner.temp }}/nextest-linux.tar.zst
           CI_QUEUE_HALF: ${{ matrix.half }}
           CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 120 || 1200 }}
           CI_ATTEMPT2_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 90 || 1200 }}
@@ -711,12 +714,6 @@ jobs:
           path: ${{ runner.temp }}/resource-trace.log
           retention-days: 7
           if-no-files-found: ignore
-      # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs
-      # the same four).
-      - name: cargo test --doc (CEF-free crates)
-        if: matrix.half == 'core' && needs.changes.outputs.queue != 'true'
-        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
-
       # frontend/types/rpc/*.ts is generated from the Rust request/response
       # types by ts-rs. This turns the audit's "keep in sync with the
       # agentmux-srv RPC" comments into a build failure, for the commands
@@ -750,6 +747,139 @@ jobs:
       - name: ts-rs parses every serde attribute
         if: matrix.os == 'ubuntu-latest'
         run: node scripts/check-tsrs-serde-warnings.mjs --log "$RUNNER_TEMP/nextest-build.log"
+
+      - uses: actions/upload-artifact@v4
+        id: upload_nextest_linux_archive
+        if: matrix.os == 'ubuntu-latest' && matrix.half == 'server' && needs.changes.outputs.queue != 'true'
+        continue-on-error: true
+        with:
+          name: nextest-linux-archive
+          path: ${{ runner.temp }}/nextest-linux.tar.zst
+          # Only this run's test runners read it.
+          retention-days: 1
+          compression-level: 0
+      - name: Wait before retrying uploading nextest-linux-archive
+        if: steps.upload_nextest_linux_archive.outcome == 'failure'
+        shell: bash
+        run: sleep 10
+      - name: Retry uploading nextest-linux-archive
+        uses: actions/upload-artifact@v4
+        if: steps.upload_nextest_linux_archive.outcome == 'failure'
+        with:
+          overwrite: true
+          name: nextest-linux-archive
+          path: ${{ runner.temp }}/nextest-linux.tar.zst
+          # Only this run's test runners read it.
+          retention-days: 1
+          compression-level: 0
+
+  # The server half's tests (every program's unit tests and the integration tests), built once by the `rust` job's
+  # server leg and run here in three parts. nextest numbers the tests in one fixed order, so the three are disjoint and
+  # together are all of them. Required, like the leg that builds them.
+  rust-linux-tests:
+    name: nextest (ubuntu-latest, server ${{ matrix.shard }}/3)
+    needs: [changes, rust]
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && needs.rust.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Install build deps
+        timeout-minutes: 20
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextest-linux-archive
+          path: ${{ runner.temp }}/nextest-archive
+      # A debug build of some dependencies reads their files from the cargo registry source folder it was compiled
+      # from, and nothing is compiled here.
+      - name: Fetch the crate sources the tests read at run time
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      # Unpacked into the checkout: the integration tests spawn the crates' binaries by the absolute path the building
+      # runner compiled into them, and this runner's checkout has the same path.
+      - name: cargo nextest (server half, one third)
+        timeout-minutes: 20
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-archive/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/3
+
+  # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs the same
+  # four). Their own job, beside the test builds instead of after one of them.
+  rust-doctests:
+    name: doctests (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Install build deps
+        timeout-minutes: 20
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev tmux
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The `rust` job's cache, which a push to main saves; this job only reads it.
+          shared-key: rust
+          save-if: false
+      - name: cargo test --doc (CEF-free crates)
+        run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
 
   # macOS compile check, non-blocking for now (PLAN_MACOS_COMPILE_GATE_2026_10_09.md
   # phase 1): `cargo check --tests` on the same CEF-free crates as the `rust`
@@ -2157,7 +2287,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, frontend, demo, advisories, cef-windows, browser-look]
+    needs: [changes, docs, docs-index, rust, rust-linux-tests, rust-doctests, frontend, demo, advisories, cef-windows, browser-look]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15

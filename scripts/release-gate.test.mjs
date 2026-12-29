@@ -414,8 +414,9 @@ describe("release-core.yml: the suite", () => {
         }
     });
 
-    it("the suite's commands are the ones of ci-pr.yml's `rust` job", () => {
-        const ci = jobsOf(workflow("ci-pr.yml")).rust;
+    it("the suite's commands are the ones of ci-pr.yml's Rust jobs", () => {
+        const jobs = jobsOf(workflow("ci-pr.yml"));
+        const ci = jobs.rust;
         const suite = core.suite;
         const steps = [
             "Free disk and add swap (Linux)",
@@ -428,7 +429,8 @@ describe("release-core.yml: the suite", () => {
             "ts-rs parses every serde attribute",
         ];
         for (const name of steps) {
-            const theirs = runOf(ci, name);
+            // The doctests have a job of their own on a pull request.
+            const theirs = runOf(name.startsWith("cargo test --doc") ? jobs["rust-doctests"] : ci, name);
             expect(theirs, `ci-pr.yml has '${name}'`).toBeDefined();
             expect(runOf(suite, name), `release-core.yml's suite runs the same '${name}'`).toBe(theirs);
         }

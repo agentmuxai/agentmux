@@ -7,6 +7,9 @@
 #   scripts/ci-nextest-run.sh              run it: the build and the tests
 #   scripts/ci-nextest-run.sh --attempt    one attempt, run by the orchestrator below
 #
+# CI_PHASE=archive is the test phase of a leg whose tests run elsewhere: it makes and checks the generated RPC types here,
+# then packs the built test binaries into CI_ARCHIVE_FILE for the runners that each run a share of them.
+#
 # CI_PHASE=build compiles what the tests need and CI_PHASE=test runs them, as two steps of one job (ci-pr.yml): a runner
 # that stops answering leaves no log, but the job keeps the names and times of the steps it finished, so they say which
 # half it was lost in. Each call has its own attempts and time limits. The test phase compiles nothing, and adds to the
@@ -365,7 +368,7 @@ attempt() {
         server) targets=(--bins --test '*' --examples) ;;
         core) targets=(--lib) ;;
     esac
-    if [ "$phase" != test ]; then
+    if [ "$phase" != test ] && [ "$phase" != archive ]; then
         # shellcheck disable=SC2086
         CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs "${targets[@]}" 2>&1 | tee -a "$BUILD_LOG" || return $?
         # The libraries' leg builds no program, and one of the server core's tests (mcp_selftest) runs the built wrapper.
@@ -384,6 +387,11 @@ attempt() {
     # shellcheck disable=SC2086
     cargo nextest run --profile ci $pkgs "${targets[@]}" -E 'test(export_bindings)' 2>&1 | tee -a "$BUILD_LOG" || return $?
     bash "${CI_BINDINGS_CHECK:-$(dirname "$SELF")/check-rpc-bindings.sh}" --check-only 2>&1 | tee -a "$BUILD_LOG" || return $?
+    if [ "$phase" = archive ]; then
+        # shellcheck disable=SC2086
+        cargo nextest archive $pkgs "${targets[@]}" --archive-file "${CI_ARCHIVE_FILE:?}" 2>&1 | tee -a "$BUILD_LOG"
+        return $?
+    fi
     # shellcheck disable=SC2086
     cargo nextest run --profile ci $pkgs "${targets[@]}" 2>&1 | tee -a "$BUILD_LOG"
 }
@@ -428,9 +436,9 @@ main() {
     case "${CI_PHASE:-}" in
         "" | build) : > "$TRACE" && : > "$BUILD_LOG" ;;
         # The build phase's trace and log stay: the ts-rs check after the tests reads the build's warnings from the log.
-        test) echo "[phase] test" >> "$TRACE" ;;
+        test | archive) echo "[phase] $CI_PHASE" >> "$TRACE" ;;
         *)
-            echo "::error::CI_PHASE is build, test or unset, not '$CI_PHASE'"
+            echo "::error::CI_PHASE is build, test, archive or unset, not '$CI_PHASE'"
             return 2
             ;;
     esac
