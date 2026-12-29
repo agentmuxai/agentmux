@@ -71,13 +71,13 @@ export function useQuestionAnswers(s: QuestionState) {
             })
             .join("\n");
         // Control-protocol answers map, keyed by each question's TEXT (not header).
-        // Free-text "Other" wins; multiSelect → label array; else single label.
+        // multiSelect → an array: the picked labels, then free-text "Other". Single choice: "Other" wins, else the label.
         const answers_map: Record<string, string | string[]> = {};
         r.questions.forEach((q, i) => {
             const st = s.state()[i] ?? { selected: [], other: "" };
             const other = st.other.trim();
-            if (other) answers_map[q.question] = other;
-            else if (q.multiSelect) answers_map[q.question] = st.selected;
+            if (q.multiSelect) answers_map[q.question] = other ? [...st.selected, other] : st.selected;
+            else if (other) answers_map[q.question] = other;
             else answers_map[q.question] = st.selected[0] ?? "";
         });
         return {
