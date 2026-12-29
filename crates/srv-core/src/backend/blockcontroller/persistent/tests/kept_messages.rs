@@ -200,25 +200,37 @@ async fn a_new_model_does_not_let_the_old_process_begin_with_what_waits() {
 
 /// Between an answer and its start on what waits the pane reads as idle, and a forced restart would replace the controller,
 /// with what it holds: with anything held the process is restarted in this one instead. With nothing held it is replaced.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_restart_between_turns_keeps_what_the_process_still_holds() {
-    for (first, queued_too, kept) in [("hold", false, true), ("end-begun", true, true), ("end-begun", false, false)] {
-        let p = Pane::new();
-        p.given(&[first]).await;
-        p.type_in("second");
-        until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
-        if queued_too {
-            // As the process reads it: the stub drops a line that is no message.
-            queue(&p.c, &crate::backend::attachments::prompt::claude_user_line("queued".into(), Vec::new()));
-        }
-        assert_eq!(p.c.request_restart_when_idle(), kept, "{first} {queued_too}");
-        if !kept {
-            continue;
-        }
-        p.gone().await;
-        let next = if queued_too { "queued" } else { "second" };
-        assert_eq!(p.heard_after("third", 4).await, [first, "second", next, "third"], "{first}");
+async fn restart_between_turns(first: &str, queued_too: bool, kept: bool) {
+    let p = Pane::new();
+    p.given(&[first]).await;
+    p.type_in("second");
+    until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
+    if queued_too {
+        // As the process reads it: the stub drops a line that is no message.
+        queue(&p.c, &crate::backend::attachments::prompt::claude_user_line("queued".into(), Vec::new()));
     }
+    assert_eq!(p.c.request_restart_when_idle(), kept, "restarted in place");
+    if !kept {
+        return;
+    }
+    p.gone().await;
+    let next = if queued_too { "queued" } else { "second" };
+    assert_eq!(p.heard_after("third", 4).await, [first, "second", next, "third"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_between_turns_keeps_what_the_process_has_not_begun_with() {
+    restart_between_turns("hold", false, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_between_turns_keeps_what_waits_to_be_written() {
+    restart_between_turns("end-begun", true, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_between_turns_with_nothing_held_is_left_to_a_replacement() {
+    restart_between_turns("end-begun", false, false).await;
 }
 
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.
