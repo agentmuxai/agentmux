@@ -109,3 +109,16 @@ fn a_message_the_agent_takes_ends_the_waiting() {
     assert_eq!(refusal(&agent, "pane"), None);
     given(&agent, &next_for(&agent).unwrap());
 }
+
+/// A message ended here, on purpose, says so: its copy on disk goes with it (`reactive::queued_copy`).
+#[test]
+fn a_message_dropped_on_purpose_says_so() {
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let agent = format!("uid-{}", uuid::Uuid::new_v4());
+    let (copy, ticket) = QueuedCopy::new();
+    let mut message = WaitingOther { expires_at_ms: Some(50), ..from_agent("for a minute") };
+    message.origin.copy = copy;
+    carry(&agent, vec![message], 0);
+    assert_eq!(take_expired(&agent, 100).len(), 1);
+    assert_eq!(ticket.end(), Some(QueuedEnd::Discarded));
+}
