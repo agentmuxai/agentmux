@@ -136,13 +136,28 @@ describe("an agent's Vault requests as cards in its pane", () => {
         try {
             fireEvent.click(deny);
             await vi.advanceTimersByTimeAsync(5_000);
-            expect(screen.getByTestId("pane-request-dock").textContent).toContain("No answer to Deny yet, so it may still go ahead.");
+            // With the buttons, which stay on screen; the text above them scrolls.
+            const line = screen.getByText(/No answer to Deny yet, so it may still go ahead\./);
+            expect(line.closest(".vault-request-card-actions")).not.toBeNull();
             fireEvent.click(screen.getByRole("button", { name: "Deny" }));
             await vi.advanceTimersByTimeAsync(0);
             expect(calls("answer_use")).toHaveLength(2);
         } finally {
             vi.useRealTimers();
         }
+    });
+
+    it("says a Deny that failed at once did not go through, and to press again", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        vault.mockImplementationOnce(async () => {
+            throw new Error("the server closed the connection");
+        });
+        fireEvent.click(deny);
+        const line = await screen.findByText("Deny didn't go through. Press it again. (the server closed the connection)");
+        expect(line.closest(".vault-request-card-actions")).not.toBeNull();
     });
 
     it("says an ID entry waits for a yes, with no countdown", async () => {

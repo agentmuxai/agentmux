@@ -104,7 +104,8 @@
         padding-bottom: var(--space-1);
     }
 
-    > :first-child {
+    // Deny, apart from the yeses.
+    > button:first-of-type {
         margin-inline-end: auto;
     }
 
@@ -139,7 +140,7 @@
         width: 100%;
     }
 
-    .vault-request-card-actions:has(.vault-use-allow > .ui-button + .ui-button) > :first-child {
+    .vault-request-card-actions:has(.vault-use-allow > .ui-button + .ui-button) > button:first-of-type {
         margin-inline-end: 0;
     }
 
@@ -176,5 +177,5 @@
 
 .vault-row-asks-failed {
     flex-basis: 100%;
-    color: var(--error-color);
+    color: var(--error-text-color);
 }

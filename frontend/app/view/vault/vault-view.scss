@@ -553,9 +553,15 @@
     align-items: center;
     gap: var(--space-2);
 
-    > :first-child {
+    // Deny, apart from the yeses.
+    > button:first-of-type {
         margin-inline-end: auto;
     }
+}
+
+// Why an answer did not get through: a line of its own above the buttons.
+.vault-use-answer-error {
+    flex-basis: 100%;
 }
 
 // A button that names a site or an agent ("Always on shop.example.com") wraps in a narrow pane, whole,

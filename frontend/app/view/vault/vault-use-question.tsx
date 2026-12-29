@@ -13,6 +13,7 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
+import { reasonText } from "@/app/util/error-code";
 import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
 import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
@@ -290,6 +291,11 @@ function holdOnActivity(u: UseRequest): () => void {
     };
 }
 
+/** What a Deny that did not get through leaves on screen: the countdown goes on, so it says to press again. */
+function denyLostLine(e: unknown): string {
+    return isNoAnswer(e) ? t("vaultDeny.noAnswer") : t("vaultDeny.failed", { reason: reasonText(e) });
+}
+
 /** The person's answer to `u` as it is being given: the decision, and the value
  *  they type when no entry holds it yet (spec §6.5). `done` runs once it is
  *  answered, here or elsewhere (another window, or the agent gave up). */
@@ -309,6 +315,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
     });
     const decide = async (decision: UseDecision) => {
         setBusy(true);
+        setError(null);
         try {
             const sent = answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
             // Only a Deny races the countdown; the host would wait for a hung srv longer than it lasts.
@@ -324,7 +331,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(isNoAnswer(e) ? t("vaultDeny.noAnswer") : message);
+            setError(decision === "deny" ? denyLostLine(e) : message);
             setBusy(false);
         }
     };
@@ -498,13 +505,14 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                 </Show>
                 <p class="warden-manager-dim">{promptNote(u)}</p>
                 <Show when={alwaysNote(u)}>{(note) => <p class="warden-manager-dim">{note()}</p>}</Show>
+            </props.Body>
+            <props.Actions>
+                {/* With the buttons, which stay on screen: at the end of the text above it would be out of sight in a pane. */}
                 <Show when={a.error()}>
-                    <div class="warden-manager-error" role="alert">
+                    <div class="warden-manager-error vault-use-answer-error" role="alert">
                         {a.error()}
                     </div>
                 </Show>
-            </props.Body>
-            <props.Actions>
                 <Button tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
                     {t(u.agent_typed ? "vault.use.typed.dontSave" : "vault.use.deny")}
                 </Button>
