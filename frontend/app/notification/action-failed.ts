@@ -18,3 +18,11 @@ export function sayActionFailed(title: string, reason: unknown): void {
         expiration: Date.now() + SHOWN_MS,
     });
 }
+
+/** For a start or an open that resolves to why it was refused, or to nothing. */
+export function sayIfRefused(title: string, asked: Promise<string | undefined>): void {
+    void asked.then(
+        (why) => why && sayActionFailed(title, why),
+        (e) => sayActionFailed(title, e)
+    );
+}

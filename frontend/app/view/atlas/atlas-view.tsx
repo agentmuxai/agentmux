@@ -49,6 +49,7 @@ import { NodeTasksList, TaskCount } from "./atlas-node-tasks-view";
 import type { AtlasWork, NodeTasks } from "./atlas-work";
 import { useAtlasTasks, useAtlasWork } from "./atlas-work-store";
 import { t } from "@/app/i18n/i18n";
+import { sayIfRefused } from "@/app/notification/action-failed";
 import "./atlas.scss";
 
 // Built when drawn, so a change of language shows.
@@ -172,13 +173,17 @@ function StoppedChip(props: { agents: { agent: AtlasAgent; host: string }[] }): 
                                 <Show when={agent.runtimeId}>
                                     <Button
                                         density="compact"
-                                        onClick={() => openAgentInActiveTab({ agent_id: agent.runtimeId!, name: agent.name })}
+                                        onClick={() =>
+                                            sayIfRefused(t("openFailed.named", { name: agent.name }), openAgentInActiveTab({ agent_id: agent.runtimeId!, name: agent.name }))
+                                        }
                                     >
                                         {t("atlas.open")}
                                     </Button>
                                     <Button
                                         density="compact"
-                                        onClick={() => startAgent({ agent_id: agent.runtimeId!, name: agent.name })}
+                                        onClick={() =>
+                                            sayIfRefused(t("startFailed.named", { name: agent.name }), startAgent({ agent_id: agent.runtimeId!, name: agent.name }))
+                                        }
                                     >
                                         {t("atlas.start")}
                                     </Button>
@@ -266,7 +271,7 @@ function Card(props: {
                         density="compact"
                         onClick={() => {
                             if (a().blockId) void revealBlock(a().blockId!, { source: "atlas" });
-                            else void openAgentInActiveTab({ agent_id: a().runtimeId!, name: a().name });
+                            else sayIfRefused(t("openFailed.named", { name: a().name }), openAgentInActiveTab({ agent_id: a().runtimeId!, name: a().name }));
                         }}
                     >
                         {t("atlas.open")}
