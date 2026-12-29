@@ -32,8 +32,8 @@ const POLL_FRESH_SECS: u64 = 90;
 const LOOKUPS_PER_PASS: usize = 32;
 const AGENTS_PER_PASS: usize = 8;
 const ROWS_PER_AGENT: usize = 16;
-/// Endings read in one pass: well past what waits, so senders that are not running don't hide the others.
-const ENDS_PER_PASS: usize = 1000;
+/// Endings read of one sender in one pass: well past what one note names.
+const ENDS_PER_SENDER: usize = 1000;
 /// Refusals by a peer that has the agent, before a held message is dropped (as for a local agent).
 const MAX_REFUSALS: i64 = 20;
 
@@ -453,7 +453,7 @@ fn ends_note(named: &[PeerEnd], more: usize) -> String {
 /// each pass holds the note again if it was lost. One that is not running now is told at a later pass.
 async fn tell_ends(state: &AppState) {
     let mstore = state.mstore.clone();
-    let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_PASS)).await.ok().and_then(Result::ok).unwrap_or_default();
+    let ends = tokio::task::spawn_blocking(move || mstore.jekt_peer_ends_untold(ENDS_PER_SENDER)).await.ok().and_then(Result::ok).unwrap_or_default();
     let mut by_sender: std::collections::BTreeMap<String, Vec<PeerEnd>> = Default::default();
     for end in ends {
         by_sender.entry(end.from.clone()).or_default().push(end);

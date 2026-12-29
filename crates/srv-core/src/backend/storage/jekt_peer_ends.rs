@@ -55,12 +55,17 @@ impl Store {
         Ok(())
     }
 
-    /// Endings whose sender has not been told, the oldest first, at most `limit`.
-    pub fn jekt_peer_ends_untold(&self, limit: usize) -> Result<Vec<PeerEnd>, StoreError> {
+    /// Endings whose sender has not been told, the oldest first, at most `per_sender` of each sender's: a sender that never takes
+    /// another turn hides no other sender's.
+    pub fn jekt_peer_ends_untold(&self, per_sender: usize) -> Result<Vec<PeerEnd>, StoreError> {
         let conn = self.conn().lock().unwrap();
         conn.execute_batch(SCHEMA)?;
-        let mut stmt = conn.prepare("SELECT request_id, from_agent, to_agent, state, at_ms FROM db_jekt_peer_ends WHERE told = 0 ORDER BY at_ms LIMIT ?1")?;
-        let rows = stmt.query_map(params![i64::try_from(limit).unwrap_or(i64::MAX)], |r| {
+        let mut stmt = conn.prepare(
+            "SELECT request_id, from_agent, to_agent, state, at_ms FROM
+                (SELECT *, ROW_NUMBER() OVER (PARTITION BY from_agent ORDER BY at_ms) AS nth FROM db_jekt_peer_ends WHERE told = 0)
+              WHERE nth <= ?1 ORDER BY at_ms",
+        )?;
+        let rows = stmt.query_map(params![i64::try_from(per_sender).unwrap_or(i64::MAX)], |r| {
             Ok(PeerEnd { request_id: r.get(0)?, from: r.get(1)?, to: r.get(2)?, state: r.get(3)?, at_ms: r.get(4)? })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
