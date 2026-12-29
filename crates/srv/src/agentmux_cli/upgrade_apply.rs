@@ -233,9 +233,20 @@ fn wait_for_version(host: &dyn Host, plan: &Plan, waits: &Waits, limit: Duration
     })
 }
 
-/// `path` as a command the person can type.
-fn as_typed(path: &str, _windows: bool) -> String {
-    path.to_string()
+/// `path` as a command the person can type: quoted, so a space in it doesn't split it. On Windows it is written for
+/// PowerShell, which runs a quoted path with `&` and reads each of its single quotes (the typographic ones too) as two.
+fn as_typed(path: &str, windows: bool) -> String {
+    if !windows {
+        return format!("'{}'", path.replace('\'', r"'\''"));
+    }
+    let mut quoted = String::new();
+    for c in path.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    format!("& '{quoted}'")
 }
 
 /// Start the version that ran before again and wait for it to answer. `Err` says how to start it, once it has not.
@@ -244,12 +255,14 @@ fn start_old_again(plan: &Plan, host: &dyn Host, waits: &Waits) -> Result<(), St
         return Ok(());
     }
     // The command is found through `current`, which may be gone when it could not be made again (Windows).
-    let command = if current_target(&plan.base).as_deref() == Some(plan.from.as_str()) {
-        "agentmux".to_string()
+    let how = if current_target(&plan.base).as_deref() == Some(plan.from.as_str()) {
+        "`agentmux start`".to_string()
     } else {
-        plan.base.join(&plan.from).join("bin").join(program_name()).display().to_string()
+        let program = plan.base.join(&plan.from).join("bin").join(program_name());
+        let shell = if cfg!(windows) { " in PowerShell" } else { "" };
+        format!("`{} start`{shell}", as_typed(&program.display().to_string(), cfg!(windows)))
     };
-    Err(format!("{} did not answer when it was started again: run `{command} start`", plan.from))
+    Err(format!("{} did not answer when it was started again: run {how}", plan.from))
 }
 
 /// The sequence: wait for the server to leave, switch, restart, watch, and roll back when the new version does not
