@@ -186,6 +186,31 @@ fn also_one_with_a_shell_between_the_agent_and_the_wrapper() {
     call.command_ends();
 }
 
+/// Where the CLI has no shell prefix, the hook puts the wrapper into the command and tells it how long the agent waits.
+fn as_the_hook_rewrites(command: &str, waits: &str) -> String {
+    use base64::Engine as _;
+    let command = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(command);
+    format!("sh -c '\"$WRAPPER\" exec --tool-id=toolu_rewritten --b64-cmd={command} {waits}; :'")
+}
+
+#[test]
+fn also_one_the_hook_rewrote() {
+    let how = as_the_hook_rewrites(BEATS, "--waited-for-ms=300000");
+    let mut call = Call::start("rewritten", WAITED_FOR, BEATS, &how, "wait", |cli| cli);
+    call.runs(true);
+    call.stop_the_cli();
+    call.command_ends();
+}
+
+#[test]
+fn a_rewritten_call_in_the_background_goes_on() {
+    let how = as_the_hook_rewrites(BEATS, "--waited-for-ms=300000 --declared-background");
+    let mut call = Call::start("rewritten-background", WAITED_FOR, BEATS, &how, "wait", |cli| cli);
+    call.runs(false);
+    call.stop_the_cli();
+    call.command_goes_on();
+}
+
 #[test]
 fn the_command_is_asked_first_and_can_clean_up() {
     let command = format!("trap \"echo bye > said; exit\" TERM; {BEATS}");

@@ -366,7 +366,7 @@ pub(crate) async fn run_command(mut args: Args, command: String) -> Result<(Stri
                 &ToolChunk::Terminal {
                     tool_id: args.tool_id.clone(),
                     exit_code: status,
-                    timestamp: now_ms(),
+                    timestamp: crate::hold::ended_at_ms(),
                 },
             )
             .await;
@@ -1055,10 +1055,9 @@ pub(crate) async fn run_via_pipes(
     let idle_watcher = tokio::spawn(crate::idle_gate::watch(last_activity.clone(), child_pid, idle_timeout, idle_tx));
 
     // Same Ok/Err distinction as run_via_pty's select (reagent P1 follow-up):
-    // idle_rx resolving with Err just means pty_reader_loop-equivalent
-    // cleanup dropped it without signaling (not applicable on this path
-    // directly, but kept for structural symmetry and defensiveness) — not
-    // a real signal either way.
+    // idle_rx resolving with Err just means it was dropped without signaling
+    // (not applicable on this path directly, but kept for structural symmetry
+    // and defensiveness) — not a real signal either way.
     let mut idle_killed = false;
     let exit_code: i32 = tokio::select! {
         res = child.wait() => {
@@ -1100,6 +1099,7 @@ pub(crate) async fn run_via_pipes(
         }
     };
 
+    crate::hold::shell_ended();
     // Reader tasks: bound-JOIN, never `.abort()`. Empirically, aborting a
     // task that's inside `tokio::time::timeout(_, AsyncRead::read(..))` on
     // a just-killed child's Windows pipe leaves something in a state that

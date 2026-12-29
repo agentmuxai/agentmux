@@ -129,7 +129,7 @@
 186 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::move_zone
 139 crates/srv-core/src/backend/attachments/extract.rs::rtf_text
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
-115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
+114 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
 130 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process

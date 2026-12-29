@@ -11,6 +11,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{hello, machine, make_pairing, post, remote, sid, TURN};
+use crate::backend::blockcontroller::waiting_others;
+use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation};
 use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{RpcContext, RpcMessage};
@@ -20,6 +22,7 @@ use crate::backend::storage::wan_identity::WanIdentityStore;
 use crate::server::lan_gate::jekt::still_stands;
 use crate::server::lan_gate::people::{person_of, shared_with};
 use crate::server::lan_pairing::ops;
+use crate::server::leaving_pane::{self, Leaving};
 use crate::server::people::{COMMAND_PEOPLE_GET, COMMAND_PEOPLE_GRANT, COMMAND_PEOPLE_LIST, COMMAND_PEOPLE_REMOVE, COMMAND_PEOPLE_REVOKE, COMMAND_PEOPLE_SHARED};
 use crate::server::AppState;
 
@@ -64,6 +67,31 @@ async fn a_person_paired_here_is_on_the_people_page_and_leaves_it_on_unpair() {
     assert!(listed(&state, PAT), "the page's own store holds them");
     ops::end(&state, &id, "me").unwrap();
     assert!(!listed(&state, PAT));
+}
+
+/// Their message came while the agent goes to another pane, where it would be given it (`server::leaving_pane`).
+#[tokio::test]
+async fn what_someone_sent_to_an_agent_on_its_way_is_dropped_on_unpair_and_on_remove() {
+    let _turn = TURN.lock().await;
+    let (state, _d, _wan) = install();
+    for (n, remove) in [(186, false), (187, true)] {
+        let (id, _) = make_pairing(&state, Relation::Other, n, PAT).await;
+        let (agent, pane) = (format!("uid-{id}"), format!("pane-{id}"));
+        let leaving = Leaving::start(&agent, &pane, "new-pane");
+        for (person, text) in [(Some(PAT), "theirs"), (Some(KIT), "another's"), (None, "ours")] {
+            let mut from = MessageOrigin::from_sender("an-agent");
+            from.person = person.map(|id| OriginPerson { id: id.to_string(), name: "Name".to_string(), relation: OriginRelation::Other });
+            assert!(leaving_pane::keep(&pane, text, &from, &[], None, false));
+        }
+        if remove {
+            call(&state, COMMAND_PEOPLE_REMOVE, json!({ "person_id": PAT })).await.unwrap();
+        } else {
+            ops::end(&state, &id, "me").unwrap();
+        }
+        leaving.hand_over(Vec::new(), |_| ());
+        let goes_along = std::iter::from_fn(|| waiting_others::next_for(&agent).inspect(|m| { waiting_others::given(&agent, m); }));
+        assert_eq!(goes_along.map(|m| m.text).collect::<Vec<_>>(), ["another's", "ours"], "remove: {remove}");
+    }
 }
 
 #[tokio::test]
