@@ -54,7 +54,8 @@ export function useComposerRestore(
             const el = textarea();
             if (!el) return;
             if (!returned) {
-                set(joinDraft(el.value, restored));
+                // Typed again while it was kept: once is enough.
+                if (el.value.trim() !== restored.trim()) set(joinDraft(el.value, restored));
                 el.focus();
                 return;
             }

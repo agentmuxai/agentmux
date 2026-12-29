@@ -101,6 +101,7 @@ interface AgentComposerStripProps {
     address?: AddressControl;
     /** The user name the linked account's provider reports in place of an address: the hover says it. */
     userName?: string;
+    keyRejected?: { name: string; service: string } | null;
     /** A container agent: its sign-in is checked when a turn starts, so `authStatus` stays "unknown"
      *  and the chip still shows the account (when known and switchable). */
     signInCheckedLater?: boolean;

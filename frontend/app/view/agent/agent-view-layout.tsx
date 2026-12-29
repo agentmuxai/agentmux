@@ -345,7 +345,8 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             model={getRuntimeConfig(found.block()?.meta).model ?? ""}
             lastCompaction={latestCompaction(paneModel.document())}
             lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
-            authStatus={turn.loginStatus()}
+            authStatus={failure.unavailable.rejectedKey() ? "unauthenticated" : turn.loginStatus()}
+            keyRejected={failure.unavailable.rejectedKey()}
             authEmail={account.authEmail()}
             address={account.address?.()} userName={account.userName?.()}
             runIdentity={account.runIdentity?.()}
@@ -434,6 +435,7 @@ function AgentViewBottom({ v }: { v: AgentViewParts }): JSX.Element {
 
             <AgentComposerRegion
                 commands={commands} offline={failure.offline}
+                rejectedKey={failure.unavailable.rejectedKey}
                 model={model}
                 agentName={found.agentName}
                 onTyping={() => late.scrollToBottom?.("typing")}

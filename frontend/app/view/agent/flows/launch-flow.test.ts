@@ -982,7 +982,7 @@ describe("boundAccountDir", () => {
             status: "valid",
         });
         const bound = await boundAccountDir("agent-1", "claude");
-        expect(bound).toEqual({ accountId: "acct-key-1", key: true, keyValid: true });
+        expect(bound).toEqual({ accountId: "acct-key-1", key: true, keyValid: true, keyService: "anthropic" });
     });
 
     it("returns key: true and keyValid: false for an invalid or expired API key account", async () => {
@@ -994,7 +994,7 @@ describe("boundAccountDir", () => {
             status: "invalid",
         });
         const bound = await boundAccountDir("agent-1", "claude");
-        expect(bound).toEqual({ accountId: "acct-key-2", key: true, keyValid: false });
+        expect(bound).toEqual({ accountId: "acct-key-2", key: true, keyValid: false, keyService: "anthropic" });
     });
 
     it("starts nothing on an invalid key: the pane is marked and says the key was rejected", async () => {
@@ -1023,7 +1023,7 @@ describe("boundAccountDir", () => {
         expect(phases).not.toContain("first-login");
         expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
         expect(authConfirmed).toBe(false);
-        expect(notices.map((n) => n.text).join(" ")).toMatch(/key was rejected.*Connectors/);
+        expect(notices.map((n) => n.text).join(" ")).toMatch(/The Anthropic API key was rejected.*Connectors/);
         expect(hub.setMeta).toHaveBeenCalledWith(
             expect.anything(),
             expect.objectContaining({ meta: expect.objectContaining({ "agent:launch_blocked": "sign_in" }) }),
@@ -1056,7 +1056,7 @@ describe("boundAccountDir", () => {
         expect(phases).not.toContain("first-login");
         expect(notices.filter((n) => /sign in|log in/i.test(n.text))).toHaveLength(0);
         expect(authConfirmed).toBe(false);
-        expect(notices.map((n) => n.text).join(" ")).toMatch(/key was rejected.*Connectors/);
+        expect(notices.map((n) => n.text).join(" ")).toMatch(/The Anthropic API key was rejected.*Connectors/);
         expect(hub.setMeta).toHaveBeenCalledWith(
             expect.anything(),
             expect.objectContaining({ meta: expect.objectContaining({ "agent:launch_blocked": "sign_in" }) }),

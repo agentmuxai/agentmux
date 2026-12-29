@@ -13,6 +13,7 @@ import {
     money,
     layoutZoom,
     panelTier,
+    rejectedKeyOf,
     resolveUnavailable,
     splitActions,
     windowWords,
@@ -744,10 +745,33 @@ describe("a spend cap on a harness whose requests nothing can refuse", () => {
 describe("a rejected API key", () => {
     it("says the key was rejected and offers Connectors, not a sign-in", () => {
         const state = resolveUnavailable(
-            facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "Work key", status: "invalid", key: true } })
+            facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "Work key", status: "invalid", keyService: "anthropic" } })
         );
         expect(state?.title).toBe("Key rejected");
         expect(state?.detail).toContain("Replace it in Connectors");
         expect(state?.primary).toBe("open_accounts");
+    });
+
+    const keyed = (keyService: string, status = "invalid") => ({ linked: true, label: "Demo key", status, keyService });
+
+    it("names who issued the key, never the harness", () => {
+        for (const [service, issuer] of [["anthropic", "Anthropic"], ["openai", "OpenAI"]]) {
+            const state = resolveUnavailable(facts({ provider: "Claude Code", runtime: { state: "signed_out" }, account: keyed(service) }));
+            expect(state?.sentence).toContain(`The ${issuer} API key was rejected`);
+            expect(state?.detail).toContain(`${issuer} refused`);
+            expect(`${state?.sentence} ${state?.detail}`).not.toContain("Claude Code");
+        }
+    });
+
+    it("says the same of a key still stored as good that a turn was refused on", () => {
+        const refused = facts({ verdict: "active", failure: { code: "auth", title: "Authentication failed", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        expect(resolveUnavailable(refused)?.title).toBe("Key rejected");
+        expect(rejectedKeyOf(refused)).toEqual({ name: "Demo key", service: "Anthropic" });
+    });
+
+    it("keeps a signed-out sign-in's own words", () => {
+        const oauth = facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "a@example.invalid", status: "valid" } });
+        expect(resolveUnavailable(oauth)?.title).toBe("Signed out");
+        expect(rejectedKeyOf(oauth)).toBeNull();
     });
 });

@@ -20,6 +20,7 @@
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
+import { keyServiceLabel } from "../flows/login-key-label";
 import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
@@ -111,7 +112,7 @@ export interface UnavailableFacts {
         resetsAt?: number;
     } | null;
     /** The identity account linked for this agent's provider, if any. */
-    account: { linked: boolean; label?: string; status?: string; key?: boolean } | null;
+    account: { linked: boolean; label?: string; status?: string; keyService?: string } | null;
     /** The pane's launch says the provider is not signed in (`loginStatus() === "unauthenticated"`). */
     signedOut: boolean;
     /** Other signed-in accounts this agent could switch to. */
@@ -316,6 +317,22 @@ function notStarted(f: UnavailableFacts): boolean {
     return f.verdict === "active" && f.failure?.code === "auth" && nothingRefused(f.failure);
 }
 
+/** The account is an API key the provider refused: marked so, or refused on a turn. A key is replaced, never signed in again. */
+function keyRejected(kind: UnavailableKind, f: UnavailableFacts): boolean {
+    if (!f.account?.keyService) return false;
+    if (kind === "sign_in_expired") return true;
+    return kind === "signed_out" && f.failure?.code === "auth" && !nothingRefused(f.failure);
+}
+
+/** Who issued the key, as a person says it ("Anthropic"), never the harness that runs on it. */
+const keyIssuer = (f: UnavailableFacts): string => keyServiceLabel(f.account?.keyService ?? "");
+
+/** The key that stops this pane, or null: what the composer chip and the composer go by, the same rule as the panel. */
+export function rejectedKeyOf(f: UnavailableFacts): { name: string; service: string } | null {
+    const kind = resolveUnavailable(f)?.kind ?? "none";
+    return keyRejected(kind, f) ? { name: f.account?.label ?? "", service: keyIssuer(f) } : null;
+}
+
 function containerSuffix(f: UnavailableFacts): string | undefined {
     return f.containerOrHeadless ? t("unavailable.sentence.containerSignIn") : undefined;
 }
@@ -335,10 +352,11 @@ function sentenceFor(kind: Exclude<UnavailableKind, "none">, f: UnavailableFacts
             };
         case "sign_in_expired":
             return {
-                sentence: t(f.account?.key ? "unavailable.sentence.keyRejected" : "unavailable.sentence.signInExpired", { provider }),
+                sentence: keyRejected(kind, f) ? t("unavailable.sentence.keyRejected", { provider: keyIssuer(f) }) : t("unavailable.sentence.signInExpired", { provider }),
                 suffix: containerSuffix(f),
             };
         case "signed_out":
+            if (keyRejected(kind, f)) return { sentence: t("unavailable.sentence.keyRejected", { provider: keyIssuer(f) }), suffix: containerSuffix(f) };
             return {
                 sentence: t(notStarted(f) ? "unavailable.sentence.notSignedIn" : "unavailable.sentence.signedOut", { provider }),
                 suffix: containerSuffix(f),
@@ -469,14 +487,14 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
         };
     }
     // A key is not signed in again: it is replaced, in Connectors.
-    if (kind === "sign_in_expired" && f.account?.key) {
+    if (keyRejected(kind, f)) {
         return {
             tone: "warning",
             sigil: "🔑",
             title: t("unavailable.title.keyRejected"),
             primary: "open_accounts",
             secondaries: [...useAccount, "details", "dismiss"],
-            detail: t("unavailable.detail.keyRejected", { provider: f.provider }),
+            detail: t("unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
             codeLine: codeLineOf(failure),
             dismissible: true,
             dismissKey: `key_rejected:${failure?.at ?? ""}`,

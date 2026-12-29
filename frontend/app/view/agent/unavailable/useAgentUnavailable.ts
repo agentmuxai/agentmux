@@ -39,7 +39,6 @@ import { resolveProviderAlias, type ProviderDefinition } from "../providers";
 import { accountsCanAddAnother } from "../providers/add-another-account";
 import { ENV_CONTENT_TYPE } from "../agent-env";
 import { googleAccountKind } from "../failure/google-account-kind";
-import { isKeyAccount } from "../failure/key-accounts";
 import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { waitsForKeyring } from "./keyring-wait";
 import { cloudProjectEnv, isCloudProjectId, routeChosenByHand, withCloudProject } from "./cloud-project";
@@ -59,6 +58,7 @@ import {
     isAbsorbedFailure,
     isBlockingKind,
     isDismissed,
+    rejectedKeyOf,
     resolveUnavailable,
     STARTER_QUOTA_TITLE,
     type AgentUnavailableView,
@@ -134,6 +134,8 @@ export interface UseAgentUnavailableResult {
     rawKind: () => UnavailableKind;
     /** True while the panel owns the failure record (auth / usage_limit / route_refused). */
     absorbedRow: () => boolean;
+    /** The rejected API key that stops this pane, dismissed panel or not. */
+    rejectedKey: () => { name: string; service: string } | null;
 }
 
 /** Whether the in-app sign-in can add an account for this agent's provider. */
@@ -220,7 +222,7 @@ function readFacts(args: {
                   resetsAt: runtime.resets_at,
               }
             : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
-        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status, key: isKeyAccount(account) } : { linked: false },
+        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status, keyService: account.kind === "api_key" ? account.provider : undefined } : { linked: false },
         signedOut: opts.signedOut(),
         candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
         bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
@@ -735,5 +737,6 @@ export function useAgentUnavailable(opts: UseAgentUnavailableOptions): UseAgentU
         return buildView(opts, d, { startBusy, expanded, copyState, refused, cloud, turnRunning: !!facts().turnRunning }, acts);
     });
 
-    return { view, rawKind, absorbedRow };
+    const rejectedKey = createMemo(() => rejectedKeyOf(facts()), null, { equals: (a, b) => a?.name === b?.name && a?.service === b?.service });
+    return { view, rawKind, absorbedRow, rejectedKey };
 }

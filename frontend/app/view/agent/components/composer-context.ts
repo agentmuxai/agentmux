@@ -17,6 +17,8 @@ import type { Recalled } from "../hooks/recall-waiting";
 export interface ComposerCallbacks {
     /** `attachments`: ready images from the tray, in order (may be empty). */
     onSendMessage?: (message: string, attachments?: AttachmentRef[]) => void | Promise<void>;
+    /** Why `message` must not be sent now. It stays in the box. */
+    sendHeld?: (message: string) => string | undefined;
     /**
      * Called when the user types in the composer. Used to tell the document
      * view to scroll to the latest content so the composer input is visually

@@ -4,6 +4,7 @@
 /** Three regions of the agent pane's layout: the transcript, the view-mode popover and the composer with its slash panels. */
 
 import { Show, type Accessor, type ComponentProps, type JSX } from "solid-js";
+import { t } from "@/app/i18n/i18n";
 import type { AgentViewModel } from "../agent-model";
 import type { createAgentViewControls } from "../agent-view-controls";
 import type { JumpPhase } from "../hooks/walk-back";
@@ -114,7 +115,13 @@ export function AgentComposerRegion(props: {
     isComposerEmptyRef: (fn: () => boolean) => void;
     /** A pane over another computer's agent: it has its own composer (RemoteComposer.tsx). */
     remote?: RemotePaneSource;
+    /** The API key that stops the agent: the composer then keeps what is typed and sends nothing but commands. */
+    rejectedKey?: () => { name: string; service: string } | null;
 }): JSX.Element {
+    const sendHeld = (message: string) => {
+        const key = props.rejectedKey?.();
+        return key && !/^[!/]/.test(message.trim()) ? t("composerActions.keyRejected", { provider: key.service }) : undefined;
+    };
     return (
         <div class="agent-composer-region" data-toast-avoid>
             <Show when={props.commands.helpVisible()}>
@@ -144,6 +151,7 @@ export function AgentComposerRegion(props: {
                     <AgentFooter
                         agentName={props.agentName()}
                         onSendMessage={props.offline.submit}
+                        sendHeld={sendHeld}
                         onTyping={props.onTyping}
                         onStopAgent={props.commands.escapeOnEmptyComposer}
                         onRecallLatestQueued={props.commands.recallLatestQueued}

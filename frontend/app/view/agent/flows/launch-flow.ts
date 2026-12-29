@@ -56,6 +56,7 @@ import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import { checkCliAuth, linkedAccountFor, resolveProviderCli } from "./login-and-confirm";
 import type { CheckCliAuthResult } from "@/types/rpc/CheckCliAuthResult";
 import { isKeyAccount } from "../failure/key-accounts";
+import { keyServiceLabel } from "./login-key-label";
 import { usesOwnModelServer } from "../providers/vendor-env";
 import { registerController } from "./register-controller";
 import { markLaunchBlockedOnSignIn } from "./launch-blocked";
@@ -134,7 +135,7 @@ function plannedInstallLine(provider: Pick<ProviderDefinition, "id" | "npmPackag
 }
 
 /** The agent's bound account and that account's own auth dir, when it has one. Best-effort: a failed lookup means the generic dir. */
-export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean }> {
+export async function boundAccountDir(agentDefinitionId: string, providerId: string): Promise<{ accountId?: string; dir?: string; key?: boolean; keyValid?: boolean; keyService?: string }> {
     const accountId = await linkedAccountFor(agentDefinitionId, providerId, true);
     if (!accountId) return {};
     try {
@@ -144,7 +145,7 @@ export async function boundAccountDir(agentDefinitionId: string, providerId: str
         // `keyValid: true` means the key is working or unchecked ("valid" / "unknown"); false means known invalid or expired ("invalid" / "expired").
         if (isKeyAccount(account)) {
             const valid = account?.status !== "invalid" && account?.status !== "expired";
-            return { accountId, key: true, keyValid: valid };
+            return { accountId, key: true, keyValid: valid, keyService: account.provider };
         }
         if (account?.secret_ref?.backend === "oauth_config_dir" && account.secret_ref.dir) {
             return { accountId, dir: account.secret_ref.dir };
@@ -353,11 +354,11 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
     const boundAccount = agentDefinitionId && (provider.authType === "oauth" || provider.id === "agy") ? boundAccountDir(agentDefinitionId, provider.id) : undefined;
     const cliResolve = isContainerAgentMode(agentMode) ? undefined : beginCliResolve(blockId, provider, log), routeLookup = onModelRoute(agentDefinitionId);
     const authEnv = await opts.authEnv;
-    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, effectiveAuthEnv = authEnv;
+    let linkedAccountId: string | undefined, linkLookupDone = false, onKey = false, keyInvalid = false, keyService = "", effectiveAuthEnv = authEnv;
     if (boundAccount) {
         linkLookupDone = true;
         const bound = await boundAccount;
-        [linkedAccountId, onKey, keyInvalid] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false];
+        [linkedAccountId, onKey, keyInvalid, keyService] = [bound.accountId, !!bound.key, bound.key === true && bound.keyValid === false, bound.keyService ?? ""];
         if (bound.dir) effectiveAuthEnv = withAccountEnv(provider.id, { ...authEnv, [provider.authConfigDirEnvVar]: bound.dir }, provider.authConfigDirEnvVar);
     }
 
@@ -388,7 +389,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
             return "auth_failed";
         }
         opts.onAuthCheckResult?.(false);
-        if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify);
+        if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify, keyService);
         return finishLaunch(opts, log, setPhase, notify, true);
     }
 
@@ -409,7 +410,7 @@ export async function runLaunchFlow(opts: LaunchFlowOptions): Promise<LaunchFlow
 
     await writeCliMeta(blockId, cliResult.cli_path, effectiveAuthEnv);
 
-    if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify);
+    if (await runsOnRejectedKey(keyInvalid, provider, blockId, routeLookup)) return stopOnRejectedKey(opts, log, notify, keyService);
 
     // Phase 2: Auth Check → if not authenticated, notify and stop (the user starts login)
     setPhase({ kind: "checking-auth" });
@@ -537,9 +538,10 @@ async function stopOnRejectedKey(
     { blockId, provider, onAuthCheckResult }: LaunchFlowOptions,
     log: LaunchFlowOptions["log"],
     notify: NonNullable<LaunchFlowOptions["onNotify"]>,
+    keyService: string,
 ): Promise<LaunchFlowResult> {
     onAuthCheckResult?.(false);
-    notify(`The ${provider.displayName} API key was rejected. Replace it in Connectors › Accounts.`, "info", "sign-in");
+    notify(`The ${keyServiceLabel(keyService || provider.id)} API key was rejected. Replace it in Connectors › Accounts.`, "info", "sign-in");
     log("auth", "the linked key was rejected: nothing is started");
     await markLaunchBlockedOnSignIn(blockId);
     return "auth_failed";

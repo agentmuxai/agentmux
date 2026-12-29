@@ -24,6 +24,8 @@ export interface AccountChipProps {
     compacting?: unknown;
     address?: AddressControl;
     userName?: string;
+    /** The API key that stops the agent: the chip names it, and says it was rejected. */
+    keyRejected?: { name: string; service: string } | null;
 }
 
 /** A container agent that is signed in elsewhere still shows its account, when it is known and switchable. */
@@ -43,6 +45,7 @@ export const switchable = (props: AccountChipProps): boolean => !!props.canSwitc
 
 /** The chip's text. `cut` shortens an address, so that each form cuts it once from the whole address. */
 export function chipText(props: AccountChipProps, cut: (email: string) => string): string {
+    if (props.keyRejected) return t("composerStrip.keyRejected", { name: props.keyRejected.name });
     const email = emailOf(props);
     const unnamed = (otherwise: string) =>
         canAddAddress(props) ? addAddressLabel(props.providerId) : otherwise;
@@ -98,6 +101,7 @@ function signedInTitle(props: AccountChipProps): string {
 }
 
 export function chipTitle(props: AccountChipProps): string {
+    if (props.keyRejected) return t("composerStrip.keyRejectedWhy", { provider: props.keyRejected.service });
     if (props.authStatus !== "authenticated" && !accountKnown(props)) {
         return switchable(props) ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
     }

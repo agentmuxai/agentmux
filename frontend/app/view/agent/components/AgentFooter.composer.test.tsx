@@ -190,3 +190,25 @@ describe("paste from the right-click menu", () => {
         expect(hub.menu.mock.calls.at(-1)![2]).toBeUndefined();
     });
 });
+
+describe("while a send is held", () => {
+    it("keeps what is typed in the box and sends nothing", () => {
+        const onSendMessage = vi.fn();
+        const sendHeld = vi.fn(() => "Not sent: the key was rejected.");
+        const { ta } = setup({}, { onSendMessage, sendHeld });
+        ta.value = "Summarize the release notes.";
+        fireEvent.keyDown(ta, { key: "Enter" });
+        expect(sendHeld).toHaveBeenCalledWith("Summarize the release notes.");
+        expect(onSendMessage).not.toHaveBeenCalled();
+        expect(ta.value).toBe("Summarize the release notes.");
+    });
+
+    it("sends as usual once nothing holds it", () => {
+        const onSendMessage = vi.fn();
+        const { ta } = setup({}, { onSendMessage, sendHeld: () => undefined });
+        ta.value = "go on";
+        fireEvent.keyDown(ta, { key: "Enter" });
+        expect(onSendMessage).toHaveBeenCalledWith("go on");
+        expect(ta.value).toBe("");
+    });
+});

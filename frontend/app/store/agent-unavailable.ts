@@ -44,6 +44,8 @@ export function isProviderBusy(meta: Record<string, unknown> | null | undefined)
 
 export interface AgentUnavailable {
     reason: UnavailableReason;
+    /** Signed out because this API key was rejected: who issued it, as a person says it. */
+    key?: string;
     /** There is no sign-in to use (none yet, or one that has gone blank): no request was refused. */
     notSignedIn?: true;
     /** The route's balance stopped it, not a plan's quota: its time is only when a message may try again. */
