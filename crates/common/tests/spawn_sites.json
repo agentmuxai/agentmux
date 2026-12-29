@@ -110,6 +110,7 @@
     ["crates/launcher/src/upgrade_macos.rs", "\"/usr/bin/osascript\"", 1, "not-windows: macOS-only (osascript upgrade dialog)", null],
     ["crates/launcher/src/upgrade_macos.rs", "\"/usr/bin/true\"", 1, "not-windows: a macOS-only test starts a process that has already ended", null],
     ["crates/launcher/src/upgrade_macos.rs", "\"true\"", 1, "not-windows: cfg(unix) test (a launcher that is gone, for the upgrade's app swap)", null],
+    ["crates/launcher/src/upgrade_macos.rs", "&program", 1, "not-windows: cfg(unix) test (another AgentMux that runs from the app)", null],
     ["crates/launcher/src/upgrade_package.rs", "\"/bin/sh\"", 2, "not-windows: Linux-only (the .deb/.rpm install waiter, and its test)", null],
     ["crates/launcher/src/upgrade_package.rs", "\"sleep\"", 2, "test: unit-test or fixture code, never on a user machine", null],
     ["crates/launcher/src/upgrade_restart.rs", "launcher", 1, "no-window: calls no_window()/creation_flags in this file", null],

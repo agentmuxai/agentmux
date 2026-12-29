@@ -243,7 +243,10 @@ record_failure() {
   /bin/mkdir -p "$failure_dir" && printf '{"outcome":"failed","from":"%s","to":"%s","finished_unix":%s,"reason":"%s","starting":"old"}\n' \
     "$from" "$ver" "$(/bin/date +%s)" "$why" 2>/dev/null > "$tmp" && /bin/mv "$tmp" "$failure_dir/result.json" || say "couldn't leave the reason for the next start"
 }
-fail() { say "failed: $*; opening the AgentMux that is in place"; record_failure "$*"; mark_failed; cleanup; /usr/bin/open "$app"; exit 1; }
+# A process that runs from this app, by the path it was started with: the launcher and the windows of an AgentMux on another channel.
+runs_from_app() { /bin/ps -axww -o pid= -o args= | APP="$app/" /usr/bin/awk '{ pid = $1; sub(/^ *[0-9]+ +/, "") } index($0, ENVIRON["APP"]) == 1 { print pid; exit }'; }
+again=""
+fail() { say "failed: $*; opening the AgentMux that is in place"; record_failure "$*"; mark_failed; cleanup; /usr/bin/open $again "$app"; exit 1; }
 team_of() { /usr/bin/codesign -dv "$1" 2>&1 | /usr/bin/sed -n 's/^TeamIdentifier=//p'; }
 parent=$(/usr/bin/dirname "$app"); base=$(/usr/bin/basename "$app")
 lock="$parent/.$base.upgrade-lock"; locked=""
@@ -289,6 +292,14 @@ staging=$(/usr/bin/mktemp -d "$parent/.$base.upgrading.XXXXXX") || fail "couldn'
 /usr/bin/ditto "$new" "$staging/$base" || fail "couldn't copy the new app beside this one"
 /usr/bin/codesign --verify --deep --strict "$staging/$base" || fail "the copied app's code signature doesn't verify"
 /usr/bin/hdiutil detach -quiet "$mnt" || /usr/bin/hdiutil detach -quiet -force "$mnt"; mnt=""
+# The other AgentMux would get this version's files under it. What this channel left may take a moment to end.
+i=0
+while other=$(runs_from_app) && [ -n "$other" ]; do
+  i=$((i+1))
+  # `open` alone would only bring the one that runs to the front.
+  [ "$i" -gt 50 ] && { again="-n"; fail "another AgentMux still runs from this app (process $other). Quit it, then try again"; }
+  /bin/sleep 0.1
+done
 old_ver=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist" 2>/dev/null)
 trash="$HOME/.Trash/${base%.app} $old_ver $(/bin/date +%Y%m%d-%H%M%S).app"
 /bin/mv "$app" "$trash" || fail "couldn't move this version to the Trash"
@@ -642,5 +653,37 @@ mod tests {
         swap.run("release");
         let record = agentmux_common::desktop_upgrade::read(&swap.channel_dir).expect("a record that can be read");
         assert_eq!(record.reason, r#"the disk image holds version 'a "b" \ cd ', not 0.60.103"#);
+    }
+
+    /// Two channels can run one `.app`. The other channel's AgentMux goes on starting its window processes from the app's path,
+    /// so a swap under it hands them another version's files. Windows keeps a folder per version, and the Linux package's helper
+    /// refuses while anything runs from the install.
+    #[cfg(unix)]
+    #[test]
+    fn the_app_is_not_swapped_while_another_channel_runs_from_it() {
+        let swap = Swap::new();
+        // The other channel's AgentMux: a program of the app that keeps running.
+        let program = swap.app.join("Contents/MacOS/agentmux");
+        std::fs::copy("/bin/sleep", &program).unwrap();
+        let mut other = std::process::Command::new(&program).arg("30").spawn().unwrap();
+
+        let log = swap.run("release");
+        let in_place = swap.version_in_place();
+        other.kill().unwrap();
+        other.wait().unwrap();
+
+        assert_eq!(in_place, "0.60.102", "the app was replaced under a running AgentMux: {log}");
+        let record = agentmux_common::desktop_upgrade::read(&swap.channel_dir).expect("the reason, for the next start");
+        assert!(record.reason.starts_with(&format!("another AgentMux still runs from this app (process {})", other.id())), "{}", record.reason);
+        let left: Vec<_> = std::fs::read_dir(swap.app.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(left, ["AgentMux.app"], "nothing else is left beside the app");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_app_is_swapped_when_nothing_runs_from_it() {
+        let swap = Swap::new();
+        let log = swap.run("release");
+        assert_eq!(swap.version_in_place(), "0.60.103", "{log}");
     }
 }
