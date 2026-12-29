@@ -5,7 +5,7 @@
 
 import { t } from "@/app/i18n/i18n";
 import { pushNotification } from "@/app/store/flash-notifications";
-import { withoutErrorCode } from "@/app/util/error-code";
+import { reasonText, withoutErrorCode } from "@/app/util/error-code";
 
 /** Long enough to read a srv refusal that names a file and a line. */
 const SHOWN_MS = 12_000;
@@ -14,7 +14,7 @@ export function sayActionFailed(title: string, reason: unknown): void {
     pushNotification({
         icon: "fa-triangle-exclamation",
         title,
-        message: reason instanceof Error ? reason.message : String(reason),
+        message: reasonText(reason),
         timestamp: new Date().toISOString(),
         type: "error",
         expiration: Date.now() + SHOWN_MS,

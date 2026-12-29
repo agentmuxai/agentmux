@@ -17,6 +17,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { playShutdownPendingTone } from "@/app/notification/sound/sound-service";
 import { PaneRow } from "../components/PaneRow";
+import { createLostPresses } from "../lost-presses";
 import {
     EVENT_SHUTDOWN_PENDING,
     EVENT_SHUTDOWN_PENDING_CLEARED,
@@ -37,17 +38,28 @@ interface ShutdownPendingBannerProps {
     agentName: string;
 }
 
+/** Moves `setNow` on while a countdown shows, and chimes once at each one's last call. */
+function runCountdownClock(pending: () => PendingShutdown | null, setNow: (at: number) => void): void {
+    let lastCallFor: string | null = null;
+    const timer = setInterval(() => {
+        const p = pending();
+        if (!p) return;
+        const at = Date.now();
+        setNow(at);
+        if (p.deadline_ms - at <= LAST_CALL_MS && p.deadline_ms > at && lastCallFor !== p.request_id) {
+            lastCallFor = p.request_id;
+            playShutdownPendingTone();
+        }
+    }, 250);
+    onCleanup(() => clearInterval(timer));
+}
+
 export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.Element => {
     const [pending, setPending] = createSignal<PendingShutdown | null>(null);
     const [now, setNow] = createSignal(Date.now());
     const [keeping, setKeeping] = createSignal(false);
     const [closing, setClosing] = createSignal(false);
-    // The request whose Keep running or Close now did not get through, and the line that says so.
-    const [lost, setLost] = createSignal<{ id: string; line: string } | null>(null);
-    const lostLine = (p: PendingShutdown) => (lost()?.id === p.request_id ? ` ${lost()!.line}` : "");
-    const sayLost = (id: string, action: string, e: unknown) =>
-        setLost({ id, line: t("countdown.didNotGoThrough", { action, reason: e instanceof Error ? e.message : String(e) }) });
-    let lastCallFor: string | null = null;
+    const lost = createLostPresses();
     // Set by any live event: from then on it, not the history replay, is the
     // truth (a replay resolving after a live -cleared must not bring the
     // banner back).
@@ -90,23 +102,13 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
         },
     );
 
-    const timer = setInterval(() => {
-        const p = pending();
-        if (!p) return;
-        const at = Date.now();
-        setNow(at);
-        if (p.deadline_ms - at <= LAST_CALL_MS && p.deadline_ms > at && lastCallFor !== p.request_id) {
-            lastCallFor = p.request_id;
-            playShutdownPendingTone();
-        }
-    }, 250);
-    onCleanup(() => clearInterval(timer));
+    runCountdownClock(pending, setNow);
 
     const keep = () => {
         const p = pending();
         if (!p || keeping() || closing()) return;
         setKeeping(true);
-        setLost(null);
+        lost.clear(p.request_id);
         RpcApi.AgentShutdownKeepCommand(TabRpcClient, { blockid: props.blockId, request_id: p.request_id })
             .then((res) => {
                 // `too_late`: the shutdown has begun; the close log takes over.
@@ -115,7 +117,7 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
             .catch((e) => {
                 console.error("[shutdown] keep running failed:", e);
                 setKeeping(false);
-                sayLost(p.request_id, t("workspaceStop.keep"), e);
+                lost.say(p.request_id, t("workspaceStop.keep"), e);
             });
     };
 
@@ -123,7 +125,7 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
         const p = pending();
         if (!p || keeping() || closing()) return;
         setClosing(true);
-        setLost(null);
+        lost.clear(p.request_id);
         RpcApi.AgentShutdownNowCommand(TabRpcClient, { blockid: props.blockId, request_id: p.request_id })
             .then((res) => {
                 // `too_late`: it was kept or has begun; the cleared event settles the banner.
@@ -132,7 +134,7 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
             .catch((e) => {
                 console.error("[shutdown] close now failed:", e);
                 setClosing(false);
-                sayLost(p.request_id, p.effect === "stop" ? t("workspaceStop.stopNow") : t("shutdownPending.closeNow"), e);
+                lost.say(p.request_id, p.effect === "stop" ? t("workspaceStop.stopNow") : t("shutdownPending.closeNow"), e);
             });
     };
 
@@ -143,7 +145,7 @@ export const ShutdownPendingBanner = (props: ShutdownPendingBannerProps): JSX.El
                     operatorOnly
                     sigil="⏻"
                     accent="error"
-                    title={`${pendingTitle(p(), props.agentId, props.agentName)}. ${countdownLine(p(), secondsLeft(p(), now()))}${lostLine(p())}`}
+                    title={[`${pendingTitle(p(), props.agentId, props.agentName)}. ${countdownLine(p(), secondsLeft(p(), now()))}`, lost.line(p().request_id)].filter(Boolean).join(" ")}
                     actions={[
                         {
                             label: keeping() ? t("shutdownPending.keeping") : t("workspaceStop.keep"),

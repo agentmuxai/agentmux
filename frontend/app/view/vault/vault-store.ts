@@ -31,6 +31,7 @@ import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
 import { sayActionFailed } from "@/app/notification/action-failed";
+import { reasonText } from "@/app/util/error-code";
 
 export interface KeptSecret {
     label: string;
@@ -908,7 +909,7 @@ export async function denyAsks(uses: readonly { id: string }[], requests: readon
     const lost = outcomes.find(
         (o): o is PromiseRejectedResult => o.status === "rejected" && !/no longer waiting/i.test(errorText(o.reason))
     );
-    return lost && errorText(lost.reason);
+    return lost && reasonText(lost.reason);
 }
 
 /** Denies every use `agent` waits on and declines every entry it asked for
