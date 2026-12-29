@@ -164,6 +164,16 @@ export const heldQuestion = (blockId: string): UnsavedQuestion | undefined => as
 
 const namesOf = (held: Held): string[] => [...held.names].flatMap((name) => name() ?? []);
 
+/**
+ * Whether the pane `blockId` holds such text now: it is kept only in the view, so the view is not taken down for another
+ * tab of its pane, or for a Minimize that would move it. Reactive. An Editor's text moves with it and is not counted.
+ */
+export function holdsTypedText(blockId: string): boolean {
+    asked();
+    const held = holders.get(blockId);
+    return !!held && namesOf(held).length > 0;
+}
+
 /** How many such texts there are now, over all panes. */
 export const unsavedHeldCount = (): number => [...holders.values()].reduce((sum, held) => sum + namesOf(held).length, 0);
 
