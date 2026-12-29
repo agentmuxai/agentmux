@@ -3675,6 +3675,7 @@
     "vault.use.deadline.waiting": "Waiting for you",
     "vault.use.deadline.copyNeedsYes": "nothing is copied without a yes.",
     "vault.use.deadline.idNeedsYes": "ID and card details are never used without a yes.",
+    "vault.use.deadline.needsYes": "nothing is done without a yes.",
     "vault.use.deadline.goesAhead": "<strong>Goes ahead in {{time}}</strong> unless you deny.",
     "vault.use.askedBecause": "You're asked because {{reason}}.",
     "vault.use.askedBecauseColon": "You're asked because: {{reason}}.",

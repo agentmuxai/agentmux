@@ -427,6 +427,21 @@ describe("an agent's Vault requests as cards in its pane", () => {
         expect(calls("decline_request")).toEqual([]);
     });
 
+    it.each([
+        ["the pane's card", PANE],
+        ["the Vault pane's list", ""],
+    ])("says it needs a yes once srv stops letting an open request go ahead by itself: %s", async (_where, pane) => {
+        uses = [use({ block_id: pane, pane })];
+        await refreshVault();
+        render(() => (pane ? <PaneRequestDock blockId={PANE} /> : <VaultRequestsList onFill={vi.fn()} focused={() => undefined} />));
+        await screen.findByRole("timer");
+        // srv found it had stood still with too little of the agent's wait left for a new countdown.
+        uses = [use({ block_id: pane, pane, goes_ahead: false, deadline_ms: Date.now() + 5_000 })];
+        await refreshVault();
+        await waitFor(() => expect(screen.queryByRole("timer")).toBeNull());
+        expect(document.body.textContent).toContain("Waiting for you: nothing is done without a yes.");
+    });
+
     it("asks a request with no pane on screen in the Vault pane's list, not in any pane", async () => {
         uses = [use({ block_id: "", pane: "", entry_label: "Parked token" })];
         requests = [request({ block_id: "", pane: "", label: "Parked URL" })];
