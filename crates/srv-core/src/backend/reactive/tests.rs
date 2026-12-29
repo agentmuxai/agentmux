@@ -4395,8 +4395,8 @@ fn test_marker_reserved_name_from_wan_is_shown_as_agent_only_when_the_relay_sign
 
 /// A fleet broadcast from another computer comes under that computer's own sender name, which no agent can have. It is shown under that
 /// name, with the way to answer, as any proven sender is. The names AgentMux's own senders have are still marked when they come from afar.
-#[test]
-fn test_a_fleet_broadcast_from_another_computer_is_shown_under_its_senders_name() {
+#[tokio::test]
+async fn test_a_fleet_broadcast_from_another_computer_is_shown_under_its_senders_name() {
     use crate::backend::lan::swarm_broadcast::{broadcast_text, instance_sender_id, signed_request};
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
     let delivered: Arc<Mutex<Vec<String>>> = Arc::default();
