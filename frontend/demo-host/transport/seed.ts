@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SeatSummary } from "@/types/rpc/SeatSummary";
+import appWidgets from "../../../crates/srv-core/src/config/widgets.json";
 
 /** Invented ids and story data for the acme-web landing story. Nothing here is a real host, person, project, or fleet name. */
 export const DEMO = {
@@ -896,28 +897,38 @@ export function seedKanban(now = Date.now(), story?: DemoStoryState): Obj {
     };
 }
 
+type AppWidgetId = keyof typeof appWidgets;
+
+/** A widget's name and icon are the app's own (widgets.json), so a rename there reaches the demo. */
+export function appWidget(id: AppWidgetId): { label: string; icon: string } {
+    const { label, icon } = appWidgets[id];
+    return { label, icon };
+}
+
 /** A widget for every view the demo offers, so the bar and the "+" menu list them all. */
 export function spikeWidgets(): Record<string, Obj> {
-    const entry = (view: string, label: string, icon: string, order: number, meta: Obj = {}, extra: Obj = {}): Obj => ({
-        label,
-        icon,
-        "display:pinned": true,
-        "display:order": order,
-        blockdef: { meta: { view, ...meta } },
-        ...extra,
-    });
+    const entry = (id: AppWidgetId, view: string, order: number, meta: Obj = {}, extra: Obj = {}): [string, Obj] => [
+        id,
+        {
+            ...appWidget(id),
+            "display:pinned": true,
+            "display:order": order,
+            blockdef: { meta: { view, ...meta } },
+            ...extra,
+        },
+    ];
     const one = { singleton: true };
-    return {
-        "defwidget@agent": entry("agent", "Agent", "robot", 1, { controller: "cmd" }),
-        "defwidget@swarm": entry("swarm", "Fleet", "people-group", 2, { "swarm:groupby": "lead" }, one),
-        "defwidget@kanban": entry("kanban", "Kanban", "table-columns", 3, {}, one),
-        "defwidget@atlas": entry("atlas", "Atlas", "map", 4, {}, one),
-        "defwidget@drone": entry("drone", "Drone", "diagram-project", 5, {}, one),
-        "defwidget@memory": entry("memory", "Memory", "brain", 6),
-        "defwidget@editor": entry("editor", "Editor", "file-code", 7, { file: DEMO.editorFile }),
-        "defwidget@terminal": entry("term", "Terminal", "terminal", 8, { controller: "shell" }),
-        "defwidget@help": entry("help", "Help", "circle-question", 9, {}, one),
-    };
+    return Object.fromEntries([
+        entry("defwidget@agent", "agent", 1, { controller: "cmd" }),
+        entry("defwidget@swarm", "swarm", 2, { "swarm:groupby": "lead" }, one),
+        entry("defwidget@kanban", "kanban", 3, {}, one),
+        entry("defwidget@atlas", "atlas", 4, {}, one),
+        entry("defwidget@drone", "drone", 5, {}, one),
+        entry("defwidget@memory", "memory", 6),
+        entry("defwidget@editor", "editor", 7, { file: DEMO.editorFile }),
+        entry("defwidget@terminal", "term", 8, { controller: "shell" }),
+        entry("defwidget@help", "help", 9, {}, one),
+    ]);
 }
 
 /** Stage counts for the seeded board, so the stage/count reads also carry data. */
