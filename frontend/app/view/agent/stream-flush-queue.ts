@@ -232,6 +232,17 @@ function isTurnRelevant(model: AgentPaneModel, added: DocumentNode[], updated: D
     return (added.length > 0 || updated.length > 0 || others > 0) && !idleNoticeOnly(model, added, updated, others);
 }
 
+/** Each command's lines, in the order they came: the first, and `more` when there are others. */
+function byCommand(lines: Array<readonly [string, ToolLogChunk]>): Map<string, { chunk: ToolLogChunk; more?: ToolLogChunk[] }> {
+    const commands = new Map<string, { chunk: ToolLogChunk; more?: ToolLogChunk[] }>();
+    for (const [id, chunk] of lines) {
+        const command = commands.get(id);
+        if (command) (command.more ??= []).push(chunk);
+        else commands.set(id, { chunk });
+    }
+    return commands;
+}
+
 /** One flush's writes, in the documented order. */
 function writeBatch(
     model: AgentPaneModel,
@@ -278,16 +289,17 @@ function writeBatch(
             updatedNodes: batchUpdates,
         });
         // Tool-chunk appends after StreamFlush has committed the ToolNode.
-        for (const { toolId, chunk } of batchChunks) {
-            model.dispatchDoc({ type: "ToolChunkAppend", toolId, chunk });
+        // One append for each command, with all its lines: each append copies the row list.
+        for (const [toolId, lines] of byCommand(batchChunks.map((c) => [c.toolId, c.chunk]))) {
+            model.dispatchDoc({ type: "ToolChunkAppend", toolId, ...lines });
         }
         // Shell: create nodes first, then chunks, then exits —
         // same ordering guarantee as the tool_chunk/StreamFlush pair.
         for (const { node } of batchShellCreates) {
             model.dispatchDoc({ type: "ShellNodeCreate", node });
         }
-        for (const { shellId, chunk } of batchShellChunks) {
-            model.dispatchDoc({ type: "ShellChunkAppend", shellId, chunk });
+        for (const [shellId, lines] of byCommand(batchShellChunks.map((c) => [c.shellId, c.chunk]))) {
+            model.dispatchDoc({ type: "ShellChunkAppend", shellId, ...lines });
         }
         for (const { shellId, status, exitCode, exitedAt } of batchShellExits) {
             model.dispatchDoc({ type: "ShellStatusUpdate", shellId, status, exitCode, exitedAt });

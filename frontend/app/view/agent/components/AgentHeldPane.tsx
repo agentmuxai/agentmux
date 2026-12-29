@@ -3,6 +3,7 @@
 
 /** The stopped pane of an agent Move in created: it waits, with no process, until the person starts it. */
 import { t } from "@/app/i18n/i18n";
+import { refusalWords } from "@/app/notification/action-failed";
 import { Button } from "@/app/element/ui";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -30,7 +31,7 @@ export const AgentHeldPane = (props: { blockId: string; agentId: string; name: s
                 "agent:desired": "running",
             } as unknown as MetaType);
         } catch (e) {
-            setError(e instanceof Error ? e.message : String(e));
+            setError(refusalWords(e instanceof Error ? e.message : String(e)));
         } finally {
             setBusy(false);
         }

@@ -317,10 +317,9 @@ async fn run_way(state: &AppState, block_id: &str, origin: QuitOrigin, detail: O
     use crate::server::app_api::agent_attach::{desired_of, set_desired, DESIRED_RUNNING, DESIRED_STOPPED};
     let desired_before = state.mstore.must_get::<crate::backend::obj::Block>(block_id).ok().and_then(|b| desired_of(&b));
     set_desired(state, block_id, DESIRED_STOPPED);
-    // Before the teardown: it ends the queue, and the block the pane's held messages are stored on.
-    let typed = super::return_typed::return_waiting_typed(state, block_id);
     // 2–4. One teardown with the quit policy: releases claims, stops its
-    //      shells and shuts it down, then the block is closed.
+    //      shells, puts what waited for it in its message box and shuts it
+    //      down, then the block is closed.
     let (result, report, kept_programs) = match way {
         Way::End(policy) => {
             let (result, report) = crate::sagas::delete_block::run_with_policy(state, tab_id, block_id.to_string(), policy).await;
@@ -384,9 +383,9 @@ async fn run_way(state: &AppState, block_id: &str, origin: QuitOrigin, detail: O
         crons_targeting: crons,
         survivors,
         containers_left,
-        returned_typed: typed.saved,
-        unsaved_typed: typed.unsaved,
-        returned_files: typed.files,
+        returned_typed: report.typed.saved,
+        unsaved_typed: report.typed.unsaved,
+        returned_files: report.typed.files,
         kept_programs,
     })
 }

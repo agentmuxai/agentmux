@@ -6,9 +6,10 @@
  * heard of it: only what may safely run twice is asked for again after this.
  */
 
-/** `EC-` as the timeout's own error: the call did not get through, and srv refused nothing. */
-export const CONNECTION_LOST = "EC-LOST: the connection to AgentMux closed before the answer came";
+/** The call did not get through, and srv refused nothing. Plain words, since many places show a message as it came:
+ *  whatever needs to tell this apart asks `isConnectionLost`. */
+export const CONNECTION_LOST = "The connection to AgentMux closed before the answer came";
 
 export function isConnectionLost(error: unknown): boolean {
-    return String((error as Error)?.message ?? error).startsWith("EC-LOST");
+    return String((error as Error)?.message ?? error).startsWith(CONNECTION_LOST);
 }
