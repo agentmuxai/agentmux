@@ -13,7 +13,7 @@
  */
 
 import { isHostApp } from "@/app/init/host-detect";
-import { PANE_GONE_AFTER_MS } from "@/app/util/pane-in-window";
+import { PANE_GONE_AFTER_MS } from "@/app/util/pane-gone-delay";
 import type { TabEncoding } from "./editor-encoding";
 
 const PREFIX = "agentmux:editor-unsaved:";

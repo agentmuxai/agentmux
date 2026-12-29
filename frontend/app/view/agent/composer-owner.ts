@@ -7,7 +7,8 @@
  * agent-input-history.ts) and the files are set aside until that agent is back in this pane.
  */
 
-import { PANE_GONE_AFTER_MS, paneStillInWindow } from "@/app/util/pane-in-window";
+import { PANE_GONE_AFTER_MS } from "@/app/util/pane-gone-delay";
+import { paneStillInWindow } from "@/app/util/pane-in-window";
 import { flushAgentDraft } from "./agent-input-history";
 import { getAttachmentDraft } from "./attachments/attachment-draft";
 import { readSession, setComposerDraft, setStashedDraft, writeSession } from "./reload-persistence";

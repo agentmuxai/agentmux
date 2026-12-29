@@ -6,9 +6,6 @@
 import { workspace } from "@/app/store/global";
 import * as MOS from "@/app/store/mos";
 
-/** How long after a pane's view goes the window has heard from srv whether the pane went too. */
-export const PANE_GONE_AFTER_MS = 5000;
-
 /** Whether a window tab of this window still has the pane of `blockId`. */
 export function paneStillInWindow(blockId: string): boolean {
     const ws = workspace();
