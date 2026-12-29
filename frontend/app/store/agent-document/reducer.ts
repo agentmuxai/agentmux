@@ -627,6 +627,7 @@ function flushUpdates(
     state: AgentDocumentState,
     work: FlushWork,
     updatedNodes: DocumentNode[],
+    reopensQuestion: boolean,
 ): { updateApplied: number; updateDropped: number } {
     let updateApplied = 0;
     let updateDropped = 0;
@@ -641,7 +642,7 @@ function flushUpdates(
         if (existing.type === "markdown" && upd.type === "markdown") {
             arr[idx] = { ...existing, content: upd.content };
         } else {
-            arr[idx] = mergeReplacement(existing, upd);
+            arr[idx] = mergeReplacement(existing, upd, reopensQuestion);
         }
         updateApplied++;
     }
@@ -685,7 +686,7 @@ function onStreamFlush(
     // length) regardless of how much actually changed. task #39.
     const work: FlushWork = { next: null, indexById: state.nodeIndexById, nextIdSet: null };
     const { appendedNew, collidedAndUpdated } = flushNewNodes(state, work, command.newNodes);
-    const { updateApplied, updateDropped } = flushUpdates(state, work, command.updatedNodes);
+    const { updateApplied, updateDropped } = flushUpdates(state, work, command.updatedNodes, command.reopensQuestion === true);
 
     const next = work.next;
     if (!next) {
@@ -1226,9 +1227,10 @@ function hasNoParams(node: ToolNode): boolean {
  * replacement never carries, and AskUserQuestion's own `tool_result` echo
  * (which always eventually arrives, whether the question was answered OR
  * declined) would otherwise wholesale-clobber them since the tool has no
- * log buffer.
+ * log buffer. Only `reopensQuestion` takes them away: the pane itself says its
+ * answer or decline was not delivered, so the question is open again.
  */
-function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): DocumentNode {
+function mergeReplacement(existing: DocumentNode, replacement: DocumentNode, reopensQuestion = false): DocumentNode {
     if (existing.type !== "tool" || replacement.type !== "tool") {
         return replacement;
     }
@@ -1265,7 +1267,7 @@ function mergeReplacement(existing: DocumentNode, replacement: DocumentNode): Do
     // happens to already equal "denied".
     const existingTool = existing as ToolNode;
     replacement = withItsCall(existingTool, replacement);
-    if (existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
+    if (!reopensQuestion && existingTool.toolName === "AskUserQuestion" && existingTool.questionText != null) {
         return {
             ...(replacement as ToolNode),
             status: existingTool.status,
