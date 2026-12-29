@@ -83,6 +83,24 @@ function CompareTheCode(props: { s: PairSession; actor: PairingActor }): JSX.Ele
     );
 }
 
+/** Both computers go by one person id: what that means, and a new id for this computer where it can take one. */
+function SharedId(props: { s: PairSession; actor: PairingActor }): JSX.Element {
+    return (
+        <div class="lan-pair-shared" data-testid="lan-pair-shared-id">
+            <div class="lan-pair-note">{t("lanPairing.sharedId")}</div>
+            <Show
+                when={!props.s.new_id_blocked}
+                fallback={<div class="lan-pair-note">{props.s.new_id_blocked}</div>}
+            >
+                <Button disabled={props.actor.busy()} onClick={() => props.actor.run({ action: "new_id" })}>
+                    {t("lanPairing.useNewId")}
+                </Button>
+                <div class="lan-pair-note">{t("lanPairing.useNewIdNote")}</div>
+            </Show>
+        </div>
+    );
+}
+
 /** "My own machine" or "another person's", with what the other person said when they already did. */
 function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Element {
     // The other computer proved it holds this computer's account (the server checked a proof; the person id it announces is public and proves
@@ -108,10 +126,13 @@ function WhoseMachine(props: { s: PairSession; actor: PairingActor }): JSX.Eleme
                     <div class="lan-pair-note" data-testid="lan-pair-own-line">{t("lanPairing.myOwnLine")}</div>
                 </div>
                 <div class="lan-pair-choice">
-                    <Button disabled={props.actor.busy()} onClick={() => answer("other")}>
+                    <Button disabled={props.actor.busy() || props.s.shared_id} onClick={() => answer("other")}>
                         {t("lanPairing.anotherPersons")}
                     </Button>
                     <div class="lan-pair-note" data-testid="lan-pair-other-line">{t("lanPairing.anotherPersonsLine")}</div>
+                    <Show when={props.s.shared_id}>
+                        <SharedId s={props.s} actor={props.actor} />
+                    </Show>
                 </div>
             </div>
             <div class="lan-pair-note">{t("lanPairing.lowerAnswer")}</div>

@@ -852,3 +852,119 @@ async fn theirs_then_mine_then_theirs_again_goes_back_only_to_an_id_that_is_not_
         ops::end(&state, &id, "me").unwrap();
     }
 }
+
+/// An id smaller than any this machine makes, so a pairing of my own takes it; and one larger, so it keeps its own.
+const SMALL: &str = "loc:00000000000000000000000000000001";
+const LARGE: &str = "loc:ffffffffffffffffffffffffffffffff";
+
+fn stored(wan: &WanIdentityStore) -> String {
+    wan.lan_person_get().unwrap().unwrap().0
+}
+
+#[tokio::test]
+async fn unpairing_my_own_computer_from_either_side_gives_this_one_its_id_back() {
+    let _turn = TURN.lock().await;
+    // "peer": the other computer ended it, while this one could not be told at the time or was off.
+    for (n, by) in [(163, "me"), (164, "peer")] {
+        let (state, _d, wan, _me) = machine();
+        let mine = super::me(&state).await.unwrap().person_id;
+        let (id, _) = make_pairing(&state, Relation::Own, n, SMALL).await;
+        assert_eq!(stored(&wan), SMALL);
+        ops::end(&state, &id, by).unwrap();
+        assert_eq!(stored(&wan), mine, "{by}");
+        assert_eq!(wan.lan_person_before().unwrap(), None);
+    }
+}
+
+#[tokio::test]
+async fn the_shared_id_stays_while_another_computer_of_my_own_is_paired() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (first, _) = make_pairing(&state, Relation::Own, 165, SMALL).await;
+    let (second, _) = make_pairing(&state, Relation::Own, 166, SMALL).await;
+    ops::end(&state, &first, "me").unwrap();
+    assert_eq!(stored(&wan), SMALL);
+    ops::end(&state, &second, "me").unwrap();
+    assert_eq!(stored(&wan), mine);
+}
+
+#[tokio::test]
+async fn a_pairing_made_before_the_earlier_id_was_remembered_still_gives_it_back() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (id, _) = make_pairing(&state, Relation::Own, 167, SMALL).await;
+    wan.lan_person_before_clear().unwrap();
+    ops::end(&state, &id, "me").unwrap();
+    assert_eq!(stored(&wan), mine);
+}
+
+#[tokio::test]
+async fn an_id_that_did_not_change_does_not_change_at_unpair() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    // A stop between remembering the id and switching to the shared one leaves it remembered and unchanged.
+    wan.lan_person_before_keep(&mine).unwrap();
+    let (id, _) = make_pairing(&state, Relation::Own, 168, LARGE).await;
+    assert_eq!(stored(&wan), mine);
+    ops::end(&state, &id, "me").unwrap();
+    assert_eq!(stored(&wan), mine);
+    assert_eq!(wan.lan_person_before().unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_computer_goes_on_being_told_the_id_it_knows_this_one_by() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (id, _) = make_pairing(&state, Relation::Other, 169, "loc:pat").await;
+    wan.lan_person_set("loc:33333333333333333333333333333333", "Me").unwrap();
+    let pairing = wan.lan_pairing_get(&id).unwrap().unwrap();
+    assert_eq!(super::known_as(&state, &pairing), Some(mine));
+    // A record that names an id this computer never had is not followed.
+    let mut me = super::me(&state).await.unwrap();
+    me.person_id = "loc:99999999999999999999999999999999".into();
+    let (other, _) = make_pairing_as(&state, &me, Relation::Other, 170, "loc:kit");
+    assert_eq!(super::known_as(&state, &wan.lan_pairing_get(&other).unwrap().unwrap()), None);
+}
+
+#[tokio::test]
+async fn parted_computers_paired_again_as_two_persons_show_each_other_as_the_other() {
+    use crate::backend::chat::local_person;
+    use crate::backend::chat::wire::Ids;
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (own, _) = make_pairing(&state, Relation::Own, 171, SMALL).await;
+    ops::end(&state, &own, "me").unwrap();
+    // The other computer, which did not change, is now another person's.
+    let (theirs, _) = make_pairing(&state, Relation::Other, 171, SMALL).await;
+    let pairing = wan.lan_pairing_get(&theirs).unwrap().unwrap();
+    assert_ne!(pairing.person_id, SMALL);
+    assert_eq!(super::known_as(&state, &pairing), Some(mine.clone()));
+    let ids = Ids { me: mine.clone(), peer: pairing.person_id.clone(), peer_says: SMALL.into(), peer_is_me: false, held: wan.lan_person_held().unwrap() };
+    assert_ne!(ids.author("Pat").unwrap().key(), local_person().key());
+    assert_eq!(ids.to_wire(&local_person()), Some(mine));
+}
+
+#[tokio::test]
+async fn a_new_id_is_given_only_when_no_computer_of_my_own_is_paired() {
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let mine = super::me(&state).await.unwrap().person_id;
+    let (pat, _) = make_pairing(&state, Relation::Other, 172, "loc:pat").await;
+    let (own, _) = make_pairing(&state, Relation::Own, 173, LARGE).await;
+    let refused = super::person::act(&state, act("new_id")).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert!(body_of(refused).await.to_string().contains("Unpair"));
+    assert_eq!(stored(&wan), mine);
+    ops::end(&state, &own, "me").unwrap();
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::OK);
+    assert_ne!(stored(&wan), mine);
+    // What is paired already goes on being told the id it knows.
+    assert_eq!(super::known_as(&state, &wan.lan_pairing_get(&pat).unwrap().unwrap()), Some(mine));
+    let _signed_in = SignedIn::to("sub-new-id");
+    assert_eq!(super::person::act(&state, act("new_id")).await.status(), StatusCode::CONFLICT);
+}

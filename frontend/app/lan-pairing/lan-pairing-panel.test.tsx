@@ -158,6 +158,20 @@ describe("the pairing section", () => {
         }
     });
 
+    it("does not offer another person's computer when both use one person ID, and offers a new ID", async () => {
+        const { calls } = machine({ sessions: [session({ role: "asking", phase: "relation", shared_id: true, new_id_blocked: null })] });
+        expect((await screen.findByTestId("lan-pair-shared-id")).textContent).toContain("Both computers use the same person ID.");
+        expect((screen.getByRole("button", { name: "Another person's computer" }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(screen.getByRole("button", { name: "Use a new ID on this computer" }));
+        await waitFor(() => expect(did(calls, "new_id")).toBeTruthy());
+    });
+
+    it("says what to unpair first instead of offering a new ID", async () => {
+        machine({ sessions: [session({ role: "asking", phase: "relation", shared_id: true, new_id_blocked: "Unpair stockroom first." })] });
+        expect((await screen.findByTestId("lan-pair-shared-id")).textContent).toContain("Unpair stockroom first.");
+        expect(screen.queryByRole("button", { name: "Use a new ID on this computer" })).toBeNull();
+    });
+
     it("says in one line that a pairing did not match, so a failed attempt is never silent", async () => {
         machine({ sessions: [session({ phase: "failed", failed: "the code was wrong three times" })] });
         const line = await screen.findByTestId("lan-pair-failed");

@@ -26,6 +26,9 @@ const HELD_PREFIX: &str = "lan_person_held:";
 /// install id.
 const PAST_PREFIX: &str = "lan_past_person:";
 
+/// The `wan_meta` key of the id this machine had before it first took one it shares with another computer of its own.
+const BEFORE_KEY: &str = "lan_person_before";
+
 /// The `wan_meta` key of the name a computer of my own last had, before its install id.
 const OWN_NAME_PREFIX: &str = "lan_own_name:";
 
@@ -311,6 +314,25 @@ impl WanIdentityStore {
             params![person_id, PAST_PREFIX.len() as i64, PAST_PREFIX],
             |r| r.get(0),
         )?)
+    }
+
+    /// The id this machine had before it first took a shared one, if it has not gone back to it or taken a new one since.
+    pub fn lan_person_before(&self) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![BEFORE_KEY], |r| r.get(0)).optional()?)
+    }
+
+    /// Remember `person_id` as that id, unless one is remembered already: the first is this machine's own.
+    pub fn lan_person_before_keep(&self, person_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("INSERT OR IGNORE INTO wan_meta (key, value) VALUES (?1, ?2)", params![BEFORE_KEY, person_id])?;
+        Ok(())
+    }
+
+    pub fn lan_person_before_clear(&self) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        conn.execute("DELETE FROM wan_meta WHERE key = ?1", params![BEFORE_KEY])?;
+        Ok(())
     }
 
     /// Keep `person_id` as one this machine's person has had. An id it has had stays "me" to this machine after it has
