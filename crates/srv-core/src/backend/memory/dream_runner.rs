@@ -25,6 +25,7 @@
 use std::future::Future;
 
 use super::dream_check::{self, Verdict};
+use super::dream_index_repair;
 use super::dream_invariants;
 use super::dream_prompt::{self, Built, Caps, Input, Refused};
 use super::dream_proposal::{self, Context, MemoryFile, Source};
@@ -445,6 +446,11 @@ fn judge(pass: &Pass<'_>, built: &Built, omitted: &[String], answer_text: &str) 
         pointed = p.linked;
         caps_hit.extend(p.dropped.into_iter().map(|(id, why)| format!("pointer for offer {id} not written: {why}")));
     }
+    // The index's line for a note it does not name is srv's to write, not the model's (§3.1 rule 2). A lessons pass tidies
+    // nothing.
+    if let (Ok(o), false) = (&mut checked, pass.lessons) {
+        dream_index_repair::apply(o, &built.included, pass.protected, pass.max_file_bytes, pass.dream_id);
+    }
     let mut proposed = Vec::new();
     if let (Ok(o), true) = (&checked, pass.lessons && pass.routing) {
         let (kept, dropped) = pollination_global::plan(&o.globals, &built.sources, pass.global_titles);
@@ -575,6 +581,8 @@ where
         .iter()
         .map(|r| if autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
         .collect();
+    // Lines srv wrote itself are not a model's to be checked.
+    let (own, clean): (Vec<_>, Vec<_>) = clean.into_iter().partition(|o| dream_index_repair::only_adds_srv_lines(o, &built.included));
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
     let mut unreadable: Option<String> = None;
@@ -611,9 +619,12 @@ where
         }
     }
     if let Some(why) = &unreadable {
-        for o in &clean {
+        for o in clean.iter().chain(&own) {
             checks.push(if autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
         }
+    } else {
+        approved += own.len();
+        checks.extend(own.iter().map(|o| OpCheck::approved(&o.id, "[]", "")));
     }
     // The record keeps the operations in the order they were proposed.
     checks.sort_by_key(|c| all.iter().position(|o| o.id == c.op_id).unwrap_or(usize::MAX));

@@ -185,3 +185,18 @@ fn a_merge_of_notes_into_an_index_file_is_still_measured() {
     let merge = op_of("d1-op0", op::MERGE, "MEMORY.md", &[&note], Some(&current), "short\n");
     assert!(shrinks(&merge));
 }
+
+#[test]
+fn a_note_says_it_is_done_only_in_words_about_itself() {
+    assert_eq!(says_done("# Plan\nShipped. This note can be deleted.\n"), ["Shipped. This note can be deleted."]);
+    assert_eq!(says_done("**Status:** done\n"), ["**Status:** done"]);
+    for only_sounds_done in [
+        "The migration is done. Always run the gates.\n",
+        "Old build outputs can be deleted.\n",
+        "This note can be deleted once the release is out.\n",
+        "Never delete this file.\n",
+        "Done means: the checks are green.\n",
+    ] {
+        assert!(says_done(only_sounds_done).is_empty(), "{only_sounds_done}");
+    }
+}

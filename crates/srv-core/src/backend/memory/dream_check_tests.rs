@@ -235,3 +235,28 @@ fn a_verdict_given_to_another_operation_is_refused() {
     let err = decide(&w.files, &[], vec![a, b], &[verdict("d1-op1", true), verdict("d1-op0", true)]).unwrap_err();
     assert_eq!(err, "the verdict for d1-op1 came with the operation d1-op0");
 }
+
+#[test]
+fn a_line_srv_wrote_into_the_index_is_shown_apart_from_what_the_proposer_added() {
+    let w = world();
+    let line = crate::backend::memory::dream_index::index_line(&w.files[4]);
+    let added = format!("{}{line}\n", w.index.text);
+    let rewrite = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&w.index), &added);
+    let p = build("d1", &[rewrite], &w.files, &[]);
+    assert!(p.text.contains("LINES-ADDED (counted by srv, 0)"), "{}", p.text);
+    assert!(p.text.contains(&format!("LINES-WRITTEN-BY-SRV (1)\n{line}")), "{}", p.text);
+}
+
+#[test]
+fn only_a_note_that_says_it_is_done_is_shown_as_done() {
+    let done = file("plan.md", "Shipped on Friday.\nThis note can be deleted.\n");
+    let sounds = file("gates.md", "The migration is done. Always run the gates.\n");
+    let files = vec![done.clone(), sounds.clone()];
+    let ops = [
+        op_of("d1-op0", op::REMOVE, "plan.md", &[], Some(&done), ""),
+        op_of("d1-op1", op::REMOVE, "gates.md", &[], Some(&sounds), ""),
+    ];
+    let p = build("d1", &ops, &files, &[]);
+    assert!(p.text.contains("SAYS-DONE name=plan.md\nThis note can be deleted."), "{}", p.text);
+    assert!(!p.text.contains("SAYS-DONE name=gates.md"), "{}", p.text);
+}
