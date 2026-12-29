@@ -382,6 +382,48 @@ async fn turning_a_service_on_updates_the_same_account_and_reports_a_partial_gra
     assert_eq!((blob.access_token.as_str(), blob.refresh_token.as_deref()), ("at-1", Some("rt-old")));
 }
 
+/// A name the person gave the account outlives signing in again; one that is only its address follows the address.
+#[tokio::test]
+async fn signing_in_again_keeps_a_saved_display_name() {
+    for (saved, email, want) in [
+        ("Work mail", "me@example.com", "Work mail"),
+        ("me@example.com", "renamed@example.com", "renamed@example.com"),
+        ("", "me@example.com", "me@example.com"),
+    ] {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut acct = oauth_account("acc-named", "google", "cid");
+        acct.context["email"] = serde_json::json!("me@example.com");
+        acct.context["subject"] = serde_json::json!("111");
+        acct.display_name = saved.to_string();
+        store.identity_upsert(&acct).unwrap();
+        let secrets = MemSecrets::with("acc-named", r#"{"access_token":"old","refresh_token":"rt-old","expires_at":1}"#);
+        let c = ctx(FlowTarget::Existing(acct), &store, &[]);
+
+        finish(&c, &secrets, &token_response(email, "111", BASE_GRANT, Some("rt-2"))).await.unwrap();
+
+        let got = store.identity_get("acc-named").unwrap().unwrap().display_name;
+        assert_eq!(got, want, "saved {saved:?}, signed in as {email}");
+    }
+}
+
+/// GitHub and Slack name nobody in the token answer, and the reconnect may be another person.
+#[tokio::test]
+async fn a_reconnect_that_names_nobody_drops_the_typed_address() {
+    let store = Arc::new(Store::open_in_memory().unwrap());
+    let acct = oauth_account("acc-nameless", "google", "cid");
+    store.identity_upsert(&acct).unwrap();
+    store.identity_set_typed_address("acc-nameless", Some(("typed@example.com", None))).unwrap();
+    let secrets = MemSecrets::with("acc-nameless", r#"{"access_token":"old","refresh_token":"rt-old","expires_at":1}"#);
+    let c = ctx(FlowTarget::Existing(store.identity_get("acc-nameless").unwrap().unwrap()), &store, &[]);
+    let mut response = token_response("me@example.com", "111", BASE_GRANT, Some("rt-2"));
+    response.as_object_mut().unwrap().remove("id_token");
+
+    finish(&c, &secrets, &response).await.unwrap();
+
+    let context = store.identity_get("acc-nameless").unwrap().unwrap().context;
+    assert!(context.get("typed_email").is_none(), "{context}");
+}
+
 #[tokio::test]
 async fn a_reconnect_as_someone_else_changes_nothing() {
     let store = Arc::new(Store::open_in_memory().unwrap());

@@ -109,6 +109,14 @@ export function loadGmailEarly(): Promise<GmailEarlyInfo | null> {
     return loadClientOffer().then((offer) => offer?.gmailEarly ?? null);
 }
 
+/** Whether the person saved a Google client of their own. Asked each time: it can be saved or cleared while this runs. */
+export function loadSavedGoogleClient(): Promise<boolean> {
+    return RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
+        (info) => info.saved === true,
+        () => false,
+    );
+}
+
 /** Forget the answer, so the next question goes to srv (tests). */
 export function forgetOfferedServices(): void {
     offerAsked = null;
@@ -132,6 +140,41 @@ export function gmailIsOwnConnection(
     if (info.service !== "gmail" || !early?.available) return false;
     if (clientMode === "byo" || clientMode === "workspace") return false;
     return clientId !== early.clientId;
+}
+
+/** A Google address is one account to the person, however many times it signed in. */
+export const googleAddress = (a: { name: string; context: { email?: string } }): string =>
+    (a.context.email || a.name).toLowerCase();
+
+/** Whether any sign-in for `account`'s address has `info`'s service, in whole or in part. */
+export function addressHas(
+    info: ServiceInfo,
+    account: { name: string; context: { email?: string } },
+    accounts: readonly { name: string; context: { email?: string; granted_scopes?: string[] } }[],
+): boolean {
+    const address = googleAddress(account);
+    return accounts.some((a) => googleAddress(a) === address && serviceState(info, a.context.granted_scopes ?? []) !== "off");
+}
+
+/**
+ * Whether another sign-in for `account`'s address, on the early-access Gmail client, has all of `scopes`: the
+ * connection Gmail lives on once an address has one of its own.
+ */
+export function otherConnectionHas(
+    scopes: readonly string[],
+    account: { id: string; name: string; context: { email?: string } },
+    accounts: readonly { id: string; name: string; context: { email?: string; granted_scopes?: string[]; oauth_client?: { client_id?: string } } }[],
+    early: GmailEarlyInfo | null,
+): boolean {
+    const address = googleAddress(account);
+    return accounts.some(
+        (a) =>
+            a.id !== account.id &&
+            googleAddress(a) === address &&
+            !!early &&
+            a.context.oauth_client?.client_id === early.clientId &&
+            scopesState(scopes, a.context.granted_scopes ?? []) === "on",
+    );
 }
 
 /** Whether the account's token covers `scopes`: all, some or none of them. */

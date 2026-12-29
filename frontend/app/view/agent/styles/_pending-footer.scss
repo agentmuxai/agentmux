@@ -158,7 +158,7 @@
                 // CEF ships (we're on ~133). Replaces the old JS autoGrow
                 // helper in AgentFooter.tsx that forced a synchronous layout
                 // on every keystroke (22ms per keypress in the agent pane).
-                // See docs/analysis/agent-typing-lag-trace-2026-04-12.md.
+                // See agent-typing-lag-trace-2026-04-12.
                 field-sizing: content;
 
                 &:focus {

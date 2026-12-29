@@ -11,6 +11,7 @@ use crate::ambient::reply::{judge_line, FORMAT_RULES};
 use crate::backend::obj::Block;
 use crate::backend::storage::store::Store;
 
+use super::initiative_judge;
 use super::remote;
 use super::runner::{Ask, JudgeTarget};
 use super::{SupervisorMode, Verdict};
@@ -21,6 +22,8 @@ pub const TEXT_MAX_CHARS: usize = 300;
 /// A verdict the judge gave, in the reply format.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Judgement {
+    /// The judge marked its `needs_user` as only a claim of being done that shows nothing (`initiative_judge::unshown`).
+    pub unshown: bool,
     pub verdict: Verdict,
     pub reason: String,
     /// The suggested next step; Drive only, empty otherwise.
@@ -30,6 +33,22 @@ pub struct Judgement {
     pub model: String,
     pub tokens_in: u64,
     pub tokens_out: u64,
+    /// What it said of the agent's initiatives; empty when it was not asked about any.
+    pub aims: Vec<initiative_judge::Said>,
+}
+
+/// The reason of a judgement that was asked about initiatives alone.
+const LOOKED: &str = "Looked at its initiatives.";
+
+/// What a call is asked about the agent's initiatives.
+#[derive(Clone, Copy, Debug, Default)]
+pub enum Aims<'a> {
+    #[default]
+    None,
+    /// Beside the verdict on a turn: `initiative_judge::material`, and how many aims it lists.
+    Beside { material: &'a str, count: usize },
+    /// Nothing but the aims: the whole prompt (`initiative_judge::prompt`), and how many aims it lists.
+    Alone { prompt: &'a str, count: usize },
 }
 
 const ROLE: &str = "You supervise an AI coding agent that has just ended its turn. Read the end of its \
@@ -77,11 +96,14 @@ const STUCK_RULES: &str = "This is not a finished turn: the agent is still runni
 
 /// The prompt for one judgement of an agent that holds no Kanban task.
 pub fn build_prompt(mode: SupervisorMode, digest: &str, continuations: u32, limit: u32) -> String {
-    build_prompt_for(&Turn { mode, digest, continuations, limit, tasks: "", stuck: "" })
+    build_prompt_for(&Turn { mode, digest, continuations, limit, tasks: "", stuck: "", aims: Aims::None })
 }
 
 /// The prompt for one judgement of `turn`.
 pub fn build_prompt_for(turn: &Turn<'_>) -> String {
+    if let Aims::Alone { prompt, .. } = turn.aims {
+        return prompt.to_string();
+    }
     let (mode, digest, continuations, limit) = (turn.mode, turn.digest, turn.continuations, turn.limit);
     let rules = match mode {
         SupervisorMode::Drive => DRIVE_RULES,
@@ -104,6 +126,9 @@ pub fn build_prompt_for(turn: &Turn<'_>) -> String {
     if !turn.tasks.is_empty() {
         prompt = crate::ambient::prompt::with_material(&format!("{prompt}\n\n{TASK_RULES}"), "kanban_tasks", turn.tasks);
     }
+    if let Aims::Beside { material, .. } = turn.aims {
+        prompt = crate::ambient::prompt::with_material(&format!("{prompt}\n\n{}", initiative_judge::verdict_extra()), "initiatives", material);
+    }
     crate::ambient::prompt::with_material(&prompt, "agent_conversation", digest)
 }
 
@@ -118,7 +143,36 @@ pub fn parse_answer(answer: &str, mode: SupervisorMode) -> Option<Judgement> {
     }
     let next = clip(parts.next().unwrap_or(""));
     let next = if mode == SupervisorMode::Drive && verdict == Verdict::Continue && next != "-" { next } else { String::new() };
-    Some(Judgement { verdict, reason, next, runner: String::new(), model: String::new(), tokens_in: 0, tokens_out: 0 })
+    Some(Judgement { verdict, reason, next, unshown: false, runner: String::new(), model: String::new(), tokens_in: 0, tokens_out: 0, aims: Vec::new() })
+}
+
+/// [`parse_answer`] for a call that may also have been asked about initiatives. A verdict with no readable fourth part is
+/// still a verdict; a call about the aims alone with none readable is not an answer.
+pub fn read_answer(answer: &str, mode: SupervisorMode, aims: Aims<'_>) -> Option<Judgement> {
+    match aims {
+        Aims::None => parse_answer(answer, mode),
+        Aims::Beside { count, .. } => {
+            let parts: Vec<&str> = answer.splitn(4, '|').collect();
+            if parts.len() < 4 {
+                return parse_answer(answer, mode);
+            }
+            let mut judgement = parse_answer(&parts[..3].join("|"), mode)?;
+            judgement.aims = initiative_judge::parse(parts[3], count).unwrap_or_default();
+            judgement.unshown = initiative_judge::unshown(parts[3]);
+            Some(judgement)
+        }
+        Aims::Alone { count, .. } => initiative_judge::parse(answer, count).map(|aims| Judgement {
+            verdict: Verdict::Waiting,
+            reason: LOOKED.to_string(),
+            next: String::new(),
+            unshown: false,
+            runner: String::new(),
+            model: String::new(),
+            tokens_in: 0,
+            tokens_out: 0,
+            aims,
+        }),
+    }
 }
 
 /// One line, at most `TEXT_MAX_CHARS`.
@@ -166,11 +220,26 @@ pub struct Turn<'a> {
     pub tasks: &'a str,
     /// What is wrong with a turn that has not ended (`stuck::Evidence::describe`); empty for one that has.
     pub stuck: &'a str,
+    /// What is asked about the agent's initiatives.
+    pub aims: Aims<'a>,
 }
 
 impl<'a> Turn<'a> {
     pub fn new(mode: SupervisorMode, digest: &'a str, state: &super::SupervisorState, facts: &super::policy::TurnFacts, tasks: &'a str) -> Self {
-        Turn { mode, digest, continuations: state.continuations, limit: facts.limits_for(mode).continuations, tasks, stuck: "" }
+        Turn { mode, digest, continuations: state.continuations, limit: facts.limits_for(mode).continuations, tasks, stuck: "", aims: Aims::None }
+    }
+
+    /// A call about initiatives alone, with its whole prompt.
+    pub fn look(mode: SupervisorMode, prompt: &'a str, count: usize) -> Self {
+        Turn { mode, digest: "", continuations: 0, limit: 0, tasks: "", stuck: "", aims: Aims::Alone { prompt, count } }
+    }
+
+    /// This turn, asked about the `count` initiatives `material` lists beside its verdict; unchanged for none.
+    pub fn with_aims(self, material: &'a str, count: usize) -> Self {
+        match count {
+            0 => self,
+            _ => Turn { aims: Aims::Beside { material, count }, ..self },
+        }
     }
 
     /// This turn, about a turn that is still running and looks stuck for the reason `what`.
@@ -196,7 +265,8 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
         return Outcome::Gated("its pane is gone".to_string());
     };
     let prompt = build_prompt_for(turn);
-    let verdict_of = |raw: &str| judge_line(raw, |answer| parse_answer(answer, mode).map(|_| answer.to_string()));
+    let aims = turn.aims;
+    let verdict_of = |raw: &str| judge_line(raw, |answer| read_answer(answer, mode, aims).map(|_| answer.to_string()));
     let (cancel, timeout) = (slot.cancellation(), slot.timeout());
     let reply = match &target.ask {
         Ask::Cli(cli) => slot.run_held(cli, &prompt, verdict_of).await,
@@ -212,7 +282,7 @@ pub async fn judge(mstore: &Store, block_id: &str, generation: u64, turn: &Turn<
     if let Some(error) = &reply.error {
         return Outcome::Failed(format!("the judge's call failed: {}", clip(error)));
     }
-    match parse_answer(&reply.text, mode) {
+    match read_answer(&reply.text, mode, aims) {
         Some(mut j) => {
             j.runner = target.runner.to_string();
             j.model = target.model.clone();

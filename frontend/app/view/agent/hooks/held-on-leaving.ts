@@ -28,7 +28,14 @@ import { getPaneModel, type AgentPaneModel } from "@/app/store/agent-pane-regist
 import { flushAgentDraft, historyAgentId } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { getComposerDraft, readSession, setComposerDraft, writeSession } from "../reload-persistence";
-import { putBackUnsent, saveUnsent, type UnsentMessage } from "../shutdown/return-unsent";
+import { rollbackAgentActivitySummary } from "./useAgentActivitySummary";
+import { isConnectionLost } from "@/app/store/connection-lost";
+import { globalWS } from "@/app/store/ws";
+import { answerNoteRefused } from "../failure/refused-answer";
+import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
+import { isFollowed } from "../offline/held-sends";
+import { sendEnds, sendStarts } from "../offline/own-send";
+import { forgetOwed, owe, putBackUnsent, saveOwed, saveUnsent, type OwedDraft, type UnsentMessage } from "../shutdown/return-unsent";
 import { shutdownLogFor } from "../shutdown/shutdown-log";
 import { keepsRunningSetting } from "../shutdown/keeps-running-text";
 
@@ -67,7 +74,7 @@ interface PaneOptions {
 interface PaneState {
     heldQueue: HeldMessage[];
     attachmentsByMessage: Map<string, AttachmentRef[]>;
-    systemMessages: Set<string>;
+    systemMessages: Pick<Map<string, string | undefined>, "has" | "get" | "delete">;
     resendMessages: Set<string>;
     inFlightHeldFlush: Promise<void> | null;
     controllerRefreshPendingUntilIdle: boolean;
@@ -84,6 +91,10 @@ interface Taken {
     attachments?: AttachmentRef[];
     system: boolean;
     resend: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
+    /** Kept for its agent's draft, until the agent has it or the draft does. */
+    owed?: OwedDraft;
 }
 
 /** How long a closing window waits for its panes' messages: it closes whether or not srv answers. */
@@ -156,8 +167,8 @@ export function registerHeldPane(opts: PaneOptions, s: PaneState, resume: () => 
 function showOn(newer: AgentPaneModel, older: AgentPaneModel, held: HeldMessage[]): void {
     for (const m of older.state.pending) {
         if (!m.waiting && !held.some((item) => item.id === m.id)) continue;
-        const { id, text, createdAt: at, enqueuedWhileBusy, attachments, system, resend, waiting } = m;
-        newer.dispatchPane({ type: "PendingMessageQueued", id, text, at, enqueuedWhileBusy, attachments, system, resend }, "system");
+        const { id, text, createdAt: at, enqueuedWhileBusy, attachments, system, resend, answerFor, waiting } = m;
+        newer.dispatchPane({ type: "PendingMessageQueued", id, text, at, enqueuedWhileBusy, attachments, system, resend, answerFor }, "system");
         if (waiting) newer.dispatchPane({ type: "PendingMessageWaiting", id, ahead: waiting.ahead }, "system");
     }
 }
@@ -199,6 +210,7 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         item,
         attachments: s.attachmentsByMessage.get(item.id),
         system: s.systemMessages.has(item.id),
+        answerFor: s.systemMessages.get(item.id),
         resend: s.resendMessages.has(item.id),
     }));
     for (const { item } of taken) {
@@ -206,6 +218,8 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         s.systemMessages.delete(item.id);
         s.resendMessages.delete(item.id);
     }
+    // With the connection down nothing of this leaves the window yet, and a reload would take it.
+    if (!newer && globalWS?.open === false) oweAll(opts.blockId, taken, agentNow);
 
     let open = keepsRunning && !isAuthFailure(snap.failure);
     await draining;
@@ -216,13 +230,35 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
         // As the drain: never to a sign-in known to be bad, nor to a controller still waiting to be replaced.
         const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
         const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
+        let sending: Sending | undefined;
         if (open && sameAgent && !bad && !stale) {
-            if (await send(opts, held, turn, rows)) continue;
+            sending = await send(opts, held, turn, rows);
+            if (sending === "sent") {
+                forgetOwed(held.owed);
+                continue;
+            }
             open = false; // nothing overtakes the one that failed
         }
-        if (item.initiatedTurnOptimistically) opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
-        rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
-        unsent.push(held);
+        if (item.initiatedTurnOptimistically) {
+            opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+            rollbackAgentActivitySummary(opts.blockId);
+        }
+        if (held.answerFor) answerNoteRefused(opts.blockId, held.answerFor);
+        if (sending !== "lost") {
+            rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+            unsent.push(held);
+            continue;
+        }
+        // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
+        rows.dispatchPane({ type: "PendingMessageExpired", id: item.id, connectionLost: true });
+        // The pane that shows this agent now says that it is not confirmed, and takes the words back.
+        if (newer && sameAgent && !isFollowed(item.id)) {
+            giveBackUnconfirmed({ blockId: opts.blockId, model: newer }, { id: item.id, text: item.text, attachments: held.attachments, system: held.system });
+        } else if (!isFollowed(item.id)) {
+            unsent.push(held);
+            continue;
+        }
+        forgetOwed(held.owed);
     }
     return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
 }
@@ -238,8 +274,9 @@ async function send(
     { item, attachments, system, resend }: Taken,
     turn: Pick<AgentPaneState, "turnPhase" | "turnLedger">,
     rows: AgentPaneModel
-): Promise<boolean> {
+): Promise<Sending> {
     const joinsTurn = joinsTurnOf(opts.blockId, item, turn);
+    sendStarts(item.id);
     try {
         await RpcApi.AgentInputCommand(TabRpcClient, {
             blockid: opts.blockId,
@@ -249,13 +286,28 @@ async function send(
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
             ...(joinsTurn != null ? { joins_turn: joinsTurn } : {}),
+            ...(item.initiatedTurnOptimistically ? {} : { held: true }),
         });
+        sendEnds(item.id);
     } catch (e) {
         console.warn("[held-on-leaving] couldn't send a held message", e);
-        return false;
+        const srvHasIt = sendEnds(item.id);
+        if (!isConnectionLost(e)) return "refused";
+        if (!srvHasIt) return "lost";
     }
     rows.dispatchPane({ type: "PendingMessageDelivered", id: item.id, at: Date.now() });
-    return true;
+    return "sent";
+}
+
+/** `lost`: the connection closed before srv answered, so nobody knows whether it went. */
+type Sending = "sent" | "refused" | "lost";
+
+/** Keep the person's messages for the drafts of the agents they were typed to. */
+function oweAll(blockId: string, held: Taken[], agentNow: unknown): void {
+    for (const h of held) {
+        if (h.system) continue;
+        h.owed ??= owe(blockId, historyAgentId({ agentId: h.item.agent ?? agentNow }), { text: h.item.text, attachments: h.attachments });
+    }
 }
 
 /** Into the message box of the agent each was typed to; AgentMux's own messages are not the person's to send again. */
@@ -267,27 +319,32 @@ async function box(
     moved: boolean
 ): Promise<UnsentMessage[]> {
     const boxed: UnsentMessage[] = [];
-    for (const { item, attachments, system } of unsent) {
+    // The newer pane's box has read the agent's draft already, so a message of this agent goes into the box itself.
+    const toBox = (item: HeldMessage) => moved && (item.agent === undefined || item.agent === agentNow);
+    // All of them now: each waits for those before it.
+    oweAll(blockId, unsent.filter((h) => !toBox(h.item)), agentNow);
+    for (const { item, attachments, system, owed } of unsent) {
         if (system) continue;
         const message = { text: item.text, ...(attachments?.length ? { attachments } : {}) };
-        // The newer pane's box has read the agent's draft already, so a message of this agent goes into the box itself.
-        if (moved && (item.agent === undefined || item.agent === agentNow)) {
+        if (toBox(item)) {
             await putBackUnsent(blockId, { agentId: null, messages: [message] });
             continue;
         }
         const agentId = historyAgentId({ agentId: item.agent ?? agentNow });
         if (agentId) await flushAgentDraft(agentId);
-        const saved = await saveUnsent({ agentId, messages: [message] });
+        const saved = owed ? await saveOwed(owed) : await saveUnsent({ agentId, messages: [message] });
+        // Kept with the draft too: a window that stays has them taken out of it again.
+        const draftOf = saved.kept_files && agentId ? agentId : undefined;
         // No agent to keep it for, or srv would not take it: the pane's own box, so it is not lost.
         if (saved.returned_typed === 0) {
             restoreToComposer(blockId, item.text);
             // The words are in the pane's box already: only the files are left to put back if the window stays.
-            if (attachments?.length) boxed.push({ text: "", attachments });
+            if (attachments?.length) boxed.push({ text: "", attachments, draftOf });
         } else {
             // A block that shows again reads its own draft before the agent's, so half-typed text would hide it.
             const local = rebuilt ? getComposerDraft(blockId) : undefined;
             if (local) setComposerDraft(blockId, joinDraft(local, item.text));
-            boxed.push(message);
+            boxed.push({ ...message, draftOf });
         }
     }
     return boxed;

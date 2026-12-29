@@ -886,7 +886,7 @@ export class TermWrap {
             // FitAddon unconditionally subtracts a 14px scrollbar gutter from the available
             // width (`scrollback > 0 ? overviewRuler.width || 14 : 0`), leaving a permanent
             // dead lane to the right of the text
-            // (docs/analysis/ANALYSIS_TERM_SCROLLBAR_GAP_ROOTCAUSE_2026_06_10.md). xterm 6's
+            // (ANALYSIS_TERM_SCROLLBAR_GAP_ROOTCAUSE_2026_06_10). xterm 6's
             // scrollbar is a transform-driven OVERLAY (.xterm-scrollable-element > .scrollbar)
             // that floats over the content and reserves no layout, so that gutter is pure
             // waste. Recompute cols from the full container width to reclaim it. The overlay
@@ -964,7 +964,7 @@ export class TermWrap {
      * instead of the dead canvas. The page's limit of 16 contexts evicts the
      * oldest when terminals open quickly past it, and xterm waits 3 s for a
      * restore before this terminal falls back to the DOM renderer
-     * (RCA_TERMINAL_WEBGL_CONTEXT_CAP_RELOAD_LOOP_2026_10_13.md); those panes
+     * (RCA_TERMINAL_WEBGL_CONTEXT_CAP_RELOAD_LOOP_2026_10_13); those panes
      * showed white meanwhile.
      */
     private hideCanvasWhileContextLost(canvas: HTMLCanvasElement) {

@@ -102,10 +102,12 @@ fn shorten(command: &str) -> String {
     cut
 }
 
+/// The process that runs an agent's command.
+const WRAPPER_IMAGE: &str = "agentmux-bashwrap";
+
 /// The process trees among `members` (what an agent started: the tracker's
-/// `list_block`), one [`Work`] per tree: a root is a member whose parent
-/// isn't one.
-pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
+/// `list_block`), each with its root first: a member whose parent isn't one.
+pub fn tree_members(members: &[TrackedProcess]) -> Vec<Vec<&TrackedProcess>> {
     let pids: HashSet<u32> = members.iter().map(|p| p.pid).collect();
     let mut children: HashMap<u32, Vec<&TrackedProcess>> = HashMap::new();
     for p in members {
@@ -113,9 +115,8 @@ pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
             children.entry(parent).or_default().push(p);
         }
     }
-    let mut out: Vec<Work> = members
-        .iter()
-        .filter(|p| p.parent_pid.is_none_or(|pp| !pids.contains(&pp) || pp == p.pid))
+    let roots = members.iter().filter(|p| p.parent_pid.is_none_or(|pp| !pids.contains(&pp) || pp == p.pid));
+    roots
         .map(|root| {
             let mut tree = vec![root];
             let mut seen = HashSet::from([root.pid]);
@@ -128,13 +129,34 @@ pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
                 }
                 i += 1;
             }
+            tree
+        })
+        .collect()
+}
+
+/// Whether `tree` is a command an agent ran through its Bash tool, which is still at work.
+pub fn has_wrapper(tree: &[&TrackedProcess]) -> bool {
+    tree.iter().any(|p| image(p) == WRAPPER_IMAGE)
+}
+
+/// What a tree is called: its first process that is not AgentMux's own wrapper.
+pub fn tree_label(tree: &[&TrackedProcess]) -> String {
+    let named = tree.iter().find(|p| image(p) != WRAPPER_IMAGE).or(tree.first());
+    named.map(|p| shorten(if p.command.is_empty() { &p.exe } else { &p.command })).unwrap_or_default()
+}
+
+/// One [`Work`] for each of the [`tree_members`] of `members`.
+pub fn trees(agent: &str, key: &str, members: &[TrackedProcess]) -> Vec<Work> {
+    let mut out: Vec<Work> = tree_members(members)
+        .into_iter()
+        .map(|tree| {
             let images: Vec<String> = tree.iter().map(|p| image(p)).collect();
             Work {
                 agent: agent.to_string(),
                 key: key.to_string(),
-                label: shorten(if root.command.is_empty() { &root.exe } else { &root.command }),
+                label: tree_label(&tree),
                 agentmux: images.iter().any(|i| AGENTMUX_IMAGES.contains(&i.as_str())),
-                started_at_ms: root.started_at_ms,
+                started_at_ms: tree[0].started_at_ms,
                 hosts: tree
                     .iter()
                     .zip(&images)

@@ -38,7 +38,7 @@
 //! ([`get_optional_if_trusted`]; signing in again writes a fresh entry), and
 //! everything else reports it. A write
 //! over such an item replaces it ([`put`]), so the new one trusts this build.
-//! docs/analysis/ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.md.
+//! ANALYSIS_MACOS_KEYCHAIN_PROMPT_AFTER_UPGRADE_2026_10_21.
 //!
 //! **Reads are bounded by [`TIMEOUT`]; writes are not — see below.** Every
 //! operation here can require interactive OS consent ("App wants to access
@@ -338,7 +338,7 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
         Some(ERR_SEC_INTERACTION_NOT_ALLOWED) => format!("keychain {op} failed: the keychain is locked ({e})"),
         // Linux's Secret Service answers `IsLocked` (rather than showing a
         // prompt) when the keyring is locked: name the person's fix.
-        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring and try again ({e})"),
+        _ if is_locked_keyring(&e.to_string()) => format!("keychain {op} failed: the keyring is locked — unlock your keyring with Unlock in the Vault ({e})"),
         _ => format!("keychain {op} failed: {e}"),
     }
 }
@@ -349,7 +349,13 @@ fn keychain_error(op: &str, e: &keyring_core::Error) -> String {
 /// macOS uses `errSecInteractionNotAllowed` (handled by status above).
 fn is_locked_keyring(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    message.contains("is locked") || message.contains("locked keyring") || message.contains("islocked") || message.contains("not unlocked")
+    ["is locked", "locked keyring", "islocked", "not unlocked", "object locked", "prompt dismissed"].iter().any(|words| message.contains(words))
+}
+
+/// Whether an error's words say a Linux keyring is locked, so there is an unlock to wait for. Never on another system,
+/// and never the words for a locked macOS keychain ("the keychain is locked").
+pub(crate) fn says_a_linux_keyring_is_locked(message: &str) -> bool {
+    cfg!(target_os = "linux") && !message.contains("keychain is locked") && is_locked_keyring(message)
 }
 
 /// `errSecAuthFailed`: with dialogs off, the item doesn't trust this build.
@@ -455,6 +461,15 @@ pub fn account_key(account_id: &str) -> String {
 /// Set when [`use_file_store`] chose the file store; unset means the keychain.
 static FILE_STORE: OnceLock<PathBuf> = OnceLock::new();
 
+/// The file store's folder, when that is where this thread's secrets are kept.
+fn file_store() -> Option<&'static PathBuf> {
+    #[cfg(test)]
+    if stand_in::keychain_here() {
+        return None;
+    }
+    FILE_STORE.get()
+}
+
 /// Keep every secret in files under `dir` instead of the OS keychain, for
 /// the rest of this process. Called once at startup, before anything reads
 /// or writes a secret. Creates `dir` (mode `0700`) if needed.
@@ -469,7 +484,7 @@ pub fn use_file_store(dir: PathBuf) -> Result<(), String> {
 /// the first time it reads or makes the key. No-op when the file store is not in use (a keychain store
 /// is already sealed by the OS).
 pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
-    let Some(dir) = FILE_STORE.get() else { return };
+    let Some(dir) = file_store() else { return };
     if let Err(e) = file::seal_plain(dir, key) {
         tracing::warn!(error = %e, "secret store: could not seal every entry already in the file store");
     }
@@ -477,7 +492,7 @@ pub(crate) fn seal_plain_file_entries(key: &crate::backend::vault::seal::Key) {
 
 /// The file store's folder when the file store is in use, for a restore's verification of its entries.
 pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
-    FILE_STORE.get().map(|p| p.as_path())
+    file_store().map(|p| p.as_path())
 }
 
 /// Seal any plain entry the file store already holds, at headless startup: with the way startup found usable
@@ -485,7 +500,7 @@ pub(crate) fn file_store_dir() -> Option<&'static std::path::Path> {
 /// seals them; see [`crate::backend::vault::seal::key`]). A failure leaves the entries where they were and is told to the
 /// start-up log.
 pub fn seal_plain_entries_at_startup() {
-    let Some(dir) = FILE_STORE.get() else { return };
+    let Some(dir) = file_store() else { return };
     if crate::identity::secret_sealing::active() {
         match file::seal_plain_system(dir) {
             Ok((sealed, problem)) => crate::identity::secret_sealing::note_migration(sealed, problem),
@@ -507,7 +522,7 @@ pub(crate) fn put_plain(account_id: &str, secret: &str) -> Result<(), String> {
     // The same registration `put` does, so a key made in this process is withheld from transcripts
     // before it is ever read back.
     crate::backend::transcript::withhold_sources::keychain(account_id, secret);
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::put_plain(dir, &account_key(account_id), secret);
     }
     put(account_id, secret)
@@ -589,7 +604,7 @@ fn probe_now() -> KeychainProbe {
 
 /// Where this process keeps `account_id`, in words that tell one secret store from another: never the secret.
 pub(crate) fn place_of(account_id: &str) -> String {
-    match FILE_STORE.get() {
+    match file_store() {
         Some(dir) => format!("the secret files in {}", dir.display()),
         None => format!("the system keychain (item {})", super::keychain_names::keychain_account(account_id)),
     }
@@ -597,7 +612,7 @@ pub(crate) fn place_of(account_id: &str) -> String {
 
 /// Which backend this process uses, for logs: `"keychain"` or `"file"`.
 pub fn backend_name() -> &'static str {
-    if FILE_STORE.get().is_some() {
+    if file_store().is_some() {
         "file"
     } else {
         "keychain"
@@ -613,16 +628,19 @@ pub fn backend_name() -> &'static str {
 pub fn put(account_id: &str, secret: &str) -> Result<(), String> {
     // From the moment srv holds the value, whether or not the write below succeeds.
     crate::backend::transcript::withhold_sources::keychain(account_id, secret);
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::put(dir, &account_key(account_id), secret);
     }
+    // No call is made to a locked keyring: it can answer one by opening the system's dialog, which only the person's
+    // Unlock may do. It also keeps a provider that hides locked items from being read as one that has none.
+    super::linux_keyring::refuse_call_while_locked("write")?;
     shared_reads().after_write(account_id, writes::put(account_id, secret))
 }
 
 /// Read the secret for `account_id`. Returned wrapped in `Zeroizing` so it
 /// is wiped on drop. Resolved at agent spawn time when injecting env vars.
 pub fn get(account_id: &str) -> Result<Zeroizing<String>, String> {
-    if FILE_STORE.get().is_some() {
+    if file_store().is_some() {
         return get_optional(account_id)?.ok_or_else(|| "secret store read failed: no entry for this account".to_string());
     }
     get_optional(account_id)?
@@ -647,9 +665,10 @@ pub fn get_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, Strin
 }
 
 fn read_optional(account_id: &str) -> Result<Option<Zeroizing<String>>, String> {
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::get_optional(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_while_locked()?;
     let id = account_id.to_string();
     match shared_reads().read(account_id, TIMEOUT, move || get_optional_now(&id)) {
         Ok(result) => result,
@@ -686,9 +705,10 @@ fn get_optional_now(account_id: &str) -> Result<Option<Zeroizing<String>>, Strin
 /// Deliberately unbounded — see this module's doc comment for why a
 /// timeout is unsafe for a mutation specifically.
 pub fn delete(account_id: &str) -> Result<(), String> {
-    if let Some(dir) = FILE_STORE.get() {
+    if let Some(dir) = file_store() {
         return file::delete(dir, &account_key(account_id));
     }
+    super::linux_keyring::refuse_call_while_locked("delete")?;
     shared_reads().after_write(account_id, writes::delete(account_id))
 }
 
@@ -989,6 +1009,23 @@ mod tests {
     use super::*;
     use crate::identity::{secret_dpapi, secret_sealing};
 
+    /// A locked keyring is not called at all: a call can open the system's dialog, and only the person's Unlock may.
+    #[test]
+    fn no_keychain_call_is_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        stand_in::keep_to_the_keychain();
+        let id = "locked-keyring-call";
+        put(id, "kept").unwrap();
+        fake::set_locked(true);
+        for refused in [get_optional(id).map(|_| ()), put(id, "new"), delete(id)] {
+            let refused = refused.expect_err("refused while locked");
+            assert!(refused.contains("the keyring is locked") && refused.contains("Unlock in the Vault"), "{refused}");
+        }
+        assert_eq!(fake::dialogs(), 0);
+        fake::set_locked(false);
+        assert_eq!(get_optional(id).unwrap().as_deref().map(String::as_str), Some("kept"), "nothing was written or deleted");
+    }
+
     #[test]
     fn a_write_over_an_entry_that_does_not_trust_this_build_replaces_it() {
         use std::cell::RefCell;
@@ -1033,6 +1070,9 @@ mod tests {
             "org.freedesktop.Secret.Error.IsLocked: the collection is locked",
             "the keyring is locked",
             "Secret Service: collection not unlocked",
+            // What the Linux store's own errors come out as: a locked item, and an unlock dialog nobody took.
+            "Couldn't access platform storage: SS Error: object locked",
+            "Couldn't access platform storage: SS error: prompt dismissed",
         ] {
             assert!(is_locked_keyring(message), "{message}");
         }

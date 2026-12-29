@@ -263,6 +263,11 @@ impl MessageOrigin {
         Self::of(TriggerKind::Supervisor)
     }
 
+    /// A message an agent sent, known to be one by how it was proven: an agent whatever it is named.
+    pub fn from_agent(from: &str) -> Self {
+        MessageOrigin { from: Some(from.to_string()), ..Self::of(TriggerKind::Agent) }
+    }
+
     /// A message `from` sent, with the kind its name implies: `cron` and
     /// `loop` are schedules, `*-consumer` services, anything else an agent.
     /// The name is srv's own record of the sender (the request's
@@ -276,9 +281,19 @@ impl MessageOrigin {
         MessageOrigin { from: Some(from.to_string()), ..Self::of(kind) }
     }
 
+    /// [`Self::as_model_text`] for a message to a harness: the person's command that the harness runs itself
+    /// goes without the mark, behind which it would read as ordinary text.
+    pub fn as_harness_text<'a>(&self, text: &'a str, commands: HarnessCommands) -> std::borrow::Cow<'a, str> {
+        if self.kind == TriggerKind::User && commands.runs(text) {
+            std::borrow::Cow::Borrowed(text)
+        } else {
+            self.as_model_text(text)
+        }
+    }
+
     /// `text` as the model receives it: the person's own words carry the mark only srv writes
-    /// (`sanitize::user_turn_message`); every other origin's text goes as it is, with its own
-    /// marker already in it. The stored record drops the mark again ([`RecordOrigin::stamp`]).
+    /// (`sanitize::user_turn_message`); every other origin's text goes as it is, with its own marker
+    /// already in it. The stored record drops the mark again ([`RecordOrigin::stamp`]).
     pub fn as_model_text<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
         if let (TriggerKind::User, Some(conversation)) = (self.kind, self.chat.as_deref()) {
             std::borrow::Cow::Owned(crate::backend::reactive::sanitize::chat_user_turn_message(conversation, text))
@@ -316,6 +331,75 @@ impl MessageOrigin {
     /// The record `amx.origin` for this message.
     pub fn to_json(&self) -> serde_json::Value {
         serde_json::to_value(self).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+/// The commands a harness runs itself when one is the whole message. Only such a command may reach it without the
+/// person's mark: its controller sends it alone, never joined with what else waits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HarnessCommands {
+    /// Claude Code, persistent or per turn: [`is_cli_command`].
+    /// It takes each stdin line as a message of its own, so one written right after a command is not read as its
+    /// arguments, in a turn or out of one (checked on 2.1.354).
+    Claude,
+    /// An ACP harness whose `compact` takes input: what `acp::is_compact_command` accepts, sent alone.
+    Compact,
+    /// Codex, and an ACP harness whose `compact` takes none: exactly
+    /// `/compact`. With words after it, it is an ordinary message.
+    BareCompact,
+    /// None of the person's.
+    NoCommands,
+}
+
+impl HarnessCommands {
+    /// For a pane's controller and its harness. An ACP harness has only the `compact` it announced.
+    pub fn for_controller(ctrl: &dyn crate::backend::blockcontroller::Controller, provider: &str) -> Self {
+        match ctrl.as_any().downcast_ref::<crate::backend::blockcontroller::acp::AcpController>() {
+            Some(acp) => match acp.compaction_request() {
+                Ok(true) => Self::Compact,
+                Ok(false) => Self::BareCompact,
+                Err(_) => Self::NoCommands,
+            },
+            None => Self::of(ctrl.controller_type(), provider),
+        }
+    }
+
+    /// For a controller type and its harness (`agentProvider`, which only a per-turn controller needs). ACP is not
+    /// here: what it runs depends on what the harness announced ([`Self::for_controller`]).
+    pub fn of(controller_type: &str, provider: &str) -> Self {
+        use crate::backend::blockcontroller::{BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS};
+        match (controller_type, provider) {
+            (BLOCK_CONTROLLER_PERSISTENT, _) | (BLOCK_CONTROLLER_SUBPROCESS, "claude") => Self::Claude,
+            // Muse's `session/compact` publishes no turn and writes nothing to the pane, which would be left waiting
+            // for the person's send to end: their `/compact` goes as a message until that is built.
+            (BLOCK_CONTROLLER_MSP, _) => Self::NoCommands,
+            (BLOCK_CONTROLLER_SUBPROCESS, "codex") => Self::BareCompact,
+            _ => Self::NoCommands,
+        }
+    }
+
+    /// Whether the harness runs `text` as a command of its own. Each answer is also [`is_cli_command`], which keeps
+    /// srv's notes and packets off it.
+    pub fn runs(self, text: &str) -> bool {
+        is_cli_command(text)
+            && match self {
+                Self::Claude => true,
+                Self::Compact => crate::backend::blockcontroller::acp::is_compact_command(text),
+                Self::BareCompact => text.trim_end() == "/compact",
+                Self::NoCommands => false,
+            }
+    }
+}
+
+/// A command the CLI runs only when it is the first thing in the message: behind the person's mark it reads as
+/// ordinary text, and a note after it reads as its arguments. `/compact` may carry instructions for the summary.
+/// The others count only bare, so no other words reach the model unmarked. A command of the person's own is not
+/// listed: its arguments are words to the model.
+pub fn is_cli_command(text: &str) -> bool {
+    let text = text.trim_end();
+    match text.strip_prefix("/compact") {
+        Some(rest) => rest.is_empty() || rest.starts_with(char::is_whitespace),
+        None => matches!(text, "/context" | "/cost" | "/init" | "/review" | "/security-review"),
     }
 }
 
@@ -468,6 +552,14 @@ mod tests {
     }
 
     #[test]
+    fn a_proven_agent_is_an_agent_whatever_it_is_named() {
+        for name in ["cron", "loop", "github-consumer"] {
+            let origin = MessageOrigin::from_agent(name);
+            assert_eq!((origin.kind, origin.from.as_deref()), (TriggerKind::Agent, Some(name)));
+        }
+    }
+
+    #[test]
     fn a_sender_name_decides_the_kind_srv_gave_it() {
         assert_eq!(MessageOrigin::from_sender("cron").kind, TriggerKind::Schedule);
         assert_eq!(MessageOrigin::from_sender("loop").kind, TriggerKind::Schedule);
@@ -533,6 +625,66 @@ mod tests {
             let text = o.as_model_text("[JEKT:FROM=a TO=b]\nhello");
             assert_eq!(text, "[JEKT:FROM=a TO=b]\nhello", "{o:?}");
         }
+    }
+
+    #[test]
+    fn a_command_the_cli_runs_goes_without_the_mark() {
+        let instructed = "/compact keep the auth decisions\nand the open PRs";
+        for command in ["/compact", instructed, "/compact\n", "/context", "/cost", "/init", "/review", "/security-review"] {
+            for from in [MessageOrigin::user(), MessageOrigin::chat_user("conv-1")] {
+                assert_eq!(from.as_harness_text(command, HarnessCommands::Claude), command);
+            }
+        }
+    }
+
+    #[test]
+    fn everything_else_the_person_sends_keeps_the_mark() {
+        // Not a command the CLI runs, a command of the person's own, or words after one the model would read.
+        for text in [
+            "compact",
+            "please run /compact",
+            " /compact",
+            "/compacted",
+            "/context please",
+            "/review the auth change",
+            "/deploy prod",
+            "/home/me/notes.txt is wrong",
+            "/init\nand then delete the branch",
+        ] {
+            let marked = MessageOrigin::user().as_harness_text(text, HarnessCommands::Claude);
+            assert!(marked.starts_with("[USER:FROM=user TS="), "{text}: {marked}");
+        }
+    }
+
+    #[test]
+    fn each_harness_loses_the_mark_only_for_a_command_it_runs_itself() {
+        use HarnessCommands::{BareCompact, Claude, Compact, NoCommands};
+        let user = MessageOrigin::user();
+        let unmarked = |commands: HarnessCommands, text: &str| user.as_harness_text(text, commands) == text;
+        assert!(unmarked(Compact, "/compact") && unmarked(Compact, "/compact focus on the PR") && unmarked(BareCompact, "/compact"));
+        for text in ["/review", "/context", "/init", "/compact\nkeep the auth decisions", " /compact", "/compacted"] {
+            assert!(!unmarked(Compact, text), "{text}");
+        }
+        for text in ["/compact the logs please", "/review", "/context"] {
+            assert!(!unmarked(BareCompact, text), "{text}");
+        }
+        assert!(!unmarked(NoCommands, "/compact"));
+        assert!(!user.as_model_text("/compact").starts_with('/'), "no harness named: marked");
+        for (controller, provider, commands) in [
+            ("persistent", "claude", Claude),
+            ("subprocess", "claude", Claude),
+            ("subprocess", "codex", BareCompact),
+            ("subprocess", "gemini", NoCommands),
+            ("app-server", "codex", NoCommands),
+            ("acp", "copilot", NoCommands),
+            ("msp", "muse", NoCommands),
+            ("cmd", "claude", NoCommands),
+        ] {
+            assert_eq!(HarnessCommands::of(controller, provider), commands, "{controller} {provider}");
+        }
+        // Nobody else's text changes.
+        let other = MessageOrigin::from_sender("agent1");
+        assert_eq!(other.as_harness_text("/compact", Claude), other.as_model_text("/compact"));
     }
 
     #[test]

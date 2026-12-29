@@ -170,12 +170,12 @@ mod tests {
     use super::*;
 
     fn info(version: &str, dev_label: Option<&str>) -> SplashInfo {
-        SplashInfo { user: "asaf".into(), host: "narko".into(), version: version.into(), dev_label: dev_label.map(str::to_string) }
+        SplashInfo { user: "asaf".into(), host: "niche".into(), version: version.into(), dev_label: dev_label.map(str::to_string) }
     }
 
     #[test]
     fn footer_names_the_user_and_the_version_of_this_build() {
-        assert_eq!(info("0.60.34", None).footer_lines(40), vec!["asaf@narko".to_string(), "v0.60.34".to_string()]);
+        assert_eq!(info("0.60.34", None).footer_lines(40), vec!["asaf@niche".to_string(), "v0.60.34".to_string()]);
     }
 
     #[test]

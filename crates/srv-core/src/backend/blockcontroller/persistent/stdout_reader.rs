@@ -39,6 +39,8 @@ pub(super) struct StdoutReaderCtx {
     pub(super) sent_prompts: crate::backend::cli_native::sent::SentPrompts,
     /// The model API this pane's CLI calls, which its frames report on (`connectivity`).
     pub(super) model_api: crate::connectivity::Service,
+    /// When the CLI was started, which this task may be long after.
+    pub(super) cli_started_at_ms: i64,
 }
 
 /// The stdout reader task: what its context carries, and what it builds up across lines.
@@ -85,6 +87,8 @@ struct FrameOutcome {
     /// Why we ended this result frame's turn (the loop guard, the spend cap): the frame is shown with that
     /// text, not the CLI's generic error.
     ended_because: Option<String>,
+    /// True when this `is_error` result came from a shutdown interrupt we sent on purpose (pane close).
+    stopped_by_agentmux: bool,
 }
 
 /// What a frame says about its turn, before the turn-end work.
@@ -181,12 +185,13 @@ impl StdoutReader {
             forked_from_read,
             sent_prompts,
             model_api,
+            cli_started_at_ms,
         } = ctx;
         let stats = super::super::session_stats::SessionStatsAccumulator::new(block_id_read.clone());
         // The CLI's own `task_started`/`task_updated`/`task_notification`
         // lines drive the background-task registry, including tasks a
         // subagent owns (see `background_task_feed.rs`).
-        let task_feed = crate::backend::background_task_feed::TaskFeed::default();
+        let task_feed = crate::backend::background_task_feed::TaskFeed::of_a_cli_started_at(cli_started_at_ms);
         // Clears its retry when dropped, so also when this task is aborted.
         let api_retry =
             crate::backend::agent_api_retry::ApiRetryReader::new(&block_id_read, my_generation_read, broker_read.clone());
@@ -322,7 +327,11 @@ impl StdoutReader {
             if outcome.skip {
                 return;
             }
-            if let Some(why) = outcome.ended_because.take() { line = loop_stop::plain_end_frame(&line, &why); }
+            if let Some(why) = outcome.ended_because.take() {
+                line = loop_stop::plain_end_frame(&line, &why);
+            } else if outcome.stopped_by_agentmux {
+                line = loop_stop::mark_stopped_frame(&line);
+            }
         }
 
         if outcome.hold_back_for_resume_retry {
@@ -359,7 +368,10 @@ impl StdoutReader {
     /// Everything a parsed line sets in motion: control frames, observers, turn end, session-id
     /// capture, resume tracking and failure classification.
     fn handle_frame(&mut self, line: &str, parsed: &serde_json::Value) -> FrameOutcome {
-        self.cli_native.observe(parsed, &crate::backend::cli_native::live::LiveEnv);
+        use crate::backend::cli_native::{live::LiveEnv, reader::Disposition};
+        if self.cli_native.observe(parsed, &LiveEnv) == Disposition::Drop {
+            return FrameOutcome { skip: true, ..FrameOutcome::default() };
+        }
         // Control-protocol frames (can_use_tool / AskUserQuestion) are
         // NOT conversation output — handle them and skip the blockfile
         // so the frontend stream never sees them.
@@ -428,7 +440,14 @@ impl StdoutReader {
             &inband_error,
             flushed_failure_this_tick,
         );
-        FrameOutcome { skip: false, hold_back_for_resume_retry, release_parked_notices, ended_because: ended_because.filter(|_| parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true)) }
+        let raw_is_error = parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true);
+        FrameOutcome {
+            skip: false,
+            hold_back_for_resume_retry,
+            release_parked_notices,
+            ended_because: ended_because.filter(|_| raw_is_error),
+            stopped_by_agentmux: closing_this_generation && raw_is_error,
+        }
     }
 
     /// Feeds the frame to the loop guard and ends the turn when it says the agent is stuck. `true` for the
@@ -523,6 +542,8 @@ impl StdoutReader {
                 now_ms,
             );
         }
+        // A helper that ended leaves the pane now, not at the end of this turn.
+        crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id_read, parsed);
         // A pass the CLI starts by itself: a finished background
         // task's `task_notification`, then a fresh `system/init` with
         // no input from srv (turn-model spec §4.2). Recorded so the
@@ -639,6 +660,9 @@ impl StdoutReader {
         // replaced process's late frame, which would free its replacement's hold.
         if self.inner_read.lock().unwrap().spawn_generation == self.my_generation_read {
             crate::identity::token_warmup::release(&self.block_id_read);
+            if parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
+                self.health_read.note_turn_failed();
+            }
         }
         // A runtime-config change (model/effort/permission)
         // arrived mid-turn and was deferred rather than

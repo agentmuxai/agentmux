@@ -358,15 +358,131 @@ fn the_memory_ends_after_the_longest_a_sender_holds_a_message() {
     assert!(DELIVERED_MEMORY_SECS > agentmux_common::jekt_windows::HELD_TTL_MS / 1000, "a hold's last attempt is still inside it");
 }
 
+/// Two copies that arrive together: the second is neither delivered nor dropped before it is known how the first ends.
 #[test]
-fn only_a_delivered_message_makes_a_copy_a_duplicate() {
-    // One still on its way, or one that failed and was given back, makes no other a duplicate: it is delivered as before.
+fn a_copy_of_a_message_on_its_way_waits_and_is_dropped_once_that_one_is_delivered() {
+    for tier in ["lan", "wan"] {
+        let mut seen = Seen::default();
+        let first = seen.reserve(&mut unproven("agentx", "agenty", "m-1", tier), 1_000).unwrap();
+        assert!(first.first && first.wait.is_none(), "{tier}");
+        let second = seen.reserve(&mut unproven("AgentX", "AgentY", "m-1", tier), 1_001).unwrap();
+        assert_eq!((second.first, second.redelivery, &second.wait), (false, false, &Some(Wait::Copy)), "{tier}");
+        // The one that waits holds nothing: what becomes of it changes nothing.
+        seen.release(&second);
+        seen.taken_at(&second, 1_001);
+        assert_eq!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", tier), 1_002).unwrap().wait, Some(Wait::Copy), "{tier}");
+        seen.taken_at(&first, 1_003);
+        let after = seen.reserve(&mut unproven("agentx", "agenty", "m-1", tier), 1_004).unwrap();
+        assert!(after.redelivery && after.wait.is_none(), "{tier}");
+    }
+}
+
+/// The first copy failed: its claim is given back, and the next copy is delivered. Nothing is lost.
+#[test]
+fn a_copy_takes_the_place_of_one_that_failed() {
     let mut seen = Seen::default();
-    let in_flight = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_000).unwrap();
-    let second = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_001).unwrap();
-    assert!(!second.first && !second.redelivery);
-    seen.release(&in_flight);
-    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_002).unwrap().first);
+    let failed = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_000).unwrap();
+    assert_eq!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_001).unwrap().wait, Some(Wait::Copy));
+    seen.release(&failed);
+    let second = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_002).unwrap();
+    assert!(second.first && !second.redelivery && second.wait.is_none());
+    // And a third waits for the second.
+    assert_eq!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_003).unwrap().wait, Some(Wait::Copy));
+}
+
+/// However long it takes: a message whose files are still arriving is not forgotten while it is on its way.
+#[test]
+fn a_message_on_its_way_is_not_forgotten_after_the_window() {
+    let mut seen = Seen::default();
+    let slow = seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_000).unwrap();
+    let late = 1_000 + 3 * WINDOW_SECS;
+    assert_eq!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), late).unwrap().wait, Some(Wait::Copy));
+    seen.taken_at(&slow, late);
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), late + 1).unwrap().redelivery);
+}
+
+/// A copy nobody can prove waits for the proven one on its way, as it is dropped after it. The proven one waits for nobody.
+#[test]
+fn an_unproven_copy_waits_for_the_proven_message_and_never_holds_it_up() {
+    let mut seen = Seen::default();
+    let forged = seen.reserve(&mut unproven("sevi", "opaz", "m-1", "lan"), 1_000).unwrap();
+    let mut real = lan_signed("sevi", "opaz", "m-1");
+    let proven = seen.reserve(&mut real, 1_001).unwrap();
+    assert!(proven.first && proven.wait.is_none());
+    assert_eq!(real.lan_verified, Some(true));
+    seen.release(&forged);
+    assert_eq!(seen.reserve(&mut unproven("sevi", "opaz", "m-1", "lan"), 1_002).unwrap().wait, Some(Wait::Copy), "the proven one is still on its way");
+    seen.taken_at(&proven, 1_003);
+    assert!(seen.reserve(&mut unproven("sevi", "opaz", "m-1", "lan"), 1_004).unwrap().redelivery);
+}
+
+/// A message whose agent is not here is passed on, and can come back here while the first waits for the answer to that: it goes on, or
+/// each would wait for the other. Any other copy still waits.
+#[test]
+fn a_message_that_comes_back_while_it_is_being_passed_on_does_not_wait_for_itself() {
+    let hopped = |hops: u8| InjectionRequest { forward_hops: hops, ..unproven("agentx", "agenty", "m-1", "lan") };
+    let mut seen = Seen::default();
+    let out = seen.reserve(&mut hopped(1), 1_000).unwrap();
+    assert_eq!(seen.reserve(&mut hopped(2), 1_000).unwrap().wait, Some(Wait::Copy), "not passed on yet: it can't be that one come back");
+    seen.passed_on(&out);
+    assert_eq!(seen.reserve(&mut hopped(1), 1_001).unwrap().wait, Some(Wait::Copy), "the sender's own second copy");
+    let back = seen.reserve(&mut hopped(2), 1_001).unwrap();
+    assert!(back.first && back.wait.is_none());
+    assert_eq!(seen.reserve(&mut hopped(2), 1_002).unwrap().wait, Some(Wait::Copy), "one that is on its way is enough");
+    // The one that came back fails, and the first is still out.
+    seen.release(&back);
+    assert_eq!(seen.reserve(&mut hopped(1), 1_003).unwrap().wait, Some(Wait::Copy));
+    seen.release(&out);
+    assert!(seen.reserve(&mut hopped(1), 1_004).unwrap().first);
+}
+
+/// A record of what was delivered that can't be read: its table has none of the columns.
+fn unreadable() -> Arc<Store> {
+    let store = store();
+    store.vault_run_sql_for_tests("CREATE TABLE db_jekt_seen (unrelated TEXT);");
+    store
+}
+
+/// A store that can't be read says nothing: no message is new because of it, none is dropped, and none is changed.
+#[test]
+fn a_message_waits_while_the_record_of_what_was_delivered_cannot_be_read() {
+    let store = unreadable();
+    let mut seen = after_restart(&store);
+    let messages = [signed("agentx", "agenty", "m-1"), lan_signed("agentx", "agenty", "m-1"), unproven("agentx", "agenty", "m-1", "lan"), unproven("agentx", "agenty", "m-1", "wan")];
+    for message in &messages {
+        let mut copy = message.clone();
+        let claim = seen.reserve(&mut copy, 1_000).unwrap();
+        assert!(matches!(claim.wait, Some(Wait::Store(_))) && !claim.first && !claim.redelivery, "{:?}", message.delivery_tier);
+        assert_eq!((copy.sig_verified, copy.lan_verified), (message.sig_verified, message.lan_verified), "its proof is as it was");
+    }
+    assert!(seen.entries.is_empty(), "nothing was claimed");
+    assert!(matches!(seen.delivered_before_restart(&("agentx".into(), "agenty".into(), "m-1".into()), 1_000), Err(Wait::Store(_))));
+
+    // It can be read again: a message delivered before is a copy, and another is new.
+    store.vault_run_sql_for_tests("DROP TABLE db_jekt_seen;");
+    delivered_then_restart(&store, unproven("agentx", "agenty", "m-1", "lan"), 1_001);
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-1", "lan"), 1_002).unwrap().redelivery);
+    assert!(seen.reserve(&mut unproven("agentx", "agenty", "m-2", "lan"), 1_002).unwrap().first);
+}
+
+/// A message waits for a bounded time, and then its sender is told `busy`: an answer that says nothing about the message, so a sender
+/// keeps it. Never `delivered`.
+#[tokio::test(start_paused = true)]
+async fn a_message_that_waited_too_long_is_neither_delivered_nor_given_up() {
+    for why in [Wait::Copy, Wait::Store("disk I/O error".into())] {
+        let (req, began) = (unproven("agentx", "agenty", "m-1", "lan"), tokio::time::Instant::now());
+        let mut patience = Patience::new();
+        let answer = loop {
+            if let Err(answer) = patience.again(&req, &why).await {
+                break answer;
+            }
+        };
+        assert!(began.elapsed() >= LONGEST_WAIT && began.elapsed() < LONGEST_WAIT + READ_AGAIN, "{why:?}");
+        assert_eq!((answer["success"].as_bool(), answer["refused_reason"].as_str(), answer["request_id"].as_str()), (Some(false), Some("busy"), Some("m-1")), "{answer}");
+        assert!(crate::backend::reactive::is_transient_delivery_error(answer["error"].as_str().unwrap()), "{answer}");
+        assert!(!answer.to_string().contains("disk I/O"), "what is wrong on this machine is for its log: {answer}");
+    }
+    assert!(LONGEST_WAIT > crate::server::reactive::LAN_ENVELOPE_TIMEOUT, "a sender has stopped waiting by then");
 }
 
 #[test]

@@ -61,6 +61,8 @@ export interface RemoteChannel {
     /** The computer this one paired with to watch its agents that this instance is (its id), when it is one: set by srv
      *  from the instance's address, name and channel (a pairing is one instance's; a host's name alone can't say). */
     paired_computer?: string;
+    /** The install id of one of my own computers, paired or not: what `remotepane.ask` takes. */
+    my_computer?: string;
 }
 
 export interface RemoteHost {
@@ -103,6 +105,8 @@ export interface RemoteSection {
     host: string;
     /** The paired computer this host is (its id), when this computer is paired with it. */
     pairedComputer?: string;
+    /** One of my own computers, by install id: asked to offer its agents again when no pairing to watch it is kept. */
+    myComputer?: string;
     title: string;
     /** How it was found, shown as a badge: trust and freshness differ. */
     badge: string;
@@ -156,6 +160,7 @@ export function remoteSections(data: SwarmOtherInstances | null | undefined): Re
                 key: `${host.host_id}/${ch.channel}`,
                 host: host.display_name,
                 pairedComputer: ch.paired_computer,
+                myComputer: ch.my_computer,
                 title: channelsOnHost > 1 ? `${host.display_name} · ${ch.channel}` : host.display_name,
                 badge: BADGES[host.tier] ?? host.tier,
                 tier: host.tier,
@@ -225,7 +230,7 @@ export function remoteRows(sections: RemoteSection[]): RemoteRow[] {
 interface RemoteChip {
     status: AgentDisplayStatus;
     awaitingUser: boolean;
-    /** The exact state, for the tooltip: the chip folds stopped and error into idle. */
+    /** The exact state, for the tooltip. */
     label: string;
     /** Set when the agent can't start a turn: the chip says out of quota or signed out, not idle. */
     unavailable?: UnavailableReason;
@@ -254,14 +259,14 @@ const REMOTE_CHIPS: Record<RemoteAgentState, RemoteChip> = {
         },
     },
     stopped: {
-        status: "idle",
+        status: "stopped",
         awaitingUser: false,
         get label() {
             return t("atlas.state.stopped");
         },
     },
     error: {
-        status: "error",
+        status: "crashed",
         awaitingUser: false,
         get label() {
             return t("atlas.state.error");

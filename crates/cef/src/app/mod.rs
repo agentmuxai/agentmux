@@ -42,7 +42,9 @@ pub(crate) use monitor::display_work_area_at;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::primary_work_area;
 #[cfg(target_os = "windows")]
-pub use monitor::{dpi_scale_at, get_monitor_work_area_physical, window_work_area_physical};
+pub(crate) use monitor::all_screens;
+#[cfg(target_os = "windows")]
+pub use monitor::{dpi_scale_at, get_monitor_work_area_physical};
 #[cfg(target_os = "linux")]
 pub use window_settings::{install_linux_window_properties_override, SELECTED_OZONE_PLATFORM};
 
@@ -128,9 +130,8 @@ wrap_window_delegate! {
             // Position: use explicit bounds if provided, else 70% centered.
             // A test build (AGENTMUX_TEST_OFFSCREEN) creates every window off-screen, here for all of them.
             let bounds = self.initial_bounds.or_else(|| get_monitor_centered_70pct(window)).or_else(|| agentmux_common::test_offscreen::initial_rect(None));
-            if let Some((x, y, w, h)) = bounds.map(agentmux_common::test_offscreen::place_rect) {
-                window.set_bounds(Some(&Rect { x, y, width: w, height: h }));
-            }
+            // Before any maximize: the rect set here is where a maximized window goes when restored.
+            window_settings::place_new_window(window, bounds, self.window_registration.as_ref().map(|(_, l)| l.as_str()));
             // The main window was maximized when it last ran: its rect above is where
             // it goes when restored (a test build stays off-screen: maximizing puts it on a display).
             if self.window_registration.as_ref().is_some_and(|(_, label)| label == "main")
@@ -348,6 +349,8 @@ wrap_window_delegate! {
                 crate::browser_panes::bounds::forget_window(label);
                 #[cfg(target_os = "macos")]
                 crate::ui_tasks::clear_window_pane_swizzle_statics(state, label);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(label);
                 tracing::info!(
                     window_label = %label,
                     "[browser-pane] unregistered Window on destroy"
@@ -1117,8 +1120,8 @@ wrap_app! {
                 // CEF4Delphi sets it by default for the same reason
                 // (sister binding hitting the same surface).
                 //
-                // Tracking: docs/research/
-                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25.md
+                // Tracking:
+                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25
                 // Upstream: https://github.com/chromiumembedded/cef/issues/3603
                 cmd.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
 
@@ -1267,7 +1270,7 @@ wrap_browser_process_handler! {
                 } else {
                     // Dev mode only: Vite HMR server. Honor AGENTMUX_VITE_PORT
                     // (per-clone port from Taskfile.yml dev:serve); see
-                    // docs/analysis/ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.md.
+                    // ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.
                     let port: u16 = std::env::var("AGENTMUX_VITE_PORT")
                         .ok()
                         .and_then(|s| s.parse().ok())

@@ -69,6 +69,13 @@ impl End {
 }
 
 impl Transfer<'_> {
+    /// Make a folder on the destination.
+    pub(super) fn make_dir(&self, job: &mut HostJob<'_, '_>, path: &str) -> Result<(), String> {
+        self.dest.mkdir(self.rt, path)?;
+        job.wrote_anew();
+        Ok(())
+    }
+
     /// A placed file's last step: in a move, its source goes.
     pub(super) fn placed(
         &self,
@@ -78,6 +85,7 @@ impl Transfer<'_> {
         before: Option<Stamp>,
         copied: u64,
     ) -> Outcome {
+        job.wrote_anew();
         if self.kind == FsOpKind::Move {
             if let Err(e) = self.src.remove_copied(self.rt, src, before, copied) {
                 job.fail(shown, format!("Copied, but the original is still there: {e}"));

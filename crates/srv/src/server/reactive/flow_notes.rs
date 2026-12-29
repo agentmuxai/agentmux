@@ -75,7 +75,7 @@ pub(super) fn note_as(state: &AppState, req: &InjectionRequest, msg_id: &str, vi
         msg_id,
         from,
         from_host: from_host.as_deref(),
-        to: &req.target_agent,
+        to: req.marker_target.as_deref().unwrap_or(&req.target_agent),
         to_host: Some(to_host.unwrap_or(&here)),
         via,
         outcome,

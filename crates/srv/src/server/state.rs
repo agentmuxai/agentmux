@@ -30,7 +30,7 @@ pub struct AppState {
     /// See `docs/retro/RETRO_DEV_BUILD_SHARED_AGENT_SESSION_COLLISION_2026_07_29.md`.
     pub boot_id: Arc<str>,
     pub version: String,
-    /// OS hostname of the machine this instance runs on (e.g. "narko").
+    /// OS hostname of the machine this instance runs on (e.g. "niche").
     /// Already computed at boot for LAN discovery's mDNS TXT records; kept
     /// here so `/agentmux/discovery` can name its own host too — `local_url`
     /// is always loopback, so without this a client has no way to say which
@@ -73,13 +73,15 @@ pub struct AppState {
     /// that has its own, so a dev build neither fires nor edits the
     /// operator's real jobs.
     pub cron_store: Option<Arc<Store>>,
+    /// `cron_store` is the machine's queue, which every channel reads, not this channel's own jobs.
+    pub jobs_are_the_hosts: bool,
     pub filestore: Arc<FileStore>,
     /// GLOBAL, channel-independent transcript store backing the
     /// `agent:<defId>:current` zone. `None` when the shared root can't be
     /// resolved (global transcripts disabled — falls back to per-channel
     /// `filestore`). Lets an agent's conversation load when opened from any
     /// build/channel, finishing the cross-channel arc started by #1387–#1396.
-    /// See `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+    /// See `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
     pub global_transcript_store: Option<Arc<FileStore>>,
     pub event_bus: Arc<EventBus>,
     pub broker: Arc<Broker>,

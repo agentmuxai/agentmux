@@ -12,7 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { keyServiceLabel } from "./login-key-label";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { refreshAccountCache } from "@/app/view/identity/identity-model";
+import { keyName, refreshAccountCache } from "@/app/view/identity/identity-model";
 
 /** An account that already keeps a key for `service`, usable without asking for one. */
 export interface SavedKey {
@@ -26,7 +26,7 @@ export async function savedKeyFor(service: string): Promise<SavedKey | null> {
     const keyed = accounts
         .filter((a) => a.provider === (service as typeof a.provider) && a.kind === "api_key" && a.status !== "invalid")
         .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
-    return keyed[0] ? { accountId: keyed[0].id, name: keyed[0].name } : null;
+    return keyed[0] ? { accountId: keyed[0].id, name: keyName(keyed[0]) } : null;
 }
 
 /** Links the account to the agent so its key reaches the harness at the next start. */
@@ -39,14 +39,15 @@ export interface SaveKeyResult {
     error: string | null;
 }
 
-/** Checks `key` with the provider, seals it in the Vault as an account named for the agent, and links it to the agent. */
-export async function saveKey(agentId: string, agentName: string, service: string, key: string): Promise<SaveKeyResult> {
+/** Checks `key` with the provider, seals it in the Vault as an account under `name`, and links it to the agent. */
+export async function saveKey(agentId: string, name: string, service: string, key: string): Promise<SaveKeyResult> {
     const value = key.trim();
     if (!value) return { error: t("login.keyEmpty") };
+    if (!name.trim()) return { error: t("accountForm.keyNameRequired") };
     try {
         const res = await RpcApi.AccountKeyVerifyCommand(TabRpcClient, {
             provider: service,
-            name: agentName,
+            name: name.trim(),
             kind: "api_key",
             apiKey: value,
             validate: true,

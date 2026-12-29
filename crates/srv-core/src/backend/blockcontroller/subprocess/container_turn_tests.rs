@@ -904,7 +904,7 @@ fn startup_checking_image(ctrl: &SubprocessController, cm: crate::backend::conta
     }));
 }
 
-// The worker that started on narko with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
+// The worker that started on niche with an image that has no agentmux-bashwrap and no agentmux-mcp (#47725): it
 // must not get as far as a turn.
 #[tokio::test]
 async fn an_agent_whose_image_lacks_the_agentmux_tools_is_refused_at_start_and_runs_no_turn() {
@@ -1673,6 +1673,7 @@ async fn a_message_the_person_typed_can_be_taken_back_while_it_waits_and_never_r
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), typed("take me back", "m-1")).unwrap();
     ctrl.spawn_container_turn(cm, name, cli(), typed("stay", "m-2")).unwrap();
 
+    assert_eq!((ctrl.ahead_of("m-0"), ctrl.ahead_of("m-1"), ctrl.ahead_of("m-2")), (None, Some(0), Some(1)));
     assert!(ctrl.withdraw_queued("m-1"), "it was still waiting");
     assert!(!ctrl.withdraw_queued("m-1"), "a second take-back finds nothing");
     assert_eq!(ctrl.inner.lock().unwrap().pending_messages.len(), 1, "only the other message is left");
@@ -2096,6 +2097,35 @@ async fn starting_over_puts_the_record_of_the_conversation_in_front_of_the_messa
     let retried = &uploaded(&fake)[2];
     assert!(retried.contains("pong"), "the earlier answer is in the record: {retried}");
     assert!(retried.ends_with("two"), "and the message follows it: {retried}");
+}
+
+#[tokio::test]
+async fn starting_over_leaves_a_command_first_and_gives_the_record_next() {
+    const GONE: &str = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: sid-one"]}"#;
+    let fake = FakeDocker::start().await;
+    fake.script(vec![Turn::says(&[INIT, ANSWER, RESULT_OK], 0), Turn::says(&[GONE], 1), Turn::says(&[RESULT_OK], 0), Turn::says(&[RESULT_OK], 0)]);
+    // A stored Claude pane: its messages are written to its transcript, which the record is built from.
+    let store = Arc::new(crate::backend::storage::store::Store::open_in_memory().unwrap());
+    let oid = uuid::Uuid::new_v4().to_string();
+    let mut meta = crate::backend::obj::MetaMapType::new();
+    meta.insert("agentOutputFormat".to_string(), serde_json::json!("claude-stream-json"));
+    let mut block = crate::backend::obj::Block { oid: oid.clone(), meta, ..Default::default() };
+    store.insert(&mut block).unwrap();
+    let files = Arc::new(crate::backend::storage::filestore::FileStore::open_in_memory().unwrap());
+    let ctrl = Arc::new(SubprocessController::new("tab-1".into(), oid, Some(Arc::new(Broker::new())), None, Some(store), Some(files), None, Arc::from("test-boot")));
+    ctrl.set_self_ref();
+    let (cm, name) = (fake.manager(), unique("c"));
+    ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), config("one")).unwrap();
+    wait_done(&ctrl).await;
+    ctrl.spawn_container_turn(cm, name, cli(), config("/compact keep the plan")).unwrap();
+    wait_for("the retry", || fake.execs(Kind::Turn).len() == 3 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+
+    let retried = uploaded(&fake)[2].clone();
+    assert!(retried.starts_with("/compact"), "the command is first: {retried}");
+    ctrl.spawn_container_turn(fake.manager(), unique("c"), cli(), config("three")).unwrap();
+    wait_for("the next turn", || fake.execs(Kind::Turn).len() == 4 && !ctrl.run_lock.load(Ordering::SeqCst)).await;
+    let next = uploaded(&fake)[3].clone();
+    assert!(next.ends_with("three") && next.len() > "three".len() && next.contains("one"), "the record goes with the next message: {next}");
 }
 
 /// A container whose first start fails and whose later ones work.

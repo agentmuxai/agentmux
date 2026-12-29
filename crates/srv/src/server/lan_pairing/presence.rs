@@ -54,11 +54,17 @@ pub(crate) fn changes(known: &mut HashMap<String, bool>, seen: &[Seen], now: i64
     out
 }
 
+/// The installs on the network now: announced with an address, and not stopped answering.
+pub(crate) fn on_network(state: &AppState) -> Vec<String> {
+    let polled = state.lan_discovery.polled_at();
+    state.lan_discovery.get_all_instances().into_iter().filter(|p| !p.address.is_empty() && !p.stopped_answering(polled)).map(|p| p.install_id).collect()
+}
+
 /// One look: the paired installs, which are on the network, and what changed. Refreshes when each was last seen.
 fn look(state: &AppState, known: &mut HashMap<String, bool>) -> Vec<Change> {
     let Some(wan) = super::wan(state) else { return Vec::new() };
     let now = super::now();
-    let on_network: Vec<String> = state.lan_discovery.get_all_instances().into_iter().filter(|p| !p.address.is_empty()).map(|p| p.install_id).collect();
+    let on_network = on_network(state);
     let pairings = wan.lan_pairings_list().unwrap_or_default();
     let mut seen = Vec::new();
     for p in &pairings {

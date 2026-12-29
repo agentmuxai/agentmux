@@ -115,15 +115,10 @@ pub(crate) async fn rename_title(state: &AppState, id: &str, title: &str, refuse
 }
 
 /// The fallback folder of `name`, recorded as the one this agent was given: it stays a folder every same-name launch
-/// shares, unlike one of the same shape that an import or a launch gave an agent. Recorded before the folder is stored.
+/// shares, unlike one of the same shape that an import or a launch gave an agent.
 fn store_fallback_folder(mstore: &Store, id: &str, name: &str) -> Result<String, RenameError> {
     let folder = crate::backend::storage::agents::default_agent_working_dir(name);
-    mstore.agent_content_set(&crate::backend::storage::store::AgentContent {
-        agent_id: id.to_string(),
-        content_type: crate::backend::storage::agents::FALLBACK_FOLDER_CONTENT.to_string(),
-        content: folder.clone(),
-        updated_at: agentmux_common::time::now_ms(),
-    })?;
+    mstore.record_fallback_folder(id, &folder)?;
     Ok(folder)
 }
 

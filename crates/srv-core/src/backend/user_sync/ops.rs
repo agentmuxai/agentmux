@@ -31,6 +31,8 @@ use super::seal::{self, KeyRing};
 
 /// Most collections one `hello` may ask about, and most origins one vector may name.
 pub const MAX_NAMES: usize = 64;
+/// The most key epochs one ask or answer names: more than a membership chain has removals to make.
+pub const MAX_KEY_EPOCHS: usize = 1024;
 /// Most records in one `pull` answer or `push` request.
 pub const MAX_BATCH_RECORDS: usize = 200;
 /// Most bytes in one batch, counting each record's body and a fixed amount for its header. One record larger than
@@ -167,8 +169,17 @@ pub trait KeyDelivery {
     fn park(&self, _collection: &str, _epoch: u32) -> bool {
         true
     }
-    /// Forgets the keys `park` kept.
-    fn drop_parked(&self, _collection: &str) {}
+    /// The entry of the chain the key at `epoch` was kept for; empty when none was noted.
+    fn noted(&self, _collection: &str, _epoch: u32) -> String {
+        String::new()
+    }
+    /// Puts back, as its epoch's key, each key moved aside for the removal the stored chain has there again. False if
+    /// one could not be put back.
+    fn unpark(&self, _collection: &str) -> bool {
+        true
+    }
+    /// Forgets the keys `park` kept, except those kept for an entry in `keep`.
+    fn drop_parked(&self, _collection: &str, _keep: &[String]) {}
 }
 
 /// A machine waiting for a person to confirm its join on this member.
@@ -584,12 +595,23 @@ pub(super) fn store_taken(conn: &Connection, keys: &dyn KeyDelivery, me: &Me, co
             }
         }
         super::reseal::note_beside(c, me, collection, chain)?;
+        // A removal this machine signed can win again while the chain holds it beside, and its key may be held nowhere
+        // else. Out of the epoch's place, so no later key there replaces it; also while a question is open.
+        for l in lost.iter().filter(|l| l.signer == me.id && chain.side().any(|e| e.hash() == l.entry)) {
+            if keys.noted(collection, l.epoch) == l.entry && !keys.park(collection, l.epoch) {
+                return Err(OpError::NoKey);
+            }
+        }
         // Last, so nothing after it can undo the change with a key already gone. A key kept through a wait goes unless the
         // chain has since started its epoch with another and that one's key is here.
         let named = keys.held(collection);
         let stale = deferred.iter().filter(|l| !named.contains(&l.epoch));
         for l in now.iter().chain(stale) {
             keys.discard(collection, l.epoch);
+        }
+        // The chain may have gone back to a removal whose key was moved aside.
+        if !keys.unpark(collection) {
+            return Err(OpError::NoKey);
         }
         Ok(())
     })
@@ -741,7 +763,7 @@ pub struct KeysAns {
 pub fn keys(ctx: &Ctx, caller: &str, req: &KeysReq) -> Result<KeysAns, OpError> {
     let state = member(ctx, &req.collection, caller)?;
     not_paused(ctx, &req.collection, caller)?;
-    if req.have.len() > MAX_NAMES {
+    if req.have.len() > MAX_KEY_EPOCHS {
         return Err(OpError::TooBig);
     }
     let to = state.members.get(caller).ok_or(OpError::NotMember)?;

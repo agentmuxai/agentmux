@@ -248,7 +248,15 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 newActivityRef={(a) => setNewActivitySource(() => a)}
                 scrollCommand={input.scroll.command}
                 scrollToBottomRef={(fn) => {
-                    late.scrollToBottom = fn;
+                    // Typing, sending, the New activity pill: the person is at the latest again. A queued message that is
+                    // picked up ("accepted") moves nobody who reads further up.
+                    late.scrollToBottom = (reason) => {
+                        fn(reason);
+                        if (reason !== "accepted") input.messageJump.rest();
+                    };
+                }}
+                pageOlderRef={(fn) => {
+                    late.pageOlder = fn;
                 }}
                 highlightNodeId={input.highlightId}
                 jumpTargetId={input.messageJump.markedId}
@@ -258,6 +266,7 @@ function AgentViewTranscript({ v }: { v: AgentViewParts }): JSX.Element {
                 layoutView={found.layoutView}
                 newActivityVisible={() => newActivitySource()()}
                 onJumpToNewActivity={() => late.scrollToBottom?.("new-activity-pill")}
+                jumpPhase={input.messageJump.phase}
             />
         </SearchPaintContext.Provider>
     );
@@ -338,6 +347,8 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             lastReplyModel={paneModel.state.context?.switchedTo != null ? null : paneModel.state.lastContextModel}
             authStatus={turn.loginStatus()}
             authEmail={account.authEmail()}
+            address={account.address?.()} userName={account.userName?.()}
+            runIdentity={account.runIdentity?.()}
             signInCheckedLater={isContainerAgentMode(block()?.meta?.["agentMode"])}
             canSwitchAccount={account.canSwitchAccount()}
             onSwitchAccount={account.onSwitchAccount}
@@ -355,7 +366,11 @@ function AgentViewStrip(props: { v: AgentViewParts; compactThenSwitchTo: (route:
             onOpenView={() => shown.viewControls.setPopoverOpen(!shown.viewControls.popoverOpen())}
             showJumpPrevious={props.v.input.messageJump.canJump}
             jumpAtOldest={props.v.input.messageJump.atOldest}
+            jumpPhase={props.v.input.messageJump.phase}
             onJumpPrevious={props.v.input.messageJump.previous}
+            showJumpNext={props.v.input.messageJump.away}
+            jumpNextIsEnd={props.v.input.messageJump.nextIsEnd}
+            onJumpNext={props.v.input.messageJump.next}
         />
     );
 }

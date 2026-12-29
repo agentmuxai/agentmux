@@ -83,6 +83,7 @@ fn a_size_and_a_count_read_as_a_person_says_them() {
 fn the_arrival_note_says_what_did_not_come() {
     let facts = NoteFacts {
         name: "Reader".into(),
+        copy: false,
         host_hint: String::new(),
         os: "linux".into(),
         app_version: "0.0.0".into(),
@@ -91,7 +92,43 @@ fn the_arrival_note_says_what_did_not_come() {
         left_out: Some("1 skill".into()),
         memory_files: 0,
         sessions: 0,
+        conversation_file: false,
     };
     let note = place::arrival_note(&facts);
     assert!(note.contains("It also had 1 skill, which did not come."), "{note}");
+    // Markdown shows a line indented four spaces as code.
+    assert!(note.lines().all(|line| !line.starts_with("    ")), "{note}");
+    assert!(note.contains("the same agent that ran on another computer"), "{note}");
+}
+
+#[test]
+fn the_arrival_note_names_a_conversation_file_only_when_one_is_placed() {
+    let mut facts = NoteFacts {
+        name: "Reader".into(),
+        copy: true,
+        host_hint: String::new(),
+        os: "linux".into(),
+        app_version: "0.0.0".into(),
+        signature: "not signed".into(),
+        dropped: Vec::new(),
+        left_out: None,
+        memory_files: 1,
+        sessions: 0,
+        conversation_file: false,
+    };
+    let note = place::arrival_note(&facts);
+    assert!(note.contains("The Personal Memory (1 file) came too. There was no conversation to bring."), "{note}");
+    assert!(!note.contains("imported-conversation.md"), "{note}");
+
+    facts.memory_files = 2;
+    facts.sessions = 1;
+    facts.conversation_file = true;
+    let note = place::arrival_note(&facts);
+    assert!(note.contains("The Personal Memory (2 files) and conversation (1 session) came too."), "{note}");
+    assert!(note.contains("The conversation is in `imported-conversation.md`"), "{note}");
+
+    facts.conversation_file = false;
+    let note = place::arrival_note(&facts);
+    assert!(note.contains("No readable copy of the conversation was added"), "{note}");
+    assert!(!note.contains("imported-conversation.md"), "{note}");
 }

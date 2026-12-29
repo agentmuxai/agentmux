@@ -6,6 +6,7 @@
 
 use super::*;
 use super::app_api::connections::{self, AgentTarget};
+use crate::backend::wcore::object_meta::change_block;
 
 /// What a command's Vault entries come to once checked and asked for: the values it is given, and what its
 /// output is stored as (with the labels of the entries nobody answered for).
@@ -725,15 +726,11 @@ fn resync_existing_shell(state: &AppState, block: &crate::backend::obj::Block) -
 /// read and this clear. Nulling the pointer unconditionally
 /// would then wipe a pointer that's valid again, orphaning a
 /// live, correctly-pointed shell — exactly the one-shell-per-
-/// pane invariant this PR exists to protect. Re-read the parent
-/// fresh and only clear if its pointer still names `id`, the
-/// same compare-before-clear pattern this file already uses a
-/// few hundred lines down for the identical class of race (see
-/// the `parent.meta.get(META_KEY_SHELL_SUBBLOCK_ID) ==
-/// Some(child_id.as_str())` guard in the spawn-failure rollback
-/// path). Not fully transactional (same as that existing
-/// pattern) — a failed/skipped clear just costs one more round
-/// trip through the fallback chain, not correctness.
+/// pane invariant this PR exists to protect. Only clear if the
+/// parent's pointer still names `id`, compared and cleared in
+/// one step (`change_block`), as the spawn-failure rollback does.
+/// A failed/skipped clear just costs one more round trip through
+/// the fallback chain, not correctness.
 fn drop_exited_shell(state: &AppState, agent_block_id: &str, id: &str) {
     clear_shell_pointer_if(state, agent_block_id, id);
     tracing::info!(
@@ -750,19 +747,21 @@ pub(super) const META_KEY_PTYSHELL_BOOT_ID: &str = "ptyshell:bootid";
 /// exited-shell branch of `try_attach_to_existing_shell` for why it is
 /// compare-before-clear), so the next create claims a fresh shell.
 fn clear_shell_pointer_if(state: &AppState, agent_block_id: &str, id: &str) {
-    if let Ok(mut parent) = state.mstore.must_get::<crate::backend::obj::Block>(agent_block_id) {
-        if parent.meta.get(META_KEY_SHELL_SUBBLOCK_ID).and_then(|v| v.as_str()) == Some(id) {
+    let cleared = change_block(&state.mstore, agent_block_id, |parent| {
+        let names_it = parent.meta.get(META_KEY_SHELL_SUBBLOCK_ID).and_then(|v| v.as_str()) == Some(id);
+        if names_it {
             parent.meta.insert(META_KEY_SHELL_SUBBLOCK_ID.to_string(), serde_json::Value::Null);
-            if state.mstore.update(&mut parent).is_ok() {
-                let update = crate::backend::obj::MuxObjUpdate {
-                    updatetype: "update".into(),
-                    otype: "block".into(),
-                    oid: agent_block_id.to_string(),
-                    obj: Some(crate::backend::obj::mux_obj_to_value(&parent)),
-                };
-                state.event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::MuxObjUpdated>(&update, format!("block:{agent_block_id}")));
-            }
         }
+        names_it
+    });
+    if let Ok(Some(parent)) = cleared {
+        let update = crate::backend::obj::MuxObjUpdate {
+            updatetype: "update".into(),
+            otype: "block".into(),
+            oid: agent_block_id.to_string(),
+            obj: Some(crate::backend::obj::mux_obj_to_value(&parent)),
+        };
+        state.event_bus.broadcast_event(&crate::backend::eventbus::EventBus::typed_ws_event::<crate::backend::mps_events::MuxObjUpdated>(&update, format!("block:{agent_block_id}")));
     }
 }
 
@@ -979,11 +978,11 @@ mod shared_shell_tests {
     /// handed to an agent; one started for an agent, or a local one, is.
     #[test]
     fn an_agent_never_shares_the_users_own_ssh_shell() {
-        assert!(connection_conflict(&shell("area54", false), "area54").is_some());
-        assert!(connection_conflict(&shell("area54", true), "area54").is_none());
+        assert!(connection_conflict(&shell("atrium", false), "atrium").is_some());
+        assert!(connection_conflict(&shell("atrium", true), "atrium").is_none());
         assert!(connection_conflict(&shell("local", false), "local").is_none());
         assert!(connection_conflict(&shell("wsl://Ubuntu", false), "wsl://Ubuntu").is_none());
-        assert!(connection_conflict(&shell("area54", true), "local").is_some(), "another connection");
+        assert!(connection_conflict(&shell("atrium", true), "local").is_some(), "another connection");
     }
 }
 

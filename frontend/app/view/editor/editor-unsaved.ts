@@ -87,7 +87,7 @@ export function registerPaneSlot(blockId: string, question: UnsavedQuestion): ()
 }
 
 /** The names of the files this pane holds unsaved. */
-function unsavedNames(blockId: string): string[] {
+export function unsavedNames(blockId: string): string[] {
     return (snapshot(blockId)?.tabs.filter((tab) => tab.dirty) ?? []).map(tabName);
 }
 

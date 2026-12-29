@@ -54,7 +54,7 @@ fn count_lines(state: &AppState, cmd: &CommandBlockfileLineCountData) -> Result<
     // meta is absent/stale, so a fresh cross-channel open would
     // report 0 lines and the pane would render empty. Count from the
     // agent's GLOBAL transcript zone instead. See
-    // `docs/analysis/ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14.md`.
+    // `ANALYSIS_CROSS_CHANNEL_CONVERSATION_HISTORY_2026_06_14`.
     if let Some((gfs, zone)) = history_output_source(
         &state.filestore,
         &state.global_transcript_store,

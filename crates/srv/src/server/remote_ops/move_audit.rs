@@ -43,8 +43,8 @@ mod tests {
     async fn a_row_carries_the_moves_id_and_says_ok_or_why_not() {
         let state = crate::server::tests::test_state();
         let id = format!("move-audit-{}", uuid::Uuid::new_v4());
-        row(&state, "offered", "Lead@narko", "Worker", &id, None, "to charlie: 1.5 MB, manifest abc");
-        row(&state, "refused", "Lead@narko", "Worker", &id, Some("the person at charlie did not allow the move"), "to charlie");
+        row(&state, "offered", "Lead@niche", "Worker", &id, None, "to chamber: 1.5 MB, manifest abc");
+        row(&state, "refused", "Lead@niche", "Worker", &id, Some("the person at chamber did not allow the move"), "to chamber");
         let rows: Vec<_> = state.reactive_handler.get_audit_log(usize::MAX).into_iter().filter(|e| e.event_kind == "action" && e.request_id == id).collect();
         assert_eq!(rows.len(), 2, "{rows:?}");
         let offered = rows.iter().find(|e| e.outcome.as_deref() == Some("agent.move.offered")).expect("the offer is a row");

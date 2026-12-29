@@ -72,7 +72,7 @@ function createHover(props: TooltipProps, anchor: () => HTMLElement | null) {
     // mid-drag, which was intermittently breaking the browser's native
     // selection-extend hit-testing — the same mechanism `useNodePeek`'s
     // `PeekOverlay` had. See pointer-drag-state.ts and
-    // docs/plans/PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.md.
+    // PLAN_AGENT_PANE_TEXT_SELECTION_DRAG_FLICKER_2026_09_20.
     // Leave (unmount) is deliberately NOT gated — see that hook's own
     // comment (reagentx P1 on PR #3470): gating it too left a tooltip
     // stuck open indefinitely whenever mouseleave fired mid-drag but the

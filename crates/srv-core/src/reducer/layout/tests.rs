@@ -513,7 +513,7 @@ fn fresh_tab() -> (State, String) {
 /// so a test-constructed leaf referencing it survives
 /// `prune_dangling_block_refs` (added alongside `LayoutSetTree` and the
 /// `apply_atomic`-routed arms — see
-/// `docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`).
+/// `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08`).
 /// Real callers always have a live `BlockRecord` before a layout leaf
 /// can reference it (`CreateBlock` populates `state.blocks` before any
 /// layout insert for that block can be dispatched — verified via
@@ -645,7 +645,7 @@ fn layout_set_tree_to_none_clears_rootnode() {
 }
 
 /// End-to-end regression for
-/// docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md:
+/// INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08:
 /// a wholesale tree replace — the exact vector a stale frontend copy once used
 /// to resurrect a deleted block's leaf through — must self-heal
 /// instead of persisting the dangling reference. Only "ba" is

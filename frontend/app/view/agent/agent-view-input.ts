@@ -24,6 +24,7 @@ import { useInSessionSearch } from "./hooks/useInSessionSearch";
 import { useJektsAwaitingYou } from "./hooks/useJektsAwaitingYou";
 import { usePersonMessageJump } from "./hooks/usePersonMessageJump";
 import { usePtyWidth } from "./hooks/usePtyWidth";
+import { whenDone } from "./hooks/walk-back";
 import { liveEarlierMessages } from "./live-earlier";
 import { useScrollToNode } from "./hooks/useScrollToNode";
 import { useShowMessage } from "./hooks/useShowMessage";
@@ -41,20 +42,28 @@ function usePaneMessageJump(
     p: { model: AgentViewModel; agentId: string; feed: HistoryAndFeed; shown: ReturnType<typeof useShownDocument>; late: PaneLate },
     jumpTo: ReturnType<typeof useScrollToNode>["jumpTo"]
 ) {
+    const { history } = p.feed;
+    // Through the list, which keeps the reader's place as the page comes in above it; without it when it is busy.
+    const loadOlder = async (): Promise<void> => {
+        if (p.late.pageOlder?.()) await whenDone(history.loadingOlder);
+        else await history.loadOlder();
+    };
     return usePersonMessageJump(
         p.model.blockId,
         p.shown.shownDocument,
         p.feed.liveFeed.followingBottom,
-        (id) => jumpTo(id, undefined, "top"),
+        (id, latest) => jumpTo(id, undefined, latest ? "latest" : "top"),
         (reason) => p.late.scrollToBottom?.(reason),
         liveEarlierMessages({
             blockId: p.model.blockId,
             // Another computer's agent has no History tab here.
             agentId: p.feed.remote ? undefined : p.agentId,
-            history: p.feed.history,
+            history: { ...history, loadOlder },
             rolledOff: p.feed.liveFeed.earlierHistoryAvailable,
+            canPageOlder: p.feed.liveFeed.canPageOlder,
             nodes: p.shown.shownDocument,
-        })
+        }),
+        () => p.late.root
     );
 }
 

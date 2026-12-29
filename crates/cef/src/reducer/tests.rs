@@ -1851,3 +1851,70 @@ fn window_label_of_pane_names_the_window_its_entry_records() {
     assert_eq!(state.window_label_of_pane("browser-pane-b1-1"), Some("floating-x".to_string()));
     assert_eq!(state.window_label_of_pane("browser-pane-unknown-9"), None);
 }
+
+/// A closed window is kept hidden and used again for a new one. The browser panes open in it are closed with it.
+mod panes_of_a_closed_window {
+    use super::*;
+
+    fn open(state: &mut HostState, block: &str, window: &str) {
+        let pending = Some(pending_in(window));
+        update(state, HostCommand::TryRegisterBrowserPaneLive { block_id: block.into(), pending });
+    }
+
+    fn close(state: &mut HostState, block: &str) {
+        update(state, HostCommand::EnqueueBrowserPaneClose { block_id: block.into(), now: t0() });
+    }
+
+    fn closing_with(state: &HostState, window: &str) -> Vec<String> {
+        let mut blocks = state.panes_closing_with(window);
+        blocks.sort();
+        blocks
+    }
+
+    #[test]
+    fn its_panes_go_with_it_and_no_others() {
+        let mut state = HostState::default();
+        for (block, window) in [("b1", "window-pool-a"), ("b2", "window-pool-a"), ("b3", "main"), ("b4", "window-pool-b")] {
+            open(&mut state, block, window);
+        }
+        assert_eq!(closing_with(&state, "window-pool-a"), ["b1", "b2"]);
+        assert_eq!(closing_with(&state, "main"), ["b3"]);
+        assert!(closing_with(&state, "window-without-panes").is_empty());
+    }
+
+    /// Torn off into its own window, or put back: the pane's page is made again there, and the window it left may close.
+    #[test]
+    fn a_pane_that_moved_stays_when_the_window_it_left_closes() {
+        let mut state = HostState::default();
+        open(&mut state, "b1", "main");
+        open(&mut state, "b1", "window-torn-off"); // asked for elsewhere: the one in main closes first
+        close(&mut state, "b1");
+        let out = update(&mut state, HostCommand::CompleteBrowserPaneClose { block_id: "b1".into() });
+        let (block, create) = out.pending_browser_pane_create_to_replay.expect("made again in the new window");
+        open(&mut state, &block, &create.window_label);
+        assert!(closing_with(&state, "main").is_empty());
+        assert_eq!(closing_with(&state, "window-torn-off"), ["b1"]);
+    }
+
+    /// The window comes back under the same label. What was closed with it isn't there any more, a new pane is.
+    #[test]
+    fn a_window_used_again_starts_without_the_old_panes() {
+        let mut state = HostState::default();
+        open(&mut state, "old", "window-pool-a");
+        for block in closing_with(&state, "window-pool-a") {
+            close(&mut state, &block);
+            update(&mut state, HostCommand::CompleteBrowserPaneClose { block_id: block });
+        }
+        open(&mut state, "new", "window-pool-a");
+        assert_eq!(closing_with(&state, "window-pool-a"), ["new"]);
+    }
+
+    #[test]
+    fn a_pane_already_closing_is_not_closed_again() {
+        let mut state = HostState::default();
+        open(&mut state, "b1", "window-pool-a");
+        open(&mut state, "b2", "window-pool-a");
+        close(&mut state, "b1");
+        assert_eq!(closing_with(&state, "window-pool-a"), ["b2"]);
+    }
+}

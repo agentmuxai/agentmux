@@ -405,6 +405,83 @@ fn a_widget_a_later_version_drops_keeps_its_data_while_the_pack_is_installed() {
     assert_eq!(pc.app.has_data("acme.b"), Some(false), "removing with the data takes the dropped widget's too");
 }
 
+/// A pack that had `acme.a` and `acme.b`, and whose version now has only `acme.a`.
+fn dropped_one(seed: Option<u8>) -> Computer {
+    let pc = Computer::new();
+    pc.install(&pc.source("desk", "acme.desk", "1.0.0", &[("acme.a", "a1", &[]), ("acme.b", "b1", &[])], seed));
+    pc.install(&pc.source("desk", "acme.desk", "2.0.0", &[("acme.a", "a1", &[])], seed));
+    assert!(pc.page("acme.b").is_none());
+    pc
+}
+
+#[test]
+fn removing_a_pack_leaves_a_folder_the_person_put_at_an_id_it_dropped() {
+    for (seed, delete) in [(None, false), (Some(7), false), (Some(7), true)] {
+        let pc = dropped_one(seed);
+        pc.saves("acme.b");
+        write_widget(&pc.tmp.path().join("widgets/acme.b"), "acme.b", "mine", &[], None);
+        pc.app.rescan();
+        pc.store.remove("acme.desk", delete, &pc.app).unwrap();
+        assert!(pc.page("acme.a").is_none(), "what the pack has goes");
+        assert_eq!(pc.page("acme.b").as_deref(), Some("mine"));
+        assert_eq!(pc.widget("acme.b").unwrap().state, WidgetState::NeedsApproval, "it was never approved");
+        // What the pack saved there is still the pack's: kept for its maker, or deleted.
+        assert_eq!(pc.app.has_data("acme.b"), Some(seed.is_some() && !delete));
+    }
+}
+
+#[test]
+fn removing_a_pack_leaves_a_dropped_widget_the_person_put_back_and_uses_with_what_it_saved() {
+    for delete in [false, true] {
+        let mut pc = dropped_one(Some(7));
+        write_widget(&pc.tmp.path().join("widgets/acme.b"), "acme.b", "b1", &[], None);
+        assert_eq!(pc.widget("acme.b").unwrap().state, WidgetState::Approved, "the very files the person approved");
+        pc.saves("acme.b");
+        pc.store.remove("acme.desk", delete, &pc.app).unwrap();
+        for _ in 0..2 {
+            assert_eq!(pc.page("acme.b").as_deref(), Some("b1"));
+            assert_eq!(pc.widget("acme.b").unwrap().state, WidgetState::Approved);
+            assert_eq!(pc.app.has_data("acme.b"), Some(true));
+            assert!(pc.app.widgets.kept_data("acme.b").is_none(), "nothing of it is set apart for a maker");
+            pc.restart();
+        }
+    }
+}
+
+#[test]
+fn a_dropped_widget_that_comes_back_says_so_before_it_replaces_a_folder_the_person_put_there() {
+    for seed in [None, Some(7)] {
+        for back in [false, true] {
+            let pc = dropped_one(seed);
+            pc.saves("acme.b");
+            let stage = || match back {
+                true => pc.store.stage_previous("acme.desk", None, &pc.app).unwrap(),
+                false => {
+                    let widgets: [(&str, &str, &[&str]); 2] = [("acme.a", "a1", &[]), ("acme.b", "b1", &[])];
+                    pc.stage(&pc.source("desk", "acme.desk", "3.0.0", &widgets, seed)).unwrap()
+                }
+            };
+            let of_b = |ask: &PackAsk| ask.widgets.iter().find(|w| w.id == "acme.b").cloned().unwrap();
+
+            let ask = stage();
+            assert!(!of_b(&ask).replaces_installed_widget, "nothing is there");
+            assert_eq!(of_b(&ask).has_data, Some(true), "what it saved is the pack's own");
+
+            write_widget(&pc.tmp.path().join("widgets/acme.b"), "acme.b", "mine", &[], None);
+            assert_eq!(code(pc.answer(&ask)), "changed", "that question didn't name the folder");
+            assert_eq!(pc.page("acme.b").as_deref(), Some("mine"));
+
+            let ask = stage();
+            assert!(of_b(&ask).replaces_installed_widget, "the question says it takes the folder's place");
+            assert_eq!(of_b(&ask).change, PackWidgetChange::Updated);
+            assert_eq!(pc.page("acme.b").as_deref(), Some("mine"), "nothing moves before the answer");
+            pc.answer(&ask).unwrap();
+            assert_eq!(pc.page("acme.b").as_deref(), Some("b1"));
+            assert_eq!(pc.app.has_data("acme.b"), Some(true));
+        }
+    }
+}
+
 /// The version on the computer, when it is wholly one of the two.
 fn whole(pc: &Computer) -> &'static str {
     let version = pc.pack("acme.desk").unwrap().version;

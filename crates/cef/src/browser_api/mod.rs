@@ -48,6 +48,7 @@ pub mod clickable;
 mod click_gate;
 pub mod combobox;
 pub mod dates;
+mod devtools;
 pub mod file_chooser;
 mod filled;
 mod form_change;
@@ -69,6 +70,7 @@ mod orphan_labels;
 pub mod canvas_act;
 pub mod canvas_clip;
 pub mod page_clip;
+mod page_gate;
 pub mod page_state;
 pub mod page_probe;
 pub mod file_inputs;
@@ -76,6 +78,7 @@ pub mod page_url;
 pub mod pane_size;
 pub mod press;
 mod read_back_text;
+pub mod read_script;
 pub mod ref_tables;
 mod put_back;
 mod refind;
@@ -100,12 +103,15 @@ pub mod text_read;
 pub mod totp_fill;
 pub mod typed_value;
 pub mod types;
+mod drawn;
 pub mod visibility;
 pub mod choice_facts;
 pub mod vault_card_form;
 pub mod vault_fill;
 pub mod vault_slots;
 pub mod wait;
+pub mod watch;
+mod whole_page;
 pub mod zoom;
 
 /// Register `/agentmux/browser/*` routes on the given axum Router.
@@ -116,7 +122,8 @@ pub fn register_routes(router: Router<Arc<AppState>>, state: Arc<AppState>) -> R
     let guarded = Router::new()
         .route("/agentmux/browser/query", post(routes::query))
         .route("/agentmux/browser/focus_info", post(routes::focus_info))
-        .route("/agentmux/browser/eval", post(routes::eval))
+        .route("/agentmux/browser/eval", post(read_script::read_route))
+        .route("/agentmux/browser/watch", post(watch::watch_route))
         .route("/agentmux/browser/file_inputs", post(file_inputs::file_inputs_route))
         .route("/agentmux/browser/page_url", post(page_url::page_url_route))
         .route("/agentmux/browser/pane_size", post(pane_size::pane_size_route))

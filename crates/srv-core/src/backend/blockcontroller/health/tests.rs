@@ -326,6 +326,42 @@ fn process_exit_ends_the_turn() {
     assert_eq!(l.last_pass_ended_at_ms, l.ended_at_ms);
 }
 
+/// A stop in the middle of a turn, or just after it, and then the message the pane held during it: joined to that turn it
+/// would count as older than the stop, and the agent would stay recorded as stopped while it works.
+#[test]
+fn a_held_message_after_its_process_is_gone_starts_a_new_turn() {
+    for over_before_the_exit in [false, true] {
+        for labelled in [false, true] {
+            let (t, clock, _) = ledger_tracker();
+            t.mark_turn_active_from(Some(user("go")));
+            let old = t.ledger().unwrap();
+            advance(&clock, 700);
+            if over_before_the_exit {
+                t.set_active_turn(false);
+                advance(&clock, 20);
+            }
+            t.set_exited(-1);
+            advance(&clock, 300);
+            let held = TurnInput { from: MessageOrigin::user(), text: "held".into(), joins_turn: Some(old.turn_id) };
+            if labelled {
+                t.mark_turn_active_from(Some(held));
+            } else {
+                t.hint_next_turn(held);
+                t.set_active_turn(true); // the spawn starts the queued pass
+            }
+            let l = t.ledger().unwrap();
+            assert_ne!(l.turn_id, old.turn_id, "over before the exit {over_before_the_exit}, labelled {labelled}");
+            assert_eq!((l.started_at_ms, l.passes, l.active), (old.started_at_ms + if over_before_the_exit { 1_020 } else { 1_000 }, 1, true));
+
+            // The next turn's own held message joins that one as before.
+            t.set_active_turn(false);
+            let held = TurnInput { from: MessageOrigin::user(), text: "held".into(), joins_turn: Some(l.turn_id) };
+            t.mark_turn_active_from(Some(held));
+            assert_eq!(t.ledger().unwrap().turn_id, l.turn_id);
+        }
+    }
+}
+
 #[test]
 fn a_one_shot_turn_whose_process_exits_cleanly_is_completed_and_any_other_exit_is_not() {
     let (t, clock, _) = ledger_tracker();
@@ -837,6 +873,7 @@ fn a_cli_pass_with_no_task_has_no_trigger() {
         next_turn: None,
         ledger: None,
         stopped_by_agentmux: false,
+        process_gone: false,
         input_during_pass: false,
         cli_wake_pending: false,
         continuation_expected: false,

@@ -19,6 +19,9 @@ pub struct PlanDownload {
     /// While `waiting`: how many agents are still in a turn.
     #[serde(default)]
     pub waiting_for: u32,
+    /// While `waiting`: how many Editor files must be saved first, 0 when that couldn't be read; absent when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsaved_files: Option<u32>,
     /// Why it failed, or why an upgrade that was handed over did not finish.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -79,6 +82,10 @@ fn manager_word(manager: HeadlessManager) -> &'static str {
     }
 }
 
+fn unsaved(d: &super::check::DownloadStatus) -> Option<&super::check::WaitingOn> {
+    d.waiting_on.iter().find(|w| w.why == super::unsaved_files::WHY)
+}
+
 /// The plan for `status` on an install of `kind`; `stopping` is what the restart would stop now.
 pub fn plan_of(status: &AppUpdateStatus, kind: &InstallKind, stopping: Vec<String>) -> UpdatePlan {
     let (folder, manager) = match kind {
@@ -104,7 +111,8 @@ pub fn plan_of(status: &AppUpdateStatus, kind: &InstallKind, stopping: Vec<Strin
         download: status.download.as_ref().map(|d| PlanDownload {
             version: d.version.clone(),
             state: d.state.clone(),
-            waiting_for: d.waiting_for,
+            waiting_for: d.waiting_for.saturating_sub(u32::from(unsaved(d).is_some())),
+            unsaved_files: unsaved(d).map(|w| w.files.unwrap_or(0)),
             error: d.error.clone(),
         }),
         ..UpdatePlan::default()
@@ -210,6 +218,6 @@ mod tests {
             ready_at: None,
         });
         let plan = plan_of(&s, &InstallKind::HeadlessOther, Vec::new());
-        assert_eq!(plan.download, Some(PlanDownload { version: "0.60.55".into(), state: "waiting".into(), waiting_for: 2, error: None }));
+        assert_eq!(plan.download, Some(PlanDownload { version: "0.60.55".into(), state: "waiting".into(), waiting_for: 2, unsaved_files: None, error: None }));
     }
 }

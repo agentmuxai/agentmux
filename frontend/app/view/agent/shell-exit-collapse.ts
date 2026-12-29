@@ -43,13 +43,10 @@ interface ShellExitCollapseOptions {
 
 /**
  * The two RPCs are AWAITED IN ORDER, not fired concurrently (Codex P2 on PR
- * #3253). The server engine spawns each request independently, and
- * `DeleteSubBlockCommand` read-modify-writes the parent to drop the child
- * from `subblockids` — so if its read lands before `SetMetaCommand` clears
- * `term:shellsubblockid` but its write lands after, it writes its stale
- * snapshot back and RESTORES the dead pointer. The pane would then point at a
- * deleted block, sending the next drawer open through the stale-reference
- * recovery path for no reason.
+ * #3253). The server engine spawns each request independently: were the block
+ * deleted before `SetMetaCommand` clears `term:shellsubblockid`, the pane would
+ * for a moment point at a deleted block, sending a drawer opened then through
+ * the stale-reference recovery path for no reason.
  *
  * The UI half (`clearTermWrite`/`collapseDrawer`) runs first and
  * synchronously: it needs no round trip, and the human should see the drawer

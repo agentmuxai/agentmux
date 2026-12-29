@@ -42,6 +42,7 @@
 
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
+use crate::live_text::live_text;
 use anyhow::{Context, Result, anyhow};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::path::PathBuf;
@@ -201,7 +202,7 @@ fn detach_declared_background_session(_args: &Args) {}
 /// `&`. portable-pty's own `ChildKiller` only SIGHUPs the one pid, which a
 /// `nohup`'d child ignores. A child that started its own session is out of
 /// reach here; the agent's process tracker ends it with the agent.
-fn kill_process_tree(pid: u32) {
+pub(crate) fn kill_process_tree(pid: u32) {
     match agentmux_common::process::force_kill_tree(pid) {
         Ok(()) => tracing::info!(target: "bashwrap", pid, "kill_process_tree: tree killed"),
         // Non-fatal: the direct-handle kill above may have already won the
@@ -230,10 +231,21 @@ pub(crate) struct LineEvent {
 /// actual outcome.
 pub async fn run(args: Args) -> Result<i32> {
     let command = decode_command(&args.b64_cmd)?;
-    run_command(args, command).await
+    run_call(args, command).await
 }
 
-pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> {
+/// Runs a call's command and prints what the agent reads; on Windows its terminal belongs to a process of its own.
+pub(crate) async fn run_call(args: Args, command: String) -> Result<i32> {
+    #[cfg(windows)]
+    let (text, code) = crate::hold::run(args, command).await?;
+    #[cfg(not(windows))]
+    let (text, code) = run_command(args, command).await?;
+    print!("{text}");
+    Ok(code)
+}
+
+/// Runs the command in a terminal of this process. Returns what the agent reads and the exit code.
+pub(crate) async fn run_command(mut args: Args, command: String) -> Result<(String, i32)> {
     detach_declared_background_session(&args);
     log_relevant_env();
 
@@ -315,7 +327,7 @@ pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> 
             let tool_id = args.tool_id.clone();
             let block_id = args.block_id.clone();
             pid_publish = Some(tokio::spawn(async move {
-                publish_pid(&client, &tool_id, block_id.as_deref(), std::process::id()).await;
+                publish_pid(&client, &tool_id, block_id.as_deref(), crate::hold::call_pid()).await;
             }));
         }
     }
@@ -355,7 +367,7 @@ pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> 
                 &ToolChunk::Terminal {
                     tool_id: args.tool_id.clone(),
                     exit_code: status,
-                    timestamp: now_ms(),
+                    timestamp: crate::hold::ended_at_ms(),
                 },
             )
             .await;
@@ -366,8 +378,7 @@ pub(crate) async fn run_command(mut args: Args, command: String) -> Result<i32> 
     if let Some(hint) = access_denied_hint(&buf, status) {
         model_blob.push_str(hint);
     }
-    print!("{}", model_blob);
-    Ok(status)
+    Ok((model_blob, status))
 }
 
 fn decode_command(b64: &str) -> Result<String> {
@@ -773,11 +784,10 @@ pub(crate) async fn run_via_pty(
     pair: portable_pty::PtyPair,
 ) -> Result<i32> {
     let mut cmd = CommandBuilder::new(bash.as_os_str());
-    // -c <cmd> for non-interactive run, WITHOUT -l. Login shell
-    // startup costs ~1 second (sources /etc/profile, /etc/bashrc,
-    // ~/.bash_profile, etc.) which the user sees as a "Running..."
-    // delay before any chunk arrives. We pre-prepend the MSYS2 bin
-    // dirs to PATH manually (see below) so external commands like
+    #[cfg(windows)]
+    crate::child_env::use_own(&mut cmd, std::env::vars_os());
+    // -c <cmd> for non-interactive run, WITHOUT -l: a login shell's startup files cost ~1 second before any
+    // output. We pre-prepend the MSYS2 bin dirs to PATH manually (see below) so external commands like
     // `date`, `grep`, `awk` resolve without needing rc-script setup.
     cmd.arg("-c");
     // Give stdin-reading children (`cat`, `read`, prompted scripts) EOF
@@ -847,6 +857,7 @@ pub(crate) async fn run_via_pty(
     // below is the supplemental fix: a full tree-kill by PID.
     let mut killer = child.clone_killer();
     let child_pid = child.process_id();
+    crate::hold::started(child_pid);
 
     let reader = pair.master.try_clone_reader().context("PTY try_clone_reader")?;
 
@@ -886,84 +897,61 @@ pub(crate) async fn run_via_pty(
         let status = child.wait().context("PTY child wait")?;
         let code = status.exit_code() as i32;
         tracing::info!(target: "bashwrap", exit_code = code, "PTY child exited");
-        drop(writer);
-        drop(pair);
+        crate::hold::command_ended(writer, pair);
         Ok(code)
     });
 
-    // `idle_rx` resolves for TWO distinct reasons, and they must not be
-    // conflated (reagent P1, PR #2156): either `pty_reader_loop` really
-    // did send the idle-timeout signal (`Ok(())`), OR its `idle_tx` was
-    // simply DROPPED WITHOUT SENDING because the reader hit a normal EOF
-    // and returned — which is exactly what happens on ordinary, fast,
-    // successful command completion. A oneshot receiver's `.await`
-    // resolves (with `Err`) in that drop case too, and `wait_task`
-    // finishing is an independent race on a separate spawn_blocking
-    // thread — under scheduling variance (or blocking-pool contention from
-    // concurrent bashwrap invocations, common per this PR's own retro doc)
-    // the reader's drop can resolve first even for a command that ran to
-    // completion normally. Treating ANY `idle_rx` resolution as "idle
-    // timeout fired" would misclassify and kill perfectly successful fast
-    // commands. Only `Ok(())` is a real signal; `Err` just means "not an
-    // idle timeout, keep waiting on wait_task directly."
+    // `idle_rx` resolves for TWO distinct reasons, and they must not be conflated (#2156): either
+    // `pty_reader_loop` sent the idle-timeout signal (`Ok(())`), or it dropped its `idle_tx` unsent because it hit a
+    // normal EOF and returned, as it does for every ordinary command (`Err`). That drop can resolve before `wait_task`
+    // finishes, on its own thread, so only `Ok(())` is a real signal; after `Err` the other two are still waited on.
     let mut idle_killed = false;
     let exit_code = tokio::select! {
         res = &mut wait_task => {
             res.context("PTY wait task join")??
         }
-        idle_signal = idle_rx => {
-            if idle_signal.is_err() {
-                // idle_tx dropped without sending — not a real timeout.
-                // idle_rx is now consumed either way, so just await the
-                // real completion directly instead of re-entering select.
-                wait_task.await.context("PTY wait task join")??
-            } else {
-                idle_killed = true;
-                tracing::warn!(
-                    target: "bashwrap",
-                    tool_id = %args.tool_id,
-                    idle_secs = idle_kill_timeout().as_secs(),
-                    "child produced no PTY output for the idle timeout — likely \
-                     blocked waiting for interactive input (e.g. a pager); killing",
-                );
-                // Tree-kill FIRST, `killer.kill()` second — order matters.
-                // `taskkill /T` walks descendants by their recorded parent PID,
-                // which only works while the root (bash) is still enumerable;
-                // killing bash first (via killer.kill()) and THEN tree-killing
-                // races taskkill against an already-dead root and can leave
-                // grandchildren behind (verified empirically: an earlier version
-                // of this fix that called killer.kill() first left 1 of 2
-                // backgrounded test children alive — the test below is what
-                // caught it). killer.kill() still runs afterward as a cheap,
-                // harmless belt-and-suspenders in case kill_process_tree itself
-                // didn't fully land (e.g. taskkill unavailable).
-                if let Some(pid) = child_pid {
-                    // spawn_blocking: kill_process_tree shells out synchronously
-                    // (std::process::Command::output()) — running it inline here
-                    // would block this tokio worker thread for the taskkill
-                    // round-trip. Bounded (reagent P1, PR #2156): `taskkill /T`
-                    // itself can hang (a documented Windows failure mode —
-                    // unresponsive process enumeration) — without this timeout,
-                    // an unresponsive taskkill reintroduces the exact unbounded
-                    // hang this whole fix exists to eliminate.
-                    let _ = tokio::time::timeout(
-                        Duration::from_secs(5),
-                        tokio::task::spawn_blocking(move || kill_process_tree(pid)),
-                    )
-                    .await;
-                }
-                let _ = killer.kill();
-                // Bounded grace period for the kill to actually land and for
-                // the wait task to finish (which drops writer/pair, releasing
-                // the PTY). If it still doesn't, abandon the wait rather than
-                // block forever — main()'s process::exit() tears down every
-                // thread in this process regardless, once run() returns.
-                match tokio::time::timeout(Duration::from_secs(5), &mut wait_task).await {
-                    Ok(Ok(Ok(code))) => code,
-                    _ => 124, // matches the conventional `timeout` command's exit code
-                }
+        Ok(()) = idle_rx => {
+            idle_killed = true;
+            crate::hold::ending_it();
+            tracing::warn!(
+                target: "bashwrap",
+                tool_id = %args.tool_id,
+                idle_secs = idle_kill_timeout().as_secs(),
+                "child produced no PTY output for the idle timeout — likely \
+                 blocked waiting for interactive input (e.g. a pager); killing",
+            );
+            // Tree-kill FIRST, `killer.kill()` second — order matters.
+            // `taskkill /T` finds descendants through the root (bash), which must
+            // still be there: killing bash first left 1 of 2 backgrounded test
+            // children alive. killer.kill() still runs afterward, in case the
+            // tree kill didn't fully land (e.g. taskkill unavailable).
+            if let Some(pid) = child_pid {
+                // spawn_blocking: kill_process_tree shells out synchronously
+                // (std::process::Command::output()) — running it inline here
+                // would block this tokio worker thread for the taskkill
+                // round-trip. Bounded (reagent P1, PR #2156): `taskkill /T`
+                // itself can hang (a documented Windows failure mode —
+                // unresponsive process enumeration) — without this timeout,
+                // an unresponsive taskkill reintroduces the exact unbounded
+                // hang this whole fix exists to eliminate.
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    tokio::task::spawn_blocking(move || kill_process_tree(pid)),
+                )
+                .await;
+            }
+            let _ = killer.kill();
+            // Bounded grace period for the kill to actually land and for
+            // the wait task to finish (which drops writer/pair, releasing
+            // the PTY). If it still doesn't, abandon the wait rather than
+            // block forever — main()'s process::exit() tears down every
+            // thread in this process regardless, once run() returns.
+            match tokio::time::timeout(Duration::from_secs(5), &mut wait_task).await {
+                Ok(Ok(Ok(code))) => code,
+                _ => 124, // matches the conventional `timeout` command's exit code
             }
         }
+        () = crate::hold::agent_went() => crate::hold::end_without_its_agent(&args.tool_id, &mut wait_task).await,
     };
 
     // `buffered` (read by the caller for the model blob) is populated
@@ -1068,10 +1056,9 @@ pub(crate) async fn run_via_pipes(
     let idle_watcher = tokio::spawn(crate::idle_gate::watch(last_activity.clone(), child_pid, idle_timeout, idle_tx));
 
     // Same Ok/Err distinction as run_via_pty's select (reagent P1 follow-up):
-    // idle_rx resolving with Err just means pty_reader_loop-equivalent
-    // cleanup dropped it without signaling (not applicable on this path
-    // directly, but kept for structural symmetry and defensiveness) — not
-    // a real signal either way.
+    // idle_rx resolving with Err just means it was dropped without signaling
+    // (not applicable on this path directly, but kept for structural symmetry
+    // and defensiveness) — not a real signal either way.
     let mut idle_killed = false;
     let exit_code: i32 = tokio::select! {
         res = child.wait() => {
@@ -1113,6 +1100,7 @@ pub(crate) async fn run_via_pipes(
         }
     };
 
+    crate::hold::shell_ended();
     // Reader tasks: bound-JOIN, never `.abort()`. Empirically, aborting a
     // task that's inside `tokio::time::timeout(_, AsyncRead::read(..))` on
     // a just-killed child's Windows pipe leaves something in a state that
@@ -1207,8 +1195,9 @@ fn pty_reader_loop(
                     return;
                 }
                 Ok(n) => {
-                    if data_tx.send(Some(buf[..n].to_vec())).is_err() {
-                        return; // consumer gone
+                    // Consumer gone: what a job still prints into a kept terminal is read and left at that.
+                    if data_tx.send(Some(buf[..n].to_vec())).is_err() && !crate::hold::is_owner() {
+                        return;
                     }
                 }
                 Err(e) => {
@@ -1257,7 +1246,7 @@ fn pty_reader_loop(
     // Silent is not stuck: a busy process tree restarts the clock (idle_gate.rs).
     let mut gate = crate::idle_gate::IdleGate::new(root_pid, idle_timeout);
     loop {
-        match data_rx.recv_timeout(FLUSH_QUIET_WINDOW) {
+        match crate::hold::next_read(&data_rx, FLUSH_QUIET_WINDOW) {
             Ok(Some(mut chunk)) => {
                 last_activity = std::time::Instant::now();
                 gate.reset();
@@ -1345,11 +1334,8 @@ fn pty_reader_loop(
             }
             Err(std_mpsc::RecvTimeoutError::Timeout) => {
                 if idle_tx.is_some() && last_activity.elapsed() >= idle_timeout {
-                    // Fires once (idle_tx.take() leaves None behind), even
-                    // though this branch keeps running every quiet-window
-                    // tick after that — the async side kills the child on
-                    // receipt, which will eventually produce real EOF/error
-                    // here and end the loop normally.
+                    // Fires once (idle_tx.take() leaves None behind): the async side
+                    // kills the child on receipt, which ends this loop normally.
                     if gate.stuck(&mut last_activity) {
                         if let Some(sender) = idle_tx.take() {
                             let _ = sender.send(());
@@ -1407,8 +1393,7 @@ fn pty_reader_loop(
                 }
             }
             Err(std_mpsc::RecvTimeoutError::Disconnected) => {
-                // Reader thread died without EOF — flush CR override / A1
-                // deferred line, then drain.
+                // No EOF: the reader thread died, or the terminal was kept (hold.rs).
                 for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
                     let _ = tx.blocking_send(LineEvent { kind, bytes });
                 }
@@ -1681,7 +1666,7 @@ fn strip_ansi(chunk: &mut Vec<u8>) {
 /// immediately would discard the line's content before the `\n` arrives,
 /// causing silent data loss. The caller suppresses the eager partial-line
 /// flush when `pending` ends with `\r` so the next read can disambiguate.
-fn collapse_cr(pending: &mut Vec<u8>) {
+pub(crate) fn collapse_cr(pending: &mut Vec<u8>) {
     if !pending.contains(&b'\r') {
         return; // fast-path: no CR at all
     }
@@ -1770,13 +1755,9 @@ fn spawn_publisher_loop(
 
         while let Some(event) = to_publish.recv().await {
             if let Some(client) = mps.as_ref() {
-                let mut line_bytes: &[u8] = &event.bytes;
-                if line_bytes.last() == Some(&b'\n') {
-                    line_bytes = &line_bytes[..line_bytes.len() - 1];
-                }
-                let line_str = String::from_utf8_lossy(line_bytes);
+                let (is_frame, line_str) = live_text(&event.bytes);
 
-                if let Some(stripped) = line_str.strip_prefix('\r') {
+                if is_frame {
                     // Leading-\r spinner frame: publish any prior pending frame
                     // before storing the new one, so consecutive \r-prefixed
                     // lines are not silently dropped from the live MPS log.
@@ -1805,7 +1786,7 @@ fn spawn_publisher_loop(
                             }
                         }
                     }
-                    pending_cr_line = Some((stripped.to_owned(), event.kind));
+                    pending_cr_line = Some((line_str, event.kind));
                 } else {
                     // Non-\r line: flush any pending spinner frame first.
                     if let Some((cr_text, cr_kind)) = pending_cr_line.take() {

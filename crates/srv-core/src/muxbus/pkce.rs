@@ -477,7 +477,8 @@ pub(crate) async fn refresh_token_within(
     let expires_in = json["expires_in"].as_i64().unwrap_or(3600);
     let expires_at = (agentmux_common::time::now_secs())
         + expires_in;
-    // Cognito doesn't rotate refresh_token on refresh — keep existing
+    // Cognito sends no refresh_token unless the pool rotates them: then the new one replaces the old.
+    let refresh_token = json["refresh_token"].as_str().filter(|t| !t.is_empty()).map_or_else(|| creds.refresh_token.clone(), str::to_string);
     let new_id_token = json["id_token"]
         .as_str()
         .map(|s| s.to_string())
@@ -487,7 +488,7 @@ pub(crate) async fn refresh_token_within(
         cognito_domain: creds.cognito_domain.clone(),
         client_id: creds.client_id.clone(),
         access_token,
-        refresh_token: creds.refresh_token.clone(),
+        refresh_token,
         id_token: new_id_token,
         expires_at,
         user_email: creds.user_email.clone(),
@@ -542,7 +543,7 @@ fn percent_encode(s: &str) -> String {
 /// The `sub` claim of a Cognito token (unverified decode: this names the
 /// account a token we already hold belongs to, it doesn't authenticate it).
 /// Empty if the token isn't a JWT or has no `sub`.
-pub(crate) fn token_sub(token: &str) -> String {
+pub fn token_sub(token: &str) -> String {
     extract_jwt_claims(token).1
 }
 

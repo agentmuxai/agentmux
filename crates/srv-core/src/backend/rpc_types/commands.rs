@@ -148,6 +148,8 @@ pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
+/// What became of messages a pane sent, asked after a reconnect: their events may have been published meanwhile.
+pub const COMMAND_AGENT_MESSAGE_STATES: &str = "agentmessagestates";
 /// Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the AgentMux window's own calls; an agent uses the Chat tool.
 pub const COMMAND_CHAT_LIST: &str = "chat.list";
 pub const COMMAND_CHAT_CREATE: &str = "chat.create";
@@ -673,10 +675,16 @@ pub const COMMAND_FLEET_GROUP_DELETE: &str = "fleet.group.delete";
 /// Set the Swarm Supervisor's mode on panes (`CommandSupervisorSetModeData`),
 /// returning `FleetActionResult`. docs/specs/SPEC_SWARM_SUPERVISOR_2026_10_16.md.
 pub const COMMAND_SUPERVISOR_SET_MODE: &str = "supervisor.set-mode";
+/// An agent's initiatives, and adding or changing one, as the person (`CommandSupervisorSaveInitiativeData`).
+pub const COMMAND_SUPERVISOR_INITIATIVES: &str = "supervisor.initiatives";
+pub const COMMAND_SUPERVISOR_SAVE_INITIATIVE: &str = "supervisor.save-initiative";
 
 // Pairing a device with the viewer listener (backend::viewer, agentmux-mobile's
 // SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §13.2).
 pub const COMMAND_VIEWER_PAIR_START: &str = "viewer.pair-start";
+// What each of my other computers may do here (server/app_api/lan_computers.rs).
+pub const COMMAND_LAN_COMPUTERS_LIST: &str = "lan.computers.list";
+pub const COMMAND_LAN_COMPUTERS_SET: &str = "lan.computers.set";
 pub const COMMAND_VIEWER_DEVICES: &str = "viewer.devices";
 pub const COMMAND_VIEWER_REVOKE: &str = "viewer.revoke";
 pub const COMMAND_VIEWER_AGENT_HIDDEN: &str = "viewer.agent-hidden";
@@ -736,6 +744,7 @@ pub const COMMAND_TOWER_FORGET: &str = "tower.forget";
 pub const COMMAND_REMOTE_PANE_COMPUTERS: &str = "remotepane.computers";
 pub const COMMAND_REMOTE_PANE_PAIR: &str = "remotepane.pair";
 pub const COMMAND_REMOTE_PANE_FORGET: &str = "remotepane.forget";
+pub const COMMAND_REMOTE_PANE_ASK: &str = "remotepane.ask";
 pub const COMMAND_REMOTE_PANE_OPEN: &str = "remotepane.open";
 pub const COMMAND_REMOTE_PANE_RANGE: &str = "remotepane.range";
 pub const COMMAND_REMOTE_PANE_OLDER: &str = "remotepane.older";
@@ -830,6 +839,8 @@ pub const COMMAND_IDENTITY_ACCOUNT_SIGNED_IN: &str = "identity.account.signed_in
 /// Mark an account "never fail over to this" (or take the mark off): an agent that hit its
 /// limit is never moved onto it by itself (`server::account_episodes::failover`).
 pub const COMMAND_IDENTITY_ACCOUNT_SET_FAILOVER: &str = "identity.account.set_failover";
+/// Set or empty the address somebody typed for an account whose sign-in reports none. The window or an agent.
+pub const COMMAND_IDENTITY_ACCOUNT_SET_ADDRESS: &str = "identity.account.set_address";
 // Bundle MuxAPI commands (Preset → Bundle, spec Phase 2). The `preset.*`
 // constants below are retained as wire aliases for one release.
 pub const COMMAND_BUNDLE_LIST: &str = "bundle.list";
@@ -888,7 +899,8 @@ pub const COMMAND_MEMORY_WRITE: &str = "memory.write";
 // Browser-pane bookmarks — a global (shared_dir-backed, not settings.json)
 // flat list. See docs/specs/SPEC_BROWSER_PANE_BOOKMARKS_AND_GO_ICON_2026_08_22.md.
 pub const COMMAND_BOOKMARKS_LIST: &str = "bookmarks.list";
-pub const COMMAND_BOOKMARKS_SET: &str = "bookmarks.set";
+pub const COMMAND_BOOKMARKS_ADD: &str = "bookmarks.add";
+pub const COMMAND_BOOKMARKS_REMOVE: &str = "bookmarks.remove";
 
 // Named browser profiles (SPEC_BROWSER_PANE_PROFILES_MENU_2026_10_09.md §6).
 pub const COMMAND_BROWSER_PROFILES_LIST: &str = "browser_profiles.list";
@@ -963,6 +975,8 @@ pub const COMMAND_SKILL_CATALOG_BIND: &str = "skill.catalog.bind";
 pub const COMMAND_SKILL_CATALOG_LIST_FOR_AGENT: &str = "skill.catalog.list_for_agent";
 pub const COMMAND_SKILL_CATALOG_UNBIND: &str = "skill.catalog.unbind";
 pub const COMMAND_SKILL_CATALOG_SET_REACH: &str = "skill.catalog.set_reach";
+pub const COMMAND_SKILL_LEARNED_LIST: &str = "skill.learned.list";
+pub const COMMAND_SKILL_LEARNED_SET_ARCHIVED: &str = "skill.learned.set_archived";
 pub const COMMAND_SKILL_CATALOG_SET_OPT_OUT: &str = "skill.catalog.set_opt_out";
 pub const COMMAND_SKILL_CATALOG_BIND_ALL: &str = "skill.catalog.bind_all";
 pub const COMMAND_SKILL_CATALOG_IMPORT_PREVIEW: &str = "skill.catalog.import_preview";
@@ -1096,6 +1110,9 @@ pub const COMMAND_HISTORY_LAYER: &str = "agent:memory:history_layer";
 pub const COMMAND_HISTORY_UNDO_PASS: &str = "agent:memory:history_undo_pass";
 /// A dream of one agent's memory, asked for now by the person (queued as a `person` dream). Window only.
 pub const COMMAND_DREAM_NOW: &str = "agent:memory:dream_now";
+pub const COMMAND_DREAM_ALL: &str = "agent:memory:dream_all";
+pub const COMMAND_DREAM_ALL_PLAN: &str = "agent:memory:dream_all_plan";
+pub const COMMAND_DREAM_ALL_STOP: &str = "agent:memory:dream_all_stop";
 /// What the person decides about a dream in the Memory pane: apply it, reject it, or revert an applied one. Window only.
 pub const COMMAND_DREAM_APPLY: &str = "agent:memory:dream_apply";
 pub const COMMAND_DREAM_REJECT: &str = "agent:memory:dream_reject";

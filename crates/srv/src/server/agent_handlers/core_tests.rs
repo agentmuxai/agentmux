@@ -132,6 +132,35 @@ async fn agent_content_is_set_read_back_and_listed() {
     assert!(resp.data.is_none() && resp.error.starts_with("setagentcontent: "), "a type only AgentMux writes is refused: {resp:?}");
 }
 
+/// What the window sends when it gives an agent its default colour, from an install whose row of the agent is older.
+#[tokio::test]
+async fn content_sent_only_if_missing_leaves_the_rest_of_the_shared_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let definitions = || Arc::new(crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap());
+    let newer = test_state();
+    newer.mstore.set_def_registry(definitions());
+    newer.mstore.agent_def_insert(&mut test_agent_def("agent-two", "New name", "claude", "host", 1, "")).unwrap();
+    let older = test_state();
+    older.mstore.agent_def_insert(&mut test_agent_def("agent-two", "Old name", "claude", "host", 1, "")).unwrap();
+    older.mstore.set_def_registry(definitions());
+    let shared = || definitions().get("agent-two").unwrap().unwrap();
+    let default = |content: &str| serde_json::json!({ "agent_id": "agent-two", "content_type": "ui:color", "content": content, "only_if_missing": true });
+    let mut expected = serde_json::to_value(shared()).unwrap();
+
+    let given: AgentContent = answer(&call(&older, COMMAND_SET_AGENT_CONTENT, default("#336699")).await);
+    assert_eq!(given.content, "#336699");
+    expected["data"]["content"] = serde_json::json!([{ "content_type": "ui:color", "content": "#336699" }]);
+    assert_eq!(serde_json::to_value(shared()).unwrap(), expected, "the colour is added and the newer name stays");
+
+    let given: AgentContent = answer(&call(&older, COMMAND_SET_AGENT_CONTENT, default("#00afdc")).await);
+    assert_eq!(given.content, "#336699", "the answer is the colour in force");
+    assert_eq!(serde_json::to_value(shared()).unwrap(), expected);
+
+    let env = serde_json::json!({ "agent_id": "agent-two", "content_type": "env", "content": "A=1", "only_if_missing": true });
+    let resp = call(&older, COMMAND_SET_AGENT_CONTENT, env).await;
+    assert!(resp.error.starts_with("setagentcontent: "), "an environment has no default: {resp:?}");
+}
+
 /// A save from My Agents reaches the pane the agent already has, and the window is told of it.
 #[tokio::test]
 async fn an_env_save_reaches_the_agents_open_pane() {
@@ -236,6 +265,39 @@ async fn deleteagent_removes_the_definition() {
     let resp = call(&state, COMMAND_DELETE_AGENT, serde_json::json!({ "id": "doomed" })).await;
     assert!(resp.error.is_empty(), "{resp:?}");
     assert!(!listed(&state).iter().any(|a| a.id == "doomed"));
+}
+
+/// Both ways an agent is deleted end what it asked the person to put in the Vault.
+#[tokio::test]
+async fn a_deleted_agents_vault_requests_go_with_it() {
+    use crate::backend::vault::requests::{requests, VaultRequest};
+    let state = test_state();
+    for as_instance in [false, true] {
+        let uid = format!("asked-{}", uuid::Uuid::new_v4().simple());
+        add(&state, &uid, 0, 0);
+        let req = VaultRequest {
+            id: format!("request-{uid}"),
+            agent: uid.clone(),
+            kind: "api-key".into(),
+            label: "Example key".into(),
+            why: "tests".into(),
+            requested_ms: agentmux_common::time::now_ms_u64(),
+            block_id: String::new(),
+            pane: String::new(),
+            vault: String::new(),
+            fields: None,
+        };
+        let id = req.id.clone();
+        drop(requests().ask_kept(req, &uid).unwrap());
+        assert!(requests().get(&id).is_some());
+        if as_instance {
+            let cmd = serde_json::from_value(serde_json::json!({ "id": uid })).unwrap();
+            assert!(crate::server::agent_handlers::delete_agent_instance(&state, cmd).await.unwrap().deleted);
+        } else {
+            delete_agent_definition(&state, &uid, "test").await.unwrap();
+        }
+        assert!(requests().get(&id).is_none(), "the person is still asked for a deleted agent (as_instance: {as_instance})");
+    }
 }
 
 #[tokio::test]

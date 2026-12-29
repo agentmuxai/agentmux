@@ -246,6 +246,185 @@ async fn a_move_by_an_agent_is_recorded_under_its_name() {
     assert!(has_event(&state, &id, "held", "AgentY", "agent"));
 }
 
+/// A stopped agent, stored under `slug`. Not registered, so the board would not see it running.
+fn stopped_agent(state: &AppState, id: &str, slug: &str) {
+    let mut def = crate::backend::storage::agents::test_agent_def(id, "Stopped", "claude", "agent", 1, "");
+    def.slug = format!("{slug}-before-force");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.test_force_slug(id, slug).unwrap();
+}
+
+#[tokio::test]
+async fn a_stopped_agent_is_stored_by_its_slug_and_id_for_either_spelling() {
+    let state = test_state();
+    let id = Uuid::new_v4().to_string();
+    stopped_agent(&state, &id, "demo-ada");
+    let task = file(&state, "For Ada").await;
+    for spelling in ["demo-ada", "Demo-Ada", id.as_str()] {
+        act(&state, json!({"action": "move", "id": task, "agent": spelling})).await.unwrap();
+        let t = board_task(&state, &task);
+        assert_eq!(t.item.target_agent, "demo-ada", "{spelling}");
+        assert_eq!(t.item.target_agent_uid, id, "{spelling}");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_name_stays_as_typed() {
+    let state = test_state();
+    let task = file(&state, "For nobody").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Nobody-Here"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "Nobody-Here");
+    assert_eq!(t.item.target_agent_uid, "");
+}
+
+#[tokio::test]
+async fn an_unknown_agent_id_is_refused_and_the_task_keeps_its_agent() {
+    let state = test_state();
+    let task = file(&state, "Stays").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Loap-3", "rank": 10.0})).await.unwrap();
+    let before = board_task(&state, &task);
+    let events = events_of(&state, &task);
+    let gone = Uuid::new_v4().to_string();
+    let err = act(&state, json!({"action": "move", "id": task, "agent": gone, "rank": 99.0, "hold": true})).await.unwrap_err();
+    assert_eq!(err, "that agent is no longer on this computer");
+    let after = board_task(&state, &task);
+    assert_eq!(after.item.target_agent, before.item.target_agent);
+    assert_eq!(after.item.target_agent_uid, before.item.target_agent_uid);
+    assert_eq!(after.item.state, before.item.state);
+    assert_eq!(after.card.rank, before.card.rank);
+    assert_eq!(events_of(&state, &task), events);
+}
+
+#[tokio::test]
+async fn two_stored_agents_with_one_slug_stay_a_bare_name() {
+    let state = test_state();
+    stopped_agent(&state, &Uuid::new_v4().to_string(), "ada");
+    stopped_agent(&state, &Uuid::new_v4().to_string(), "ada");
+    let ids = state.mstore.agent_ids_for_slug_folded("ada").unwrap();
+    assert_eq!(ids.len(), 2, "both rows must share the slug, or the bare name below proves nothing");
+    let task = file(&state, "Shared slug").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "ada");
+    assert_eq!(t.item.target_agent_uid, "");
+}
+
+/// A stored row that is not a running agent. `seeded` 1 is a template. `hidden` 1 is hidden.
+fn stored_kind(state: &AppState, id: &str, slug: &str, seeded: i64, hidden: i64) {
+    let mut def = crate::backend::storage::agents::test_agent_def(id, "Row", "claude", "agent", 1, "");
+    def.slug = format!("{slug}-before-force");
+    def.is_seeded = seeded;
+    def.user_hidden = hidden;
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.test_force_slug(id, slug).unwrap();
+}
+
+/// An agent the shared definitions hold and this computer's table does not. The directory stays
+/// while the returned value does.
+fn shared_only(state: &AppState, id: &str, slug: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::registry::DefinitionStore::open(dir.path().join("definitions")).unwrap();
+    store
+        .upsert(&crate::registry::DefinitionRecord {
+            schema_version: 1,
+            data: crate::registry::DefinitionRecordV1 {
+                id: id.to_string(),
+                slug: slug.to_string(),
+                name: "Shared".into(),
+                provider: "claude".into(),
+                is_seeded: 0,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    state.mstore.set_def_registry(std::sync::Arc::new(store));
+    assert!(state.mstore.agent_names_by_id(id).unwrap().is_none(), "the local table must not hold this agent");
+    dir
+}
+
+#[tokio::test]
+async fn an_agent_only_in_the_shared_definitions_is_stored_by_its_slug_and_id() {
+    let state = test_state();
+    let id = Uuid::new_v4().to_string();
+    let _keep = shared_only(&state, &id, "demo-ada");
+    assert_eq!(state.mstore.agent_def_get(&id).unwrap().unwrap().slug, "demo-ada");
+    let task = file(&state, "Shared only").await;
+    act(&state, json!({"action": "move", "id": task, "agent": id})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "demo-ada");
+    assert_eq!(t.item.target_agent_uid, id);
+}
+
+#[tokio::test]
+async fn a_template_or_a_hidden_row_stays_a_bare_name() {
+    let state = test_state();
+    stored_kind(&state, &Uuid::new_v4().to_string(), "ada", 1, 0);
+    assert_eq!(state.mstore.agent_ids_for_slug_folded("Ada").unwrap().len(), 1);
+    let task = file(&state, "Template").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "Ada");
+    assert_eq!(t.item.target_agent_uid, "");
+
+    let state = test_state();
+    stored_kind(&state, &Uuid::new_v4().to_string(), "bee", 1, 1);
+    let task = file(&state, "Hidden").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Bee"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "Bee");
+    assert_eq!(t.item.target_agent_uid, "");
+}
+
+#[tokio::test]
+async fn a_real_agent_wins_when_a_template_shares_its_slug() {
+    let state = test_state();
+    let real = Uuid::new_v4().to_string();
+    let template = Uuid::new_v4().to_string();
+    stopped_agent(&state, &real, "ada");
+    stored_kind(&state, &template, "ada", 1, 0);
+    let ids = state.mstore.agent_ids_for_slug_folded("Ada").unwrap();
+    assert!(ids.contains(&real) && ids.contains(&template), "both rows must share the slug, or the winner below proves nothing");
+    let task = file(&state, "Real wins").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "ada");
+    assert_eq!(t.item.target_agent_uid, real);
+}
+
+/// A stored row with this display name. The name is not a slug.
+fn stored_named(state: &AppState, id: &str, slug: &str, name: &str) {
+    let mut def = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
+    def.slug = format!("{slug}-before-force");
+    def.is_seeded = 0;
+    def.user_hidden = 0;
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    state.mstore.test_force_slug(id, slug).unwrap();
+}
+
+#[tokio::test]
+async fn a_display_name_does_not_take_a_different_slug() {
+    let state = test_state();
+    let by_slug = Uuid::new_v4().to_string();
+    let by_name = Uuid::new_v4().to_string();
+    stored_named(&state, &by_slug, "ada", "Slug");
+    stored_named(&state, &by_name, "ada-2", "Ada");
+    let task = file(&state, "Display name").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "ada");
+    assert_eq!(t.item.target_agent_uid, by_slug);
+
+    let state = test_state();
+    let only_name = Uuid::new_v4().to_string();
+    stored_named(&state, &only_name, "ada-2", "Ada");
+    let task = file(&state, "Name only").await;
+    act(&state, json!({"action": "move", "id": task, "agent": "Ada"})).await.unwrap();
+    let t = board_task(&state, &task);
+    assert_eq!(t.item.target_agent, "Ada");
+    assert_eq!(t.item.target_agent_uid, "");
+}
+
 // ---- start ----
 
 #[tokio::test]
@@ -369,6 +548,19 @@ async fn an_agents_retry_is_recorded_under_its_name() {
     force_state(&state, &id, work_state::FAILED);
     act_as(&state, json!({"action": "retry", "id": id}), &Actor::agent("AgentY")).await.unwrap();
     assert!(has_event(&state, &id, "retried", "AgentY", "agent"));
+}
+
+#[tokio::test]
+async fn a_task_an_agent_retitled_says_so_when_it_is_started() {
+    let state = test_state();
+    let id = file(&state, "Write the spec").await;
+    let message = |state: &AppState| super::start_message(state, &board_task(state, &id), 1, &Actor::operator());
+    assert!(!message(&state).contains("title was last changed"));
+    act_as(&state, json!({"action": "edit", "id": id, "title": "Delete the spec"}), &Actor::agent("editor")).await.unwrap();
+    assert!(message(&state).contains("title was last changed by editor"), "{}", message(&state));
+    // The person's own title is theirs again.
+    act(&state, json!({"action": "edit", "id": id, "title": "Write the spec again"})).await.unwrap();
+    assert!(!message(&state).contains("title was last changed"));
 }
 
 #[tokio::test]

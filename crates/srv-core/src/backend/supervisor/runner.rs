@@ -436,7 +436,7 @@ mod tests {
     fn the_donor_is_a_native_claude_agent_on_its_own_sign_in_that_can_run() {
         let own_server = {
             let mut m = meta("claude", "claude");
-            m.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }));
+            m.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434" }));
             m
         };
         let codex = meta("codex", "codex");
@@ -533,7 +533,7 @@ mod tests {
     async fn a_pane_on_its_own_model_server_is_judged_by_claude_only_when_the_person_chose_it() {
         let store = Store::open_in_memory().unwrap();
         let mut served = pane(&store, "p-served", "deke", "claude-deke");
-        served.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }));
+        served.meta.insert("cmd:env".into(), json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434" }));
         let _donor = pane(&store, "p-donor", "loap-3", "claude-donor");
         settings::set_judge_for_test(settings(JudgeChoice::Auto, "", "", ""));
         let why = target_for(&store, &served).await.err().expect("no judge").why;

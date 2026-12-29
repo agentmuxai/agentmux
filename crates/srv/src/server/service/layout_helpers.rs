@@ -251,7 +251,7 @@ fn action_id_or_new(action_id: &str) -> String {
 /// (`backend::layout::drop_split`): a side of the pane takes half of it, the
 /// side of its whole group a narrow band of it, and the middle (or an unknown
 /// code) has no split, so the block goes to the first free slot instead. See
-/// `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md`.
+/// `ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04`.
 pub(super) async fn queue_target_layout_split(
     state: &super::super::AppState,
     target_tab_id: &str,
@@ -277,7 +277,7 @@ pub(super) async fn queue_target_layout_split(
 /// (`sagas::delete_block`, `sagas::close_pane`) out of its source tab's
 /// layout: srv's tree, then a queued `delete` so a window that already shows
 /// the tab drops it too (a window that missed it would show a pane whose block
-/// is gone; `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md`).
+/// is gone; `INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08`).
 pub(crate) async fn queue_source_layout_delete(
     state: &super::super::AppState,
     source_tab_id: &str,
@@ -379,7 +379,7 @@ mod tests {
     async fn a_split_is_placed_in_srv_and_queued_with_its_node_id_and_fraction() {
         // Phase 4c: every non-Center direction carries `nodesizefraction`, the
         // exact share of the target's live size; see
-        // ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.md.
+        // ANALYSIS_FLOATING_PANE_GHOST_LANDING_DISCONNECT_2026_07_04.
         let cases: &[(u8, &str, &str, f64)] = &[
             (0, "splitvertical", "before", 0.5),
             (4, "splitvertical", "before", 0.2),

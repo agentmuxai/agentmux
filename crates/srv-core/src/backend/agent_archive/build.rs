@@ -114,12 +114,20 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     if inputs.mstore.agent_cli_source_get(&def.id) == AgentCliSource::System {
         portable.cli_source = Some(CLI_SOURCE_SYSTEM.to_string());
     }
+    let look = |content_type: &str| inputs.mstore.agent_content_get(&def.id, content_type).ok().flatten().map(|c| c.content.trim().to_string()).filter(|c| !c.is_empty());
+    portable.color = look("ui:color");
+    portable.backdrop = look(crate::backend::agent_backdrop::CONTENT_TYPE);
     // Text a person wrote into the definition is cleaned like memory and history: a held value or a key-shaped word in the
     // description does not leave in the file.
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
+    // An agent made from a template has the template as its parent. That is no fork or worker: nothing is left behind.
+    if inputs.mstore.agent_def_get(&portable.parent_id).ok().flatten().is_some_and(|parent| parent.is_seeded == 1) {
+        portable.parent_id.clear();
+    }
     add_instructions(&mut portable, def, inputs, opts, &mut warnings);
     w.add_bytes("agent.json", &portable.to_json()?)?;
+    add_initiatives(&mut w, def, inputs, opts)?;
     if let Some(to) = &opts.hand_over_to {
         w.add_bytes(super::manifest::HANDOVER_PART, &serde_json::to_vec(&serde_json::json!({ "to": to })).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
     }
@@ -131,6 +139,19 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     let source = Source { instance_id: opts.instance_id.clone(), host_hint: opts.host_hint.clone(), app_version: opts.app_version.clone(), os: std::env::consts::OS.to_string() };
     let (manifest, out) = w.finish(info, source, agentmux_common::time::now_ms(), signer)?;
     Ok((Report { manifest, warnings, memory_files, sessions }, out))
+}
+
+/// Its initiatives are the agent's, so they go with it, their words cleaned like the rest of what a person wrote.
+fn add_initiatives<W: Write + Seek>(w: &mut ArchiveWriter<W>, def: &AgentDefinition, inputs: &Inputs<'_>, opts: &Options) -> Result<(), ArchiveError> {
+    use crate::backend::supervisor::initiative;
+    let Some(mut carried) = initiative::carried(inputs.mstore, &def.id) else { return Ok(()) };
+    for one in &mut carried {
+        one.name = clean(&one.name, opts);
+        one.aim = clean(&one.aim, opts);
+        one.signs = clean(&one.signs, opts);
+    }
+    w.add_bytes(initiative::ARCHIVE_PART, &serde_json::to_vec(&carried).map_err(|e| ArchiveError::Io(e.to_string()))?)?;
+    Ok(())
 }
 
 /// Puts the agent's own instructions into its definition, and names what it has that the file does not carry: an

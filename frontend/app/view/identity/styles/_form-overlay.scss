@@ -22,7 +22,8 @@
     height: 100%;
     display: flex;
     flex-direction: column;
-    background: var(--panel-bg-color);
+    // Opaque at any window opacity: the drawer lies over the pane's text.
+    background: var(--modal-bg-color);
     border-left: 1px solid var(--border-color);
     overflow: hidden;
 }

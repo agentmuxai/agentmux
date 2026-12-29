@@ -12,6 +12,7 @@ pub(super) async fn call(name: &str, arguments: &Value, cx: &ToolCtx<'_>) -> Res
         "MemoryWrite" => run_memory_write(arguments, cx).await,
         "MemoryHistory" => run_memory_history(arguments, cx).await,
         "MemoryHistorySearch" => run_memory_history_search(arguments, cx).await,
+        "MemoryDreamAll" => run_memory_dream_all(cx).await,
         "MemoryDiff" => run_memory_diff(arguments, cx).await,
         "MemoryRevert" => run_memory_revert(arguments, cx).await,
         _ => Err(not_in_family()),
@@ -123,6 +124,15 @@ async fn run_memory_history_search(arguments: &Value, cx: &ToolCtx<'_>) -> Resul
         params.push(("limit", l.as_str()));
     }
     let result = cx.get_json("/api/v1/agent/memory/history/search", &params, "memory/history/search").await?;
+    Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
+}
+
+/// Start a Dreams pass for every agent with something new.
+async fn run_memory_dream_all(cx: &ToolCtx<'_>) -> Result<String> {
+    let ToolCtx { local_url, auth_key, block_id, .. } = *cx;
+    require_agent_env(local_url, auth_key, block_id)?;
+    let body = json!({ "agent_id": agent_slug()? });
+    let result = cx.post_json("/api/v1/agent/memory/dream-all", &body, "memory/dream-all").await?;
     Ok(serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string()))
 }
 

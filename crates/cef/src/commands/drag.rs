@@ -428,11 +428,17 @@ pub fn tear_off_pool_promote(
     // across the handoff (Chrome-style no-teleport tear-off).
     let tab_anchor_x = args.get("tabAnchorX").and_then(|v| v.as_f64()).map(|n| n as i32);
     let tab_anchor_y = args.get("tabAnchorY").and_then(|v| v.as_f64()).map(|n| n as i32);
-    // A picture that followed the cursor (live_follow.rs) says where the window opens: where the user saw it.
+    // A picture that followed the cursor (live_follow.rs) says where the window opens: where the user saw it,
+    // whole on the monitor the pointer is on.
     #[cfg(target_os = "windows")]
-    let (tab_anchor_x, tab_anchor_y) = match super::live_follow::landing() {
-        Some((x, y)) => (Some(x), Some(y)),
-        None => (tab_anchor_x, tab_anchor_y),
+    let (screen_x, screen_y, tab_anchor_x, tab_anchor_y) = match super::live_follow::landing() {
+        Some(landing) => {
+            use super::window_pool::{POOL_HEIGHT, POOL_WIDTH};
+            let size = (width.unwrap_or(POOL_WIDTH) as f64, height.unwrap_or(POOL_HEIGHT) as f64);
+            let (x, y) = landing.open_at(size);
+            (landing.pointer.0, landing.pointer.1, Some(x), Some(y))
+        }
+        None => (screen_x, screen_y, tab_anchor_x, tab_anchor_y),
     };
 
     match super::window_pool::promote_pool_window(
@@ -466,6 +472,15 @@ pub fn tear_off_pool_promote(
 /// Open a new window at a specific screen position (tear-off).
 /// Creates a new CEF browser window positioned so the cursor lands in the title bar.
 pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    open_window_placed(state, args, None)
+}
+
+/// [`open_window_at_position`], and on Windows the window is then put at `pixels` (`window::placement`).
+pub(crate) fn open_window_placed(
+    state: &Arc<AppState>,
+    args: &serde_json::Value,
+    pixels: Option<(i32, i32, i32, i32)>,
+) -> Result<serde_json::Value, String> {
     // Refuse while a pane is mid-close (H.7) or the instance is quitting.
     state.check_top_level_creation_allowed("open_window_at_position")?;
 
@@ -512,29 +527,7 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
         "[dnd:cef] open_window_at_position"
     );
 
-    // Build URL with IPC credentials and tear-off params
-    let ipc_port = *state.ipc_port.lock();
-    let url = match super::window::resolve_frontend_base_url(ipc_port) {
-        Ok(base_url) => {
-            let separator = if base_url.contains('?') { "&" } else { "?" };
-            let mut u = format!(
-                "{}{}ipc_port={}&windowLabel={}",
-                base_url, separator, ipc_port, label
-            );
-            if !workspace_id.is_empty() {
-                u.push_str(&format!("&workspaceId={}", workspace_id));
-            }
-            u
-        }
-        Err(e) => {
-            tracing::error!(
-                error = %e,
-                label = %label,
-                "[dnd:cef] frontend assets unavailable — opening static error page on tear-off",
-            );
-            super::window::assets_missing_data_url(&e)
-        }
-    };
+    let url = tear_off_url(state, &label, &workspace_id);
 
     // Phase B.5 (window_meta step d) — push the pre-create
     // handoff (label + kind + parent). Tear-offs are FullInstance
@@ -556,6 +549,12 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
     // true = frameless: tear-off windows use the same custom title bar as main.
     // A restored window (`open_restored_window`) is not opened on a display that is gone.
     let keep = args.get("keepOnADisplay").and_then(|v| v.as_bool()).unwrap_or(false);
+    #[cfg(target_os = "windows")]
+    if let Some(pixels) = pixels {
+        super::window::placement::place_when_created(&label, pixels);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = pixels;
     crate::ui_tasks::post_create_window_with(state, &url, &label, (pos_x, pos_y, win_w, win_h), true, keep);
 
     // Phase B.7.3.3 — the launcher's typed events
@@ -564,6 +563,33 @@ pub fn open_window_at_position(state: &Arc<AppState>, args: &serde_json::Value) 
     // bridge to drive the InstancePanel atoms. No sync emit here.
 
     Ok(serde_json::json!(label))
+}
+
+/// The page of a torn-off window: the frontend with its IPC port, label and workspace, or the error page when the
+/// frontend's files are missing.
+fn tear_off_url(state: &Arc<AppState>, label: &str, workspace_id: &str) -> String {
+    let ipc_port = *state.ipc_port.lock();
+    match super::window::resolve_frontend_base_url(ipc_port) {
+        Ok(base_url) => {
+            let separator = if base_url.contains('?') { "&" } else { "?" };
+            let mut u = format!(
+                "{}{}ipc_port={}&windowLabel={}",
+                base_url, separator, ipc_port, label
+            );
+            if !workspace_id.is_empty() {
+                u.push_str(&format!("&workspaceId={}", workspace_id));
+            }
+            u
+        }
+        Err(e) => {
+            tracing::error!(
+                error = %e,
+                label = %label,
+                "[dnd:cef] frontend assets unavailable — opening static error page on tear-off",
+            );
+            super::window::assets_missing_data_url(&e)
+        }
+    }
 }
 
 /// Signal that a JS-level drag is starting or ending (Linux GTK guard).
@@ -851,6 +877,29 @@ pub async fn stop_tab_drag_tracking_blocking() -> Result<serde_json::Value, Stri
 pub fn stop_tab_drag_tracking() -> Result<serde_json::Value, String> {
     crate::commands::tear_off_hook::stop_active_hook_session();
     Ok(serde_json::Value::Null)
+}
+
+fn tab_id_arg(args: &serde_json::Value) -> Result<String, String> {
+    let id = args.get("tabId").and_then(|v| v.as_str()).ok_or_else(|| "missing tabId".to_string())?;
+    Ok(id.to_string())
+}
+
+/// The window a tab was let go over says whether it takes it (`tear_off_hook/handover.rs`). Answers whether that still
+/// counts.
+pub fn answer_tab_drop(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let taken = args.get("taken").and_then(|v| v.as_bool()).unwrap_or(false);
+    let drag = args.get("drag").and_then(|v| v.as_u64()).ok_or_else(|| "missing drag".to_string())?;
+    let counts = crate::commands::tear_off_hook::answer_tab_drop(drag, taken);
+    Ok(serde_json::json!(counts))
+}
+
+/// Whether another window takes the tab that was let go. Waits for that window's answer, so on the blocking pool.
+pub async fn tab_drop_taken_blocking(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let tab_id = tab_id_arg(args)?;
+    tokio::task::spawn_blocking(move || crate::commands::tear_off_hook::tab_drop_taken(&tab_id))
+        .await
+        .map(|taken| serde_json::json!(taken))
+        .map_err(|e| format!("tab_drop_taken join error: {}", e))
 }
 
 /// Poll state.browsers for `label` until its host's HWND is non-null

@@ -41,11 +41,11 @@ interface Case {
 }
 
 const CASES: Case[] = [
-    { id: "one", name: "Tansy", host: "narko", tasks: [{ num: 48661, title: "Atlas: tasks on nodes" }] },
+    { id: "one", name: "Tansy", host: "niche", tasks: [{ num: 48661, title: "Atlas: tasks on nodes" }] },
     {
         id: "full",
         name: "Opaz",
-        host: "charlie",
+        host: "chamber",
         tasks: [
             { num: 48652, title: LONG, pr: "#8301", held: true },
             { num: 48607, title: "History search time limit", pr: "#8273", held: true },
@@ -53,9 +53,9 @@ const CASES: Case[] = [
         ],
         more: 2,
     },
-    { id: "long-name", name: "An-agent-with-a-long-name", host: "starpower", tasks: [{ num: 12, title: LONG, pr: "#9" }] },
-    { id: "none", name: "Idle", host: "narko", tasks: [] },
-    { id: "count", name: "Busy", host: "narko", count: 3, tasks: [] },
+    { id: "long-name", name: "An-agent-with-a-long-name", host: "stockroom", tasks: [{ num: 12, title: LONG, pr: "#9" }] },
+    { id: "none", name: "Idle", host: "niche", tasks: [] },
+    { id: "count", name: "Busy", host: "niche", count: 3, tasks: [] },
 ];
 
 function nodeHtml(c: Case, left: number): string {

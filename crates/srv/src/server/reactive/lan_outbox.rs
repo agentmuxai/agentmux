@@ -39,30 +39,60 @@ pub(crate) async fn pass(state: &AppState) {
     }
 }
 
+/// How long past its end a message's note is still tried for a sender that is not here.
+const TELL_FOR_SECS: i64 = 24 * 60 * 60;
+
 async fn settle(state: &AppState, row: &Row, now: i64) {
     let msg = row.state.msg.as_str();
+    if let Some(how) = row.tell.as_deref() {
+        return tell_owed(row, how, now);
+    }
     match jekt_outbox::step(msg, now) {
         Step::Send => send_again(state, row, now).await,
         Step::Wait | Step::Done => jekt_outbox::changed(msg, now),
         Step::End(how) => {
             tracing::info!(msg, how, "a Jekt v2 message ended with no receipt that settled it");
-            crate::backend::jekt_receipts::tell_ended(&crate::backend::reactive::get_global_handler(), msg, how);
-            jekt_outbox::ended(msg, now);
+            tell_then_end(row, how, now);
         }
     }
 }
 
+/// The note `row` still owes its sender. A receipt may have come since it was owed: a message since delivered has nothing to tell,
+/// and one refused or expired is told with that receipt's own note.
+fn tell_owed(row: &Row, how: &str, now: i64) {
+    use crate::backend::jekt_receipts::{state_of, State};
+    let msg = row.state.msg.as_str();
+    match state_of(msg).map(|kept| kept.state) {
+        Some(State::Delivered) => jekt_outbox::ended(msg, now),
+        Some(State::Refused | State::Expired) => tell_then_end(row, "refused", now),
+        _ => tell_then_end(row, how, now),
+    }
+}
+
+/// Tell the sending agent `how` the message of `row` ended, and end the row. A sender that is not here is told at a later pass.
+fn tell_then_end(row: &Row, how: &str, now: i64) {
+    let msg = row.state.msg.as_str();
+    let told = crate::backend::jekt_receipts::tell_ended(&crate::backend::reactive::get_global_handler(), msg, how);
+    if told || now >= row.state.expires.saturating_add(TELL_FOR_SECS) {
+        jekt_outbox::ended(msg, now);
+    } else {
+        jekt_outbox::owe_note(msg, how, now);
+    }
+}
+
 /// A refusal of an attempt of `sent` (this machine's own, or the peer's in its answer) ends the message: no receipt will come for it,
-/// so it is not sent again. A peer that kept the message (`held`) has not refused it: it sends the receipt itself.
-fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) {
+/// so it is not sent again. A peer that kept the message (`held`) has not refused it: it sends the receipt itself. True when this
+/// refusal is the message's verdict.
+fn end_if_refused(sent: &InjectionRequest, outcome: &ForwardOutcome) -> bool {
     if let (ForwardOutcome::Refused(body), Some(msg)) = (outcome, sent.request_id.as_deref()) {
         let reason = body.get("refused_reason").and_then(|r| r.as_str());
         // A full receiver (`busy`) has said nothing about the message: it stays on its schedule, as a `busy` receipt leaves it.
         if body.get("held").and_then(|h| h.as_bool()) == Some(true) || matches!(reason, Some("busy" | "jekt_v2_busy")) {
-            return;
+            return false;
         }
-        jekt_outbox::refused(msg, reason, now_unix_secs());
+        return jekt_outbox::refused(msg, reason, now_unix_secs());
     }
+    false
 }
 
 /// Whether a peer's answer to an attempt says it delivered the message to its agent: `success`, not held, and for the answer to a
@@ -104,7 +134,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
     let msg = row.state.msg.as_str();
     let Ok(req) = serde_json::from_str::<InjectionRequest>(&row.request) else {
         tracing::warn!(msg, "an outbox row could not be read; it is ended");
-        jekt_outbox::ended(msg, now);
+        tell_then_end(row, "gave up", now);
         return;
     };
     let candidates = state.lan_discovery.find_agent_all(&req.target_agent, &state.local_http_client).await;
@@ -114,10 +144,11 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
     }
     // As the first attempt does: an AgentMux this one is not paired with is passed over for another that has the agent.
     let mut unpaired = None;
+    let mut refused = false;
     for (url, auth_key) in candidates {
         let Some((signed, outcome)) = try_candidate(state, row, &req, &url, &auth_key).await else {
             tracing::warn!(msg, "a message in the outbox can no longer be put in an envelope; it is ended");
-            jekt_outbox::ended(msg, now);
+            tell_then_end(row, "gave up", now);
             return;
         };
         if matches!(&outcome, ForwardOutcome::Refused(b) if b.get("refused_reason").and_then(|r| r.as_str()) == Some("not_paired")) {
@@ -126,7 +157,7 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         }
         match &outcome {
             ForwardOutcome::Stale | ForwardOutcome::NoAnswer => state.lan_discovery.evict_agent(&req.target_agent),
-            ForwardOutcome::Refused(_) => end_if_refused(&signed, &outcome),
+            ForwardOutcome::Refused(_) => refused = end_if_refused(&signed, &outcome),
             ForwardOutcome::Delivered(_) => settle_if_answered_delivered(&signed, &outcome),
             _ => {}
         }
@@ -135,9 +166,14 @@ async fn send_again(state: &AppState, row: &Row, now: i64) {
         break;
     }
     if let Some((signed, outcome)) = unpaired {
-        end_if_refused(&signed, &outcome);
+        refused = end_if_refused(&signed, &outcome);
     }
-    jekt_outbox::changed(msg, now_unix_secs());
+    // The first attempt's refusal is the answer the agent got; a later one's reaches it only as a note.
+    if refused {
+        tell_then_end(row, "refused", now);
+    } else {
+        jekt_outbox::changed(msg, now_unix_secs());
+    }
 }
 
 /// One attempt of `row` to the peer at `url`: the envelope as sent, and what came of it. `None` when it can no longer be made.
@@ -149,7 +185,7 @@ async fn try_candidate(state: &AppState, row: &Row, req: &InjectionRequest, url:
         auth_key,
         kind: "lan-peer",
         channel: None,
-        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified },
+        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified, person: None },
     };
     let outcome = forward_inject_to_peer(state, req, &signed, peer).await;
     Some((signed, outcome))
@@ -164,6 +200,28 @@ mod tests {
         jekt_receipts::record(msg, "hash-1", "beeb", "parlo", None, 1_790_000_000);
         jekt_receipts::put_in_outbox(msg, 1_790_086_400, true, 0);
         InjectionRequest { request_id: Some(msg.to_string()), ..Default::default() }
+    }
+
+    /// A row of `from`'s message `msg` that still owes its sender the note `gave up`.
+    fn owing(msg: &str, from: &str) -> Row {
+        jekt_receipts::record(msg, "hash-1", from, "quill", None, 1_790_000_000);
+        jekt_receipts::put_in_outbox(msg, 1_790_086_400, true, 0);
+        let state = jekt_receipts::to_keep(msg).unwrap();
+        Row { state, request: String::new(), caller_uid: String::new(), pin_expires: None, pin_reply_by: None, pin_quote: None, pin_seq: None, pin_chain: None, pin_action: None, told: false, tell: Some("gave up".into()) }
+    }
+
+    #[test]
+    fn a_note_still_owed_follows_a_receipt_that_came_since() {
+        let handler = crate::backend::reactive::get_global_handler();
+        handler.register_agent("owedsender", "owed-sender-block", None).unwrap();
+        let delivered = owing("owed-delivered-1", "owedsender");
+        assert!(jekt_receipts::delivered_here("owed-delivered-1", 1_790_000_100));
+        tell_owed(&delivered, "gave up", 1_790_000_200);
+        assert!(!handler.holds_system_note("owedsender", "jekt-receipt:quill"), "it arrived: nothing to tell");
+        let refused = owing("owed-refused-1", "owedsender");
+        assert!(jekt_receipts::refused_here("owed-refused-1", Some("not_permitted"), 1_790_000_100));
+        tell_owed(&refused, "gave up", 1_790_000_200);
+        assert!(handler.holds_system_note("owedsender", "jekt-receipt:quill"), "the refusal is told");
     }
 
     #[test]

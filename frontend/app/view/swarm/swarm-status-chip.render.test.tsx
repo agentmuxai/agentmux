@@ -60,6 +60,11 @@ describe("chipStatus", () => {
         }
     });
 
+    // `error` above is a turn that failed in this window; `crashed` is srv's word for the agent.
+    it("an agent srv says ended with an error is error", () => {
+        expect(chipStatus("crashed")).toBe("error");
+    });
+
     it("mid-turn and waiting on the user is question", () => {
         for (const s of ["working", "tools", "stopping"] as AgentDisplayStatus[]) {
             expect(chipStatus(s, true)).toBe("question");
@@ -78,6 +83,18 @@ describe("chipStatus", () => {
     });
 });
 
+describe("an agent with no process", () => {
+    it("is stopped, not idle, with the still dot", () => {
+        expect(chipStatus("stopped")).toBe("stopped");
+        const { container } = render(() => <AgentStatusChip status="stopped" />);
+        const el = container.querySelector(".swarm-status-chip")!;
+        expect(el.querySelector(".swarm-status-label")!.textContent).toBe("stopped");
+        expect(el.classList.contains("swarm-status-chip--stopped")).toBe(true);
+        expect(el.querySelector(".swarm-status-dot")).not.toBeNull();
+        expect(el.querySelector(".swarm-status-spinner")).toBeNull();
+    });
+});
+
 describe("AgentStatusChip: question", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
@@ -92,6 +109,14 @@ describe("AgentStatusChip: question", () => {
         expect(chip(container).classList.contains("swarm-status-chip--question")).toBe(true);
         expect(chip(container).querySelector(".swarm-status-spinner")).not.toBeNull();
         expect(chip(container).querySelector(".swarm-status-dot")).toBeNull();
+    });
+
+    it("keeps the spinner and the word in one piece, apart from the countdown", () => {
+        startQuestionTimer("b1", { durationMs: 30_000, onExpire: vi.fn() });
+        const { container } = render(() => <AgentStatusChip status="working" awaitingUser blockId="b1" />);
+        const word = chip(container).querySelector(".swarm-status-word")!;
+        expect([...word.children].map((c) => c.classList[0])).toEqual(["swarm-status-spinner", "swarm-status-label"]);
+        expect(countdown(container)!.parentElement).toBe(chip(container));
     });
 
     it("shows the question timer's seconds and band, ticking", () => {
@@ -168,6 +193,25 @@ describe("AgentStatusChip", () => {
         expect(chip.classList.contains("swarm-status-chip--working")).toBe(true);
         expect(chip.querySelector(".swarm-status-spinner")).not.toBeNull();
         expect(chip.querySelector(".swarm-status-dot")).toBeNull();
+    });
+
+    it("says an agent whose process ended with an error in the app's own word, with a still dot", () => {
+        const { container } = render(() => <AgentStatusChip status="crashed" />);
+        const chip = container.querySelector(".swarm-status-chip")!;
+        expect(chip.textContent).toBe("error");
+        expect(chip.classList.contains("swarm-status-chip--error")).toBe(true);
+        expect(chip.querySelector(".swarm-status-dot")).not.toBeNull();
+    });
+
+    it("says an agent somebody stopped is stopped, not idle, and still says what it does while a turn runs", () => {
+        const [status, setStatus] = createSignal<AgentDisplayStatus>("idle");
+        const { container } = render(() => <AgentStatusChip status={status()} stopped />);
+        const chip = () => container.querySelector(".swarm-status-chip")!;
+        expect(chip().textContent).toBe("stopped");
+        expect(chip().classList.contains("swarm-status-chip--stopped")).toBe(true);
+        setStatus("working");
+        expect(chip().querySelector(".swarm-status-label")!.textContent).toBe("working");
+        expect(chip().classList.contains("swarm-status-chip--working")).toBe(true);
     });
 
     it("follows the status as it changes (props read reactively, not destructured once)", () => {

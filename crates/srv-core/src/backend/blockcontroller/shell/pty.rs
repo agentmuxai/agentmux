@@ -143,7 +143,7 @@ pub(super) const FLUSHER_BARRIER_TIMEOUT: std::time::Duration =
 /// payload keep the default row count. Each axis is clamped to `[1, 1000]`
 /// so the `i64 → u16` cast is lossless and a bogus value cannot open a
 /// zero-size or wrapped-size PTY.
-/// See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+/// See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 pub(super) fn pty_size_from_rt_opts(rt_opts: &Option<serde_json::Value>) -> PtySize {
     // Historical fallback geometry. Cols 200 keeps the agent-pane live-log
     // from hard-wrapping at ~80 before the dynamic resize lands.

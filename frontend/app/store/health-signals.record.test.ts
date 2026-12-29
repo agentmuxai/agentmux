@@ -96,6 +96,15 @@ describe("the words for a flag", () => {
         );
     });
 
+    it("say when a size holds more than it did after earlier reloads", () => {
+        expect(recordFlagText(flag({ rule: "growth", key: "page:main:heap", unit: "mb", level: 306, rise: 72, by: "age" }))).toBe(
+            "One window uses about 72 MB more memory than it did after earlier reloads, the same time after loading (now 306 MB)."
+        );
+        expect(recordFlagText(flag({ rule: "growth", key: "page:main:dom", unit: "elements", level: 52_000, rise: 12_000, by: "age" }))).toBe(
+            "One window's page is about 12,000 elements larger than it was after earlier reloads, the same time after loading (now 52,000 elements)."
+        );
+    });
+
     it("leave out a rule this build does not know, and always say that nothing was stopped", () => {
         const tail = "Nothing was stopped. The record in the Tower has the days behind this.";
         expect(recordFlagText(flag({ rule: "later_rule" }))).toBe("");

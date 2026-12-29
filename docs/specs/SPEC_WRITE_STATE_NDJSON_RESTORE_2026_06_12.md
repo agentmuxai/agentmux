@@ -4,7 +4,7 @@
 **Date:** 2026-06-12  
 **Author:** AgentA  
 **Parent spec:** `SPEC_AGENT_PANE_STATE_PERSISTENCE_2026_05_15.md`  
-**Motivation:** [`docs/analysis/ANALYSIS_RENDERER_CRASH_WRITE_STATE_OOM_2026_06_12.md`](../analysis/ANALYSIS_RENDERER_CRASH_WRITE_STATE_OOM_2026_06_12.md)
+**Motivation:** `ANALYSIS_RENDERER_CRASH_WRITE_STATE_OOM_2026_06_12.md`
 
 ---
 

@@ -93,7 +93,7 @@ impl SubagentWatcher {
         parent_block_id: &str,
         session_id: &str,
     ) -> HashMap<String, SubAgentStatus> {
-        let candidates: Vec<(String, PathBuf, u64)> = {
+        let candidates: Vec<(String, PathBuf, u64, Option<u64>)> = {
             let sessions = self.sessions.lock().unwrap();
             sessions
                 .get(session_id)
@@ -106,7 +106,7 @@ impl SubagentWatcher {
                                 && s.info.status == SubAgentStatus::Active
                         })
                         .map(|s| {
-                            (s.info.agent_id.clone(), PathBuf::from(&s.info.jsonl_path), s.info.last_event_at)
+                            (s.info.agent_id.clone(), PathBuf::from(&s.info.jsonl_path), s.info.last_event_at, s.heard.restarted_at)
                         })
                         .collect()
                 })
@@ -123,7 +123,7 @@ impl SubagentWatcher {
             .filter(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
         candidates
             .into_iter()
-            .map(|(agent_id, path, last_event_at)| {
+            .map(|(agent_id, path, last_event_at, restarted_at)| {
                 // One that wrote nothing since this process started was an earlier process's.
                 let alive = process.as_ref().is_some_and(|p| p.spawn_ts_ms.is_none_or(|at| i64::try_from(last_event_at).is_ok_and(|seen| seen >= at)));
                 let status = match completion::parent_transcript_for(&path) {
@@ -132,7 +132,14 @@ impl SubagentWatcher {
                             .entry(parent.clone())
                             .or_insert_with(|| completion::parent_tool_results_at(&parent));
                         let tool_use_id = completion::tool_use_id_for(&path);
-                        completion::terminal_status(tool_use_id.as_deref(), results, alive)
+                        let on_new_run = restarted_at
+                            .zip(tool_use_id.as_deref())
+                            .is_some_and(|(since, id)| !results.ended_since(id, since));
+                        match on_new_run {
+                            true if alive => SubAgentStatus::Active,
+                            true => SubAgentStatus::Abandoned,
+                            false => completion::terminal_status(tool_use_id.as_deref(), results, alive),
+                        }
                     }
                     // No `subagents` ancestor — unrecognised layout.
                     // Fall back to the historical inference.

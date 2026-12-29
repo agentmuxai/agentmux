@@ -271,8 +271,8 @@ mod ambient_endpoint_tests {
     #[tokio::test]
     async fn an_agent_on_a_server_of_its_own_gets_no_ambient_call() {
         for env in [
-            serde_json::json!({ "CLAUDE_CONFIG_DIR": "C:/shared/providers/claude", "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }),
-            serde_json::json!({ "anthropic_base_url": "http://192.0.2.68:11434" }),
+            serde_json::json!({ "CLAUDE_CONFIG_DIR": "C:/shared/providers/claude", "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434" }),
+            serde_json::json!({ "anthropic_base_url": "http://192.0.2.64:11434" }),
         ] {
             let mut meta = obj::MetaMapType::new();
             meta.insert("cmd:env".to_string(), env);
@@ -335,7 +335,7 @@ mod ambient_cli_failure_tests {
     fn an_agent_on_a_model_server_of_its_own_is_known_from_its_block() {
         let mut meta = obj::MetaMapType::new();
         assert!(!has_own_model_server(&meta));
-        meta.insert("cmd:env".to_string(), serde_json::json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.68:11434" }));
+        meta.insert("cmd:env".to_string(), serde_json::json!({ "ANTHROPIC_BASE_URL": "http://192.0.2.64:11434" }));
         assert!(has_own_model_server(&meta));
     }
 

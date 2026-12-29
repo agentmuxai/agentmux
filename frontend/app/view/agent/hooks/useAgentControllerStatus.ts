@@ -37,7 +37,7 @@ import { sleep } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
 import * as MOS from "@/app/store/mos";
 import { TabRpcClient } from "@/app/store/rpc-util";
-import { prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
+import { boundAccountDir, prestartContainerAgent, runLaunchFlow } from "../flows/launch-flow";
 import { shellSignInCommand, signInInShell } from "../flows/shell-sign-in";
 import {
     checkCliAuth,
@@ -47,9 +47,11 @@ import {
 } from "../flows/login-and-confirm";
 import { geminiCheckEnv } from "../flows/gemini-sign-in";
 import { registerController } from "../flows/register-controller";
+import { createKeyringGate, waitsForKeyring } from "../unavailable/keyring-wait";
 import { accountToReconnect } from "../flows/shared-account-relogin";
 import type { LaunchPhase } from "../../../agent-model/launch-phase";
 import type { LoginChoice, ProviderDefinition } from "../providers";
+import { usesOwnModelServer } from "../providers/vendor-env";
 import { choiceTarget } from "../flows/login-choice";
 import { setLoginSubject, subjectOfChoice } from "../flows/login-subject";
 import { ContextMenuModel } from "@/app/store/contextmenu";
@@ -772,6 +774,16 @@ async function recheckAuthAfterBind(c: ControllerCtx): Promise<boolean> {
     const cliPath = getBlockMetaKeyAtom(opts.blockId, "cmd")() as string | undefined;
     if (!cliPath) return false;
     const env = blockAuthEnv(opts.blockId);
+    const agentDefinitionId = getBlockMetaKeyAtom(opts.blockId, "agentId")() as string | undefined;
+    if (agentDefinitionId) {
+        const bound = await boundAccountDir(agentDefinitionId, prov.id);
+        if (bound.key) {
+            // An agent on its own model server does not use the key, bad or not (as at launch).
+            if (bound.keyValid === false && !usesOwnModelServer(prov.baseUrlEnvVar, env)) return false;
+            notifyControllerHealthy(c);
+            return true;
+        }
+    }
     try {
         const result = await checkCliAuth(cliPath, prov.authCheckCommand, prov.id === "gemini" ? geminiCheckEnv(opts.blockId, env) : env, 10000);
         if (!result.authenticated) return false;
@@ -854,8 +866,13 @@ export function useAgentControllerStatus(
     const c: ControllerCtx = { opts, store, dispatch: store.dispatch };
 
     // Derived spinner state — caller wires this into the AgentFooter loading prop
-    // A remote pane launches nothing here, so it is never waiting for a launch.
-    const isLoading = createMemo(() => !isRemotePane(opts.blockId) && (store.mountRunning() || !store.agentReady()));
+    // A remote pane launches nothing here, so it is never waiting for a launch. One waiting for the keyring loads nothing.
+    const isLoading = createMemo(
+        () => !isRemotePane(opts.blockId) && !waitsForKeyring(opts.blockId) && (store.mountRunning() || !store.agentReady())
+    );
+    // A pane whose environment is sealed with a key in a locked keyring starts after the unlock.
+    const keyring = createKeyringGate(opts.blockId);
+    onCleanup(() => keyring.dispose());
 
     // Pane closed: cancel the sign-in this pane asked for, if it asked for one. Its id is recorded before the CLI
     // starts, so a CLI spawned before loginWaiting() turns true is not orphaned; and the cancel names it, so a sign-in
@@ -881,7 +898,7 @@ export function useAgentControllerStatus(
         endSignInDoneElsewhere: () => endSignInDoneElsewhere(c),
         launchPhase: store.phase,
         authStatus: store.authStatus,
-        startLaunchFlow: () => startLaunchFlow(c),
+        startLaunchFlow: () => keyring.start(() => startLaunchFlow(c)),
         relogin: (reloginOpts) => relogin(c, reloginOpts),
         loginViaTerminal: (terminalOpts) => loginViaTerminal(c, terminalOpts),
         useTerminalInstead: () => useTerminalInstead(c),

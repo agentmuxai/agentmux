@@ -168,11 +168,15 @@ export function computeInsertionPoint(clientX: number): InsertionPoint | null {
 // Spec: SPEC_TAB_TEAROFF_POSITION_AND_PAINT_2026-05-07.md §4.2.
 export const TEAR_PAST_PX = 5;
 
-type TabRelease = "abort" | "tear-off" | "reorder" | "none";
+type TabRelease = "abort" | "tear-off" | "reorder" | "outside" | "stay" | "none";
 
 /**
  * What releasing a window-tab drag does, from the strip's rect and the
- * release point. `ip` is the last computed insertion point: it tracks the
+ * release point. It tears off below the strip, and out of the window above or
+ * beside it past a margin of one tab's height ("outside": the window's drag
+ * monitor tears it off, or merges it into the window it is over). Anywhere
+ * else off the strip the tab "stay"s: a drift of a few pixels while
+ * reordering tears nothing off. `ip` is the last computed insertion point: it tracks the
  * cursor's X only, so it can be set even for a release below the strip.
  */
 export function decideTabRelease(r: {
@@ -184,6 +188,7 @@ export function decideTabRelease(r: {
     draggedTabId: string | null;
     /** The host can open a torn-off tab as its own window (`HostCaps.tearOff`). */
     canTearOff: boolean;
+    viewportWidth: number;
 }): TabRelease {
     if (r.escaped) return "abort";
     const { input, stripRect: rect } = r;
@@ -197,7 +202,10 @@ export function decideTabRelease(r: {
     const releasedBelowStrip = rect != null && input.clientY > rect.bottom + TEAR_PAST_PX;
     if (r.canTearOff && !dropInsideBar && releasedBelowStrip && r.draggedTabId != null && r.tabCount > 1) return "tear-off";
     if (dropInsideBar && r.ip != null && r.draggedTabId != null) return "reorder";
-    return "none";
+    if (rect == null || dropInsideBar || releasedBelowStrip) return "none";
+    const margin = rect.bottom - rect.top;
+    const { clientX: x, clientY: y } = input;
+    return y < -margin || x < -margin || x >= r.viewportWidth + margin ? "outside" : "stay";
 }
 
 /**

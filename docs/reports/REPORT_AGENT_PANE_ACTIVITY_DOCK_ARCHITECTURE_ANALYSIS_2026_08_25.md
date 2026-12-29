@@ -252,7 +252,7 @@ commits** touching it historically — the single most-churned file in the
 entire pane module. No later doc revisits or re-authorizes this regrowth; it
 simply happened, uncontested, over four months.
 
-It is not alone. [`docs/analysis/ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md`](../analysis/ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md)
+It is not alone. `ANALYSIS_LARGE_FILE_MODULARIZATION_CANDIDATES_2026_05_28.md`
 flagged `AgentLaunchModal.tsx` (1,020 lines then) and `agent-view.tsx` (958
 lines then, already 3x its own budget) as carve candidates in May, alongside
 six Rust files that *did* get modularized the same day (e.g. `store.rs`:
@@ -269,7 +269,7 @@ Other files currently over 500 lines and mixing concerns:
 
 ### 4.2 The team already, explicitly, self-diagnosed scope creep in this exact module
 
-[`docs/analysis/agent-pane-rich-features-structure-2026-04-13.md`](../analysis/agent-pane-rich-features-structure-2026-04-13.md)'s own
+`agent-pane-rich-features-structure-2026-04-13.md`'s own
 author, investigating an unrelated bug, wrote: *"I added seven features the
 user didn't ask for... The right longer-term move is probably to remove all
 four banners and the two panels entirely... and re-introduce them one by one
@@ -291,7 +291,7 @@ command (specifically for audit-ability — exactly the kind of guarantee that
 would surface "this refresh was suppressed because a burst was in flight"
 instead of silently racing), an echo-loop guard for slices mirroring backend
 state, required tests. A companion audit
-([`docs/analysis/AGENT_PANE_REDUCER_AUDIT_2026_05_12.md`](../analysis/AGENT_PANE_REDUCER_AUDIT_2026_05_12.md)) confirmed, as of
+(`AGENT_PANE_REDUCER_AUDIT_2026_05_12.md`) confirmed, as of
 2026-05-12, that **100% of the agent pane's rendering-relevant state was
 already reducer-routed** — a deliberate, verified architecture.
 

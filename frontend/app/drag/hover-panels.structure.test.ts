@@ -41,6 +41,7 @@ const NOT_A_PANEL: Record<string, string> = {
     "app/view/agent/components/question-panel-activity.ts": "notes that the pointer is on a question panel, which is already open",
     "app/view/agent/components/question-panel-view.tsx": "notes that the pointer is on a question panel, which is already open",
     "app/view/swarm/swarm-order-hold.ts": "holds the Swarm's reordering while the pointer is on it; no panel",
+    "app/view/swarm/swarm-row-cut-tips.ts": "puts a cut mark's words in its label before the shared tooltip reads it; that tooltip opens the panel",
     "app/window/more-dropdown-parts.tsx": "rows of the dropdown that a click opened; its submenus open through createSubmenuHover (guarded)",
     "app/workspace/floating-pane-workspace.tsx": "puts the resize cursor back under a still pointer; no panel",
     "layout/lib/TileLayout.darwin.tsx": "sets the cursor over a tile edge; no panel",

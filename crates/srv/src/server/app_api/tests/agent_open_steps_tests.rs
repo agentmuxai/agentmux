@@ -21,6 +21,26 @@ fn set_content(store: &Store, agent_id: &str, kind: &str, content: &str) {
         .unwrap();
 }
 
+/// My Agents was open before the agent's first run and went on saying that it never ran.
+#[tokio::test]
+async fn the_open_lists_are_told_of_an_agents_first_run_only() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let state = crate::server::tests::test_state();
+    let mut def = test_agent_def("agent-first-run", "First Run", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let told = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = told.clone();
+    state.broker.add_observer(std::sync::Arc::new(move |e: &crate::backend::mps::MuxEvent| {
+        if e.event == "agents:changed" {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+    for _ in 0..2 {
+        record_launch_and_tell(&state, "agent-first-run", &uuid::Uuid::new_v4().to_string(), "/home/u/agents/first-run").unwrap();
+    }
+    assert_eq!(told.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn launch_env_has_the_agents_identity_and_auth_and_the_definitions_variables_never_override_auth() {
     let mut def = test_agent_def("agent-env-1", "Env One", "claude", "host", 1, "");
@@ -90,6 +110,84 @@ fn pane_identity_meta_names_the_agent_and_keeps_one_colour_across_opens() {
 
     let second = pane_identity_meta(&store, &def, claude());
     assert_eq!(second["frame:activebordercolor"], color.as_str());
+    assert_eq!(first["backdrop"]["kind"], "builtin", "born with a backdrop in its border's hue");
+    assert_eq!(second["backdrop"], first["backdrop"]);
+}
+
+/// One agent in two installs that share `dir`: the shared definition is the newer install's, and the store returned has an
+/// older row of it with no colour.
+fn older_install(dir: &std::path::Path, db: &std::path::Path, newer_color: Option<&str>) -> (Store, AgentDefinition, crate::registry::DefinitionStore) {
+    let definitions = || crate::registry::DefinitionStore::open(dir.to_path_buf()).unwrap();
+    let mut new = test_agent_def("agent-two", "New name", "claude", "host", 1, "");
+    new.working_directory = "/new".to_string();
+    let newer = Store::open_in_memory().unwrap();
+    newer.set_def_registry(std::sync::Arc::new(definitions()));
+    newer.agent_def_insert(&mut new).unwrap();
+    set_content(&newer, "agent-two", "agentmd", "new instructions");
+    if let Some(color) = newer_color {
+        set_content(&newer, "agent-two", "ui:color", color);
+    }
+    let mut old = test_agent_def("agent-two", "Old name", "claude", "host", 1, "");
+    old.working_directory = "/old".to_string();
+    let older = Store::open(db).unwrap();
+    older.agent_def_insert(&mut old).unwrap();
+    set_content(&older, "agent-two", "agentmd", "old instructions");
+    older.set_def_registry(std::sync::Arc::new(definitions()));
+    (older, old, definitions())
+}
+
+/// The shared definition without its colour and its backdrop (given the same way), and the colour it has.
+fn shared_definition(shared: &crate::registry::DefinitionStore) -> (serde_json::Value, Option<String>) {
+    let mut record = shared.get("agent-two").unwrap().unwrap();
+    let color = record.data.content.iter().find(|b| b.content_type == "ui:color").map(|b| b.content.clone());
+    record.data.content.retain(|b| b.content_type != "ui:color" && b.content_type != "ui:backdrop");
+    (serde_json::to_value(&record).unwrap(), color)
+}
+
+#[test]
+fn a_default_colour_adds_only_itself_to_a_newer_shared_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let (older, def, shared) = older_install(&dir.path().join("definitions"), &dir.path().join("objects.db"), None);
+    let (before, none) = shared_definition(&shared);
+    assert_eq!((&before["data"]["name"], none), (&json!("New name"), None));
+
+    let meta = pane_identity_meta(&older, &def, claude());
+
+    let (after, color) = shared_definition(&shared);
+    assert_eq!(after, before, "the newer name, folder and instructions stay");
+    assert_eq!(color.as_deref(), meta["frame:activebordercolor"].as_str());
+    assert_eq!(older.agent_content_get("agent-two", "ui:color").unwrap().map(|c| c.content), color);
+}
+
+#[test]
+fn a_colour_the_shared_definition_has_is_used_and_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let (older, def, shared) = older_install(&dir.path().join("definitions"), &dir.path().join("objects.db"), Some("#336699"));
+    let before = shared_definition(&shared);
+
+    let meta = pane_identity_meta(&older, &def, claude());
+
+    assert_eq!(meta["frame:activebordercolor"], "#336699");
+    assert_eq!(shared_definition(&shared), before);
+}
+
+#[test]
+fn nothing_is_saved_when_the_colour_could_not_be_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("objects.db");
+    let (older, def, shared) = older_install(&dir.path().join("definitions"), &db, None);
+    let raw = rusqlite::Connection::open(&db).unwrap();
+    // A blob where text belongs: the row is there and its read fails.
+    raw.execute("INSERT INTO db_agent_content (agent_id, content_type, content, updated_at) VALUES ('agent-two', 'ui:color', x'ff', 1)", []).unwrap();
+    assert!(older.agent_content_get("agent-two", "ui:color").is_err());
+    let before = shared_definition(&shared);
+
+    let meta = pane_identity_meta(&older, &def, claude());
+
+    assert!(crate::backend::agent_color::is_valid_agent_color(meta["frame:activebordercolor"].as_str().unwrap()), "the pane has a colour");
+    assert_eq!(shared_definition(&shared), before);
+    let kept: Vec<u8> = raw.query_row("SELECT content FROM db_agent_content WHERE content_type = 'ui:color'", [], |row| row.get(0)).unwrap();
+    assert_eq!(kept, [0xff]);
 }
 
 #[test]
@@ -196,9 +294,29 @@ async fn a_conversation_ended_on_purpose_is_not_replaced_by_an_older_records_ses
     // A newer launch with no session yet says nothing: the older conversation is still the one.
     registry.upsert(&record("newer", None, 2)).unwrap();
     assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-old"));
-    // Ended on purpose: nothing to resume, not the one before it.
+    // Ended on purpose: nothing to resume, not the one before it, and not what the agent's own row still says.
     registry.upsert(&record("newer", Some(""), 2)).unwrap();
+    let row = crate::backend::storage::InstanceUpdate { session_id: Some("s-row".to_string()), ..Default::default() };
+    store.instance_update_partial("agent-resume-2", &row).unwrap().expect("the agent's row");
     assert_eq!(resume_session_for(&store, &def).await, None);
+    assert_eq!(newest_session(&store, &def.id), None, "nor does a change of account take it for the newest");
+}
+
+/// A moved, imported or spawned agent has no name in the shared registry, so no record there: its row holds the session.
+#[tokio::test]
+async fn an_agent_with_no_record_in_the_registry_resumes_the_session_in_its_own_row() {
+    use crate::backend::storage::InstanceUpdate;
+    use crate::registry::Registry;
+    let mut def = test_agent_def("agent-resume-3", "Resume Three", "codex", "host", 1, "");
+    let store = store_with(&mut def);
+    let dir = tempfile::tempdir().unwrap();
+    store.set_registry(std::sync::Arc::new(Registry::open(dir.path().join("registry")).unwrap()));
+    let save = |sid: &str| store.instance_update_partial("agent-resume-3", &InstanceUpdate { session_id: Some(sid.to_string()), ..Default::default() }).unwrap().expect("the agent's row");
+    assert_eq!(resume_session_for(&store, &def).await, None, "no session yet");
+    assert!(save("s-row").instance_name.is_empty(), "it has no name row");
+    assert_eq!(resume_session_for(&store, &def).await.as_deref(), Some("s-row"));
+    save("");
+    assert_eq!(resume_session_for(&store, &def).await, None, "ended on purpose");
 }
 
 #[tokio::test]
@@ -260,6 +378,38 @@ async fn an_agent_with_no_row_here_whose_record_cannot_be_read_still_has_a_name_
         assert!(refused.starts_with("DEFINITION_UNREADABLE:") && refused.contains("Faraway") && refused.contains("newer AgentMux"), "{asked}: {refused}");
     }
     assert!(pick_openable_agent(&state, "nobody").unwrap_err().contains("AGENT_NOT_FOUND"), "a name that is nobody's is still not found");
+}
+
+fn peer(address: &str, hostname: &str, agents: &[&str]) -> crate::backend::lan::discovery::LanInstance {
+    serde_json::from_value(json!({
+        "instance_id": hostname, "hostname": hostname, "version": "0.60.99", "address": address, "port": 29700, "auth_key": address,
+        "agents": agents, "first_seen": 0, "last_seen": 0, "other_ttl_secs": 4500, "install_id": ""
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn an_agent_that_runs_on_another_computer_is_refused_with_that_computers_name() {
+    let mut state = crate::server::tests::test_state();
+    state.hostname = "here".to_string();
+    state.lan_discovery.seed_peers_for_test(vec![
+        peer("192.0.2.1", "attic", &["Wilma", "Twin"]),
+        peer("192.0.2.2", "cellar", &["Twin", "Ada", "Zed-Bot", "Zed-3"]),
+        peer("192.0.2.3", "here", &["Nearby"]),
+    ]);
+    let refused = |wanted: &str| pick_openable_agent(&state, wanted).unwrap_err();
+    assert_eq!(refused("wilma"), "AGENT_ELSEWHERE: Wilma runs on attic");
+    assert_eq!(refused("twin"), "AGENT_ELSEWHERE: Twin runs on attic and cellar");
+    // A computer lists an agent by the name messages use, not by its display name.
+    for (wanted, listed) in [("Zed Bot", "Zed-Bot"), ("zed bot", "Zed-Bot"), ("Zed#3", "Zed-3"), ("zed-3", "Zed-3")] {
+        assert_eq!(refused(wanted), format!("AGENT_ELSEWHERE: {listed} runs on cellar"), "{wanted}");
+    }
+    assert_eq!(refused("nearby"), "AGENT_ELSEWHERE: Nearby runs in another AgentMux on this computer");
+    assert!(refused("nobody").starts_with("AGENT_NOT_FOUND: "), "{}", refused("nobody"));
+
+    let mut def = test_agent_def("ada-uid", "Ada", "claude", "host", 1, "");
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    assert_eq!(pick_openable_agent(&state, "ada").unwrap().id, "ada-uid", "the one here is opened");
 }
 
 #[test]

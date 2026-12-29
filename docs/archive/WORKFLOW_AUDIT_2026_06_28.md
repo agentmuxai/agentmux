@@ -4,7 +4,7 @@
 > doc's own recommendations), plus this PR's own deletion of
 > `input-bench-report.yml` and merge of the two `input-handler-*` guardrails
 > into one file. Superseded by
-> [`docs/analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md`](../analysis/ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md), which catalogs
+> `ANALYSIS_CI_WORKFLOW_CATALOG_2026_07_18.md`, which catalogs
 > the current state. Kept for historical reference only.
 
 # GitHub Actions Workflow Audit — 2026-06-28

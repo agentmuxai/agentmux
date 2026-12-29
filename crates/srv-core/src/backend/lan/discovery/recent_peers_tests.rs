@@ -7,7 +7,7 @@ use super::*;
 fn peer(address: &str, port: u16, last_seen: u64) -> LanInstance {
     LanInstance {
         instance_id: "v0.60.82".into(),
-        hostname: "area54".into(),
+        hostname: "atrium".into(),
         version: "0.60.82".into(),
         channel: "stable".into(),
         os: String::new(),

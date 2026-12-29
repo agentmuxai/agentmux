@@ -41,6 +41,7 @@ fn write_agent_file_with_mtime(path: &Path, offset_secs: u64) {
 
 fn fixture_state(parent_agent: &str, agent_id: &str, session_id: &str) -> SubagentState {
     SubagentState {
+        heard: Default::default(),
         info: SubAgent {
             agent_id: agent_id.to_string(),
             slug: String::new(),
@@ -3079,4 +3080,42 @@ fn reconcile_with_an_idle_parent_and_no_such_session_does_nothing() {
     watcher.reconcile_stale_subagents_impl(&block_id, "no-such-session", 0);
 
     assert!(drain_events(&mut rx).is_empty());
+}
+
+// An agent with its own model server runs in a private config dir, whatever account is bound: that is where its
+// helpers' files are.
+#[test]
+fn an_own_server_agent_is_watched_in_its_private_dir_not_the_accounts() {
+    let mstore = crate::backend::storage::store::Store::open_in_memory().unwrap();
+    let mut def = crate::backend::storage::store::AgentDefinition {
+        slug: "lolly".to_string(),
+        ..crate::backend::storage::agents::test_agent_def("def-1", "Lolly", "claude", "", 0, "")
+    };
+    mstore.agent_def_insert(&mut def).unwrap();
+    mstore
+        .instance_create(&crate::backend::storage::agents::test_agent_instance("inst-1", "def-1", "block-1", 0))
+        .unwrap();
+    // The pane's record, which names its agent: what the folder's name is found through.
+    let mut block = crate::backend::obj::Block {
+        oid: "block-1".to_string(),
+        parentoref: String::new(),
+        version: 0,
+        runtimeopts: None,
+        stickers: None,
+        meta: [("agentId".to_string(), serde_json::json!("def-1"))].into_iter().collect(),
+        subblockids: None,
+    };
+    mstore.insert(&mut block).unwrap();
+
+    let meta = |env: serde_json::Value| -> crate::backend::obj::MetaMapType { [("cmd:env".to_string(), env)].into_iter().collect() };
+    let bound = PathBuf::from("/h/shared/providers/claude");
+    let resolve = |env| resolve_run_config_dir(&mstore, "block-1", &meta(env), "agent-1", Some(bound.clone())).unwrap();
+
+    let dir = resolve(serde_json::json!({ "ANTHROPIC_BASE_URL": "http://127.0.0.1:4000" }));
+    assert_eq!(dir.parent().and_then(|p| p.file_name()), Some("claude-endpoint".as_ref()), "{dir:?}");
+    assert!(dir.file_name().unwrap().to_string_lossy().starts_with("lolly-"), "{dir:?}");
+
+    // Any other agent: the account's dir. Anthropic's own address is no server of its own.
+    assert_eq!(resolve(serde_json::json!({})), bound);
+    assert_eq!(resolve(serde_json::json!({ "ANTHROPIC_BASE_URL": "https://api.anthropic.com" })), bound);
 }

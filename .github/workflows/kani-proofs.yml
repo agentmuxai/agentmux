@@ -1,10 +1,13 @@
 # owner: platform (AgentY's seat)
 name: Kani proofs
 
-# Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided (crates/srv-core/src/backend/reactive/trust_proofs.rs)
+# Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided (crates/srv-core/src/backend/reactive/trust_proofs.rs),
+# for who may confirm a message that waits on the person (crates/srv-core/src/backend/reactive/leader_confirm_proofs.rs)
 # and for the privacy floor of the dream runner selection (crates/srv-core/src/backend/memory/dream_select_proofs.rs).
 # Opt-in: it runs by hand (Actions > Kani proofs > Run workflow), on a pull request that touches the code the proofs read, and
 # once a week on main (which also saves the build cache the pull request runs restore).
+# The list of files below is kept by hand: a new proof adds its own file and every file whose functions it runs
+# (scripts/check-kani-run.test.mjs holds the part of that rule a test can see).
 # Not a required check. Linux only: Kani does not run on Windows.
 
 on:
@@ -17,10 +20,13 @@ on:
       - "crates/srv-core/src/backend/reactive/deliver_steps.rs"
       - "crates/srv-core/src/backend/reactive/sanitize.rs"
       - "crates/srv-core/src/backend/reactive/types.rs"
+      - "crates/srv-core/src/backend/reactive/leader_confirm.rs"
+      - "crates/srv-core/src/backend/reactive/leader_confirm_proofs.rs"
       - "crates/srv-core/src/backend/message_origin.rs"
       - "crates/srv-core/src/backend/memory/dream_select_proofs.rs"
       - "crates/srv-core/src/backend/memory/dream_select.rs"
       - "crates/srv-core/src/privacy.rs"
+      - "scripts/check-kani-run.mjs"
       - ".github/workflows/kani-proofs.yml"
 
 concurrency:
@@ -74,4 +80,10 @@ jobs:
           cargo install --locked kani-verifier --version "$KANI_VERSION"
           cargo kani setup
       - name: Check the proofs
-        run: cargo kani -Z stubbing -p agentmux-srv-core
+        shell: bash
+        run: cargo kani -Z stubbing -p agentmux-srv-core | tee "$RUNNER_TEMP/kani.log"
+      # Kani passes when a proof module is no longer compiled in, and when a `kani::cover!` can't be reached (the proof may then
+      # be about no input at all). Neither counts as checked.
+      - name: Every proof in the source was checked, and reached what it says it covers
+        shell: bash
+        run: node scripts/check-kani-run.mjs "$RUNNER_TEMP/kani.log"

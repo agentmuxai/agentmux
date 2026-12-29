@@ -13,6 +13,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { evaluate, waitForDrawnPage, type Send } from "./layout-browser-cdp";
 import { browserSpawnOptions, stopBrowserTree, trackBrowserProcess } from "./layout-browser-process";
 
 export interface DrivenPage {
@@ -54,9 +55,9 @@ export async function driveInBrowser<T>(
         const port = await debuggingPort(child);
         const ws = await openPageSocket(port);
         try {
-            const page = pageOver(ws);
-            for (let i = 0; i < 100 && (await page.eval<string>("document.readyState")) !== "complete"; i++) await new Promise((r) => setTimeout(r, 100));
-            return await run(page);
+            const send = sendOver(ws);
+            await readyForInput(send);
+            return await run(pageOver(send));
         } finally {
             ws.close();
         }
@@ -106,9 +107,27 @@ async function openPageSocket(port: number): Promise<WebSocket> {
     throw new Error("the fixture page never appeared");
 }
 
-function pageOver(ws: WebSocket): DrivenPage {
+/**
+ * Wait until the fixture itself is loaded, drawn and focused, so its first key or press lands in it. The browser lists
+ * the page under the fixture's address while it is still the blank page it starts with, and that one is `complete` and
+ * focused too: a Tab sent to it reaches nothing. A page that never gets there is an error that says what it was.
+ */
+async function readyForInput(send: Send): Promise<void> {
+    await waitForDrawnPage(send);
+    // The page has the keyboard focus whatever the browser's window has.
+    await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+    const was = await evaluate<{ url: string; state: string; focused: boolean }>(
+        send,
+        "({ url: location.href, state: document.readyState, focused: document.hasFocus() })"
+    );
+    if (!was.url.startsWith("file:") || was.state !== "complete" || !was.focused) {
+        throw new Error(`the fixture page was not ready for input: ${JSON.stringify(was)}`);
+    }
+}
+
+function sendOver(ws: WebSocket): Send {
     let id = 0;
-    const call = (method: string, params: unknown): Promise<any> =>
+    return (method, params = {}) =>
         new Promise((resolve, reject) => {
             const mine = ++id;
             const onMessage = (ev: MessageEvent) => {
@@ -121,14 +140,13 @@ function pageOver(ws: WebSocket): DrivenPage {
             ws.addEventListener("message", onMessage);
             ws.send(JSON.stringify({ id: mine, method, params }));
         });
+}
+
+function pageOver(send: Send): DrivenPage {
     return {
-        async eval<T>(expression: string): Promise<T> {
-            const r = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
-            if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
-            return r.result.value as T;
-        },
+        eval: <T>(expression: string) => evaluate<T>(send, expression),
         async mouse(type, x, y, opts) {
-            await call("Input.dispatchMouseEvent", {
+            await send("Input.dispatchMouseEvent", {
                 type,
                 x,
                 y,
@@ -140,8 +158,8 @@ function pageOver(ws: WebSocket): DrivenPage {
         },
         async key(key, code, vk, modifiers = 0, commands) {
             const ev = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers, ...(commands ? { commands } : {}) };
-            await call("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
-            await call("Input.dispatchKeyEvent", { type: "keyUp", ...ev });
+            await send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...ev });
+            await send("Input.dispatchKeyEvent", { type: "keyUp", ...ev });
         },
     };
 }

@@ -38,6 +38,9 @@ pub fn create_by_agentmux(store: &Store, account_id: &str, provider: &str, name:
 }
 
 fn create_as(store: &Store, account_id: &str, provider: &str, name: &str, key: &str, actor: &str) -> Result<SecretRef, String> {
+    if let Some(why) = store.account_save_refusal() {
+        return Err(why.to_string());
+    }
     let fields = BTreeMap::from([
         ("service".to_string(), provider.to_string()),
         ("notes".to_string(), note(account_id)),

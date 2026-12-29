@@ -86,7 +86,7 @@ async fn a_message_forward_goes_straight_to_the_peer() {
 #[tokio::test]
 async fn a_question_about_an_agent_goes_straight_to_the_peer() {
     let (state, proxy, peer) = behind_a_proxy(r#"{"jekt_versions":[1,2]}"#).await;
-    let answer = lan_v2::peer_jekt(&state, &peer.url(), "k", "korp").await;
+    let answer = lan_v2::peer_jekt(&state, &peer.url(), "k", "korp", &mut Default::default()).await;
     assert_eq!(answer.map(|a| a.versions.clone()), Some(vec![1, 2]));
     went_straight_to(&peer, &proxy, "GET /agentmux/reactive/agent?id=korp ");
 }
