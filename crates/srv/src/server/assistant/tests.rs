@@ -164,8 +164,11 @@ async fn an_assistant_claims_updates_and_completes_a_task_of_its_own_board() {
     let claimed = run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await;
     assert!(!claimed.is_error, "{}", claimed.text);
     assert!(claimed.text.starts_with(UNTRUSTED_NOTE) && claimed.text.contains("do the thing"));
-    // A second claim of the same task finds it taken.
-    assert!(run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await.is_error);
+    // A new session of the vendor's claims its own task again and gets the text.
+    let again = run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await;
+    assert!(!again.is_error && again.text.contains("do the thing") && again.text.contains("\"yours\":true"), "{}", again.text);
+    let listed = run(&state, &e, "Tasks", &json!({ "action": "list" })).await;
+    assert!(listed.text.contains("\"yours\":true"), "{}", listed.text);
     let noted = run(&state, &e, "Tasks", &json!({ "action": "update", "id": n, "note": "halfway" })).await;
     assert!(!noted.is_error, "{}", noted.text);
     assert!(run(&state, &e, "Tasks", &json!({ "action": "update", "id": n })).await.is_error, "a note is required");
@@ -174,6 +177,24 @@ async fn an_assistant_claims_updates_and_completes_a_task_of_its_own_board() {
     assert!(!done.text.contains("next"), "the answer says nothing of other tasks: {}", done.text);
     let got = run(&state, &e, "Tasks", &json!({ "action": "get", "id": n })).await;
     assert!(got.text.contains("wrote it"), "{}", got.text);
+}
+
+#[tokio::test]
+async fn a_claim_whose_lease_ran_out_no_longer_counts_against_the_two() {
+    let state = test_state();
+    let e = entry(&["tasks", "tasks:write"], "active");
+    ensure_board(&state, &e).expect("board");
+    let now = agentmux_common::time::now_ms();
+    let board = state.work_store.work_board_resolve(Some(&e.board_slug()), now).expect("the board");
+    let filter = crate::backend::storage::work_queue::ClaimFilter { agent_id: e.holder(), ..Default::default() };
+    for title in ["One", "Two"] {
+        let (id, _) = crate::server::work_queue::enqueue_seeded(&state, &board, title, "do the thing", "", "", "", now).expect("filed");
+        // Claimed by a session that ended: its two hours ran out an hour ago.
+        state.work_store.work_claim_one(&id, &filter, now - 10_800_000, 7_200_000).unwrap().expect("claimed");
+    }
+    let third = file_task(&state, &e, "Three");
+    let claimed = run(&state, &e, "Tasks", &json!({ "action": "claim", "id": third })).await;
+    assert!(!claimed.is_error, "{}", claimed.text);
 }
 
 #[tokio::test]
