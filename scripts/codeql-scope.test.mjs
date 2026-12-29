@@ -122,5 +122,7 @@ describe("code scanning workflow", () => {
         ]) {
             expect(step(name)).toContain("continue-on-error: true");
         }
+        // A failed upload leaves the action's "category already used" mark, which would fail the scan's own upload.
+        expect(step("Clear the failed upload's mark, so the scan can upload")).toContain("if: steps.reuse.outcome == 'failure'");
     });
 });

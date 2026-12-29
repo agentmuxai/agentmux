@@ -130,6 +130,14 @@ jobs:
           sarif_file: ${{ runner.temp }}/rust-sarif/rust.sarif
           category: "/language:rust"
 
+      # The upload action marks its category as used in the job's environment before it sends the file. After a failed
+      # upload that mark is still there, and the scan below would refuse to upload its own result.
+      - name: Clear the failed upload's mark, so the scan can upload
+        if: steps.reuse.outcome == 'failure'
+        shell: bash
+        run: |
+          for name in $(compgen -e | grep '^CODEQL_UPLOAD_SARIF_'); do echo "$name=" >> "$GITHUB_ENV"; done
+
       - name: Initialize CodeQL
         if: (github.event_name != 'merge_group' || matrix.language != 'rust') && steps.reuse.outcome != 'success'
         uses: github/codeql-action/init@v3
