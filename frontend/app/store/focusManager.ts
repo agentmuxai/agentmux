@@ -75,6 +75,11 @@ function paneInHiddenTab(blockId: string): boolean {
 /** When a focus request last went out (`giveBlockFocus` past its early returns), for the echo check. */
 let lastFocusRequestAt = Number.NEGATIVE_INFINITY;
 
+/** A key the person pressed in a page reached the app: the window focus that follows is not an echo of our request. */
+export function personActedInPage(): void {
+    lastFocusRequestAt = Number.NEGATIVE_INFINITY;
+}
+
 /** Forget the last request (tests). */
 export function resetFocusEchoGuard(): void {
     lastFocusRequestAt = Number.NEGATIVE_INFINITY;
