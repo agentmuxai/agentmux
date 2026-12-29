@@ -461,7 +461,7 @@ mod tests {
         let tracker = ScanTracker::new(&block);
         let mut root = spawn("env -i sleep 4011 & sleep 4012; wait", None);
         tracker.assign_process(root.id()).unwrap();
-        let mut other = spawn("sleep 4013", Some("some-other-block"));
+        let mut other = spawn("exec sleep 4013", Some("some-other-block"));
         assert!(wait_for(|| commands(&tracker).iter().any(|c| c == "sleep 4011")), "{:?}", commands(&tracker));
         assert!(!commands(&tracker).iter().any(|c| c == "sleep 4013"), "another block's process is not a member");
         tracker.terminate();
