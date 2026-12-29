@@ -5,6 +5,7 @@
 import { isBlank } from "@/util/util";
 import { Emitter } from "@/util/emitter";
 import { sendRawRpcMessage } from "./ws";
+import { announceMpsReconnect } from "./mps-resent";
 import { noteListenerTime } from "./ws-slow-handler";
 import { noteSwitchActivity } from "./switch-activity";
 import { flushPendingMuxUpdates, MUX_OBJ_UPDATE_EVENT, ORDER_INDEPENDENT_EVENTS } from "./mos-update-queue";
@@ -39,6 +40,7 @@ const fileSubjects = new Map<string, SubjectWithRef<WSFileEventData>>();
 const muxEventSubjects = new Map<string, MuxEventSubjectContainer[]>();
 
 function mpsReconnectHandler() {
+    announceMpsReconnect();
     for (const eventType of muxEventSubjects.keys()) {
         updateMuxEventSub(eventType);
     }
