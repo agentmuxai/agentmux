@@ -543,6 +543,11 @@ describe("an answered question whose agent then only called tools, read back aft
         expect(replay([ask, ...calls])).toBe("awaiting_answer");
         expect(replay([ask, result("q1"), ...calls])).toBe("success");
         expect(replay([ask, user("[AgentMux] The person picked from the options you offered: Env: a"), ...calls])).toBe("success");
+        // srv's redelivery, worded as it builds it: the answer on lines of its own, and the decline.
+        const again = "[AgentMux] Your earlier question was answered, but the turn had already ended, so the answer is delivered here as a follow-up. Resume the task you were working on using this answer — do not wait for further input:\n\n• Env?: a";
+        const declined = '[AgentMux] Your earlier question was declined, but the turn had already ended, so this is delivered here as a follow-up. Resume the task you were working on without this input — do not wait for further input. The user\'s response was: "The user declined to answer this question."';
+        expect(replay([ask, user(again), ...calls])).toBe("success");
+        expect(replay([ask, user(declined), ...calls])).toBe("success");
     });
 });
 

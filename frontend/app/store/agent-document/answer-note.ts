@@ -19,9 +19,13 @@ export const ANSWER_NOTE_STARTS = {
 /** The decline, worded as srv words its own (ASK_USER_QUESTION_DENY_MESSAGE): see useAgentQuestions.ts. */
 export const DECLINE_NOTE = "The user declined to answer this question.";
 
-const STARTS: readonly string[] = [...Object.values(ANSWER_NOTE_STARTS), DECLINE_NOTE];
+/** How srv's own redelivery starts, when the agent did not move on the answer it was given: build_answer_resume_message and
+ *  build_deny_resume_message in crates/srv-core/src/backend/blockcontroller/persistent/mod.rs. Keep in step with them. */
+const SRV_NOTE_STARTS = ["Your earlier question was answered", "Your earlier question was declined"];
 
-/** Whether `n` is that note. Read back from history it is a system note; in the window that sent it, AgentMux's own
+const STARTS: readonly string[] = [...Object.values(ANSWER_NOTE_STARTS), DECLINE_NOTE, ...SRV_NOTE_STARTS];
+
+/** Whether `n` is one of those notes. Read back from history it is a system note; in the window that sent it, AgentMux's own
  *  message. Words the person typed are never taken for it. */
 export function isAnswerNoteRow(n: DocumentNode): boolean {
     let text: string;
