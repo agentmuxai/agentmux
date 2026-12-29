@@ -12,7 +12,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-/// Names the job a program is put in to be left running. The launcher sets it for the host alone.
+/// Names the job a program is put in to be left running. The launcher sets it for the host, and for srv, which takes it
+/// out of its environment as it starts ([`hold_job_name`]).
 pub const KEEP_JOB_ENV: &str = "AGENTMUX_KEEP_JOB";
 /// Names the file srv writes the programs it left to. The launcher sets it for srv, which takes it out of its
 /// environment so that nothing srv starts inherits it.
@@ -64,8 +65,25 @@ pub fn kept_of(members: &[u32], roots: &HashSet<u32>, table: &HashMap<u32, (Opti
     }
 }
 
+/// The job's name where it is no longer in the environment ([`hold_job_name`]).
+static HELD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Takes the job's name out of this process's environment, so that nothing it starts inherits it, and keeps it for
+/// [`spawn_kept`]. For srv, before it starts anything.
+pub fn hold_job_name() {
+    if let Ok(name) = std::env::var(KEEP_JOB_ENV) {
+        std::env::remove_var(KEEP_JOB_ENV);
+        let _ = HELD.set(name);
+    }
+}
+
+#[cfg(windows)]
+fn job_name() -> Option<String> {
+    HELD.get().cloned().or_else(|| std::env::var(KEEP_JOB_ENV).ok())
+}
+
 /// Starts `command` so that it, and all it starts, go on after AgentMux quits. Started as it is where there is no job
-/// for that (any system but Windows, or a host no launcher started). Either way it starts in the person's home folder:
+/// for that (any system but Windows, or a process no launcher started). Either way it starts in the person's home folder:
 /// what outlives AgentMux must not hold the folder AgentMux runs from, which an update or an uninstall removes.
 pub fn spawn_kept(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     command.env_remove(KEEP_JOB_ENV);
@@ -73,7 +91,7 @@ pub fn spawn_kept(command: &mut std::process::Command) -> std::io::Result<std::p
         command.current_dir(home);
     }
     #[cfg(windows)]
-    if let Some(job) = std::env::var(KEEP_JOB_ENV).ok().and_then(|name| open_job(&name)) {
+    if let Some(job) = job_name().and_then(|name| open_job(&name)) {
         return spawn_in(command, job);
     }
     command.spawn()
@@ -97,14 +115,15 @@ fn open_job(name: &str) -> Option<std::os::windows::io::OwnedHandle> {
     Some(unsafe { OwnedHandle::from_raw_handle(job as _) })
 }
 
-/// Starts `command` suspended, puts it in `job`, then lets it run, so nothing it starts is left out. `command`'s other
-/// creation flags are replaced.
+/// Starts `command` suspended, puts it in `job`, then lets it run, so nothing it starts is left out. A console program
+/// gets no window; `command`'s other creation flags are replaced.
 #[cfg(windows)]
 fn spawn_in(command: &mut std::process::Command, job: std::os::windows::io::OwnedHandle) -> std::io::Result<std::process::Child> {
     use std::os::windows::io::AsRawHandle as _;
     use std::os::windows::process::CommandExt as _;
     use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
-    let mut child = command.creation_flags(crate::win32::CREATE_SUSPENDED).spawn()?;
+    let flags = crate::win32::CREATE_SUSPENDED | crate::win32::CREATE_NO_WINDOW;
+    let mut child = command.creation_flags(flags).spawn()?;
     // SAFETY: both handles are live.
     if unsafe { AssignProcessToJobObject(job.as_raw_handle() as _, child.as_raw_handle() as _) } == 0 {
         tracing::warn!(error = %std::io::Error::last_os_error(), "a program that should stay after a quit will end with it");
@@ -132,6 +151,34 @@ mod tests {
         add(&path, &[left(1), left(2)], |_| true).unwrap();
         add(&path, &[left(2), left(3)], |l| l.pid != 1).unwrap();
         assert_eq!(read(&path), [left(2), left(3)]);
+    }
+
+    /// srv holds the name instead of leaving it in its environment; what it starts for the person still goes in the job.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_job_name_leaves_the_environment_and_still_takes_what_is_started() {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::System::JobObjects::{CreateJobObjectW, IsProcessInJob};
+        let name = format!("AgentMux.keep.test.{}", std::process::id());
+        let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: a null-terminated name and default security.
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), wide.as_ptr()) };
+        assert!(!job.is_null());
+        std::env::set_var(KEEP_JOB_ENV, &name);
+        hold_job_name();
+        assert!(std::env::var_os(KEEP_JOB_ENV).is_none(), "nothing srv starts inherits it");
+
+        let mut command = std::process::Command::new("ping");
+        command.args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null());
+        let mut child = spawn_kept(&mut command).expect("spawn ping");
+        let mut inside = 0;
+        // SAFETY: both handles are live.
+        let asked = unsafe { IsProcessInJob(child.as_raw_handle() as _, job, &mut inside) };
+        let _ = child.kill();
+        let _ = child.wait();
+        // SAFETY: closed once.
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(job) };
+        assert_eq!((asked != 0, inside != 0), (true, true));
     }
 
     #[test]

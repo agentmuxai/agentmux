@@ -53,7 +53,7 @@ fn list_path() -> PathBuf {
     std::env::temp_dir().join(format!("agentmux-left-{}.json", std::process::id()))
 }
 
-/// Tells the host, through `cmd`'s environment, which job to start the person's programs in.
+/// Tells the host or srv, through `cmd`'s environment, which job to start the person's programs in.
 pub(crate) fn name_job(cmd: &mut tokio::process::Command) {
     if let Some(keep) = keep_job() {
         cmd.env(KEEP_JOB_ENV, &keep.name);
