@@ -250,6 +250,11 @@ function looksLikeRedraw(prev: string, next: string): boolean {
  *  characters were merged, and only the last was shown. */
 const endsLine = (content: string): boolean => content.includes("\n");
 
+/** A chunk the command wrapper marks as redrawing the open line (a lone `\r` in front): it replaces that line of
+ *  the same stream, whatever either says. No guessing, unlike `looksLikeRedraw`. */
+const redraws = (prev: { kind: string }, next: { kind: string; content: string } | undefined): boolean =>
+    next !== undefined && next.kind === prev.kind && /^\r[^\r\n]/.test(next.content);
+
 /** Does `anchorTrimmed` (a chunk with no accepted run yet) start a run, given
  *  the very next chunk's trimmed content? Note the asymmetry with
  *  `continuesRun` below: this checks SPINNER_CHARS against the ANCHOR itself
@@ -299,10 +304,10 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
         let lastTrimmed = capChars(chunk.content).trim();
         let last = chunk;
         const nextTrimmed = i + 1 < chunks.length ? capChars(chunks[i + 1].content).trim() : null;
-        if (!endsLine(chunk.content) && startsRun(lastTrimmed, nextTrimmed)) {
+        if (!endsLine(chunk.content) && (redraws(chunk, chunks[i + 1]) || startsRun(lastTrimmed, nextTrimmed))) {
             while (i + 1 < chunks.length && !endsLine(last.content)) {
                 const candidate = capChars(chunks[i + 1].content).trim();
-                if (!continuesRun(lastTrimmed, candidate)) break;
+                if (!redraws(last, chunks[i + 1]) && !continuesRun(lastTrimmed, candidate)) break;
                 i++;
                 last = chunks[i];
                 lastTrimmed = candidate;
@@ -379,9 +384,10 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
             // docs) — mixing them up absorbs an unrelated chunk into a run
             // just because it's a bare spinner glyph, regardless of whether
             // the run's own last frame looked anything like it.
-            const matches = !endsLine(pending[pending.length - 1].content) && (pending.length === 1
+            const open = pending[pending.length - 1];
+            const matches = !endsLine(open.content) && (redraws(open, next) || (pending.length === 1
                 ? startsRun(pendingLastTrimmed, nextTrimmed)
-                : continuesRun(pendingLastTrimmed, nextTrimmed));
+                : continuesRun(pendingLastTrimmed, nextTrimmed)));
             if (matches) {
                 pending.push(next);
                 pendingLastTrimmed = nextTrimmed;

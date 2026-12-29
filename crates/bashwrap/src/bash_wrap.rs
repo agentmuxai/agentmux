@@ -42,6 +42,7 @@
 
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
+use crate::held_lines::{flush_eof_chunks, quiet_window, FramePreview, Replaces};
 use crate::live_text::live_text;
 use anyhow::{Context, Result, anyhow};
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
@@ -223,6 +224,8 @@ pub(crate) struct LineEvent {
     /// final fragment before EOF without a newline, in which case it
     /// has no trailing delimiter.
     pub(crate) bytes: Vec<u8>,
+    /// The latest frame of a line still being redrawn: for the pane only (held_lines.rs).
+    pub(crate) preview: bool,
 }
 
 /// Returns the inner command's exit code so main.rs can mirror it as
@@ -526,36 +529,6 @@ pub(crate) fn locate_bash() -> Result<PathBuf> {
     ))
 }
 
-/// The chunks still owed at EOF or a disconnected reader: the held CR override, the deferred line and
-/// the pending bytes, each with a dangling trailing `\r` dropped.
-fn flush_eof_chunks(
-    pending_cr_override: &mut Option<Vec<u8>>,
-    deferred_pending: &mut Option<Vec<u8>>,
-    pending: &mut Vec<u8>,
-) -> Vec<Vec<u8>> {
-    let mut chunks = Vec::new();
-    if let Some(mut held) = pending_cr_override.take() {
-        if held.last() == Some(&b'\r') {
-            held.pop();
-        }
-        if !held.is_empty() {
-            chunks.push(held);
-        }
-    }
-    if let Some(deferred) = deferred_pending.take() {
-        chunks.push(deferred);
-    }
-    if !pending.is_empty() {
-        if pending.last() == Some(&b'\r') {
-            pending.pop();
-        }
-        if !pending.is_empty() {
-            chunks.push(std::mem::take(pending));
-        }
-    }
-    chunks
-}
-
 /// Read raw bytes from a child stdio handle and forward chunks to
 /// the publisher with three flush triggers:
 ///
@@ -571,7 +544,7 @@ fn flush_eof_chunks(
 ///    time with non-empty pending bytes, flush. Surfaces slow-trickle
 ///    output (one byte at a time) that would otherwise wait for the
 ///    next byte to trigger a natural flush.
-async fn stream_reader<R>(
+pub(crate) async fn stream_reader<R>(
     mut reader: R,
     kind: ToolChunkKind,
     tx: mpsc::Sender<LineEvent>,
@@ -592,6 +565,7 @@ where
     // trailing `\r` yet. Mirrors the same slot in `pty_reader_loop`. See
     // docs/specs/SPEC_TOOL_LOG_UNIVERSAL_ANIMATION_COLLAPSE_2026_07_27.md §A1.
     let mut deferred_pending: Option<Vec<u8>> = None;
+    let mut frames = FramePreview::default();
     loop {
         match tokio::time::timeout(FLUSH_QUIET_WINDOW, reader.read(&mut buf)).await {
             Ok(Ok(0)) => {
@@ -599,7 +573,7 @@ where
                 // drain remainder, stripping a dangling lone \r (stream
                 // ended mid-spinner or mid-CRLF pair).
                 for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
-                    let _ = tx.send(LineEvent { kind, bytes }).await;
+                    let _ = tx.send(LineEvent { kind, bytes, preview: false }).await;
                 }
                 return;
             }
@@ -624,7 +598,7 @@ where
                         combined.extend_from_slice(&buf[..n]);
                         pending.splice(0..0, combined);
                     } else {
-                        if tx.send(LineEvent { kind, bytes: deferred }).await.is_err() {
+                        if tx.send(LineEvent { kind, bytes: deferred, preview: false }).await.is_err() {
                             return;
                         }
                         pending.extend_from_slice(&buf[..n]);
@@ -636,7 +610,7 @@ where
                 // Drain every complete line.
                 while let Some(nl_pos) = pending.iter().position(|&b| b == b'\n') {
                     let line: Vec<u8> = pending.drain(..=nl_pos).collect();
-                    if tx.send(LineEvent { kind, bytes: line }).await.is_err() {
+                    if tx.send(LineEvent { kind, bytes: line, preview: false }).await.is_err() {
                         return;
                     }
                 }
@@ -645,7 +619,7 @@ where
                 // accumulation from a trailing-\r spinner that never emits \n.
                 if pending.len() >= FLUSH_BYTES {
                     if tx
-                        .send(LineEvent { kind, bytes: std::mem::take(&mut pending) })
+                        .send(LineEvent { kind, bytes: std::mem::take(&mut pending), preview: false })
                         .await
                         .is_err()
                     {
@@ -658,47 +632,16 @@ where
                 return;
             }
             Err(_elapsed) => {
-                // P1b/A1: quiet-window expiry.
-                //
-                // If a line was already speculatively deferred last tick
-                // (A1) and nothing new arrived since — deferred_pending
-                // being Some implies pending is empty, since any new data
-                // would have resolved it in the Ok(Ok(n)) branch above —
-                // give up waiting for a `\r`-prefixed overwrite and flush
-                // it now.
-                //
-                // If `pending` starts with `\r`, it is a leading-\r spinner
-                // frame. Stash it in the CR override slot so the next read
-                // prepends it and collapse_cr can overwrite it with the new
-                // frame.
-                //
-                // If `pending` ends with `\r` (but not starts), hold it —
-                // a following `\n` will form a complete CRLF.
-                //
-                // Otherwise (non-`\r` partial output, e.g. `printf
-                // 'Building...'`): first quiet window with this content —
-                // defer it one tick (A1) instead of flushing immediately,
-                // in case the very next read starts with `\r`. See
-                // docs/specs/SPEC_TOOL_LOG_UNIVERSAL_ANIMATION_COLLAPSE_2026_07_27.md §A1.
-                //
-                // Note: pending_cr_override / deferred_pending are always
-                // None here at this point (after the take() above). Each is
-                // set only by take(&mut pending), which empties pending; the
-                // only way to reach this branch with non-empty pending is
-                // after an Ok(Ok(n)) that already consumed and cleared both.
-                if let Some(deferred) = deferred_pending.take() {
-                    if tx.send(LineEvent { kind, bytes: deferred }).await.is_err() {
+                if let Some(bytes) = quiet_window(&mut pending, &mut pending_cr_override, &mut deferred_pending) {
+                    if tx.send(LineEvent { kind, bytes, preview: false }).await.is_err() {
                         return;
                     }
                 }
-                if !pending.is_empty() {
-                    if pending.first() == Some(&b'\r') {
-                        pending_cr_override = Some(std::mem::take(&mut pending));
-                    } else if pending.last() != Some(&b'\r') {
-                        deferred_pending = Some(std::mem::take(&mut pending));
-                    }
-                    // else: trailing-\r hold — do nothing, next read resolves CRLF.
-                }
+            }
+        }
+        if let Some(bytes) = frames.due(&pending, pending_cr_override.as_deref(), std::time::Instant::now()) {
+            if tx.send(LineEvent { kind, bytes, preview: true }).await.is_err() {
+                return;
             }
         }
     }
@@ -1245,6 +1188,7 @@ fn pty_reader_loop(
     let mut idle_tx = Some(idle_tx);
     // Silent is not stuck: a busy process tree restarts the clock (idle_gate.rs).
     let mut gate = crate::idle_gate::IdleGate::new(root_pid, idle_timeout);
+    let mut frames = FramePreview::default();
     loop {
         match crate::hold::next_read(&data_rx, FLUSH_QUIET_WINDOW) {
             Ok(Some(mut chunk)) => {
@@ -1290,7 +1234,7 @@ fn pty_reader_loop(
                         combined.extend_from_slice(&chunk);
                         pending.splice(0..0, combined);
                     } else {
-                        if tx.blocking_send(LineEvent { kind, bytes: deferred }).is_err() {
+                        if tx.blocking_send(LineEvent { kind, bytes: deferred, preview: false }).is_err() {
                             return;
                         }
                         pending.extend_from_slice(&chunk);
@@ -1308,7 +1252,7 @@ fn pty_reader_loop(
                 // take() here for the same reason.
                 while let Some(nl_pos) = pending.iter().position(|&b| b == b'\n') {
                     let line: Vec<u8> = pending.drain(..=nl_pos).collect();
-                    if tx.blocking_send(LineEvent { kind, bytes: line }).is_err() {
+                    if tx.blocking_send(LineEvent { kind, bytes: line, preview: false }).is_err() {
                         return;
                     }
                 }
@@ -1319,6 +1263,7 @@ fn pty_reader_loop(
                     if tx.blocking_send(LineEvent {
                         kind,
                         bytes: std::mem::take(&mut pending),
+                        preview: false,
                     }).is_err() {
                         return;
                     }
@@ -1328,7 +1273,7 @@ fn pty_reader_loop(
                 // EOF: flush any held CR override or A1 deferred line first,
                 // then drain remainder, stripping a dangling lone \r.
                 for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
-                    let _ = tx.blocking_send(LineEvent { kind, bytes });
+                    let _ = tx.blocking_send(LineEvent { kind, bytes, preview: false });
                 }
                 return;
             }
@@ -1342,61 +1287,22 @@ fn pty_reader_loop(
                         }
                     }
                 }
-                // P1b/A1: quiet-window expiry.
-                //
-                // If a line was ALREADY speculatively deferred last tick
-                // (A1) and nothing new has arrived since — deferred_pending
-                // being Some implies pending is empty, since any new data
-                // would have resolved it in the Ok(Some) branch above — give
-                // up waiting for a `\r`-prefixed overwrite and flush it now.
-                //
-                // If `pending` starts with `\r`, it is a leading-\r spinner
-                // frame. Stash it in the CR override slot so the next read
-                // prepends it and collapse_cr overwrites it with the new frame.
-                //
-                // If `pending` ends with `\r` (but not starts), hold it —
-                // a following `\n` can form a complete CRLF.
-                //
-                // Otherwise (non-`\r` partial output, e.g. `printf
-                // 'Building...'`): this is the FIRST quiet window with this
-                // content, so defer it one tick (A1) rather than flushing
-                // immediately — in case the very next read starts with `\r`
-                // and this was actually the first frame of an overwrite
-                // sequence (the overwhelmingly common real pattern: print a
-                // static label once, then every subsequent update is
-                // `\r`-prefixed). See
-                // docs/specs/SPEC_TOOL_LOG_UNIVERSAL_ANIMATION_COLLAPSE_2026_07_27.md §A1.
-                if let Some(deferred) = deferred_pending.take() {
-                    if tx.blocking_send(LineEvent { kind, bytes: deferred }).is_err() {
+                if let Some(bytes) = quiet_window(&mut pending, &mut pending_cr_override, &mut deferred_pending) {
+                    if tx.blocking_send(LineEvent { kind, bytes, preview: false }).is_err() {
                         return;
                     }
-                }
-                if !pending.is_empty() {
-                    if pending.first() == Some(&b'\r') {
-                        // Leading-\r spinner frame: stash in the override slot so
-                        // the next Ok(Some) prepends it and collapse_cr can overwrite
-                        // it with the incoming frame.
-                        //
-                        // Note: pending_cr_override is always None here. The override
-                        // is set only by take(&mut pending), which empties pending.
-                        // The only way to reach this branch with non-empty pending is
-                        // after an Ok(Some) that already consumed and cleared the
-                        // override. No flush-prior is needed or reachable.
-                        pending_cr_override = Some(std::mem::take(&mut pending));
-                    } else if pending.last() != Some(&b'\r') {
-                        // First quiet window with this non-\r content: defer
-                        // instead of flushing (A1). deferred_pending is
-                        // always None here for the same reason as above.
-                        deferred_pending = Some(std::mem::take(&mut pending));
-                    }
-                    // else: trailing-\r hold — do nothing, next read resolves CRLF.
                 }
             }
             Err(std_mpsc::RecvTimeoutError::Disconnected) => {
                 // No EOF: the reader thread died, or the terminal was kept (hold.rs).
                 for bytes in flush_eof_chunks(&mut pending_cr_override, &mut deferred_pending, &mut pending) {
-                    let _ = tx.blocking_send(LineEvent { kind, bytes });
+                    let _ = tx.blocking_send(LineEvent { kind, bytes, preview: false });
                 }
+                return;
+            }
+        }
+        if let Some(bytes) = frames.due(&pending, pending_cr_override.as_deref(), std::time::Instant::now()) {
+            if tx.blocking_send(LineEvent { kind, bytes, preview: true }).is_err() {
                 return;
             }
         }
@@ -1731,6 +1637,9 @@ pub(crate) fn collapse_cr(pending: &mut Vec<u8>) {
 /// flushed at the next non-`\r` line or EOF. Consecutive spinner frames
 /// therefore appear as sequential published chunks in the live log.
 ///
+/// A frame still held upstream is shown meanwhile as a preview (held_lines.rs). A preview, and the chunk that
+/// follows one on the same stream, start with `\r`: the pane replaces the open line with it.
+///
 /// The model-visible buffer (`buffered`) receives the post-collapse LineEvent
 /// bytes. Intermediate spinner frames collapsed by `pending_cr_override` never
 /// become LineEvents and are not present in `buffered`; the model sees only the
@@ -1749,15 +1658,14 @@ fn spawn_publisher_loop(
         let mut chunks_published = 0u64;
         let mut chunks_failed = 0u64;
 
-        // Pending leading-\r spinner frame: holds (content_after_cr, kind).
-        // Flushed on the next non-\r line or at EOF.
+        // A frame parked until the next non-`\r` line or EOF: (its text, stream).
         let mut pending_cr_line: Option<(String, ToolChunkKind)> = None;
+        let mut replaces = Replaces::default();
 
         while let Some(event) = to_publish.recv().await {
             if let Some(client) = mps.as_ref() {
-                let (is_frame, line_str) = live_text(&event.bytes);
-
-                if is_frame {
+                let (is_frame, mut line_str) = live_text(&event.bytes);
+                if replaces.mark(&mut line_str, event.kind, event.preview, is_frame) {
                     // Leading-\r spinner frame: publish any prior pending frame
                     // before storing the new one, so consecutive \r-prefixed
                     // lines are not silently dropped from the live MPS log.

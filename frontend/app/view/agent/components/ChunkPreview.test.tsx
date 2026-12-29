@@ -49,6 +49,29 @@ describe("ChunkPreview", () => {
         expect(lines(container)).toEqual(["building", "Installing deps... ⠙"]);
     });
 
+    it("a chunk that opens with a lone CR replaces the open line, however different it is", () => {
+        const { container } = render(() => (
+            <ChunkPreview chunks={[chunk("Resolving..."), chunk("\rstep A"), chunk("\rstep B")]} />
+        ));
+        expect(lines(container)).toEqual(["step B"]);
+    });
+
+    it("shows a progress line updating, then finished, with the next output under it", () => {
+        const { container } = render(() => (
+            <ChunkPreview
+                chunks={[chunk("\rDownloading  10%"), chunk("\rDownloading  50%"), chunk("\rDownloading 100%\n"), chunk("done\n")]}
+            />
+        ));
+        expect(lines(container)).toEqual(["Downloading 100%", "done"]);
+    });
+
+    it("a redraw replaces neither a finished line nor the other stream's", () => {
+        const { container } = render(() => (
+            <ChunkPreview chunks={[chunk("kept\n"), chunk("out"), chunk("\rerr", "stderr")]} />
+        ));
+        expect(lines(container)).toEqual(["kept", "out", "err"]);
+    });
+
     it("hides bashwrap's starting notice", () => {
         const { container } = render(() => (
             <ChunkPreview chunks={[chunk("[bashwrap] starting: 5 chars", "system"), chunk("out\n")]} />
