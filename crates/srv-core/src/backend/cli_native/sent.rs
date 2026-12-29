@@ -47,6 +47,8 @@ struct Sent {
     unread: VecDeque<Unread>,
     /// This CLI says when it begins a turn. One that doesn't has read nobody knows what.
     tells: bool,
+    /// It has written something. Before that it is still starting, and has begun with nothing.
+    wrote: bool,
 }
 
 #[derive(Clone, Default)]
@@ -117,6 +119,11 @@ impl SentPrompts {
         }
     }
 
+    /// The CLI has written a line, whatever it says.
+    pub fn wrote(&self) {
+        self.sent().wrote = true;
+    }
+
     /// The CLI says that it is idle: nothing it has read waits any more, whatever it said of it. A turn written since then, or
     /// just before, does.
     pub fn idle(&self) {
@@ -127,7 +134,7 @@ impl SentPrompts {
     /// gone: until then it can still begin with them.
     pub fn take_unread<W>(&self, taken: &mut Vec<W>, wanted: impl Fn(&Unread) -> Option<W>) {
         let mut g = self.sent();
-        if g.tells {
+        if g.tells || !g.wrote {
             take_from(&mut g.unread, taken, wanted);
         }
     }
@@ -260,6 +267,15 @@ mod tests {
     fn a_cli_that_does_not_tell_when_it_begins_leaves_nothing_unread() {
         let sent = SentPrompts::default();
         kept(&sent, "first");
+        sent.wrote();
         assert!(unread(&sent).is_empty());
+    }
+
+    #[test]
+    fn a_cli_that_has_written_nothing_yet_has_begun_with_nothing() {
+        let sent = SentPrompts::default();
+        kept(&sent, "first");
+        assert_eq!(unread(&sent), ["first"]);
+        assert!(unread(&sent).is_empty(), "once");
     }
 }

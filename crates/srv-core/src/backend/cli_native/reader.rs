@@ -101,6 +101,11 @@ impl<T> BoundedMap<T> {
 }
 
 impl CliNativeReader {
+    /// Any line of the CLI's output.
+    pub fn wrote(&self) {
+        self.sent.wrote();
+    }
+
     /// `sent`: the user turns srv writes to this CLI.
     pub fn new(block_id: &str, sent: SentPrompts) -> Self {
         Self { block_id: block_id.to_string(), sent, sends: BoundedMap::new(), inbound: BoundedMap::new(), seen: VecDeque::new() }

@@ -14,18 +14,23 @@ use crate::backend::obj::Block;
 /// - "end": its turn ends 400 ms after the second message.
 ///
 /// It leaves 800 ms after its stdin is closed.
+/// Started with "mute" it writes nothing. Started with `--resume gone` it says on stderr that there is no such conversation, and ends.
 const STUB: &str = r#"
 const fs = require("fs"); const log = process.argv[2];
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const rl = require("readline").createInterface({ input: process.stdin });
 const life = (uuid, state) => out({ type: "command_lifecycle", command_uuid: uuid, state });
-out({ type: "system", subtype: "init", session_id: "s1" });
+if (process.argv.includes("gone")) { process.stderr.write("No conversation found with session ID: gone\n"); setTimeout(() => process.exit(1), 300); }
+const starting = process.argv[3] === "mute" || process.argv.includes("gone");
+if (!starting) out({ type: "system", subtype: "init", session_id: "s1" });
 let first = "", uuids = [];
 rl.on("line", (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
   if (m.type !== "user") return;
   const text = m.message.content.split("\n").pop();
+  if (process.argv.includes("gone")) return;
   fs.appendFileSync(log, text + "\n");
+  if (starting) return;
   uuids.push(m.uuid); life(m.uuid, "queued");
   if (uuids.length === 1) { first = text; life(m.uuid, "started"); }
   if (uuids.length !== 2) return;
@@ -39,6 +44,9 @@ rl.on("close", () => { if (first === "late") life(uuids[1], "started"); setTimeo
 struct Pane {
     c: Arc<PersistentSubprocessController>,
     dir: tempfile::TempDir,
+    /// More for the stub's command line, and the session to resume.
+    args: Vec<String>,
+    session: String,
 }
 
 async fn until(what: &str, mut done: impl FnMut() -> bool) {
@@ -59,18 +67,18 @@ impl Pane {
         let c = PersistentSubprocessController::new("tab".into(), block.oid, Some(Arc::new(mps::Broker::new())), None, Some(mstore), None);
         let c = Arc::new(c);
         c.set_self_ref();
-        Pane { c, dir }
+        Pane { c, dir, args: Vec::new(), session: String::new() }
     }
 
     fn config(&self) -> PersistentSpawnConfig {
         PersistentSpawnConfig {
             cli_command: "node".into(),
-            cli_args: ["stub.js", "log"].map(|name| self.dir.path().join(name).to_string_lossy().into()).to_vec(),
+            cli_args: ["stub.js", "log"].map(|name| self.dir.path().join(name).to_string_lossy().into()).into_iter().chain(self.args.clone()).collect(),
             working_dir: String::new(),
             env_vars: HashMap::new(),
             session_id_field: "session_id".into(),
             resume_flag: "--resume".into(),
-            session_id: String::new(),
+            session_id: self.session.clone(),
             message_id: None,
         }
     }
@@ -245,4 +253,22 @@ async fn a_persons_stop_sends_nothing_again() {
     p.leaving(false).await;
     p.gone().await;
     assert_eq!(p.heard_after("third", 3).await, ["work", "second", "third"]);
+}
+
+/// Nothing is known of a process that is still starting, but that it has not begun.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_message_comes_back_from_a_process_that_was_still_starting() {
+    let p = Pane { args: vec!["mute".into()], ..Pane::new() };
+    p.given(&["first"]).await;
+    assert_eq!(p.shut_down().await, ["first"]);
+    assert!(p.c.take_typed().is_empty(), "once");
+}
+
+/// The session it was to resume is gone: it is started again with the message, which it had said nothing of.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_resume_that_fails_before_a_word_gives_the_message_once() {
+    let p = Pane { session: "gone".into(), ..Pane::new() };
+    p.type_in("first");
+    until("the new process", || p.heard().len() == 1).await;
+    assert_eq!(p.heard_after("second", 2).await, ["first", "second"]);
 }
