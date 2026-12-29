@@ -394,5 +394,18 @@ if command -v cygpath >/dev/null 2>&1 && command -v node >/dev/null 2>&1; then
 marker=." ] && ok || bad "through docker.cmd the tool got: [$got]"
 fi
 
+# 18. The shim never takes itself, or another copy of itself, for the real tool, however PATH spells
+#     its folder. It used to run itself for ever there, with no output (so: a time limit).
+SHIM18="$TMP/shim18"; mkdir -p "$SHIM18/bin" "$SHIM18/copy" "$SHIM18/real"
+for d in bin copy; do cp "$HERE/shim" "$SHIM18/$d/cargo"; chmod +x "$SHIM18/$d/cargo"; done
+printf '#!/bin/sh\necho "real $*"\n' >"$SHIM18/real/cargo"; chmod +x "$SHIM18/real/cargo"
+limit=""; command -v timeout >/dev/null 2>&1 && limit="timeout -k 5 20"
+for first in "$SHIM18/bin/../bin" "$SHIM18/bin/" "$SHIM18/copy"; do
+  # shellcheck disable=SC2086
+  got=$(PATH="$first:$SHIM18/real:$PATH" env -u AGENTMUX_BUILD_SLOT_OFF $limit "$SHIM18/bin/cargo" --version 2>&1)
+  rc=$?
+  [ "$got" = "real --version" ] && ok || bad "with $first first in PATH the shim gave [$got] (exit $rc)"
+done
+
 echo "build-slot.test.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
