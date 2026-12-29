@@ -176,10 +176,13 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
         moving.await.unwrap().unwrap();
         // The first starts a process of its own where each turn is one, and the others wait there for theirs.
         let wanted = if kind == "subprocess" { vec!["during one", "during two", "during three"] } else { vec!["before", "during one", "during two", "during three"] };
+        let arrived = || blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default().into_iter().map(|m| m.text);
         let mut there = Vec::new();
         for _ in 0..200 {
-            there.extend(blockcontroller::get_controller(&here).map(|c| c.take_waiting_others()).unwrap_or_default().into_iter().map(|m| m.text));
-            if there.len() >= wanted.len() {
+            // A message is in the pane before it is off the list, so the list is read first: once it is empty, all that was given is there.
+            let all_given = next(&agent).is_none();
+            there.extend(arrived());
+            if all_given && there.len() >= wanted.len() {
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
@@ -190,6 +193,7 @@ async fn what_others_send_during_a_move_goes_with_the_agent() {
         assert_eq!(there, wanted, "{kind}");
         assert_eq!(next(&agent), None, "{kind}: each once");
         assert_eq!(agent.starts(2).await, 2, "{kind}: once in each pane");
+        assert_eq!(arrived().collect::<Vec<_>>(), Vec::<String>::new(), "{kind}: nothing comes after that");
         assert_ne!(status(&holder), "running", "{kind}");
         end(&[&here, &holder]);
     }

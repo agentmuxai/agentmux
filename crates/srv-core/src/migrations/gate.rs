@@ -31,7 +31,34 @@ pub fn data_needs_preparing(data_dir: &Path, version: &str) -> Option<String> {
     if let Err(why) = refuse_on_real_home(REGISTRY, &shared, &identity) {
         return Some(why);
     }
-    pending_reason(REGISTRY, &shared, &db_dir.join("objects.db"), &identity)
+    reason_to_prepare(REGISTRY, &shared, &db_dir.join("objects.db"), &identity)
+}
+
+/// [`pending_reason`], leaving out an identity store that is behind and damaged: preparing keeps its bytes in a backup and
+/// can't raise its version, so asking for it once more would stop every start.
+fn reason_to_prepare(
+    regs: &[&(dyn super::Migration + Sync)],
+    shared_store: &Path,
+    objects_db: &Path,
+    identity_store: &Path,
+) -> Option<String> {
+    let reason = pending_reason(regs, shared_store, objects_db, identity_store)?;
+    if is_damaged(identity_store) {
+        return pending_reason(regs, shared_store, objects_db, Path::new(""));
+    }
+    Some(reason)
+}
+
+/// Whether SQLite reads the database at `path` and finds it damaged. Read-only; a file that isn't there, or can't be read
+/// now, is not.
+fn is_damaged(path: &Path) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let Ok(Some(conn)) = super::runner::open_readonly(path) else { return false };
+    match conn.query_row("PRAGMA quick_check(1)", [], |r| r.get::<_, String>(0)) {
+        Ok(said) => said != "ok",
+        Err(rusqlite::Error::SqliteFailure(f, _)) => matches!(f.code, DatabaseCorrupt | NotADatabase),
+        Err(_) => false,
+    }
 }
 
 /// Why the stores `migrate --prepare` opens need work: a schema older than
@@ -250,6 +277,52 @@ mod tests {
         std::fs::write(&objects, b"not a database").unwrap();
         let _ = std::fs::remove_file(objects.with_extension("db-wal"));
         assert!(pending_reason(REGISTRY, &shared, &objects, &no_identity(dir.path())).unwrap().contains("can't be read"));
+    }
+
+    /// srv starts without an identity store it can't open, and preparing couldn't repair it: a damaged one must not keep an
+    /// update from starting for good. Once with nothing but a migration to apply, once with its own schema behind too.
+    #[test]
+    fn a_damaged_identity_store_does_not_stop_an_update() {
+        use std::io::{Seek, SeekFrom, Write};
+        for behind in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path().join("data");
+            std::fs::create_dir_all(data.join("db")).unwrap();
+            let (shared, objects) = migrated(dir.path());
+            std::fs::rename(&objects, data.join("db/objects.db")).unwrap();
+            let objects = data.join("db/objects.db");
+            let identity = super::super::own_state::identity_store_beside(dir.path(), &shared);
+            std::fs::create_dir_all(identity.parent().unwrap()).unwrap();
+            drop(Store::open_identity_store(&identity).unwrap());
+
+            // One damaged page: the Kanban's version table.
+            let root: i64 = {
+                let conn = rusqlite::Connection::open(&identity).unwrap();
+                if behind {
+                    conn.pragma_update(None, "user_version", 2).unwrap();
+                }
+                conn.query_row("SELECT rootpage FROM sqlite_master WHERE name = 'db_kanban_schema'", [], |r| r.get(0)).unwrap()
+            };
+            let mut file = std::fs::OpenOptions::new().write(true).open(&identity).unwrap();
+            file.seek(SeekFrom::Start((root as u64 - 1) * 4096)).unwrap();
+            file.write_all(&[0xFF; 4096]).unwrap();
+            drop(file);
+            assert!(Store::open_identity_store(&identity).is_err(), "it can't be opened");
+            assert_eq!(reason_to_prepare(REGISTRY, &shared, &objects, &identity), None, "the version in use starts without it");
+
+            // An update with a migration of its own.
+            let last = REGISTRY.last().unwrap();
+            let of_last = if last.scope() == MigrationScope::Global { &shared } else { &objects };
+            rusqlite::Connection::open(of_last).unwrap().execute("DELETE FROM db_migrations WHERE id = ?1", [last.id()]).unwrap();
+            assert!(reason_to_prepare(REGISTRY, &shared, &objects, &identity).is_some());
+
+            let prepared = super::super::runner::apply_pending(REGISTRY, dir.path(), &shared, &data, None);
+
+            assert!(prepared.is_ok(), "behind={behind}: srv does without this file, so preparing goes through: {:?}", prepared.err());
+            assert_eq!(reason_to_prepare(REGISTRY, &shared, &objects, &identity), None, "behind={behind}: srv's next look lets it start");
+            let backup = std::fs::read_dir(identity.with_file_name("backups")).unwrap().next().unwrap().unwrap().path();
+            assert!(backup.join("identity-store-damaged.db").is_file() && backup.join("store.db").is_file(), "behind={behind}");
+        }
     }
 
     /// A build that only raises the schema version (no new migration) still

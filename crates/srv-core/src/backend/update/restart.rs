@@ -25,8 +25,10 @@
 //! up by a request that is being retried is still a turn, and the status says
 //! so, since such a wait can be long. What agents left running in the
 //! background is not waited for: it is listed, and the restart stops it.
-//! With nobody to wait for the state is `restarting` at once: `waiting`
-//! always names at least one agent.
+//! Editor files with unsaved edits are waited for the same way
+//! ([`unsaved_files`]): the person saves them, or says to go on without.
+//! With nothing to wait for the state is `restarting` at once: `waiting`
+//! always names an agent or the files.
 //!
 //! A Headless install has no launcher to ask: once the agents are out of their turns, this server writes the plan, starts the
 //! helper that carries the upgrade on and ends itself (`update::handover`, `hand_over_headless` below).
@@ -42,7 +44,7 @@ use agentmux_common::srv_stderr::{UpgradeTarget, INSTALL_RESULT_FILE, UPGRADE_DE
 
 use crate::backend::blockcontroller::{BlockControllerRuntimeStatus, STATUS_DONE};
 use crate::backend::update::check::{self, AppUpdateStatus, DownloadStatus, WaitingOn};
-use crate::backend::update::restart_acp;
+use crate::backend::update::{restart_acp, unsaved_files};
 
 pub(super) const POLL: Duration = Duration::from_secs(2);
 /// How long the launcher has to quit and restart (or, for a prompt it still has to show, to ask the user). Longer
@@ -216,7 +218,7 @@ fn busy_controllers(controllers: &[Seen]) -> Vec<Busy> {
                 Some(Some(_)) => ("api_retry", ", retrying after an API error"),
             };
             Busy {
-                on: WaitingOn { agent: c.agent.clone(), why: why.to_string(), cancel_in_s: None },
+                on: WaitingOn { agent: c.agent.clone(), why: why.to_string(), cancel_in_s: None, files: None },
                 log: format!("{} ({}, {}{held_up})", c.block, c.kind, c.status.shellprocstatus),
                 block: c.block.clone(),
                 acp,
@@ -244,8 +246,33 @@ fn busy_now() -> Vec<Busy> {
     busy_controllers(&seen)
 }
 
-fn waited_for(busy: &[Busy]) -> Vec<WaitingOn> {
-    busy.iter().map(|b| b.on.clone()).collect()
+/// What a restart goes ahead without waiting for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Skip {
+    pub agents: bool,
+    pub unsaved: bool,
+}
+
+/// What `now` (Restart anyway) skips, clicked while `shown` was waited for. Unsaved files only when the person was told of
+/// them: a file changed since, or a first request that says `now`, is waited for and shown.
+fn skipped(now: bool, shown: &[WaitingOn]) -> Skip {
+    Skip { agents: now, unsaved: now && shown.iter().any(|w| w.why == unsaved_files::WHY) }
+}
+
+/// The agents in a turn and the unsaved files now, but for what is skipped.
+fn held_by(skip: Skip) -> (Vec<Busy>, Option<WaitingOn>) {
+    let busy = if skip.agents { Vec::new() } else { busy_now() };
+    (busy, if skip.unsaved { None } else { unsaved_files::waiting_on() })
+}
+
+/// The list a window is told. While files are waited for no harness's turn is cancelled, so none is said to be.
+fn waited_for(busy: &[Busy], unsaved: Option<WaitingOn>) -> Vec<WaitingOn> {
+    let held = unsaved.is_some();
+    let agents = busy.iter().map(|b| match b.on.why.as_str() {
+        "acp_turn" if held => WaitingOn { why: "turn".into(), ..b.on.clone() },
+        _ => b.on.clone(),
+    });
+    unsaved.into_iter().chain(agents).collect()
 }
 
 /// How the new version is put in place once the agents are out of their turns.
@@ -350,11 +377,13 @@ pub fn start(now: bool, askers: Vec<String>) -> Result<AppUpdateStatus, String> 
     }
     *current += 1;
     let run_id = *current;
-    // With nobody to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
+    let skip = skipped(now, &d.waiting_on);
+    let (busy, unsaved) = held_by(skip);
+    // With nothing to wait for (or "Now") this says `restarting` at once: the launcher is asked a moment later.
     // What the restart stops follows from `run`, off the async threads.
-    set(&d, "waiting", if now { Vec::new() } else { waited_for(&busy_now()) }, None, Vec::new());
+    set(&d, "waiting", waited_for(&busy, unsaved), None, Vec::new());
     drop(current);
-    tokio::spawn(run(run_id, d, target, now, askers));
+    tokio::spawn(run(run_id, d, target, skip, askers));
     Ok(check::current_status())
 }
 
@@ -467,35 +496,38 @@ fn perform(action: &restart_acp::Action) -> bool {
     }
 }
 
-/// Wait for every agent to finish its turn, for as long as that takes. It ends when nobody is in one, with `now`, or when the
+/// Wait for every agent to finish its turn and every Editor file to be saved, for as long as that takes, but for what `skip`
+/// says not to wait for. It ends when nothing is left, or when the
 /// user cancels (which supersedes this run: `false`). Who is waited for is read again each pass and logged whenever that
 /// changes, so a wait that doesn't end can be explained; `waiting` is told who, and what the restart stops, on each pass.
-pub(super) async fn wait_for_agents(run_id: u64, now: bool, version: &str, mut waiting: impl FnMut(Vec<WaitingOn>, Vec<String>)) -> bool {
+pub(super) async fn wait_for_agents(run_id: u64, skip: Skip, version: &str, mut waiting: impl FnMut(Vec<WaitingOn>, Vec<String>)) -> bool {
     let mut last_busy: Option<Vec<String>> = None;
     let mut acp_turns = restart_acp::AcpTurns::default();
     loop {
-        let mut busy = if now { Vec::new() } else { busy_now() };
-        if busy.is_empty() {
+        let (mut busy, unsaved) = held_by(skip);
+        if busy.is_empty() && unsaved.is_none() {
             return true;
         }
-        if !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
+        // A person may take hours to save a file: a harness's turn is not cancelled before that.
+        if unsaved.is_none() && !pause_acp_turns(run_id, &mut acp_turns, &mut busy) {
             return false;
         }
-        let lines: Vec<String> = busy.iter().map(|b| b.log.clone()).collect();
+        let files = unsaved.iter().map(|u| format!("unsaved files: {:?}", u.files));
+        let lines: Vec<String> = files.chain(busy.iter().map(|b| b.log.clone())).collect();
         if last_busy.as_ref() != Some(&lines) {
-            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents to finish their turn");
+            tracing::info!(version, busy = ?lines, "upgrade: waiting for agents to finish their turn or for files to be saved");
             last_busy = Some(lines);
         }
         let listed = stopping_now().await;
-        if !if_current(run_id, || waiting(waited_for(&busy), listed)) {
+        if !if_current(run_id, || waiting(waited_for(&busy, unsaved), listed)) {
             return false;
         }
         tokio::time::sleep(POLL).await;
     }
 }
 
-async fn run(run_id: u64, d: DownloadStatus, target: Handover, now: bool, askers: Vec<String>) {
-    if !wait_for_agents(run_id, now, &d.version, |on, listed| set(&d, "waiting", on, None, listed)).await {
+async fn run(run_id: u64, d: DownloadStatus, target: Handover, skip: Skip, askers: Vec<String>) {
+    if !wait_for_agents(run_id, skip, &d.version, |on, listed| set(&d, "waiting", on, None, listed)).await {
         return;
     }
     let listed = stopping_now().await;
@@ -629,7 +661,7 @@ mod tests {
     }
 
     fn on(agent: &str, why: &str) -> WaitingOn {
-        WaitingOn { agent: agent.into(), why: why.into(), cancel_in_s: None }
+        WaitingOn { agent: agent.into(), why: why.into(), cancel_in_s: None, files: None }
     }
 
     #[test]
@@ -642,7 +674,7 @@ mod tests {
             agent("Idle", false, Some(None)),
         ];
         let busy = busy_controllers(&list);
-        assert_eq!(waited_for(&busy), [on("Vmer", "network_retry"), on("Deke", "api_retry"), on("Posa", "turn")]);
+        assert_eq!(waited_for(&busy, None), [on("Vmer", "network_retry"), on("Deke", "api_retry"), on("Posa", "turn")]);
         assert_eq!(busy[0].log, "b-Vmer (persistent, running, retrying after no answer from the API)");
         assert_eq!(busy[1].log, "b-Deke (persistent, running, retrying after an API error)");
         assert_eq!(busy[2].log, "b-Posa (persistent, running)");
@@ -706,6 +738,45 @@ mod tests {
         let run = *run_lock();
         pause_acp_turns_with(run, &mut turns, &mut busy, &mut |a| { done.push(a.clone()); !matches!(a, restart_acp::Action::Cancel(_)) });
         assert_eq!(done, [restart_acp::Action::Cancel("b-Deephar".into()), restart_acp::Action::Stop("b-Deephar".into())]);
+    }
+
+    #[test]
+    fn a_restart_waits_for_unsaved_files_and_goes_on_without_them_only_once_the_person_was_told() {
+        let files = WaitingOn { files: Some(2), ..on("", unsaved_files::WHY) };
+        let mut harness = agent("Deephar", true, None);
+        harness.kind = "acp".into();
+        let busy = busy_controllers(&[harness]);
+        // The files first; the harness is not said to be cancelled, since it is not while the files wait.
+        assert_eq!(waited_for(&busy, Some(files.clone())), [files.clone(), on("Deephar", "turn")]);
+        assert_eq!(waited_for(&busy, None), [on("Deephar", "acp_turn")]);
+        // With nobody in a turn it is still a wait, never `restarting`.
+        let waiting = with_wait(&download("ready", None), "waiting", waited_for(&[], Some(files.clone())), None, Vec::new());
+        assert_eq!((waiting.state.as_str(), waiting.waiting_on.as_slice()), ("waiting", &[files.clone()][..]));
+        // Restart now, and what an agent asked for or the timer starts.
+        assert_eq!(skipped(false, &[]), Skip { agents: false, unsaved: false });
+        // "Restart anyway" while only agents were shown, or as the first request: the files are asked about first.
+        assert_eq!(skipped(true, &[on("Vmer", "turn")]), Skip { agents: true, unsaved: false });
+        assert_eq!(skipped(true, &[files, on("Vmer", "turn")]), Skip { agents: true, unsaved: true });
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_wait_ends_by_itself_once_the_files_are_saved() {
+        let store = std::sync::Arc::new(unsaved_files::store_with(&[Some(1), Some(1)]));
+        unsaved_files::init(store.clone(), || true);
+        let run_id = *run_lock();
+        let mut said = Vec::new();
+        let done = wait_for_agents(run_id, Skip { agents: true, unsaved: false }, "0.59.27", |on, _| {
+            said.push(on.iter().map(|w| w.files).collect::<Vec<_>>());
+            // The person saves one file, sees that another is left, and saves that.
+            unsaved_files::say(&store, said.len() - 1, 0);
+        })
+        .await;
+        assert!(done);
+        assert_eq!(said, [[Some(2)], [Some(1)]]);
+        // Said to go on without them: nothing is waited for.
+        unsaved_files::say(&store, 0, 4);
+        assert!(wait_for_agents(run_id, Skip { agents: true, unsaved: true }, "0.59.27", |_, _| panic!("a wait")).await);
+        unsaved_files::say(&store, 0, 0);
     }
 
     #[test]

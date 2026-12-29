@@ -35,6 +35,7 @@ pub mod durable_ssh;
 pub mod durable_tmux;
 pub mod health;
 pub mod loop_stop;
+pub mod message_states;
 pub mod msp;
 mod msp_workspace_mcp;
 pub mod msp_protocol;
@@ -926,16 +927,22 @@ pub fn deliver_agent_message_from(
     {
         let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
-        held.delivered();
         return Ok(match outcome {
-            SendOutcome::Sent => AgentDelivery::Structured,
-            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
+            SendOutcome::Sent => {
+                held.delivered();
+                AgentDelivery::Structured
+            }
+            SendOutcome::Deferred => {
+                held.queued();
+                AgentDelivery::StructuredDeferred
+            }
         });
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
         let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        // A session agent says when it has written the words (`held_notes::written_in`).
+        held.queued();
         return Ok(match outcome {
             SendOutcome::Sent => AgentDelivery::Structured,
             SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
@@ -947,7 +954,7 @@ pub fn deliver_agent_message_from(
         .downcast_ref::<app_server_controller::AppServerController>()
     {
         app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        held.queued();
         return Ok(AgentDelivery::Structured);
     }
 
@@ -1194,6 +1201,7 @@ pub struct MessageAcceptedEvent {
 /// Publish `agent-message-accepted` for `message_id` on `block:<id>`, telling
 /// the frontend to promote that pending entry from queued to in-document.
 pub(crate) fn publish_message_accepted(broker: &super::mps::Broker, block_id: &str, message_id: &str) {
+    message_states::note_accepted(message_id);
     let payload = MessageAcceptedEvent { block_id: block_id.to_string(), message_id: message_id.to_string() };
     broker.publish_event::<super::mps_events::AgentMessageAccepted>(&payload, vec![format!("block:{}", block_id)], 0);
 }
@@ -1212,6 +1220,7 @@ pub struct MessageQueuedEvent {
 /// Publish `agent-message-queued` for `message_id` on `block:<id>`: the agent's process is still alive, so the message
 /// waits for it, behind `ahead` others.
 pub fn publish_message_queued(broker: &super::mps::Broker, block_id: &str, message_id: &str, ahead: usize) {
+    message_states::note_queued(message_id);
     let payload = MessageQueuedEvent { block_id: block_id.to_string(), message_id: message_id.to_string(), ahead };
     broker.publish_event::<super::mps_events::AgentMessageQueued>(&payload, vec![format!("block:{}", block_id)], 0);
 }

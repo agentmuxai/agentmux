@@ -7,9 +7,9 @@ use crate::backend::blockcontroller;
 use crate::backend::obj::Block;
 use crate::backend::rpc::engine::WshRpcEngine;
 use crate::backend::rpc_types::{
-    AgentWithdrawResult, AttachmentRef, CommandAgentInputData, CommandAgentStopData, CommandAgentWithdrawData,
-    CommandSubprocessSpawnData, COMMAND_AGENT_INPUT, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW, COMMAND_SUBPROCESS_SPAWN,
-    RpcContext,
+    AgentMessageStatesResult, AgentWithdrawResult, AttachmentRef, CommandAgentInputData, CommandAgentMessageStatesData,
+    CommandAgentStopData, CommandAgentWithdrawData, CommandSubprocessSpawnData, RpcContext,
+    COMMAND_AGENT_INPUT, COMMAND_AGENT_MESSAGE_STATES, COMMAND_AGENT_STOP, COMMAND_AGENT_WITHDRAW, COMMAND_SUBPROCESS_SPAWN,
 };
 
 use super::super::AppState;
@@ -281,7 +281,7 @@ pub async fn run_agent_turn_joining(
                 .to_string(),
         );
     }
-    held_notes.delivered();
+    held_notes.handed_to(ctrl.as_ref());
 
     // Registration is skipped on the reactive-delivery path — see
     // `TurnRegistration::Skip` for why that is both redundant AND a hard
@@ -323,6 +323,16 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
 
     // agentwithdraw → take back a message the person typed that still waits in srv's queue.
     engine.register_typed(COMMAND_AGENT_WITHDRAW, move |cmd: CommandAgentWithdrawData, ctx| async move { agent_withdraw(&ctx, &cmd) });
+
+    // agentmessagestates → what became of messages a pane sent, asked after a reconnect.
+    engine.register_typed(COMMAND_AGENT_MESSAGE_STATES, move |cmd: CommandAgentMessageStatesData, ctx| async move { agent_message_states(&ctx, &cmd) });
+}
+
+/// `agentmessagestates`: where each message the pane asks about is. Only the AgentMux window may ask.
+pub(crate) fn agent_message_states(ctx: &RpcContext, cmd: &CommandAgentMessageStatesData) -> Result<AgentMessageStatesResult, String> {
+    super::window_only(ctx)?;
+    let state = |id: &String| crate::server::leaving_pane::message_state(&cmd.blockid, id);
+    Ok(AgentMessageStatesResult { states: cmd.message_ids.iter().map(state).collect() })
 }
 
 /// `agentwithdraw`: the person takes back a message of theirs that waits behind the agent's running process, before the
@@ -330,7 +340,11 @@ pub fn register_agent_input_handlers(engine: &Arc<WshRpcEngine>, state: &AppStat
 /// person typed can go: `withdrawn: false` is "too late" or "not one you can take back", and nothing has changed.
 pub(crate) fn agent_withdraw(ctx: &RpcContext, cmd: &CommandAgentWithdrawData) -> Result<AgentWithdrawResult, String> {
     super::window_only(ctx)?;
-    Ok(AgentWithdrawResult { withdrawn: crate::server::leaving_pane::withdraw(&cmd.blockid, &cmd.message_id) || blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id) })
+    let withdrawn = crate::server::leaving_pane::withdraw(&cmd.blockid, &cmd.message_id) || blockcontroller::withdraw_queued_message(&cmd.blockid, &cmd.message_id);
+    if withdrawn {
+        blockcontroller::message_states::forget(&cmd.message_id);
+    }
+    Ok(AgentWithdrawResult { withdrawn })
 }
 
 /// `subprocessspawn`: run the CLI for one turn in the block's subprocess controller, creating it if needed.

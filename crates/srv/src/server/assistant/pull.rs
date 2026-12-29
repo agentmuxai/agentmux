@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use super::entry::{parse_list, Entry};
+use super::entry::{parse_list, read_list, Entry};
 use super::gate::{ensure_board, run, seed_first_task, Answer};
 use crate::server::AppState;
 
@@ -67,6 +67,10 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
         *entries = parse_list(&body);
         super::roster::remember(entries);
         *listed_at = Some(Instant::now());
+        // One ended in Cloud or from another computer never reaches this computer's revoke: its tasks go back here.
+        if let Some(list) = read_list(&body) {
+            super::released::give_back_gone(state, &crate::muxbus::pkce::token_sub(&token), &list);
+        }
         // A connection another computer answers gets no board here; a board this one already has is left as it is.
         let install = crate::backend::fleet_source::install_id();
         for entry in entries.iter().filter(|e| e.active() && !e.answered_elsewhere(install.as_deref())) {
@@ -103,7 +107,10 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
             }
         };
         audit(state, entry.as_ref(), connection_id, tool, &args, &answer);
-        post_answer(state, &base, &token, call_id, &answer).await;
+        let accepted = post_answer(state, &base, &token, call_id, &answer).await;
+        if let Some(handed) = &answer.handed {
+            super::mail::after_post(handed, accepted);
+        }
     }
 }
 
@@ -132,7 +139,8 @@ async fn get_text(state: &AppState, url: &str, token: &str) -> Option<String> {
     res.text().await.ok()
 }
 
-async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, answer: &Answer) {
+/// Posts the answer; true when it was accepted.
+async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, answer: &Answer) -> bool {
     // The answer names the computer that took the call: Cloud accepts it from that one only.
     let url = format!("{base}/api/assistant/v1/calls/{call_id}/result?instance={}", instance_name());
     let mut body = json!({ "content": [{ "type": "text", "text": answer.text }] });
@@ -140,9 +148,11 @@ async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, a
         body["isError"] = json!(true);
     }
     let sent = state.http_client.post(&url).bearer_auth(token).timeout(HTTP_TIMEOUT).json(&body).send().await;
-    if !matches!(&sent, Ok(r) if r.status().is_success()) {
+    let accepted = matches!(&sent, Ok(r) if r.status().is_success());
+    if !accepted {
         tracing::warn!("assistant: an answer could not be posted to Cloud");
     }
+    accepted
 }
 
 #[cfg(test)]

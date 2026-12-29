@@ -247,7 +247,7 @@ The kind is a **closed enum**. A Source cannot invent a new visual treatment. Ne
 2. **Agent muted?** `notify:mute:<agent_id>` (set from the pane menu or the toast's "Mute this agent" action).
 3. **Paused / quiet hours?**
    - `notify:pause:until` (epoch ms, set from the tray) and optional `notify:quiethours` (`"22:00-08:00"`).
-   - While paused, events go to history only. `Attention` kinds optionally break through (`notify:pause:allowattention`, default `false`).
+   - While paused, events go to history only, except `Attention` kinds: they are held and shown when the pause or quiet hours end, unless resolved first. They optionally break through (`notify:pause:allowattention`, default `false`).
 4. **Dedupe:** same `group_key` with an unresolved notification means **update in place** (§5.3). No second toast.
 5. **Delay gate (debounce against "I was about to handle it"):**
    - `InputWaiting` is held **6 s**. `TurnCompleted` is held **10 s**; the matching Claude Code defaults are ~6 s for permission and ~60 s for idle, but ours is scoped to "not looking", so it can be shorter.

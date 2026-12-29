@@ -81,3 +81,23 @@ export function renameOwnSend(blockId: string, from: string, to: string, done = 
     if (done && own?.rowId === from) sent.set(blockId, { ...own, rowId: to });
     return done;
 }
+
+/** The sends srv has not answered, by message id, each with whether srv has said since that it has the message. Kept
+ *  here, since the pane may be built anew meanwhile and then lists nothing. */
+const underWay = new Map<string, boolean>();
+
+export function sendStarts(messageId: string): void {
+    underWay.set(messageId, false);
+}
+
+/** srv says that it queued `messageId`, or that the agent has it. */
+export function noteSrvHas(messageId: string): void {
+    if (underWay.has(messageId)) underWay.set(messageId, true);
+}
+
+/** The send has ended, answered or not: whether srv had said by then that it has the message. */
+export function sendEnds(messageId: string): boolean {
+    const has = underWay.get(messageId) === true;
+    underWay.delete(messageId);
+    return has;
+}

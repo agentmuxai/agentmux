@@ -50,10 +50,16 @@ vi.mock("@/app/store/rpc-api", async (original) => ({
             if (h.listFails) throw new Error("disk unavailable");
             return { bookmarks: JSON.parse(JSON.stringify(h.bookmarks)) };
         },
-        SetBookmarksCommand: async (_c: unknown, data: { bookmarks: unknown[] }) => {
-            log(`rpc SetBookmarks ${JSON.stringify(data.bookmarks)}`);
+        AddBookmarkCommand: async (_c: unknown, data: { url: string }) => {
+            log(`rpc AddBookmark ${JSON.stringify(data)}`);
             if (h.setFails) throw new Error("disk is full");
-            h.bookmarks = data.bookmarks;
+            h.bookmarks = [...h.bookmarks, { id: `saved-${h.bookmarks.length + 1}`, ...data, created_at: 0 }];
+            return { bookmarks: structuredClone(h.bookmarks) };
+        },
+        RemoveBookmarkCommand: async (_c: unknown, data: { url: string }) => {
+            log(`rpc RemoveBookmark ${JSON.stringify(data)}`);
+            h.bookmarks = h.bookmarks.filter((b) => (b as { url: string }).url !== data.url);
+            return { bookmarks: structuredClone(h.bookmarks) };
         },
         SetBrowserStartPageCommand: async (_c: unknown, data: { url: string }) => {
             log(`rpc SetBrowserStartPage ${JSON.stringify(data)}`);
@@ -713,7 +719,7 @@ describe("the Bookmarks menu", () => {
         await expect(out()).toMatchFileSnapshot(snap("bookmarks-empty"));
     });
 
-    it("bookmarks this page, then the row turns into Remove Bookmark, and removing it saves the empty list", async () => {
+    it("bookmarks this page, then the row turns into Remove Bookmark, and removing it leaves the list empty", async () => {
         const rig = mount();
         await openBookmarks(rig);
         pickMenu("Bookmark This Page");
@@ -737,7 +743,7 @@ describe("the Bookmarks menu", () => {
         await expect(out()).toMatchFileSnapshot(snap("bookmarks-navigate"));
     });
 
-    it("a failed save rolls the list back and tints the button with the reason", async () => {
+    it("a failed save leaves the list as it was and tints the button with the reason", async () => {
         const rig = mount();
         await openBookmarks(rig);
         h.setFails = true;

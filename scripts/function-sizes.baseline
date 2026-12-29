@@ -13,7 +13,7 @@
 218 crates/bashwrap/src/hook.rs::scan_redirect
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
 114 crates/cef/src/app/mod.rs::AgentMuxBrowserProcessHandler::BrowserProcessHandler::on_context_initialized
-149 crates/cef/src/app/mod.rs::AgentMuxWindowDelegate::WindowDelegate::on_window_created
+148 crates/cef/src/app/mod.rs::AgentMuxWindowDelegate::WindowDelegate::on_window_created
 140 crates/cef/src/browser_api/act.rs::act
 107 crates/cef/src/browser_api/act.rs::snapshot_route
 153 crates/cef/src/browser_api/routes.rs::dispatch_key
@@ -47,7 +47,6 @@
 112 crates/cef/src/commands/tear_off_hook/windows.rs::handle_button_up
 134 crates/cef/src/commands/tear_off_hook/windows.rs::start_hook_session
 166 crates/cef/src/commands/window/chrome.rs::toggle_floating_maximize
-103 crates/cef/src/commands/window/creation.rs::open_new_window
 176 crates/cef/src/commands/window/creation.rs::reproject_from_srv
 126 crates/cef/src/commands/window/meta.rs::register_backend_window
 134 crates/cef/src/commands/window/motion.rs::resolve_window_at_cursor
@@ -206,7 +205,7 @@
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
-207 frontend/app-init.ts::initMux
+199 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
 134 frontend/app/block/block.tsx::BlockFull
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
@@ -265,7 +264,7 @@
 167 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
 132 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions
-225 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
+213 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
 264 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
 172 frontend/app/view/agent/hooks/usePaneReveal.ts::usePaneReveal
 118 frontend/app/view/agent/hooks/usePtyWidth.ts::usePtyWidth

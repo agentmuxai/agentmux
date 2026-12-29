@@ -352,6 +352,15 @@ impl Store {
             let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
             rows.iter().filter_map(|json| owed_in(json)).collect()
         };
+        // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
+        conn.execute_batch(super::jekt_peer_ends::SCHEMA)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
+             SELECT request_id, lower(source_agent), target_agent, 'expired', ?1 FROM db_jekt_held
+              WHERE target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND (hold_reason NOT IN (?2, ?4, ?5) OR expires_at_ms + ?3 <= ?1 OR sender_expires_at_ms <= ?1)",
+            params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+        )?;
         let mut stmt = conn.prepare(
             "DELETE FROM db_jekt_held
               WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
@@ -659,6 +668,24 @@ impl Store {
         Ok(conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1 AND read_at_ms = 0", params![request_id])? > 0)
     }
 
+    /// Notes what the last try of a held message met, counting nothing.
+    pub fn jekt_held_note_error(&self, request_id: &str, error: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("UPDATE db_jekt_held SET last_error = ?2 WHERE request_id = ?1", params![request_id, error])?;
+        Ok(())
+    }
+
+    /// Keeps a message that will not be sent until its sender can be told so: until `until_ms`, whatever its own deadline
+    /// was, with `note` in place of the last error.
+    pub fn jekt_held_keep_to_tell(&self, request_id: &str, until_ms: i64, note: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "UPDATE db_jekt_held SET expires_at_ms = ?2, sender_expires_at_ms = NULL, last_error = ?3 WHERE request_id = ?1",
+            params![request_id, until_ms, note],
+        )?;
+        Ok(())
+    }
+
     /// A note about a failed try of the message is due, or (`heard`) a watcher has it. A later call never takes it back.
     pub fn jekt_held_mark_failed_note(&self, request_id: &str, heard: bool) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -696,7 +723,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]

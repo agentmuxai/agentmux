@@ -109,7 +109,8 @@ export const RestartToUpdatePopover = (props: RestartToUpdatePopoverProps): JSX.
                         <Button density="compact" onClick={() => run(cancelUpgrade)}>
                             {t("restartPopover.cancel")}
                         </Button>
-                        <Button density="compact" tone="accent" onClick={() => run(() => upgradeAndRestart(true))}>
+                        {/* Not highlighted when going ahead loses unsaved changes. */}
+                        <Button density="compact" tone={wait()?.unsaved ? undefined : "accent"} onClick={() => run(() => upgradeAndRestart(true))}>
                             {t("restartPopover.restartAnyway")}
                         </Button>
                     </Show>

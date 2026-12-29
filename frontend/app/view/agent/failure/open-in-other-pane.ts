@@ -33,7 +33,7 @@ export function openInOtherPaneActions(opts: {
     blockId: string;
     model: Pick<AgentPaneModel, "state" | "dispatchPane">;
     log: (tag: string, message: string) => void;
-    send: (message: string, attachments?: AttachmentRef[], system?: boolean) => Promise<void>;
+    send: (message: string, attachments?: AttachmentRef[], system?: boolean, resend?: boolean, answerFor?: string) => Promise<void>;
 }) {
     return {
         onGoThere: (holderBlockId: string) => {

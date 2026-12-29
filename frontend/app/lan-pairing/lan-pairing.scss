@@ -154,3 +154,17 @@
     gap: var(--space-1);
     min-width: 0;
 }
+
+// The names go under the heading, so a narrow panel doesn't squeeze them into a column beside Dismiss.
+.lan-pair-names-notice.ui-notice {
+    flex-wrap: wrap;
+
+    .ui-notice-body {
+        flex-basis: 100%;
+        order: 1;
+    }
+
+    .ui-notice-actions {
+        margin-left: auto;
+    }
+}

@@ -342,3 +342,33 @@ async fn the_answer_calls_refuse_a_connection_that_is_not_the_window() {
         assert!(err.contains("isn't the AgentMux window"), "{command}: {err}");
     }
 }
+
+/// The pane's own block also holds what the agent's process saves (its session, its process id). A shell opened or closed in
+/// the pane changes its link in that block, and must not put back what the block held a moment before.
+#[tokio::test(flavor = "multi_thread")]
+async fn opening_and_closing_a_shell_in_a_pane_keeps_what_was_saved_on_the_pane_meanwhile() {
+    let state = test_state();
+    let parent = insert_block(&state);
+    let oref = format!("block:{parent}");
+    let done = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let shell = create_sub_block(&state, &RpcContext::default(), serde_json::json!({ "parentblockid": parent, "blockdef": { "meta": {} } })).unwrap();
+                let close = serde_json::json!({ "blockid": shell.trim_start_matches("block:") });
+                delete_sub_block(&state, &RpcContext::default(), serde_json::from_value(close).unwrap()).unwrap();
+            }
+        });
+        // One writer of this key, so what it saved last is what must be there.
+        let undone = (0..1000).find(|n| {
+            let save = std::iter::once(("ws-test:session".to_string(), serde_json::json!(n))).collect();
+            crate::backend::wcore::object_meta::update_object_meta(&state.mstore, &oref, &save).unwrap();
+            std::thread::yield_now();
+            state.mstore.must_get::<Block>(&parent).unwrap().meta["ws-test:session"] != serde_json::json!(n)
+        });
+        done.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(undone, None, "the save that a shell undid");
+    });
+    let links = state.mstore.must_get::<Block>(&parent).unwrap().subblockids;
+    assert_eq!(links, Some(vec![]), "every shell that was opened is closed");
+}

@@ -53,14 +53,24 @@ pub fn cert_dir(data_dir: &Path) -> PathBuf {
     data_dir.join(DIR_NAME)
 }
 
+/// Why the certificate that is kept can't be served.
+enum Unloaded {
+    /// The file system refused a read: the next one may work, and the paired devices still know this certificate.
+    Unread(String),
+    /// It was read and doesn't make a working configuration.
+    Unusable(String),
+}
+
 /// Load the certificate kept under `data_dir`, or make and keep a new one when
-/// there is none or what is there can't be used.
+/// there is none or what is there was read and can't be used. One that can't be
+/// read now is left alone, and the viewer stays off until it can.
 pub fn load_or_create(data_dir: &Path) -> Result<ViewerTls, String> {
     let dir = cert_dir(data_dir);
     match load(&dir) {
         Ok(Some(tls)) => return Ok(tls),
         Ok(None) => {}
-        Err(e) => tracing::warn!(error = %e, "viewer certificate unreadable; making a new one (paired devices must pair again)"),
+        Err(Unloaded::Unusable(e)) => tracing::warn!(error = %e, "viewer certificate unusable; making a new one (paired devices must pair again)"),
+        Err(Unloaded::Unread(e)) => return Err(format!("the viewer certificate can't be read now and was left as it is: {e}")),
     }
     let tls = generate()?;
     store(&dir, &tls).map_err(|e| format!("could not keep the viewer certificate: {e}"))?;
@@ -68,17 +78,21 @@ pub fn load_or_create(data_dir: &Path) -> Result<ViewerTls, String> {
     Ok(tls)
 }
 
-fn load(dir: &Path) -> Result<Option<ViewerTls>, String> {
-    let (cert, key) = (dir.join(CERT_FILE), dir.join(KEY_FILE));
-    if !cert.exists() && !key.exists() {
-        return Ok(None);
-    }
-    let cert_der = std::fs::read(&cert).map_err(|e| e.to_string())?;
-    let key_der = std::fs::read(&key).map_err(|e| e.to_string())?;
+fn load(dir: &Path) -> Result<Option<ViewerTls>, Unloaded> {
+    let read = |name: &str| match std::fs::read(dir.join(name)) {
+        Ok(der) => Ok(Some(der)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(Unloaded::Unread(format!("{}: {e}", dir.join(name).display()))),
+    };
+    let (cert_der, key_der) = match (read(CERT_FILE)?, read(KEY_FILE)?) {
+        (Some(cert), Some(key)) => (cert, key),
+        (None, None) => return Ok(None),
+        _ => return Err(Unloaded::Unusable("one of its two files is missing".to_string())),
+    };
     let tls = ViewerTls { fingerprint: fingerprint(&cert_der), cert_der, key_der };
     // A pair that doesn't make a working configuration (truncated file, a key
     // from another certificate) is as good as none.
-    tls.server_config()?;
+    tls.server_config().map_err(Unloaded::Unusable)?;
     Ok(Some(tls))
 }
 
@@ -154,6 +168,35 @@ mod tests {
         let second = load_or_create(dir.path()).unwrap();
         assert_ne!(second.fingerprint, first.fingerprint);
         second.server_config().unwrap();
+    }
+
+    /// A file that is there and can't be read now (held by another program, a disk error) is not a damaged certificate: the
+    /// next start would read it. A folder in its place fails the read the same way for every user.
+    #[test]
+    fn a_certificate_that_cannot_be_read_now_is_not_replaced() {
+        for held in [CERT_FILE, KEY_FILE] {
+            let dir = tempfile::tempdir().unwrap();
+            let first = load_or_create(dir.path()).unwrap();
+            let (file, away) = (cert_dir(dir.path()).join(held), cert_dir(dir.path()).join("away"));
+            std::fs::rename(&file, &away).unwrap();
+            std::fs::create_dir(&file).unwrap();
+            let why = load_or_create(dir.path()).err().expect("no other certificate is served meanwhile");
+            assert!(why.contains(held) && why.contains("left as it is"), "{why}");
+
+            // The hold is over: the certificate the paired devices know is found.
+            std::fs::remove_dir(&file).unwrap();
+            std::fs::rename(&away, &file).unwrap();
+            assert_eq!(load_or_create(dir.path()).unwrap().fingerprint, first.fingerprint, "{held}: paired devices still connect");
+        }
+    }
+
+    /// A stop between the two writes of the first start leaves the key alone.
+    #[test]
+    fn half_a_certificate_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = load_or_create(dir.path()).unwrap();
+        std::fs::remove_file(cert_dir(dir.path()).join(CERT_FILE)).unwrap();
+        assert_ne!(load_or_create(dir.path()).unwrap().fingerprint, first.fingerprint);
     }
 
     #[test]

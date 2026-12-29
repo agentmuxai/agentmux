@@ -148,6 +148,8 @@ pub const COMMAND_AGENT_SHUTDOWN_PREVIEW: &str = "agentshutdownpreview";
 pub const COMMAND_AGENT_STOP: &str = "agentstop";
 /// Take back a message that waits in srv's queue behind the agent's running process (ArrowUp on an empty composer).
 pub const COMMAND_AGENT_WITHDRAW: &str = "agentwithdraw";
+/// What became of messages a pane sent, asked after a reconnect: their events may have been published meanwhile.
+pub const COMMAND_AGENT_MESSAGE_STATES: &str = "agentmessagestates";
 /// Chat (docs/specs/SPEC_CHAT_COLLABORATIVE_PANE_2026_12_07.md): the AgentMux window's own calls; an agent uses the Chat tool.
 pub const COMMAND_CHAT_LIST: &str = "chat.list";
 pub const COMMAND_CHAT_CREATE: &str = "chat.create";
@@ -897,7 +899,8 @@ pub const COMMAND_MEMORY_WRITE: &str = "memory.write";
 // Browser-pane bookmarks — a global (shared_dir-backed, not settings.json)
 // flat list. See docs/specs/SPEC_BROWSER_PANE_BOOKMARKS_AND_GO_ICON_2026_08_22.md.
 pub const COMMAND_BOOKMARKS_LIST: &str = "bookmarks.list";
-pub const COMMAND_BOOKMARKS_SET: &str = "bookmarks.set";
+pub const COMMAND_BOOKMARKS_ADD: &str = "bookmarks.add";
+pub const COMMAND_BOOKMARKS_REMOVE: &str = "bookmarks.remove";
 
 // Named browser profiles (SPEC_BROWSER_PANE_PROFILES_MENU_2026_10_09.md §6).
 pub const COMMAND_BROWSER_PROFILES_LIST: &str = "browser_profiles.list";

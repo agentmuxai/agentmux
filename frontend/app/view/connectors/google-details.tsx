@@ -4,14 +4,25 @@
 // What opens under the Google tile (docs/specs/SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md §2): a row per
 // service, each with its state and one button, then a line per Google account with its technical fields under Details.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
 
 import { tip } from "@/app/element/tip";
 import { Button, openMenuAt, Pill } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { accountNote } from "@/app/view/accounts/account-card";
 import { CliSignInSection } from "@/app/view/accounts/CliSignInSection";
-import { addressHas, type GoogleService } from "@/app/view/accounts/google-services";
+import {
+    addressHas,
+    gmailIsOwnConnection,
+    loadGmailEarly,
+    loadGooglePanel,
+    otherConnectionHas,
+    scopesState,
+    type GoogleService,
+} from "@/app/view/accounts/google-services";
 import { GoogleKeyHelp } from "@/app/view/accounts/GoogleKeyHelp";
 import { GoogleServiceConnect } from "@/app/view/accounts/GoogleServiceConnect";
 import { GmailOwnConnect, GoogleServicesSection, type TakePress } from "@/app/view/accounts/GoogleServicesSection";
@@ -169,7 +180,31 @@ function ServiceBody(props: {
     press: TakePress | null;
     onClose: () => void;
 }): JSX.Element {
-    const ids = () => props.signIns().map((a) => a.id);
+    const [early] = createResource(loadGmailEarly);
+    // An older sign-in whose Gmail lives on the address's own Gmail connection now is not listed beside it here.
+    const superseded = (a: Account) => {
+        const gmail = serviceInfo("gmail");
+        const info = early() ?? null;
+        return (
+            props.service === "gmail" &&
+            gmailIsOwnConnection(gmail, info, a.context.oauth_client?.mode, a.context.oauth_client?.client_id) &&
+            scopesState(gmail.readScopes, a.context.granted_scopes ?? []) !== "off" &&
+            otherConnectionHas(gmail.readScopes, a, props.signIns(), info)
+        );
+    };
+    // Left out only once no agent holds Gmail through it: what an agent reads with stays where the person can turn it off.
+    // Unknown (loading, or a failed load) keeps it listed.
+    const older = createMemo(() => props.signIns().filter(superseded).map((a) => a.id).join(" "));
+    const [unused, { refetch }] = createResource(older, async (key) => {
+        const out = new Set<string>();
+        for (const id of key.split(" ").filter(Boolean)) {
+            const panel = await loadGooglePanel(id).catch(() => null);
+            if (panel && !panel.agents.some((agent) => agent.levels.gmail)) out.add(id);
+        }
+        return out;
+    });
+    onCleanup(onMuxEvent(WpsEvent.IdentityAccountsChanged, () => void refetch()));
+    const ids = () => props.signIns().filter((a) => !unused.latest?.has(a.id)).map((a) => a.id);
     // A press of another row's Turn on must not replace this row's panel, and end the sign-in in it.
     const latest = createMemo<TakePress>((last) => props.press ?? last, noPress);
     // The panel keeps its place only while its sign-in runs: srv announces the new account before the panel hears that it
@@ -316,11 +351,15 @@ const lost = (a: Account) => ["warn", "error"].includes(accountState(a).tone);
 /** The sign-ins that work, then the lapsed ones: the order a service row names them in, in its words and its pieces. */
 const workingFirst = (list: Account[]) => [...list.filter((a) => !lost(a)), ...list.filter(lost)];
 
+/** Sign-ins' names, each once: one address can be two of them, Gmail having a connection of its own. */
+const namesOnce = (list: Account[], all: Account[]) => [...new Set(list.map((a) => accountLabel(a, all)))];
+
 export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const accounts = () => props.entry().accounts;
     const signIns = () => accounts().filter((a) => !isGeminiAccount(a));
     const gemini = () => accounts().filter(isGeminiAccount);
-    const who = (list: Account[]) => list.map((a) => accountLabel(a, accounts())).join(", ");
+    const names = (list: Account[]) => namesOnce(list, accounts());
+    const who = (list: Account[]) => names(list).join(", ");
 
     answerDeleteWithItsLine(props.model, accounts);
     // An account asked about or selected from the Gemini row opens that row, so its line is there. Only a new selection
@@ -354,8 +393,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
         return row === "gemini" ? geminiState() : serviceState(row);
     };
     const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && onFor(row).length === 0;
-    const namedIn = (row: GoogleRow) =>
-        (row === "gemini" ? gemini() : row === "vertex" ? [] : workingFirst(onFor(row))).map((a) => accountLabel(a, accounts()));
+    const namedIn = (row: GoogleRow) => names(row === "gemini" ? gemini() : row === "vertex" ? [] : workingFirst(onFor(row)));
     const press = (row: GoogleRow, element: Element) => {
         // Set up and Manage open the row.
         if (!turnsOn(row)) return props.toggleRow(row);
