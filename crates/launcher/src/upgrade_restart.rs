@@ -677,6 +677,8 @@ pub(crate) fn restart_env(cmd: &mut std::process::Command, vars: impl IntoIterat
 /// LaunchServices' environment, not the script's, so an isolated instance still
 /// comes back on the machine's real channel there. (Not tried on a Mac; `open
 /// --env` would carry them.)
+///
+/// On Linux a portable or an AppImage that ends at once is an error too: it can't run here.
 pub fn relaunch(staged: &Staged) -> std::io::Result<()> {
     relaunch_with_env(staged, std::env::vars_os())
 }
@@ -720,7 +722,7 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
             // `systemd-run` is a process of its own: it starts, and then fails to make the scope (no user bus, a name
             // taken) with a non-zero exit. A scope it made becomes the next version itself, which keeps running.
             match scoped.spawn() {
-                Ok(mut child) => match crate::upgrade_linux::exited_early(&mut child, std::time::Duration::from_millis(1500)) {
+                Ok(mut child) => match crate::upgrade_linux::exited_early(&mut child, crate::upgrade_linux::WATCH) {
                     Some(status) if !status.success() => {
                         crate::log(&format!("upgrade: no scope of its own for the next version (systemd-run ended with {status}); starting it in the service {unit}"))
                     }
@@ -740,12 +742,17 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
         // this one's group never reaches it.
         cmd.process_group(0);
     }
-    let child = cmd
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut child = cmd
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .no_window()
         .spawn()?;
+    #[cfg(target_os = "linux")]
+    if matches!(staged, Staged::Launcher(_)) {
+        crate::upgrade_linux::keeps_running(&mut child)?;
+    }
     // A `setup.exe` install: nothing of AgentMux is on screen while the script waits for this launcher to be
     // gone and runs the installer, so a window says which version is coming. The upgrade doesn't depend on it.
     #[cfg(windows)]
