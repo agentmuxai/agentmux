@@ -742,6 +742,7 @@ async fn a_row_waiting_to_tell_an_absent_sender_is_kept_for_a_day_and_no_longer(
 
     crate::server::jekt_held::drop_expired(&two.a.state, first[0].expires_at_ms + 1).await;
     assert!(held(&two.a, &bo).is_empty());
+    assert_no_ending_is_owed(&two.a, "given up, with no sender to tell");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -786,7 +787,14 @@ async fn a_held_message_waits_out_what_may_pass_and_its_sender_is_told_how_it_en
 
         assert!(held(&two.a, &bo).is_empty(), "{end}");
         line(&mut two.ada, "Your message to").await;
+        assert_no_ending_is_owed(&two.a, end);
     }
+}
+
+/// The notice above is all a sender hears: no second note says the message was handed on.
+fn assert_no_ending_is_owed(a: &Computer, what: &str) {
+    let owed = a.state.mstore.jekt_peer_ends_untold(10).unwrap();
+    assert!(owed.is_empty(), "{what}: {} owed", owed.len());
 }
 
 /// The person rows kept for `b`'s agent `bo`.
@@ -830,6 +838,7 @@ async fn a_message_held_while_their_computer_is_off_is_checked_again_when_it_goe
             assert!(nothing_came(&mut two.bo), "{what}");
             line(&mut two.ada, "Your message to").await;
         }
+        assert_no_ending_is_owed(&two.a, what);
     }
 }
 

@@ -396,7 +396,13 @@ impl AppServerController {
         // `TurnAlreadyActive` rejection can be requeued instead of lost.
         let requeue_message = message.clone();
         tokio::spawn(async move {
-            if let Err(error) = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await {
+            let started = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await;
+            if started.is_ok() {
+                if let Some(controller) = weak.as_ref().and_then(Weak::upgrade) {
+                    crate::backend::reactive::held_notes::written_in(&controller.block_id, &requeue_message.text);
+                }
+            }
+            if let Err(error) = started {
                 // `TurnAlreadyActive` means a DIFFERENT turn is still running —
                 // this attempt (queued via `send_message`, which already returned
                 // `Ok` to its caller) was rejected, but the original turn and the
@@ -789,6 +795,10 @@ impl CodexTurnUsage {
 mod killed_tests;
 
 #[cfg(test)]
+#[path = "app_server_waiting_tests.rs"]
+mod waiting_tests;
+
+#[cfg(test)]
 mod tests {
 
     /// Identity M4b-2 wiring (spec §6.5.8): with a store, the App Server
@@ -879,26 +889,6 @@ mod tests {
             controller.controller_type(),
             super::super::BLOCK_CONTROLLER_APP_SERVER
         );
-    }
-
-    #[test]
-    fn a_waiting_message_from_a_removed_person_is_dropped_and_no_other() {
-        let controller = controller();
-        let message = |text: &str, person: Option<&str>| {
-            use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation};
-            let mut origin = MessageOrigin::from_sender("an-agent");
-            origin.person = person.map(|id| OriginPerson { id: id.to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
-            QueuedMessage { text: text.to_string(), images: Vec::new(), record: Some(RecordOrigin::new(origin)) }
-        };
-        {
-            let mut inner = controller.inner.lock().unwrap();
-            inner.pending_messages.push_back(message("theirs", Some("loc:pat")));
-            inner.pending_messages.push_back(message("another's", Some("loc:kit")));
-            inner.pending_messages.push_back(message("mine", None));
-        }
-        assert_eq!(controller.drop_queued_from(&["loc:pat".to_string()]), 1);
-        let inner = controller.inner.lock().unwrap();
-        assert_eq!(inner.pending_messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["another's", "mine"]);
     }
 
     #[test]
