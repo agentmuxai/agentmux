@@ -1163,3 +1163,7 @@ pub(crate) fn dream_now(state: &AppState, agent_id: &str, now_ms: i64) -> Result
 #[cfg(test)]
 #[path = "tests/dream_run_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "tests/dream_standin_tests.rs"]
+mod standin_tests;
