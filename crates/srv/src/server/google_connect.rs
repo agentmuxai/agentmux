@@ -192,19 +192,16 @@ fn pick_account(accounts: Vec<crate::backend::storage::store::IdentityAccount>, 
     of_email.find(|a| crate::identity::gmail_early::account_is_early(a) == wants_gmail).or(Some(first))
 }
 
+/// The address to connect again as a new Gmail connection: Gmail alone, asked of a sign-in that can't be given
+/// more of it (`needs_own`). A client the person saved is theirs and takes Gmail where it is.
+fn new_gmail_connection(account: &crate::backend::storage::store::IdentityAccount, services: &[Service], saved_client: bool, needs_own: bool) -> Option<String> {
+    (services == [Service::Gmail] && !saved_client && needs_own).then(|| access::email_of(account))
+}
+
 async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body: &ConnectBody) -> Result<serde_json::Value, String> {
     let services = parse_services(&body.services)?;
     let level = GrantLevel::parse(body.level.as_deref().unwrap_or("read"))?.ok_or("level: read or write")?;
     let _slot = StartSlot::take(agent_id)?;
-    let (target, held) = match body.account.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        None => (FlowTarget::New { name: String::new() }, Vec::new()),
-        Some(email) => {
-            let account = pick_account(google_accounts(state)?, email, services.contains(&Service::Gmail))
-                .ok_or_else(|| format!("no connected Google account {email}: leave account out to connect a new one"))?;
-            let held = access::granted_scopes_of(&account);
-            (FlowTarget::Existing(account), held)
-        }
-    };
     // The client the Accounts panel would use: the one saved here, else AgentMux's own. A
     // keychain that can't be read means none, as there.
     let saved = tokio::task::spawn_blocking(|| crate::identity::oauth_tokens::load_saved_client("google"))
@@ -215,6 +212,24 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
             tracing::warn!(target: "google", error = %e, "google connect: the saved OAuth client could not be read");
             None
         });
+    let mut again_as = None;
+    let (target, held) = match body.account.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        None => (FlowTarget::New { name: String::new() }, Vec::new()),
+        Some(email) => {
+            let account = pick_account(google_accounts(state)?, email, services.contains(&Service::Gmail))
+                .ok_or_else(|| format!("no connected Google account {email}: leave account out to connect a new one"))?;
+            let held = access::granted_scopes_of(&account);
+            let needs_own = crate::identity::gmail_early::needs_own_connection(&account);
+            match new_gmail_connection(&account, &services, saved.is_some(), needs_own) {
+                Some(address) => {
+                    again_as = Some(address);
+                    let held = held.into_iter().filter(|s| crate::identity::gmail_early::is_gmail_scope(s)).collect();
+                    (FlowTarget::New { name: String::new() }, held)
+                }
+                None => (FlowTarget::Existing(account), held),
+            }
+        }
+    };
     // Whether Gmail early access still takes new people, before a connect that would start on it.
     crate::identity::gmail_early::refresh().await;
     let opts = StartOptions {
@@ -226,7 +241,7 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
         cloud_signed_in: false,
         replace_user: false,
         open_system_browser: false,
-        login_hint: body.login_hint.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+        login_hint: body.login_hint.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).or_else(|| again_as.clone()),
         session_id: None,
     };
     let (session, _placeholder) = oauth_client::start("google", opts, state.id_store.clone(), state.identity_store.clone())?;
@@ -238,13 +253,19 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
         OAuthStatus::UrlAvailable { auth_url } => {
             tracing::info!(target: "google", agent = %agent_name, session = %session, "google connect started by an agent");
             let names: Vec<&str> = services.iter().map(|s| s.as_str()).collect();
-            Ok(json!({
+            let mut answer = json!({
                 "session": session,
                 "auth_url": auth_url,
                 "allowed_origins": pane_origins(&auth_url),
                 "services": names,
                 "level": level.as_str(),
-            }))
+            });
+            if let Some(address) = &again_as {
+                answer["say"] = json!(format!(
+                    "Gmail for {address} becomes a connection of its own, so Google asks them to sign in again. Agents that read it keep reading."
+                ));
+            }
+            Ok(answer)
         }
         OAuthStatus::Failed { error } => {
             owners().remove(&session);
