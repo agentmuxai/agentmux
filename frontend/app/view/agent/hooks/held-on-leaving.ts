@@ -225,47 +225,50 @@ async function settle(pane: Pane, keepsRunning: boolean, rebuilt: boolean, newer
     const stopWatching = newer ? undefined : whileCut(() => oweAll(opts.blockId, [...waiting], agentNow));
 
     let open = keepsRunning && !isAuthFailure(snap.failure);
-    await draining;
     const unsent: Taken[] = [];
-    for (const held of taken) {
-        const { item } = held;
-        const sameAgent = agentNow === undefined || item.agent === undefined || agentNow === item.agent;
-        // As the drain: never to a sign-in known to be bad, nor to a controller still waiting to be replaced.
-        const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
-        const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
-        let sending: Sending | undefined;
-        if (open && sameAgent && !bad && !stale) {
-            sending = await send(opts, held, turn, rows);
-            if (sending === "sent") {
-                waiting.delete(held);
-                forgetOwed(held.owed);
+    try {
+        await draining;
+        for (const held of taken) {
+            const { item } = held;
+            const sameAgent = agentNow === undefined || item.agent === undefined || agentNow === item.agent;
+            // As the drain: never to a sign-in known to be bad, nor to a controller still waiting to be replaced.
+            const bad = item.authWasKnownBadAtQueueTime || item.authFailureToPreserve !== null;
+            const stale = refreshPending && (idle || item.initiatedTurnOptimistically);
+            let sending: Sending | undefined;
+            if (open && sameAgent && !bad && !stale) {
+                sending = await send(opts, held, turn, rows);
+                if (sending === "sent") {
+                    waiting.delete(held);
+                    forgetOwed(held.owed);
+                    continue;
+                }
+                open = false; // nothing overtakes the one that failed
+            }
+            if (item.initiatedTurnOptimistically) {
+                opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
+                rollbackAgentActivitySummary(opts.blockId);
+            }
+            if (held.answerFor) answerNoteRefused(opts.blockId, held.answerFor);
+            if (sending !== "lost") {
+                rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
+                unsent.push(held);
                 continue;
             }
-            open = false; // nothing overtakes the one that failed
+            // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
+            rows.dispatchPane({ type: "PendingMessageExpired", id: item.id, connectionLost: true });
+            // The pane that shows this agent now says that it is not confirmed, and takes the words back.
+            if (newer && sameAgent && !isFollowed(item.id)) {
+                giveBackUnconfirmed({ blockId: opts.blockId, model: newer }, { id: item.id, text: item.text, attachments: held.attachments, system: held.system });
+            } else if (!isFollowed(item.id)) {
+                unsent.push(held);
+                continue;
+            }
+            waiting.delete(held);
+            forgetOwed(held.owed);
         }
-        if (item.initiatedTurnOptimistically) {
-            opts.model.dispatchPane({ type: "TurnStartFailed" }, "system");
-            rollbackAgentActivitySummary(opts.blockId);
-        }
-        if (held.answerFor) answerNoteRefused(opts.blockId, held.answerFor);
-        if (sending !== "lost") {
-            rows.dispatchPane({ type: "PendingMessageRejected", id: item.id });
-            unsent.push(held);
-            continue;
-        }
-        // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
-        rows.dispatchPane({ type: "PendingMessageExpired", id: item.id, connectionLost: true });
-        // The pane that shows this agent now says that it is not confirmed, and takes the words back.
-        if (newer && sameAgent && !isFollowed(item.id)) {
-            giveBackUnconfirmed({ blockId: opts.blockId, model: newer }, { id: item.id, text: item.text, attachments: held.attachments, system: held.system });
-        } else if (!isFollowed(item.id)) {
-            unsent.push(held);
-            continue;
-        }
-        waiting.delete(held);
-        forgetOwed(held.owed);
+    } finally {
+        stopWatching?.();
     }
-    stopWatching?.();
     return box(opts.blockId, unsent, agentNow, rebuilt, !!newer);
 }
 

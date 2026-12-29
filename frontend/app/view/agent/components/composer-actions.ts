@@ -191,7 +191,7 @@ export function handleSend(c: ComposerCtx): boolean {
         return false;
     }
     // Held before anything is cleared: the words stay in the box, so nothing has to be kept and given back.
-    const held = c.props.sendHeld?.(message);
+    const held = c.props.sendHeld?.(message, attachments);
     if (held) {
         c.showSendHint(held);
         return false;

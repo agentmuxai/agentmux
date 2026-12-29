@@ -5,6 +5,7 @@
 
 import { Show, type Accessor, type ComponentProps, type JSX } from "solid-js";
 import { t } from "@/app/i18n/i18n";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { AgentViewModel } from "../agent-model";
 import type { createAgentViewControls } from "../agent-view-controls";
 import type { JumpPhase } from "../hooks/walk-back";
@@ -116,9 +117,9 @@ export function AgentComposerRegion(props: {
     /** A pane over another computer's agent: it has its own composer (RemoteComposer.tsx). */
     remote?: RemotePaneSource;
 }): JSX.Element {
-    // A signed-out agent takes no message. Commands still run: `/login` is one of them.
-    const sendHeld = (message: string) =>
-        props.commands.signedOut() && !/^[!/]/.test(message.trim()) ? t("composerActions.signedOut") : undefined;
+    // What would go to a signed-out agent stays in the box. What the pane runs itself (`/login`) goes through.
+    const sendHeld = (message: string, attachments: AttachmentRef[]) =>
+        !props.commands.runsInPane(message, attachments) && props.commands.signedOut() ? t("composerActions.signedOut") : undefined;
     return (
         <div class="agent-composer-region" data-toast-avoid>
             <Show when={props.commands.helpVisible()}>

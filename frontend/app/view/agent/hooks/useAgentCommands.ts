@@ -27,6 +27,7 @@ import { buildPaneArgs, getRuntimeConfig } from "../buildRuntimeArgs";
 import { PROVIDER_FLAGS_META_KEY } from "../launch-args";
 import { busyInputFromState, paneBusyForInput } from "../working-indicator";
 import { dispatchSlashCommand } from "../commands/dispatch";
+import { runsInPane } from "../commands/parse";
 import { buildRegistry, type SlashCommandRegistry } from "../commands/registry";
 import type { SlashCommand, SlashCommandContext, SlashPickerSpec } from "../commands/types";
 import { isBangCommand, parseBangCommand } from "../bang-command";
@@ -245,7 +246,9 @@ export interface UseAgentCommands {
     recallLatestQueued: () => Recalled | Promise<Recalled | null> | null;
     /** True when there are queued-while-busy messages awaiting delivery. */
     hasHeldMessages: () => boolean;
-    /** The pane knows the agent is signed out: a message sent now would be refused. */
+    /** Whether the pane runs `message` itself; otherwise it goes to the agent (commands/parse.ts). */
+    runsInPane: (message: string, attachments?: AttachmentRef[]) => boolean;
+    /** The pane knows the agent is signed out: a message to it would be refused. */
     signedOut: () => boolean;
     /** Return to the agent picker by clearing the agent-identity meta keys. */
     back: () => Promise<void>;
@@ -335,6 +338,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         recallLatestHeld: () => recallLatestHeld(opts, s),
         recallLatestQueued: () => recallLatestHeld(opts, s) ?? recallLatestWaiting(waitingRecall(opts, s)),
         hasHeldMessages: () => s.heldQueue.length > 0,
+        runsInPane: (message, attachments) => runsInPane(message, !!attachments?.length, s.registry()),
         signedOut: () => opts.canRetry() || opts.loginWaiting() || !!isAuthFailure(paneSnapshot(opts.blockId)?.failure),
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),

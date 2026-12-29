@@ -14,7 +14,13 @@ const hub = vi.hoisted(() => ({ agentInput: vi.fn() }));
 
 vi.mock("@/app/store/rpc-api", async (orig) => {
     const real = (await orig()) as { RpcApi: object };
-    return { ...real, RpcApi: { ...real.RpcApi, AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args), SetMetaCommand: async () => {} } };
+    const calls = {
+        AgentInputCommand: (...args: unknown[]) => hub.agentInput(...args),
+        SetMetaCommand: async () => {},
+        ShellExecCommand: async () => ({ stdout: "", stderr: "", exit_code: 0 }),
+        AttachmentsInfoCommand: async (_c: unknown, d: { ids: string[] }) => ({ items: d.ids.map((id) => ({ id, name: "notes.txt", bytes: 5, kind: id.startsWith("p") ? "image" : "text" })) }),
+    };
+    return { ...real, RpcApi: { ...real.RpcApi, ...calls } };
 });
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/hook/useVoiceInput", () => ({ getVoiceSession: () => ({ isListening: () => false, currentTargetId: () => null }) }));
@@ -22,6 +28,7 @@ vi.mock("@/app/store/focusManager", () => ({ focusManager: { claimFocusOnMount: 
 vi.mock("../hooks/useAgentDropAttach", () => ({ spliceComposerTokens: () => {} }));
 
 import type { AgentViewModel } from "../agent-model";
+import { getAttachmentDraft } from "../attachments/attachment-draft";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
 import { raiseFailure, clearFailure } from "../failure/failure-writer";
 import { useKeptSendReturn } from "../failure/useKeptSendReturn";
@@ -154,11 +161,42 @@ describe("Enter on a signed-out agent", () => {
         expect(pane.box.value).toBe("");
     });
 
-    it("still runs a command", async () => {
+    it.each(["/help", "!ls"])("still runs %s, which the pane runs itself", async (command) => {
         signedOutRow();
         const pane = mount({ signedOut: true });
-        await pane.type("/help");
+        await pane.type(command);
         expect(pane.box.value).toBe("");
+        expect(sent()).toEqual([]);
+    });
+
+    it.each(["/foo", "/compact", "/Users/me/notes.md is the file"])("holds %s, which would go to the agent", async (words) => {
+        signedOutRow();
+        const pane = mount({ signedOut: true });
+        await pane.type(words);
+        expect(pane.box.value).toBe(words);
+        expect(refusedSendOf(blockId)).toBeUndefined();
+    });
+
+    it("holds /help with an image, which goes to the agent with it", async () => {
+        signedOutRow();
+        const pane = mount({ signedOut: true });
+        const tray = getAttachmentDraft(blockId);
+        await tray.restoreRefs([{ id: "p1", name: "shot.png" }]);
+        await pane.type("/help with this picture");
+        expect(pane.box.value).toBe("/help with this picture");
+        expect(tray.refs()).toEqual([{ id: "p1", name: "shot.png" }]);
+        expect(sent()).toEqual([]);
+    });
+
+    it.each(["!ls -a"])("holds %s with a file, which goes to the agent with it", async (words) => {
+        signedOutRow();
+        const pane = mount({ signedOut: true });
+        const tray = getAttachmentDraft(blockId);
+        await tray.restoreRefs([{ id: "a1", name: "notes.txt" }]);
+        await pane.type(words);
+        expect(pane.box.value).toBe(words);
+        expect(tray.refs()).toEqual([{ id: "a1", name: "notes.txt" }]);
+        expect(refusedSendOf(blockId)).toBeUndefined();
     });
 });
 
