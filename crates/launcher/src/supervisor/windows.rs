@@ -1288,8 +1288,8 @@ pub(crate) async fn run_windows(
     // 8. Cleanup. srv first, through the one stop path (`quiesce_srv`):
     // closing its stdin tells it to close every agent gracefully
     // (`agent_teardown::app_exit`) and exit; it is force-killed only if it
-    // hasn't within `SRV_EXIT_WAIT`. Then the happy path: drop(job) →
-    // KILL_ON_JOB_CLOSE reaps whatever survives + CEF renderers. Degraded
+    // hasn't within `SRV_EXIT_WAIT`. Then the happy path: `quit_keep::close(job)`
+    // ends all that survives, CEF renderers too, but the person's programs. Degraded
     // path (job is None): explicit start_kill on both — neither will be
     // reaped by the OS, so we have to terminate them ourselves to avoid
     // orphans. (gemini PR #570 round-1 MEDIUM L105 / round-2 P1
