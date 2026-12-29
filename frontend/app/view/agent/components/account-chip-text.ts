@@ -3,6 +3,7 @@
 
 /** What the composer's account chip says, and its hover: the address the agent runs on, or what is known without one. */
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { t } from "@/app/i18n/i18n";
 
 import { accountKindLabel } from "../failure/google-account-kind";
@@ -101,7 +102,7 @@ function signedInTitle(props: AccountChipProps): string {
 }
 
 export function chipTitle(props: AccountChipProps): string {
-    if (props.keyRejected) return t("composerStrip.keyRejectedWhy", { provider: props.keyRejected.service });
+    if (props.keyRejected) return placeText("composerStrip.keyRejectedWhy", { provider: props.keyRejected.service });
     if (props.authStatus !== "authenticated" && !accountKnown(props)) {
         return switchable(props) ? t("composerStrip.notSignedInSwitch") : t("composerStrip.notSignedInLogin");
     }

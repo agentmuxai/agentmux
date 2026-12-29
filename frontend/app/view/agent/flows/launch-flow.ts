@@ -43,8 +43,8 @@
  *   - "fatal"       — CLI missing, docker missing, provider unknown (retry won't help)
  */
 
+import { placeText } from "@/app/deeplinks/place-markup";
 import { translateError } from "@/app/errors/translate";
-import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { serverCapIs } from "@/app/store/server-caps";
@@ -545,7 +545,7 @@ async function stopOnRejectedKey(
 ): Promise<LaunchFlowResult> {
     onAuthCheckResult?.(false);
     onStoppedOnKey?.();
-    notify(t("login.keyRejectedAtLaunch", { provider: keyServiceLabel(keyService || provider.id) }), "info", "sign-in");
+    notify(placeText("login.keyRejectedAtLaunch", { provider: keyServiceLabel(keyService || provider.id) }), "info", "sign-in");
     log("auth", "the linked key was rejected: nothing is started");
     await markLaunchBlockedOnSignIn(blockId);
     return "auth_failed";
