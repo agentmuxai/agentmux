@@ -613,11 +613,15 @@ impl AgentProcessRegistry {
         }
     }
 
+    /// The blocks that are terminals the person opened.
+    pub fn persons_terminals(&self) -> Vec<String> {
+        self.inner.lock().iter().filter(|(_, e)| e.persons && !e.agent).map(|(id, _)| id.clone()).collect()
+    }
+
     /// Closes every terminal the person opened as a pane close does. For the app's exit, where their programs with
     /// windows are to go on; ending srv without this ends them with their jobs.
     pub fn release_persons_terminals(&self) {
-        let theirs: Vec<String> = self.inner.lock().iter().filter(|(_, e)| e.persons && !e.agent).map(|(id, _)| id.clone()).collect();
-        for block_id in theirs {
+        for block_id in self.persons_terminals() {
             self.remove(&block_id);
         }
     }

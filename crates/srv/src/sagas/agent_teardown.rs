@@ -359,16 +359,26 @@ pub async fn app_exit(state: &AppState) -> usize {
     if tokio::time::timeout(cap, all_closed).await.is_err() {
         tracing::warn!(agents = ids.len(), "app exit: teardown hit the cap; the launcher's backstop takes the rest");
     }
+    // The person's terminals are closed too: their programs with windows go on after the app (`left_running`).
+    release_persons_terminals(state);
     // The kill tasks run taskkill/killpg asynchronously; give them a brief
     // grace to complete before srv exits. [reagent #1422 P2]
-    // The person's terminals are closed too: their programs with windows go on after the app (`left_running`).
-    state.process_tracker.release_persons_terminals();
     let live = state.shell_sessions.stop_all();
     if live > 0 {
         tracing::info!(count = live, "app exit: stopping leftover persistent shells");
         tokio::time::sleep(SHELL_SWEEP_GRACE).await;
     }
     ids.len()
+}
+
+/// Closes the person's terminals for the app's exit, so that their programs with windows go on. One still registered
+/// (the cap was hit, or it opened after the list was made) is taken out first: ending its shell would otherwise run
+/// close-on-exit, which deletes the pane from the layout, and it is to be there at the next start.
+pub(crate) fn release_persons_terminals(state: &AppState) {
+    for block_id in state.process_tracker.persons_terminals() {
+        drop(blockcontroller::take_controller(&block_id));
+    }
+    state.process_tracker.release_persons_terminals();
 }
 
 /// Add the agents with a turn running among the panes in `ids` to the list the

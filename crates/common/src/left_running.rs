@@ -65,9 +65,13 @@ pub fn kept_of(members: &[u32], roots: &HashSet<u32>, table: &HashMap<u32, (Opti
 }
 
 /// Starts `command` so that it, and all it starts, go on after AgentMux quits. Started as it is where there is no job
-/// for that (any system but Windows, or a host no launcher started).
+/// for that (any system but Windows, or a host no launcher started). Either way it starts in the person's home folder:
+/// what outlives AgentMux must not hold the folder AgentMux runs from, which an update or an uninstall removes.
 pub fn spawn_kept(command: &mut std::process::Command) -> std::io::Result<std::process::Child> {
     command.env_remove(KEEP_JOB_ENV);
+    if let Some(home) = crate::home::dir() {
+        command.current_dir(home);
+    }
     #[cfg(windows)]
     if let Some(job) = std::env::var(KEEP_JOB_ENV).ok().and_then(|name| open_job(&name)) {
         return spawn_in(command, job);
