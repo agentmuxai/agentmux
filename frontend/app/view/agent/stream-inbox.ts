@@ -62,13 +62,20 @@ export function withInboxFirst(queue: StreamFlushQueue, handOnKept: () => void):
     };
 }
 
+/** The pane's flush queue, which can also place the transcript records the pane is still keeping. */
+export type PaneQueue = StreamFlushQueue & {
+    /** Places them now: what the inbox keeps, then what the cursor holds. */
+    placeWaiting?(): void;
+};
+
 /** What `createPaneInbox` hands the hook: the pane's flush queue (chunks hand the inbox on first) and the subscription. */
 interface PaneInbox<T> {
-    queue: StreamFlushQueue;
-    /** Hand on what the inbox keeps, now. */
-    handOn(): void;
-    /** Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. Returns the teardown. */
-    subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void): () => void;
+    queue: PaneQueue;
+    /**
+     * Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. `release` places what
+     * `deliver` holds back (the cursor of a hidden pane). Returns the teardown.
+     */
+    subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void, release?: () => void): () => void;
 }
 
 /**
@@ -77,11 +84,18 @@ interface PaneInbox<T> {
  */
 export function createPaneInbox<T>(blockId: string, rawQueue: StreamFlushQueue, hide: () => boolean): PaneInbox<T> {
     let inbox: StreamInbox<T> | undefined;
-    const queue = createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide);
+    let releaseHeld: (() => void) | undefined;
+    const queue: PaneQueue = {
+        ...createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide),
+        placeWaiting: () => {
+            inbox?.flushNow();
+            releaseHeld?.();
+        },
+    };
     return {
         queue,
-        handOn: () => inbox?.flushNow(),
-        subscribe(subject, deliver) {
+        subscribe(subject, deliver, release) {
+            releaseHeld = release;
             inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), () => rawQueue.flushNow());
             const mine = inbox;
             const subscription = subject.subscribe((msg) => mine.push(msg));

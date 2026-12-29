@@ -83,6 +83,7 @@ mod bash_timeout;
 mod github;
 mod github_text;
 mod idle_gate;
+mod live_text;
 mod hook;
 mod precompact;
 mod prefix;

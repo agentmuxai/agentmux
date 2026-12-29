@@ -97,7 +97,7 @@ describe("a message accepted while the pane is hidden", () => {
             return <div />;
         });
         model.dispatchPane({ type: "TurnStart", at: Date.now(), content: "Q1" });
-        setPending([{ id: "q2", text: "Q2", timestamp: Date.now() } as PendingMessage]);
+        setPending([{ id: "q2", text: "Q2", timestamp: Date.now() } as unknown as PendingMessage]);
 
         // The first turn ends and the waiting message goes out before the hidden pane has placed the answer.
         feed(reply("m1", "A1"));
