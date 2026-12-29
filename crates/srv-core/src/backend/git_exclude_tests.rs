@@ -441,3 +441,49 @@ fn a_linked_worktrees_line_is_taken_off_the_repositorys_list_again() {
     show_to_git(&wt, &["CLAUDE.md"]);
     assert_eq!(lines(&exclude_of(&repo)), ["/AGENTS.md"]);
 }
+
+/// A full disk (here: a limit on how large this program may make a file) while AgentMux takes its own line out of a repository's
+/// list. The list is the person's, so it stays as it was.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rewrite_that_runs_out_of_room_leaves_the_persons_list_whole() {
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
+    let dir = repo();
+    let exclude = dir.path().join(".git").join("info").join("exclude");
+    let own: String = (0..400).map(|n| format!("/private/notes-{n:03}.md\n")).collect();
+    fs::write(&exclude, format!("{COMMENT}\n/CLAUDE.md\n{own}")).unwrap();
+
+    crate::test_support::no_file_larger_than(2048);
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+
+    let after = fs::read_to_string(&exclude).unwrap();
+    let kept = own.lines().filter(|l| after.lines().any(|a| a == *l)).count();
+    assert_eq!(kept, 400, "the person's own patterns still in .git/info/exclude");
+}
+
+/// A repository shared by a group keeps its list's permissions, and a list that is a link stays one, with nothing written through it.
+#[cfg(unix)]
+#[test]
+fn a_rewrite_keeps_the_lists_permissions_and_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo();
+    let info = dir.path().join(".git").join("info");
+    let exclude = info.join("exclude");
+    let text = format!("{COMMENT}\n/CLAUDE.md\n/private\n");
+    fs::write(&exclude, &text).unwrap();
+    fs::set_permissions(&exclude, fs::Permissions::from_mode(0o664)).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/private"]);
+    assert_eq!(fs::metadata(&exclude).unwrap().permissions().mode() & 0o777, 0o664);
+    assert_eq!(fs::read_dir(&info).unwrap().count(), 1, "no temporary file is left");
+
+    let elsewhere = dir.path().join("my-exclude");
+    fs::write(&elsewhere, &text).unwrap();
+    fs::remove_file(&exclude).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &exclude).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert!(fs::symlink_metadata(&exclude).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), text);
+}

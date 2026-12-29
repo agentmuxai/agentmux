@@ -489,9 +489,17 @@ impl Handler {
         // PTY-based shell/term agents report back so we fall through to keystrokes.
         if let Some(ref deliver) = self.message_sender {
             let joins_turn = crate::backend::reactive::turn_audit::turn_in_flight(&d.block_id);
-            match deliver(&d.block_id, final_msg, d.req.files_delivery.as_ref().map_or(&[][..], |f| &f.inline), &crate::backend::reactive::sanitize::jekt_origin(d.req, d.effective_tier, d.delivery_tier, &d.request_id, d.now as i64), d.req.expires_at_ms) {
+            let (copy, ticket) = crate::backend::reactive::queued_copy::QueuedCopy::new();
+            let mut origin = crate::backend::reactive::sanitize::jekt_origin(d.req, d.effective_tier, d.delivery_tier, &d.request_id, d.now as i64);
+            origin.copy = copy;
+            match deliver(&d.block_id, final_msg, d.req.files_delivery.as_ref().map_or(&[][..], |f| &f.inline), &origin, d.req.expires_at_ms) {
                 Ok(outcome @ (SenderDelivery::Delivered | SenderDelivery::Deferred)) => {
                     let deferred = outcome == SenderDelivery::Deferred;
+                    if deferred && ticket.is_queued() {
+                        if let (Some(keep), Some(uid)) = (&self.copy_keeper, self.block_to_uid.get(&d.block_id)) {
+                            keep(d.req, &d.request_id, uid, ticket);
+                        }
+                    }
                     self.delivery_turn = Some(if joins_turn && !deferred { "joined" } else { "started" });
                     tracing::info!(
                         target_agent = %d.req.target_agent,

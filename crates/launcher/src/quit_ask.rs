@@ -13,8 +13,8 @@
 //! before. With a question, "keep running" stops the quit, and so does having no way to show it
 //! while files are unsaved (`agentmux_common::quit_question::goes_unasked`).
 //!
-//! The restart into a new version is not asked here: it has its own question
-//! (`upgrade_restart`), and goes to `host_quit::quit_host` directly.
+//! The restart into a new version is not asked here: srv asks for it only once agents are out of their turns and no file is
+//! unsaved, or the person said to go on without (`update::restart`), and it goes to `host_quit::quit_host` directly.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};

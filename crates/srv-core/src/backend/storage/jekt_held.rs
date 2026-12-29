@@ -169,6 +169,15 @@ fn drop_replaced(conn: &rusqlite::Connection, resend: &str) -> Result<usize, Sto
     Ok(conn.execute("DELETE FROM db_jekt_held WHERE claimed_by = ?1", params![resend_claim(resend)])?)
 }
 
+fn claim_queued_locked(conn: &rusqlite::Connection, request_id: &str, target_uid: &str, now_ms: i64) -> Result<bool, StoreError> {
+    let changed = conn.execute(
+        "UPDATE db_jekt_held SET claimed_at_ms = ?3, claimed_by = 'queued'
+          WHERE request_id = ?1 AND target_uid = ?2 AND read_at_ms = 0",
+        params![request_id, target_uid, now_ms],
+    )?;
+    Ok(changed > 0)
+}
+
 fn row_to_held(row: &Row) -> rusqlite::Result<HeldJekt> {
     Ok(HeldJekt {
         request_id: row.get("request_id")?,
@@ -352,6 +361,15 @@ impl Store {
             let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
             rows.iter().filter_map(|json| owed_in(json)).collect()
         };
+        // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
+        conn.execute_batch(super::jekt_peer_ends::SCHEMA)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
+             SELECT request_id, lower(source_agent), target_agent, 'expired', ?1 FROM db_jekt_held
+              WHERE target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND (hold_reason NOT IN (?2, ?4, ?5) OR expires_at_ms + ?3 <= ?1 OR sender_expires_at_ms <= ?1)",
+            params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+        )?;
         let mut stmt = conn.prepare(
             "DELETE FROM db_jekt_held
               WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
@@ -586,6 +604,18 @@ impl Store {
             params![request_id, now_ms, stale_claim],
         )?;
         Ok(changed > 0)
+    }
+
+    /// Claim the row of a message that waits in its agent's queue, and again while it waits. `false`: there is none.
+    pub fn jekt_held_claim_queued(&self, request_id: &str, target_uid: &str, now_ms: i64) -> Result<bool, StoreError> {
+        claim_queued_locked(&self.conn().lock().unwrap(), request_id, target_uid, now_ms)
+    }
+
+    /// [`Self::jekt_held_insert`] for such a message, claimed in the same step so no replay takes it. `false`: not kept.
+    pub fn jekt_held_insert_queued(&self, held: &HeldJekt, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        insert_locked(&conn, held)?;
+        claim_queued_locked(&conn, &held.request_id, &held.target_uid, now_ms)
     }
 
     /// Give a claim back (the delivery did not happen), so the row can be replayed or read again.

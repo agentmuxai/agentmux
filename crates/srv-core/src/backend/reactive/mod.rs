@@ -27,6 +27,7 @@ pub mod poller;
 pub mod rate_limiter;
 pub mod registry;
 pub mod post_secrets;
+pub mod queued_copy;
 pub mod sanitize;
 pub mod sender;
 pub mod sensitive_audit;

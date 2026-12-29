@@ -2,7 +2,7 @@
 import type { BrowserBookmark } from "./BrowserBookmark";
 
 /**
- * `bookmarks.list` / `bookmarks.set` response — both answer with the full
+ * `bookmarks.list` / `.add` / `.remove` response — each answers with the full
  * list, so they share one type. Was an anonymous `json!({"bookmarks": ..})`
  * before this existed to name it for the RPC bindings generator.
  */

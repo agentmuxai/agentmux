@@ -54,7 +54,13 @@ pub struct Row {
     /// The sending agent has been told how it ended (`gave up`, or expired with no receipt).
     #[serde(default)]
     pub told: bool,
+    /// How it ended, while the sending agent is still to be told ([`owe_note`]).
+    #[serde(default)]
+    pub tell: Option<String>,
 }
+
+/// How long until a row whose sender is still to be told is looked at again.
+const TELL_AGAIN_SECS: i64 = 60;
 
 impl Row {
     /// What a later attempt keeps of the first envelope (section 3), with the number of the attempt about to be made.
@@ -108,7 +114,7 @@ pub fn register(request: &str, caller_uid: &str, msg: &str, wire_text: &str, res
     let Some(expires) = pinned.expires else { return false };
     jekt_receipts::put_in_outbox(msg, expires, resend, 0);
     let Some(state) = jekt_receipts::to_keep(msg) else { return false };
-    let row = Row { state, request: request.to_string(), caller_uid: caller_uid.to_string(), pin_expires: pinned.expires, pin_reply_by: pinned.reply_by, pin_quote: pinned.quote, pin_seq: pinned.seq, pin_chain: pinned.chain, pin_action: pinned.action, told: false };
+    let row = Row { state, request: request.to_string(), caller_uid: caller_uid.to_string(), pin_expires: pinned.expires, pin_reply_by: pinned.reply_by, pin_quote: pinned.quote, pin_seq: pinned.seq, pin_chain: pinned.chain, pin_action: pinned.action, told: false, tell: None };
     keep_in(store, &row, now)
 }
 
@@ -123,8 +129,15 @@ fn keep_in(store: &Store, row: &Row, now: i64) -> bool {
         accepted: row.state.kept.as_ref().is_some_and(|k| k.state == jekt_core::receipt::State::Accepted),
         terminal: row.state.kept.as_ref().is_some_and(|k| k.state.is_terminal()),
     };
-    let ended = entry.terminal || row.told;
-    let (due, ended_at) = if ended { (None, Some(now)) } else { (Some(due_at(&entry, msg)), None) };
+    let owes = row.tell.is_some() && !row.told;
+    let ended = row.told || (entry.terminal && !owes);
+    let (due, ended_at) = if ended {
+        (None, Some(now))
+    } else if owes {
+        (Some(now + TELL_AGAIN_SECS), None)
+    } else {
+        (Some(due_at(&entry, msg)), None)
+    };
     let Ok(json) = serde_json::to_string(row) else { return false };
     store.jekt_outbox_put(msg, due, ended_at, &json, now).is_ok()
 }
@@ -164,6 +177,19 @@ fn postponed_in(store: &Store, row: &Row, until: i64, now: i64) -> bool {
     store.jekt_outbox_put(&row.state.msg, Some(until), None, &json, now).is_ok()
 }
 
+/// The sending agent is to be told `how` `msg` ended and could not be now (it is not here): the row stays and is looked at again.
+pub fn owe_note(msg: &str, how: &str, now: i64) {
+    let Some(store) = STORE.get() else { return };
+    let Some(row) = row_of(msg) else { return };
+    owed_in(store, row, how, now);
+}
+
+fn owed_in(store: &Store, mut row: Row, how: &str, now: i64) -> bool {
+    row.tell = Some(how.to_string());
+    let msg = row.state.msg.clone();
+    keep_in(store, &with_ledger(row, jekt_receipts::to_keep(&msg)), now)
+}
+
 /// Mark `msg` as told to its sender, and ended. The ledger is told too, so the entry stops counting as pending there and may
 /// give way to make room (Jekt 2.1, section 4.8).
 pub fn ended(msg: &str, now: i64) {
@@ -188,9 +214,11 @@ pub fn cancel(from: &str, msg: &str, now: i64) -> Option<jekt_receipts::Status> 
 }
 
 /// `msg` was refused with no receipt to say so (`reason`, when the refusal has one): the ledger says refused, and it is not sent again.
-pub fn refused(msg: &str, reason: Option<&str>, now: i64) {
-    jekt_receipts::refused_here(msg, reason, now);
+/// True when this gave the message its verdict (no receipt had).
+pub fn refused(msg: &str, reason: Option<&str>, now: i64) -> bool {
+    let first = jekt_receipts::refused_here(msg, reason, now);
     changed(msg, now);
+    first
 }
 
 /// The live rows whose attempt or end is due at `now`, at most `limit`.

@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(shared.begin_update().as_deref(), Some("0.60.89"));
         assert!(shared.begin_update().is_none(), "one update at a time");
         let m = shared.menu_entries();
-        assert!(labels(&m).contains(&"Updating to v0.60.89 — waiting for agents".to_string()));
+        assert!(labels(&m).contains(&"Updating to v0.60.89 — waiting to restart".to_string()));
         assert!(!enabled(&m, STOP_HEADLESS), "Stop is disabled while the restart waits");
         assert!(!shared.begin_stop());
         // The status poll confirms the restart is waiting; a later ready (cancelled from the page)
@@ -497,7 +497,7 @@ mod tests {
         // A poll that was in flight before the click still says ready.
         assert!(!shared.apply_update_status(Ok(update_status(Some(("0.60.89", "ready")), true))));
         let m = shared.menu_entries();
-        assert!(labels(&m).contains(&"Updating to v0.60.89 — waiting for agents".to_string()));
+        assert!(labels(&m).contains(&"Updating to v0.60.89 — waiting to restart".to_string()));
         assert!(!enabled(&m, STOP_HEADLESS));
         // After the grace, a ready status releases updating and offers the staged restart again.
         {

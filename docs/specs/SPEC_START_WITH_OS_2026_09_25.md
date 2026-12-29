@@ -128,7 +128,12 @@ rejected after mapping what depends on "main":
 A hidden "main" avoids all of these: the app is exactly as it would be after a normal start, just not
 on screen.
 
-**The first request for a window shows "main"** instead of opening a second, blank one:
+**The other windows of the last session are held the same way.** The restore builds each one and loads its
+page, so its panes and their agents start, and its first reveal is held with "main"'s. While holding, such a
+window is built cold, never taken from the window pool, whose promotion shows a window itself. Bringing a
+window back is not a request for a window: it does not release the hold.
+
+**The first request for a window shows "main"**, and the other held windows with it, instead of opening a second, blank one:
 `open_new_window` (tray *New Window*, a relaunch, the macOS Dock with no visible window) and focusing
 "main" (a notification click, the Dock). If "main" has not finished loading yet, the hold is released
 and its normal load path shows it. Later requests open windows as usual.

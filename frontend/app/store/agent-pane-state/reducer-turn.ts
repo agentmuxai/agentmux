@@ -166,6 +166,13 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
             : command.failed
                 ? "errored"
                 : "completed";
+    // A pass's `session_end` can come after srv has started the next one: srv reports that ahead of the stream. It
+    // says nothing about the pass that runs now, so the phase stays.
+    const ledger = state.turnLedger;
+    const reached = state.streamPass;
+    const behind =
+        outcome === "completed" && phase.kind !== "Done" && ledger?.active === true && reached != null &&
+        (ledger.turnId > reached.turnId || (ledger.turnId === reached.turnId && ledger.passes > reached.passes));
     const finishedAt = phase.kind === "Done"
         ? phase.finishedAt
         : nowMs;
@@ -179,11 +186,7 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
             currentToolArg: null,
             turnTokens: null,
             activity: settledActivity(state.activity),
-            turnPhase: {
-                kind: "Done",
-                outcome,
-                finishedAt,
-            },
+            turnPhase: behind ? phase : { kind: "Done", outcome, finishedAt },
             // reagent P1 on PR #2378: the turn ending (however it
             // ended) means whatever compaction was in flight is
             // moot — a CompactionBoundary for it, if it ever
@@ -207,8 +210,11 @@ export function onTurnEnd(state: AgentPaneState, command: Extract<AgentPaneComma
 // `result` and before the next turn's calls, so clearing here never
 // drops tokens a coming TurnEnd needs.
 export function onStreamSessionStarted(state: AgentPaneState): ReducerResult {
-    if (state.turnTokens == null) return { state, events: [] };
-    return { state: { ...state, turnTokens: null }, events: [] };
+    const l = state.turnLedger;
+    const streamPass = l ? { turnId: l.turnId, passes: l.passes } : null;
+    const moved = streamPass?.turnId !== state.streamPass?.turnId || streamPass?.passes !== state.streamPass?.passes;
+    if (state.turnTokens == null && !moved) return { state, events: [] };
+    return { state: { ...state, turnTokens: null, streamPass }, events: [] };
 }
 
 /** `TurnReset`. */

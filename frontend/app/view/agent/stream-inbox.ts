@@ -19,7 +19,7 @@
 
 import { batch } from "solid-js";
 import { createHidingStreamFlushQueue } from "./hiding-stream-flush-queue";
-import type { StreamFlushQueue } from "./stream-flush-queue";
+import type { RowHolder, StreamFlushQueue } from "./stream-flush-queue";
 import { paneFlushRate } from "./stream-flush-rate";
 import { cancelStreamFlush, requestStreamFlush, type FlushRate } from "./stream-scheduler";
 
@@ -62,11 +62,20 @@ export function withInboxFirst(queue: StreamFlushQueue, handOnKept: () => void):
     };
 }
 
+/** The pane's flush queue, which can also place the transcript records the pane is still keeping. */
+export type PaneQueue = StreamFlushQueue & {
+    /** Places them now: what the inbox keeps, then what the cursor holds. */
+    placeWaiting?(): void;
+};
+
 /** What `createPaneInbox` hands the hook: the pane's flush queue (chunks hand the inbox on first) and the subscription. */
 interface PaneInbox<T> {
-    queue: StreamFlushQueue;
-    /** Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. Returns the teardown. */
-    subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void): () => void;
+    queue: PaneQueue;
+    /**
+     * Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. `cursor` is what may hold
+     * them back after that (a hidden pane's). Returns the teardown.
+     */
+    subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void, cursor?: RowHolder): () => void;
 }
 
 /**
@@ -75,11 +84,24 @@ interface PaneInbox<T> {
  */
 export function createPaneInbox<T>(blockId: string, rawQueue: StreamFlushQueue, hide: () => boolean): PaneInbox<T> {
     let inbox: StreamInbox<T> | undefined;
-    const queue = createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide);
+    let held: RowHolder | undefined;
+    const queue: PaneQueue = {
+        ...createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide),
+        placeWaiting: () => {
+            inbox?.flushNow();
+            held?.release();
+        },
+    };
     return {
         queue,
-        subscribe(subject, deliver) {
-            inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), () => rawQueue.flushNow());
+        subscribe(subject, deliver, cursor) {
+            held = cursor;
+            if (cursor) rawQueue.holdLinesFor?.(cursor);
+            // While the cursor holds what was handed on, nothing new is parsed: the queue keeps its slow slot.
+            const landParsed = () => {
+                if (!held?.busy()) rawQueue.flushNow();
+            };
+            inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), landParsed);
             const mine = inbox;
             const subscription = subject.subscribe((msg) => mine.push(msg));
             return () => {

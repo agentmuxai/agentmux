@@ -9,6 +9,7 @@
  * stand-ins, and one made while offline is never answered, as a call still queued in the page that a reload ends.
  */
 
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import { createRoot } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -36,7 +37,7 @@ vi.mock("@/app/store/rpc-api", () => ({
                 hub.drafts.set(d.agent_id, d.text);
                 if (hub.loseAnswer) {
                     hub.loseAnswer = false;
-                    throw new Error("EC-LOST: the connection to AgentMux closed before the answer came");
+                    throw new Error(CONNECTION_LOST);
                 }
             }
             let files = hub.files.get(d.agent_id) ?? [];
@@ -63,7 +64,7 @@ vi.mock("@/app/store/mos", async (original) => ({
 const BLOCK = "left-for-good";
 let meta: Record<string, unknown> = {};
 const file = { id: "f1", name: "plan.md" };
-const CUT = "EC-LOST: the connection to AgentMux closed before the answer came";
+const CUT = CONNECTION_LOST;
 
 /** The modules of one page. A second call, after `vi.resetModules`, is the page after a reload. */
 async function page() {

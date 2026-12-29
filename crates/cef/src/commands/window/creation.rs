@@ -274,6 +274,12 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     if crate::start_hidden::release_for_request(state, "open_new_window") {
         return Ok(serde_json::json!(crate::start_hidden::HELD_LABEL));
     }
+    open_new_window_now(state, args)
+}
+
+/// [`open_new_window`] without releasing a login start's hold: AgentMux bringing back a window of the last
+/// session is not the person asking for a window.
+pub(super) fn open_new_window_now(state: &Arc<AppState>, args: &serde_json::Value) -> Result<serde_json::Value, String> {
     let initial_view = args
         .get("initial_view")
         .and_then(|v| v.as_str())
@@ -324,16 +330,22 @@ pub fn open_new_window(state: &Arc<AppState>, args: &serde_json::Value) -> Resul
     );
     #[cfg(not(target_os = "windows"))]
     let (pos_x, pos_y) = new_window_origin(win_w, win_h, None);
-    if let Some(label) = crate::commands::window_pool::promote_pool_window_for_new_window(
-        state,
-        pos_x,
-        pos_y,
-        win_w,
-        win_h,
-        initial_view.clone(),
-        initial_meta.clone(),
-        workspace_id.as_deref(),
-    ) {
+    // A pool window is shown by its promotion, past the hold: while a login start holds "main", the window a
+    // session restore brings back is built cold, so its first reveal can be held too (`crate::start_hidden`).
+    let warm = !state.start_hidden.is_holding();
+    let promoted = warm.then(|| {
+        crate::commands::window_pool::promote_pool_window_for_new_window(
+            state,
+            pos_x,
+            pos_y,
+            win_w,
+            win_h,
+            initial_view.clone(),
+            initial_meta.clone(),
+            workspace_id.as_deref(),
+        )
+    });
+    if let Some(label) = promoted.flatten() {
         tracing::info!(
             target: "pool:new-window",
             label = %label,
@@ -493,6 +505,8 @@ pub(crate) fn open_window_with_kind(
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());
+    // Reopened at a login start, which holds "main": held with it.
+    state.start_hidden.hold_if_reopened(&label, reproject_of);
     // Windows places in pixels (`placement`): an `explicit_rect` there is a window's row or a tray panel's rect.
     #[cfg(target_os = "windows")]
     let explicit_rect = super::placement::for_new_window(&label, explicit_rect);

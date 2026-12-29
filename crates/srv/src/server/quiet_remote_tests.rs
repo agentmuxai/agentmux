@@ -136,7 +136,8 @@ fn host(label: &str) -> (tempfile::TempDir, std::sync::Arc<crate::backend::stora
 
 /// The receiving half end to end, in one process: a note signed by a machine that was never heard from, whose sender key
 /// is vouched for by an install this machine trusts, is pinned at first contact, taken, and held for the lead as a block
-/// with its own marker. A copy of it is refused, and an ordinary jekt from the same machine is not touched.
+/// with its own marker. A copy of it is answered as delivered and not taken again, and an ordinary jekt from the same machine is not
+/// touched.
 #[tokio::test]
 async fn a_signed_note_from_a_new_machine_is_taken_through_first_contact_with_its_certificate() {
     use agentmux_common::jekt_sign::{generate_lan_keypair, WanKeyRecord};
@@ -179,12 +180,12 @@ async fn a_signed_note_from_a_new_machine_is_taken_through_first_contact_with_it
     assert!(turn.contains("Your agent Wren (on stockroom) has been quiet for 35 min on #48288. It is idle."), "{turn}");
     assert!(!turn.contains("[AgentMux]") && !turn.contains("AGENTMUX-QUOTED"), "{turn}");
 
-    // The same signed note again is a copy: it no longer verifies, and nothing is held.
+    // The same signed note again, by the way a message from a paired machine comes in: it is a copy, answered before it is read as a
+    // note, and nothing more is held.
     let mut copy = signed("e2e-note-1", &Note::new("Wren", false, 35, &[48288], "waiting on the build").wire());
-    super::super::reactive::verify_lan_signature(&state, &mut copy).await;
-    let mut claim = replay::reserve(&mut copy, now);
-    let refused = intercept_among(&state, &copy, &mut claim, peers.clone()).await.expect("answered");
-    assert_eq!(refused["success"], false, "{refused}");
+    copy.lan_origin = crate::server::lan_gate::test_support::origin(&state);
+    let again = super::super::reactive::deliver(&state, crate::server::ReactiveAuthVia::LanKey, "", copy).await;
+    assert_eq!((again["success"].as_bool(), again["duplicate"].as_bool()), (Some(true), Some(true)), "{again}");
     assert_eq!(crate::backend::reactive::held_notes::attach(block, "again").0.matches("[BULLETIN:").count(), 1, "still the one note, not two");
 
     // An ordinary jekt from the same machine's key is not a quiet note: it goes on as any jekt does.

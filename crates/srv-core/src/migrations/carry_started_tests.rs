@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::carry_forward::{from_previous_version, make_provisional, mark_prepared, never_ran, source_for, UNFINISHED_FILE};
+use super::super::carry_forward::{confirm_copy, from_previous_version, make_provisional, mark_prepared, never_ran, source_for, UNFINISHED_FILE};
 use super::*;
 
 const OLD: &str = "0.60.41";
@@ -66,6 +66,8 @@ fn a_prepared_copy_that_never_ran_is_made_again_after_the_person_went_back() {
     assert!(new.with_file_name("db.unfinished").exists() && !new.with_file_name("db.removed").exists(), "one is kept");
 
     start(root.path(), NEW, 180_000);
+    assert!(journal.exists(), "nor does it lose it while the update can still be undone");
+    confirm_copy(new.parent().unwrap());
     assert!(!journal.exists() && new.with_file_name("move-journals").join("agent-1.json").exists(), "now it is in one place");
 }
 
@@ -79,6 +81,68 @@ fn a_prepared_copy_is_opened_as_it_is_while_nobody_went_back() {
     assert_eq!(from_previous_version(&new, NEW), None, "a second try without going back copies nothing again");
 }
 
+/// Gives every database in `db` the time `ago` before now.
+fn written(db: &Path, ago: Duration) {
+    for entry in std::fs::read_dir(db).unwrap().map(|e| e.unwrap().path()) {
+        if entry.to_string_lossy().contains(".db") {
+            std::fs::OpenOptions::new().write(true).open(entry).unwrap().set_modified(SystemTime::now() - ago).unwrap();
+        }
+    }
+}
+
+/// The older AgentMux stayed open the whole time, so it has no new start to tell of.
+#[test]
+fn a_prepared_copy_that_never_ran_is_made_again_after_the_older_version_worked_on() {
+    let root = tempfile::tempdir().unwrap();
+    let new = updated(root.path());
+    work(root.path(), OLD, "work since");
+    assert!(source_for(&new, NEW).is_none(), "the start right after preparing takes the copy, though the older version still writes");
+
+    written(&new, Duration::from_secs(600));
+    assert!(from_previous_version(&new, NEW).is_some());
+    assert_eq!(held(&new), "work since");
+    mark_prepared(new.parent().unwrap());
+
+    // Nothing written since: the copy stays, however old it is.
+    written(&new, Duration::from_secs(600));
+    written(&db_dir(root.path(), OLD), Duration::from_secs(600));
+    assert!(source_for(&new, NEW).is_none());
+
+    // Once it has started the older version's writes no longer count, only its start.
+    start(root.path(), NEW, 0);
+    work(root.path(), OLD, "both are open");
+    assert!(source_for(&new, NEW).is_none());
+}
+
+#[test]
+fn a_version_that_came_up_and_was_undone_soon_opens_the_work_done_since_and_keeps_its_own_aside() {
+    let root = tempfile::tempdir().unwrap();
+    let new = updated(root.path());
+    start(root.path(), NEW, 0);
+    work(root.path(), NEW, "five minutes in the new version");
+
+    start(root.path(), OLD, 60_000);
+    work(root.path(), OLD, "a week in the older version");
+    assert!(from_previous_version(&new, NEW).is_some());
+    assert_eq!(held(&new), "a week in the older version");
+    assert_eq!(held(&new.with_file_name("db.undone")), "five minutes in the new version");
+}
+
+/// Many short runs count as one long one, or a single look at the older version would replace weeks of work.
+#[test]
+fn a_desktop_that_first_started_over_a_day_ago_is_confirmed_at_its_next_start() {
+    let root = tempfile::tempdir().unwrap();
+    let new = updated(root.path());
+    let data = new.parent().unwrap();
+    assert_eq!(confirm_after(data, false), CONFIRM_AFTER, "not started yet");
+    start(root.path(), NEW, 0);
+    assert_eq!(confirm_after(data, false), CONFIRM_AFTER);
+    let mark = std::fs::OpenOptions::new().write(true).open(new.join(PROVISIONAL_FILE)).unwrap();
+    mark.set_modified(SystemTime::now() - SETTLED_AFTER).unwrap();
+    assert_eq!(confirm_after(data, false), Duration::ZERO);
+    assert_eq!(confirm_after(data, true), CONFIRM_AFTER, "a Headless serves its ten minutes");
+}
+
 #[test]
 fn a_version_that_came_up_keeps_its_own_data() {
     let root = tempfile::tempdir().unwrap();
@@ -86,9 +150,10 @@ fn a_version_that_came_up_keeps_its_own_data() {
     start(root.path(), NEW, 0);
     work(root.path(), NEW, "work in the new version");
 
-    // Closed and started again, and once more after a day in the older version.
+    // Closed and started again, and, once it has served, after a day in the older version.
     assert_eq!(from_previous_version(&new, NEW), None);
     start(root.path(), NEW, 60_000);
+    confirm_copy(new.parent().unwrap());
     work(root.path(), OLD, "a day in the older version");
     start(root.path(), OLD, 120_000);
     assert_eq!(from_previous_version(&new, NEW), None);
@@ -107,6 +172,7 @@ fn a_version_that_came_up_keeps_its_own_data_when_the_mark_cannot_be_removed() {
     start(root.path(), NEW, 0);
     work(root.path(), NEW, "work in the new version");
     assert!(new.join(NOT_STARTED_FILE).exists());
+    confirm_copy(new.parent().unwrap());
     start(root.path(), OLD, 60_000);
 
     assert!(!never_started(&new));
