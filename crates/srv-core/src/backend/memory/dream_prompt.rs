@@ -18,7 +18,7 @@
 //! - the size of the prompt is counted at the measured rate of memory text (`BYTES_PER_TOKEN_TENTHS`), so the cap is a
 //!   count of real tokens, not a guess that a pass then overruns.
 
-use crate::backend::move_in::secrets::scrub;
+use crate::backend::move_in::secrets::{scan, scrub};
 use super::dream_index;
 use super::dream_proposal::{can_be_changed, label, MemoryFile, Source};
 use super::pollination_give::Target;
@@ -360,6 +360,28 @@ fn carry_sessions(sessions: &[Source], mark: &str, budget: u64, bytes_per_token_
     (kept, used)
 }
 
+/// Whether a text holds what looks like a credential: a value Move in would ask a Vault entry for, or a password written
+/// alone after its name. A line of prose or a setting that only names one (`max_tokens: 4096`, `Credentials: GitHub`,
+/// `token::Kind`) is not one, and a note is not left out for it.
+fn holds_a_secret(text: &str) -> bool {
+    // After a name, only a value with a digit in it: a capital inside a word is a product or a type name.
+    let found = scan(text).iter().any(|f| f.shape != "key-value" || f.value.chars().any(|c| c.is_ascii_digit()));
+    found || text.lines().any(is_a_bare_password)
+}
+
+/// A line that ends in one word after a password's name: a password too plain for the scan to tell from prose.
+fn is_a_bare_password(line: &str) -> bool {
+    const MARKS: [char; 5] = ['`', '"', '\'', '*', ' '];
+    line.split_once([':', '=']).is_some_and(|(name, value)| {
+        let name = name.to_ascii_lowercase();
+        let value = value.trim().trim_matches(MARKS);
+        ["password", "passwd", "pwd"].iter().any(|p| name.trim_end_matches(MARKS).ends_with(p))
+            && value.chars().count() >= 4
+            && !value.contains(char::is_whitespace)
+            && !value.starts_with(['$', '<', '{', '%', '[', ':'])
+    })
+}
+
 /// The notes a pass may read, and what it says of the others. A note no change could be applied to is not read, and nor is one
 /// that looks like it holds a secret: it is left out whole, since a scrubbed copy could be written back over the real text.
 fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
@@ -368,7 +390,7 @@ fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
     for f in files {
         if !can_be_changed(&f.name) {
             left.push(format!("file omitted: {} (its name is not one AgentMux writes)", f.name));
-        } else if scrub(&f.text).1 {
+        } else if holds_a_secret(&f.text) {
             left.push(format!("file omitted: {} (it looks like it holds a secret)", f.name));
         } else {
             read.push(f);
@@ -384,7 +406,7 @@ fn sendable<'a>(offers: &[Offered<'a>]) -> (Vec<Offered<'a>>, Vec<String>) {
     let mut left = Vec::new();
     for o in offers {
         let text = source_text(o);
-        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| scrub(t).1) {
+        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| holds_a_secret(t)) {
             left.push(format!("offer omitted: {} (it looks like it holds a secret)", o.id));
         } else {
             send.push(*o);

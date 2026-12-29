@@ -384,3 +384,22 @@ fn line_endings_alone_are_no_secret() {
     assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["crlf.md", "blank.md"], "{:?}", b.caps_hit);
     assert!(!b.prompt.contains(&token), "{}", b.prompt);
 }
+
+#[test]
+fn a_line_that_only_names_a_credential_leaves_its_note_in() {
+    let files = [
+        file("limits.md", "h0", "max_tokens: 4096\n## Credentials: brokered per use\nSee token::Kind.\ntoken: TokenKind\nCredentials: GitHub App\n"),
+        file("rules.md", "h1", "Passwords: never typed by an agent.\nSecret store: ask the lead.\nsecret = $DEPLOY_SECRET\n"),
+    ];
+    let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+    assert_eq!(b.included.len(), 2, "{:?}", b.caps_hit);
+}
+
+#[test]
+fn a_value_written_after_a_credentials_name_leaves_its_note_out() {
+    for held in ["password: hunter2", "**Password:** `correcthorse`", "db_password=84219377", "api_key: q7Rm2xLp9Tz4", "Authorization: Bearer abcDEF123456"] {
+        let files = [file("keys.md", "h0", &format!("# Keys\n{held}\n")), file("tests.md", "h1", "Never run two builds.\n")];
+        let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+        assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["tests.md"], "{held}");
+    }
+}
