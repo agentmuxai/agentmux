@@ -104,14 +104,10 @@ async fn a_memory_changed_since_the_last_pass_is_found_by_its_versions_and_not_b
     assert!(!memory_changed(&state, "a-empty").unwrap(), "no memory at all, nothing to read");
 }
 
-/// A pass of `agent` that rewrote `a.md` from `A` to `A2` and was applied, at times long before any version's.
-fn rewrote(state: &AppState, id: &str, agent: &str) -> String {
-    let op_id = format!("{id}-o1");
-    state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, trigger::PERSON, 1)).unwrap();
-    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
-    assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::READY, "", "", 1).unwrap());
+/// Give the pass `id` a change to decide: a waiting pass with none is settled, not waited for.
+fn give_a_change(state: &AppState, id: &str, op_id: &str) {
     let rewrite = DreamOp {
-        id: op_id.clone(),
+        id: op_id.into(),
         dream_id: id.into(),
         seq: 0,
         op: op::REWRITE.into(),
@@ -127,6 +123,15 @@ fn rewrote(state: &AppState, id: &str, agent: &str) -> String {
         merged_bases: "[]".into(),
     };
     state.id_store.dream_ops_insert(id, &[rewrite]).unwrap();
+}
+
+/// A pass of `agent` that rewrote `a.md` from `A` to `A2` and was applied, at times long before any version's.
+fn rewrote(state: &AppState, id: &str, agent: &str) -> String {
+    let op_id = format!("{id}-o1");
+    state.id_store.dream_insert(&Dream::queued(id, memory_kind::PERSONAL, agent, trigger::PERSON, 1)).unwrap();
+    assert!(state.id_store.dream_move(id, dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
+    assert!(state.id_store.dream_move(id, dstate::RUNNING, dstate::READY, "", "", 1).unwrap());
+    give_a_change(state, id, &op_id);
     assert_eq!(dream_apply_impl(state, id, trigger::PERSON, 2).unwrap(), Ran::Done { steps: 1 });
     op_id
 }
@@ -330,6 +335,7 @@ async fn the_nightly_sweep_skips_an_unchanged_memory_and_one_waiting_for_a_perso
     state.id_store.dream_insert(&Dream::queued("p-wait", memory_kind::PERSONAL, "a-waiting", trigger::PERSON, 1)).unwrap();
     assert!(state.id_store.dream_move("p-wait", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
     assert!(state.id_store.dream_move("p-wait", dstate::RUNNING, dstate::READY, "", "", 2).unwrap());
+    give_a_change(&state, "p-wait", "p-wait-o1");
 
     assert_eq!(queue_nightly_at(&state, NOW, night()), 0);
     assert_eq!(open_dreams(&state, "a-quiet"), 1, "only the pass that was already there");
@@ -353,6 +359,7 @@ async fn a_compaction_queues_no_pass_while_one_waits_for_the_person() {
     state.id_store.dream_insert(&Dream::queued("d-ready", memory_kind::PERSONAL, "a-compact", trigger::NIGHTLY, 1)).unwrap();
     assert!(state.id_store.dream_move("d-ready", dstate::QUEUED, dstate::RUNNING, "", "", 1).unwrap());
     assert!(state.id_store.dream_move("d-ready", dstate::RUNNING, dstate::READY, "", "", 2).unwrap());
+    give_a_change(&state, "d-ready", "d-ready-o1");
     assert!(memory_changed(&state, "a-compact").unwrap());
     on_compaction(&state, "a-compact", NOW);
     assert_eq!(open_dreams(&state, "a-compact"), 1, "the waiting pass is the person's to decide first");
@@ -394,6 +401,7 @@ async fn a_nightly_tidy_pass_waits_for_an_entry_to_change_and_for_a_person_to_de
     state.id_store.dream_insert(&Dream::queued("g-old", memory_kind::GLOBAL, GLOBAL_ID, trigger::NIGHTLY, NOW - day)).unwrap();
     assert!(state.id_store.dream_move("g-old", dstate::QUEUED, dstate::RUNNING, "", "", NOW - day).unwrap());
     assert!(state.id_store.dream_move("g-old", dstate::RUNNING, dstate::READY, "", "", NOW - day + 60_000).unwrap());
+    give_a_change(&state, "g-old", "g-old-o1");
     assert!(!queue_nightly_global(&state, NOW, night()), "a pass that waits for a person stands in the way of another");
     assert!(state.id_store.dream_move("g-old", dstate::READY, dstate::REJECTED, "", "person", NOW - day + 120_000).unwrap());
     assert!(!queue_nightly_global(&state, NOW, night()), "no entry was written since the last pass was decided");
