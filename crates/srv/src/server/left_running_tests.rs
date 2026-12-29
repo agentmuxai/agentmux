@@ -38,6 +38,18 @@ fn the_call_an_agent_waits_for_is_none_of_its_programs() {
     assert_eq!(left.others, ["vite"], "its starter is gone; cargo is what the turn waits for");
 }
 
+/// On macOS and Linux the shell that starts a call becomes the wrapper, which is then right under the agent's CLI.
+#[test]
+fn a_call_whose_shell_became_the_wrapper_is_counted_once() {
+    let call = |pid| vec![process(pid, CLI, "agentmux-bashwrap"), process(pid + 1, pid, "bash"), process(pid + 2, pid + 1, "sleep")];
+    let started = |members| crate::backend::process_tracker::agent_started(members, &HashSet::from([CLI]));
+    let members = started([vec![process(CLI, 1, "claude")], call(20), call(30)].concat());
+    for (task, what) in [(task("dev server", Some(20)), "with its process id"), (task("dev server", None), "without one")] {
+        let left = sorted(&members, &[task], true);
+        assert_eq!((left.calls, left.others), (vec!["dev server".to_string()], vec![]), "{what}; the other is what the turn waits for");
+    }
+}
+
 #[test]
 fn a_task_without_a_process_id_is_one_of_the_calls_that_run() {
     let moved = [task("long build", None)];
