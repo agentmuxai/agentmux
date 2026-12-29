@@ -769,6 +769,23 @@ describe("a rejected API key", () => {
         expect(rejectedKeyOf(refused)).toEqual({ name: "Demo key", service: "Anthropic" });
     });
 
+    it("offers Try again only where a turn was refused, not where the key is marked invalid", () => {
+        const refused = facts({ verdict: "active", failure: { code: "auth", title: "Authentication failed", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        expect(resolveUnavailable(refused)?.secondaries).toContain("try_key");
+        const marked = resolveUnavailable(facts({ runtime: { state: "signed_out" }, account: keyed("anthropic") }));
+        expect(marked?.secondaries).not.toContain("try_key");
+    });
+
+    it("does not call a good key rejected when nothing was found to sign in with, or the key could not be read", () => {
+        const notSignedIn = facts({ verdict: "active", failure: { code: "auth", title: "Not signed in", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        // The key route answers 503 for a key it cannot read (a locked keyring): the provider refused nothing.
+        const unreadable = facts({ runtime: { state: "signed_out" }, account: keyed("anthropic", "valid") });
+        for (const f of [notSignedIn, unreadable]) {
+            expect(rejectedKeyOf(f)).toBeNull();
+            expect(resolveUnavailable(f)?.title).not.toBe("Key rejected");
+        }
+    });
+
     it("keeps a signed-out sign-in's own words", () => {
         const oauth = facts({ runtime: { state: "signed_out" }, account: { linked: true, label: "a@example.invalid", status: "valid" } });
         expect(resolveUnavailable(oauth)?.title).toBe("Signed out");

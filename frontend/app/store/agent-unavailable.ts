@@ -65,6 +65,20 @@ export const NOT_SIGNED_IN_TITLE = "Not signed in";
 export const NO_ACCOUNT_LINKED_TITLE = "No account linked";
 
 /**
+ * Whether the provider refused this API key: its account is marked so, or a turn was refused on it. The one rule for every
+ * surface that says "rejected". A signed-out agent for another reason (no sign-in found, a key that could not be read) is
+ * not one: the person would replace a good key.
+ */
+export function keyWasRefused(
+    accountStatus: string | undefined,
+    failure: { code?: unknown; title?: unknown; turnAttempted?: boolean } | null | undefined
+): boolean {
+    if (accountStatus === "invalid" || accountStatus === "expired") return true;
+    if (failure?.code !== "auth" || failure.turnAttempted === false) return false;
+    return failure.title !== NOT_SIGNED_IN_TITLE && failure.title !== NO_ACCOUNT_LINKED_TITLE;
+}
+
+/**
  * Why the agent can't start a turn, or `null` when it can. A turn in flight wins: it is
  * evidence the agent can work. A usage limit counts until its reset passes (with no
  * reset known, until something clears the failure); a refused sign-in counts until

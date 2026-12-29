@@ -854,6 +854,47 @@ describe("useAgentUnavailable", () => {
         expect(c.result().rejectedKey()).toEqual({ name: "Demo key", service: "Anthropic" });
     });
 
+    it("Try again takes a refused turn's failure off the pane, so the next message goes", async () => {
+        const dispatched: string[] = [];
+        const [failure, setFailure] = createSignal<unknown>(null);
+        const key = { id: "acct-k", name: "Demo key", display_name: "", kind: "api_key", provider: "anthropic", status: "valid" };
+        const c = mount({
+            paneModel: {
+                state: {
+                    get failure() {
+                        return failure();
+                    },
+                    turnPhase: { kind: "Idle" },
+                },
+                document: () => [],
+                dispatchPane: (command: { type: string }) => {
+                    dispatched.push(command.type);
+                    if (command.type === "FailureCleared") setFailure(null);
+                },
+            },
+            account: {
+                currentAccount: () => key,
+                switchCandidates: () => [],
+                bindCandidates: () => [],
+                switchToAccount: () => {},
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+                authEmail: () => undefined,
+            },
+        });
+        setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Authentication failed", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().rejectedKey()).not.toBeNull();
+        const again = c.result().view()!.actions.find((a) => a.id === "try_key")!;
+        expect(again.label).toBe("Try again");
+        again.onClick(new MouseEvent("click"));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(dispatched).toContain("FailureCleared");
+        expect(c.result().rejectedKey()).toBeNull();
+    });
+
     it("gives a held message back to the box when the Signed out panel is dismissed", async () => {
         const box: string[] = [];
         const unregister = registerComposerRestore("b1", (text) => box.push(text));

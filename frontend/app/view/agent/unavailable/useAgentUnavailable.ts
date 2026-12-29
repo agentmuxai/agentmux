@@ -25,6 +25,7 @@ import { workingFromPhase } from "@/app/store/agent-pane-state/types";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { clearFailure } from "../failure/failure-writer";
 import { openConnectors } from "@/app/store/section-panes";
 import { openViewForPerson } from "@/app/deeplinks/open-view";
 import { copyErrorReport } from "@/app/errors/CopyErrorButton";
@@ -136,6 +137,21 @@ export interface UseAgentUnavailableResult {
     absorbedRow: () => boolean;
     /** The rejected API key that stops this pane, dismissed panel or not. */
     rejectedKey: () => { name: string; service: string } | null;
+}
+
+/**
+ * The key may work again (the provider had a fault, or it was switched back on there): the refusal is taken off the pane,
+ * stored and shown, so the next message goes. If the provider still refuses it, the panel comes back.
+ */
+async function tryKeyAgain(opts: UseAgentUnavailableOptions): Promise<void> {
+    opts.log("auth", "Try again: the refused key's failure is cleared, the next message goes");
+    try {
+        await setBlockMeta(opts.blockId, { "agent:last_failure": null });
+    } catch (e: unknown) {
+        opts.log("auth", `the refusal could not be cleared: ${e instanceof Error ? e.message : String(e)}`);
+        return;
+    }
+    clearFailure(opts.paneModel, { reason: "retried", onlyCode: "auth" });
 }
 
 /** Whether the in-app sign-in can add an account for this agent's provider. */
@@ -504,6 +520,9 @@ function actOn(
         case "start":
         case "try_again":
             acts.startAgent();
+            return;
+        case "try_key":
+            void tryKeyAgain(opts);
             return;
         case "sign_in":
         case "sign_in_again":

@@ -21,7 +21,7 @@ import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
 import { t } from "@/app/i18n/i18n";
 import { keyServiceLabel } from "../flows/login-key-label";
-import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute } from "@/app/store/agent-unavailable";
+import { NO_ACCOUNT_LINKED_TITLE, NOT_SIGNED_IN_TITLE, ROUTE_CREDITS_TITLE, formatResetTime, isUnusableRoute, keyWasRefused } from "@/app/store/agent-unavailable";
 import { inLabel, type FailureVerdict } from "../failure/failure-verdict";
 import type { HeldInput } from "../offline/offline-input";
 import { refusesNothing } from "../spend-stopped";
@@ -59,6 +59,7 @@ export type UnavailableActionId =
     | "unlock_keyring"
     | "start"
     | "try_again"
+    | "try_key"
     | "sign_in"
     | "sign_in_again"
     | "sign_in_terminal"
@@ -237,6 +238,7 @@ export const ACTION_LABEL_KEY: Record<UnavailableActionId, string> = {
     unlock_keyring: "muxbusDelivery.unlock",
     start: "unavailable.action.start",
     try_again: "unavailable.action.tryAgain",
+    try_key: "unavailable.action.tryAgain",
     sign_in: "unavailable.action.signIn",
     sign_in_again: "unavailable.action.signInAgain",
     sign_in_terminal: "unavailable.action.signInWithTerminal",
@@ -319,10 +321,12 @@ function notStarted(f: UnavailableFacts): boolean {
 
 /** The account is an API key the provider refused: marked so, or refused on a turn. A key is replaced, never signed in again. */
 function keyRejected(kind: UnavailableKind, f: UnavailableFacts): boolean {
-    if (!f.account?.keyService) return false;
-    if (kind === "sign_in_expired") return true;
-    return kind === "signed_out" && f.failure?.code === "auth" && !nothingRefused(f.failure);
+    if (!f.account?.keyService || (kind !== "sign_in_expired" && kind !== "signed_out")) return false;
+    return keyWasRefused(f.account.status, f.verdict === "active" ? f.failure : null);
 }
+
+/** Only a turn was refused: the account still reads good, so the key may work again without being pasted anew. */
+const refusedOnATurnOnly = (f: UnavailableFacts): boolean => f.account?.status !== "invalid" && f.account?.status !== "expired";
 
 /** Who issued the key, as a person says it ("Anthropic"), never the harness that runs on it. */
 const keyIssuer = (f: UnavailableFacts): string => keyServiceLabel(f.account?.keyService ?? "");
@@ -493,8 +497,8 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
             sigil: "🔑",
             title: t("unavailable.title.keyRejected"),
             primary: "open_accounts",
-            secondaries: [...useAccount, "details", "dismiss"],
-            detail: t("unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
+            secondaries: [...useAccount, ...(refusedOnATurnOnly(f) ? (["try_key"] as UnavailableActionId[]) : []), "details", "dismiss"],
+            detail: t(refusedOnATurnOnly(f) ? "unavailable.detail.keyRefused" : "unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
             codeLine: codeLineOf(failure),
             dismissible: true,
             dismissKey: `key_rejected:${failure?.at ?? ""}`,

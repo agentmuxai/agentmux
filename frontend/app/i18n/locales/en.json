@@ -763,6 +763,7 @@
     "unavailable.sentence.thisRoute": "its route",
     "unavailable.detail.noAccount": "Sign in to this agent's provider to give it an account. A new account is added in Connectors, on Accounts; an existing one can be used from the panel.",
     "unavailable.detail.signInExpired": "The stored sign-in was refused when it was refreshed. Sign in again to renew it; until then this agent cannot start work.",
+    "unavailable.detail.keyRefused": "{{provider}} refused this account's API key. Replace it in Connectors, or, if the key works again, choose Try again.",
     "unavailable.detail.keyRejected": "{{provider}} refused this account's API key. Replace it in Connectors; until then this agent cannot start work.",
     "unavailable.detail.notSignedIn": "The account this agent uses isn't signed in. Sign in again, or use another signed-in account.",
     "unavailable.detail.signedOut": "The provider refused the sign-in this agent was using. Sign in again, or use another signed-in account.",
