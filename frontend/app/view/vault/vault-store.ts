@@ -893,12 +893,18 @@ async function readDeepSeekKeyRequests(): Promise<VaultRequest[]> {
 export const declineRequest = (requestId: string) =>
     vaultAvailable() ? call<unknown>("decline_request", { request_id: requestId }) : declineDeepSeekRequest(requestId);
 
-/** Whether two requests come from the same agent: ids and names compare without case. */
-export const sameAgent = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+/** Who asked: the agent's permanent id, and the name a person reads. */
+export type Asker = { agent: string; agent_uid: string };
 
-/** How many of `agent`'s requests wait: its uses of entries and its asks for new ones. */
-export const pendingFrom = (agent: string) =>
-    vaultUses().filter((u) => sameAgent(u.agent, agent)).length + vaultRequests().filter((r) => sameAgent(r.agent, agent)).length;
+/** The same for every request of one agent: its permanent id, never its name, which two agents can share. A request
+ *  with no id (nothing verified who asked, or a drone) goes with the others of its name that have none, case aside. */
+export const askerKey = (r: Asker) => (r.agent_uid ? `uid:${r.agent_uid}` : `name:${r.agent.toLowerCase()}`);
+
+const usesOf = (key: string) => vaultUses().filter((u) => askerKey(u) === key);
+const asksOf = (key: string) => vaultRequests().filter((r) => askerKey(r) === key);
+
+/** How many requests of the agent that asked `of` wait: its uses of entries and its asks for new ones. */
+export const pendingFrom = (of: Asker) => usesOf(askerKey(of)).length + asksOf(askerKey(of)).length;
 
 /** What a Deny that did not get through says. Only a use with a countdown may still go ahead: one that waits for a
  *  yes never does by itself, and an ask for a new entry has nothing to run. */
@@ -931,11 +937,8 @@ export async function denyAsks(
 
 /** Denies every use `agent` waits on and declines every entry it asked for
  *  (docs/specs/SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md §7). */
-export async function denyAllFrom(agent: string): Promise<void> {
-    const lost = await denyAsks(
-        vaultUses().filter((u) => sameAgent(u.agent, agent)),
-        vaultRequests().filter((r) => sameAgent(r.agent, agent))
-    );
+export async function denyAllFrom(of: Asker): Promise<void> {
+    const lost = await denyAsks(usesOf(askerKey(of)), asksOf(askerKey(of)));
     if (!lost) return;
     const why = isNoAnswer(lost.reason) ? denyLostLine(lost.reason, lost.mayGoAhead) : t("vaultDeny.again", { reason: reasonText(lost.reason) });
     sayActionFailed(t("vaultDeny.failedTitle"), why);

@@ -416,6 +416,17 @@ describe("an agent's Vault requests as cards in its pane", () => {
         await waitFor(() => expect(calls("decline_request")).toEqual([{ request_id: "req-1" }]));
     });
 
+    it("denies all from one agent only, though another shares its name", async () => {
+        const [mine, theirs] = [{ agent_uid: "uid-builder" }, { agent_uid: "uid-twin", block_id: "other-pane", pane: "other-pane" }];
+        uses = [use(mine), use({ ...mine, id: "use-2", entry_label: "Stripe key" }), use({ ...theirs, id: "use-twin" })];
+        requests = [request({ ...theirs, id: "req-twin" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        fireEvent.click(await screen.findByRole("button", { name: /^Deny all 2 from builder$/i }));
+        await waitFor(() => expect(calls("answer_use")).toEqual([{ id: "use-1", decision: "deny" }, { id: "use-2", decision: "deny" }]));
+        expect(calls("decline_request")).toEqual([]);
+    });
+
     it("asks a request with no pane on screen in the Vault pane's list, not in any pane", async () => {
         uses = [use({ block_id: "", pane: "", entry_label: "Parked token" })];
         requests = [request({ block_id: "", pane: "", label: "Parked URL" })];
@@ -484,9 +495,10 @@ describe("an agent's Vault requests as cards in its pane", () => {
     });
 
     it("follows the countdown to the next parked request when the first is answered", async () => {
-        uses = [use({ block_id: "", deadline_ms: Date.now() + 5_000 }), use({ id: "use-2", block_id: "", entry_label: "Second", deadline_ms: Date.now() + 30_000 })];
+        const parked = { block_id: "", agent_uid: "uid-builder" };
+        uses = [use({ ...parked, deadline_ms: Date.now() + 5_000 }), use({ ...parked, id: "use-2", entry_label: "Second", deadline_ms: Date.now() + 30_000 })];
         await refreshVault();
-        render(() => <VaultRowAsks agent="builder" />);
+        render(() => <VaultRowAsks agent="uid-builder" />);
         const line = await screen.findByTestId("vault-row-asks");
         expect(line.textContent).toMatch(/goes ahead in 0:0[45]/);
         uses = [uses[1]];
@@ -495,11 +507,11 @@ describe("an agent's Vault requests as cards in its pane", () => {
     });
 
     it("shows a parked agent's request on its My agents row and counts every request in the status bar", async () => {
-        uses = [use({ block_id: "", entry_label: "Parked token" }), use({ id: "use-2" })];
+        uses = [use({ block_id: "", agent_uid: "uid-builder", entry_label: "Parked token" }), use({ id: "use-2", agent_uid: "uid-builder" })];
         await refreshVault();
         render(() => (
             <>
-                <VaultRowAsks agent="builder" />
+                <VaultRowAsks agent="uid-builder" />
                 <SummaryStatus rows={() => []} items={() => []} apps={() => []} tasks={() => 0} />
             </>
         ));

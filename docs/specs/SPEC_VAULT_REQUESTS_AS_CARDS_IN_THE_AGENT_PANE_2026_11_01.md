@@ -139,6 +139,7 @@ The **Vault pane** gets a **Requests** list of every pending request, from every
 
 - **In one pane**: the head request shows in full; a line under it says "**2 more**: Stripe key (0:12), Passport (waiting)". Each request has its own deadline, counting down at the same time, so they don't wait in line; a later one can go ahead before the head. **Deny all from Builder** sits beside them.
 - **Across panes**: each pane shows its own. The status bar's attention item counts them all, and the Vault pane's Requests list shows them together.
+- **Which agent**: "Deny all from" and a parked agent's My agents row go by the asking agent's permanent id, which srv sends on each request, never by its name: two agents can share one.
 - **Repeats**: an agent asking again for the same entry and target while a request is pending joins it rather than adding a card (as requests for a new entry do today).
 
 ## 8. Container agents and other machines
