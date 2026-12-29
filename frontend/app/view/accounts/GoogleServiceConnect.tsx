@@ -17,6 +17,9 @@ import { OAuthConnectPanel } from "./OAuthConnectPanel";
 
 export function GoogleServiceConnect(props: {
     info: ServiceInfo;
+    /** What to ask for (default: the service's read scopes), and the address to start on. */
+    scopes?: string[];
+    loginHint?: string;
     /** Whether the person pressed to sign in (default). Off: the section only offers Connect. */
     autoStart?: boolean;
     /** Closes the section it opened in. None where it is part of a row: then only a started sign-in can be cancelled. */
@@ -48,7 +51,8 @@ export function GoogleServiceConnect(props: {
                     <Show when={!early() || client()?.gmailEarly?.open !== false}>
                         <OAuthConnectPanel
                             provider="google"
-                            scopes={props.info.readScopes}
+                            scopes={props.scopes ?? props.info.readScopes}
+                            loginHint={props.loginHint}
                             autoStart={(props.autoStart ?? true) && !early()}
                             onRunning={(running) => props.onRunning?.(running)}
                             onConnected={() => (props.onConnected ?? props.onClose)?.()}

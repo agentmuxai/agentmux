@@ -11,12 +11,14 @@ import { createEffect, createResource, createSignal, For, onCleanup, Show, type 
 import { Button, SegmentedControl } from "@/app/element/ui";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
-import type { Account } from "@/app/view/identity/identity-model";
+import { loadAccounts, subscribeAccountChanges, type Account } from "@/app/view/identity/identity-model";
 import {
     addressHas,
     callLine,
     canManageGrants,
     gmailIsOwnConnection,
+    googleAddress,
+    otherConnectionHas,
     levelOptions,
     loadGmailEarly,
     loadGooglePanel,
@@ -68,8 +70,14 @@ export function GoogleServicesSection(props: {
     const loadError = () => loaded()?.error ?? null;
     const [error, setError] = createSignal<string | null>(null);
 
+    // The service whose write consent an agent's new level asks for, with the number of that ask.
+    const [writeAsked, setWriteAsked] = createSignal<{ service: GoogleService; n: number } | null>(null);
     const setLevel = async (agent: PanelAgent, service: GoogleService, level: "read" | "write" | "off") => {
         setError(null);
+        const write = SERVICES.find((x) => x.service === service)?.write;
+        if (level === "write" && write && scopesState(write.scopes, a().context.granted_scopes ?? []) !== "on") {
+            setWriteAsked((last) => ({ service, n: (last?.n ?? 0) + 1 }));
+        }
         try {
             await setGoogleGrant(a().id, agent.agentId, service, level);
             await refetch();
@@ -92,6 +100,7 @@ export function GoogleServicesSection(props: {
                         start={props.start}
                         tile={!!props.service}
                         gmailElsewhere={props.gmailElsewhere}
+                        writeAsked={writeAsked()?.service === info.service ? writeAsked()!.n : 0}
                     />
                 )}
             </For>
@@ -273,6 +282,8 @@ function ServiceRow(props: {
     /** A row of the Google tile, which has no other card to connect Gmail from. */
     tile: boolean;
     gmailElsewhere?: boolean;
+    /** Non-zero, and new each time: an agent was just given "Read and write" here. */
+    writeAsked: number;
 }): JSX.Element {
     // 0 is off; a press's number opens a fresh sign-in panel, which starts by itself.
     const [turningOn, setTurningOn] = createSignal(0);
@@ -322,7 +333,7 @@ function ServiceRow(props: {
                 <div class="identity-detail-hint">{t("googleServices.comingSoon")}</div>
             </Show>
             <Show when={props.info.write && state() === "on"}>
-                <WriteRow account={props.account} info={props.info} />
+                <WriteRow account={props.account} info={props.info} asked={props.writeAsked} />
             </Show>
             <Show
                 when={turningOn()}
@@ -351,12 +362,24 @@ function ServiceRow(props: {
     );
 }
 
-/** A service's write level: its own consent (more scopes), asked for only when the person allows it. */
-function WriteRow(props: { account: Account; info: ServiceInfo }): JSX.Element {
+/**
+ * A service's write level: its own consent (more scopes), asked for only when the person allows it. Gmail on an account
+ * made before Gmail had its own client can't be given more, so there it is a new connection for the same address.
+ */
+function WriteRow(props: { account: Account; info: ServiceInfo; asked: number }): JSX.Element {
     const [turningOn, setTurningOn] = createSignal(false);
+    const [early] = createResource(loadGmailEarly);
+    const [accounts, setAccounts] = createSignal(loadAccounts());
+    onCleanup(subscribeAccountChanges(setAccounts));
     const write = () => props.info.write!;
-    const state = () => scopesState(write().scopes, props.account.context.granted_scopes ?? []);
+    const own = () =>
+        gmailIsOwnConnection(props.info, early() ?? null, props.account.context.oauth_client?.mode, props.account.context.oauth_client?.client_id);
+    const elsewhere = () => own() && otherConnectionHas(write().scopes, props.account, accounts(), early() ?? null);
+    const state = () => (elsewhere() ? "on" : scopesState(write().scopes, props.account.context.granted_scopes ?? []));
     const stateText = () => ({ on: t("googleServices.stateOn"), partly: t("googleServices.statePartly"), off: t("googleServices.stateOff") })[state()];
+    createEffect(() => {
+        if (props.asked && state() !== "on") setTurningOn(true);
+    });
     return (
         <>
             <div class="identity-detail-field">
@@ -364,8 +387,11 @@ function WriteRow(props: { account: Account; info: ServiceInfo }): JSX.Element {
                 <span class="identity-detail-value">{stateText()}</span>
             </div>
             <div class="identity-detail-hint">{write().line}</div>
+            <Show when={elsewhere()}>
+                <div class="identity-detail-hint">{t("googleServices.gmailOtherConnection")}</div>
+            </Show>
             <Show
-                when={turningOn()}
+                when={turningOn() && !early.loading}
                 fallback={
                     <Show when={state() !== "on"}>
                         <div class="identity-key-actions">
@@ -376,15 +402,28 @@ function WriteRow(props: { account: Account; info: ServiceInfo }): JSX.Element {
                     </Show>
                 }
             >
-                <OAuthConnectPanel
-                    provider={props.account.provider}
-                    accountId={props.account.id}
-                    scopes={write().scopes}
-                    clientIdHint={props.account.context.oauth_client?.client_id}
-                    autoStart
-                    onConnected={() => setTurningOn(false)}
-                    onCancel={() => setTurningOn(false)}
-                />
+                <Show
+                    when={own()}
+                    fallback={
+                        <OAuthConnectPanel
+                            provider={props.account.provider}
+                            accountId={props.account.id}
+                            scopes={write().scopes}
+                            clientIdHint={props.account.context.oauth_client?.client_id}
+                            autoStart
+                            onConnected={() => setTurningOn(false)}
+                            onCancel={() => setTurningOn(false)}
+                        />
+                    }
+                >
+                    <div class="identity-detail-hint">{t("googleServices.gmailSignInAgain", { address: googleAddress(props.account) })}</div>
+                    <GoogleServiceConnect
+                        info={props.info}
+                        scopes={[...props.info.readScopes, ...write().scopes]}
+                        loginHint={googleAddress(props.account)}
+                        onClose={() => setTurningOn(false)}
+                    />
+                </Show>
             </Show>
         </>
     );

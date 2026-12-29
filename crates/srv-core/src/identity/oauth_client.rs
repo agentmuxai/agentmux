@@ -849,6 +849,14 @@ async fn finish<S: TokenSecrets>(ctx: &FlowCtx, secrets: &S, json: &serde_json::
             tracing::warn!(target: "identity", account_id = %account_id, error = %e, "reconnect: typed address not removed");
         }
     }
+    // A Gmail connection for an address that had Gmail on another sign-in takes over its agents' access.
+    if ctx.cfg.provider == "google" {
+        match super::gmail_early::take_over_grants(&[&ctx.mstore, &ctx.identity_store], &ctx.identity_store, &account, now_ms) {
+            Ok(0) => {}
+            Ok(moved) => tracing::info!(target: "google", account_id = %account_id, moved, "google: agents' Gmail access moved to the new connection"),
+            Err(e) => tracing::warn!(target: "google", account_id = %account_id, error = %e, "google: agents' Gmail access not moved"),
+        }
+    }
     // Windows show the account at once, whoever started the connect (the panel, an agent).
     crate::identity::accounts_changed::announce();
     Ok(OAuthStatus::Success { account_id, granted_scopes: granted, missing_scopes: missing, email })

@@ -893,6 +893,7 @@ export const GeneratedApi = {
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
       sessionId?: string;
+      loginHint?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {

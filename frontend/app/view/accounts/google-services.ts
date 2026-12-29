@@ -148,6 +148,27 @@ export function addressHas(
     return accounts.some((a) => googleAddress(a) === address && serviceState(info, a.context.granted_scopes ?? []) !== "off");
 }
 
+/**
+ * Whether another sign-in for `account`'s address, on the early-access Gmail client, has all of `scopes`: the
+ * connection Gmail lives on once an address has one of its own.
+ */
+export function otherConnectionHas(
+    scopes: readonly string[],
+    account: { id: string; name: string; context: { email?: string } },
+    accounts: readonly { id: string; name: string; context: { email?: string; granted_scopes?: string[]; oauth_client?: { client_id?: string } } }[],
+    early: GmailEarlyInfo | null,
+): boolean {
+    const address = googleAddress(account);
+    return accounts.some(
+        (a) =>
+            a.id !== account.id &&
+            googleAddress(a) === address &&
+            !!early &&
+            a.context.oauth_client?.client_id === early.clientId &&
+            scopesState(scopes, a.context.granted_scopes ?? []) === "on",
+    );
+}
+
 /** Whether the account's token covers `scopes`: all, some or none of them. */
 export function scopesState(scopes: readonly string[], granted: readonly string[]): "on" | "partly" | "off" {
     const have = scopes.filter((s) => granted.includes(s)).length;

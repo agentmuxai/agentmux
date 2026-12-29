@@ -4,14 +4,21 @@
 // What opens under the Google tile (docs/specs/SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md §2): a row per
 // service, each with its state and one button, then a line per Google account with its technical fields under Details.
 
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
 import { Button, openMenuAt, Pill, StatusDot } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { accountNote } from "@/app/view/accounts/account-card";
 import { CliSignInSection } from "@/app/view/accounts/CliSignInSection";
-import { addressHas, type GoogleService } from "@/app/view/accounts/google-services";
+import {
+    addressHas,
+    gmailIsOwnConnection,
+    loadGmailEarly,
+    otherConnectionHas,
+    scopesState,
+    type GoogleService,
+} from "@/app/view/accounts/google-services";
 import { GoogleKeyHelp } from "@/app/view/accounts/GoogleKeyHelp";
 import { GoogleServiceConnect } from "@/app/view/accounts/GoogleServiceConnect";
 import { GmailOwnConnect, GoogleServicesSection, type TakePress } from "@/app/view/accounts/GoogleServicesSection";
@@ -177,7 +184,19 @@ function ServiceBody(props: {
     press: TakePress | null;
     onClose: () => void;
 }): JSX.Element {
-    const ids = () => props.signIns().map((a) => a.id);
+    const [early] = createResource(loadGmailEarly);
+    // An older sign-in whose Gmail lives on the address's own Gmail connection now is not listed beside it here.
+    const superseded = (a: Account) => {
+        const gmail = serviceInfo("gmail");
+        const info = early() ?? null;
+        return (
+            props.service === "gmail" &&
+            gmailIsOwnConnection(gmail, info, a.context.oauth_client?.mode, a.context.oauth_client?.client_id) &&
+            scopesState(gmail.readScopes, a.context.granted_scopes ?? []) !== "off" &&
+            otherConnectionHas(gmail.readScopes, a, props.signIns(), info)
+        );
+    };
+    const ids = () => props.signIns().filter((a) => !superseded(a)).map((a) => a.id);
     // A press of another row's Turn on must not replace this row's panel, and end the sign-in in it.
     const latest = createMemo<TakePress>((last) => props.press ?? last, noPress);
     // The panel keeps its place only while its sign-in runs: srv announces the new account before the panel hears that it

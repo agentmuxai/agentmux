@@ -10,12 +10,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const google = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({ value: { approvals: { google } } as Record<string, unknown> }));
 vi.mock("@/util/app-api", () => ({ getApi: () => api.value }));
-const rpc = vi.hoisted(() => ({ poll: vi.fn(), cancel: vi.fn(), clientGet: vi.fn() }));
+const rpc = vi.hoisted(() => ({ poll: vi.fn(), cancel: vi.fn(), clientGet: vi.fn(), start: vi.fn() }));
+const listed = vi.hoisted(() => ({ accounts: [] as unknown[] }));
+vi.mock("@/app/view/identity/identity-model", async (real) => ({
+    ...(await real<typeof import("@/app/view/identity/identity-model")>()),
+    loadAccounts: () => listed.accounts,
+    subscribeAccountChanges: () => () => {},
+}));
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AccountOAuthPollCommand: rpc.poll,
         AccountOAuthCancelCommand: rpc.cancel,
         AccountOAuthClientGetCommand: rpc.clientGet,
+        AccountOAuthStartCommand: rpc.start,
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
@@ -78,6 +85,8 @@ afterEach(() => {
     rpc.poll.mockReset();
     rpc.cancel.mockReset();
     rpc.clientGet.mockReset();
+    rpc.start.mockReset();
+    listed.accounts = [];
 });
 
 describe("google-services", () => {
@@ -272,5 +281,45 @@ describe("GoogleServicesSection", () => {
         render(() => <GoogleServicesSection account={account(READ)} />);
         expect(screen.getByText(/Open AgentMux's desktop app/)).toBeTruthy();
         expect(google).not.toHaveBeenCalled();
+    });
+});
+
+describe("Gmail writing on an account made before Gmail had its own client", () => {
+    const early = { available: true, open: true, clientId: "early.apps.googleusercontent.com" };
+    const old = () => account(["gmail.readonly"], "builtin", "main.apps.googleusercontent.com");
+    beforeEach(() => {
+        rpc.clientGet.mockResolvedValue({ saved: false, hasSecret: false, builtinAvailable: true, offeredServices: ["calendar", "drive", "gmail"], gmailEarly: early });
+        rpc.start.mockResolvedValue({ error: "stopped here by the test" });
+    });
+
+    it("starts a new connection for the same address, never a reconnect of this one", async () => {
+        render(() => <GoogleServicesSection account={old()} />);
+        fireEvent.click(await screen.findByRole("button", { name: "Allow drafts, labels and sending" }));
+        expect(await screen.findByText(/sign in again for me@example.com/)).toBeTruthy();
+        expect(await screen.findByTestId("gmail-early-notice")).toBeTruthy();
+        expect(rpc.start).not.toHaveBeenCalled();
+        fireEvent.click(await screen.findByRole("button", { name: /^(Connect|Sign in)/ }));
+        await waitFor(() => expect(rpc.start).toHaveBeenCalledTimes(1));
+        const asked = rpc.start.mock.calls[0][1];
+        expect(asked.accountId).toBeUndefined();
+        expect(asked.loginHint).toBe("me@example.com");
+        expect(asked.scopes).toEqual(["gmail.readonly", "gmail.compose", "gmail.modify"].map((s) => P + s));
+    });
+
+    it("is reached by giving an agent Read and write", async () => {
+        panel.agents = [{ agentId: "def-1", name: "Naki", levels: { gmail: "read" } }];
+        render(() => <GoogleServicesSection account={old()} />);
+        const gmail = await screen.findByRole("radiogroup", { name: "Gmail for Naki" });
+        fireEvent.click(within(gmail).getByRole("radio", { name: "Read and write" }));
+        expect(await screen.findByText(/sign in again for me@example.com/)).toBeTruthy();
+        await waitFor(() => expect(google).toHaveBeenCalledWith("set", { account_id: "g1", agent_id: "def-1", service: "gmail", level: "write" }));
+    });
+
+    it("offers nothing once the address writes through its own Gmail connection", async () => {
+        const own = { ...account(["gmail.readonly", "gmail.compose", "gmail.modify"], "builtin", early.clientId), id: "g2" };
+        listed.accounts = [old(), own];
+        render(() => <GoogleServicesSection account={old()} />);
+        expect(await screen.findByText("Gmail is on for this address through its other connection.")).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /Allow drafts/ })).toBeNull();
     });
 });
