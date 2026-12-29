@@ -250,7 +250,7 @@ fn a_long_quote_recorded_before_the_digest_is_still_used() {
     add(&s, "w1");
     add(&s, "w2");
     let text = format!("{}yes", "a".repeat(MAX_QUOTE_CHARS));
-    // The row as 0.60.93 wrote it: the first words alone, no digest.
+    // The row as versions before this change wrote it: the first words alone, no digest.
     s.conn()
         .lock()
         .unwrap()

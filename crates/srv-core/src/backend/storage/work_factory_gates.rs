@@ -313,7 +313,7 @@ impl Store {
             )
             .optional()
         };
-        // 0.60.93 and earlier recorded a long message by its first words alone: a row of that shape is this quote too.
+        // Versions before this change recorded a long message by its first words alone: a row of that shape is this quote too.
         let first_words = clip(&m.quote_text, MAX_QUOTE_CHARS);
         if first_words != text {
             if let Some(first) = first_use(&first_words)? {

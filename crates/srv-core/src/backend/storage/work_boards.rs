@@ -885,9 +885,9 @@ impl Store {
             "INSERT OR IGNORE INTO db_work_ui (work_id, ui_change, updated_at) SELECT ?2, ui_change, ?3 FROM db_work_ui WHERE work_id = ?1",
             params![item.id, new_id, now_ms],
         )?;
-        // What was recorded on the task goes with it: its pull requests, its token tally, and its history, a hand-back
+        // What was recorded on the task goes with it: its pull requests, its token tally and whether that is final, and its history, a hand-back
         // among it, which would also be pruned with the closed card. Before the "moved" lines, so that card keeps its own.
-        for table in ["db_work_media", "db_work_events", "db_work_prs", "db_work_card_prs", "db_work_spend", "db_work_rounds", "db_work_weight", "db_work_waste"] {
+        for table in ["db_work_media", "db_work_events", "db_work_prs", "db_work_card_prs", "db_work_spend", "db_work_rounds", "db_work_weight", "db_work_waste", "db_work_closed"] {
             tx.execute(&format!("UPDATE {table} SET work_id = ?2 WHERE work_id = ?1"), params![item.id, new_id])?;
         }
         tx.execute(

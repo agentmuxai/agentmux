@@ -665,25 +665,48 @@ pub(super) fn give_back_tasks(state: &AppState, entry: &Entry, who: &Who) {
     give_back(state, entry, who.label(), kind);
 }
 
-/// [`give_back_tasks`], recorded as `by`, of the kind `by_kind`.
-pub(super) fn give_back(state: &AppState, entry: &Entry, by: &str, by_kind: &str) {
+/// [`give_back_tasks`], recorded as `by`, of the kind `by_kind`. False when a task it holds may not have gone back.
+pub(super) fn give_back(state: &AppState, entry: &Entry, by: &str, by_kind: &str) -> bool {
     let holder = entry.holder();
     let now = agentmux_common::time::now_ms();
+    match state.work_store.work_board_resolve(Some(&entry.board_slug()), now) {
+        Ok(_) => {}
+        // No board of its own here, so it holds nothing here.
+        Err(crate::backend::storage::work_boards::BoardError::Refused(_)) => return true,
+        Err(e) => {
+            tracing::warn!(error = %e, "assistant: the board of an ended connection could not be read");
+            return false;
+        }
+    }
     let reason = format!("{by}: the connection {} was ended", entry.label());
     let mut any = false;
+    let mut all = true;
     for s in [work_state::CLAIMED, work_state::BLOCKED] {
-        let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_default();
+        let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "assistant: the tasks of an ended connection could not be read");
+            all = false;
+            Vec::new()
+        });
         for item in items.iter().filter(|i| i.get("claimed_by").and_then(Value::as_str) == Some(holder.as_str())) {
             let Some(work_id) = item.get("id").and_then(Value::as_str) else { continue };
-            if let Ok(Some(back)) = state.work_store.work_take_back(work_id, None, &reason, now) {
-                record(state, work_id, by, by_kind, "taken_back", s, &back.state, &reason);
-                any = true;
+            match state.work_store.work_take_back(work_id, None, &reason, now) {
+                Ok(Some(back)) => {
+                    record(state, work_id, by, by_kind, "taken_back", s, &back.state, &reason);
+                    any = true;
+                }
+                // Not held any more.
+                Ok(None) => {}
+                Err(e) => {
+                    tracing::warn!(error = %e, "assistant: a task of an ended connection could not be given back");
+                    all = false;
+                }
             }
         }
     }
     if any {
         crate::server::work_queue::publish_changed(state);
     }
+    all
 }
 
 /// The window's commands: list, pause or resume or revoke or dismiss, and set the scopes. They are the window's alone (no

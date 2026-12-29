@@ -54,6 +54,16 @@ fn note(seen: &mut AllSeen, account: &str, list: &[Entry]) -> Vec<Entry> {
         .collect()
 }
 
+/// Gives back, with `give`, the tasks of each ended connection, and forgets those it managed. One whose tasks may not all
+/// have gone back is kept, so the next list tries again.
+fn settle(seen: &mut AllSeen, account: &str, list: &[Entry], mut give: impl FnMut(&Entry) -> bool) {
+    for entry in note(seen, account, list) {
+        if give(&entry) {
+            seen.remove(&entry.id);
+        }
+    }
+}
+
 /// Gives back the tasks of the connections of `account` that are ended, going by `list`, a list that was read whole.
 pub(super) fn give_back_gone(state: &AppState, account: &str, list: &[Entry]) {
     if account.is_empty() {
@@ -61,10 +71,7 @@ pub(super) fn give_back_gone(state: &AppState, account: &str, list: &[Entry]) {
     }
     let mut seen = slot();
     let before = seen.clone();
-    for entry in note(&mut seen, account, list) {
-        super::manage::give_back(state, &entry, "AgentMux", "system");
-        seen.remove(&entry.id);
-    }
+    settle(&mut seen, account, list, |entry| super::manage::give_back(state, entry, "AgentMux", "system"));
     if *seen != before && !cfg!(test) {
         let written = serde_json::to_vec(&*seen).map_err(|e| e.to_string()).and_then(|b| std::fs::write(path(), b).map_err(|e| e.to_string()));
         if let Err(e) = written {
@@ -94,6 +101,20 @@ mod tests {
         // Signed in to another account: nothing of the first one's is ended, only out of sight.
         assert!(note(&mut seen, "other", &[]).is_empty());
         assert_eq!(ids(note(&mut seen, "me", &[listed("b", "revoked")])), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_connection_is_kept_until_its_tasks_went_back() {
+        let mut seen = AllSeen::new();
+        settle(&mut seen, "me", &[listed("a", "active")], |_| panic!("nothing is ended"));
+        settle(&mut seen, "me", &[], |_| false);
+        let mut tried = Vec::new();
+        settle(&mut seen, "me", &[], |e| {
+            tried.push(e.id.clone());
+            true
+        });
+        assert_eq!(tried, ["a"], "tried again after the failure");
+        assert!(seen.is_empty(), "forgotten once it worked");
     }
 
     #[test]
