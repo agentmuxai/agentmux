@@ -5,7 +5,8 @@
 //! CLI leaves one running and waits for another.
 
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -14,6 +15,7 @@ use super::park_agents_tests::{in_tab, seed_agent_block, seed_block, seed_worksp
 use super::self_quit::{preview, run_shutdown, QuitOrigin, QuitSummary};
 use crate::backend::blockcontroller::{self, BlockControllerRuntimeStatus, BlockInputUnion};
 use crate::backend::obj::{Block, MetaMapType};
+use crate::backend::process_tracker::{TrackedProcess, TrackerHandle, TrackingConfidence};
 use crate::server::agent_resources::{kill_tree_if_same_process, start_times};
 use crate::server::left_running::unlisted;
 use crate::server::tests::test_state;
@@ -97,7 +99,7 @@ impl Agent {
         };
         let child = cmd.env("AGENTMUX_BLOCKID", block_id).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
         state.process_tracker.assign_kind(block_id, child.id(), true).unwrap();
-        blockcontroller::register_controller(block_id, std::sync::Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
+        blockcontroller::register_controller(block_id, Arc::new(Cli { block_id: block_id.into(), child: Mutex::new(child) }));
         let mut agent = Agent { state: state.clone(), block_id: block_id.into(), program: None };
         if leaves_a_program {
             let until = Instant::now() + Duration::from_secs(15);
@@ -161,7 +163,12 @@ async fn shut_down_without_the_box_ends_the_agent_and_its_program_goes_on_where_
         // Fleet's Stop.
         super::agent_teardown::stop(&state, &block, true, Some(true)).await.unwrap();
         assert!(!agent.program_runs(false), "it went on after Fleet's Stop");
-        assert!(unlisted(&state, std::slice::from_ref(&block))[0].programs.is_empty());
+        // Fleet's list is from a read that is shared, and may be a moment old.
+        let until = Instant::now() + Duration::from_secs(10);
+        while !unlisted(&state, std::slice::from_ref(&block))[0].programs.is_empty() {
+            assert!(Instant::now() < until, "Fleet still lists it");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         assert_eq!(in_tab(&state, &block).await.as_deref(), Some(""), "the agent is still there");
     }
 }
@@ -225,4 +232,77 @@ async fn a_pane_that_cannot_be_put_away_keeps_no_program() {
     let agent = Agent::start(&state, &block, true).await;
     assert!(agent.shut_down(Some(false)).await.kept_programs.is_empty());
     assert!(block_of(&state, &block).is_none());
+}
+
+/// Says that one program runs, or none, and counts how it is asked.
+struct Counted {
+    program: Option<&'static str>,
+    shared: AtomicUsize,
+    own: AtomicUsize,
+}
+
+impl Counted {
+    fn new(program: Option<&'static str>) -> Arc<Self> {
+        Arc::new(Self { program, shared: AtomicUsize::new(0), own: AtomicUsize::new(0) })
+    }
+
+    fn running(&self) -> Vec<TrackedProcess> {
+        let named = |name: &str| TrackedProcess {
+            pid: 4_000_000_000,
+            command: name.into(),
+            rss_bytes: 0,
+            started_at_ms: 0,
+            parent_pid: Some(1),
+            exe: name.into(),
+        };
+        self.program.map(named).into_iter().collect()
+    }
+}
+
+impl TrackerHandle for Counted {
+    fn assign_process(&self, _pid: u32) -> Result<(), String> {
+        Ok(())
+    }
+    fn list_members(&self) -> Vec<TrackedProcess> {
+        self.shared.fetch_add(1, SeqCst);
+        self.running()
+    }
+    fn list_members_since(&self, _asked: Instant) -> Vec<TrackedProcess> {
+        self.own.fetch_add(1, SeqCst);
+        self.running()
+    }
+    fn kill_tree(&self) {}
+    fn kill_pid(&self, _pid: u32) -> bool {
+        false
+    }
+    fn confidence(&self) -> TrackingConfidence {
+        TrackingConfidence::High
+    }
+}
+
+/// Fleet asks again at every start and end of a program. A read made for one agent is, on macOS and Linux, a look at every
+/// process of the computer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fleets_list_of_many_agents_needs_no_read_of_its_own_for_any_of_them() {
+    let state = test_state();
+    let (_ws, tabs) = seed_workspace(&state, 1).await;
+    let (busy, idle) = (Counted::new(Some("vite")), Counted::new(None));
+    let mut blocks = Vec::new();
+    for n in 0..6 {
+        let meta = serde_json::json!({ "view": "agent", "agentId": format!("ag-{n}"), "agent:desired": "stopped" });
+        let block = seed_block(&state, &tabs[0], meta).await;
+        state.process_tracker.track_agent_with(&block, if n < 4 { busy.clone() } else { idle.clone() });
+        blocks.push(block);
+    }
+
+    let rows = unlisted(&state, &blocks);
+
+    let programs: Vec<usize> = rows.iter().map(|row| row.programs.len()).collect();
+    assert_eq!(programs, [1, 1, 1, 1, 0, 0]);
+    assert_eq!((busy.own.load(SeqCst), idle.own.load(SeqCst)), (0, 0), "a read of its own for an agent in the list");
+    assert_eq!((busy.shared.load(SeqCst), idle.shared.load(SeqCst)), (4, 2), "one look at each");
+
+    // The question before a shutdown does look at that moment.
+    assert_eq!(preview(&state, &blocks[0]).await.programs, ["vite"]);
+    assert_eq!(busy.own.load(SeqCst), 1);
 }

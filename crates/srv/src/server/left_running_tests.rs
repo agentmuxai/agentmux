@@ -80,10 +80,11 @@ fn without_a_tracker_the_lists_are_all_there_is() {
     assert_eq!(sort(seen).names(), ["dev server", "top"]);
 }
 
-/// `/proc/<pid>/stat` of a container: its first process, a turn with its CLI and a call, what an earlier turn left, a
-/// process that has ended, and the look itself.
+/// `/proc/<pid>/stat` of a container: its first process and what that keeps it up with, a turn with its CLI and a call,
+/// what an earlier turn left, a process that has ended, and the look itself.
 const STATS: &str = "\
-1 (sleep) S 0 1 1 0 -1
+1 (tini) S 0 1 1 0 -1
+7 (sleep) S 1 7 1 0 -1
 40 (sh) S 0 40 40 0 -1
 41 (claude) S 40 40 40 0 -1
 42 (cargo) R 41 40 40 0 -1
@@ -101,5 +102,9 @@ fn a_containers_programs_are_what_no_session_in_it_holds() {
     assert_eq!(left_in_container(STATS, &none, 0), ["node (dev)", "vite"]);
     assert_eq!(left_in_container(STATS, &HashSet::from([60]), 0), ["vite"], "a background call has its own row");
     assert_eq!(left_in_container(STATS, &none, 1), ["vite"], "also one that hasn't said its process id");
-    assert!(left_in_container("1 (sleep) S 0 1 1 0 -1\nnonsense\n", &none, 0).is_empty());
+    for idle in ["1 (sleep) S 0 1 1 0 -1\nnonsense\n", "1 (tini) S 0 1 1 0 -1\n7 (sleep) S 1 7 1 0 -1\n90 (cat) R 0 90 90 0 -1\n"] {
+        assert!(left_in_container(idle, &none, 0).is_empty(), "{idle}");
+    }
+    // A program of the agent's with the same name is one.
+    assert_eq!(left_in_container("1 (tini) S 0 1 1 0 -1\n7 (sleep) S 1 7 1 0 -1\n95 (sleep) S 1 90 90 0 -1\n", &none, 0), ["sleep"]);
 }

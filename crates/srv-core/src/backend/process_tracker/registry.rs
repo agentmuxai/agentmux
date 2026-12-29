@@ -397,6 +397,20 @@ struct RegistryEntry {
     limit_reported: Option<(std::time::Instant, u64)>,
 }
 
+impl RegistryEntry {
+    fn new(tracker: Arc<dyn TrackerHandle>, agent: bool) -> Self {
+        Self {
+            tracker,
+            started: Vec::new(),
+            agent,
+            last_pids: HashSet::new(),
+            ancestry: super::ancestry::Ancestry::default(),
+            roots: HashSet::new(),
+            limit_reported: None,
+        }
+    }
+}
+
 impl AgentProcessRegistry {
     pub fn new(broker: Option<Arc<mps::Broker>>) -> Self {
         Self {
@@ -481,24 +495,19 @@ impl AgentProcessRegistry {
             return entry.tracker.clone();
         }
         let tracker = new_tracker(block_id, agent);
-        map.insert(
-            block_id.to_string(),
-            RegistryEntry {
-                tracker: tracker.clone(),
-                started: Vec::new(),
-                agent,
-                last_pids: HashSet::new(),
-                ancestry: super::ancestry::Ancestry::default(),
-                roots: HashSet::new(),
-                limit_reported: None,
-            },
-        );
+        map.insert(block_id.to_string(), RegistryEntry::new(tracker.clone(), agent));
         tracing::info!(
             block_id = %block_id,
             confidence = ?tracker.confidence(),
             "[process-tracker] registered tracker"
         );
         tracker
+    }
+
+    /// Has `tracker` tell what runs in an agent's block, for a test of who asks it what.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn track_agent_with(&self, block_id: &str, tracker: Arc<dyn TrackerHandle>) {
+        self.inner.lock().insert(block_id.to_string(), RegistryEntry::new(tracker, true));
     }
 
     /// Assign a freshly-spawned agent/shell PID to `block_id`'s tracker

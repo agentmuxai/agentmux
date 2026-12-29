@@ -129,12 +129,11 @@ fn lists(state: &AppState, block_id: &str) -> (Vec<BackgroundTaskEntry>, Vec<Str
     (tasks, shells)
 }
 
-/// The programs of the agent in `block_id` on this computer. BLOCKING.
-fn on_this_computer(state: &AppState, block_id: &str) -> LeftRunning {
+/// The programs of the agent in `block_id` on this computer, whose processes are `members`. BLOCKING.
+fn on_this_computer(state: &AppState, block_id: &str, members: &[TrackedProcess]) -> LeftRunning {
     let (tasks, shells) = lists(state, block_id);
-    let members = state.process_tracker.list_block_now(block_id);
     sort(Seen {
-        members: &members,
+        members,
         cli: state.process_tracker.roots(block_id).0.into_iter().map(|k| k.pid).collect(),
         adopted: state.process_tracker.adopted_running(block_id).into_iter().collect(),
         task_pids: live_background_pids(&tasks).into_iter().collect(),
@@ -151,7 +150,7 @@ pub async fn of(state: &AppState, block_id: &str) -> LeftRunning {
         let container = st.mstore.get::<Block>(&id).ok().flatten().as_ref().and_then(container_of);
         match container {
             Some(container) => (Some((container, lists(&st, &id), container_tasks(&st, &id))), LeftRunning::default()),
-            None => (None, on_this_computer(&st, &id)),
+            None => (None, on_this_computer(&st, &id, &st.process_tracker.list_block_now(&id))),
         }
     })
     .await
@@ -218,8 +217,13 @@ async fn printed_by(manager: &ContainerManager, container: &str, script: &str) -
 /// The names of the programs in a container that no session holds, from the `stat` line of each of its processes: those
 /// whose parent is the container's first process. Without the trees that hold one of `task_pids`, and without `unplaced`
 /// more that `agentmux-bashwrap` runs: background calls whose process id is not known.
+///
+/// What the container itself was started with is not the agent's: an agent's image runs `tini`, and that a `sleep` which
+/// keeps the container up. It is in the session of the first process; all that is run in a container gets one of its own.
 fn left_in_container(stats: &str, task_pids: &HashSet<u32>, unplaced: usize) -> Vec<String> {
-    let members: Vec<TrackedProcess> = stats.lines().filter_map(process_of).collect();
+    let seen: Vec<InContainer> = stats.lines().filter_map(process_of).collect();
+    let own_session = seen.iter().find(|p| p.process.pid == 1).map(|p| p.session);
+    let members: Vec<TrackedProcess> = seen.into_iter().filter(|p| Some(p.session) != own_session).map(|p| p.process).collect();
     let mut unplaced = unplaced;
     let trees = tree_members(&members).into_iter().filter(|tree| tree[0].parent_pid == Some(1));
     trees
@@ -233,25 +237,31 @@ fn left_in_container(stats: &str, task_pids: &HashSet<u32>, unplaced: usize) -> 
         .collect()
 }
 
-/// A process from its `/proc/<pid>/stat` line, `pid (name) state parent …`. Not the container's first process, and not one
-/// that has ended and only waits to be collected.
-fn process_of(stat: &str) -> Option<TrackedProcess> {
+struct InContainer {
+    process: TrackedProcess,
+    session: u32,
+}
+
+/// A process from its `/proc/<pid>/stat` line, `pid (name) state parent group session …`. Not one that has ended and only
+/// waits to be collected.
+fn process_of(stat: &str) -> Option<InContainer> {
     let (pid, rest) = stat.split_once(" (")?;
     // A name can have brackets of its own.
     let (name, rest) = rest.rsplit_once(") ")?;
     let mut fields = rest.split(' ');
-    let (state, parent) = (fields.next()?, fields.next()?);
-    let pid = pid.trim().parse().ok().filter(|pid| *pid != 1)?;
+    let (state, parent, _group, session) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+    let pid = pid.trim().parse().ok()?;
     // The kernel keeps 15 characters of a name.
     let name = if name == "agentmux-bashwr" { "agentmux-bashwrap" } else { name };
-    (!matches!(state, "Z" | "X")).then(|| TrackedProcess {
+    let process = TrackedProcess {
         pid,
         command: name.to_string(),
         exe: name.to_string(),
         parent_pid: parent.parse().ok(),
         rss_bytes: 0,
         started_at_ms: 0,
-    })
+    };
+    (!matches!(state, "Z" | "X")).then_some(InContainer { process, session: session.parse().ok()? })
 }
 
 /// Whether the agent of `block` was stopped, and nothing has started it since.
@@ -263,6 +273,11 @@ pub fn is_stopped(block: &Block) -> bool {
 
 /// For the Fleet pane: of the agents in `block_ids`, those that are stopped or have no pane and left something running that
 /// is in no other list of theirs. BLOCKING.
+///
+/// It is asked often, and for many agents: none of them has the computer's processes read just for itself
+/// ([`AgentProcessRegistry::list_block`]), and for one that runs nothing no list is looked up either.
+///
+/// [`AgentProcessRegistry::list_block`]: crate::backend::process_tracker::registry::AgentProcessRegistry::list_block
 pub fn unlisted(state: &AppState, block_ids: &[String]) -> Vec<AgentLeftRunning> {
     let running_containers: HashSet<String> = hub()
         .map(|hub| hub.list().containers.into_iter().filter(|c| c.state == ContainerState::Running).map(|c| c.name).collect())
@@ -276,7 +291,8 @@ pub fn unlisted(state: &AppState, block_ids: &[String]) -> Vec<AgentLeftRunning>
         let container = container_of(&block);
         let in_container = stopped && container.as_ref().is_some_and(|c| running_containers.contains(c));
         // The host's processes of a container agent are only what talks to its container.
-        let programs = if container.is_some() { Vec::new() } else { on_this_computer(state, block_id).others };
+        let members = if container.is_some() { Vec::new() } else { state.process_tracker.list_block(block_id) };
+        let programs = if members.is_empty() { Vec::new() } else { on_this_computer(state, block_id, &members).others };
         (stopped || in_container || !programs.is_empty())
             .then(|| AgentLeftRunning { block_id: block_id.clone(), stopped, programs, container: in_container })
     };

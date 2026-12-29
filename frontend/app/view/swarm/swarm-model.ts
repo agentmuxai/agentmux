@@ -979,8 +979,8 @@ export class SwarmViewModel {
     private startTrackedBlocksPoll(): void {
         // Bounded self-healing safety net: re-poll whether or not any of the five event triggers
         // above fired, so a gap in event wiring not yet discovered can't leave this list stale
-        // forever. Cheap: the RPC is a HashMap clone + Vec filter server-side, not a per-block
-        // probe.
+        // forever. Cheap: srv copies its list of panes, and looks up what the agents that are stopped or
+        // have no pane left running, without reading all processes again for each of them.
         this.trackedBlocksPollTimer = setInterval(() => {
             void this.loadTrackedBlocks();
             void this.loadOtherInstances();
