@@ -383,7 +383,18 @@ export class TranscriptCursor {
     private async handleCatchUp(read: () => Promise<LineCount>): Promise<void> {
         const { count, stream, gen } = await read();
         if (this.disposed || !stream || !gen) return;
-        await this.handleCount({ count, stream, gen });
+        // A line a waiting event will bring is left to it. Filled now it would be drawn before the fragments queued
+        // ahead of that event, and then again from them.
+        await this.handleCount({ count: Math.min(count, this.firstQueuedLine(stream, gen)), stream, gen });
+    }
+
+    /** The first line of the stream that a queued append brings; Infinity when none does. */
+    private firstQueuedLine(stream: string, gen: string): number {
+        const lines = this.queue.map((item) => {
+            if (item.kind !== "event" || item.ev.fileop !== "append") return Infinity;
+            return item.ev.pos?.find((p) => p.stream === stream && p.gen === gen)?.line ?? Infinity;
+        });
+        return lines.reduce((first, line) => Math.min(first, line), Infinity);
     }
 
     /**

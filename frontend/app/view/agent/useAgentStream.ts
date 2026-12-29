@@ -191,9 +191,9 @@ function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined
  * The shared-zone poll, and the catch-up after a reconnect. A remote pane's lines all come through its feed: it has
  * no shared zone here to poll, and no count of its own to read.
  */
-function sharedZonePoll(blockId: string, remote: RemotePaneSource | undefined, cursor: TranscriptCursor): () => void {
+function sharedZonePoll(blockId: string, remote: RemotePaneSource | undefined, cursor: TranscriptCursor, handOn: () => void): () => void {
     if (remote) return () => {};
-    const stops = [startSharedZonePoll(blockId, OutputFileName, cursor), catchUpOnReconnect(blockId, OutputFileName, cursor)];
+    const stops = [startSharedZonePoll(blockId, OutputFileName, cursor), catchUpOnReconnect(blockId, OutputFileName, cursor, handOn)];
     return () => stops.forEach((stop) => stop());
 }
 
@@ -423,7 +423,7 @@ export function useAgentStream({
         releaseCursorWhenShown(cursor, cursorHold, offScreen);
         const stopWaiting = waitForHistory(cursor, transcriptSettle);
 
-        const stopPoll = sharedZonePoll(blockId, remote, cursor);
+        const stopPoll = sharedZonePoll(blockId, remote, cursor, () => queue.placeWaiting?.());
 
         onCleanup(() => {
             stopPoll();

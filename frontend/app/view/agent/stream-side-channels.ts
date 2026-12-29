@@ -44,11 +44,21 @@ export function createToolOutputNoter(model: AgentPaneModel): (toolId: string, c
 
 /**
  * After the socket reconnects, reads what was written while it was down before anything newer is placed.
+ * `handOn` gives the cursor what the pane's inbox still keeps, so it sees every event the count may cover.
  * Returns the function that stops it.
  */
-export function catchUpOnReconnect(blockId: string, filename: string, cursor: Pick<TranscriptCursor, "catchUp">): () => void {
+export function catchUpOnReconnect(
+    blockId: string,
+    filename: string,
+    cursor: Pick<TranscriptCursor, "catchUp">,
+    handOn: () => void,
+): () => void {
     return onReconnectRefresh(() =>
-        cursor.catchUp(() => RpcApi.BlockfileLineCountCommand(TabRpcClient, { block_id: blockId, filename }, { timeout: 5_000 }))
+        cursor.catchUp(async () => {
+            const count = await RpcApi.BlockfileLineCountCommand(TabRpcClient, { block_id: blockId, filename }, { timeout: 5_000 });
+            handOn();
+            return count;
+        })
     );
 }
 

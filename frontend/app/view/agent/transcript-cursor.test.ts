@@ -473,6 +473,18 @@ describe("catching up after a reconnect", () => {
         expect(h.delivered).toEqual(["b", "c", "fragment"]);
     });
 
+    it("leaves a line a queued event brings to that event, after its fragments", async () => {
+        const h = harness({ lines: ["a", "b", "reply"] });
+        h.cursor.settle({ stream: G, gen: "g1", next: 1 });
+        let answer: (c: { count: number; stream: string; gen: string }) => void = () => {};
+        h.cursor.catchUp(() => new Promise((resolve) => (answer = resolve)));
+        h.cursor.push({ fileop: "append", data64: btoa("fragment\n") });
+        h.cursor.push(append(["reply"], [[G, 2]]));
+        answer({ count: 3, stream: G, gen: "g1" });
+        await flush();
+        expect(h.delivered).toEqual(["b", "fragment", "reply"]);
+    });
+
     it("places what waited when the count can't be read", async () => {
         const h = harness({ lines: ["a"] });
         h.cursor.settle({ stream: G, gen: "g1", next: 1 });
