@@ -861,11 +861,13 @@ describe("R9 — the production frontend build runs unless only Rust files chang
     it("holds: nothing the build bundles is read out of crates/", () => {
         // The promise BUILD_NEVER_READS makes. What the build bundles: index.html, the frontend's sources and
         // styles (not its tests, which vitest runs and which do read files of crates/), and the vite config.
+        // Not frontend/demo-host: the production build does not bundle it. It reads the widget list from crates/,
+        // and the `demo` job, which does build it, runs on Rust-only changes too.
         const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
         const bundled = (dir) =>
             readdirSync(dir).flatMap((name) => {
                 const full = join(dir, name);
-                if (name === "node_modules") return [];
+                if (name === "node_modules" || name === "demo-host") return [];
                 if (statSync(full).isDirectory()) return bundled(full);
                 return /\.(tsx?|s?css|html)$/.test(name) && !/\.test\./.test(name) ? [full] : [];
             });
