@@ -96,17 +96,23 @@ pub fn take_over_grants(accounts: &[&Store], grants: &Store, new: &IdentityAccou
         // The person left Gmail unticked: the old sign-in's access is what works.
         return Ok(0);
     }
-    let mut old = std::collections::BTreeSet::new();
+    // Only sign-ins that can't be given more of Gmail: a client of the person's own keeps its agents.
+    let mut old = std::collections::BTreeMap::new();
     for store in accounts {
         for a in store.identity_list(Some("google"))? {
-            if a.id != new.id && !account_is_early(&a) && address(&a).as_deref() == Some(email.as_str()) {
-                old.insert(a.id);
+            if a.id != new.id && needs_own_connection_with(&a, true) && address(&a).as_deref() == Some(email.as_str()) {
+                old.insert(a.id.clone(), crate::backend::google::access::granted_scopes_of(&a));
             }
         }
     }
+    let can = |scopes: &[String], level: GrantLevel| Service::Gmail.scopes(level).iter().all(|s| scopes.contains(s));
     let mut moved = 0;
-    for id in old {
+    for (id, scopes) in old {
         for grant in grants.google_grants_for_account(&id)?.into_iter().filter(|g| g.service == "gmail") {
+            // A level that works where it is and would not on the new connection stays.
+            if can(&scopes, grant.level) && !can(&granted, grant.level) {
+                continue;
+            }
             let held = grants.google_grant_get(&grant.agent_id, &new.id, "gmail")?;
             let level = held.map_or(grant.level, |h| h.max(grant.level));
             grants.google_grant_set(&grant.agent_id, &new.id, "gmail", Some(level), now_ms)?;
@@ -376,6 +382,20 @@ mod tests {
             assert_eq!(take_over_grants(&[&store], &store, new, 2).unwrap(), 0);
         }
         assert_eq!(store.google_grant_get("reader", "old", "gmail").unwrap(), Some(GrantLevel::Read));
+    }
+
+    #[test]
+    fn a_client_the_person_brought_keeps_its_agents_and_working_write_is_not_taken_away() {
+        let mut brought = google("byo", "me@example.com", "own.apps.googleusercontent.com", &["gmail.readonly"]);
+        brought.context["oauth_client"]["mode"] = serde_json::json!("byo");
+        let writes = google("old", "me@example.com", "main.apps.googleusercontent.com", &["gmail.readonly", "gmail.compose", "gmail.modify"]);
+        let read_only_new = google("new", "me@example.com", CLIENT_ID, &["gmail.readonly"]);
+        let store = stored(&[&brought, &writes, &read_only_new]);
+        store.google_grant_set("own", "byo", "gmail", Some(GrantLevel::Read), 1).unwrap();
+        store.google_grant_set("writer", "old", "gmail", Some(GrantLevel::Write), 1).unwrap();
+        assert_eq!(take_over_grants(&[&store], &store, &read_only_new, 2).unwrap(), 0);
+        assert_eq!(store.google_grant_get("own", "byo", "gmail").unwrap(), Some(GrantLevel::Read));
+        assert_eq!(store.google_grant_get("writer", "old", "gmail").unwrap(), Some(GrantLevel::Write));
     }
 
     #[test]

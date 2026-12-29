@@ -6,6 +6,9 @@
 
 import { createEffect, createMemo, createResource, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
+import { onMuxEvent } from "@/app/store/mps";
+import { WpsEvent } from "@/app/store/mps-events";
+
 import { tip } from "@/app/element/tip";
 import { Button, openMenuAt, Pill, StatusDot } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -15,6 +18,7 @@ import {
     addressHas,
     gmailIsOwnConnection,
     loadGmailEarly,
+    loadGooglePanel,
     otherConnectionHas,
     scopesState,
     type GoogleService,
@@ -196,7 +200,19 @@ function ServiceBody(props: {
             otherConnectionHas(gmail.readScopes, a, props.signIns(), info)
         );
     };
-    const ids = () => props.signIns().filter((a) => !superseded(a)).map((a) => a.id);
+    // Left out only once no agent holds Gmail through it: what an agent reads with stays where the person can turn it off.
+    // Unknown (loading, or a failed load) keeps it listed.
+    const older = createMemo(() => props.signIns().filter(superseded).map((a) => a.id).join(" "));
+    const [unused, { refetch }] = createResource(older, async (key) => {
+        const out = new Set<string>();
+        for (const id of key.split(" ").filter(Boolean)) {
+            const panel = await loadGooglePanel(id).catch(() => null);
+            if (panel && !panel.agents.some((agent) => agent.levels.gmail)) out.add(id);
+        }
+        return out;
+    });
+    onCleanup(onMuxEvent(WpsEvent.IdentityAccountsChanged, () => void refetch()));
+    const ids = () => props.signIns().filter((a) => !unused.latest?.has(a.id)).map((a) => a.id);
     // A press of another row's Turn on must not replace this row's panel, and end the sign-in in it.
     const latest = createMemo<TakePress>((last) => props.press ?? last, noPress);
     // The panel keeps its place only while its sign-in runs: srv announces the new account before the panel hears that it

@@ -109,6 +109,14 @@ export function loadGmailEarly(): Promise<GmailEarlyInfo | null> {
     return loadClientOffer().then((offer) => offer?.gmailEarly ?? null);
 }
 
+/** Whether the person saved a Google client of their own. Asked each time: it can be saved or cleared while this runs. */
+export function loadSavedGoogleClient(): Promise<boolean> {
+    return RpcApi.AccountOAuthClientGetCommand(TabRpcClient, { provider: "google" }).then(
+        (info) => info.saved === true,
+        () => false,
+    );
+}
+
 /** Forget the answer, so the next question goes to srv (tests). */
 export function forgetOfferedServices(): void {
     offerAsked = null;

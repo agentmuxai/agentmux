@@ -323,3 +323,31 @@ describe("Gmail writing on an account made before Gmail had its own client", () 
         expect(screen.queryByRole("button", { name: /Allow drafts/ })).toBeNull();
     });
 });
+
+describe("Gmail writing where a new connection would be the wrong one", () => {
+    const early = { available: true, open: true, clientId: "early.apps.googleusercontent.com" };
+    const old = () => account(["gmail.readonly"], "builtin", "main.apps.googleusercontent.com");
+    const offer = (saved: boolean) =>
+        rpc.clientGet.mockResolvedValue({ saved, hasSecret: saved, builtinAvailable: true, offeredServices: ["calendar", "drive", "gmail"], gmailEarly: early });
+    const allow = async () => fireEvent.click(await screen.findByRole("button", { name: "Allow drafts, labels and sending" }));
+    beforeEach(() => rpc.start.mockResolvedValue({ error: "stopped here by the test" }));
+
+    it("asks this account for more when the person saved a client of their own", async () => {
+        offer(true);
+        render(() => <GoogleServicesSection account={old()} />);
+        await allow();
+        await waitFor(() => expect(rpc.start).toHaveBeenCalledTimes(1));
+        expect(rpc.start.mock.calls[0][1].accountId).toBe("g1");
+        expect(screen.queryByText(/sign in again for/)).toBeNull();
+    });
+
+    it("upgrades the address's read-only Gmail connection instead of making another", async () => {
+        offer(false);
+        listed.accounts = [old(), { ...account(["gmail.readonly"], "builtin", early.clientId), id: "g2" }];
+        render(() => <GoogleServicesSection account={old()} />);
+        await allow();
+        fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
+        await waitFor(() => expect(rpc.start).toHaveBeenCalledTimes(1));
+        expect(rpc.start.mock.calls[0][1].accountId).toBe("g2");
+    });
+});

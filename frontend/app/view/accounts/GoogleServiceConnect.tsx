@@ -20,6 +20,8 @@ export function GoogleServiceConnect(props: {
     /** What to ask for (default: the service's read scopes), and the address to start on. */
     scopes?: string[];
     loginHint?: string;
+    /** An account to ask for more, in place of a new one. */
+    accountId?: string;
     /** Whether the person pressed to sign in (default). Off: the section only offers Connect. */
     autoStart?: boolean;
     /** Closes the section it opened in. None where it is part of a row: then only a started sign-in can be cancelled. */
@@ -53,6 +55,7 @@ export function GoogleServiceConnect(props: {
                             provider="google"
                             scopes={props.scopes ?? props.info.readScopes}
                             loginHint={props.loginHint}
+                            accountId={props.accountId}
                             autoStart={(props.autoStart ?? true) && !early()}
                             onRunning={(running) => props.onRunning?.(running)}
                             onConnected={() => (props.onConnected ?? props.onClose)?.()}

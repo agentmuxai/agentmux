@@ -655,8 +655,12 @@ pub(crate) fn grant_as(
     let level = crate::backend::storage::google_grants::GrantLevel::parse(&body.level)?;
     let asked = body.account.trim();
     let accounts = google_accounts(state)?;
-    let same_email: Vec<&crate::backend::storage::store::IdentityAccount> =
+    let mut same_email: Vec<&crate::backend::storage::store::IdentityAccount> =
         accounts.iter().filter(|a| access::email_of(a).eq_ignore_ascii_case(asked)).collect();
+    // Gmail lives on the address's own Gmail connection where it has one: a new grant goes there, not on an older sign-in.
+    if service == Service::Gmail {
+        same_email.sort_by_key(|a| !crate::identity::gmail_early::account_is_early(a));
+    }
     if same_email.is_empty() {
         let have: Vec<_> = accounts.iter().map(access::email_of).collect();
         return Err(if have.is_empty() {

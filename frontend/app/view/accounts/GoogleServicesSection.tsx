@@ -23,6 +23,7 @@ import {
     loadGmailEarly,
     loadGooglePanel,
     loadOfferedServices,
+    loadSavedGoogleClient,
     pickDriveFiles,
     scopesState,
     serviceOffered,
@@ -369,11 +370,19 @@ function ServiceRow(props: {
 function WriteRow(props: { account: Account; info: ServiceInfo; asked: number }): JSX.Element {
     const [turningOn, setTurningOn] = createSignal(false);
     const [early] = createResource(loadGmailEarly);
+    // With a client of the person's own saved, a sign-in goes to that client, which takes Gmail on the account it is.
+    const [saved] = createResource(loadSavedGoogleClient);
     const [accounts, setAccounts] = createSignal(loadAccounts());
     onCleanup(subscribeAccountChanges(setAccounts));
     const write = () => props.info.write!;
     const own = () =>
+        !saved() &&
         gmailIsOwnConnection(props.info, early() ?? null, props.account.context.oauth_client?.mode, props.account.context.oauth_client?.client_id);
+    // The address's own Gmail connection, where it already has one that can't write yet: that one is asked for more.
+    const gmailConnection = () =>
+        accounts().find(
+            (x) => x.id !== props.account.id && googleAddress(x) === googleAddress(props.account) && x.context.oauth_client?.client_id === early()?.clientId,
+        );
     const elsewhere = () => own() && otherConnectionHas(write().scopes, props.account, accounts(), early() ?? null);
     const state = () => (elsewhere() ? "on" : scopesState(write().scopes, props.account.context.granted_scopes ?? []));
     const stateText = () => ({ on: t("googleServices.stateOn"), partly: t("googleServices.statePartly"), off: t("googleServices.stateOff") })[state()];
@@ -391,7 +400,7 @@ function WriteRow(props: { account: Account; info: ServiceInfo; asked: number })
                 <div class="identity-detail-hint">{t("googleServices.gmailOtherConnection")}</div>
             </Show>
             <Show
-                when={turningOn() && !early.loading}
+                when={turningOn() && !early.loading && !saved.loading}
                 fallback={
                     <Show when={state() !== "on"}>
                         <div class="identity-key-actions">
@@ -420,6 +429,7 @@ function WriteRow(props: { account: Account; info: ServiceInfo; asked: number })
                     <GoogleServiceConnect
                         info={props.info}
                         scopes={[...props.info.readScopes, ...write().scopes]}
+                        accountId={gmailConnection()?.id}
                         loginHint={googleAddress(props.account)}
                         onClose={() => setTurningOn(false)}
                     />
