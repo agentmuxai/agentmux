@@ -3,7 +3,8 @@
 //
 //! A holder that stops with a pull request of its task still open did not abandon the task: when its lease runs out
 //! (`work_queue_reap`), the task goes to Review with its holder, where the merge of that pull request closes it
-//! (`kanban::prs::close_merged`), and no claim hands it to another agent as new work.
+//! (`kanban::prs::close_merged`), and no claim hands it to another agent as new work. Nor is a task whose pull request
+//! has merged: it is held for a person, who knows whether anything is left.
 
 use rusqlite::{params, Connection};
 
@@ -34,9 +35,11 @@ pub(super) fn expired_with_open_pr_to_review(conn: &Connection, now_ms: i64, onl
     Ok(moved)
 }
 
-/// A task that ran out of claims because its holder was not running, but that has work on it, is not a failure: held,
-/// with the reason on the card (`why`, else that the lease ran out). One attempt is added, never taken back (the attempt
-/// number fences a claim's own calls), so lifting the hold lets someone claim it again.
+/// A task whose holder was not running, but that has work on it, is not handed out again or failed: held, with the reason
+/// on the card (`why`, else that the lease ran out). A merged pull request holds it whatever claims are left, unless the
+/// task was sent back or reopened since that merge; a link or progress on the card holds it once the claims ran out. One
+/// attempt is added, never taken back (the attempt number fences a claim's own calls), so lifting the hold lets someone
+/// claim it again.
 pub(super) fn expired_with_work_to_held(conn: &Connection, now_ms: i64, only: Option<&str>, why: Option<&str>) -> Result<usize, StoreError> {
     let merged = "EXISTS (SELECT 1 FROM db_work_card_prs p
                            WHERE p.work_id = db_work_queue.id AND p.merged_at IS NOT NULL AND p.unlinked = 0)
@@ -45,8 +48,17 @@ pub(super) fn expired_with_work_to_held(conn: &Connection, now_ms: i64, only: Op
     let started = "EXISTS (SELECT 1 FROM db_work_card_prs p WHERE p.work_id = db_work_queue.id AND p.unlinked = 0)
                    OR EXISTS (SELECT 1 FROM db_work_cards c
                                WHERE c.work_id = db_work_queue.id AND (c.note <> '' OR c.checklist NOT IN ('', '[]')))";
+    // A merge that sending the task back or reopening it has not answered since.
+    let unanswered = "EXISTS (SELECT 1 FROM (SELECT work_id, merged_at FROM db_work_card_prs WHERE unlinked = 0
+                                           UNION ALL SELECT work_id, merged_at FROM db_work_prs) p
+                             WHERE p.work_id = db_work_queue.id
+                               AND p.merged_at > COALESCE((SELECT MAX(e.at) FROM db_work_events e
+                                                            WHERE e.work_id = db_work_queue.id AND e.kind IN ('reopened', 'sent_back')), 0))";
+    let last = "attempts >= max_attempts";
+    let merged = format!("{unanswered} OR ({last} AND ({merged}))");
+    let started = format!("{last} AND ({started})");
     let mut moved = 0;
-    for (has_work, expired) in [(merged, LEASE_EXPIRED_MERGED), (started, LEASE_EXPIRED_STARTED)] {
+    for (due, expired) in [(merged, LEASE_EXPIRED_MERGED), (started, LEASE_EXPIRED_STARTED)] {
         moved += conn.execute(
             &format!(
                 "UPDATE db_work_queue
@@ -56,8 +68,8 @@ pub(super) fn expired_with_work_to_held(conn: &Connection, now_ms: i64, only: Op
                         max_attempts = MAX(max_attempts, attempts + 1),
                         updated_at = ?1
                   WHERE state = '{c}' AND claim_expires IS NOT NULL
-                    AND claim_expires <= ?1 AND (?2 IS NULL OR id = ?2) AND attempts >= max_attempts
-                    AND ({has_work})",
+                    AND claim_expires <= ?1 AND (?2 IS NULL OR id = ?2)
+                    AND ({due})",
                 held = work_state::HELD,
                 c = work_state::CLAIMED
             ),

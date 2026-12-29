@@ -1016,9 +1016,31 @@ fn a_task_whose_pull_request_closed_unmerged_or_merged_is_not_sent_to_review_by_
         conn.execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 1900 WHERE work_id = 'merged-pr'", []).unwrap();
     }
     s.work_queue_reap(1_000_000).unwrap();
-    for id in ["closed-pr", "merged-pr"] {
-        assert_eq!(s.work_queue_get(id).unwrap().unwrap().state, work_state::OPEN, "{id}");
-    }
+    assert_eq!(s.work_queue_get("closed-pr").unwrap().unwrap().state, work_state::OPEN);
+    assert_eq!(s.work_queue_get("merged-pr").unwrap().unwrap().state, work_state::HELD);
+}
+
+#[test]
+fn a_task_whose_pull_request_merged_is_not_handed_out_again_when_its_holder_stops() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "m", "https://github.com/o/r/pull/9");
+    let c = claim(&s, "ada", "uid-a").unwrap();
+    assert!(c.attempts < c.max_attempts, "claims are left");
+    s.work_pr_merged("m", 2000, 2000).unwrap();
+    assert!(s.work_queue_stopped("m", "ada", "uid-a", c.attempts, "agent quit", 6000).unwrap());
+    assert_eq!(s.work_queue_get("m").unwrap().unwrap().state, work_state::HELD);
+    assert!(claim(&s, "other", "uid-o").is_none());
+}
+
+#[test]
+fn a_merge_the_task_was_sent_back_after_does_not_hold_it() {
+    let (s, _d) = store();
+    claimed_with_pr(&s, "m", "https://github.com/o/r/pull/9");
+    assert!(claim(&s, "ada", "uid-a").is_some());
+    s.work_pr_merged("m", 2000, 2000).unwrap();
+    event(&s, "m", 2500, "operator", "sent_back");
+    s.work_queue_reap(1_000_000).unwrap();
+    assert_eq!(s.work_queue_get("m").unwrap().unwrap().state, work_state::OPEN, "what is left was already said");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
