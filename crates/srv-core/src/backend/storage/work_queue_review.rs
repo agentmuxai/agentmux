@@ -12,6 +12,14 @@ use super::store::Store;
 use super::work_queue::{work_state, LEASE_EXPIRED_MERGED, LEASE_EXPIRED_STARTED};
 use super::StoreError;
 
+/// A merge that sending the task back or reopening it has not answered since. It is read from the task's record
+/// (`db_work_prs`) as well as the pull request's row, which may still say open when the merge was just seen.
+const UNANSWERED_MERGE: &str = "EXISTS (SELECT 1 FROM (SELECT work_id, merged_at FROM db_work_card_prs WHERE unlinked = 0
+                                       UNION ALL SELECT work_id, merged_at FROM db_work_prs) p
+                         WHERE p.work_id = db_work_queue.id
+                           AND p.merged_at > COALESCE((SELECT MAX(e.at) FROM db_work_events e
+                                                        WHERE e.work_id = db_work_queue.id AND e.kind IN ('reopened', 'sent_back')), 0))";
+
 /// Moves every claimed task whose lease ran out by `now_ms` and that has a linked pull request still open (and none merged)
 /// to Review. The holder is kept; the lease is not needed there (`claim_expires` NULL), as for a task handed in.
 /// Returns how many moved. With `only`, no other task is looked at.
@@ -26,7 +34,8 @@ pub(super) fn expired_with_open_pr_to_review(conn: &Connection, now_ms: i64, onl
                 AND EXISTS (SELECT 1 FROM db_work_card_prs p
                              WHERE p.work_id = db_work_queue.id AND p.unlinked = 0 AND p.state = 'open' AND p.merged_at IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM db_work_card_prs p
-                                 WHERE p.work_id = db_work_queue.id AND p.unlinked = 0 AND p.merged_at IS NOT NULL)",
+                                 WHERE p.work_id = db_work_queue.id AND p.unlinked = 0 AND p.merged_at IS NOT NULL)
+                AND NOT {UNANSWERED_MERGE}",
             review = work_state::REVIEW,
             c = work_state::CLAIMED
         ),
@@ -48,14 +57,8 @@ pub(super) fn expired_with_work_to_held(conn: &Connection, now_ms: i64, only: Op
     let started = "EXISTS (SELECT 1 FROM db_work_card_prs p WHERE p.work_id = db_work_queue.id AND p.unlinked = 0)
                    OR EXISTS (SELECT 1 FROM db_work_cards c
                                WHERE c.work_id = db_work_queue.id AND (c.note <> '' OR c.checklist NOT IN ('', '[]')))";
-    // A merge that sending the task back or reopening it has not answered since.
-    let unanswered = "EXISTS (SELECT 1 FROM (SELECT work_id, merged_at FROM db_work_card_prs WHERE unlinked = 0
-                                           UNION ALL SELECT work_id, merged_at FROM db_work_prs) p
-                             WHERE p.work_id = db_work_queue.id
-                               AND p.merged_at > COALESCE((SELECT MAX(e.at) FROM db_work_events e
-                                                            WHERE e.work_id = db_work_queue.id AND e.kind IN ('reopened', 'sent_back')), 0))";
     let last = "attempts >= max_attempts";
-    let merged = format!("{unanswered} OR ({last} AND ({merged}))");
+    let merged = format!("{UNANSWERED_MERGE} OR ({last} AND ({merged}))");
     let started = format!("{last} AND ({started})");
     let mut moved = 0;
     for (due, expired) in [(merged, LEASE_EXPIRED_MERGED), (started, LEASE_EXPIRED_STARTED)] {

@@ -1038,6 +1038,7 @@ fn a_merge_the_task_was_sent_back_after_does_not_hold_it() {
     claimed_with_pr(&s, "m", "https://github.com/o/r/pull/9");
     assert!(claim(&s, "ada", "uid-a").is_some());
     s.work_pr_merged("m", 2000, 2000).unwrap();
+    s.conn().lock().unwrap().execute("UPDATE db_work_card_prs SET state = 'merged', merged_at = 2000 WHERE work_id = 'm'", []).unwrap();
     event(&s, "m", 2500, "operator", "sent_back");
     s.work_queue_reap(1_000_000).unwrap();
     assert_eq!(s.work_queue_get("m").unwrap().unwrap().state, work_state::OPEN, "what is left was already said");
