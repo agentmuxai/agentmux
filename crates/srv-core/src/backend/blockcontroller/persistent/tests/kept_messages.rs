@@ -272,3 +272,18 @@ async fn a_resume_that_fails_before_a_word_gives_the_message_once() {
     until("the new process", || p.heard().len() == 1).await;
     assert_eq!(p.heard_after("second", 2).await, ["first", "second"]);
 }
+
+/// A Stop that lands just after the process ended has no kill to send. It ends the queue it finds all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_with_nothing_left_to_kill_still_ends_the_queue() {
+    let p = Pane::new();
+    {
+        let mut inner = p.c.inner.lock().unwrap();
+        let seq = inner.take_next_message_seq();
+        inner.pending_send_messages.push_back(QueuedMessage::already_persisted(seq, "queued before".into()));
+    }
+    p.c.stop_process(false).unwrap();
+    let mut inner = p.c.inner.lock().unwrap();
+    inner.end_queue_with_process();
+    assert!(inner.pending_send_messages.is_empty(), "a person's stop sends nothing later");
+}
