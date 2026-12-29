@@ -10,9 +10,10 @@
 import { join } from "node:path";
 import * as sass from "sass";
 import { describe, expect, it } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const sheet = (...path: string[]) =>
     sass.compile(join(__dirname, ...path), { loadPaths: [join(__dirname, "../../../..")] }).css;
 const TOKENS = `:root{--border-color:#888;--ui-height:22px;--ui-pad-x:8px;--ui-pad-y:3px;--ui-font-size:11px;--ui-icon-size:11px;--ui-gap:4px;--space-1:4px;--space-2:8px;--text-xs:11px;--text-sm:12px;--leading-tight:1.2}
