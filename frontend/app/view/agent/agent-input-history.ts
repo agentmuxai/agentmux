@@ -244,10 +244,11 @@ export function movedCursor(pos: number, length: number, where: Arrival, n: numb
     return pos >= at + n ? pos - n : Math.min(pos, at);
 }
 
-/** The agent's draft as srv keeps it. */
-export async function agentDraft(agentId: string): Promise<string | undefined> {
+/** The agent's draft as srv keeps it, and when it was stored. */
+export async function agentDraft(agentId: string): Promise<{ text: string; savedAt: number } | undefined> {
     try {
-        return (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? undefined;
+        const { text, saved_at } = await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId });
+        return text ? { text, savedAt: saved_at ?? 0 } : undefined;
     } catch {
         return undefined;
     }
@@ -255,12 +256,13 @@ export async function agentDraft(agentId: string): Promise<string | undefined> {
 
 /** Keep files with the agent's draft; false unless srv says the draft holds each one. */
 export async function keepDraftFiles(agentId: string, files: AttachmentRef[]): Promise<boolean> {
-    try {
-        const held = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, add_files: files })).files;
-        return files.every((file) => held?.some((h) => h.id === file.id));
-    } catch {
-        return false;
-    }
+    return addDraftFiles(agentId, files).catch(() => false);
+}
+
+/** As `keepDraftFiles`, for a caller that has to know why the call failed. */
+export async function addDraftFiles(agentId: string, files: AttachmentRef[]): Promise<boolean> {
+    const held = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, add_files: files })).files;
+    return files.every((file) => held?.some((h) => h.id === file.id));
 }
 
 /** The files kept with the agent's draft, which holds them no more. */

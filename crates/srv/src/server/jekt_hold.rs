@@ -87,24 +87,32 @@ pub(in crate::server) async fn hold_for_refusal_here(
     replay: &mut replay::Reservation,
 ) -> Option<serde_json::Value> {
     let error = resp.error.as_deref().unwrap_or_default();
-    if super::jekt_held::waits_for_the_gate(error) {
-        let held = hold_for_absent_target(state, auth_via, req, resp, HoldReason::NeedsLogin, replay).await;
+    let reason = wait_for_refusal(error)?;
+    if reason == HoldReason::NeedsLogin {
+        let held = hold_for_absent_target(state, auth_via, req, resp, reason, replay).await;
         // A route's refusal that can't be held is told as it is: no sign-in would clear it.
         if !super::jekt_held::is_spawn_gate_refusal(error) {
             return held;
         }
         return Some(held.unwrap_or_else(|| needs_login_refusal(serde_json::to_value(resp).unwrap_or_default())));
     }
-    // Its sign-in is being renewed by another spawn: it is starting, and the replay loop tries again.
-    if crate::backend::reactive::controller_wait::is_no_controller(error) || crate::backend::reactive::is_sign_in_renewing(error) {
-        return hold_for_absent_target(state, auth_via, req, resp, HoldReason::Starting, replay).await;
+    hold_for_absent_target(state, auth_via, req, resp, reason, replay).await
+}
+
+/// Why a message whose delivery failed with `error` waits instead of being answered with it: the spawn gate refused it,
+/// or its agent is starting (the pane's controller is not there yet, or another start is renewing its sign-in). `None`
+/// for any other error.
+fn wait_for_refusal(error: &str) -> Option<HoldReason> {
+    if super::jekt_held::waits_for_the_gate(error) {
+        return Some(HoldReason::NeedsLogin);
     }
-    None
+    let starting = crate::backend::reactive::controller_wait::is_no_controller(error) || crate::backend::reactive::is_sign_in_renewing(error);
+    starting.then_some(HoldReason::Starting)
 }
 
 /// What the sender of a message held for the spawn gate is told.
-fn held_for_the_gate_text(target: &str, refusal: Option<&str>) -> String {
-    if refusal.is_some_and(|e| e.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK)) {
+fn held_for_the_gate_text(target: &str, refusal: &str) -> String {
+    if refusal.contains(crate::identity::resolver::MODEL_ROUTE_UNUSABLE_MARK) {
         return format!("agent {target}'s model route can't be used — held for delivery on this AgentMux instance for up to 24 h, delivered once a usable model is picked for it");
     }
     format!("agent {target} is not signed in — held for delivery on this AgentMux instance for up to 24 h, delivered when it signs in")
@@ -447,21 +455,40 @@ fn accept_held(replay: &mut replay::Reservation, req: &InjectionRequest, kept_he
 }
 
 /// `req` given by UID to its agent, registered here under another of its names. `Err` is the answer to the sender: it
-/// was delivered, or the agent refused it. `Ok` is why it is held after all.
-fn deliver_by_uid(state: &AppState, req: &InjectionRequest, uid: &str, replay: &mut replay::Reservation) -> Result<HoldReason, serde_json::Value> {
+/// was delivered, or the agent refused it. `Ok` is why it is held after all, with what the delivery said.
+fn deliver_by_uid(state: &AppState, req: &InjectionRequest, uid: &str, replay: &mut replay::Reservation) -> Result<(HoldReason, String), serde_json::Value> {
     let resp = state.reactive_handler.inject_message(req.addressed_by_uid(uid));
     if resp.success {
         replay.delivered();
         // As addressed, so the sender's echo names whom it wrote to.
         echo_local_delivery(state, req, &resp);
     }
-    match resp.error.as_deref() {
+    let why = resp.error.as_deref().and_then(|error| {
         // It unregistered between the check and the delivery.
-        Some(error) if error.starts_with("agent not found") => Ok(HoldReason::NotRunning),
-        // Its pane is registered and its controller is not there yet: it is starting.
-        Some(error) if crate::backend::reactive::controller_wait::is_no_controller(error) => Ok(HoldReason::Starting),
-        _ => Err(serde_json::to_value(&resp).unwrap_or_default()),
+        if error.starts_with("agent not found") { Some(HoldReason::NotRunning) } else { wait_for_refusal(error) }
+    });
+    match why {
+        Some(why) => Ok((why, resp.error.unwrap_or_default())),
+        None => Err(serde_json::to_value(&resp).unwrap_or_default()),
     }
+}
+
+/// The UID of the agent whose pane a delivery to `target` reaches, when one answers here.
+pub(super) fn pane_uid(state: &AppState, target: &str) -> Option<String> {
+    use crate::backend::reactive::handler::LookupOutcome;
+    let route = crate::backend::reactive::sanitize::route_name(target)?;
+    match state.reactive_handler.lookup_delivery_target(&route) {
+        LookupOutcome::One(reg) => reg.uid,
+        _ => None,
+    }
+}
+
+/// The UID and slug of the agent a message to `target` is for: the one whose pane a delivery would reach (`pane_uid`),
+/// else the one defined here that the name means. The two can differ: "Noa-2" reaches the pane of the agent now named
+/// "Noa 2", while one renamed from it still has the id `noa-2`. So whatever holds, starts or refuses by a name asks this,
+/// where a pane may answer to it. BLOCKING.
+pub(super) fn meant_here(mstore: &crate::backend::storage::store::Store, pane_uid: Option<&str>, target: &str) -> Option<(String, String)> {
+    pane_uid.and_then(|uid| defined_here(mstore, uid)).or_else(|| defined_here(mstore, target))
 }
 
 /// [`hold_for_absent_target`], with the reset time of a usage limit for the
@@ -481,9 +508,9 @@ async fn hold_with_reason(
     }
     let mut held = held_row(req, resp.request_id.clone(), agentmux_common::time::now_ms());
     let mstore = state.mstore.clone();
+    let pane = pane_uid(state, &req.target_agent);
     let outcome = tokio::task::spawn_blocking(move || {
-        let (uid, _slug) = defined_here(&mstore, &held.target_agent)?;
-        held.target_uid = uid;
+        held.target_uid = meant_here(&mstore, pane.as_deref(), &held.target_agent)?.0;
         Some(held)
     })
     .await
@@ -494,9 +521,11 @@ async fn hold_with_reason(
     // than tell the sender it is not. Not for a spawn-gate refusal: that
     // target is registered, and a retry now would only be refused again.
     let mut reason = reason;
+    // What the last delivery tried said: the caller's, or the one by UID.
+    let mut refusal = resp.error.clone().unwrap_or_default();
     if reason == HoldReason::NotRunning && state.reactive_handler.has_uid_registration(&outcome.target_uid) && !super::jekt_start::registered_agent_waits(state, req, &outcome.target_uid) {
         match deliver_by_uid(state, req, &outcome.target_uid, replay) {
-            Ok(why) => reason = why,
+            Ok((why, said)) => (reason, refusal) = (why, said),
             Err(answer) => return Some(answer),
         }
     }
@@ -512,10 +541,10 @@ async fn hold_with_reason(
             let error = match reason {
                 HoldReason::NotRunning | HoldReason::Starting => start.not_running_text(target),
                 HoldReason::NeedsLogin => {
-                    if resp.error.as_deref().is_some_and(super::jekt_held::waits_for_the_gate) {
+                    if super::jekt_held::waits_for_the_gate(&refusal) {
                         super::jekt_held::mark_needs_login(&target_uid);
                     }
-                    held_for_the_gate_text(target, resp.error.as_deref())
+                    held_for_the_gate_text(target, &refusal)
                 }
                 HoldReason::Limited => format!(
                     "agent {target}'s account is out of quota — held for delivery on this AgentMux instance for up to 24 h, delivered when it can work again (an account move or the reset)"
@@ -544,10 +573,7 @@ async fn hold_with_reason(
         Ok(HoldOutcome::Full) => Some(json!({
             "success": false,
             "request_id": resp.request_id,
-            "error": format!(
-                "{} (hold full: too many messages already held for {target})",
-                resp.error.clone().unwrap_or_default()
-            ),
+            "error": format!("{refusal} (hold full: too many messages already held for {target})"),
         })),
         Err(e) => {
             tracing::warn!(error = %e, target = %target, "durable jekt: hold failed");
@@ -782,7 +808,7 @@ pub(crate) fn hold_wan_for_unavailable(
     if holding_unavailable(mstore, &reg.block_id).is_none() && !super::jekt_start::waits_for_a_start(mstore, req, &reg.block_id, uid) {
         return false;
     }
-    let Some((uid, _slug)) = defined_here(mstore, &req.target_agent) else {
+    let Some((uid, _slug)) = meant_here(mstore, reg.uid.as_deref(), &req.target_agent) else {
         return false;
     };
     let mut held = held_row(req, id.to_string(), agentmux_common::time::now_ms());
@@ -1159,3 +1185,6 @@ mod tests {
 #[cfg(test)]
 #[path = "jekt_hold_files_tests.rs"]
 mod files_tests;
+#[cfg(test)]
+#[path = "jekt_hold_proof_tests.rs"]
+mod proof_tests;

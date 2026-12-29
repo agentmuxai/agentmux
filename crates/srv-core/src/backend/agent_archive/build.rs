@@ -121,6 +121,10 @@ pub(crate) fn build_in_pieces<W: Write + Seek>(
     // description does not leave in the file.
     portable.description = clean(&portable.description, opts);
     portable.branch_label = clean(&portable.branch_label, opts);
+    // An agent made from a template has the template as its parent. That is no fork or worker: nothing is left behind.
+    if inputs.mstore.agent_def_get(&portable.parent_id).ok().flatten().is_some_and(|parent| parent.is_seeded == 1) {
+        portable.parent_id.clear();
+    }
     add_instructions(&mut portable, def, inputs, opts, &mut warnings);
     w.add_bytes("agent.json", &portable.to_json()?)?;
     add_initiatives(&mut w, def, inputs, opts)?;

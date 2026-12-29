@@ -27,7 +27,7 @@ vi.mock("../agent-input-history", async (orig) => {
         loadOlderAgentHistory: (...a: unknown[]) => hub.loadOlder(...a),
         rememberSent: (...a: unknown[]) => hub.rememberSent(...a),
         saveAgentDraft: (...a: unknown[]) => hub.saveAgentDraft(...a),
-        agentDraft: async () => hub.storedDraft,
+        agentDraft: async () => (hub.storedDraft ? { text: hub.storedDraft, savedAt: 1 } : undefined),
     };
 });
 vi.mock("./InputHistorySearch", () => ({
@@ -292,9 +292,7 @@ describe("AgentFooter with an agent of its own history", () => {
     it("restores the agent's own draft into an empty composer, but not over text already typed", async () => {
         hub.storedDraft = "draft from before";
         render(() => <AgentFooter agentName="Test" viewModel={viewModel("keys-draft-restore", { agentId: "uid-1" })} />);
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(composer().value).toBe("draft from before");
+        await vi.waitFor(() => expect(composer().value).toBe("draft from before"));
     });
 });
 

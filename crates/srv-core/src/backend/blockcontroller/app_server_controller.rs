@@ -313,6 +313,9 @@ impl AppServerController {
                                     }
                                     controller.health_monitor.end_pass(turn_usage.take());
                                     controller.set_status(STATUS_RUNNING);
+                                    if status == "completed" {
+                                        crate::backend::agent_state::clear_launch_mark(&controller.block_id, &controller.mstore, &controller.event_bus);
+                                    }
                                     // Send the next queued message (if any) now that
                                     // the turn it collided with has finished — one at
                                     // a time, since only one turn can be active. Any
@@ -370,6 +373,17 @@ impl AppServerController {
         }
         self.health_monitor.set_exited(exit_code);
         self.set_status(STATUS_DONE);
+    }
+
+    /// The process a stop took out has ended. Not told once a message sent right after the stop started another: the turn is that one's.
+    fn on_stopped_process_exit(&self, exit_code: i32) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.process.is_some() {
+            return;
+        }
+        inner.proc_exit_code = exit_code;
+        drop(inner);
+        self.health_monitor.set_exited(exit_code);
     }
 
     fn spawn_turn(&self, session: Arc<CodexAppServerSession>, message: QueuedMessage) {
@@ -520,8 +534,7 @@ impl AppServerController {
                     _ => 0,
                 };
                 if let Some(controller) = weak.and_then(|weak| Weak::upgrade(&weak)) {
-                    controller.health_monitor.set_exited(exit_code);
-                    controller.inner.lock().unwrap().proc_exit_code = exit_code;
+                    controller.on_stopped_process_exit(exit_code);
                 }
             });
         }

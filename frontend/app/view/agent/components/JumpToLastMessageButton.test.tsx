@@ -64,11 +64,26 @@ describe("JumpToLastMessageButton", () => {
         const onClick = vi.fn();
         const { container } = render(() => <JumpToLastMessageButton atOldest={() => true} onClick={onClick} />);
         const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
-        expect(button.disabled).toBe(true);
+        expect(button.getAttribute("aria-disabled")).toBe("true");
         expect(button.getAttribute("aria-label")).toBe("No earlier message");
         expect(button.getAttribute("data-hover-tip")).toBe("No earlier message");
         fireEvent.click(button);
         expect(onClick).not.toHaveBeenCalled();
+    });
+
+    // A `disabled` button hears no mouse-down, and the browser then gives the focus to the pane around it.
+    it("leaves the focus where it was also when there is no earlier message", () => {
+        const [atOldest, setAtOldest] = createSignal(false);
+        const { container } = render(() => <JumpToLastMessageButton atOldest={atOldest} onClick={() => setAtOldest(true)} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        button.focus();
+        fireEvent.click(button);
+        expect(button.disabled).toBe(false);
+        expect(document.activeElement).toBe(button);
+
+        const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+        button.dispatchEvent(down);
+        expect(down.defaultPrevented).toBe(true);
     });
 
     it("shows a spinner while it waits for earlier messages and still counts presses; a failed read says so and invites another", () => {
@@ -79,7 +94,7 @@ describe("JumpToLastMessageButton", () => {
         expect(button.querySelector(".fa-spinner")).not.toBeNull();
         expect(button.querySelector(".fa-arrow-up")).toBeNull();
         expect(button.getAttribute("aria-label")).toBe("Loading earlier messages…");
-        expect(button.disabled).toBe(false);
+        expect(button.hasAttribute("aria-disabled")).toBe(false);
         fireEvent.click(button);
         fireEvent.click(button);
         expect(onClick).toHaveBeenCalledTimes(2);
@@ -93,5 +108,15 @@ describe("JumpToLastMessageButton", () => {
 
         setPhase("idle");
         expect(button.getAttribute("aria-label")).toBe("Jump to your last message");
+    });
+
+    it("shows no tip while the note over the transcript says the same", () => {
+        const [phase, setPhase] = createSignal<JumpPhase>("end");
+        const { container } = render(() => <JumpToLastMessageButton atOldest={() => true} phase={phase} onClick={() => {}} />);
+        const button = container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
+        expect(button.hasAttribute("data-hover-tip")).toBe(false);
+        expect(button.getAttribute("aria-label")).toBe("No earlier message");
+        setPhase("idle"); // the note has gone by itself
+        expect(button.getAttribute("data-hover-tip")).toBe("No earlier message");
     });
 });

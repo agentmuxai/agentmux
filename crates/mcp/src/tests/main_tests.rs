@@ -377,6 +377,8 @@ fn send_message_outcome_reads_the_answer_in_a_fixed_order() {
     assert_eq!(ok(json!({ "success": true, "block_id": "b1", "request_id": "" })), "Delivered to Camper — injected into their running conversation.");
     let said = ok(json!({ "success": true, "block_id": "b1", "request_id": "1-2-3", "quote_left_off": true }));
     assert!(said.starts_with("Delivered to Camper") && said.contains("quote_of did NOT travel") && said.ends_with(" id=1-2-3"), "{said}");
+    let said = ok(json!({ "success": true, "block_id": "b1", "request_id": "1-2-3", "act_on_left_off": true }));
+    assert!(said.contains("act_on was left off") && said.ends_with(" id=1-2-3"), "{said}");
     // `deferred` only counts with a receiving block.
     assert!(ok(json!({ "success": true, "deferred": true })).starts_with("QUEUED for Camper via the cloud relay"));
 
@@ -1219,6 +1221,26 @@ fn the_agent_token_header_is_trimmed_secret_and_only_there_when_the_token_is_usa
     assert_eq!(headers.len(), 1);
     for unusable in [None, Some(String::new()), Some("   ".to_string()), Some("a\nb".to_string())] {
         assert!(agent_token_headers(unusable.clone()).is_empty(), "{unusable:?}");
+    }
+}
+
+/// A resend of a message that is still held says so: srv did not store the second copy (`duplicate_of`).
+#[test]
+fn a_held_answer_to_a_resend_says_the_copy_was_not_stored() {
+    use serde_json::json;
+    let said = |more: serde_json::Value| {
+        let mut answer = json!({ "success": false, "held": true, "request_id": "1-2-3", "error": "kept" });
+        answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        send_message_outcome("Camper", &answer).unwrap()
+    };
+    for more in [json!({}), json!({ "starting": true }), json!({ "starts_in_s": 41 }), json!({ "start_blocked": "capacity: no room" })] {
+        let first = said(more.clone());
+        assert!(!first.contains("already held"), "{more}: {first}");
+        let mut resend = more.clone();
+        resend["duplicate_of"] = json!("1-2-3");
+        let again = said(resend);
+        assert!(again.starts_with(&first), "the state and the id are told as for the first send, {more}: {again}");
+        assert!(again.contains("already held") && again.contains("this copy was not stored"), "{more}: {again}");
     }
 }
 

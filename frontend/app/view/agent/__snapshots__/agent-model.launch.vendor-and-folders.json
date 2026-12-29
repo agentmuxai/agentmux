@@ -66,15 +66,8 @@
       "data": {
         "agent_id": "agent-1",
         "content_type": "ui:color",
-        "content": "#00afdc"
-      }
-    },
-    {
-      "cmd": "SetAgentContent",
-      "data": {
-        "agent_id": "agent-1",
-        "content_type": "ui:backdrop",
-        "content": "border"
+        "content": "#00afdc",
+        "only_if_missing": true
       }
     },
     {
@@ -244,15 +237,8 @@
       "data": {
         "agent_id": "agent-1",
         "content_type": "ui:color",
-        "content": "#00afdc"
-      }
-    },
-    {
-      "cmd": "SetAgentContent",
-      "data": {
-        "agent_id": "agent-1",
-        "content_type": "ui:backdrop",
-        "content": "border"
+        "content": "#00afdc",
+        "only_if_missing": true
       }
     },
     {

@@ -254,6 +254,9 @@ export const cefWindows: WindowHostApi = {
     setModalOpen: async (windowLabel, open) => {
         await invokeCommand("set_modal_open", { label: windowLabel, open });
     },
+    setTabAreas: async (windowLabel, areas) => {
+        await invokeCommand("set_tab_areas", { label: windowLabel, ...areas });
+    },
     getFloatingRedockTarget: (windowLabel) =>
         invokeCommand<{ block_id?: string; dir?: number }>("get_floating_redock_target", { window_label: windowLabel }),
     updateFloatingRedockHover: (args) =>

@@ -188,10 +188,11 @@ export const HISTORY_RETRY_MS = [1_000, 3_000, 8_000] as const;
 /**
  * Whether a failed history read is worth trying again: srv says "retry" while it
  * can't serve the read yet (an index being rebuilt, a transcript repaired after
- * store damage), and a timed-out request may simply have been slow.
+ * store damage), a timed-out request may simply have been slow, and one whose
+ * connection closed is read again on the next.
  */
 export function isRetriableHistoryError(reason: string): boolean {
-    return /\bretry\b|unavailable right now|timed? ?out/i.test(reason);
+    return /\bretry\b|unavailable right now|timed? ?out|^EC-LOST/i.test(reason);
 }
 
 const whenIdle = (): Promise<void> =>

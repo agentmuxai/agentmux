@@ -31,6 +31,8 @@ vi.mock("@/app/store/mps", () => {
         mock.muxEventSubscribe({ eventType, scope, handler: (e: any) => { if (e?.data != null) handler(e.data, e); } } as any);
     return { ...mock, onMuxEvent };
 });
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: {} }));
+vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${b}` }));
 vi.mock("@/app/store/agent-pane-state-store", () => ({
     snapshot: (_blockId: string) => ({ turnPhase: hub.turnPhase }),

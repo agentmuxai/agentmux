@@ -7,7 +7,7 @@
 239 crates/bashwrap/src/bash_wrap.rs::pty_reader_loop
 135 crates/bashwrap/src/bash_wrap.rs::run_command
 155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
-208 crates/bashwrap/src/bash_wrap.rs::run_via_pty
+202 crates/bashwrap/src/bash_wrap.rs::run_via_pty
 133 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 132 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
@@ -61,7 +61,7 @@
 119 crates/cef/src/floating_pane.rs::CreatePanePoolWindowWin32Task::Task::execute
 128 crates/cef/src/floating_pane.rs::create_popup
 121 crates/cef/src/floating_pane.rs::floating_pane_wndproc
-832 crates/cef/src/ipc.rs::route_command
+833 crates/cef/src/ipc.rs::route_command
 1121 crates/cef/src/lib.rs::run
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
@@ -73,7 +73,7 @@
 130 crates/cef/src/state/mod.rs::log_host_event
 467 crates/cef/src/ui_tasks/drag.rs::Win32BeginMoveTask::Task::execute
 124 crates/cef/src/ui_tasks/drag.rs::run_macos_native_drag_loop
-780 crates/cef/src/ui_tasks/pane_geometry.rs::SetPaneBoundsViewsTask::Task::execute
+716 crates/cef/src/ui_tasks/pane_geometry.rs::SetPaneBoundsViewsTask::Task::execute
 174 crates/cef/src/ui_tasks/pane_hole_mask.rs::apply_pane_overlay_hole_mask
 293 crates/cef/src/ui_tasks/platform_macos.rs::swizzled_nsapp_send_event
 368 crates/cef/src/ui_tasks/window.rs::CloseWindowTask::Task::execute
@@ -129,7 +129,7 @@
 186 crates/srv-core/src/backend/agent_session/migrations/v1_templates.rs::move_zone
 139 crates/srv-core/src/backend/attachments/extract.rs::rtf_text
 224 crates/srv-core/src/backend/blockcontroller/app_server_protocol.rs::CodexAppServerSession::apply_incoming
-115 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
+114 crates/srv-core/src/backend/blockcontroller/core.rs::persist_last_failure
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
 130 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
@@ -206,7 +206,7 @@
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
-207 frontend/app-init.ts::initMux
+199 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
 134 frontend/app/block/block.tsx::BlockFull
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
@@ -265,8 +265,7 @@
 167 frontend/app/view/agent/flows/run-provider-login.ts::runProviderLogin
 132 frontend/app/view/agent/history/HistoryNavigator.tsx::HistoryNavigator
 106 frontend/app/view/agent/hooks/useAgentDecisions.ts::useAgentDecisions
-134 frontend/app/view/agent/hooks/useAgentQuestions.ts::handleAnswer
-270 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
+213 frontend/app/view/agent/hooks/useAgentQuestions.ts::useAgentQuestions
 264 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
 172 frontend/app/view/agent/hooks/usePaneReveal.ts::usePaneReveal
 118 frontend/app/view/agent/hooks/usePtyWidth.ts::usePtyWidth
@@ -277,7 +276,7 @@
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
 166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
-138 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
+121 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease

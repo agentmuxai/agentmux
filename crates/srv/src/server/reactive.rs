@@ -40,7 +40,7 @@ async fn refused_before_sending(state: &AppState, req: &InjectionRequest, forwar
         return Some(lan_v2::refusal(req, &why));
     }
     // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
-    super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await
+    super::lan_gate::forward_refusal(state, forwarded_req, peer.kind, peer.url, forwarded_req.files.is_some()).await
 }
 
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
@@ -58,7 +58,7 @@ pub(super) async fn forward_inject_to_peer(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
 ) -> ForwardOutcome {
-    forward_inject_reporting(state, req, forwarded_req, peer, &mut Reach::Known).await
+    forward_inject_reporting(state, req, forwarded_req, peer, &mut Reach::Known, None).await
 }
 
 /// [`forward_inject_to_peer`], also saying in `reach` what the attempt says about the peer (`lan_retry`).
@@ -68,6 +68,7 @@ pub(super) async fn forward_inject_reporting(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
     reach: &mut Reach,
+    theirs: Option<&str>,
 ) -> ForwardOutcome {
     if let Some(refusal) = refused_before_sending(state, req, forwarded_req, &peer).await {
         return ForwardOutcome::Refused(refusal);
@@ -112,7 +113,9 @@ pub(super) async fn forward_inject_reporting(
                 *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
             };
-            if super::jekt_hold::peer_refused(&body) {
+            let body = person_send::as_read(body, theirs, forwarded_req);
+            // A `name@handle` message goes to one computer and no other, so whatever it answers is the sender's answer.
+            if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["success"] != true) {
                 return ForwardOutcome::Refused(body);
             }
             if body.get("success").and_then(|v| v.as_bool()) != Some(true) {
@@ -301,7 +304,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 mod stopped_key;
 pub(crate) mod former_slug;
-mod lan_v2; pub(super) mod moved_sender;
+mod lan_v2; pub(super) mod moved_sender; mod person_send;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{made_here, open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
@@ -542,6 +545,7 @@ pub(crate) async fn deliver(
     let mut answer = deliver_settled(state, auth_via, caller_uid, &mut req).await;
     // Read after `settle_terms`: only a deadline it applied is one a held copy keeps.
     super::jekt_terms::say_deadline(&mut answer, super::jekt_terms::own_deadline_s(&req, began_ms));
+    super::lan_gate::jekt::for_another_person(&req, &mut answer);
     answer
 }
 
@@ -592,9 +596,10 @@ async fn deliver_settled(
     // A message from another person's computer is answered here, never passed on: a forwarded copy would arrive without the fact of
     // whose it is (`PERSON`, the cap on its tier), and weaker for it.
     if is_not_found && req.person_other() {
-        return not_running_here(&resp.request_id, &req.target_agent);
+        return not_running_here(&resp.request_id, req.target_for_sender());
     }
 
+    if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, req, &resp)).await { return answer; }
     if is_not_found && req.chat.is_some() {
         // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
         if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {
@@ -660,6 +665,7 @@ async fn admit(
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
+    super::lan_gate::jekt::address_shared(state, req); // another person's message goes to the agent its share covers
     let mut replay = replay::reserve(req, now_unix_secs());
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
@@ -732,16 +738,28 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
     let target = target.trim();
     let uid = match mstore.instance_get(target) {
         Ok(Some(row)) => row.id,
-        _ => match mstore.agents_matching_name(target) {
-            Ok(rows) if rows.len() == 1 => rows[0].id.clone(),
-            _ => return None,
-        },
+        _ => agent_named(mstore, target)?,
     };
     let slug = match mstore.agent_def_get(&uid) {
         Ok(Some(def)) if !def.slug.is_empty() => def.slug,
         _ => target.to_string(),
     };
     Some((uid, slug))
+}
+
+/// The one agent `target` names: by id, display or instance name, else as delivery reads a name nothing is registered
+/// under: its route form as an id, whatever its case ("Noa-2" for noa-2), else as the route form of a current display
+/// name ("Tavi-2" for "Tavi #2"). `None` when no agent answers, or two do.
+fn agent_named(mstore: &crate::backend::storage::store::Store, target: &str) -> Option<String> {
+    let mut rows = mstore.agents_matching_name(target).ok()?;
+    if rows.is_empty() {
+        let route = crate::backend::reactive::sanitize::route_name(target)?.to_lowercase();
+        rows = mstore.agents_matching_name(&route).ok()?;
+        if rows.is_empty() {
+            return mstore.display_route_owner(&route).ok().flatten().map(|owner| owner.uid);
+        }
+    }
+    (rows.len() == 1).then(|| rows.remove(0).id)
 }
 
 /// Where a jekt goes when no tier found its target live

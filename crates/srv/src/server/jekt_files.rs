@@ -56,7 +56,7 @@ fn check_manifest(req: &InjectionRequest) -> Result<(), String> {
 /// Why trust rules out delivering a jekt's files (§6.4), or `None`.
 pub(crate) fn withheld_reason(req: &InjectionRequest) -> Option<&'static str> {
     let wan = req.wan_check();
-    let failed = [req.sig_verified, req.reagent_verified, req.lan_verified, req.channel_verified].contains(&Some(false)) || wan.failed() || wan.revoked();
+    let failed = req.failed_checks().any() || wan.revoked();
     if failed {
         return Some("the sender's signature failed verification");
     }

@@ -19,7 +19,7 @@ import { KEPT_AT_MOST_MS, keysBlockOf, tabKeptInFront } from "@/app/store/tab-ke
 import { noteHistoryLanded } from "./history/history-landing";
 import { registerJumpArrow } from "./jump-place";
 import { registerMessageJumpControls, type MessageJumpControls } from "./message-jump-bridge";
-import { openOrFocusHistoryTab, returnToConversation } from "./open-history-tab";
+import { conversationIsBeside, openOrFocusHistoryTab, returnToConversation } from "./open-history-tab";
 
 const getNodeByBlockId = vi.fn();
 const openBlockInStack = vi.fn();
@@ -29,6 +29,9 @@ vi.mock("@/layout/index", () => ({
     openBlockInStack: (...args: unknown[]) => openBlockInStack(...args),
     setActiveBlockInStack: (...args: unknown[]) => setActiveBlockInStack(...args),
 }));
+
+const revealBlock = vi.hoisted(() => vi.fn(async () => ({ ok: true })));
+vi.mock("@/app/util/reveal-block", () => ({ revealBlock }));
 
 const getObjectValue = vi.fn();
 const pushNotification = vi.fn();
@@ -264,8 +267,9 @@ describe("openOrFocusHistoryTab reveal gate (SPEC_PANE_BLOCK_STACK_MOUNT_FLICKER
 describe("returnToConversation", () => {
     beforeEach(() => vi.clearAllMocks());
 
-    it("shows the conversation's tab again, and does nothing when it has been closed", () => {
+    it("shows the conversation's tab again, and its pane when History has been moved to another", () => {
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["live-block", "history-block"] } });
+        expect(conversationIsBeside("history-block", "live-block")).toBe(true);
         returnToConversation("history-block", "live-block");
         expect(setActiveBlockInStack).toHaveBeenCalledWith(expect.anything(), "node-1", "live-block");
         // Both tabs are laid out: a cover over the pane would only be seen as a blank.
@@ -273,8 +277,12 @@ describe("returnToConversation", () => {
 
         setActiveBlockInStack.mockClear();
         getNodeByBlockId.mockReturnValue({ id: "node-1", data: { blockStack: ["history-block"] } });
+        expect(conversationIsBeside("history-block", "live-block")).toBe(false);
+        expect(revealBlock).not.toHaveBeenCalled();
         returnToConversation("history-block", "live-block");
         expect(setActiveBlockInStack).not.toHaveBeenCalled();
+        // Whatever tab or window that pane is in.
+        expect(revealBlock).toHaveBeenCalledWith("live-block", { source: "history" });
     });
 });
 

@@ -12,6 +12,16 @@ const h = vi.hoisted(() => ({
     status: { is_agent_pane: true, turn_active: false } as { is_agent_pane?: boolean; turn_active?: boolean },
     listeners: [] as Array<{ scope: string; cb: (data: Record<string, unknown>) => void; unsub: ReturnType<typeof vi.fn> }>,
     getStatus: vi.fn(),
+    rowSignal: null as null | [() => string | undefined, (state: string | undefined) => void],
+}));
+
+vi.mock("./agent-runtime-live", () => ({
+    sharedAgentRuntime: () => ({
+        rowOfBlock: () => {
+            const state = h.rowSignal?.[0]();
+            return state ? { state } : undefined;
+        },
+    }),
 }));
 
 vi.mock("@/app/store/global", () => ({
@@ -106,6 +116,32 @@ describe("the pill's words", () => {
     });
 });
 
+describe("an agent srv says is signed out, with nothing stored on its block", () => {
+    const base = { isAgentPane: true, turnActive: false, meta: {}, now: 1 };
+
+    it("is signed out on the pill", () => {
+        expect(progressOf({ ...base, runtimeState: "signed_out" })?.state).toBe("signed_out");
+        expect(progressOf({ ...base, runtimeState: "idle" })).toBeNull();
+    });
+
+    it("is signed out at a launch that stopped at sign-in with nothing running, which srv calls stopped", () => {
+        const meta = { "agent:launch_blocked": "sign_in" };
+        expect(progressOf({ ...base, isAgentPane: false, meta, runtimeState: "stopped" })?.state).toBe("signed_out");
+        expect(progressOf({ ...base, isAgentPane: false, meta: {}, runtimeState: "stopped" })).toBeNull();
+        expect(progressOf({ ...base, meta, runtimeState: "idle" })).toBeNull();
+        expect(progressOf({ ...base, meta })).toBeNull();
+    });
+
+    it("is working once a turn runs, whatever the row still says", () => {
+        expect(progressOf({ ...base, turnActive: true, runtimeState: "signed_out" })?.state).toBe("working");
+    });
+
+    it("says Waiting for you first, as for any signed-out agent", () => {
+        const meta = { [META_AWAITING_CONFIRM]: true };
+        expect(progressOf({ ...base, meta, runtimeState: "signed_out" })?.state).toBe("waiting");
+    });
+});
+
 describe("the per-block subscription", () => {
     beforeEach(() => {
         vi.useFakeTimers();
@@ -115,6 +151,8 @@ describe("the per-block subscription", () => {
         h.getStatus.mockImplementation(() => Promise.resolve(h.status));
         const [meta, setMeta] = createSignal<Record<string, unknown> | undefined>({});
         h.metaSignal = [meta, setMeta];
+        const [rowState, setRowState] = createSignal<string | undefined>(undefined);
+        h.rowSignal = [rowState, setRowState];
     });
     afterEach(() => vi.useRealTimers());
 
@@ -189,6 +227,24 @@ describe("the per-block subscription", () => {
         resolveSeed({ is_agent_pane: true }); // the older snapshot: idle
         await vi.advanceTimersByTimeAsync(0);
         expect(progress()?.state).toBe("working");
+        dispose();
+    });
+
+    it("shows signed out for a launch that stopped at sign-in, which has run nothing and has no controller", async () => {
+        h.getStatus.mockImplementation(() => Promise.reject(new Error("no controller for block")));
+        h.metaSignal![1]({ "agent:launch_blocked": "sign_in" });
+        let dispose!: () => void;
+        let progress!: ReturnType<typeof usePaneTabProgress>;
+        createRoot((d) => {
+            dispose = d;
+            progress = usePaneTabProgress("blk-6");
+        });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(progress()).toBeNull(); // the mark alone is not trusted: it can outlive the sign-in
+        h.rowSignal![1]("stopped"); // nothing registered, no controller
+        expect(progress()?.text).toBe("Signed out");
+        h.rowSignal![1]("idle");
+        expect(progress()).toBeNull();
         dispose();
     });
 

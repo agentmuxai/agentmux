@@ -74,7 +74,7 @@ function pane(start: any[], startOffset: number, startOpening = false) {
             canPageOlder: () => true,
             nodes,
         } as Parameters<typeof liveEarlierMessages>[0]);
-        return usePersonMessageJump("b", nodes, following, jumpToTop, jumpToBottom, earlier, () => root);
+        return usePersonMessageJump("b", nodes, following, (at) => jumpToTop(at), jumpToBottom, earlier, () => root);
     });
     return {
         controls,

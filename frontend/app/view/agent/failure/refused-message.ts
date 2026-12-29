@@ -57,6 +57,9 @@ const PLAIN = [
     /sign-in is being renewed [\s\S]*/,
 ];
 
+/** What a send ends with that had no answer: its time ran out (rpc-util-base.ts), or the connection closed. */
+export const NO_ANSWER = "EC-LOST";
+
 /** What srv refused, told apart by its text; the billing texts are `ReserveError` and `spend.rs`'s own. */
 const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
     [
@@ -72,7 +75,7 @@ const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
     [/no controller for block|block \S+ not found|agentinput: load block/, () => ({ reason: t("failureRow.refused.notRunning") })],
     [/session is not open yet/, () => ({ reason: t("failureRow.refused.starting") })],
     [/a turn is running/, () => ({ reason: t("failureRow.refused.busy") })],
-    [/EC-TIME/, () => ({ reason: t("failureRow.refused.noAnswer"), unsure: true })],
+    [/EC-(TIME|LOST)/, () => ({ reason: t("failureRow.refused.noAnswer"), unsure: true })],
 ];
 
 function explain(error: string): Explained {

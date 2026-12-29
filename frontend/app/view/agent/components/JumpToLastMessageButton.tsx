@@ -31,6 +31,8 @@ export function JumpToLastMessageButton(props: {
     const ended = () => props.atOldest?.() ?? false;
     const looking = () => props.phase?.() === "looking";
     const failed = () => props.phase?.() === "failed";
+    // The note over the transcript is up (EarlierMessagesStatus): a tip beside it would say the same words again.
+    const noted = () => (props.phase?.() ?? "idle") !== "idle";
     const said = () => (ended() ? t("agentJump.noEarlier") : looking() ? t("agentJump.looking") : failed() ? t("agentJump.failed") : null);
     return (
         <Button
@@ -40,11 +42,12 @@ export function JumpToLastMessageButton(props: {
             tone={failed() ? "danger" : undefined}
             class="agent-jump-last-message"
             data-strip-button
-            disabled={ended()}
+            // Not `disabled`: such a button hears no mouse-down, and a click on it moved the focus to the pane.
+            aria-disabled={ended() ? "true" : undefined}
             data-jump-phase={props.phase?.()}
             aria-label={said() ?? t("agentJump.previous")}
             {...tip(
-                said() ?? t("agentJump.previousTip", { key: shortcutFor("agent:message:previous") }),
+                noted() ? null : (said() ?? t("agentJump.previousTip", { key: shortcutFor("agent:message:previous") })),
                 { instant: true }
             )}
             onMouseDown={keepFocusOnMouseDown}

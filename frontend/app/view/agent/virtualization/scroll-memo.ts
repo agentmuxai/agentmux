@@ -64,6 +64,12 @@ function takeLeft(blockId: string): ScrollMemo | undefined {
     return memo;
 }
 
+/** The pane was asked to open somewhere else: where it was scrolled is not to be put back. */
+export function forgetScrollMemo(blockId: string): void {
+    left.delete(leftKey(blockId));
+    writeSession(KEY + blockId, undefined);
+}
+
 /** For tests: forget every remembered position. */
 export function resetLeftScrollMemosForTests(): void {
     left.clear();
@@ -80,6 +86,8 @@ export function noteOlderHistoryLoaded(blockId: string): void {
 /** How long, and for how many frames at most, a restored position is held while the rows settle. */
 const RESTORE_HOLD_MS = 1000;
 const RESTORE_HOLD_FRAMES = 60;
+/** And for how many at least: a window in the background draws about one a second, and the rows are measured from frame to frame. */
+const RESTORE_HOLD_MIN_FRAMES = 5;
 
 /** Record every mounted pane's position now. */
 export function saveScrollMemos(): void {
@@ -157,10 +165,17 @@ export function useScrollMemo(opts: {
     zoom?: Accessor<number>;
     historyReady: Accessor<boolean>;
     scrollToRow: (nodeId: string, offsetPx: number) => void;
+    /** Counts the jumps to a row made in the list; without it there are none. */
+    jumps?: () => number;
 }): void {
     const { blockId } = opts;
     if (!blockId) return;
+    // Set once the pane has taken a place it was given (below). A pane that goes away before its history
+    // loaded has not: what it would record is only its default, and would wipe the place still waiting.
+    let restored = false;
     const capture = (): ScrollMemo | null =>
+        // A place the pane has not gone back to yet (its history is loading, or it is behind another tab) stays the one to keep.
+        (restored ? undefined : (left.get(leftKey(blockId)) ?? readSession<ScrollMemo>(KEY + blockId))) ??
         captureScrollMemo(opts.scroller(), untrack(opts.following), opts.zoom ? untrack(opts.zoom) : 1);
     capturers.set(blockId, capture);
     // What the cleanup below reads, kept as plain values: `following` and `zoom` are memos of the pane's state, and
@@ -172,9 +187,6 @@ export function useScrollMemo(opts: {
         last.following = opts.following();
         last.zoom = opts.zoom ? opts.zoom() : 1;
     });
-    // Set once the pane has taken a place it was given (below). A pane that goes away before its history
-    // loaded has not: what it would record is only its default, and would wipe the place still waiting.
-    let restored = false;
     // The key is read while the pane is mounted: a deleted block's meta is gone by the time the pane's
     // cleanup runs, which would file the place under the block id and lose it for the reopened pane.
     let key = leftKey(blockId);
@@ -209,7 +221,8 @@ export function useScrollMemo(opts: {
         // After the restored rows' first layout, so the row has a position; then
         // on each frame for a while: the rows above it are measured over the next
         // frames, and a pane that no longer follows keeps nothing in place, so the
-        // row drifted (458 px in the lab). Input in the pane ends it at once.
+        // row drifted (458 px in the lab). Input in the pane ends it at once, and so does
+        // going elsewhere from outside the list: a jump (Up, a search) or the bottom (typing).
         const scroller = opts.scroller();
         let userMoved = false;
         const stop = (): void => {
@@ -219,10 +232,16 @@ export function useScrollMemo(opts: {
         for (const t of types) scroller?.addEventListener(t, stop, { passive: true, once: true });
         const until = performance.now() + RESTORE_HOLD_MS;
         let frames = 0;
+        let jumps = 0;
+        let away = false; // the row was gone to, which ends following
         const hold = (): void => {
+            if (frames > 0 && (opts.jumps?.() ?? 0) !== jumps) userMoved = true;
+            if (away && untrack(opts.following)) userMoved = true;
             if (userMoved) return;
             opts.scrollToRow(memo.nodeId, memo.offsetPx);
-            if (++frames < RESTORE_HOLD_FRAMES && performance.now() < until) requestAnimationFrame(hold);
+            jumps = opts.jumps?.() ?? 0;
+            away = !untrack(opts.following);
+            if (++frames < RESTORE_HOLD_MIN_FRAMES || (frames < RESTORE_HOLD_FRAMES && performance.now() < until)) requestAnimationFrame(hold);
             else for (const t of types) scroller?.removeEventListener(t, stop);
         };
         requestAnimationFrame(hold);

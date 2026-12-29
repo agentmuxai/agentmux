@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 use crate::backend::reactive::leader_confirm::{may_confirm, same_agent, Parties, Refused, Waiting};
 use crate::backend::reactive::sanitize::quote_in_system_note;
 use crate::backend::storage::jekt_waiting::{NewWaiting, WaitState, WaitingRow};
-use crate::backend::reactive::types::{LanOrigin, DRONE_SENDER};
+use crate::backend::reactive::types::{FailedChecks, LanOrigin, DRONE_SENDER};
 use crate::backend::storage::store::Store;
 
 /// How long a message waits for its lead before it is raised to the person.
@@ -93,6 +93,9 @@ pub trait Env {
     /// Whether somebody stopped the agent `lead` (its uid), by the record of the stop. An agent that only has no process now is not
     /// stopped: it crashed, or AgentMux restarts.
     fn is_stopped(&self, lead: &str) -> bool;
+    /// Why the agent `lead` (its uid) could not work since `told_at_ms` (unix ms): a turn of its ended then or later on its sign-in,
+    /// its account or its quota, and it is in none now. It starts nothing.
+    fn failed_since(&self, lead: &str, told_at_ms: u64) -> Option<String>;
     /// Keep `text` for the next turn of the agent `lead` (its uid). It starts none.
     fn leave_note(&self, lead: &str, text: &str);
     /// The message `msg_id` was confirmed: lift the turn-gate mark of the pane `block_id` when no other message holds it, and only
@@ -113,6 +116,13 @@ fn collide(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, now: i64) {
         return super::jekt_wait_panel::name_unrecorded(store, new.block_id, new.msg_id);
     };
     if row.sender == new.sender.to_lowercase() && row.digest == new.digest {
+        // The repeat's failed checks count too. A row that does not say stays so.
+        let both = row.failed.map(|failed| failed.and(new.failed));
+        if let Some(both) = both.filter(|both| Some(*both) != row.failed) {
+            if let Err(e) = store.jekt_waiting_failed(new.target, new.msg_id, both) {
+                tracing::warn!(error = %e, "leader confirm: could not keep the failed checks of a repeated message");
+            }
+        }
         return;
     }
     match store.jekt_waiting_collided(new.target, new.msg_id, now) {
@@ -178,15 +188,27 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
         }
     }
     super::jekt_wait_panel::announce(store, new.block_id);
+    let (because, answers) = if new.failed.any() {
+        (format!("a check of it failed ({}), so only the person can confirm it", new.failed.say()), "dismiss or raise it")
+    } else {
+        ("the sender was not proven".to_string(), "confirm, dismiss or raise it")
+    };
     let text = format!(
-        "[AgentMux] A message from {} to {} is waiting for you (id {}, trust {}): the sender was not proven. Message with action verify and this id shows AgentMux's own record of it; then confirm, dismiss or raise it. Unanswered for 30 minutes it goes to the person.",
+        "[AgentMux] A message from {} to {} is waiting for you (id {}, trust {}): {because}. Message with action verify and this id shows AgentMux's own record of it; then {answers}. Unanswered for 30 minutes it goes to the person.",
         who(new.sender),
         who(target_name),
         quote_in_system_note(new.msg_id),
         quote_in_system_note(new.trust)
     );
+    // What it failed on before this says nothing of the turn it reads the note in. Taken before it is told: that turn can fail at once.
+    let told_at_ms = agentmux_common::time::now_ms();
     let (by, why) = match env.tell_lead(&lead, &text) {
-        Told::Yes => return Some(lead),
+        Told::Yes => {
+            if let Err(e) = store.jekt_waiting_told(new.target, new.msg_id, told_at_ms) {
+                tracing::warn!(error = %e, "leader confirm: could not note when a lead was told; only the 30 minutes pass its message on");
+            }
+            return Some(lead);
+        }
         Told::Stopped => (LEAD_STOPPED, "is stopped".to_string()),
         Told::NoPane => (LEAD_NOT_REACHED, "has no pane".to_string()),
         Told::No(why) => (LEAD_NOT_REACHED, format!("could not be told ({})", quote_in_system_note(&why))),
@@ -198,9 +220,11 @@ pub fn record(store: &Store, env: &dyn Env, new: &NewWaiting<'_>, target_name: &
     None
 }
 
-/// Who passed a message to the person when somebody stopped its lead, and when its lead could not be told of it.
+/// Who passed a message to the person when somebody stopped its lead, when its lead could not be told of it, and when it was told and
+/// its turn failed.
 const LEAD_STOPPED: &str = "lead-stopped";
 const LEAD_NOT_REACHED: &str = "lead-not-reached";
+const LEAD_FAILED: &str = "lead-failed";
 
 /// A recorded message whose lead won't answer.
 #[derive(Clone, Copy)]
@@ -296,6 +320,25 @@ pub fn pass_on_for_stopped_leads(store: &Store, env: &dyn Env, now: i64) -> usiz
     count
 }
 
+/// Pass the messages on whose lead was told and can't answer: its turn since then failed on its sign-in, its account or its quota.
+/// The lead is not started again for them. How many.
+pub fn pass_on_for_failed_leads(store: &Store, env: &dyn Env, now: i64) -> usize {
+    let Ok(waiting) = store.jekt_waiting_overdue(now, 0) else { return 0 };
+    let mut reasons = std::collections::HashMap::new();
+    let told = waiting.iter().filter_map(|row| Some((row, u64::try_from(row.told_at_ms).ok().filter(|at| *at > 0)?)));
+    let failed = told.filter_map(|(row, told_at)| {
+        reasons.insert(row.asked(), env.failed_since(row.asked(), told_at)?);
+        Some(Passed::of(row))
+    });
+    let passed: Vec<_> = failed.filter(|m| decide_for_person(store, m, LEAD_FAILED, now)).collect();
+    let count = passed.len();
+    for group in by_agent_and_lead(passed) {
+        let why = reasons.get(group[0].asked).map(String::as_str).unwrap_or_default();
+        tell_of_lead_not_told(store, env, &group, &format!("was told and can't answer ({})", quote_in_system_note(why)));
+    }
+    count
+}
+
 /// What an `act` answers, for the lead.
 pub fn act(store: &Store, env: &dyn Env, caller: &str, what: Act, msg_id: &str, now: i64) -> Result<String, String> {
     let msg_id = msg_id.trim();
@@ -320,7 +363,7 @@ pub fn act(store: &Store, env: &dyn Env, caller: &str, what: Act, msg_id: &str, 
 
 fn waiting_of(row: &WaitingRow) -> Waiting<'_> {
     // `sender_matched` is set by the caller, which asks the environment.
-    Waiting { trust: &row.trust, action: Some(&row.action).filter(|a| !a.is_empty()).map(String::as_str), asks_credential: row.asks_credential, sender_matched: false }
+    Waiting { trust: &row.trust, failed: row.failed, action: Some(&row.action).filter(|a| !a.is_empty()).map(String::as_str), asks_credential: row.asks_credential, sender_matched: false }
 }
 
 fn parties(row: &WaitingRow, lead: &Lead, caller: &str) -> Parties {
@@ -342,10 +385,16 @@ fn verify(env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64) -> String {
         Ok(()) => "allowed".to_string(),
         Err(why) => format!("refused: {}", why.say()),
     };
+    let checks = match row.failed {
+        None => "not known, AgentMux did not keep them for this message".to_string(),
+        Some(failed) if failed.any() => format!("failed: {}", failed.say()),
+        Some(_) => "none failed".to_string(),
+    };
     let asked = if row.action.is_empty() { "none declared".to_string() } else { quote_in_system_note(&row.action) };
     format!(
         "Message {id} to {target}, from {sender}: {state}, arrived {ago} minutes ago.\n\
          How it arrived: trust {trust} (nothing about the sender was proven unless the trust says so).\n\
+         The checks AgentMux made of it: {checks}.\n\
          The sender against what srv holds: {known}.\n\
          Asks for: a sensitive action it declared: {asked}; in its words, a credential, a release, a deploy or spending: {cred}.\n\
          Confirm by you: {verdict}.",
@@ -366,7 +415,7 @@ fn confirm(store: &Store, env: &dyn Env, row: &WaitingRow, lead: &Lead, now: i64
         return Err(format!("this message is already {}", row.state.as_str()));
     }
     let message = Waiting { sender_matched: env.sender_tie(row).is_some(), ..waiting_of(row) };
-    may_confirm(&message, &parties(row, lead, &lead.id)).map_err(Refused::say).map_err(str::to_string)?;
+    may_confirm(&message, &parties(row, lead, &lead.id)).map_err(Refused::say)?;
     if !store.jekt_waiting_decide(&row.target, &row.msg_id, WaitState::Confirmed, &lead.id, now).map_err(|e| e.to_string())? {
         return Err("this message was decided just now by someone else".to_string());
     }
@@ -557,6 +606,10 @@ impl Env for Live<'_> {
         self.pane_of(lead).is_some_and(|block| self.stopped_in(&block))
     }
 
+    fn failed_since(&self, lead: &str, told_at_ms: u64) -> Option<String> {
+        crate::backend::agent_state::could_not_work_since(self.0, &self.pane_of(lead)?, told_at_ms, agentmux_common::time::now_ms_u64())
+    }
+
     fn leave_note(&self, lead: &str, text: &str) {
         if let Some(pane) = self.pane_of(lead) {
             crate::backend::blockcontroller::system_note_into_turn_or_hold(&pane, PASSED_ON_NOTE, text);
@@ -600,6 +653,7 @@ pub struct Arrival {
     pub asks_credential: bool,
     pub origin: String,
     pub digest: String,
+    pub failed: FailedChecks,
 }
 
 /// The agent of the pane `block_id`, by id.
@@ -652,6 +706,7 @@ fn keep(store: &Store, arrival: &Arrival) {
         asks_credential: arrival.asks_credential,
         origin: &arrival.origin,
         digest: &arrival.digest,
+        failed: arrival.failed,
     };
     record(store, &Live(store), &new, &name, now);
 }
@@ -676,6 +731,8 @@ pub fn arrived_for(req: &crate::backend::reactive::types::InjectionRequest, sani
             _ => String::new(),
         },
         digest: crate::backend::storage::jekt_drone_sent::words_digest(&req.message),
+        // From the same verdicts the stop rule read (`deliver_steps::decide_tier`).
+        failed: req.failed_checks(),
     }, expected);
 }
 
@@ -689,7 +746,7 @@ pub fn person_released(block_id: &str) {
     super::jekt_wait_panel::announce(&store, block_id);
 }
 
-/// One pass of the timer: the messages whose lead was stopped, then those no lead answered in time. The first one also tells the
+/// One pass of the timer: the messages whose lead was stopped or failed, then those no lead answered in time. The first one also tells the
 /// windows how the panes stand, for a window that opens after a restart.
 pub fn tick(store: &Store) -> usize {
     static ANNOUNCED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -697,7 +754,7 @@ pub fn tick(store: &Store) -> usize {
         super::jekt_wait_panel::announce_open(store);
     }
     let (env, now) = (Live(store), agentmux_common::time::now_secs() as i64);
-    pass_on_for_stopped_leads(store, &env, now) + raise_overdue(store, &env, now)
+    pass_on_for_stopped_leads(store, &env, now) + pass_on_for_failed_leads(store, &env, now) + raise_overdue(store, &env, now)
 }
 
 #[cfg(test)]
@@ -709,3 +766,6 @@ mod note_tests;
 #[cfg(test)]
 #[path = "leader_waiting_stopped_tests.rs"]
 mod stopped_tests;
+#[cfg(test)]
+#[path = "leader_waiting_failed_check_tests.rs"]
+mod failed_check_tests;

@@ -10,6 +10,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use parking_lot::Mutex;
@@ -17,6 +18,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::one_per_instance::{address_rank, same_install};
+use super::agent_names::{self, PeerAgents};
 use super::{recent_peers, udp_peers, LanDiscovery, LanDiscoveryController, LanInstance};
 
 /// Rounds in a row without an answer after which a replaced entry leaves the table.
@@ -27,6 +29,25 @@ const SETTLE: Duration = Duration::from_secs(1);
 const BETWEEN: Duration = Duration::from_secs(5);
 /// How long a send that met nothing puts its entry behind the others, unless a send, a poll or an announcement answers first.
 const SEND_MARK: Duration = if cfg!(test) { Duration::from_millis(200) } else { Duration::from_secs(60) };
+
+/// Three rounds of polls: after that long with no answer, a computer that answered before is not reached.
+const SILENT_AFTER_SECS: u64 = 90;
+
+impl LanInstance {
+    /// Whether this entry answered a poll before and has answered none since for [`SILENT_AFTER_SECS`], at `now` (seconds).
+    /// The entry stays listed until its record expires, so being listed alone says nothing of a computer that has quit.
+    /// An entry never polled says nothing either way.
+    pub fn stopped_answering(&self, now: u64) -> bool {
+        self.last_polled_ok > 0 && now.saturating_sub(self.last_polled_ok) > SILENT_AFTER_SECS
+    }
+}
+
+/// Takes in what one poll brought for `entry`; whether the entry changed. One that is not asked has not stopped
+/// answering, so what an earlier poll said of when it answered is forgotten.
+pub(super) fn apply_poll(entry: &mut LanInstance, answer: Result<PeerAgents, Silent>, now: u64) -> bool {
+    let forgot = matches!(answer, Err(Silent::NotAsked)) && std::mem::take(&mut entry.last_polled_ok) != 0;
+    agent_names::apply_agent_names_poll(entry, answer.ok(), now) || forgot
+}
 
 /// What one start of a computer's AgentMux is reached by: address, port and LAN key. A count of unanswered rounds belongs
 /// to it, so a new start begins with none.
@@ -41,8 +62,10 @@ pub(super) fn endpoint(e: &LanInstance) -> Endpoint {
 pub(super) enum Silent {
     /// No connection, or no usable answer at all, or a 401: nothing that knows this key is there.
     Gone,
-    /// It was not asked, or something else came back.
+    /// Something else came back.
     Other,
+    /// Nothing was asked: this machine puts no such question to it.
+    NotAsked,
 }
 
 /// What the polls have said, beside the table.
@@ -58,6 +81,8 @@ pub(super) struct Answers {
     two_addresses: Mutex<HashSet<String>>,
     /// Wakes the poll before its time.
     again: Notify,
+    /// When the last round of polls ended (seconds), 0 before any.
+    round_at: AtomicU64,
 }
 
 /// Whether `e` has answered and has not stopped.
@@ -135,9 +160,10 @@ impl Answers {
                     self.answered(e);
                 }
                 Some(Silent::Gone) => self.silent(e.clone()),
-                Some(Silent::Other) => {}
+                Some(Silent::Other | Silent::NotAsked) => {}
             }
         }
+        self.note_round(agentmux_common::time::now_secs_u64(), instances);
         let mut unanswered = self.unanswered.lock();
         let all: Vec<LanInstance> = instances.values().cloned().collect();
         let mut gone = Vec::new();
@@ -157,6 +183,16 @@ impl Answers {
         // Still asked for a sender's key, and probed, for a while.
         recent_peers::remember(gone, agentmux_common::time::now_secs_u64());
         dropped
+    }
+
+    /// A round of polls ends at `now`. After a stretch with none (this computer was asleep), each entry that answered
+    /// at the round before gets its three rounds again.
+    fn note_round(&self, now: u64, instances: &mut HashMap<String, LanInstance>) {
+        let before = self.round_at.swap(now, Ordering::Relaxed);
+        if before > 0 && now.saturating_sub(before) > SILENT_AFTER_SECS {
+            let answering = |e: &&mut LanInstance| e.last_polled_ok > 0 && !e.stopped_answering(before);
+            instances.values_mut().filter(answering).for_each(|e| e.last_polled_ok = now);
+        }
     }
 
     fn note_addresses(&self, instances: &HashMap<String, LanInstance>, unanswered: &HashMap<Endpoint, u32>) {
@@ -184,6 +220,13 @@ impl Answers {
 }
 
 impl LanDiscoveryController {
+    /// The time silence is counted to ([`LanInstance::stopped_answering`]): when the last round of polls ended, so that
+    /// a stretch with none counts against nobody; now before any round.
+    pub fn polled_at(&self) -> u64 {
+        let last = self.slot.read().as_ref().map_or(0, |d| d.probe_state.answers.round_at.load(Ordering::Relaxed));
+        if last > 0 { last } else { agentmux_common::time::now_secs_u64() }
+    }
+
     /// The entries that are listed or chosen as a target: all of them but those a later start has replaced. A check of
     /// who a request goes to or comes from reads [`Self::get_all_instances`].
     pub fn listed_instances(&self) -> Vec<LanInstance> {
@@ -252,7 +295,7 @@ impl LanDiscovery {
         self.probe_state.answers.wake_if_twice(instances);
     }
 
-    /// The table's entries, as `(endpoint, key in the table)`, for a round of polls.
+    /// The table's entries, as `(key in the table, endpoint)`, for a round of polls.
     pub(super) fn poll_targets(&self) -> Vec<(String, Endpoint)> {
         self.instances.read().iter().map(|(key, e)| (key.clone(), endpoint(e))).collect()
     }

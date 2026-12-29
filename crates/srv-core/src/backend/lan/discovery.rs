@@ -735,7 +735,7 @@ impl LanDiscovery {
                 said.push((at, peer.as_ref().err().copied()));
                 if let Some(entry) = instances.get_mut(&key) {
                     let now = agentmux_common::time::now_secs_u64();
-                    changed |= agent_names::apply_agent_names_poll(entry, peer.ok(), now);
+                    changed |= restarted::apply_poll(entry, peer, now);
                 }
             }
             changed |= self.probe_state.answers.round(&said, &mut instances);
@@ -770,7 +770,7 @@ impl LanDiscovery {
         lan_key: &str,
     ) -> Result<PeerAgents, restarted::Silent> {
         use restarted::Silent;
-        if super::envelope_send::may_send(base_url, super::gate::Surface::Lookup).await.is_err() { return Err(Silent::Other); } // not trusted: listed, and nothing asked of it
+        if super::envelope_send::may_send(base_url, super::gate::Surface::Lookup).await.is_err() { return Err(Silent::NotAsked); } // not trusted: listed, and nothing asked of it
         let url = format!("{base_url}/agentmux/reactive/agent-names");
         let resp = match super::envelope_send::attach(http.get(&url).header(agentmux_common::AUTH_KEY_HEADER, lan_key), base_url).send().await {
             Ok(r) => r,
@@ -1884,16 +1884,6 @@ impl LanDiscoveryController {
             blocked_by: blocked.then(|| BLOCKED_BY_MACOS_LOCAL_NETWORK.to_string()),
         };
         self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesHealth>(&health, String::new()));
-    }
-
-    /// Read the current peer list. Returns empty when the daemon is not
-    /// running (discovery disabled or start failed).
-    pub fn get_instances(&self) -> Vec<LanInstance> {
-        self.slot
-            .read()
-            .as_ref()
-            .map(|d| d.get_instances())
-            .unwrap_or_default()
     }
 }
 

@@ -103,7 +103,10 @@ async fn tick(state: &AppState, entries: &mut Vec<Entry>, listed_at: &mut Option
             }
         };
         audit(state, entry.as_ref(), connection_id, tool, &args, &answer);
-        post_answer(state, &base, &token, call_id, &answer).await;
+        let accepted = post_answer(state, &base, &token, call_id, &answer).await;
+        if let Some(handed) = &answer.handed {
+            super::mail::after_post(handed, accepted);
+        }
     }
 }
 
@@ -132,7 +135,8 @@ async fn get_text(state: &AppState, url: &str, token: &str) -> Option<String> {
     res.text().await.ok()
 }
 
-async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, answer: &Answer) {
+/// Posts the answer; true when it was accepted.
+async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, answer: &Answer) -> bool {
     // The answer names the computer that took the call: Cloud accepts it from that one only.
     let url = format!("{base}/api/assistant/v1/calls/{call_id}/result?instance={}", instance_name());
     let mut body = json!({ "content": [{ "type": "text", "text": answer.text }] });
@@ -140,9 +144,11 @@ async fn post_answer(state: &AppState, base: &str, token: &str, call_id: &str, a
         body["isError"] = json!(true);
     }
     let sent = state.http_client.post(&url).bearer_auth(token).timeout(HTTP_TIMEOUT).json(&body).send().await;
-    if !matches!(&sent, Ok(r) if r.status().is_success()) {
+    let accepted = matches!(&sent, Ok(r) if r.status().is_success());
+    if !accepted {
         tracing::warn!("assistant: an answer could not be posted to Cloud");
     }
+    accepted
 }
 
 #[cfg(test)]

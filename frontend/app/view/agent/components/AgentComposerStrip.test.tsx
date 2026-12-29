@@ -347,7 +347,7 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
 
 /**
  * The sign-in chip names the account: its email, shortened to 22 characters
- * (identity-model's shortenEmail), full address in the tooltip. The green dot
+ * (composer-forms' middleTruncate), full address in the tooltip. The green dot
  * stays; without a recorded email it says the account is there and its email unknown.
  */
 describe("AgentComposerStrip — sign-in chip shows the account email", () => {
@@ -767,7 +767,7 @@ describe("AgentComposerStrip — jump to the last message", () => {
         ));
         const jump = shown.container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
         const eye = shown.container.querySelector("[data-agent-view-chip]")!;
-        expect(jump.disabled).toBe(true);
+        expect(jump.getAttribute("aria-disabled")).toBe("true");
         expect(jump.getAttribute("aria-label")).toBe("No earlier message");
         expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(eye.isConnected).toBe(true);

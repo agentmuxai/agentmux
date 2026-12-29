@@ -77,8 +77,10 @@ describe("a stored value without the mark", () => {
 });
 
 describe("messages held in a pane its agent left", () => {
-    const returned = (to: string, ...texts: string[]) =>
-        hub.handlers.get("agent-words-returned block:b20")?.({ from_block: "b20", to_block: to, agent_id: "agent-a", in_draft: true, messages: texts.map((text) => ({ text, files: [] })) });
+    const words = (text: string, held: boolean) => ({ text, files: [], held });
+    const back = (to: string, messages: ReturnType<typeof words>[]) =>
+        hub.handlers.get("agent-words-returned block:b20")?.({ from_block: "b20", to_block: to, agent_id: "agent-a", in_draft: true, messages });
+    const returned = (to: string, ...texts: string[]) => back(to, texts.map((text) => words(text, true)));
 
     beforeEach(() => {
         hub.meta = {};
@@ -95,10 +97,31 @@ describe("messages held in a pane its agent left", () => {
         expect(hub.writes.at(-1)?.meta).toEqual({ [HELD_INPUT_META_KEY]: { agentId: "agent-a", messages: [msg("too long")] } });
         // The move failed: the agent is still here, and what the pane holds is its own.
         const writes = hub.writes.length;
-        returned("b20", "too long");
+        back("b20", [words("too long", false)]);
         expect([storage.held(), hub.writes.length]).toEqual([[msg("too long")], writes]);
         stop();
         expect(hub.handlers.size).toBe(0);
+    });
+
+    it.each(["b21", "b20"])("end the send of the one that was going out just then, whether the move worked or not (%s)", (to) => {
+        const storage = blockMetaStorage("b20", () => "agent-a");
+        const going = { ...msg("same"), unconfirmed: true, attempt: "1_0", sentAs: "send-1" };
+        storage.saveHeld([going, { ...msg("later"), text: "same" }]);
+        const over = vi.fn();
+        const stop = dropReturnedHeld("b20", storage, over);
+        back(to, [words("same", false), words("same", true)]);
+        expect(storage.held()).toEqual([{ ...msg("later"), text: "same" }]);
+        expect(over.mock.calls).toEqual([["send-1"]]);
+        stop();
+    });
+
+    it("stay when only a queued one with the same words went", () => {
+        const storage = blockMetaStorage("b20", () => "agent-a");
+        storage.saveHeld([msg("same"), msg("other")]);
+        const stop = dropReturnedHeld("b20", storage);
+        back("b21", [words("same", false), words("other", true)]);
+        expect(storage.held()).toEqual([msg("same")]);
+        stop();
     });
 });
 

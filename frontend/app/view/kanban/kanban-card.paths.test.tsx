@@ -38,6 +38,7 @@ vi.mock("@/app/agent-model/seat-format", () => ({
 }));
 vi.mock("@/app/store/global", () => ({
     MOS: { getMuxObjectAtom: (id: string) => () => blocks[id.replace(/^block:/, "")] },
+    lanInstancesAtom: () => [],
 }));
 
 import { deriveBuiltin } from "@/app/backdrop/builtins";

@@ -45,7 +45,9 @@ import { historyLaterMessages } from "./history-later";
 import { useHistoryLoading } from "./history-loading";
 import { useHistoryMount } from "./history-mount";
 import { useHistoryNavigation } from "./history-navigation";
+import { useHistoryNewest } from "./history-newest";
 import { useHistoryPaging } from "./history-paging";
+import { useHistoryPlace } from "./history-place";
 import { useHistoryPublishing } from "./history-publishing";
 import { createHistoryReader, type AgentHistoryViewProps, type HistoryReader } from "./history-reader-state";
 import { HistoryBar } from "./HistoryBar";
@@ -58,7 +60,8 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
     const [cameFromConversation, setCameFromConversation] = createSignal(false);
     const later = historyLaterMessages({
         s,
-        conversation: () => (cameFromConversation() && props.onBackToConversation ? messageJumpControlsFor(s.readBlockId) : undefined),
+        conversation: () =>
+            cameFromConversation() && props.onBackToConversation && props.conversationBeside?.() !== false ? messageJumpControlsFor(s.readBlockId) : undefined,
         showConversation: () => props.onBackToConversation?.(),
         land: (id) => messageJump.landOn(id),
     });
@@ -66,7 +69,7 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
         props.blockId,
         s.docNodes,
         s.following,
-        (id) => jumpTo(id, undefined, "top"),
+        (id, latest) => jumpTo(id, undefined, latest ? "latest" : "top"),
         (reason) => s.scrollToBottom?.(reason),
         historyEarlierMessages(s),
         () => s.rootEl,
@@ -91,8 +94,16 @@ function useReaderJump(props: AgentHistoryViewProps, s: HistoryReader, jumpTo: R
             })
         );
     };
-    // The end of what is loaded here is not the latest while they came from the conversation: Next goes on to it.
-    return { messageJump, showNext: () => messageJump.away() || cameFromConversation() };
+    // The end of what is loaded here is not the latest while something follows it: Next goes on to that.
+    const place = useHistoryPlace(s, {
+        marked: () => (messageJump.away() ? messageJump.markedId() : null),
+        cameFromConversation,
+        restore: (marked, came) => {
+            setCameFromConversation(came);
+            if (marked && s.docNodes().some((n) => n.id === marked)) messageJump.landOn(marked);
+        },
+    });
+    return { messageJump, place, showNext: () => messageJump.away() || (cameFromConversation() && later.more()) };
 }
 
 /**
@@ -107,9 +118,10 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
     useHistoryDormancy(s);
     useHistoryNavigation(s);
     useHistoryPaging(s);
+    useHistoryNewest(s);
     useHistoryMount(s);
     const scroll = useScrollToNode();
-    const { messageJump, showNext } = useReaderJump(props, s, scroll.jumpTo);
+    const { messageJump, place, showNext } = useReaderJump(props, s, scroll.jumpTo);
 
     return (
         <div class="agent-history-view" ref={(el) => (s.rootEl = el)}>
@@ -128,9 +140,10 @@ export function AgentHistoryView(props: AgentHistoryViewProps) {
                     documentNodes={s.docNodes}
                     documentStateAtom={[s.docState, s.setDocState]}
                     onLoadOlder={s.act.loadOlder}
-                    hasOlderHistory={() => s.historyOffset() > 0}
+                    hasOlderHistory={() => s.historyOffset() > 0 && place.inPlace()}
                     loadingOlder={s.loadingOlder}
                     blockId={s.layoutKey}
+                    placeReady={place.placeReady}
                     layoutView={s.layoutView}
                     scrollCommand={scroll.command}
                     jumpTargetId={messageJump.markedId}

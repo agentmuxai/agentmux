@@ -91,6 +91,10 @@ createPickerLaunch blk-1
                 "steward"
               "looks after one computer: its disk space, its updates and its agents."
           <p>
+            <strong>
+              "Ask your foreman first"
+            ", before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization."
+          <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">
           <p>
@@ -250,6 +254,10 @@ handleTemplateSelect c1
               <strong>
                 "steward"
               "looks after one computer: its disk space, its updates and its agents."
+          <p>
+            <strong>
+              "Ask your foreman first"
+            ", before you do anything by hand. Nearly everything can be done by asking: setting up drones, setting up the org chart, working on the Kanban, assigning tasks, creating new agents, even building out the whole organization."
           <p>
             "You can still talk to any agent directly."
         <div data-testid="agent-templates-managed-note">

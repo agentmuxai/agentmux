@@ -14,7 +14,9 @@ jumped: shown=["line 1000line 1001line 1…(27000)"] meta="lines 1001–4000 of 
 mode=jumped hasNewer=true hasOlder=true
 > show newer
 range({"offset":4000,"limit":2050}, timeout 15000)
-newer: shown=["line 1000line 1001line 1…(45450)"] meta="lines 1001–6050 of 6050" jumpButton=false
+count({"filename":"output"}, timeout 5000)
+range({"offset":1000,"limit":5050}, timeout 30000)
+newer: shown=["line 1000line 1001line 1…(45450)"] meta="6050 lines · scroll up for earlier" jumpButton=false
 > open an archive, then jump inside it
 count({"filename":"output","archive_zone":"agent:a1:archive:1"}, timeout 15000)
 range({"offset":0,"limit":2,"archive_zone":"agent:a1:archive:1"}, timeout 30000)

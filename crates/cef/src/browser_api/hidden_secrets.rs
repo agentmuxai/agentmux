@@ -48,6 +48,11 @@ use agentmux_common::secret_shape::{has_key_shape, token_like};
 /// Set on a text node whose text was withheld, so its line gets a reference.
 const FLAG: &str = "agentmuxWithheld";
 
+/// Says that `node`'s text was withheld.
+pub(super) fn flag(node: &mut Value) {
+    node[FLAG] = Value::Bool(true);
+}
+
 /// Whether `node`'s text was withheld.
 pub(super) fn is_withheld(node: &Value) -> bool {
     node.get(FLAG).is_some()

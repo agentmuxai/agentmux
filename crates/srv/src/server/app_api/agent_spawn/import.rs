@@ -708,9 +708,9 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         out["route"] = json!(e.route.map(|(r, m)| format!("{r}/{m}")));
         out["seat"] = json!(e.seat);
         let told = gets_arrival_note(&plan.definition.harness);
-        out["arrival_note_given_to_agent"] = json!(told);
+        out["arrival_note_read_at_start"] = json!(told);
         out["next"] = json!(if told {
-            "It is in My Agents, stopped. Start it with Agents open; its Personal Memory then has arrival-note.md, which says where it came from. The note is not sent to it as a message, so ask it to read it."
+            "It is in My Agents, stopped. Start it with Agents open. It starts with its Personal Memory, which has arrival-note.md saying where it came from. The note is not sent to it as a message, so ask it to read it."
         } else {
             "It is in My Agents, stopped. Start it with Agents open. Its harness is not given the arrival note or the conversation at its first start, so tell it where it came from yourself; both are in its Personal Memory."
         });

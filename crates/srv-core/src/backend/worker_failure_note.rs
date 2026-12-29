@@ -17,6 +17,7 @@ use crate::backend::obj::MetaMapType;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StoredFailure {
     pub code: FailureClass,
+    pub title: Option<String>,
     pub retryable: bool,
     pub resets_at_ms: Option<u64>,
 }
@@ -94,6 +95,8 @@ pub(crate) fn held_try() -> Option<String> {
 /// due; whether anyone has it, or is about to, is what silences the tries after it.
 #[derive(Default)]
 struct Told {
+    /// A note was composed and queued. Before that the entry only says a failed try is being looked at.
+    due: bool,
     /// Copies still on their way.
     owed: usize,
     /// A copy was delivered, or kept for its watcher's next turn.
@@ -109,17 +112,41 @@ impl Told {
 /// The held messages whose note about a failed try was due.
 static TOLD_OF: LazyLock<Mutex<std::collections::HashMap<String, Told>>> = LazyLock::new(Default::default);
 
-/// A note about a failed try of the held message `id` is leaving for `copies` watchers. Counted from here, not from
-/// its arrival, so a message that ends while the note still waits gets its closing note.
-pub(crate) fn note_queued(id: &str, copies: usize) {
-    if copies == 0 {
-        return;
-    }
+/// A try of the held message `id` failed, and its note is about to be composed. Said on the thread the failure was
+/// published on, so it comes before anything that ends the message: what is queued after that end leaves no entry.
+pub(crate) fn note_expected(id: &str) {
     let mut told = TOLD_OF.lock();
     if told.len() > 4096 {
         told.clear();
     }
-    told.entry(id.to_string()).or_default().owed += copies;
+    told.entry(id.to_string()).or_default();
+}
+
+/// No note came of the failure [`note_expected`] announced.
+pub(crate) fn note_dropped(id: &str) {
+    let mut told = TOLD_OF.lock();
+    if told.get(id).is_some_and(|t| !t.due) {
+        told.remove(id);
+    }
+}
+
+/// A note about a failed try of the held message `id` is leaving for `copies` watchers. Counted from here, not from
+/// its arrival, so a message that ends while the note still waits gets its closing note.
+pub(crate) fn note_queued(id: &str, copies: usize) {
+    if copies == 0 {
+        return note_dropped(id);
+    }
+    if let Some(t) = TOLD_OF.lock().get_mut(id) {
+        t.due = true;
+        t.owed += copies;
+    }
+}
+
+/// For tests of the layer above: a note about a failed try of the held message `id` is on its way.
+#[cfg(any(test, feature = "test-support"))]
+pub fn note_queued_for_test(id: &str) {
+    note_expected(id);
+    note_queued(id, 1);
 }
 
 /// What became of one copy.
@@ -135,10 +162,16 @@ pub(crate) fn told_of(id: &str) -> bool {
     TOLD_OF.lock().get(id).is_some_and(Told::heard)
 }
 
+/// A note about a failed try of the held message `id` was due before this start; `heard`, a watcher got it. A copy that
+/// was still on its way then is lost, so it counts as not heard.
+pub fn restore_note(id: &str, heard: bool) {
+    TOLD_OF.lock().entry(id.to_string()).or_insert(Told { due: true, owed: 0, reached: heard });
+}
+
 /// The held message `id` is over. `None` when no note about a failed try of it was due, else whether a copy arrived or
 /// is on its way.
 pub fn take_failed_note(id: &str) -> Option<bool> {
-    TOLD_OF.lock().remove(id).map(|t| t.heard())
+    TOLD_OF.lock().remove(id).filter(|t| t.due).map(|t| t.heard())
 }
 
 /// The block's stored failure, or `None` when it has none this build can read.
@@ -146,6 +179,7 @@ pub(crate) fn stored(meta: &MetaMapType) -> Option<StoredFailure> {
     let f = meta.get(crate::backend::blockcontroller::core::META_LAST_FAILURE)?;
     Some(StoredFailure {
         code: serde_json::from_value(f.get("code")?.clone()).ok()?,
+        title: f.get("title").and_then(|t| t.as_str()).map(str::to_string),
         retryable: f.get("retryable").and_then(|r| r.as_bool()).unwrap_or(false),
         resets_at_ms: f.get("resetsAtMs").and_then(|r| r.as_u64()),
     })
@@ -237,9 +271,15 @@ pub(crate) fn sender_body(target_name: &str, f: &StoredFailure) -> Option<String
 }
 
 /// The body of the note for a failed worker.
+/// Only attaches `what_next` from `agent:last_failure` when its title matches `title`, so a newer
+/// error that did not overwrite `agent:last_failure` is never explained with an older stored failure.
 pub(crate) fn failed_body(worker: &str, title: &str, meta: &MetaMapType, now_ms: u64) -> String {
     let base = format!("Your worker {worker} stopped with an error: {title}.");
-    match stored(meta).map(|f| what_next(&f, now_ms)).filter(|s| !s.is_empty()) {
+    match stored(meta)
+        .filter(|f| f.title.as_deref() == Some(title))
+        .map(|f| what_next(&f, now_ms))
+        .filter(|s| !s.is_empty())
+    {
         Some(next) => format!("{base} {next}"),
         None => base,
     }
@@ -302,14 +342,14 @@ mod tests {
 
     #[test]
     fn a_senders_note_is_only_for_a_retryable_transient_failure() {
-        let retryable = StoredFailure { code: FailureClass::RateLimited, retryable: true, resets_at_ms: None };
+        let retryable = StoredFailure { code: FailureClass::RateLimited, title: None, retryable: true, resets_at_ms: None };
         let body = sender_body("Lowly", &retryable).unwrap();
         assert!(body.starts_with("Your message to Lowly wasn't answered: its turn ended on an error, not a reply. The provider rate-limited it (HTTP 429)"), "{body}");
         assert!(body.contains("Lowly's own pane is open") && body.contains("send it another message"), "{body}");
-        assert!(sender_body("Lowly", &StoredFailure { code: FailureClass::UsageLimit, retryable: false, resets_at_ms: None }).is_none(), "its own path tells it");
-        assert!(sender_body("Lowly", &StoredFailure { code: FailureClass::Auth, retryable: false, resets_at_ms: None }).is_none());
+        assert!(sender_body("Lowly", &StoredFailure { code: FailureClass::UsageLimit, title: None, retryable: false, resets_at_ms: None }).is_none(), "its own path tells it");
+        assert!(sender_body("Lowly", &StoredFailure { code: FailureClass::Auth, title: None, retryable: false, resets_at_ms: None }).is_none());
         assert!(
-            sender_body("Lowly", &StoredFailure { code: FailureClass::RateLimited, retryable: false, resets_at_ms: None }).is_none(),
+            sender_body("Lowly", &StoredFailure { code: FailureClass::RateLimited, title: None, retryable: false, resets_at_ms: None }).is_none(),
             "a class that is usually transient but wasn't marked retryable this time"
         );
     }
@@ -330,5 +370,19 @@ mod tests {
         assert_eq!(failed_body("W", "Boom", &unreadable, 1), plain);
         let not_retryable_429 = meta(json!({ "code": "rate_limited", "title": "Boom", "retryable": false }));
         assert_eq!(failed_body("W", "Boom", &not_retryable_429, 1), plain, "only a retryable one promises a retry");
+    }
+
+    #[test]
+    fn an_older_stored_failure_with_a_different_title_does_not_explain_a_new_error() {
+        let older_rate_limit = meta(json!({ "code": "rate_limited", "title": "Rate limited", "detail": "", "retryable": true }));
+        assert_eq!(
+            failed_body("W", "Prompt failed", &older_rate_limit, 1_000),
+            "Your worker W stopped with an error: Prompt failed."
+        );
+        let untitled = meta(json!({ "code": "rate_limited", "detail": "", "retryable": true }));
+        assert_eq!(
+            failed_body("W", "Prompt failed", &untitled, 1_000),
+            "Your worker W stopped with an error: Prompt failed."
+        );
     }
 }

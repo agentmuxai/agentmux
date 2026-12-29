@@ -120,6 +120,10 @@ pub(crate) fn parse_event(event: &str, scopes: &[String], data: Option<&serde_js
     }
     if event == crate::backend::mps::EVENT_AGENT_FAILURE {
         let block_id = scopes.iter().find_map(|s| s.strip_prefix("block:"))?.to_string();
+        // A check AgentMux started that finds the limit still there is not the worker stopping (`limit_evidence`).
+        if d.get("code").and_then(|c| c.as_str()) == Some("usage_limit") && crate::backend::limit_evidence::is_checking(&block_id) {
+            return None;
+        }
         let title = d.get("title").and_then(|t| t.as_str()).unwrap_or("an error").to_string();
         return Some(WorkerEvent::Failed { block_id, title });
     }
@@ -146,6 +150,9 @@ pub fn install(
             let held = super::worker_failure_note::held_try().filter(|_| matches!(e, WorkerEvent::Failed { .. }));
             if held.as_deref().is_some_and(super::worker_failure_note::told_of) {
                 return;
+            }
+            if let Some(id) = &held {
+                super::worker_failure_note::note_expected(id);
             }
             let _ = observer_tx.send((e, held));
         }
@@ -189,6 +196,9 @@ pub fn install(
         let mut seen = Seen::default();
         while let Some((ev, held)) = rx.recv().await {
             if !seen.first(&ev) {
+                if let Some(id) = &held {
+                    super::worker_failure_note::note_dropped(id);
+                }
                 continue;
             }
             if let WorkerEvent::Failed { block_id, .. } = &ev {
@@ -211,12 +221,26 @@ async fn send_note(ev: WorkerEvent, held: Option<String>, mstore: Arc<Store>, wo
     let store = mstore.clone();
     let note = tokio::task::spawn_blocking(move || note_line_for(&store, Some(&work), &filestore, &ev)).await;
     // Only a note that got past the one-a-minute gap is owed to the lead.
-    let Ok(Some(n)) = note else { return };
+    let Ok(Some(n)) = note else {
+        if let Some(id) = &held {
+            super::worker_failure_note::note_dropped(id);
+        }
+        return;
+    };
     if let Some(id) = &held {
         super::worker_failure_note::note_queued(id, n.watchers.len());
     }
-    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key, about: held };
-    let _ = tokio::task::spawn_blocking(move || super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())).await;
+    let line = super::note_outbox::Line { agent: n.def_id, text: n.text, held_key: n.wait_key, about: held, closing: false };
+    let _ = tokio::task::spawn_blocking(move || {
+        // Kept on the held row too, so a restart doesn't forget it.
+        if let Some(id) = &line.about {
+            if let Err(e) = mstore.jekt_held_mark_failed_note(id, false) {
+                tracing::warn!(error = %e, "worker note: could not record that a note about a failed try is due");
+            }
+        }
+        super::note_outbox::queue(&mstore, &config, &n.watchers, &line, agentmux_common::time::now_ms_u64())
+    })
+    .await;
 }
 
 /// How a message held for a watched agent ended, after tries that failed.
@@ -236,6 +260,7 @@ const HELD_ERROR_CHARS: usize = 160;
 fn held_end_body(name: &str, is_worker: bool, end: HeldEnd) -> String {
     let who = if is_worker { "worker" } else { "agent" };
     match end {
+        HeldEnd::Delivered { failed_tries: 0 } => format!("A message held for your {who} {name} reached it."),
         HeldEnd::Delivered { failed_tries } => {
             let tries = if failed_tries == 1 { "try" } else { "tries" };
             format!("A message held for your {who} {name} reached it after {failed_tries} failed {tries}.")
@@ -250,15 +275,16 @@ fn held_end_body(name: &str, is_worker: bool, end: HeldEnd) -> String {
     }
 }
 
-/// Tells whoever watches the agent on `block_id` how a message held for it ended: they heard of one failed try at most.
+/// Tells whoever watches the agent `def_id` how a message held for it ended: they heard of one failed try at most.
 /// Said once for a message, so the one-a-minute gap does not apply.
-pub fn tell_held_end(mstore: &Store, config: &crate::backend::wconfig::ConfigState, block_id: &str, end: HeldEnd) {
-    let Some(watched) = watched_of_block(mstore, WORK.get().map(|w| &**w), block_id) else { return };
+pub fn tell_held_end(mstore: &Store, config: &crate::backend::wconfig::ConfigState, def_id: &str, end: HeldEnd) {
+    // By the agent, not its pane: the message can end after the pane is closed.
+    let Some(watched) = watched_of_agent(mstore, WORK.get().map(|w| &**w), def_id) else { return };
     if watched.watchers.is_empty() {
         return;
     }
     let body = held_end_body(&watched.name, watched.is_worker, end);
-    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None, about: None };
+    let line = super::note_outbox::Line { agent: watched.def_id, text: crate::backend::reactive::sanitize::quote_in_system_note(&body), held_key: None, about: None, closing: true };
     super::note_outbox::queue(mstore, config, &watched.watchers, &line, agentmux_common::time::now_ms_u64());
 }
 
@@ -288,10 +314,15 @@ struct Watched {
 /// The agent in `block_id`, when it is watched: a spawned worker, or an agent that holds a claimed task (`work`).
 fn watched_of_block(mstore: &Store, work: Option<&Store>, block_id: &str) -> Option<Watched> {
     let block = mstore.get::<Block>(block_id).ok()??;
-    let def_id = obj::meta_get_string(&block.meta, "agentId", "");
+    watched_of_agent(mstore, work, &obj::meta_get_string(&block.meta, "agentId", ""))
+}
+
+/// The agent `def_id`, when it is watched, with or without a pane.
+fn watched_of_agent(mstore: &Store, work: Option<&Store>, def_id: &str) -> Option<Watched> {
     if def_id.is_empty() {
         return None;
     }
+    let def_id = def_id.to_string();
     let def = mstore.agent_def_list().ok()?.into_iter().find(|d| d.id == def_id)?;
     let is_worker = crate::backend::agent_seat::worker_of(mstore, &def_id).is_some();
     let tasks = work

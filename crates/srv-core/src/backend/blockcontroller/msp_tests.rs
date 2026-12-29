@@ -75,6 +75,7 @@ fn the_handshake_initializes_then_starts_a_session_with_the_mcp_servers() {
     assert!(!fx.hide, "the handshake's answers stay in the transcript");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": start["id"], "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(fx.new_session, "a started session is a new conversation");
     assert_eq!(s.session_id(), Some("s1"));
 }
 
@@ -652,6 +653,7 @@ fn a_compaction_that_finds_the_session_unloaded_reopens_it_once() {
     assert_eq!(s.reopen(), None, "it is being opened: not asked again");
     let fx = s.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&line), "result": {"session": {"sessionId": "s1"}}}));
     assert_eq!(fx.session.as_deref(), Some("s1"));
+    assert!(!fx.new_session, "a resumed one is not");
     assert!(s.compact().is_ok(), "the retry finds it open");
 }
 

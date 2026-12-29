@@ -9,6 +9,7 @@
  * Spec: docs/specs/SPEC_AGENT_SAME_PROCESS_DUPLICATE_PANE_RECOVERY_2026_10_01.md §4.3, §4.5.
  */
 
+import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { revealBlock } from "@/app/util/reveal-block";
@@ -19,10 +20,20 @@ import { refusedSendOf, sendRefused } from "./refused-send";
 /** srv waits up to 25 s for the other pane's agent to let go. */
 const MOVE_HERE_TIMEOUT_MS = 60_000;
 
+/**
+ * The agent has left the other pane, and its turn there is over. This pane follows the agent's conversation, so it shows that
+ * turn as running, and a turn that was cut off writes no end there: a message sent from here would wait for it. A turn of this
+ * pane's own, which srv's ledger for it says, goes on.
+ */
+function otherPanesTurnIsOver(model: Pick<AgentPaneModel, "state" | "dispatchPane">): void {
+    if (!model.state.turnLedger?.active) model.dispatchPane({ type: "ReconcileTurnActive", at: Date.now(), active: false }, "system");
+}
+
 export function openInOtherPaneActions(opts: {
     blockId: string;
+    model: Pick<AgentPaneModel, "state" | "dispatchPane">;
     log: (tag: string, message: string) => void;
-    send: (message: string, attachments?: AttachmentRef[], system?: boolean) => Promise<void>;
+    send: (message: string, attachments?: AttachmentRef[], system?: boolean, resend?: boolean, answerFor?: string) => Promise<void>;
 }) {
     return {
         onGoThere: (holderBlockId: string) => {
@@ -33,6 +44,7 @@ export function openInOtherPaneActions(opts: {
             opts.log("agent", "Move here — asking the other pane to let this agent go");
             const r = await RpcApi.AgentMoveHereCommand(TabRpcClient, { block_id: opts.blockId }, { timeout: MOVE_HERE_TIMEOUT_MS });
             opts.log("agent", r.from_block ? `Move here — released by ${r.from_block}` : "Move here — nobody else was running it");
+            otherPanesTurnIsOver(opts.model);
             // Opened here from the picker: the pane that held the agent is not wanted any more.
             if (closeHolderAfterMove(opts.blockId) && r.from_block) {
                 void closeHolderPane(r.from_block).then((closed) => {

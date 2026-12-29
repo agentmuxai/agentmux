@@ -39,6 +39,8 @@ pub(super) struct StdoutReaderCtx {
     pub(super) sent_prompts: crate::backend::cli_native::sent::SentPrompts,
     /// The model API this pane's CLI calls, which its frames report on (`connectivity`).
     pub(super) model_api: crate::connectivity::Service,
+    /// When the CLI was started, which this task may be long after.
+    pub(super) cli_started_at_ms: i64,
 }
 
 /// The stdout reader task: what its context carries, and what it builds up across lines.
@@ -183,12 +185,13 @@ impl StdoutReader {
             forked_from_read,
             sent_prompts,
             model_api,
+            cli_started_at_ms,
         } = ctx;
         let stats = super::super::session_stats::SessionStatsAccumulator::new(block_id_read.clone());
         // The CLI's own `task_started`/`task_updated`/`task_notification`
         // lines drive the background-task registry, including tasks a
         // subagent owns (see `background_task_feed.rs`).
-        let task_feed = crate::backend::background_task_feed::TaskFeed::default();
+        let task_feed = crate::backend::background_task_feed::TaskFeed::of_a_cli_started_at(cli_started_at_ms);
         // What the last process of this pane held ended with it.
         crate::backend::in_session_work::forget(&block_id_read);
         // Clears its retry when dropped, so also when this task is aborted.
@@ -367,7 +370,10 @@ impl StdoutReader {
     /// Everything a parsed line sets in motion: control frames, observers, turn end, session-id
     /// capture, resume tracking and failure classification.
     fn handle_frame(&mut self, line: &str, parsed: &serde_json::Value) -> FrameOutcome {
-        self.cli_native.observe(parsed, &crate::backend::cli_native::live::LiveEnv);
+        use crate::backend::cli_native::{live::LiveEnv, reader::Disposition};
+        if self.cli_native.observe(parsed, &LiveEnv) == Disposition::Drop {
+            return FrameOutcome { skip: true, ..FrameOutcome::default() };
+        }
         // Control-protocol frames (can_use_tool / AskUserQuestion) are
         // NOT conversation output — handle them and skip the blockfile
         // so the frontend stream never sees them.

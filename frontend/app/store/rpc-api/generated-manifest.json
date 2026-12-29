@@ -249,6 +249,10 @@
             "method": "AgentStopCommand"
         },
         {
+            "command": "agentmessagestates",
+            "method": "AgentMessageStatesCommand"
+        },
+        {
             "command": "agentwithdraw",
             "method": "AgentWithdrawCommand"
         },

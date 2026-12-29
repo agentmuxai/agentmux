@@ -139,6 +139,8 @@ export interface AgentDocumentVirtualListProps {
      * keyed by the row's expansion state (INV-3). Required for the slice-driven render path.
      */
     blockId?: string;
+    /** True once the row the pane was scrolled to can be put back, for a view that has no `markHistoryReady` (the History tab). */
+    placeReady?: Accessor<boolean>;
     /**
      * Derived layout view from the agent-pane-layout slice: rows render from `layoutView().rows`
      * (prefix-sum positions).
@@ -231,6 +233,8 @@ interface ListState {
     setFillStalled: Setter<boolean>;
     jumpToBottom: (reason?: string) => void;
     scrollToNode: (nodeId: string, offsetPx?: number, occurrence?: number, align?: ScrollAlign) => void;
+    /** How many jumps to a row there have been: a restored place that is still being held gives way to one (scroll-memo.ts). */
+    jumps: number;
     /** Lands a jump to a row the list has not measured yet (scroll/settle-on-node.ts); one at a time. */
     settleNode: NodeSettler | null;
 }
@@ -261,6 +265,7 @@ function createListState(props: AgentDocumentVirtualListProps): ListState {
         pinnedGeometry: null,
         input: NO_SCROLL_INPUT,
         settleNode: null,
+        jumps: 0,
         follow: null,
         stickyFrontierId: null,
         head: null,
@@ -908,6 +913,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
         if (!s.scrollRef) return;
         const idx = props.viewState.indexOf(nodeId);
         if (idx < 0) return;
+        if (offsetPx == null) s.jumps++; // with an offset it is the restored place itself
         s.settleNode?.cancel(); // a newer jump replaces the one still landing
         if (props.blockId) stopKeepingOnScreen(props.blockId);
         // Detach first, so no pin can pull the pane back while it scrolls there.
@@ -926,7 +932,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
                 const onScreen = row.start >= top && row.start + row.height <= top + viewportPx;
                 if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, row.start + offsetPx));
                 else if (occurrence != null) settler.start(nodeId, occurrence);
-                else if (align === "top") settler.start(nodeId, undefined, "top");
+                else if (align && align !== "center") settler.start(nodeId, undefined, align);
                 else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
                 else settler.start(nodeId);
             }
@@ -940,7 +946,7 @@ function useScrollCommands(props: AgentDocumentVirtualListProps, s: ListState, s
             const onScreen = elTop >= top && elTop + el.clientHeight <= top + s.scrollRef.clientHeight; // perf:allow-layout-read — user-initiated scrollToNode
             if (offsetPx != null) scrollTranscriptTo(s.scrollRef, Math.max(0, elTop + offsetPx));
             else if (occurrence != null) settler.start(nodeId, occurrence);
-            else if (align === "top") settler.start(nodeId, undefined, "top");
+            else if (align && align !== "center") settler.start(nodeId, undefined, align);
             else if (onScreen) scrollTranscriptTo(s.scrollRef, Math.max(0, center), "smooth");
             // Off screen: the rows above are estimates until drawn, so where the tail sits moves as they are
             // measured; one aim from now would land short (clamped at the bottom), so it settles instead.
@@ -1408,7 +1414,7 @@ export function AgentDocumentVirtualList(props: AgentDocumentVirtualListProps): 
     const searchPaint = useSearchPaint();
     useScrollObservers(props, s);
     useScrollCommands(props, s, () => searchPaint?.searched() ?? "");
-    useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: props.viewState.historyReady, scrollToRow: s.scrollToNode });
+    useScrollMemo({ blockId: props.blockId, scroller: () => s.scrollRef, following: props.viewState.stickToBottom, zoom: props.zoomFactor, historyReady: () => props.viewState.historyReady() || !!props.placeReady?.(), scrollToRow: s.scrollToNode, jumps: () => s.jumps });
     useListZoomAnchor(props, () => s.scrollRef, () => s.follow);
     useScrolledOffHolds(props, s);
     const handleScroll = useScrollHandling(props, s);

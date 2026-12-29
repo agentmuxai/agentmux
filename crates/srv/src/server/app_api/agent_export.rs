@@ -304,7 +304,7 @@ pub(super) async fn write_archive_file(
     hand_over_to: Option<String>,
 ) -> Result<(build::Report, u64), Refusal> {
     let internal = |e: String| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents export: {e}"));
-    let (instance_id, host_hint, key) = match crate::backend::storage::wan_identity::global().and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
+    let (instance_id, host_hint, key) = match state.mstore.wan_identity().or_else(crate::backend::storage::wan_identity::global).and_then(|w| w.instance_ensure(&crate::backend::reactive::registry::local_host_label()).ok()) {
         Some(i) => (i.instance_id, i.host_hint, Some(i.private_key)),
         None => (String::new(), String::new(), None),
     };

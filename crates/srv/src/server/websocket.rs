@@ -831,6 +831,7 @@ async fn bus_inject(incoming: &WSIncoming, state: &AppState, socket: &mut WebSoc
                     reagent_verified: None,
                     lan_verified: None,
                     channel_verified: None,
+                    person: None,
                 },
                 incoming.priority.as_deref().unwrap_or("normal"),
             );

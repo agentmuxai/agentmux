@@ -41,6 +41,8 @@ export interface NodeSettlerHost {
      * or more after a write, and the rows it draws are measured a frame after that.
      */
     ready: () => boolean;
+    /** The aim held, and the jump is over. Not called for one that was called off or ran out of time. */
+    landed?: () => void;
     frame: (cb: () => void) => number;
     cancelFrame: (id: number) => void;
     now: () => number;
@@ -102,7 +104,11 @@ export function createNodeSettler(host: NodeSettlerHost): NodeSettler {
                 const aim = host.aim();
                 // The aim holding counts only once the layout has caught up with where the page is.
                 if (aim !== null) quiet = !reaim(aim) && host.ready() ? quiet + 1 : 0;
-                if (quiet >= SETTLE_NODE_QUIET_FRAMES || host.now() - startedAt >= SETTLE_NODE_MAX_MS) return stop();
+                if (quiet >= SETTLE_NODE_QUIET_FRAMES) {
+                    stop();
+                    return host.landed?.();
+                }
+                if (host.now() - startedAt >= SETTLE_NODE_MAX_MS) return stop();
                 raf = host.frame(tick);
             };
             raf = host.frame(tick);

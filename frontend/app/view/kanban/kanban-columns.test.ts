@@ -151,6 +151,22 @@ describe("which column a task is in", () => {
         expect(releaseOf(task(3, "claimed", { card: { ...card, pr_url: "acme/app#8" } }))).toBe("v1");
     });
 
+    it("reads a github.com address as the card's repository, and host/group/project as none", () => {
+        const working = { holder: agent("Naki-2", "working") };
+        const other = "https://github.com/acme/engine/pull/7";
+        const own = "https://github.com/acme/app/pull/8";
+        const column = (repo: string, pr_url: string) =>
+            columnOf(task(1, "claimed", { ...working, card: { repo, pr_url, pr: { merged_at: 5 } } as KanbanTask["card"] }));
+        for (const repo of ["https://github.com/Acme/App", "github.com/acme/app", "https://www.github.com/acme/app.git"]) {
+            expect(column(repo, other), repo).toBe("progress");
+            expect(column(repo, own), `${repo} own`).toBe("merged");
+            expect(stayReason(inReview(repo, [pull("acme/app", "person")])), repo).toBeNull();
+        }
+        for (const repo of ["host/group/project", "https://gitlab.com/group/project", "gitlab.com/group/project"]) {
+            expect(column(repo, other), repo).toBe("merged");
+        }
+    });
+
     it("takes any pull request as its own for a card whose repository is not a GitHub one", () => {
         const working = { holder: agent("Naki-2", "working") };
         const pr_url = "https://github.com/acme/app/pull/8";
@@ -574,6 +590,7 @@ describe("what a card says", () => {
 });
 
 const OTHER_REPO = "The merged pull request is in another repository. If the work is done, accept this task yourself.";
+const NO_REPO = "This card names no repository. If the work is done, accept this task yourself.";
 
 function pull(repo: string, source: string, over: Partial<KanbanCardPr> = {}): KanbanCardPr {
     return {
@@ -589,8 +606,9 @@ function pull(repo: string, source: string, over: Partial<KanbanCardPr> = {}): K
     };
 }
 
-function inReview(repo: string, prs: KanbanCardPr[], claimedByUid = "uid-a"): KanbanTask {
+function inReview(repo: string, prs: KanbanCardPr[], claimedByUid = "uid-a", claimedBy = ""): KanbanTask {
     return task(1, "review", {
+        claimed_by: claimedBy,
         claimed_by_uid: claimedByUid,
         card: { repo, prs } as KanbanTask["card"],
     });
@@ -612,12 +630,46 @@ describe("a merged pull request of another repository", () => {
         expect(stayReason(inReview("o/app", [pull("o/engine", "hand_in")]))).toBeNull();
         expect(stayReason(inReview("o/app", [pull("o/engine", "person", { linked_by: "uid-a" })]))).toBeNull();
         expect(stayReason(inReview("o/app", [pull("o/app", "person")]))).toBeNull();
-        expect(stayReason(inReview("", [pull("o/engine", "person")]))).toBeNull();
+        expect(stayReason(inReview("", [pull("o/engine", "holder")]))).toBeNull();
+        expect(stayReason(inReview("", [pull("o/engine", "hand_in")]))).toBeNull();
+        expect(stayReason(inReview("", [pull("o/engine", "person", { linked_by: "uid-a" })]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "person", { linked_by: "-" })], ""))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder", { linked_by: "Ada" })], "", "ada"))).toBeNull();
         expect(stayReason(inReview("o/app", [pull("o/engine", "person", { unlinked: true })]))).toBeNull();
         expect(stayReason(inReview("o/app", [pull("o/engine", "person", { state: "open" })]))).toBeNull();
         expect(stayReason(task(2, "done", { card: { repo: "o/app", prs: [pull("o/engine", "person")] } as KanbanTask["card"] }))).toBeNull();
         const oneCounts = inReview("o/app", [pull("o/engine", "person"), pull("o/other", "holder", { number: 8 })]);
         expect(stayReason(oneCounts)).toBeNull();
+        const ownAndOpen = inReview("o/app", [pull("o/app", "person"), pull("o/engine", "event", { number: 12, state: "open" })]);
+        expect(stayReason(ownAndOpen)).toBeNull();
+    });
+
+    it("says why a card with no repository stays, and when another pull request is unfinished", () => {
+        expect(stayReason(inReview("", [pull("o/engine", "person")]))).toBe(NO_REPO);
+        expect(stayReason(inReview("", [pull("o/engine", "event")]))).toBe(NO_REPO);
+        expect(stayReason(inReview("", [pull("o/engine", "holder", { linked_by: "uid-earlier" })]))).toBe(NO_REPO);
+        expect(stayReason(inReview("  ", [pull("o/engine", "person")]))).toBe(NO_REPO);
+        const open = pull("o/app", "event", { number: 12, state: "open" });
+        expect(stayReason(inReview("", [pull("o/engine", "holder"), open]))).toBe(NO_REPO);
+        // The open one is the task's own: its merge accepts the task, so nothing is asked.
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), open]))).toBeNull();
+        const third = pull("o/docs", "event", { number: 13, state: "open" });
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), third]))).toBe(OTHER_REPO);
+        const closed = pull("o/app", "event", { number: 12, state: "closed" });
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), closed]))).toBe(OTHER_REPO);
+        const gone = pull("o/app", "event", { number: 12, state: "open", unlinked: true });
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder"), gone]))).toBeNull();
+        expect(stayReason(inReview("o/app", [pull("o/engine", "holder", { linked_by: "ada" })], "", "bee"))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [pull("o/engine", "person", { linked_by: "-" })]))).toBe(OTHER_REPO);
+    });
+
+    it("says nothing while the task's own pull request is still open, since its merge accepts the task", () => {
+        const needed = pull("o/engine", "person");
+        const own = (over: Partial<KanbanCardPr>) => pull("o/app", "holder", { number: 8, ...over });
+        expect(stayReason(inReview("o/app", [own({ state: "open" }), needed]))).toBeNull();
+        // One that was closed, or taken off the card, will not merge.
+        expect(stayReason(inReview("o/app", [own({ state: "closed" }), needed]))).toBe(OTHER_REPO);
+        expect(stayReason(inReview("o/app", [own({ state: "open", unlinked: true }), needed]))).toBe(OTHER_REPO);
     });
 });
 

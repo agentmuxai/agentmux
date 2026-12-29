@@ -13,7 +13,8 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::cdp::CdpSession;
-use super::{frames, hidden_secrets, visibility};
+use super::visibility::{self, Layout};
+use super::{frames, hidden_secrets};
 
 /// More frames of the page's site than this aren't read one by one: the page is refused.
 const MOST_FRAMES: usize = 32;
@@ -62,17 +63,19 @@ fn nodes_of(tree: &Value) -> Option<Vec<Value>> {
     Some(nodes)
 }
 
+/// The page's layout: what is drawn in it. A page that has none that can be read is refused.
+pub(super) async fn layout_of(cdp: &mut CdpSession) -> Result<Layout, String> {
+    let layout = visibility::capture(cdp).await;
+    if layout.unknown { Err(UNREAD.to_string()) } else { Ok(layout) }
+}
+
 /// Whether a snapshot of the page, whole and with what is hidden, would withhold anything.
-pub(super) async fn snapshot_withholds(cdp: &mut CdpSession) -> Result<bool, String> {
+pub(super) async fn snapshot_withholds(cdp: &mut CdpSession, layout: &Layout) -> Result<bool, String> {
     let pages = frames::flatten(&cdp.call("Page.getFrameTree", json!({})).await?, None);
     let top = pages.first().ok_or(UNREAD)?.origin.clone();
     // Frames of another site are closed to a script; one without an address is its page's.
     let mine: Vec<&str> = pages.iter().skip(1).filter(|f| f.origin == top || f.url.is_empty() || f.url.starts_with("about:")).map(|f| f.id.as_str()).collect();
     if mine.len() > MOST_FRAMES {
-        return Err(UNREAD.to_string());
-    }
-    let layout = visibility::capture(cdp).await;
-    if layout.unknown {
         return Err(UNREAD.to_string());
     }
     for frame in std::iter::once(None).chain(mine.into_iter().map(Some)) {

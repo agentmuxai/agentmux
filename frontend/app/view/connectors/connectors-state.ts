@@ -55,8 +55,6 @@ export interface ConnectorsState {
     openCustom: () => void;
     /** The live entry for a connector key, for details that stay open while its accounts change. */
     entryOf: (key: string) => ConnectorEntry | undefined;
-    /** `key` when it is open among `items`, else null: what a group's grid passes as its selected key. */
-    openIn: (items: Accessor<ConnectorEntry[]>) => string | null;
 }
 
 /**
@@ -220,6 +218,5 @@ export function useConnectorsState(): ConnectorsState {
             if (custom) open(custom, custom.connected);
         },
         entryOf: (key) => entries().find((e) => e.key === key),
-        openIn: (items) => items().find((e) => e.key === openKey())?.key ?? null,
     };
 }

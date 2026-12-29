@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use super::note_tests::{a_message_for_beeb, runtime, within_five_seconds, IdleLead, LEAD_BLOCK};
 use super::*;
+use agentmux_common::time::now_ms_u64;
 use crate::backend::blockcontroller::core::{DESIRED_STOPPED, META_DESIRED, META_STOPPED_BY_AGENTMUX};
 use crate::backend::blockcontroller::persistent::PersistentSubprocessController;
 use crate::backend::blockcontroller::{delete_controller, register_controller};
@@ -21,10 +22,10 @@ use crate::test_support::ran_in_own_process;
 const WORKER_BLOCK: &str = "block-beeb";
 
 /// Beeb, whose message waits, in a pane with a running process.
-struct Worker(tokio::sync::mpsc::Receiver<String>);
+pub(super) struct Worker(tokio::sync::mpsc::Receiver<String>);
 
 impl Worker {
-    fn open() -> Worker {
+    pub(super) fn open() -> Worker {
         let controller = Arc::new(PersistentSubprocessController::new("tab-1".into(), WORKER_BLOCK.into(), None, None, None, None));
         controller.set_self_ref();
         let stdin = controller.take_stdin_for_test();
@@ -412,7 +413,7 @@ fn a_restart_of_agentmux_does_not_pass_a_waiting_message_to_the_person() {
     attach_desk(Box::new(Desk::default()));
     get_global_handler().unregister_agent("agenty");
     delete_controller(LEAD_BLOCK);
-    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "" };
+    let waiting = NewWaiting { target: "uid-beeb", msg_id: "m-1", sender: "drone", trust: "self-declared", lead: "uid-agenty", block_id: WORKER_BLOCK, action: "", asks_credential: false, origin: "", digest: "", failed: Default::default() };
     store().unwrap().jekt_waiting_add(&waiting, agentmux_common::time::now_secs() as i64).unwrap();
 
     for _ in 0..3 {
@@ -422,4 +423,131 @@ fn a_restart_of_agentmux_does_not_pass_a_waiting_message_to_the_person() {
     assert_eq!(row().state, WaitState::Waiting);
     assert!(!with_the_person());
     assert!(worker.told().is_empty(), "nobody is told anything");
+}
+
+/// The lead's last turn failed on `code` at `at_ms` (unix ms), as srv stores it.
+fn lead_failed(code: &str, at_ms: u64, resets_at_ms: Option<u64>) {
+    let store = store().unwrap();
+    let mut pane = store.get::<Block>(LEAD_BLOCK).unwrap().unwrap();
+    // `atMs` is when the first one came: the same failure again moves only `lastAtMs`.
+    let mut failed = serde_json::json!({ "code": code, "title": "Refused", "detail": "", "retryable": false, "atMs": 1_000, "lastAtMs": at_ms });
+    if let Some(at) = resets_at_ms {
+        failed["resetsAtMs"] = serde_json::json!(at);
+    }
+    pane.meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), failed);
+    store.update(&mut pane).unwrap();
+}
+
+/// The lead's process is between turns, or in one.
+fn lead_is_in_a_turn(yes: bool) {
+    crate::backend::agent_state::test_support::register_stub(LEAD_BLOCK, "persistent", "running", yes);
+}
+
+/// A stopped lead with a refusal from its last run is started, told, and in the turn that reads the note.
+fn started_and_told() -> (IdleLead, Worker) {
+    let (mut lead, worker) = (IdleLead::open(), Worker::open());
+    get_global_handler().unregister_agent("agenty");
+    lead_failed("auth", now_ms_u64() - 60_000, None);
+    attach_desk(Box::new(Desk { on_start: Some(Box::new(|| get_global_handler().register_agent("agenty", LEAD_BLOCK, None).unwrap())), ..Desk::default() }));
+    arrived(a_message_for_beeb(), None);
+    assert!(lead.reads(Duration::from_secs(5)).is_some(), "an old refusal does not keep it from being started and told");
+    assert!(within_five_seconds(|| row().told_at_ms > 0));
+    lead_is_in_a_turn(true);
+    (lead, worker)
+}
+
+#[test]
+fn an_old_refusal_passes_nothing_on_and_a_turn_that_fails_after_the_note_does_once_it_has_ended() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = started_and_told();
+    let store = store().unwrap();
+    assert_eq!(tick(&store), 0, "in its turn, with the old refusal");
+    lead_is_in_a_turn(false);
+    assert_eq!(tick(&store), 0, "the turn ended well: the refusal is still the old one");
+
+    lead_failed("auth", now_ms_u64() + 1, None);
+    lead_is_in_a_turn(true);
+    assert_eq!(tick(&store), 0, "it tries again: not while a turn runs");
+    lead_is_in_a_turn(false);
+    assert_eq!(tick(&store), 1);
+
+    assert_passed_on_once(&mut worker, "Needs sign-in");
+    assert_eq!(row().decided_by, "lead-failed");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 1, "the timer starts no lead");
+    // Later passes, the 30 minutes and a restart (no controller, no registration) say nothing more.
+    delete_controller(LEAD_BLOCK);
+    get_global_handler().unregister_agent("agenty");
+    assert_eq!(tick(&store), 0);
+    let later = agentmux_common::time::now_secs() as i64 + WAIT_SECS + 60;
+    assert_eq!(raise_overdue(&store, &Live(&store), later), 0);
+    arrived(a_message_for_beeb(), None);
+    assert!(worker.told().is_empty(), "once");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 1);
+    // The lead's answer comes too late, as for any message passed on.
+    assert!(act(&store, &Live(&store), "uid-agenty", Act::Dismiss, "m-1", later).is_err());
+    assert_eq!(row().state, WaitState::Raised);
+}
+
+#[test]
+fn a_fault_that_passes_keeps_the_message_with_the_lead_and_a_lead_that_answers_closes_it() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = started_and_told();
+    lead_is_in_a_turn(false);
+    let (store, soon) = (store().unwrap(), now_ms_u64() + 3_600_000);
+    for (code, resets) in [("rate_limited", None), ("rate_limited", Some(soon)), ("network", None), ("overloaded", None), ("usage_limit", Some(now_ms_u64() - 1))] {
+        lead_failed(code, now_ms_u64() + 1, resets);
+        assert_eq!(tick(&store), 0, "{code} {resets:?}");
+    }
+    assert_eq!(row().state, WaitState::Waiting);
+
+    act(&store, &Live(&store), "uid-agenty", Act::Dismiss, "m-1", agentmux_common::time::now_secs() as i64).unwrap();
+    lead_failed("auth", now_ms_u64() + 1, None);
+    assert_eq!(tick(&store), 0, "answered: a later refusal changes nothing");
+    assert_eq!(row().state, WaitState::Dismissed);
+    assert!(!worker.told().iter().any(|line| line.contains("passed to the person")));
+}
+
+/// The lead ran when it was told.
+#[test]
+fn a_running_lead_that_runs_out_of_quota_before_it_answers_passes_the_message_on() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (mut lead, mut worker) = (IdleLead::open(), Worker::open());
+    attach_desk(Box::new(Desk::default()));
+    arrived(a_message_for_beeb(), None);
+    assert!(lead.reads(Duration::from_secs(5)).is_some());
+    assert!(within_five_seconds(|| row().told_at_ms > 0));
+    lead_is_in_a_turn(false);
+    lead_failed("usage_limit", now_ms_u64() + 1, None);
+    assert_eq!(tick(&store().unwrap()), 1, "also with no known reset");
+    assert_passed_on_once(&mut worker, "Out of quota");
+    assert_eq!(STARTS.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_failure_in_the_millisecond_the_lead_was_told_in_is_of_the_turn_that_read_the_note() {
+    if ran_in_own_process() {
+        return;
+    }
+    let runtime = runtime();
+    let _srv = runtime.enter();
+    let (_lead, mut worker) = started_and_told();
+    lead_is_in_a_turn(false);
+    let (store, told_at) = (store().unwrap(), row().told_at_ms as u64);
+    lead_failed("auth", told_at - 1, None);
+    assert_eq!(tick(&store), 0, "one from before it");
+    lead_failed("auth", told_at, None);
+    assert_eq!(tick(&store), 1);
+    assert_passed_on_once(&mut worker, "Needs sign-in");
 }

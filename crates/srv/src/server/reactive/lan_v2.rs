@@ -10,6 +10,7 @@
 //! signed nothing (`SPEC_LAN_JEKT_SIGNED_BY_SRV_2026_10_25.md`).
 
 use super::{AppState, InjectionRequest};
+use crate::server::lan_retry::{reach_of_unanswered_question, Reach};
 
 /// [`sign_at_origin_why`], and one INFO line saying what became of the signature
 /// of a request about to go to the LAN peer at `peer_url`.
@@ -40,6 +41,11 @@ pub(super) fn log_receipt(req: &InjectionRequest) {
 pub(super) fn receipt_note(req: &InjectionRequest) -> Option<&'static str> {
     if req.delivery_tier.as_deref() != Some("lan") {
         return None;
+    }
+    // The gate checked this signature before it marked the message as theirs, and then cleared the verdict, which stands
+    // for an agent of my own.
+    if req.person_other() {
+        return Some("signature verified, another person's agent");
     }
     Some(match req.lan_verified {
         Some(true) => "signature verified",
@@ -199,8 +205,9 @@ pub(super) struct PeerJekt {
 }
 
 /// What the LAN peer at `url` says it speaks for `target` (its agent answer's `jekt_versions` and `jekt_features`), kept for a minute:
-/// `None` when it says no version or the question went unanswered, which is a version 1 peer to this sender.
-pub(super) async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str) -> Option<std::sync::Arc<PeerJekt>> {
+/// `None` when it says no version or the question went unanswered, which is a version 1 peer to this sender. `reach` says
+/// [`Reach::Gone`] when the question met no connection, no answer in time or a 401: nothing that knows this key was asked.
+pub(super) async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, target: &str, reach: &mut Reach) -> Option<std::sync::Arc<PeerJekt>> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
     use std::time::{Duration, Instant};
@@ -218,7 +225,19 @@ pub(super) async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, targe
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
-    let resp = crate::backend::lan::envelope_send::attach(get, url).send().await.ok().filter(|r| r.status().is_success())?;
+    let resp = match crate::backend::lan::envelope_send::attach(get, url).send().await {
+        Ok(resp) => resp,
+        Err(e) => {
+            *reach = reach_of_unanswered_question(&e);
+            return None;
+        }
+    };
+    if !resp.status().is_success() {
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
+            *reach = Reach::Gone;
+        }
+        return None;
+    }
     let body = resp.json::<serde_json::Value>().await.ok()?;
     let versions = body.get("jekt_versions").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_u64()).collect::<Vec<_>>());
     let features = body.get("jekt_features").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|n| n.as_str().map(str::to_string)).collect::<Vec<_>>());
@@ -235,17 +254,18 @@ pub(super) async fn peer_jekt(state: &AppState, url: &str, auth_key: &str, targe
 /// A message from an agent here, for the LAN peer at `peer_url`: when the peer says it speaks Jekt v2 and nothing in the request
 /// stops it, the text becomes a signed envelope (`backend::jekt_v2`) and the signatures that covered the old text are dropped, so
 /// [`sign_and_log`] makes them again over the new one. Anything else goes as it came: a peer that says nothing, a message with
-/// files, one this srv did not see the sender's token for, or one the envelope cannot hold.
+/// files, one this srv did not see the sender's token for, or one the envelope cannot hold. `reach` is [`peer_jekt`]'s.
 pub(super) async fn wrap_for_peer(
     state: &AppState,
     caller_uid: &str,
     req: InjectionRequest,
     peer_url: &str,
     peer_auth_key: &str,
+    reach: &mut Reach,
 ) -> InjectionRequest {
     let (target, asked_quote) = (req.target_agent.clone(), crate::backend::jekt_v2::Terms::of(&req).quote_of.is_some());
     // Boxed: the delivery path is awaited from a test's own thread, and what this future holds is not worth its stack.
-    let out = Box::pin(wrap_for_peer_inner(state, caller_uid, req, peer_url, peer_auth_key)).await;
+    let out = Box::pin(wrap_for_peer_inner(state, caller_uid, req, peer_url, peer_auth_key, reach)).await;
     if asked_quote && !out.message.starts_with(crate::backend::jekt_v2::PREFIX) {
         // Version 1 carries no quote: the words arrive as the sender's claim only.
         tracing::warn!(target = %target, peer = %peer_url, "a quote was asked for and goes without: the message did not go as a Jekt v2 envelope to this peer");
@@ -259,6 +279,7 @@ async fn wrap_for_peer_inner(
     mut req: InjectionRequest,
     peer_url: &str,
     peer_auth_key: &str,
+    reach: &mut Reach,
 ) -> InjectionRequest {
     use crate::backend::jekt_v2;
     if req.delivery_tier.as_deref() != Some("host") || req.files.is_some() || req.message.starts_with(jekt_v2::PREFIX) || req.message.starts_with(crate::backend::jekt_receipts::PREFIX) {
@@ -268,7 +289,7 @@ async fn wrap_for_peer_inner(
         return req;
     };
     let request = serde_json::to_string(&req).ok();
-    let peer = peer_jekt(state, peer_url, peer_auth_key, &req.target_agent).await;
+    let peer = peer_jekt(state, peer_url, peer_auth_key, &req.target_agent, reach).await;
     if !jekt_v2::peer_speaks_v2(peer.as_ref().map(|p| p.versions.as_slice())) {
         return req;
     }

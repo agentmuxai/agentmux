@@ -33,6 +33,7 @@ use super::app_api::agent_attach::{desired_of, stopped_this_run, DESIRED_RUNNING
 use super::AppState;
 
 mod handover;
+pub(super) mod lock_wait;
 
 /// How long after startup the resume runs: long enough for srv to be up and the first windows to ask
 /// for their panes. It does not wait for the windows to finish: a window that shows an agent first is
@@ -127,14 +128,14 @@ async fn say_who_was_woken_not_wanted(state: &AppState) {
 
 /// The list [`record_running_at_exit`] saves: the parked agents of `ids` that are up, the `pending` ones, the host
 /// agents left stopped for the person's go-ahead that nobody has answered, and those still waiting for the end of their
-/// account's limit. BLOCKING (store reads).
+/// account's limit or of the keyring's lock. BLOCKING (store reads).
 fn to_record(state: &AppState, ids: &HashSet<String>, pending: Vec<String>) -> Vec<String> {
     let Ok(blocks) = super::app_api::agent_block::blocks_in_tabs_or_parked(&state.mstore) else {
         return Vec::new();
     };
     let waiting = waiting_for_the_person();
     let limited: Vec<String> = left_for_limit().values().filter(|left| left.parked).map(|left| left.uid.clone()).collect();
-    let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).collect());
+    let pending = without_stopped(state, pending.into_iter().chain(waiting).chain(limited).chain(lock_wait::parked_uids()).collect());
     let uids: Vec<String> = blocks
         .into_iter()
         .filter(|(block, tab)| tab.is_none() && ids.contains(&block.oid))
@@ -246,6 +247,7 @@ pub(crate) fn install(state: &AppState) {
         let state = for_limits.clone();
         Box::pin(async move { start_after_limit(&state, &block_id).await })
     }));
+    lock_wait::install(&state);
     // Read now, and kept until the resume has run: an exit before then carries these agents into its own list.
     let dir = agentmux_common::DataPaths::from_env().map(|p| p.instance_dir);
     let running_at_exit = dir.as_deref().map(read_running).unwrap_or_default();
@@ -507,7 +509,10 @@ async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
             Err(e) if e.contains(crate::backend::folder_overlap::OPEN_REFUSAL_CODE) => {
                 tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
             }
-            Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}"),
+            Err(e) => {
+                tracing::warn!(agent = %uid, "restart resume: could not start it (handed over or auto start): {e}");
+                lock_wait::note_if_locked(lock_wait::Waiting::Extra { uid: uid.clone() });
+            }
         }
         if i < last {
             tokio::time::sleep(GAP).await;
@@ -519,13 +524,31 @@ async fn start_extra(state: &AppState, handed_over: &[String]) -> usize {
 /// The person went ahead with every pair that held parked agent `uid` (its block `block_id`) stopped at restart: it
 /// comes back as restart resume would have started it, unless something started or stopped it since.
 pub(crate) async fn resume_after_go_ahead(state: &AppState, uid: &str, block_id: &str) {
-    let c = Candidate { uid: uid.to_string(), block_id: block_id.to_string(), last_active_ms: 0, was_running: true };
+    resume_one(state, uid, block_id, true, "the person's go-ahead").await;
+}
+
+/// Starts the parked agent `uid` once what held it back is over (`after`), if it is still one to start.
+async fn resume_one(state: &AppState, uid: &str, block_id: &str, was_running: bool, after: &str) {
+    let c = Candidate { uid: uid.to_string(), block_id: block_id.to_string(), last_active_ms: 0, was_running };
     if !still_wanted(state, &c) {
         return;
     }
     match super::app_api::agent_attach::start_agent_without_eviction(state, uid).await {
-        Ok(_) => tracing::info!(agent = %uid, "restart resume: started after the person's go-ahead"),
-        Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it after the person's go-ahead: {e}"),
+        Ok(_) => tracing::info!(agent = %uid, "restart resume: started after {after}"),
+        Err(e) => {
+            tracing::warn!(agent = %uid, "restart resume: could not start it after {after}: {e}");
+            lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: uid.to_string(), block_id: block_id.to_string(), was_running });
+        }
+    }
+}
+
+/// [`start_extra`]'s one agent, when the keyring's lock held it back.
+async fn start_extra_one(state: &AppState, uid: &str) {
+    if !crate::sagas::park_agents::enabled(state) || !extra_still_wanted(state, uid) {
+        return;
+    }
+    if let Err(e) = super::app_api::agent_attach::start_agent_without_eviction(state, uid).await {
+        tracing::warn!(agent = %uid, "restart resume: could not start it after the keyring was unlocked: {e}");
     }
 }
 
@@ -534,6 +557,11 @@ pub(crate) async fn resume_after_go_ahead(state: &AppState, uid: &str, block_id:
 pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
     let Some(left) = left_for_limit().remove(block_id) else { return };
     let uid = left.uid.clone();
+    let after_lock = if left.parked {
+        lock_wait::Waiting::Parked { uid: uid.clone(), block_id: block_id.to_string(), was_running: left.was_running }
+    } else {
+        lock_wait::Waiting::InTab { block_id: block_id.to_string() }
+    };
     let (st, block) = (state.clone(), block_id.to_string());
     if !tokio::task::spawn_blocking(move || still_left_for_limit(&st, &block, left)).await.unwrap_or(false) {
         return;
@@ -545,7 +573,10 @@ pub(crate) async fn start_after_limit(state: &AppState, block_id: &str) {
             tracing::warn!(agent = %uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
             super::app_api::folder_overlap::ask_for_resumed(state, &uid, block_id);
         }
-        Err(e) => tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}"),
+        Err(e) => {
+            tracing::warn!(agent = %uid, "restart resume: could not start it after its account's limit: {e}");
+            lock_wait::note_if_locked(after_lock);
+        }
     }
 }
 
@@ -603,7 +634,10 @@ pub(crate) async fn run_once_with(state: &AppState, running_at_exit: &HashSet<St
                 tracing::warn!(agent = %c.uid, "restart resume: left stopped, it waits for the person's go-ahead for a shared folder");
                 super::app_api::folder_overlap::ask_for_resumed(state, &c.uid, &c.block_id);
             }
-            Err(e) => tracing::warn!(agent = %c.uid, "restart resume: could not start it: {e}"),
+            Err(e) => {
+                tracing::warn!(agent = %c.uid, "restart resume: could not start it: {e}");
+                lock_wait::note_if_locked(lock_wait::Waiting::Parked { uid: c.uid.clone(), block_id: c.block_id.clone(), was_running: c.was_running });
+            }
         }
         if i < last {
             tokio::time::sleep(GAP).await;

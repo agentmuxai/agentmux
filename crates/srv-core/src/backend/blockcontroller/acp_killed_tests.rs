@@ -58,7 +58,7 @@ impl Pane {
 
     fn failures(&self) -> Vec<String> {
         self.broker
-            .read_event_history(mps::EVENT_AGENT_FAILURE, "block:acp-killed", 10)
+            .read_event_history(mps::EVENT_AGENT_FAILURE, &format!("block:{}", self.c.block_id), 10)
             .iter()
             .map(|e| e.data.as_ref().unwrap()["code"].as_str().unwrap().to_string())
             .collect()
@@ -116,6 +116,19 @@ async fn a_stop_in_a_turn_is_no_failure() {
     Controller::stop(&pane.c, true, STATUS_DONE).unwrap();
     pane.over().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+}
+
+/// The harness may leave as soon as it is told it is ending, before the kill is asked for: the stop is on record by then,
+/// so its exit is no failure to show, and the turn it cuts off is marked as not finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_leaves_on_the_exit_notice_is_no_failure() {
+    // The first line it reads is the prompt, the second the notice.
+    let pane = Pane::named("acp-told", "read l; read l; exit 1");
+    pane.working().await;
+    pane.c.tell_harness_it_is_ending();
+    pane.over().await;
+    assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+    assert!(crate::backend::turn_failed::take("acp-told"));
 }
 
 /// A stop is no failure to show, but the turn it cut off did not finish: what follows a reminder must not read it as one
