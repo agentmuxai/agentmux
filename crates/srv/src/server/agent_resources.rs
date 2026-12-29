@@ -254,6 +254,7 @@ type ProcLink = (u32, Option<u32>, u64);
 /// to the next new process, so a stranger can name `root`, or one of its descendants, as its parent.
 /// Such stale links can also form a loop, so no process is taken twice. A start time that is not
 /// known rules nothing out.
+#[cfg(test)]
 fn tree_of(root: u32, procs: &[ProcLink]) -> Vec<u32> {
     tree_sparing(root, procs, &|_| false)
 }
