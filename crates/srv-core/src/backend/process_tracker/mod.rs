@@ -38,6 +38,9 @@ pub mod registry;
 #[cfg(windows)]
 pub mod windows;
 
+#[cfg(windows)]
+mod calls_windows;
+
 #[cfg(target_os = "linux")]
 pub mod cgroup_linux;
 
@@ -146,7 +149,9 @@ fn without_terminal_owners(members: Vec<TrackedProcess>) -> Vec<TrackedProcess> 
 ///
 /// Rule: drop roots, `conhost` and terminal owners
 /// ([`without_terminal_owners`]); keep a process iff walking its parents
-/// inside the job passes through a shell before reaching a root. A root
+/// inside the job passes through a shell before reaching a root, or through
+/// `agentmux-bashwrap`: on macOS and Linux the shell that starts a call
+/// becomes it, and no shell is left above. A root
 /// that is itself a shell (terminal blocks) counts as that shell. A chain
 /// that hits a parent no longer in the job — a launching shell that exited
 /// (`npm run dev &`), or a root that exited (a terminal's shell, a
@@ -162,7 +167,7 @@ pub fn agent_started(members: Vec<TrackedProcess>, roots: &HashSet<u32>) -> Vec<
             let mut cur = *p;
             // Bounded walk: a PID-reuse cycle can't spin forever.
             for _ in 0..=members.len() {
-                if is_shell(cur) {
+                if is_shell(cur) || cur.image() == "agentmux-bashwrap" {
                     return true;
                 }
                 let Some(parent) = cur.parent_pid else { return true };
@@ -447,6 +452,19 @@ mod tests {
         members.push(proc(20, Some(10), r"C:\Program Files\Git\bin\bash.exe"));
         members.push(proc(21, Some(20), r"C:\Program Files\nodejs\node.exe"));
         members.push(proc(22, Some(21), r"C:\Program Files\nodejs\node.exe"));
+        assert_eq!(pids(&agent_started(members, &HashSet::from([10]))), vec![20, 21, 22]);
+    }
+
+    /// `sh -c "agentmux-bashwrap …"` runs the wrapper in its own place (macOS, Linux), so no shell is above it.
+    #[test]
+    fn a_call_whose_shell_became_the_wrapper_counts_whole() {
+        let members = vec![
+            proc(10, Some(1), "/Users/u/.local/bin/claude"),
+            proc(12, Some(10), "/Applications/AgentMux.app/Contents/MacOS/agentmux-mcp"),
+            proc(20, Some(10), "/Applications/AgentMux.app/Contents/MacOS/agentmux-bashwrap"),
+            proc(21, Some(20), "/opt/homebrew/bin/bash"),
+            proc(22, Some(21), "/bin/sleep"),
+        ];
         assert_eq!(pids(&agent_started(members, &HashSet::from([10]))), vec![20, 21, 22]);
     }
 

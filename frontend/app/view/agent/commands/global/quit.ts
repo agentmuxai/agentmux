@@ -43,6 +43,8 @@ export type QuitSummary = {
     returned_typed?: number;
     unsaved_typed?: number;
     returned_files?: boolean;
+    /** The programs that go on because the person kept them, by name; absent from older servers. */
+    kept_programs?: string[];
 };
 
 /** The notice shown after the tab is gone (spec §5.3). */
@@ -53,6 +55,7 @@ export function quitNoticeMessage(s: QuitSummary): string {
 /** What the quit left behind or did, as sentences: the part of the notice that differs per agent. */
 export function quitNoticeDetails(s: QuitSummary): string[] {
     const parts: string[] = [];
+    if (s.kept_programs?.length) parts.push(t("quitNotice.programs", { count: s.kept_programs.length }));
     if (s.returned_typed) parts.push(t("quitNotice.typedKept"));
     if (s.unsaved_typed) parts.push(t("quitNotice.typedUnsaved"));
     if (s.returned_files) parts.push(t("quitNotice.typedFiles"));

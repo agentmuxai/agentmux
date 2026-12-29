@@ -21,6 +21,7 @@
  */
 
 import type { BackgroundTaskView } from "@/app/store/rpc-api";
+import type { AgentLeftRunning } from "@/types/rpc/AgentLeftRunning";
 import { RETENTION_MS } from "@/app/agent-model/activity-types";
 
 /** One agent's background tasks, split by owner. Both lists are newest-first. */
@@ -39,6 +40,20 @@ export function isBackgroundTaskVisible(task: BackgroundTaskView, now: number): 
     if (task.status === "running") return true;
     const endedAt = task.ended_at_ms ?? task.last_seen_ms;
     return now - endedAt < RETENTION_MS[task.status];
+}
+
+/** Pure: how many lines the agent's Background list has besides its tasks: one for the programs that are none of
+ *  them, one for a stopped agent's container. */
+export function otherLines(left: AgentLeftRunning | undefined): number {
+    return (left?.programs.length ? 1 : 0) + (left?.container ? 1 : 0);
+}
+
+/** Pure: whether the agent is stopped with something of it still running, which one Stop ends: also a task that a
+ *  subagent of it started and that is listed under that one. `shells` is how many `Shell()` sessions of it run. */
+export function canStopLeftovers(left: AgentLeftRunning | undefined, tasks: AgentBackgroundTasks, shells: number): boolean {
+    if (!left?.stopped) return false;
+    const runs = (list: readonly BackgroundTaskView[]) => list.some((task) => task.status === "running");
+    return otherLines(left) > 0 || shells > 0 || runs(tasks.own) || [...tasks.bySubagent.values()].some(runs);
 }
 
 /** Pure: `tasks` (the whole fleet) narrowed to `blockId` and split by owner.

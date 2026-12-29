@@ -60,6 +60,7 @@ pub mod workflow_grants;
 pub mod key_home;
 pub mod key_validator;
 pub mod oauth_client;
+mod oauth_reach;
 pub mod oauth_tokens;
 pub mod resolver;
 pub mod secret_dpapi;

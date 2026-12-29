@@ -401,6 +401,21 @@ struct RegistryEntry {
     limit_reported: Option<(std::time::Instant, u64)>,
 }
 
+impl RegistryEntry {
+    fn new(tracker: Arc<dyn TrackerHandle>, agent: bool) -> Self {
+        Self {
+            tracker,
+            started: Vec::new(),
+            agent,
+            persons: false,
+            last_pids: HashSet::new(),
+            ancestry: super::ancestry::Ancestry::default(),
+            roots: HashSet::new(),
+            limit_reported: None,
+        }
+    }
+}
+
 impl AgentProcessRegistry {
     pub fn new(broker: Option<Arc<mps::Broker>>) -> Self {
         Self {
@@ -486,25 +501,19 @@ impl AgentProcessRegistry {
             return entry.tracker.clone();
         }
         let tracker = new_tracker(block_id, agent);
-        map.insert(
-            block_id.to_string(),
-            RegistryEntry {
-                tracker: tracker.clone(),
-                started: Vec::new(),
-                agent,
-                persons: false,
-                last_pids: HashSet::new(),
-                ancestry: super::ancestry::Ancestry::default(),
-                roots: HashSet::new(),
-                limit_reported: None,
-            },
-        );
+        map.insert(block_id.to_string(), RegistryEntry::new(tracker.clone(), agent));
         tracing::info!(
             block_id = %block_id,
             confidence = ?tracker.confidence(),
             "[process-tracker] registered tracker"
         );
         tracker
+    }
+
+    /// Has `tracker` tell what runs in an agent's block, for a test of who asks it what.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn track_agent_with(&self, block_id: &str, tracker: Arc<dyn TrackerHandle>) {
+        self.inner.lock().insert(block_id.to_string(), RegistryEntry::new(tracker, true));
     }
 
     /// Assign a freshly-spawned agent/shell PID to `block_id`'s tracker
@@ -580,6 +589,13 @@ impl AgentProcessRegistry {
         (entry.started.iter().filter(own).copied().collect(), entry.roots.clone())
     }
 
+    /// What srv ran for the block's agent besides its own process ([`Self::adopt`]), if it still runs.
+    pub fn adopted_running(&self, block_id: &str) -> Vec<u32> {
+        let map = self.inner.lock();
+        let Some(entry) = map.get(block_id) else { return Vec::new() };
+        entry.started.iter().filter(|k| !entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k)).map(|k| k.pid).collect()
+    }
+
     /// Whether `block_id` is an agent's pane, not a terminal a person types in. `false` without a tracker.
     pub fn is_agent_block(&self, block_id: &str) -> bool {
         self.inner.lock().get(block_id).is_some_and(|e| e.agent)
@@ -651,7 +667,10 @@ impl AgentProcessRegistry {
             Some(e) => (e.tracker.clone(), e.roots.clone()),
             None => return Vec::new(),
         };
-        agent_started(read(tracker.as_ref()), &roots)
+        let members = read(tracker.as_ref());
+        #[cfg(windows)]
+        let members = super::calls_windows::with_what_a_call_started(members);
+        agent_started(members, &roots)
     }
 
     /// Everything in `block_id`'s tree that descends from `root_pid`, MCP servers and shells included: what a stopped agent

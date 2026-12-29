@@ -253,3 +253,26 @@ async fn a_lan_signature_that_fails_changes_nothing() {
     let (lan, local) = rig.admitted(ReactiveAuthVia::LanKey, req).await;
     assert_eq!((lan, local), (Some(false), Some(false)));
 }
+
+/// A message with files that was delivered here, sent again later by a sender whose signature holds: its files are read to the end and
+/// none is stored, so the sender hears that it was delivered and stops sending them.
+#[tokio::test]
+async fn a_proven_second_copy_with_files_is_read_to_the_end_and_stores_nothing() {
+    let rig = moved("mvd-twice");
+    let store = crate::backend::attachments::init(rig.state.broker.clone(), rig.state.config_watcher.clone());
+    // Bytes no other test sends: the store is the whole process's.
+    let bytes: &[u8] = b"the files of a message that was delivered before";
+    let sha256 = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(bytes));
+    let files = vec![JektFile { sha256: sha256.clone(), name: "notes.txt".into(), size: bytes.len() as u64 }];
+    let copy = InjectionRequest { files: Some(files.clone()), ..rig.request(&bind_msgid("m-twice", &files)) };
+
+    // The first was delivered three hours ago, past the window of its signature.
+    let mut first = InjectionRequest { lan_verified: Some(true), ..copy.clone() };
+    crate::server::reactive::replay::reserve(&mut first, agentmux_common::time::now_secs() - 3 * 60 * 60).delivered();
+
+    let mut reader = bytes;
+    let answer = crate::server::jekt_files::receive(&rig.state, ReactiveAuthVia::LanKey, "", copy, &mut reader).await;
+    assert_eq!((answer["success"].as_bool(), answer["duplicate"].as_bool()), (Some(true), Some(true)), "{answer}");
+    assert!(reader.is_empty(), "{} bytes left unread", reader.len());
+    assert!(store.store().find_blob(&sha256).is_none(), "nothing is stored");
+}
