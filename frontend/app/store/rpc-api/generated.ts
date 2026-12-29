@@ -177,8 +177,9 @@ import type { CommandBlockfileLineCountData } from "@/types/rpc/CommandBlockfile
 import type { CommandBlockfileReadRangeData } from "@/types/rpc/CommandBlockfileReadRangeData";
 import type { CommandBlockfileReadStateData } from "@/types/rpc/CommandBlockfileReadStateData";
 import type { CommandBlockfileWriteStateData } from "@/types/rpc/CommandBlockfileWriteStateData";
+import type { CommandBookmarksAddData } from "@/types/rpc/CommandBookmarksAddData";
 import type { CommandBookmarksListData } from "@/types/rpc/CommandBookmarksListData";
-import type { CommandBookmarksSetData } from "@/types/rpc/CommandBookmarksSetData";
+import type { CommandBookmarksRemoveData } from "@/types/rpc/CommandBookmarksRemoveData";
 import type { CommandBrowserGrantsListData } from "@/types/rpc/CommandBrowserGrantsListData";
 import type { CommandBrowserGrantsPauseAllData } from "@/types/rpc/CommandBrowserGrantsPauseAllData";
 import type { CommandBrowserGrantsPermissionRevokeData } from "@/types/rpc/CommandBrowserGrantsPermissionRevokeData";
@@ -895,6 +896,7 @@ export const GeneratedApi = {
       replaceGithubUser?: boolean;
       useBuiltinClient?: boolean;
       sessionId?: string;
+      loginHint?: string;
     },
     opts?: RpcOpts
   ): Promise<AccountOAuthStartResult> {
@@ -3483,9 +3485,13 @@ export const GeneratedApi = {
   SetAgentContentCommand(client: RpcClient, data: CommandSetAgentContentData, opts?: RpcOpts): Promise<AgentContent> {
     return client.rpcCall("setagentcontent", data, opts);
   },
-  // command "bookmarks.set"
-  SetBookmarksCommand(client: RpcClient, data: CommandBookmarksSetData, opts?: RpcOpts): Promise<BookmarksResult> {
-    return client.rpcCall("bookmarks.set", data, opts);
+  // command "bookmarks.add"
+  AddBookmarkCommand(client: RpcClient, data: CommandBookmarksAddData, opts?: RpcOpts): Promise<BookmarksResult> {
+    return client.rpcCall("bookmarks.add", data, opts);
+  },
+  // command "bookmarks.remove"
+  RemoveBookmarkCommand(client: RpcClient, data: CommandBookmarksRemoveData, opts?: RpcOpts): Promise<BookmarksResult> {
+    return client.rpcCall("bookmarks.remove", data, opts);
   },
   // command "browser_start_page.set"
   SetBrowserStartPageCommand(client: RpcClient, data: StartPageSetReq, opts?: RpcOpts): Promise<StartPageSetResult> {

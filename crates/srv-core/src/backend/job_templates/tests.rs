@@ -339,3 +339,100 @@ fn the_shipped_templates_are_all_compiled_in() {
         package::load_embedded(b.id, b.files).unwrap();
     }
 }
+
+/// Runs `act` on a service that started while `file` could not be read, held by another program or by a disk error. A folder in
+/// the file's place fails the read for every user. With `over`, the hold is over before `act`.
+fn started_while_unread(root: &Path, file: &str, over: bool, act: impl FnOnce(&JobTemplates)) {
+    let file = root.join("data").join(file);
+    let away = file.with_extension("away");
+    std::fs::rename(&file, &away).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    let back = || {
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+    };
+    let started = service(root);
+    if over {
+        back();
+    }
+    act(&started);
+    if !over {
+        back();
+    }
+}
+
+fn approve(svc: &JobTemplates, id: &str) -> Result<(), String> {
+    let hash = svc.get(id).unwrap().0.hash;
+    svc.approve(id, &hash, "")
+}
+
+/// A read that failed at the start is not "nothing approved": the next approval writes the whole file.
+#[test]
+fn approvals_that_could_not_be_read_at_the_start_are_not_written_over() {
+    for over in [true, false] {
+        let tmp = tempfile::tempdir().unwrap();
+        let before = service(tmp.path());
+        for id in ["acme.drift", "acme.sweep"] {
+            before.install(&write_template(&tmp.path().join("src"), id, &manifest_json(id, json!({})), BRIEF), false).unwrap();
+        }
+        approve(&before, "acme.drift").unwrap();
+        drop(before);
+
+        started_while_unread(tmp.path(), APPROVALS_FILE, over, |svc| {
+            if over {
+                approve(svc, "acme.sweep").unwrap();
+                return;
+            }
+            // Refused with the reason, before anything is changed.
+            for refused in [approve(svc, "acme.sweep"), svc.uninstall("acme.sweep"), svc.resolve_approved("acme.drift", "1.0.0").map(|_| ())] {
+                assert!(refused.unwrap_err().contains(APPROVALS_FILE));
+            }
+            assert!(svc.get("acme.sweep").is_some_and(|(info, _)| info.state == JobTemplateState::NeedsApproval));
+        });
+        let next = service(tmp.path());
+        assert!(next.resolve_approved("acme.drift", "1.0.0").is_ok(), "over={over}: what the person approved before stays approved");
+        assert_eq!(next.resolve_approved("acme.sweep", "1.0.0").is_ok(), over);
+    }
+}
+
+#[test]
+fn a_damaged_file_of_approvals_is_left_as_it_is_until_the_person_moves_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("data").join(APPROVALS_FILE);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{\"acme.drift\": {\"hash\"").unwrap();
+    let svc = service(tmp.path());
+    svc.install(&write_template(&tmp.path().join("src"), "acme.sweep", &manifest_json("acme.sweep", json!({})), BRIEF), false).unwrap();
+    assert!(approve(&svc, "acme.sweep").unwrap_err().contains("move it away"));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "{\"acme.drift\": {\"hash\"");
+    std::fs::rename(&file, file.with_extension("damaged")).unwrap();
+    approve(&svc, "acme.sweep").unwrap();
+}
+
+#[test]
+fn catalogs_and_pins_that_could_not_be_read_at_the_start_are_not_written_over() {
+    let key = test_keys::public_key;
+    let tmp = tempfile::tempdir().unwrap();
+    let before = service(tmp.path());
+    before.add_catalog("https://one.example/catalog.json", &key(1)).unwrap();
+    before.reporters().add("acme-ci", &key(2)).unwrap();
+    sig::write_pins(&before.pins_path, &Pins::from([("acme".to_string(), key(3))])).unwrap();
+    drop(before);
+    for over in [false, true] {
+        started_while_unread(tmp.path(), CATALOGS_FILE, over, |svc| {
+            assert_eq!(svc.add_catalog("https://two.example/catalog.json", &key(4)).is_ok(), over);
+        });
+        started_while_unread(tmp.path(), REPORTERS_FILE, over, |svc| {
+            assert_eq!(svc.reporters().add("other-ci", &key(5)).is_ok(), over);
+        });
+        started_while_unread(tmp.path(), PUBLISHERS_FILE, over, |svc| {
+            assert_eq!(svc.publishers().len(), usize::from(over));
+            if !over {
+                assert!(svc.forget_publisher("acme").unwrap_err().contains(PUBLISHERS_FILE));
+            }
+        });
+        let next = service(tmp.path());
+        let count = 1 + usize::from(over);
+        assert_eq!((next.catalogs().len(), next.reporters().list().len(), next.publishers().len()), (count, count, 1), "over={over}");
+    }
+}

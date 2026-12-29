@@ -10,7 +10,7 @@
 import { appUpdate, releaseNotesUrl, storeProgress, storeProgressLine, storeClosesLine, storeDownloadedLine, storeRestartAsk, storeStayed, storeStayedLine, storeTargetVersion, upgradeUnderWay, viaPackage, viaStore } from "@/store/app-update";
 import { openLink } from "@/store/global";
 import type { MaintenanceState } from "./maintenance-state";
-import { restartingLine } from "./update-wait";
+import { restartingLine, updateWait } from "./update-wait";
 import { serverCapIs } from "@/app/store/server-caps";
 import { t } from "@/app/i18n/i18n";
 import { hostLacks } from "@/util/host-caps";
@@ -88,12 +88,13 @@ const staged = (m: MaintenanceState): RowSpec[] => {
 const waiting = (m: MaintenanceState): RowSpec[] => {
     const d = m.download();
     if (d?.state !== "waiting") return none;
+    const wait = updateWait(d.waiting_on, d.waiting_for);
     return one({
         icon: { glyph: "↑", tone: "working" },
-        tone: "dim",
-        text: d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
+        tone: wait?.unsaved ? "warn" : "dim",
+        text: wait?.unsaved ? [...wait.lines, t("restartPopover.thenNote", { interrupts: wait.interrupts })].join(" ") : d.waiting_for > 0 ? t("maintenanceRows.waitingFor", { count: d.waiting_for }) : t("maintenanceRows.restartingSoon"),
         actions: [
-            { label: t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
+            { label: wait?.unsaved ? t("restartPopover.restartAnyway") : t("restartPopover.restartNow"), onClick: () => m.runUpgrade(true) },
             { label: t("restartPopover.cancel"), onClick: () => void m.cancelRestart() },
         ],
     });

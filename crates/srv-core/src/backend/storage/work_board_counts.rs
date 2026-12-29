@@ -27,12 +27,13 @@ pub struct BoardNeedRow {
 /// connection so a delta's count and changed rows come from one snapshot.
 pub(super) fn count_window(conn: &rusqlite::Connection, board_id: Option<&str>, finished_since_ms: i64, limit: usize) -> Result<i64, StoreError> {
     let sql = format!(
-        "SELECT COUNT(*) FROM (
-            SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-             WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-               AND (?3 = '' OR c.board_id = ?3)
-             LIMIT ?2
-         )",
+        "SELECT (SELECT COUNT(*) FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                  WHERE q.state NOT IN ('{done}', '{cancelled}', '{failed}') AND (?3 = '' OR c.board_id = ?3))
+              + (SELECT COUNT(*) FROM (
+                  SELECT 1 FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
+                   WHERE q.state IN ('{done}', '{cancelled}', '{failed}') AND q.updated_at >= ?1
+                     AND (?3 = '' OR c.board_id = ?3)
+                   LIMIT ?2))",
         done = work_state::DONE,
         cancelled = work_state::CANCELLED,
         failed = work_state::FAILED,
@@ -64,9 +65,12 @@ impl Store {
         let sql = format!(
             "SELECT q.state, q.claimed_by, q.claimed_by_uid, c.board_id, q.id
                FROM db_work_queue q JOIN db_work_cards c ON c.work_id = q.id
-              WHERE (q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.updated_at >= ?1)
-              ORDER BY q.updated_at DESC
-              LIMIT ?2",
+              WHERE q.state NOT IN ('{done}', '{cancelled}', '{failed}') OR q.id IN (
+                    SELECT f.id FROM db_work_queue f
+                     WHERE f.state IN ('{done}', '{cancelled}', '{failed}') AND f.updated_at >= ?1
+                       AND f.id IN (SELECT work_id FROM db_work_cards)
+                     ORDER BY f.updated_at DESC LIMIT ?2)
+              ORDER BY q.updated_at DESC",
             done = work_state::DONE,
             cancelled = work_state::CANCELLED,
             failed = work_state::FAILED,

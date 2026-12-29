@@ -543,7 +543,7 @@ fn percent_encode(s: &str) -> String {
 /// The `sub` claim of a Cognito token (unverified decode: this names the
 /// account a token we already hold belongs to, it doesn't authenticate it).
 /// Empty if the token isn't a JWT or has no `sub`.
-pub(crate) fn token_sub(token: &str) -> String {
+pub fn token_sub(token: &str) -> String {
     extract_jwt_claims(token).1
 }
 

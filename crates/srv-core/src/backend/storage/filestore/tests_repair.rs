@@ -583,3 +583,99 @@ fn a_swap_that_fails_keeps_what_was_owed_with_no_rebuild_behind_it() {
     assert!(matches!(run_with_a_failing_swap(&path, 3), Outcome::Failed(_)));
     assert_eq!(repair::status(&path).1, Some(before));
 }
+
+/// A damaged store as a stopped computer leaves it: its last message is only in the `-wal`. Returns the store, how many bytes
+/// that conversation has with it, and what keeps the store's folder.
+fn stopped_with_a_message_in_the_log() -> (PathBuf, usize, tempfile::TempDir) {
+    let (made, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (live, _) = store(made.path());
+    let path = dir.path().join("filestore.db");
+    let last_message = b"{\"text\":\"the last thing said before the computer stopped\"}\n";
+    std::fs::copy(&live, &path).unwrap();
+    damage_the_frame_table(&path);
+    let wal = super::reclaim::sidecar(&path, "-wal");
+    {
+        let fs = FileStore::open_global_transcripts(&live).unwrap();
+        fs.append_lines(ZONES[2], N, last_message).unwrap();
+        std::fs::copy(super::reclaim::sidecar(&live, "-wal"), &wal).unwrap();
+    }
+    assert!(std::fs::metadata(&wal).unwrap().len() > 0, "the last message is in the -wal");
+    (path, transcript(40 * 65536 + 777, 3).len() + last_message.len(), dir)
+}
+
+fn bytes_of_the_conversation(db: &Path) -> usize {
+    let conn = rusqlite::Connection::open(db).unwrap();
+    conn.query_row("SELECT size FROM db_wave_file WHERE zoneid = ?1", [ZONES[2]], |r| r.get::<_, i64>(0)).unwrap() as usize
+}
+
+/// On Windows a backup or virus scanner that has one of the files open is enough: the repair is given up, and the store must
+/// still have its `-wal`. A folder in the place a file is moved to stops the move for every user.
+#[test]
+fn a_repair_that_cannot_move_the_original_leaves_it_with_its_last_messages() {
+    for held in ["", "-wal"] {
+        let (path, bytes, _dir) = stopped_with_a_message_in_the_log();
+        repair::request(&path, "test", None, 1).unwrap();
+        let in_the_way = super::reclaim::sidecar(&Paths::for_db(&path).pre, held);
+        // From the moment the rebuild is ready.
+        let asked = std::cell::Cell::new(0);
+        let others = || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 2 {
+                std::fs::create_dir(&in_the_way).unwrap();
+            }
+            None
+        };
+        let outcome = repair::run_at_start(&path, others, no_restore, 2);
+        assert!(matches!(&outcome, Outcome::Failed(why) if why.contains("moving the original aside")), "{held}: {outcome:?}");
+        std::fs::remove_dir(&in_the_way).unwrap();
+        assert!(!Paths::for_db(&path).pre.exists(), "{held}: nothing of it stays aside");
+        assert_eq!(bytes_of_the_conversation(&path), bytes, "{held}: the last message is still in the original");
+    }
+}
+
+/// A computer that stops while the store is moved aside, or back, after each of the moves.
+#[test]
+fn a_move_that_was_cut_off_is_put_right_with_the_last_messages() {
+    // What is already in the place it is moved to: aside (the file first), and back into use (the file last).
+    for (aside, new_there) in [(&[""][..], true), (&["", "-wal"], true), (&["", "-wal", "-shm"], true), (&["", "-shm"], false), (&[""], false)] {
+        let (path, bytes, _dir) = stopped_with_a_message_in_the_log();
+        std::fs::write(super::reclaim::sidecar(&path, "-shm"), vec![0u8; 32768]).unwrap();
+        let paths = Paths::for_db(&path);
+        for ext in aside {
+            std::fs::rename(super::reclaim::sidecar(&paths.db, ext), super::reclaim::sidecar(&paths.pre, ext)).unwrap();
+        }
+        if new_there {
+            std::fs::write(&paths.new, "a rebuilt store").unwrap();
+        }
+        assert!(repair::needs_start(&path));
+        assert!(FileStore::open_global_transcripts(&path).is_err(), "{aside:?}: no empty store takes its place meanwhile");
+        repair::recover(&paths);
+        assert!(!paths.pre.exists() && !super::reclaim::sidecar(&paths.pre, "-wal").exists(), "{aside:?}");
+        assert_eq!(bytes_of_the_conversation(&path), bytes, "{aside:?}: with its last message");
+    }
+}
+
+/// The original of a finished swap is moved to where it is kept, and the move is cut off or fails: file and log stay together.
+#[test]
+fn an_original_is_kept_with_its_log_when_its_move_is_cut_off() {
+    for cut_off in [true, false] {
+        let (path, bytes, dir) = stopped_with_a_message_in_the_log();
+        std::fs::create_dir(dir.path().join("rebuilt")).unwrap();
+        let (rebuilt, _) = store(dir.path().join("rebuilt").as_path());
+        let paths = Paths::for_db(&path);
+        super::reclaim::move_aside(&paths.db, &paths.pre).unwrap();
+        std::fs::rename(&rebuilt, &paths.db).unwrap();
+        let kept = paths.damaged(0);
+        if cut_off {
+            std::fs::rename(super::reclaim::sidecar(&paths.pre, "-wal"), super::reclaim::sidecar(&kept, "-wal")).unwrap();
+        } else {
+            std::fs::create_dir(&kept).unwrap();
+            repair::recover(&paths);
+            assert!(super::reclaim::sidecar(&paths.pre, "-wal").exists(), "it could not be moved, so its log is back beside it");
+            std::fs::remove_dir(&kept).unwrap();
+        }
+        repair::recover(&paths);
+        assert!(!paths.pre.exists());
+        assert_eq!(bytes_of_the_conversation(&kept), bytes, "cut_off={cut_off}");
+    }
+}

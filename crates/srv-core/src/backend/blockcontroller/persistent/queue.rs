@@ -155,6 +155,8 @@ impl PersistentSubprocessController {
             self.publish_status();
             return Err(e);
         }
+        drop(inner);
+        crate::backend::reactive::held_notes::written_with(&self.block_id, &record.notes);
         Ok(())
     }
 
@@ -329,13 +331,17 @@ impl PersistentSubprocessController {
     }
 
     /// The drain's send of one message, kept until the CLI began with it when it says who it is from. The line back if the process is gone.
-    async fn send_from_queue(inner: &Mutex<PersistentInner>, tx: &mpsc::Sender<String>, line: &str, record: Option<&RecordOrigin>) -> Result<(), String> {
+    async fn send_from_queue(inner: &Mutex<PersistentInner>, tx: &mpsc::Sender<String>, line: &str, record: Option<&RecordOrigin>, block_id: &str) -> Result<(), String> {
         let line = {
             let mut inner = inner.lock().unwrap();
             inner.drain_send_in_flight = true;
             record.map_or_else(|| line.to_string(), |record| inner.sent.keep(line, record, None))
         };
-        tx.send(line).await.map_err(|e| e.0)
+        tx.send(line).await.map_err(|e| e.0)?;
+        if let Some(record) = record {
+            crate::backend::reactive::held_notes::written_with(block_id, &record.notes);
+        }
+        Ok(())
     }
 
     /// The queue-drain loop itself, parameterized by which exclusivity
@@ -451,7 +457,7 @@ impl PersistentSubprocessController {
                 // exit-handling can `.take()` the confirmed retry batch
                 // in the gap between a successful send and this task
                 // getting back around to recording it there).
-                if let Err(line) = Self::send_from_queue(&inner_arc, &tx, &json_str, record.as_ref()).await {
+                if let Err(line) = Self::send_from_queue(&inner_arc, &tx, &json_str, record.as_ref(), &block_id).await {
                     tracing::warn!(
                         block_id = %block_id,
                         "failed to deliver a queued message — receiver dropped, process likely exited"
