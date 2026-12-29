@@ -69,6 +69,11 @@ describe("a step's colour", () => {
         expect(new Set(colours.values()).size).toBe(4);
     });
 
+    test("eleven step names have eleven colours", () => {
+        const names = [..."abcdefghijk"].map((n): [string, KanbanStage["colour"]] => [n, "active"]);
+        expect(new Set(stepColours([board(names)]).values()).size).toBe(11);
+    });
+
     test("the colour of waiting is never handed out", () => {
         const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((n): [string, KanbanStage["colour"]] => [n, "research"]);
         expect([...stepColours([board(names)]).values()]).not.toContain("attention");

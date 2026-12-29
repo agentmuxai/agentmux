@@ -10,9 +10,9 @@ import { tip } from "@/app/element/tip";
 import { Pill } from "@/app/element/ui";
 import { t as tr } from "@/app/i18n/i18n";
 
-import type { KanbanStage, StageColour } from "./kanban-stages";
+import type { KanbanStage } from "./kanban-stages";
 import type { KanbanTaskStep } from "./kanban-types";
-import { duration, endedAt, segmentsOf, stepColours, within, type TaskSegment } from "./task-steps";
+import { duration, endedAt, segmentsOf, stepColours, within, type StepColour, type TaskSegment } from "./task-steps";
 
 import "./kanban-stage-colours.scss";
 import "./task-timeline.scss";
@@ -29,7 +29,7 @@ export function TimeTrack(props: {
     from: number;
     to: number;
     now?: number;
-    colourOf: (stage: KanbanStage) => StageColour;
+    colourOf: (stage: KanbanStage) => StepColour;
     emojiOf?: (stage: KanbanStage) => string;
 }): JSX.Element {
     const percent = (ms: number) => (ms / Math.max(1, props.to - props.from)) * 100;
@@ -57,7 +57,7 @@ export function TimeTrack(props: {
 }
 
 /** A colour's square, for a legend or a written part. */
-export function StepSwatch(props: { colour: StageColour; waiting?: boolean }): JSX.Element {
+export function StepSwatch(props: { colour: StepColour; waiting?: boolean }): JSX.Element {
     return (
         <span
             class="task-swatch"
@@ -73,7 +73,7 @@ export function TaskTime(props: {
     stages: KanbanStage[];
     now: number;
     /** The colours of a view that shows more than this task's board. */
-    colourOf?: (stage: KanbanStage) => StageColour;
+    colourOf?: (stage: KanbanStage) => StepColour;
 }): JSX.Element {
     const end = () => endedAt(props.steps) ?? props.now;
     const segments = createMemo(() => segmentsOf(props.steps, props.stages, props.now));
