@@ -85,7 +85,7 @@ fn a_persons_words_an_action_or_what_a_row_cannot_keep_goes_at_once() {
     assert_eq!(envelope(|_| {}), None, "a plain checked envelope may wait");
     assert!(envelope(|d| d.quote = Some(Box::new(crate::backend::jekt_v2::Quoted { status: "invalid", typed: None, raw: None }))).is_some());
     assert!(envelope(|d| d.chain = Some(Box::new(crate::backend::jekt_v2::Chained { status: "broken", path: String::new(), raw: serde_json::json!({}), root: None, action: None }))).is_some());
-    assert!(envelope(|d| d.due = Some(Box::new(crate::backend::jekt_v2::Due { msg: "m".into(), env: "e".into(), digest: "d".into() }))).is_some());
+    assert!(envelope(|d| d.due = Some(Box::new(crate::backend::jekt_v2::Due { msg: "m".into(), env: "e".into(), digest: "d".into(), to: "lazo".into() }))).is_some());
     assert!(envelope(|d| d.kind = "work").is_some(), "the envelope's kind counts, not the terms'");
 }
 
