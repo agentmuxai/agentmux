@@ -137,6 +137,8 @@ pub fn clean_turn(block_id: &str, mstore: &Option<Arc<Store>>, event_bus: &Optio
     }
     let blocks = store.get_all::<Block>().unwrap_or_default();
     let Plan { clear, still_limited } = plan(&blocks, &account, block_id, agentmux_common::time::now_ms_u64());
+    // What waits for each agent is read before its limit is cleared: clearing lets it run.
+    let waiting: Vec<_> = clear.iter().map(|id| super::limit_wake::before_clearing(store, id)).collect();
     for id in &clear {
         super::blockcontroller::core::persist_last_failure(id, None, mstore, event_bus);
     }
@@ -148,8 +150,8 @@ pub fn clean_turn(block_id: &str, mstore: &Option<Arc<Store>>, event_bus: &Optio
     }
     tracing::info!(cleared = clear.len(), "limit evidence: a clean turn on the account cleared the limit of its other panes");
     super::reactive::held_jekt_wake().notify_one();
-    for (n, id) in clear.iter().enumerate() {
-        super::limit_wake::nudge_after(id, n as u64 * super::limit_wake::NUDGE_STAGGER_MS);
+    for (n, (id, before)) in clear.iter().zip(waiting).enumerate() {
+        super::limit_wake::nudge_after(id, n as u64 * super::limit_wake::NUDGE_STAGGER_MS, before);
     }
     clear.len()
 }

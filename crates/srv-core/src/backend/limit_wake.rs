@@ -9,7 +9,9 @@
 //! error without a message). So when the reset has passed, srv wakes the pane:
 //! it clears `agent:last_failure`, wakes the held-jekt replay, and, if nothing
 //! is held for the agent, tells it once to look at what the cut-off turn left
-//! and carry on, naming its claimed Kanban tasks.
+//! and carry on, naming its claimed Kanban tasks. A route out of credits or a
+//! busy provider comes back every few minutes, so there only an agent with a
+//! claimed task is told.
 //!
 //! The wake is at `resets_at_ms` + 60 s + 0–120 s of jitter, so every agent on
 //! one account doesn't start at the same second. One wake per `resets_at_ms`
@@ -24,7 +26,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::agents::failure::{AgentFailure, FailureClass};
+use crate::agents::failure::{AgentFailure, FailureClass, PROVIDER_BUSY_TITLE, ROUTE_CREDITS_TITLE};
 use crate::backend::agent_state::failure_of_block;
 use crate::backend::eventbus::EventBus;
 use crate::backend::obj::Block;
@@ -171,25 +173,48 @@ async fn wake(block_id: &str, resets_at_ms: u64) {
     let block = block_id.to_string();
     let cleared = {
         let (mstore, block) = (mstore.clone(), block.clone());
-        tokio::task::spawn_blocking(move || clear_failure(&mstore, &event_bus, &block, resets_at_ms)).await.unwrap_or(false)
+        tokio::task::spawn_blocking(move || clear_failure(&mstore, &event_bus, &block, resets_at_ms)).await.ok().flatten()
     };
-    if !cleared {
-        return;
-    }
-    nudge_when_registered(&block, mstore, identity).await;
+    let Some(before) = cleared else { return };
+    nudge_when_registered(&block, mstore, identity, before).await;
 }
 
 /// The note to continue, for a pane whose limit was just cleared (by the reset or by a clean turn on its
 /// account, `limit_evidence`): `delay_ms` from now, so the agents of one account don't all start at once.
 /// Nothing before [`install`].
-pub(crate) fn nudge_after(block_id: &str, delay_ms: u64) {
+pub(crate) fn nudge_after(block_id: &str, delay_ms: u64, before: Before) {
     let Some(ctx) = CONTEXT.get() else { return };
     let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
     let (mstore, identity, block) = (ctx.mstore.clone(), ctx.identity.clone(), block_id.to_string());
     runtime.spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
-        nudge_when_registered(&block, mstore, identity).await;
+        nudge_when_registered(&block, mstore, identity, before).await;
     });
+}
+
+/// A pane as its limit is cleared. Read before the clearing: that lets what waits for the agent run, and it may be
+/// gone by the time the agent is looked at.
+pub(crate) struct Before {
+    /// The agents (by uid) a message is held for.
+    held: HashSet<String>,
+    /// Words a person sent wait for the pane: their turn is the nudge.
+    person_waits: bool,
+    /// The limit was the plan's, which cuts work off; not a route out of credits or a busy provider.
+    plan_limit: bool,
+}
+
+/// [`Before`] of `block_id`. BLOCKING.
+pub(crate) fn before_clearing(mstore: &Store, block_id: &str) -> Before {
+    let failure = mstore.get::<Block>(block_id).ok().flatten().and_then(|b| failure_of_block(&b));
+    Before {
+        held: mstore.jekt_held_targets().unwrap_or_default().into_iter().collect(),
+        person_waits: person_waits(block_id),
+        plan_limit: failure.is_some_and(|f| f.title != ROUTE_CREDITS_TITLE && f.title != PROVIDER_BUSY_TITLE),
+    }
+}
+
+fn person_waits(block_id: &str) -> bool {
+    PERSON_WAITS.get().is_some_and(|waits| waits(block_id))
 }
 
 /// How far apart the notes to the agents of one account go (a cleared limit's continue notes).
@@ -197,7 +222,7 @@ pub const NUDGE_STAGGER_MS: u64 = 2_000;
 
 /// Waits for the agent of `block` to register, then tells it once to carry on, unless a
 /// replay of what was held for it did that already ([`nudge_for`]).
-async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<Store>) {
+async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<Store>, mut before: Before) {
     let block_id = block;
     let block = block.to_string();
     // Beside the wait, not before it: what is held for the agent replays as soon as it registers, and that has to be seen.
@@ -208,13 +233,11 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
     // start): the note waits for it instead of being dropped.
     // A message held for the agent replays the moment it registers and deletes its row, so what is held is
     // noted at every look: a replay is the nudge and the note is not sent on top of it.
-    let mut held_while_waiting: HashSet<String> = HashSet::new();
     // A person's kept words are a turn of their own too, and are noted the same way.
-    let mut person_waited = false;
     let found = until_registered(
         || {
-            person_waited |= PERSON_WAITS.get().is_some_and(|waits| waits(&block));
-            held_while_waiting.extend(mstore.jekt_held_targets().unwrap_or_default());
+            before.person_waits |= person_waits(&block);
+            before.held.extend(mstore.jekt_held_targets().unwrap_or_default());
             registered_agent(&block)
         },
         std::time::Duration::from_millis(NUDGE_POLL_MS),
@@ -227,9 +250,9 @@ async fn nudge_when_registered(block: &str, mstore: Arc<Store>, identity: Arc<St
     };
     let note = {
         let block = block.clone();
-        tokio::task::spawn_blocking(move || nudge_for(&mstore, &identity, &block, &agent, &held_while_waiting)).await.ok().flatten()
+        tokio::task::spawn_blocking(move || nudge_for(&mstore, &identity, &block, &agent, &before)).await.ok().flatten()
     };
-    let Some((target, text)) = note.filter(|_| !person_waited) else { return };
+    let Some((target, text)) = note else { return };
     match crate::backend::reactive::get_global_handler().deliver_system_note(&target, &text) {
         Ok(()) => tracing::info!(block_id = %block_id, "limit wake: told the agent to continue"),
         Err(e) => tracing::info!(block_id = %block_id, error = %e, "limit wake: the note wasn't delivered"),
@@ -259,30 +282,34 @@ async fn until_registered<T>(mut find: impl FnMut() -> Option<T>, poll: std::tim
 }
 
 /// The wake, if the pane is still limited for `resets_at_ms`: clear the failure and wake the replay.
-/// `false` when it is gone already or the limit was hit again with another reset. Blocking.
-fn clear_failure(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id: &str, resets_at_ms: u64) -> bool {
-    let Some(block) = mstore.get::<Block>(block_id).ok().flatten() else { return false };
-    let Some(stored) = failure_of_block(&block) else { return false };
+/// `None` when it is gone already or the limit was hit again with another reset. Blocking.
+fn clear_failure(mstore: &Arc<Store>, event_bus: &Arc<EventBus>, block_id: &str, resets_at_ms: u64) -> Option<Before> {
+    let block = mstore.get::<Block>(block_id).ok().flatten()?;
+    let stored = failure_of_block(&block)?;
     // Gone already: a clean turn, an account move or a sign-in cleared it, or
     // the limit was hit again with a later reset.
     if stored.code != FailureClass::UsageLimit || stored.resets_at_ms != Some(resets_at_ms) {
-        return false;
+        return None;
     }
+    let before = before_clearing(mstore, block_id);
     crate::backend::blockcontroller::core::persist_last_failure(block_id, None, &Some(mstore.clone()), &Some(event_bus.clone()));
     tracing::info!(block_id = %block_id, resets_at_ms, "limit wake: the reset has passed; failure cleared");
     crate::backend::reactive::held_jekt_wake().notify_one();
-    true
+    Some(before)
 }
 
-/// The note to send (target, text) to the registered agent: none when a message is held for it (it
-/// replays into a turn of its own, now or at any look while the note waited), or when the limit was
-/// hit again since the wake. Blocking.
-fn nudge_for(mstore: &Arc<Store>, identity: &Store, block_id: &str, agent: &Agent, held_while_waiting: &HashSet<String>) -> Option<(String, String)> {
+/// The note to send (target, text) to the registered agent: none when a message is held for it or a
+/// person's words wait (each replays into a turn of its own, now or at any look since the limit was
+/// cleared), or when the limit was hit again since. Blocking.
+fn nudge_for(mstore: &Arc<Store>, identity: &Store, block_id: &str, agent: &Agent, before: &Before) -> Option<(String, String)> {
     if mstore.get::<Block>(block_id).ok().flatten().is_some_and(|b| failure_of_block(&b).is_some()) {
         return None;
     }
+    if before.person_waits {
+        return None;
+    }
     let held = mstore.jekt_held_targets().unwrap_or_default();
-    if !agent.uid.is_empty() && (held_while_waiting.contains(&agent.uid) || held.iter().any(|t| *t == agent.uid)) {
+    if !agent.uid.is_empty() && (before.held.contains(&agent.uid) || held.iter().any(|t| *t == agent.uid)) {
         return None;
     }
     let claimed = identity.work_queue_claimed_by(&agent.agent_id, &agent.uid).unwrap_or_default();
@@ -290,7 +317,7 @@ fn nudge_for(mstore: &Arc<Store>, identity: &Store, block_id: &str, agent: &Agen
         .iter()
         .filter_map(|item| identity.work_board_get(&item.id).ok().flatten().map(|t| (t.card.name(), item.title.clone())))
         .collect();
-    Some((agent.target.clone(), continue_note(&tasks)))
+    (before.plan_limit || !tasks.is_empty()).then(|| (agent.target.clone(), continue_note(&tasks)))
 }
 
 /// The one note. The limit cut a turn off, so the agent looks at what it left before it carries on, with its claimed
@@ -351,13 +378,13 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let bus = Arc::new(EventBus::new());
         let hit_again = block_with(&store, limit(Some(9_000)));
-        assert!(!clear_failure(&store, &bus, &hit_again, 5_000));
+        assert!(clear_failure(&store, &bus, &hit_again, 5_000).is_none());
         assert!(store.get::<Block>(&hit_again).unwrap().unwrap().meta.contains_key("agent:last_failure"), "a later reset keeps it");
 
         let due = block_with(&store, limit(Some(5_000)));
-        assert!(clear_failure(&store, &bus, &due, 5_000));
+        assert!(clear_failure(&store, &bus, &due, 5_000).is_some());
         assert!(!store.get::<Block>(&due).unwrap().unwrap().meta.contains_key("agent:last_failure"));
-        assert!(!clear_failure(&store, &bus, &due, 5_000), "already clear");
+        assert!(clear_failure(&store, &bus, &due, 5_000).is_none(), "already clear");
     }
 
     fn agent() -> Agent {
@@ -370,12 +397,41 @@ mod tests {
         let identity = Store::open_in_memory().unwrap();
         let bus = Arc::new(EventBus::new());
         let block = block_with(&store, limit(Some(5_000)));
-        assert!(clear_failure(&store, &bus, &block, 5_000));
-        let (_, text) = nudge_for(&store, &identity, &block, &agent(), &HashSet::new()).expect("with no claimed task too");
+        let before = clear_failure(&store, &bus, &block, 5_000).expect("due");
+        let (_, text) = nudge_for(&store, &identity, &block, &agent(), &before).expect("with no claimed task too");
         assert!(text.ends_with("check git status and your PR first, then carry on."), "{text}");
         // The limit comes back while the note waited for the agent: nothing is said.
         let again = block_with(&store, limit(Some(99_000)));
-        assert_eq!(nudge_for(&store, &identity, &again, &agent(), &HashSet::new()), None);
+        assert_eq!(nudge_for(&store, &identity, &again, &agent(), &before), None);
+    }
+
+    /// A route out of credits and a busy provider come back every few minutes: a note to every pane each time would
+    /// be a turn each time.
+    #[test]
+    fn only_a_plans_limit_tells_an_agent_with_no_claimed_task() {
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let identity = Store::open_in_memory().unwrap();
+        let bus = Arc::new(EventBus::new());
+        for title in [ROUTE_CREDITS_TITLE, PROVIDER_BUSY_TITLE] {
+            let mut failure = limit(Some(5_000));
+            failure["title"] = serde_json::json!(title);
+            let block = block_with(&store, failure);
+            let before = clear_failure(&store, &bus, &block, 5_000).expect("due");
+            assert_eq!(nudge_for(&store, &identity, &block, &agent(), &before), None, "{title}");
+        }
+    }
+
+    #[test]
+    fn a_persons_words_waiting_when_the_limit_cleared_are_the_nudge() {
+        set_person_waits(|block_id| block_id == "person-waits-pane");
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let identity = Store::open_in_memory().unwrap();
+        let bus = Arc::new(EventBus::new());
+        let mut b = Block { oid: "person-waits-pane".to_string(), ..Default::default() };
+        b.meta.insert(crate::backend::blockcontroller::core::META_LAST_FAILURE.to_string(), limit(Some(5_000)));
+        store.insert(&mut b).unwrap();
+        let before = clear_failure(&store, &bus, &b.oid, 5_000).expect("due");
+        assert_eq!(nudge_for(&store, &identity, &b.oid, &agent(), &before), None);
     }
 
     /// A message held while the note waited for the agent has replayed by the time it registers (its row is
@@ -416,10 +472,11 @@ mod tests {
         let mut b = Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
         store.insert(&mut b).unwrap();
         let block = b.oid;
-        let (target, text) = nudge_for(&store, &identity, &block, &agent(), &HashSet::new()).expect("nothing held");
+        let nothing_held = before_clearing(&store, &block);
+        let (target, text) = nudge_for(&store, &identity, &block, &agent(), &nothing_held).expect("nothing held");
         assert_eq!(target, "uid-1");
         assert!(text.contains("Fix the thing"), "{text}");
-        let replayed = HashSet::from(["uid-1".to_string()]);
+        let replayed = Before { held: HashSet::from(["uid-1".to_string()]), ..nothing_held };
         assert_eq!(nudge_for(&store, &identity, &block, &agent(), &replayed), None, "a replay already nudged it");
     }
 
@@ -452,7 +509,8 @@ mod tests {
             })
         }));
         let store = Arc::new(Store::open_in_memory().unwrap());
-        let nudge = tokio::spawn(async move { nudge_when_registered("a-pane", store.clone(), store).await });
+        let before = before_clearing(&store, "a-pane");
+        let nudge = tokio::spawn(async move { nudge_when_registered("a-pane", store.clone(), store, before).await });
         let started = tokio::time::timeout(std::time::Duration::from_secs(5), asked.recv()).await.expect("at once");
         assert_eq!(started.as_deref(), Some("a-pane"));
         nudge.abort();

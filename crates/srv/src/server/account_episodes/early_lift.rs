@@ -5,7 +5,8 @@
 //! itself. A clean turn on the account clears its panes (`limit_evidence`), but when every agent on it is
 //! limited there is no turn to be clean. So now and then AgentMux starts one check on one limited agent of
 //! the account (`limit_probe::check_lifted`): a turn that runs clears the limit and is that agent carrying
-//! on, and one that fails leaves things as they were.
+//! on, and one that fails leaves things as they were. It needs an agent that is running: one a restart left
+//! stopped over its limit waits for the reset.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, Mutex};
