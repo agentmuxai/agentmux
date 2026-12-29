@@ -12,6 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import type { SwarmAgents } from "./swarm-agent-list";
 import { gapSummary, localFleetTargets, partitionTargets, remoteFleetTargets } from "./swarm-fleet-targets";
 import type { SwarmViewModel } from "./swarm-model";
@@ -233,7 +234,7 @@ export function BroadcastDock(props: { model: SwarmViewModel; agents: Pick<Swarm
             : t("swarm.broadcast.tip", { who: agentsOf(recipients()), newlineKey: keyLabel("shift+Enter") });
 
     return (
-        <div class="swarm-broadcast-dock" data-operator-only="">
+        <div ref={holdUnsaved(() => (state.draft().trim() ? t("unsaved.broadcast") : null))} class="swarm-broadcast-dock" data-operator-only="">
             <TextArea
                 class="swarm-broadcast-input"
                 ref={watch}

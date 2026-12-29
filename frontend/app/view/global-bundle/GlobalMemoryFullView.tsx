@@ -254,6 +254,7 @@ function EntryView(props: { model: GlobalBundleViewModel; id: string; confirm: P
         <MemoryContent
             content={entry().instructions ?? ""}
             editing={draft.editingAtom()}
+            unsaved={draft.dirtyAtom()}
             autoFocus
             draft={draft.draftAtom()?.instructions ?? ""}
             onDraftInput={(v) => draft.setDraft({ ...(draft.draftAtom() ?? { name: "", instructions: "" }), instructions: v })}
@@ -311,6 +312,7 @@ function NewEntryView(props: { model: GlobalBundleViewModel; confirm: PaneConfir
         <MemoryContent
             content={null}
             editing={true}
+            unsaved={draft.dirtyAtom()}
             draft={draft.draftAtom()?.instructions ?? ""}
             onDraftInput={(v) => draft.setDraft({ ...(draft.draftAtom() ?? { name: "", instructions: "" }), instructions: v })}
             textareaLabel={t("globalMemory.full.newContent")}

@@ -14,6 +14,7 @@
 //   - draft graph, selection, running button-flag, runs list, errors
 
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
+import { registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 import { BlockNodeModel } from "@/app/block/blocktypes";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -517,6 +518,7 @@ export class DroneViewModel {
     // call already removed, throwing "unregistered pane" out of
     // teardown. Codex P2 on PR #844.
     private disposed = false;
+    private stopHolding: () => void = () => {};
 
     // A native pane tab (Pane Tab contract Phase 2c): built by `create(ctx)`
     // (drone.tsx); its own block's meta comes from the host context.
@@ -585,6 +587,8 @@ export class DroneViewModel {
         this.dronesChangedUnsub = onMuxEvent(WpsEvent.DronesChanged, catchUp);
         // An event sent while the connection was down is not sent again.
         this.reconnectUnsub = onReconnectRefresh(catchUp);
+        // Asked about before the pane goes, like an Editor's unsaved text.
+        this.stopHolding = registerUnsavedHolder(this.blockId, () => (this.hasUnsavedEdits() ? t("unsaved.drone") : null));
     }
 
     /** Read again who made each drone, whether it is on and how its last run went. A failure leaves the cards as they were. */
@@ -1370,6 +1374,7 @@ export class DroneViewModel {
         if (this.disposed) return;
         this.disposed = true;
         live.delete(this);
+        this.stopHolding();
         this.dronesChangedUnsub?.();
         this.dronesChangedUnsub = null;
         this.reconnectUnsub?.();
