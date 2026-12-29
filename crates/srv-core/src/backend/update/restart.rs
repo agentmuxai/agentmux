@@ -470,8 +470,9 @@ pub(crate) fn take_install_failure(updates: &Path, version: &str) -> Option<Stri
     let text = std::fs::read_to_string(&file).ok()?;
     let _ = std::fs::remove_file(&file);
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
-    // The file is the user's to write: one line, so a stray process can't put a paragraph in the panel.
-    let error: String = json.get("error")?.as_str()?.lines().next().unwrap_or("").trim().chars().take(300).collect();
+    // The file is the user's to write: one line, so a stray process can't put a paragraph in the panel. It is long enough
+    // for the launcher's commands for a service, whose end is what the person has to type.
+    let error: String = json.get("error")?.as_str()?.lines().next().unwrap_or("").trim().chars().take(1000).collect();
     (fresh && json.get("version")?.as_str()? == version && !error.is_empty()).then(|| format!("The install didn't finish: {error}"))
 }
 
