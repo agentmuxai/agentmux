@@ -83,7 +83,7 @@ mod tests {
                 reply: "optional",
                 priority: "normal",
                 expires: None,
-                due: asked.then(|| Box::new(Due { msg: "msg-copy-0001".into(), env: "env-2".into(), digest: "digest".into() })),
+                due: asked.then(|| Box::new(Due { msg: "msg-copy-0001".into(), env: "env-2".into(), digest: "digest".into(), to: "beeb".into() })),
                 quote: None,
                 order: None, service: None,
             }),

@@ -17,6 +17,11 @@ import { OAuthConnectPanel } from "./OAuthConnectPanel";
 
 export function GoogleServiceConnect(props: {
     info: ServiceInfo;
+    /** What to ask for (default: the service's read scopes), and the address to start on. */
+    scopes?: string[];
+    loginHint?: string;
+    /** An account to ask for more, in place of a new one. */
+    accountId?: string;
     /** Whether the person pressed to sign in (default). Off: the section only offers Connect. */
     autoStart?: boolean;
     /** Closes the section it opened in. None where it is part of a row: then only a started sign-in can be cancelled. */
@@ -31,6 +36,8 @@ export function GoogleServiceConnect(props: {
     const offered = () => serviceOffered(props.info, client()?.mode, client()?.offeredServices ?? null);
     // Gmail for early users runs on a client Google has not reviewed yet: the person is told before Google's own screen.
     const early = () => props.info.service === "gmail" && gmailRunsOnEarlyClient(client()?.mode, client()?.gmailEarly ?? null);
+    // Early access being full stops new Gmail connections, not asking more of one already made.
+    const open = () => !!props.accountId || client()?.gmailEarly?.open !== false;
     return (
         <Show when={!client.loading}>
             <Show
@@ -43,12 +50,14 @@ export function GoogleServiceConnect(props: {
             >
                 <div class="accounts-add-status">
                     <Show when={early()}>
-                        <GmailEarlyNotice open={client()?.gmailEarly?.open !== false} />
+                        <GmailEarlyNotice open={open()} />
                     </Show>
-                    <Show when={!early() || client()?.gmailEarly?.open !== false}>
+                    <Show when={!early() || open()}>
                         <OAuthConnectPanel
                             provider="google"
-                            scopes={props.info.readScopes}
+                            scopes={props.scopes ?? props.info.readScopes}
+                            loginHint={props.loginHint}
+                            accountId={props.accountId}
                             autoStart={(props.autoStart ?? true) && !early()}
                             onRunning={(running) => props.onRunning?.(running)}
                             onConnected={() => (props.onConnected ?? props.onClose)?.()}

@@ -86,6 +86,39 @@ fn an_urgent_note_after_a_window_closed_goes_at_once_again() {
 }
 
 #[test]
+fn a_note_that_could_not_be_delivered_is_tried_again_and_then_let_go() {
+    let outbox = parking_lot::Mutex::new(Outbox::default());
+    let out = outbox.lock().push("leader", urgent("a", "Your worker A stopped: its process exited."), 1_000).expect("sent now");
+
+    Outbox::hand_over(&outbox, vec![out.clone()], 1_000, |_| false);
+    assert!(!outbox.lock().is_empty());
+    let again = outbox.lock().take_due(6_000);
+    assert_eq!(again, vec![out.clone()]);
+    Outbox::hand_over(&outbox, again, 6_000, |_| true);
+    assert!(outbox.lock().is_empty(), "taken, so not kept");
+
+    Outbox::hand_over(&outbox, vec![out], 1_000 + UNDELIVERED_MS, |_| false);
+    assert!(outbox.lock().is_empty(), "too old to try again");
+}
+
+#[test]
+fn a_line_about_a_failed_try_is_not_tried_again_by_the_note_it_left_in() {
+    let outbox = parking_lot::Mutex::new(Outbox::default());
+    outbox.lock().push("leader", held("b", "B is quiet."), 0);
+    outbox.lock().push("leader", Line { about: Some("msg-1".into()), ..urgent("a", "A could not start.") }, 1_000);
+    let due = outbox.lock().take_due(WINDOW_MS);
+
+    Outbox::hand_over(&outbox, due, WINDOW_MS, |_| false);
+    let again = outbox.lock().take_due(WINDOW_MS + 1);
+    assert_eq!(again.len(), 1);
+    assert_eq!((again[0].text.as_str(), again[0].about.len()), ("[AgentMux] B is quiet.", 0), "the next try of the held message says the other again");
+
+    let lone = outbox.lock().push("other", Line { about: Some("msg-2".into()), ..urgent("c", "C could not start.") }, 0).expect("sent now");
+    Outbox::hand_over(&outbox, vec![lone], 0, |_| false);
+    assert!(outbox.lock().is_empty(), "nothing left to keep");
+}
+
+#[test]
 fn a_line_replaced_before_it_left_is_reported_as_read_by_nobody() {
     let mut o = Outbox::default();
     let failed = Line { about: Some("msg-1".into()), ..urgent("a", "A stopped.") };

@@ -209,9 +209,16 @@ async fn open_and_await_hello(app_token: &str, http: &reqwest::Client) -> Result
         rest::redact_ticket(&url)
     );
 
-    let request = tokio_tungstenite::tungstenite::http::Request::builder()
-        .uri(&url)
-        .body(())
+    connect_and_await_hello(&url).await
+}
+
+/// Connects to `url` and waits for Slack's `hello`.
+async fn connect_and_await_hello(url: &str) -> Result<WsHalf, String> {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    // From the address, so the handshake headers (Sec-WebSocket-Key and the rest) are added.
+    let request = url
+        .into_client_request()
         .map_err(|e| format!("slack_bridge: build ws request: {e}"))?;
 
     let (ws_stream, _) = crate::muxbus::ws_connect::connect(request)
@@ -801,6 +808,21 @@ mod tests {
         drop(primary);
         let received = server.await.unwrap();
         (result, received)
+    }
+
+    /// The server refuses a request without the WebSocket handshake headers, as Slack does.
+    #[tokio::test]
+    async fn the_bridge_connects_and_reads_the_hello() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/link?ticket=t", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            if let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await {
+                ws.send(Message::Text(r#"{"type":"hello","num_connections":1}"#.into())).await.unwrap();
+                let _ = ws.next().await;
+            }
+        });
+        assert_eq!(connect_and_await_hello(&url).await.map(drop), Ok(()));
     }
 
     async fn texts_until_closed(mut ws: tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>) -> Vec<String> {
