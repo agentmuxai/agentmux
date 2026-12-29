@@ -227,6 +227,14 @@ export class ClaudeTranslator implements OutputTranslator {
     /** The words drawn from fragments since the message started, or since its last complete line of that kind. */
     private textFragments: string[] = [];
     private thinkingFragments: string[] = [];
+    /**
+     * The message the next fragments are of. Null once that message's text or tool call was read whole, or it stopped:
+     * the next message's start may have been lost, so the last id seen proves nothing.
+     */
+    private openMessageId: string | null = null;
+    /** The message the fragments drawn are of, where that is known. */
+    private textOwner: string | null = null;
+    private thinkingOwner: string | null = null;
 
     translate(rawEvent: any): StreamEvent[] {
         if (!rawEvent || typeof rawEvent !== "object") return [];
@@ -374,6 +382,7 @@ export class ClaudeTranslator implements OutputTranslator {
 
     reset(): void {
         this.streamingMessageId = null;
+        this.openMessageId = null;
         this.streamedText.clear();
         this.streamedThinking.clear();
         this.textPending = false;
@@ -405,6 +414,7 @@ export class ClaudeTranslator implements OutputTranslator {
             this.textPending = false;
             this.thinkingPending = false;
             this.streamingMessageId = null;
+            this.openMessageId = null;
             this.forgetFragments();
         }
     }
@@ -418,7 +428,7 @@ export class ClaudeTranslator implements OutputTranslator {
      * Whether the fragments drawn are short of a complete block's words: the pane joined the reply part way (a window
      * reloaded mid-reply; the transcript it loads has none of the reply in progress), or lost some of them. Only a line
      * with one block of the kind can say which words the fragments were, and only when they are its words: after lines
-     * were lost, an older reply's line can follow a newer reply's fragments.
+     * were lost, an older reply's line can follow a newer reply's fragments. The caller rules out a line of another id.
      */
     private isShort(content: any[], kind: "text" | "thinking", whole: unknown, drawn: string[]): whole is string {
         return drawn.length > 0 && typeof whole === "string" && whole.length > drawn.join("").length
@@ -437,7 +447,7 @@ export class ClaudeTranslator implements OutputTranslator {
         const kind: "text" | "thinking" = block.type;
         const whole: unknown = block[kind];
         const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
-        if (this.isShort(content, kind, whole, drawn)) return [{ type: kind, content: whole, replaces: drawn.join("") }];
+        if (!this.isOfAnotherMessage(kind, line.id) && this.isShort(content, kind, whole, drawn)) return [{ type: kind, content: whole, replaces: drawn.join("") }];
         const makesWay = line.older && drawn.length > 0;
         if (line.streamed && !makesWay) return [];
         if (typeof whole !== "string") {
@@ -456,13 +466,21 @@ export class ClaudeTranslator implements OutputTranslator {
     }
 
     /**
-     * Whether a complete line is of an older message than the fragments drawn: another id, and its blocks of the kind do not hold
-     * them. After lines are lost such a line is read after newer fragments, which then wait for their own.
+     * Whether a complete line is of an older message than the fragments drawn: another id than theirs, or, where theirs
+     * is not known, another than the last one seen and blocks of the kind that do not hold them. After lines are lost such
+     * a line is read after newer fragments, which then wait for their own. Replies often start with the same words, so
+     * a known id decides before the words do.
      */
     private isOlderThanFragments(content: any[], kind: "text" | "thinking", id: string | null): boolean {
         const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
-        return drawn.length > 0 && id !== this.streamingMessageId
-            && !holdsInOrder(content.filter((b) => b?.type === kind).map((b) => b[kind]).join(""), drawn);
+        if (drawn.length === 0) return false;
+        return this.isOfAnotherMessage(kind, id) || (id !== this.streamingMessageId
+            && !holdsInOrder(content.filter((b) => b?.type === kind).map((b) => b[kind]).join(""), drawn));
+    }
+
+    private isOfAnotherMessage(kind: "text" | "thinking", id: string | null): boolean {
+        const owner = kind === "text" ? this.textOwner : this.thinkingOwner;
+        return owner !== null && id !== null && id !== owner;
     }
 
     private isStreamEvent(event: any): boolean {
@@ -503,8 +521,11 @@ export class ClaudeTranslator implements OutputTranslator {
             case "content_block_stop":
                 return this.handleContentBlockStop(event);
 
-            case "message_delta":
             case "message_stop":
+                this.openMessageId = null;
+                return [];
+
+            case "message_delta":
             case "ping":
                 // Metadata events - discard
                 return [];
@@ -571,6 +592,7 @@ export class ClaudeTranslator implements OutputTranslator {
                 hasText = true;
             }
         }
+        if (mainThread && id === this.openMessageId && (hasText || hasToolUse)) this.openMessageId = null;
         if (mainThread && !older) {
             if (message.content.some((b: any) => b?.type === "text")) this.textFragments = [];
             if (message.content.some((b: any) => b?.type === "thinking")) this.thinkingFragments = [];
@@ -688,7 +710,10 @@ export class ClaudeTranslator implements OutputTranslator {
     private handleMessageStart(event: any): StreamEvent[] {
         const message = event.message;
         if (!message) return [];
-        if (message.role === "assistant") this.forgetFragments();
+        if (message.role === "assistant") {
+            this.forgetFragments();
+            this.openMessageId = typeof message.id === "string" ? message.id : null;
+        }
         if (message.role === "assistant" && typeof message.id === "string") this.streamingMessageId = message.id;
 
         // Check for tool_result blocks in user messages
@@ -833,6 +858,8 @@ export class ClaudeTranslator implements OutputTranslator {
         switch (delta.type) {
             case "text_delta":
                 if (delta.text) {
+                    // Fragments of two messages, left by a lost start, have no one owner.
+                    this.textOwner = this.textFragments.length === 0 || this.textOwner === this.openMessageId ? this.openMessageId : null;
                     this.textFragments.push(delta.text);
                     return [{ type: "text", content: delta.text }];
                 }
@@ -840,6 +867,7 @@ export class ClaudeTranslator implements OutputTranslator {
 
             case "thinking_delta":
                 if (delta.thinking) {
+                    this.thinkingOwner = this.thinkingFragments.length === 0 || this.thinkingOwner === this.openMessageId ? this.openMessageId : null;
                     this.thinkingFragments.push(delta.thinking);
                     return [{ type: "thinking", content: delta.thinking }];
                 }

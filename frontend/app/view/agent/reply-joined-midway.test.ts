@@ -100,6 +100,34 @@ describe("a reply joined part way", () => {
         expect(rows(start("text"), delta("one "), delta("two"), complete(text("one two")))).toEqual(["one two"]);
     });
 
+    it("does not take an older reply's line for the newer one's because both start with the same words", () => {
+        const newer = line("m1", "end_turn", text("Let me check the log."));
+        const older = line("m0", "tool_use", text("Let me run the build first."));
+        expect(rows(begin("m1"), delta("Let me "), older, delta("check the log."), newer)).toEqual([
+            "Let me run the build first.",
+            "Let me check the log.",
+        ]);
+        const oneWord = line("m0", "tool_use", text("I will run it."));
+        expect(rows(begin("m1"), delta("I "), oneWord, delta("am done."), line("m1", "end_turn", text("I am done.")))).toEqual([
+            "I will run it.",
+            "I am done.",
+        ]);
+        const thoughtFirst = line("m0", "tool_use", thinking("Let me run the build first."));
+        expect(rows(begin("m1"), thought("Let me "), thoughtFirst, thought("check the log."), line("m1", "end_turn", thinking("Let me check the log.")))).toEqual([
+            "Let me run the build first.",
+            "Let me check the log.",
+        ]);
+    });
+
+    // The next reply's message_start was lost, so the last id seen is not the fragments' own.
+    it("does not hold a reply to the last id once that message's line was read, or it stopped", () => {
+        const next = line("m2", "end_turn", text("Now it passes."));
+        const first = line("m1", "tool_use", text("Alpha. "));
+        expect(rows(begin("m1"), delta("Alpha. "), first, delta("Now "), next)).toEqual(["Alpha. Now it passes."]);
+        const stopped = { type: "stream_event", event: { type: "message_stop" } };
+        expect(rows(begin("m1"), stopped, delta("Now "), next)).toEqual(["Now it passes."]);
+    });
+
     it("does not guess when a line holds several text blocks", () => {
         expect(rows(delta("one "), delta("two"), complete(text("one "), text("two")))).toEqual(["one two"]);
         // Joined inside the second block: its own tail stays as it arrived rather than taking the first block's words.
@@ -108,6 +136,6 @@ describe("a reply joined part way", () => {
 
     it("does not carry an earlier message's fragments into the next one", () => {
         const next = { type: "stream_event", event: { type: "message_start", message: { id: "m2", role: "assistant" } } };
-        expect(rows(delta("cut off"), next, delta("short"), complete(text("short")))).toEqual(["cut offshort"]);
+        expect(rows(delta("cut off"), next, delta("short"), line("m2", "end_turn", text("short")))).toEqual(["cut offshort"]);
     });
 });
