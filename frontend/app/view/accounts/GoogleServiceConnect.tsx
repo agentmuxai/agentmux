@@ -36,6 +36,8 @@ export function GoogleServiceConnect(props: {
     const offered = () => serviceOffered(props.info, client()?.mode, client()?.offeredServices ?? null);
     // Gmail for early users runs on a client Google has not reviewed yet: the person is told before Google's own screen.
     const early = () => props.info.service === "gmail" && gmailRunsOnEarlyClient(client()?.mode, client()?.gmailEarly ?? null);
+    // Early access being full stops new Gmail connections, not asking more of one already made.
+    const open = () => !!props.accountId || client()?.gmailEarly?.open !== false;
     return (
         <Show when={!client.loading}>
             <Show
@@ -48,9 +50,9 @@ export function GoogleServiceConnect(props: {
             >
                 <div class="accounts-add-status">
                     <Show when={early()}>
-                        <GmailEarlyNotice open={client()?.gmailEarly?.open !== false} />
+                        <GmailEarlyNotice open={open()} />
                     </Show>
-                    <Show when={!early() || client()?.gmailEarly?.open !== false}>
+                    <Show when={!early() || open()}>
                         <OAuthConnectPanel
                             provider="google"
                             scopes={props.scopes ?? props.info.readScopes}

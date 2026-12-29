@@ -382,7 +382,9 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     const accounts = () => props.entry().accounts;
     const signIns = () => accounts().filter((a) => !isGeminiAccount(a));
     const gemini = () => accounts().filter(isGeminiAccount);
-    const who = (list: Account[]) => list.map((a) => accountLabel(a, accounts())).join(", ");
+    // One address can be two sign-ins (Gmail has a connection of its own): it is named once.
+    const names = (list: Account[]) => [...new Set(list.map((a) => accountLabel(a, accounts())))];
+    const who = (list: Account[]) => names(list).join(", ");
 
     answerDeleteWithItsLine(props.model, accounts);
     // An account asked about or selected from the Gemini row opens that row, so its line is there. Only a new selection
@@ -416,8 +418,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
         return row === "gemini" ? geminiState() : serviceState(row);
     };
     const turnsOn = (row: GoogleRow) => row !== "gemini" && row !== "vertex" && onFor(row).length === 0;
-    const namedIn = (row: GoogleRow) =>
-        (row === "gemini" ? gemini() : row === "vertex" ? [] : workingFirst(onFor(row))).map((a) => accountLabel(a, accounts()));
+    const namedIn = (row: GoogleRow) => names(row === "gemini" ? gemini() : row === "vertex" ? [] : workingFirst(onFor(row)));
     const press = (row: GoogleRow, element: Element) => {
         // Set up and Manage open the row.
         if (!turnsOn(row)) return props.toggleRow(row);

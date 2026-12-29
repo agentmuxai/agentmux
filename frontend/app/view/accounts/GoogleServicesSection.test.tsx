@@ -5,6 +5,7 @@
 // (docs/specs/SPEC_GOOGLE_CONNECTORS_GMAIL_CALENDAR_DRIVE_2026_10_14.md §7, D4, D7).
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@solidjs/testing-library";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const google = vi.hoisted(() => vi.fn());
@@ -318,9 +319,24 @@ describe("Gmail writing on an account made before Gmail had its own client", () 
     it("offers nothing once the address writes through its own Gmail connection", async () => {
         const own = { ...account(["gmail.readonly", "gmail.compose", "gmail.modify"], "builtin", early.clientId), id: "g2" };
         listed.accounts = [old(), own];
+        panel.agents = [{ agentId: "def-1", name: "Naki", levels: { gmail: "read" } }];
         render(() => <GoogleServicesSection account={old()} />);
         expect(await screen.findByText("Gmail is on for this address through its other connection.")).toBeTruthy();
         expect(screen.queryByRole("button", { name: /Allow drafts/ })).toBeNull();
+        const gmail = await screen.findByRole("radiogroup", { name: "Gmail for Naki" });
+        expect(within(gmail).queryByRole("radio", { name: "Read and write" })).toBeNull();
+    });
+
+    it("stays cancelled when the account is read again", async () => {
+        panel.agents = [{ agentId: "def-1", name: "Naki", levels: { gmail: "read" } }];
+        const [current, setCurrent] = createSignal(old());
+        render(() => <GoogleServicesSection account={current()} />);
+        const gmail = await screen.findByRole("radiogroup", { name: "Gmail for Naki" });
+        fireEvent.click(within(gmail).getByRole("radio", { name: "Read and write" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+        setCurrent(old());
+        await new Promise((r) => setTimeout(r, 20));
+        expect(screen.queryByText(/sign in again for/)).toBeNull();
     });
 });
 
@@ -349,5 +365,19 @@ describe("Gmail writing where a new connection would be the wrong one", () => {
         fireEvent.click(await screen.findByRole("button", { name: "Reconnect" }));
         await waitFor(() => expect(rpc.start).toHaveBeenCalledTimes(1));
         expect(rpc.start.mock.calls[0][1].accountId).toBe("g2");
+    });
+
+    it("still upgrades that connection when early access is full", async () => {
+        rpc.clientGet.mockResolvedValue({
+            saved: false,
+            hasSecret: false,
+            builtinAvailable: true,
+            offeredServices: ["calendar", "drive", "gmail"],
+            gmailEarly: { ...early, open: false },
+        });
+        listed.accounts = [old(), { ...account(["gmail.readonly"], "builtin", early.clientId), id: "g2" }];
+        render(() => <GoogleServicesSection account={old()} />);
+        await allow();
+        expect(await screen.findByRole("button", { name: "Reconnect" })).toBeTruthy();
     });
 });

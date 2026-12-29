@@ -81,16 +81,28 @@ fn needs_own_connection_with(account: &IdentityAccount, have_secret: bool) -> bo
             .is_some_and(|(mode, id)| mode == ClientMode::Builtin && id != CLIENT_ID)
 }
 
+fn address(account: &IdentityAccount) -> Option<String> {
+    account.context.get("email").and_then(serde_json::Value::as_str).map(str::to_ascii_lowercase).filter(|e| !e.is_empty())
+}
+
+/// Whether `new` is the Gmail connection that stands in for `old`: the same address, where `old` is a sign-in
+/// that can't be given more of Gmail.
+pub fn stands_in_for(new: &IdentityAccount, old: &IdentityAccount) -> bool {
+    new.id != old.id
+        && account_is_early(new)
+        && needs_own_connection_with(old, true)
+        && address(new).is_some_and(|email| address(old) == Some(email))
+}
+
 /// A Gmail connection just made takes over the agents' Gmail access that another sign-in of the same address
 /// held. A sign-in made before Gmail had its own client can't be given more of Gmail, so the person connects
 /// the address again: agents that read through the old sign-in now read through this one, and the address
 /// stays one thing to grant. The old sign-in keeps its other services, and its Gmail permission at Google
 /// stays until the person removes that sign-in. Returns how many grants moved.
 pub fn take_over_grants(accounts: &[&Store], grants: &Store, new: &IdentityAccount, now_ms: i64) -> Result<usize, StoreError> {
-    let address = |a: &IdentityAccount| {
-        a.context.get("email").and_then(serde_json::Value::as_str).map(str::to_ascii_lowercase).filter(|e| !e.is_empty())
-    };
-    let (true, Some(email)) = (account_is_early(new), address(new)) else { return Ok(0) };
+    if !account_is_early(new) {
+        return Ok(0);
+    }
     let granted = crate::backend::google::access::granted_scopes_of(new);
     if !Service::Gmail.scopes(GrantLevel::Read).iter().all(|s| granted.contains(s)) {
         // The person left Gmail unticked: the old sign-in's access is what works.
@@ -100,7 +112,7 @@ pub fn take_over_grants(accounts: &[&Store], grants: &Store, new: &IdentityAccou
     let mut old = std::collections::BTreeMap::new();
     for store in accounts {
         for a in store.identity_list(Some("google"))? {
-            if a.id != new.id && needs_own_connection_with(&a, true) && address(&a).as_deref() == Some(email.as_str()) {
+            if stands_in_for(new, &a) {
                 old.insert(a.id.clone(), crate::backend::google::access::granted_scopes_of(&a));
             }
         }
