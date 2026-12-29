@@ -336,5 +336,7 @@ fn the_providers_own_service_is_never_counted_against_the_cap() {
         t.seed(at(n), 0);
     }
     assert!(t.seed(api(), 1).is_some());
-    assert!(t.report(Service::Muxbus, Outcome::Answered, 2).is_some() || has(&t, &Service::Muxbus));
+    t.report(Service::Muxbus, Outcome::Answered, 2);
+    assert!(has(&t, &api()) && has(&t, &Service::Muxbus));
+    assert!((0..MAX_PANE_ADDRESSES).all(|n| has(&t, &at(n))), "neither took the place of a pane's address");
 }

@@ -324,6 +324,10 @@ async fn fire_a_prompt_at(registered: Option<bool>) -> FiredPrompt {
 /// jobs ledger's closing line), while a slash command is left exactly as written.
 #[tokio::test]
 async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
+    // What delivers a message is one for the whole process, and the tests beside this one set their own.
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
     let block = "b-scheduled-line";
     let uid = "uid-scheduled-line";
     let mut state = crate::server::tests::test_state();
