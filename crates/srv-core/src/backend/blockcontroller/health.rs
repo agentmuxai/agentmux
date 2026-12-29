@@ -486,6 +486,9 @@ struct TurnActivityTrackerInner {
     /// The CLI reported a finished background task, so it will start a pass
     /// by itself to tell the model (J4). Cleared when any pass starts.
     cli_wake_pending: bool,
+    /// srv wrote a note of its own into the running pass
+    /// (`note_written_into_pass`). Cleared when a pass starts or ends.
+    note_during_pass: bool,
     /// Input reached the CLI during the pass that just ended, which it may
     /// answer in a pass of its own straight after (J2). Good only while that
     /// turn settles: a later pass the CLI starts is something else's.
@@ -542,6 +545,7 @@ impl TurnActivityTrackerInner {
         crate::backend::message_digest::turn_started(); // what waits in a digest joins this turn
         self.pass_started_ms = now;
         self.input_during_pass = false;
+        self.note_during_pass = false;
         self.cli_wake_pending = false;
         self.continuation_expected = false;
         self.continuation_provenance = None;
@@ -637,10 +641,12 @@ impl TurnActivityTrackerInner {
     /// The running pass ended (active→idle). The turn waits for a next pass
     /// when one is expected, and is over otherwise.
     fn end_pass(&mut self, now: u64, provenance: Option<TurnProvenance>) {
-        let expects_more = self.input_during_pass || self.cli_wake_pending;
-        self.continuation_expected = self.input_during_pass;
+        let written = self.input_during_pass || self.note_during_pass;
+        let expects_more = written || self.cli_wake_pending;
+        self.continuation_expected = written;
         self.continuation_provenance = self.input_during_pass.then_some(provenance).flatten();
         self.input_during_pass = false;
+        self.note_during_pass = false;
         let Some(ledger) = self.ledger.as_mut().filter(|l| l.active) else { return };
         ledger.active = false;
         ledger.last_pass_ended_at_ms = Some(now);
@@ -706,6 +712,7 @@ impl TurnActivityTracker {
                 stopped_by_agentmux: false,
                 process_gone: false,
                 input_during_pass: false,
+                note_during_pass: false,
                 cli_wake_pending: false,
                 continuation_expected: false,
                 continuation_provenance: None,
@@ -863,6 +870,15 @@ impl TurnActivityTracker {
         let mut inner = self.inner.lock().unwrap();
         inner.cli_wake_pending = true;
         inner.pending_task_trigger = Some(TurnTrigger::task(summary));
+    }
+
+    /// srv wrote a note of its own into the running pass. The CLI reads it
+    /// there when it can. A pass already past reading (writing its last answer,
+    /// or compacting) leaves it for a pass of the CLI's own, so one is expected:
+    /// without this the agent read idle while it worked on the note. A pass for
+    /// a note alone is automated, never the user's.
+    pub fn note_written_into_pass(&self) {
+        self.inner.lock().unwrap().note_during_pass = true;
     }
 
     /// The CLI began a pass with no input from srv (`system/init` while idle).
@@ -1031,6 +1047,7 @@ impl TurnActivityTracker {
         inner.provenance = None;
         inner.next_turn = None;
         inner.input_during_pass = false;
+        inner.note_during_pass = false;
         inner.cli_wake_pending = false;
         inner.continuation_expected = false;
         inner.continuation_provenance = None;

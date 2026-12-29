@@ -1017,3 +1017,21 @@ fn an_exit_agentmux_brought_about_is_logged_as_its_own_stop() {
     assert_eq!(super::turn_log_words("ended: the process exited", false), "ended: the process exited");
     assert_eq!(super::turn_log_words("ended", true), "ended");
 }
+
+/// A note srv writes into a pass that can no longer read it (its last answer,
+/// a compaction) is answered in a pass of the CLI's own: the agent reads busy
+/// for it, in the same turn, and it is never taken for the user's.
+#[test]
+fn a_note_written_mid_pass_and_answered_in_the_next_pass_keeps_the_agent_busy() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("go")));
+    let first = t.ledger().unwrap().turn_id;
+    t.note_written_into_pass();
+    t.set_active_turn(false);
+    advance(&clock, 10);
+    assert!(t.mark_turn_active_from_cli(), "the CLI starts its own pass for the note");
+    assert!(t.is_active_turn());
+    assert_eq!(t.ledger().unwrap().turn_id, first);
+    let p = t.provenance().unwrap();
+    assert_eq!((p.origin, p.user_text), (TurnOrigin::Automated, None));
+}
