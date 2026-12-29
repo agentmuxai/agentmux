@@ -368,8 +368,16 @@ attempt() {
     if [ "$phase" != test ]; then
         # shellcheck disable=SC2086
         CARGO_BUILD_JOBS="$FINAL_JOBS" cargo nextest run --no-run --profile ci $pkgs "${targets[@]}" 2>&1 | tee -a "$BUILD_LOG" || return $?
+        # The libraries' leg builds no program, and one of the server core's tests (mcp_selftest) runs the built wrapper.
+        # The same packages are named, so that it is built with the features of the whole.
+        if [ "$half" = core ]; then
+            # shellcheck disable=SC2086
+            CARGO_BUILD_JOBS="$FINAL_JOBS" cargo build $pkgs --bin agentmux-bashwrap 2>&1 | tee -a "$BUILD_LOG" || return $?
+        fi
     fi
     [ "$phase" = build ] && return 0
+    # Without the wrapper that test skips and passes. On the leg that builds it for the test, it is told to fail instead.
+    [ "$half" = core ] && export CI_BUILT_BASHWRAP=1
     # The generated RPC types first. ts-rs writes them from its export_bindings tests, which take seconds once the build
     # is there; a stale one used to be said only by the job's "RPC bindings are current" step, after the whole run, about
     # an hour after the job began (2026-12-25, twice). That step stays and decides the same way.
