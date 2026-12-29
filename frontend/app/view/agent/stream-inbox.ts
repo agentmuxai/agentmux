@@ -65,6 +65,8 @@ export function withInboxFirst(queue: StreamFlushQueue, handOnKept: () => void):
 /** What `createPaneInbox` hands the hook: the pane's flush queue (chunks hand the inbox on first) and the subscription. */
 interface PaneInbox<T> {
     queue: StreamFlushQueue;
+    /** Hand on what the inbox keeps, now. */
+    handOn(): void;
     /** Subscribe to the block's file subject, keeping each message in the inbox for `deliver`. Returns the teardown. */
     subscribe(subject: { subscribe(fn: (msg: T) => void): { unsubscribe(): void } }, deliver: (msg: T) => void): () => void;
 }
@@ -78,6 +80,7 @@ export function createPaneInbox<T>(blockId: string, rawQueue: StreamFlushQueue, 
     const queue = createHidingStreamFlushQueue(withInboxFirst(rawQueue, () => inbox?.flushNow()), hide);
     return {
         queue,
+        handOn: () => inbox?.flushNow(),
         subscribe(subject, deliver) {
             inbox = createStreamInbox<T>(blockId, deliver, () => paneFlushRate(blockId), () => rawQueue.flushNow());
             const mine = inbox;

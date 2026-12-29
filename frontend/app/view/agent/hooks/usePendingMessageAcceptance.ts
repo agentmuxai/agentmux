@@ -69,6 +69,11 @@ interface UsePendingMessageAcceptanceOptions {
      * transcript record (Phase 5a-4, `transcript-cursor.ts`).
      */
     onAccepted?: (text: string, nodeId: string) => void;
+    /**
+     * Places the transcript records the pane is still keeping (a hidden pane places them slowly). Run before a message
+     * is taken: it comes after them, and the previous turn's end must not be read as the new turn's.
+     */
+    placeWaiting?: () => void;
 }
 
 export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOptions): void {
@@ -91,6 +96,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
                 // promoted or the pane was re-mounted mid-queue.
                 return;
             }
+            opts.placeWaiting?.();
             // Reducer removes the entry + emits pending-accepted.
             opts.model.dispatchPane({
                 type: "PendingMessageAccepted",

@@ -283,7 +283,9 @@ export function useAgentStream({
     const readsUsage = readsMainAgentUsage(outputFormat);
 
     const memoryReinjectionController = createStreamMemoryReinjection({ blockId, agentName, model, contextWindow: currentContextWindow });
-    const { queue, subscribe: subscribeThroughInbox } = createPaneInbox<TranscriptFileEvent>(blockId, rawQueue, memoryReinjectionController.isHiding);
+    const { queue, handOn, subscribe: subscribeThroughInbox } = createPaneInbox<TranscriptFileEvent>(blockId, rawQueue, memoryReinjectionController.isHiding);
+    // What the pane still keeps of the transcript, placed now: the inbox, then what the cursor holds.
+    let placeWaiting = (): void => {};
 
     if (enabled && blockId) watchReinjectionTurns(turnPhase, memoryReinjectionController);
 
@@ -356,6 +358,7 @@ export function useAgentStream({
         });
         const echoLedger = new EchoLedger(rekeyAccepted);
         usePendingMessageAcceptance({
+            placeWaiting: () => placeWaiting(),
             blockId,
             model,
             pendingMessages,
@@ -421,6 +424,10 @@ export function useAgentStream({
         const unregisterCursorStats = agentPerfStore.registerTranscriptCursor(blockId, cursor.stats);
         const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg)); // once per frame, stream-inbox.ts
         releaseCursorWhenShown(cursor, cursorHold, offScreen);
+        placeWaiting = () => {
+            handOn();
+            cursor.release();
+        };
         const stopWaiting = waitForHistory(cursor, transcriptSettle);
 
         const stopPoll = sharedZonePoll(blockId, remote, cursor);
