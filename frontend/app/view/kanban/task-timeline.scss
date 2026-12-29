@@ -3,6 +3,23 @@
 //
 // A task's bar over time (task-timeline.tsx). Each part takes `--kanban-stage` from `data-stage-colour`.
 
+// Colours past the board's eight: the connection colours every theme has.
+[data-stage-colour="extra-1"] {
+    --kanban-stage: var(--conn-icon-color-6);
+}
+
+[data-stage-colour="extra-2"] {
+    --kanban-stage: var(--conn-icon-color-4);
+}
+
+[data-stage-colour="extra-3"] {
+    --kanban-stage: var(--conn-icon-color-1);
+}
+
+[data-stage-colour="extra-4"] {
+    --kanban-stage: var(--conn-icon-color-7);
+}
+
 .task-track {
     position: relative;
     display: block;
