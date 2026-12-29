@@ -200,6 +200,34 @@ async fn a_move_that_was_given_up_does_not_keep_the_next_one_out() {
     two.arrived(moving).await;
 }
 
+/// One leader offered the move and another leads the agent when it is given up: the other computer is still told, by the one that offered
+/// it. At once when it answers, else before the next move there.
+#[tokio::test]
+async fn a_move_that_is_given_up_after_the_leader_changed_does_not_keep_the_next_one_out() {
+    for (name, answers) in [("Relead-told", true), ("Relead-noted", false)] {
+        let two = two(name).await;
+        let led_by = |lead: &AgentDefinition| {
+            two.desk.state.mstore.agent_lan_key_ensure(&lead.slug).unwrap();
+            two.desk.state.mstore.agent_seat_set(&two.mover.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
+        };
+        let (first, second) = (agent(&two.desk.state, &format!("{name}-first")), agent(&two.desk.state, &format!("{name}-second")));
+        led_by(&first);
+        two.stops_before_the_answer().await;
+        assert_eq!(read_journal(&two.mover.id).unwrap().signed, Some(Signed::Agent(first.slug.clone())));
+        led_by(&second);
+        two.annex.off.store(!answers, Ordering::SeqCst);
+        let (status, answer) = two.brings_back(true).await;
+        assert_eq!((status, answer["brought_back"].as_bool()), (StatusCode::OK, Some(true)), "{answer}");
+        assert_eq!(two.annex.state.move_staging.as_ref().unwrap().any_live(), !answers, "{name}");
+        two.annex.off.store(false, Ordering::SeqCst);
+
+        let mut moving = two.moves(false);
+        let request = two.annex.asked(name, &mut moving).await;
+        two.annex.allows(request).await;
+        two.arrived(moving).await;
+    }
+}
+
 #[tokio::test]
 async fn a_plain_bring_back_after_a_minute_ends_the_move_there_and_gives_the_agent_back() {
     let two = two("Plain-back").await;
