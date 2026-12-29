@@ -222,10 +222,10 @@ function readFacts(args: {
                   resetsAt: runtime.resets_at,
               }
             : { desired: opts.block()?.meta?.[DESIRED_META_KEY] as string | undefined },
-        account: account ? { linked: true, label: account.display_name ?? account.name, status: account.status, keyService: account.kind === "api_key" ? account.provider : undefined } : { linked: false },
+        account: account ? { linked: true, label: account.display_name || account.name, status: account.status, keyService: account.kind === "api_key" ? account.provider : undefined } : { linked: false },
         signedOut: opts.signedOut(),
-        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
-        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name ?? a.name })),
+        candidates: opts.account.switchCandidates().map((a) => ({ id: a.id, label: a.display_name || a.name })),
+        bindCandidates: opts.account.bindCandidates().map((a) => ({ id: a.id, label: a.display_name || a.name })),
         canAddAccount: canSignInAnotherFor(opts),
         spend: spend ? { at: spend.at, scope: spend.scope, spent: spend.spent, cap: spend.cap, route: spend.place || spend.route, routeId: spend.route } : null,
         api: {
@@ -467,7 +467,7 @@ function attemptedTurn(opts: UseAgentUnavailableOptions): boolean {
 
 /** "Switch to …": the candidate the descriptor names moves the agent over. */
 function switchToCandidate(opts: UseAgentUnavailableOptions, d: UnavailableDescriptor): void {
-    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name ?? a.name) === d.switchTo);
+    const target = opts.account.switchCandidates().find((a) => a.id === d.switchToId || (a.display_name || a.name) === d.switchTo);
     if (target) opts.account.switchToAccount(target);
 }
 

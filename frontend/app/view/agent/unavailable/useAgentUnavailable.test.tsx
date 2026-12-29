@@ -834,6 +834,26 @@ describe("useAgentUnavailable", () => {
         expect(onBindAccount).toHaveBeenCalledTimes(1);
     });
 
+    it("names a rejected key by its name when it has no display name", async () => {
+        const key = { id: "acct-k", name: "Demo key", display_name: "", kind: "api_key", provider: "anthropic", status: "invalid" };
+        const c = mount({
+            account: {
+                currentAccount: () => key,
+                switchCandidates: () => [],
+                bindCandidates: () => [],
+                switchToAccount: () => {},
+                onBindAccount: () => {},
+                onSwitchAccount: () => {},
+                signInAnother: () => {},
+                authEmail: () => undefined,
+            },
+        });
+        c.setFailure({ at: NOW - 1000, turnAttempted: true, data: { code: "auth", title: "Login required", detail: "", retryable: false } });
+        c.setVerdict("active");
+        await vi.advanceTimersByTimeAsync(PANEL_DEBOUNCE_MS + 100);
+        expect(c.result().rejectedKey()).toEqual({ name: "Demo key", service: "Anthropic" });
+    });
+
     it("gives a held message back to the box when the Signed out panel is dismissed", async () => {
         const box: string[] = [];
         const unregister = registerComposerRestore("b1", (text) => box.push(text));
