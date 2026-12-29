@@ -313,13 +313,18 @@ impl Store {
         Ok(id)
     }
 
-    /// Whether anything in Chat is kept under the person `id`: a membership, a message, a reaction, or a block on them.
+    /// Whether this machine's own Chat keeps anything under the person `id`: a membership, a message or a reaction in a
+    /// conversation kept here (a direct message is one), or a block on them. A copy of a conversation another computer
+    /// keeps lists whoever its keeper lists, so it does not count.
     pub fn chat_knows_person(&self, id: &str) -> Result<bool, ChatError> {
         let conn = self.conn().lock().unwrap();
         Ok(conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM chat_member WHERE kind = ?1 AND id = ?2)
-                 OR EXISTS(SELECT 1 FROM chat_message WHERE author_kind = ?1 AND author_id = ?2)
-                 OR EXISTS(SELECT 1 FROM chat_reaction WHERE kind = ?1 AND id = ?2)
+            "SELECT EXISTS(SELECT 1 FROM chat_member m JOIN chat_conversation c ON c.id = m.conversation
+                            WHERE c.home_instance = '' AND m.kind = ?1 AND m.id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_message g JOIN chat_conversation c ON c.id = g.conversation
+                            WHERE c.home_instance = '' AND g.author_kind = ?1 AND g.author_id = ?2)
+                 OR EXISTS(SELECT 1 FROM chat_reaction r JOIN chat_message g ON g.id = r.message
+                            JOIN chat_conversation c ON c.id = g.conversation WHERE c.home_instance = '' AND r.kind = ?1 AND r.id = ?2)
                  OR EXISTS(SELECT 1 FROM chat_block WHERE kind = ?1 AND id = ?2)",
             params![ChatPrincipalKind::Person.as_str(), id],
             |r| r.get(0),

@@ -798,3 +798,17 @@ async fn another_persons_computer_never_acts_as_me_on_the_home_paths() {
     }
     assert_eq!(state.mstore.chat_message("01-ME-9", &local_person()).unwrap().body, "mine");
 }
+
+/// A file in a conversation another computer keeps is sent only to that computer.
+#[tokio::test]
+async fn a_file_in_a_copied_conversation_is_sent_only_to_its_keeper() {
+    let state = crate::server::tests::test_state();
+    let id = "01-COPY".to_string();
+    copy_of(&state, &id, "install-bob");
+    let file = "ab".repeat(32);
+    let attachments = vec![crate::backend::chat::ChatAttachmentRef { hash: file.clone(), name: "notes.txt".into() }];
+    state.mstore.chat_post(&id, &local_person(), &NewMessage { attachments, sending: true, ..Default::default() }, 6).unwrap();
+    let cy = peer("install-cy", "loc:cy", "Cy");
+    let answer = serve_file(&state, &cy, &ids_of(ME, &cy), &file, 0).await;
+    assert_eq!((answer.ok, answer.why.as_str()), (false, "that file is not one you may read here"));
+}

@@ -85,7 +85,7 @@ pub(super) fn id_before(wan: &WanIdentityStore, me: &Me, install_id: &str) -> Re
 
 /// The id another person's computer is kept under. Chats, shares and blocks are kept by it. The same install keeps the id
 /// it was kept under before, so what is kept under it, a block too, still holds. Another install gets an id under which
-/// nothing is kept here yet.
+/// this machine keeps nothing of its own yet.
 fn id_of_their_computer(state: &AppState, wan: &WanIdentityStore, me: &Me, peer: &Peer) -> Result<String, String> {
     let pairings = wan.lan_pairings_list().map_err(unread)?;
     let held = wan.lan_person_held().map_err(unread)?;

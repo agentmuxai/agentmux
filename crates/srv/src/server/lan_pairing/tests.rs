@@ -801,6 +801,28 @@ async fn an_id_chat_still_knows_is_not_given_to_a_new_computer() {
 }
 
 #[tokio::test]
+async fn someone_listed_in_a_group_another_computer_keeps_is_the_same_person_when_first_paired() {
+    use crate::backend::chat::{local_person, ChatAttachmentRef, ChatConversationKind, ChatPrincipal, ChatPrincipalKind, ChatRole};
+    use crate::backend::storage::chat::NewMessage;
+    use crate::backend::storage::chat_lan::Mirror;
+    let _turn = TURN.lock().await;
+    let (state, _d, wan, _me) = machine();
+    let dee = ChatPrincipal { kind: ChatPrincipalKind::Person, id: "loc_dee".into(), name: "Dee".into() };
+    let bob = ChatPrincipal { kind: ChatPrincipalKind::Person, id: "loc_bob".into(), name: "Bob".into() };
+    let members = vec![(bob.clone(), ChatRole::Member), (dee.clone(), ChatRole::Member), (local_person(), ChatRole::Member)];
+    let group = Mirror { id: "01-BOBS".into(), kind: ChatConversationKind::Group, name: String::new(), topic: String::new(), created: 5, members };
+    state.mstore.chat_mirror_conversation(&group, "install-bob", &local_person(), 5).unwrap();
+    let file = "ab".repeat(32);
+    let attachments = vec![ChatAttachmentRef { hash: file.clone(), name: "notes.txt".into() }];
+    state.mstore.chat_post("01-BOBS", &local_person(), &NewMessage { attachments, sending: true, ..Default::default() }, 6).unwrap();
+    let (theirs, _) = make_pairing(&state, Relation::Other, 138, "loc:dee").await;
+    assert_eq!(kept(&wan, &theirs), "loc:dee");
+    // What I sent into Bob's group goes to the computer that keeps it, not to another member's.
+    assert!(!state.mstore.chat_file_visible(&file, &dee, &theirs).unwrap());
+    assert!(state.mstore.chat_file_visible(&file, &bob, "install-bob").unwrap());
+}
+
+#[tokio::test]
 async fn a_computer_paired_again_over_its_record_is_not_given_an_id_i_have_had() {
     let _turn = TURN.lock().await;
     let (state, _d, wan, _me) = machine();
