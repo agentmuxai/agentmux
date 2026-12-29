@@ -121,24 +121,7 @@ function SignInDetails(props: {
                     </Show>
                 }
             >
-                <Show
-                    when={a().provider === "google"}
-                    fallback={
-                        <OAuthConnectPanel
-                            provider={a().provider}
-                            accountId={a().id}
-                            scopes={reconnectScopes(a())}
-                            clientIdHint={a().context.oauth_client?.client_id}
-                            useBuiltinClient={isBrokeredGithub(a())}
-                            autoStart
-                            onRunning={(running) => props.onRunning?.(running)}
-                            onConnected={() => setReconnecting(false)}
-                            onCancel={() => setReconnecting(false)}
-                        />
-                    }
-                >
-                    <GoogleReconnect account={a()} onRunning={props.onRunning} onDone={() => setReconnecting(false)} />
-                </Show>
+                <ReconnectPanel account={a()} onRunning={props.onRunning} onDone={() => setReconnecting(false)} />
             </Show>
             <Show when={a().provider === "google" && props.services !== false}>
                 <GoogleServicesSection account={a()} />
@@ -149,6 +132,31 @@ function SignInDetails(props: {
                 <GithubInstallationsSection />
             </Show>
         </>
+    );
+}
+
+/** The sign-in a Reconnect runs: a Google one has its own, which leaves out what can't be asked of it. */
+function ReconnectPanel(props: { account: Account; onRunning?: (running: boolean) => void; onDone: () => void }): JSX.Element {
+    const a = () => props.account;
+    return (
+        <Show
+            when={a().provider === "google"}
+            fallback={
+                <OAuthConnectPanel
+                    provider={a().provider}
+                    accountId={a().id}
+                    scopes={reconnectScopes(a())}
+                    clientIdHint={a().context.oauth_client?.client_id}
+                    useBuiltinClient={isBrokeredGithub(a())}
+                    autoStart
+                    onRunning={(running) => props.onRunning?.(running)}
+                    onConnected={() => props.onDone()}
+                    onCancel={() => props.onDone()}
+                />
+            }
+        >
+            <GoogleReconnect account={a()} onRunning={props.onRunning} onDone={props.onDone} />
+        </Show>
     );
 }
 
