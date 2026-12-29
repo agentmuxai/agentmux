@@ -145,15 +145,3 @@ fn gmail_alone_on_a_sign_in_that_cant_take_it_is_a_new_connection_for_the_same_a
     assert_eq!(again(&[Service::Gmail, Service::Drive], false, true), None, "mixed services get the usual answer");
     assert_eq!(again(&[Service::Drive], false, true), None);
 }
-
-#[test]
-fn drive_on_a_sign_in_that_cant_take_gmail_asks_without_the_gmail_it_holds() {
-    let held: Vec<String> = Service::Gmail.scopes(GrantLevel::Read).into_iter().chain(Service::Drive.scopes(GrantLevel::Read)).collect();
-    let gmail = |scopes: &[String]| scopes.iter().any(|s| crate::identity::gmail_early::is_gmail_scope(s));
-    let apart = union_scopes(&[Service::Drive], GrantLevel::Read, &held_for(held.clone(), &[Service::Drive], true));
-    assert!(!gmail(&apart), "{apart:?}");
-    assert!(Service::Drive.scopes(GrantLevel::Read).iter().all(|s| apart.contains(s)));
-    // Gmail asked for by name stays in, so srv says why it can't be; a sign-in that takes Gmail keeps it.
-    assert!(gmail(&held_for(held.clone(), &[Service::Drive, Service::Gmail], true)));
-    assert_eq!(held_for(held.clone(), &[Service::Drive], false), held);
-}

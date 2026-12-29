@@ -198,13 +198,6 @@ fn new_gmail_connection(account: &crate::backend::storage::store::IdentityAccoun
     (services == [Service::Gmail] && !saved_client && needs_own).then(|| access::email_of(account))
 }
 
-/// The scopes of a sign-in's that a connect asks for again. Where Gmail can't be asked of that sign-in
-/// (`gmail_apart`), a connect for something else leaves Gmail's out: asking for them would be refused.
-fn held_for(held: Vec<String>, services: &[Service], gmail_apart: bool) -> Vec<String> {
-    let leave_out = gmail_apart && !services.contains(&Service::Gmail);
-    held.into_iter().filter(|s| !(leave_out && crate::identity::gmail_early::is_gmail_scope(s))).collect()
-}
-
 async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body: &ConnectBody) -> Result<serde_json::Value, String> {
     let services = parse_services(&body.services)?;
     let level = GrantLevel::parse(body.level.as_deref().unwrap_or("read"))?.ok_or("level: read or write")?;
@@ -233,7 +226,7 @@ async fn start_connect(state: &AppState, agent_id: &str, agent_name: &str, body:
                     let held = held.into_iter().filter(|s| crate::identity::gmail_early::is_gmail_scope(s)).collect();
                     (FlowTarget::New { name: String::new() }, held)
                 }
-                None => (FlowTarget::Existing(account), held_for(held, &services, saved.is_none() && needs_own)),
+                None => (FlowTarget::Existing(account), held),
             }
         }
     };

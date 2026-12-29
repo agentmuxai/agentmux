@@ -31,7 +31,7 @@ import {
 } from "./oauth-account-state";
 import { githubAppCan, githubAppCannot } from "./github-account-copy";
 import { GithubInstallationsSection } from "./GithubInstallationsSection";
-import { GoogleReconnect } from "./GoogleReconnect";
+import { GoogleReconnect, GoogleReconnectOffer } from "./GoogleReconnect";
 import { GoogleServicesSection } from "./GoogleServicesSection";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 import { t } from "@/app/i18n/i18n";
@@ -113,11 +113,7 @@ function SignInDetails(props: {
                 when={reconnecting()}
                 fallback={
                     <Show when={canReconnect(a())}>
-                        <div class="identity-key-actions">
-                            <Button tone="accent" icon="rotate-right" onClick={() => setReconnecting(true)}>
-                                {t("oauthAccount.reconnect")}
-                            </Button>
-                        </div>
+                        <ReconnectOffer account={a()} onReconnect={() => setReconnecting(true)} />
                     </Show>
                 }
             >
@@ -132,6 +128,21 @@ function SignInDetails(props: {
                 <GithubInstallationsSection />
             </Show>
         </>
+    );
+}
+
+function ReconnectOffer(props: { account: Account; onReconnect: () => void }): JSX.Element {
+    const button = () => (
+        <div class="identity-key-actions">
+            <Button tone="accent" icon="rotate-right" onClick={() => props.onReconnect()}>
+                {t("oauthAccount.reconnect")}
+            </Button>
+        </div>
+    );
+    return (
+        <Show when={props.account.provider === "google"} fallback={button()}>
+            <GoogleReconnectOffer account={props.account}>{button()}</GoogleReconnectOffer>
+        </Show>
     );
 }
 
