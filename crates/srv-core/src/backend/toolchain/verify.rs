@@ -148,17 +148,26 @@ pub(super) struct Revocation {
     pub revoked: BTreeSet<String>,
 }
 
-/// The id of a key of `keys` for `kind`, not in `revoked`, that signed `signed` as that kind.
-pub(super) fn signer(signed: &Signed, kind: Kind, keys: &Keys<'_>, revoked: &BTreeSet<String>) -> Result<&'static str, Refused> {
-    let by = signed.signatures.lines().find_map(|line| {
+/// The ids of the keys of `keys` for `kind`, not in `revoked`, that signed `signed` as that kind: never empty. A file
+/// signed by two keys (one being rotated in) counts for both.
+pub(super) fn signers(
+    signed: &Signed,
+    kind: Kind,
+    keys: &Keys<'_>,
+    revoked: &BTreeSet<String>,
+) -> Result<BTreeSet<&'static str>, Refused> {
+    let signed_by = |line: &str| {
         let mut parts = line.split_whitespace();
         let (Some(id), Some(sig), None) = (parts.next(), parts.next(), parts.next()) else { return None };
         let key = keys.for_kind(kind).iter().find(|k| k.id == id && !revoked.contains(k.id))?;
         let verifying = VerifyingKey::from_bytes(&key.public).ok()?;
         let sig: [u8; 64] = BASE64.decode(sig).ok()?.try_into().ok()?;
         verifying.verify_strict(signed.envelope.as_bytes(), &Signature::from_bytes(&sig)).ok().map(|()| key.id)
-    });
-    let by = by.ok_or(Refused::Unsigned)?;
+    };
+    let by: BTreeSet<&'static str> = signed.signatures.lines().filter_map(signed_by).collect();
+    if by.is_empty() {
+        return Err(Refused::Unsigned);
+    }
     let envelope: Envelope = parse(&signed.envelope)?;
     if envelope.format != FORMAT {
         return Err(Refused::Malformed(format!("envelope format {}", envelope.format)));

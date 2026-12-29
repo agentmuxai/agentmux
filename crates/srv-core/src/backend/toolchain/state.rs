@@ -114,7 +114,7 @@ impl Cache {
         self.stored
             .revocations
             .iter()
-            .filter(|signed| verify::signer(signed, Kind::Revocation, keys, &none).is_ok())
+            .filter(|signed| verify::signers(signed, Kind::Revocation, keys, &none).is_ok())
             .filter_map(|signed| verify::revocation(&signed.body).ok())
             .flat_map(|r| r.revoked)
             .filter(|id| !keys.recovery.iter().any(|k| k.id == id))
@@ -123,7 +123,7 @@ impl Cache {
 
     /// Takes a revocation and drops what the keys it names had said.
     pub fn take_revocation(&mut self, signed: Signed, keys: &Keys<'_>) -> Result<(), Refused> {
-        verify::signer(&signed, Kind::Revocation, keys, &BTreeSet::new())?;
+        verify::signers(&signed, Kind::Revocation, keys, &BTreeSet::new())?;
         verify::revocation(&signed.body)?;
         if !self.stored.revocations.iter().any(|held| held.same_file(&signed)) {
             self.stored.revocations.push(signed);
@@ -137,7 +137,7 @@ impl Cache {
         let none = BTreeSet::new();
         for (held, kind) in [(&mut stored.manifest, Kind::Manifest), (&mut stored.status, Kind::Status)] {
             let by_a_revoked_key = |s: &Signed| {
-                verify::signer(s, kind, keys, &none).is_ok() && verify::signer(s, kind, keys, &revoked).is_err()
+                verify::signers(s, kind, keys, &none).is_ok() && verify::signers(s, kind, keys, &revoked).is_err()
             };
             if held.as_ref().is_some_and(by_a_revoked_key) {
                 *held = None;
@@ -149,13 +149,15 @@ impl Cache {
     /// Takes a fetched manifest on a computer that says it is `now`.
     pub fn take_manifest(&mut self, signed: Signed, keys: &Keys<'_>, now: i64) -> Result<(), Refused> {
         let revoked = self.revoked(keys);
-        let by = verify::signer(&signed, Kind::Manifest, keys, &revoked)?;
+        let by = verify::signers(&signed, Kind::Manifest, keys, &revoked)?;
         let manifest = verify::manifest(&signed.body, Some(now))?;
         let sha256 = verify::body_hash(&signed);
-        advance(&mut self.stored.manifest_seen, keys.signing, &revoked, by, manifest.sequence, sha256)?;
+        advance(&mut self.stored.manifest_seen, keys.signing, &revoked, &by, manifest.sequence, sha256)?;
         for (provider, entry) in &manifest.providers {
             let gone = entry.versions.iter().filter(|v| v.status == verify::VersionStatus::Withdrawn);
-            self.withdraw(by, provider, gone.map(|v| v.version.clone()));
+            for id in &by {
+                self.withdraw(id, provider, gone.clone().map(|v| v.version.clone()));
+            }
         }
         hold(&mut self.stored.manifest, signed);
         Ok(())
@@ -164,15 +166,17 @@ impl Cache {
     /// Takes a fetched status file for the manifest held.
     pub fn take_status(&mut self, signed: Signed, keys: &Keys<'_>, now: i64) -> Result<(), Refused> {
         let revoked = self.revoked(keys);
-        let by = verify::signer(&signed, Kind::Status, keys, &revoked)?;
+        let by = verify::signers(&signed, Kind::Status, keys, &revoked)?;
         let status = verify::status(&signed.body, Some(now))?;
         if self.stored.manifest.as_ref().map(verify::body_hash) != Some(status.manifest_sha256) {
             return Err(Refused::OtherManifest);
         }
         let sha256 = verify::body_hash(&signed);
-        advance(&mut self.stored.status_seen, keys.status, &revoked, by, status.sequence, sha256)?;
+        advance(&mut self.stored.status_seen, keys.status, &revoked, &by, status.sequence, sha256)?;
         for (provider, versions) in status.withdrawn {
-            self.withdraw(by, &provider, versions.into_iter());
+            for id in &by {
+                self.withdraw(id, &provider, versions.iter().cloned());
+            }
         }
         hold(&mut self.stored.status, signed);
         Ok(())
@@ -195,13 +199,13 @@ impl Cache {
     pub fn view(&self, keys: &Keys<'_>, now: i64) -> Option<View> {
         let revoked = self.revoked(keys);
         let held = self.stored.manifest.as_ref()?;
-        verify::signer(held, Kind::Manifest, keys, &revoked).ok()?;
+        verify::signers(held, Kind::Manifest, keys, &revoked).ok()?;
         let manifest = verify::manifest(&held.body, None).ok()?;
         let renewed = self
             .stored
             .status
             .as_ref()
-            .filter(|s| verify::signer(s, Kind::Status, keys, &revoked).is_ok())
+            .filter(|s| verify::signers(s, Kind::Status, keys, &revoked).is_ok())
             .and_then(|s| verify::status(&s.body, None).ok())
             .filter(|s| s.manifest_sha256 == verify::body_hash(held))
             .map(|s| s.valid_until);
@@ -217,14 +221,14 @@ fn hold(held: &mut Option<Signed>, signed: Signed) {
     }
 }
 
-/// Records `sequence` for the key `by`, refusing one that goes back. The floor is the highest reached by any key this
+/// Records `sequence` for each key in `by`, refusing one that goes back. The floor is the highest reached by any key this
 /// build lists and has not revoked, so the files of a key being rotated out cannot bring an older list back, and a key
 /// no longer listed cannot shut honest files out.
 fn advance(
     seen: &mut BTreeMap<String, Seen>,
     listed: &[Key],
     revoked: &BTreeSet<String>,
-    by: &str,
+    by: &BTreeSet<&str>,
     sequence: u64,
     sha256: String,
 ) -> Result<(), Refused> {
@@ -235,10 +239,12 @@ fn advance(
             return Err(Refused::Older);
         }
     }
-    match seen.get_mut(by) {
-        Some(own) => (own.sequence, own.sha256) = (sequence, sha256),
-        None => {
-            seen.insert(by.to_string(), Seen { sequence, sha256, more: Map::new() });
+    for id in by {
+        match seen.get_mut(*id) {
+            Some(own) => (own.sequence, own.sha256) = (sequence, sha256.clone()),
+            None => {
+                seen.insert(id.to_string(), Seen { sequence, sha256: sha256.clone(), more: Map::new() });
+            }
         }
     }
     Ok(())

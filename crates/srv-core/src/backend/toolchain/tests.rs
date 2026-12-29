@@ -278,6 +278,34 @@ fn an_older_build_keeps_what_it_does_not_know() {
     assert_eq!(after["manifest_seen"]["s2"]["later"], json!(3));
 }
 
+/// `first`, with the signature of `second` over the same envelope added.
+fn co_signed(first: Signed, second: (&str, u8)) -> Signed {
+    let body: Value = serde_json::from_str(&first.body).unwrap();
+    let by_second = signed_as("manifest", body, second).signatures;
+    Signed { signatures: format!("{}{by_second}", first.signatures), ..first }
+}
+
+#[test]
+fn a_file_two_keys_signed_holds_the_floor_when_the_first_goes() {
+    let keys = TestKeys::new();
+    let next = Keys { signing: &keys.signing[1..], ..keys.get() };
+    for revoke in [false, true] {
+        let (_dir, mut cache) = empty_cache();
+        let older = signed_as("manifest", manifest_body(5, &[]), SIGNING_NEXT);
+        let newer = co_signed(manifest(6, &[("1.0.0", "withdrawn")]), SIGNING_NEXT);
+        cache.take_manifest(newer, &keys.get(), NOW).unwrap();
+
+        let after = if revoke {
+            cache.take_revocation(revocation(&["s1"], RECOVERY), &keys.get()).unwrap();
+            keys.get()
+        } else {
+            next
+        };
+        assert_eq!(cache.take_manifest(older, &after, NOW), Err(Refused::Older), "revoked: {revoke}");
+        assert!(cache.withdrawn("claude").contains("1.0.0"), "the second key said it too");
+    }
+}
+
 #[test]
 fn a_key_this_build_no_longer_lists_sets_no_floor() {
     let keys = TestKeys::new();

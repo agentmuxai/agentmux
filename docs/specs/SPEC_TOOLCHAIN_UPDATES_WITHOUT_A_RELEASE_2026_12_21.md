@@ -1,7 +1,8 @@
 # Spec: the Toolchain keeps models and provider tools current without a new release
 
-Status: approved for building. Step 1 is built (nothing is published and no key is listed). Author: Hollis, 2026-12-21. AgentA, 2026-12-25: added section 3.7 (seven cases
-that decide whether moving a CLI version is safe), corrected section 2, and reordered section 5.
+**Status:** active — step 1 is PR #11839: the signed files, the cache and the one baseline, with no key listed and
+nothing published. The later steps are not built. Written 2026-12-21; section 3.7 (seven cases that decide whether
+moving a CLI version is safe) added, section 2 corrected and section 5 reordered 2026-12-25.
 
 ## 1. What this is for
 
