@@ -11,7 +11,7 @@
  * on its own is a different payload (`pane-tab-tearoff.ts`) and moves just
  * that tab.
  *
- * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19.md
+ * RCA_WHOLE_PANE_TEAROFF_MOVES_ONLY_THE_VISIBLE_TAB_2026_10_19
  */
 
 import { WorkspaceService } from "@/app/store/services";

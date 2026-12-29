@@ -53,7 +53,7 @@ interface VirtualizationPartition {
  *    `streamingNodes` → `virtualizedNodes` on each append, which
  *    triggers a SolidJS reconciler crash when the same node-id appears
  *    in both subtrees during one reactive tick (see
- *    `docs/analysis/AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27.md`).
+ *    `AGENT_PANE_REPLACECHILD_CRASH_ON_SEND_2026_05_27`).
  *  - **Sticky** (caller supplies `stickyFrontierId`): the split point
  *    is the index of the node whose id matches `stickyFrontierId`.
  *    The frontier never moves on simple appends — new nodes flow into
@@ -261,7 +261,8 @@ function measureNode(node: DocumentNode, cap: number, cache: WeakMap<DocumentNod
  * Index of the first node the tail must hold: the last `user_message` (the
  * turn in flight), pulled back to any earlier node still in progress, then
  * pushed forward past the oldest FINISHED nodes while the tail exceeds either
- * ceiling. Never past an in-progress node, and never past the last node.
+ * ceiling. Never past an in-progress node within twice the ceilings, and never
+ * past the last node.
  * With no user message the whole document is the turn. Pure: where and when
  * the frontier may actually move (viewport, pin) is the caller's decision.
  *
@@ -281,14 +282,18 @@ export function turnScopedFrontier(
 ): number {
     if (nodes.length === 0) return 0;
     const floor = Math.min(Math.max(0, from), nodes.length - 1);
-    let start = floor;
-    for (let i = nodes.length - 1; i >= floor; i--) {
+    // Nothing holds the tail past twice the ceilings, a node in progress included: a tool whose
+    // result never came (a turn cut off) stays "running" for ever, and would keep every later row
+    // mounted. Further back it is an ordinary row of the windowed head.
+    const furthest = furthestTailStart(nodes, floor, 2 * maxNodes, 2 * maxBytes);
+    let start = furthest;
+    for (let i = nodes.length - 1; i >= furthest; i--) {
         if (nodes[i].type === "user_message" || isTurnNote(nodes[i])) {
             start = i;
             break;
         }
     }
-    for (let i = floor; i < start; i++) {
+    for (let i = furthest; i < start; i++) {
         if (isNodeInProgress(nodes[i])) {
             start = i;
             break;
@@ -301,6 +306,18 @@ export function turnScopedFrontier(
         bytes -= nodeBytes(nodes[start]);
         start++;
         count--;
+    }
+    return start;
+}
+
+/** The lowest index at or above `floor` from which the rest fits both limits; at most the last node. */
+function furthestTailStart(nodes: readonly DocumentNode[], floor: number, maxNodes: number, maxBytes: number): number {
+    let start = nodes.length - 1;
+    let bytes = nodeBytes(nodes[start]);
+    while (start > floor && nodes.length - start < maxNodes) {
+        bytes += nodeBytes(nodes[start - 1]);
+        if (bytes > maxBytes) break;
+        start--;
     }
     return start;
 }

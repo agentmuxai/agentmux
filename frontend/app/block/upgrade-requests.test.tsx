@@ -67,4 +67,26 @@ describe("agents' upgrade requests", () => {
         await Promise.resolve();
         expect(close).toHaveBeenCalled();
     });
+
+    it("an answer srv refuses closes the prompt when srv no longer has the request, and keeps it with the reason when it has", async () => {
+        const request = { ...REQUEST, id: "r3" };
+        onEvent!({ requests: [request] });
+        await Promise.resolve();
+        const { comp: Prompt, props } = opened[opened.length - 1];
+        const close = vi.fn();
+        render(() => <Prompt {...props} close={close} />);
+
+        list.mockResolvedValue({ requests: [request] });
+        answer.mockRejectedValue(new Error("srv is busy"));
+        fireEvent.click(screen.getByRole("button", { name: "Later" }));
+        expect(await screen.findByText("srv is busy")).toBeTruthy();
+        expect(close).not.toHaveBeenCalled();
+
+        // srv restarted: it holds no request any more, and says so to every answer.
+        list.mockResolvedValue({ requests: [] });
+        answer.mockRejectedValue(new Error("that upgrade request was already answered"));
+        fireEvent.click(screen.getByRole("button", { name: "Upgrade now" }));
+        await vi.waitFor(() => expect(close).toHaveBeenCalled());
+        expect(upgradeRequests()).toEqual([]);
+    });
 });

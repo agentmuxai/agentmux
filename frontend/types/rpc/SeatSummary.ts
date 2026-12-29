@@ -6,7 +6,7 @@ import type { SeatLead } from "./SeatLead";
  * MuxAPI's `Agents list`, a LAN peer's agent list and a My Agents row
  * (`RecentSessionRow.seat`). `set_at_ms` and `lane` stay on the definition.
  */
-export type SeatSummary = { role: "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", qualifier: string | null, 
+export type SeatSummary = { role: "foreman" | "leader" | "worker" | "specialist" | "platform_tester" | "analyst" | "super", qualifier: string | null, 
 /**
  * `null`: the agent reports to the operator.
  */
@@ -14,4 +14,8 @@ lead: SeatLead | null,
 /**
  * The further leads, in the order they were set; left out when there are none.
  */
-also_leads?: Array<SeatLead>, area: string | null, };
+also_leads?: Array<SeatLead>, area: string | null, 
+/**
+ * `true`: the agent holds its computer's steward duty; left out otherwise.
+ */
+steward?: boolean, };

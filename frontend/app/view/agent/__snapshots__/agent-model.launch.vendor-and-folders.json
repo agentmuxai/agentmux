@@ -140,6 +140,12 @@
           },
           "term:zoom": null,
           "frame:activebordercolor": "#00afdc",
+          "backdrop": {
+            "kind": "builtin",
+            "id": "sky",
+            "polarity": "follow",
+            "version": 1
+          },
           "agentInstanceId": "inst-1"
         }
       }
@@ -303,6 +309,12 @@
           },
           "term:zoom": null,
           "frame:activebordercolor": "#00afdc",
+          "backdrop": {
+            "kind": "builtin",
+            "id": "sky",
+            "polarity": "follow",
+            "version": 1
+          },
           "agentInstanceId": "inst-1"
         }
       }

@@ -26,9 +26,11 @@ import { KIND_PLACES, type PartId } from "./summary-kinds";
 export type SummaryClick =
     | { to: "pane"; item: AttentionItem }
     | { to: "app"; kind: string; key: string }
-    | { to: "vault"; id: string }
+    /** `pane` is the asking agent's own, where the request has its card too: the click goes there while a window shows it. */
+    | { to: "vault"; id: string; pane?: string }
     | { to: "swarm" }
-    | { to: "kanban" };
+    /** With a `task`, its card; `board` is absent for the default board. */
+    | { to: "kanban"; task?: { number: number; board?: string } };
 
 export interface SummaryRow {
     /** Unique within the summary. */
@@ -129,9 +131,9 @@ function appRows(apps: WaitingApp[]): SummaryRow[] {
 function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: AttentionItem[]): SummaryRow[] {
     const known = new Map(items.map((i) => [i.blockId, i]));
     // The pane's own card when this window knows the pane; otherwise the Vault's Requests list.
-    const click = (blockId: string, id: string): SummaryClick => {
+    const click = (blockId: string, id: string, pane = ""): SummaryClick => {
         const item = blockId ? known.get(blockId) : undefined;
-        return item ? { to: "pane", item } : { to: "vault", id };
+        return item ? { to: "pane", item } : { to: "vault", id, ...(pane ? { pane } : {}) };
     };
     const rows: SummaryRow[] = uses.map((u) => ({
         key: `vault-use:${u.id}`,
@@ -149,7 +151,9 @@ function vaultRows(uses: UseRequest[], requests: VaultRequest[], items: Attentio
             name: r.agent || "An agent",
             what: r.label ? `asks to add ${r.label}` : "asks to add a new entry",
             since: r.requested_ms,
-            click: click(r.block_id, r.id),
+            // One that outlived the call that asked it (a restart, a long wait) is in no list of waiting panes, though its card
+            // still is in the agent's pane: whether a window shows that pane is looked up when the row is clicked.
+            click: click(r.block_id, r.id, r.pane),
         });
     }
     return rows;
@@ -201,6 +205,9 @@ function heldRows(held: JektHeldAgent[]): SummaryRow[] {
 
 /** Names that are not an agent, so a row that uses one does not mark every agent waiting. */
 const NOT_AN_AGENT = new Set(["AgentMux", "An agent", "Kanban"]);
+
+/** Whether a row's `name` is an agent's, or a pane's own, and not a stand-in for one nobody knows. */
+export const isKnownName = (name: string): boolean => name !== "" && !NOT_AN_AGENT.has(name);
 
 /** The agents that have a row in a waiting part. */
 function waitingAgentIds(rows: SummaryRow[], agents: AgentRuntime[]): Set<string> {
@@ -268,7 +275,7 @@ export function summarize(input: SummaryInput): Summary {
         { id: "signedout", count: byPart("signedout").length, rows: byPart("signedout") },
         { id: "quota", count: byPart("quota").length, rows: byPart("quota") },
         { id: "held", count: byPart("held").length, rows: byPart("held") },
-        // A task row stands for all of them; the count is the Kanban's own.
+        // The count is the Kanban's own. This one row stands for them until the panel has the tasks (task-rows.ts).
         { id: "tasks", count: input.tasks, rows: taskRows },
     ];
     return { parts, waiting: parts.filter((p) => p.id !== "agents").reduce((n, p) => n + p.count, 0), ended: input.ended ?? [], roster };

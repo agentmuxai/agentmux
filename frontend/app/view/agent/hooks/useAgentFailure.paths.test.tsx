@@ -24,6 +24,8 @@ const hub = vi.hoisted(() => ({
     scopes: [] as { eventType: string; scope?: string }[],
     atomCalls: [] as [string, string][],
     persistedFailure: null as unknown,
+    /** The stored failure as it changes while the pane is open; `persistedFailure` when not set. */
+    storedNow: null as null | (() => unknown),
     listeners: 0,
     blockers: 0,
 }));
@@ -49,7 +51,7 @@ vi.mock("@/app/store/mos", () => ({ makeORef: (a: string, b: string) => `${a}:${
 vi.mock("@/app/store/global", () => ({
     getBlockMetaKeyAtom: (blockId: string, key: string) => {
         hub.atomCalls.push([blockId, key]);
-        return () => hub.persistedFailure;
+        return () => (hub.storedNow ? hub.storedNow() : hub.persistedFailure);
     },
 }));
 const restoreRefusedSendMock = vi.hoisted(() => vi.fn());
@@ -93,6 +95,7 @@ import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AccountState } from "../failure/failure-verdict";
 import {
     COMPLETION_GRACE_MS,
+    ELSEWHERE_BACK_MS,
     jitteredBackoffSeconds,
     SEED_WAIT_MS,
     TAKEOVER_CONFIRM_MS,
@@ -121,6 +124,7 @@ type Cmd = {
     at?: number;
     since?: number;
     turnAttempted?: boolean;
+    endsTurn?: boolean;
 };
 
 const fire = (data: unknown) => {
@@ -261,7 +265,7 @@ describe("the stored failure seeded at mount", () => {
             mk({ blockId: "blk-7" });
             await flush();
             // Read twice, both of its own block: the seed at mount, and the watch on the stored no-answer row.
-            expect(hub.atomCalls).toEqual([["blk-7", "agent:last_failure"], ["blk-7", "agent:last_failure"]]);
+            expect(hub.atomCalls).toEqual(Array(4).fill(["blk-7", "agent:last_failure"]));
         });
     });
 
@@ -623,7 +627,7 @@ describe("the countdown", () => {
 
     it("leaves no countdown running once the ladder is spent", async () => {
         await inRoot(async () => {
-            const { ui } = mk();
+            const { ui, onRetry } = mk();
             await flush();
             for (const ms of [5000, 15000, 30000, 60000, 120000]) {
                 fire(transient());
@@ -632,6 +636,11 @@ describe("the countdown", () => {
             fire(transient());
             expect(ui.verdict()).toBe("lapsed");
             expect(recycleBlockers()).toEqual([]);
+            // The one timer left redraws the note's age.
+            expect(vi.getTimerCount()).toBe(1);
+            vi.advanceTimersByTime(600_000);
+            expect(onRetry).toHaveBeenCalledTimes(5);
+            click(ui, "Dismiss");
             expect(vi.getTimerCount()).toBe(0);
         });
     });
@@ -1147,6 +1156,177 @@ describe("Take over and Move here", () => {
             });
         });
 
+        describe("the notice is there for as long as srv has it stored", () => {
+            const atMs = T0 - 60_000;
+            const mkStored = (first: unknown, over: Partial<UseAgentFailureOptions> = {}) => {
+                const [now, set] = createSignal<unknown>(first);
+                hub.storedNow = now;
+                const [working, setWorking] = createSignal(false);
+                return { set, setWorking, ...mk({ onGoThere: vi.fn(), onMoveHere: vi.fn(async () => {}), working, ...over }) };
+            };
+            const turnStarted = () => fireEvent(BLOCK_ID, { type: "turn-started", at: Date.now() } as AgentPaneEvent);
+            const isUp = (ui: UseAgentFailureResult) => action(ui, "Move here") !== undefined && action(ui, "Go there") !== undefined;
+            afterEach(() => {
+                hub.storedNow = null;
+            });
+
+            it("comes up when the stored state arrives after the pane was mounted", async () => {
+                await inRoot(async () => {
+                    const { ui, set } = mkStored(undefined);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                    set({ ...held(), atMs });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                });
+            });
+
+            it("comes back when a hidden turn took it off and was refused without a word", async () => {
+                await inRoot(async () => {
+                    const { ui, setFailure, setWorking } = mkStored({ ...held(), atMs });
+                    await flush();
+                    expect(isUp(ui)).toBe(true);
+                    setWorking(true);
+                    setFailure(null);
+                    turnStarted();
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()).toBeNull(); // what was sent may still be taken
+                    setWorking(false);
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                });
+            });
+
+            it("comes up during a turn the agent runs in the other pane, and does not end it", async () => {
+                await inRoot(async () => {
+                    const { ui, set, setWorking, calls } = mkStored(undefined);
+                    await flush();
+                    setWorking(true);
+                    set({ ...held(), atMs });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                    expect(calls().find((c) => c.type === "FailureObserved")).toMatchObject({ endsTurn: false });
+                });
+            });
+
+            it("stays off once dismissed, and a new refusal shows it again", async () => {
+                await inRoot(async () => {
+                    const { ui, set } = mkStored({ ...held(), atMs });
+                    await flush();
+                    click(ui, "Dismiss");
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()).toBeNull();
+                    set({ ...held(), atMs: Date.now() });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS);
+                    expect(isUp(ui)).toBe(true);
+                });
+            });
+
+            it("does not come back after Move here, though the stored state goes a little later", async () => {
+                await inRoot(async () => {
+                    const { ui, set } = mkStored({ ...held(), atMs });
+                    await flush();
+                    click(ui, "Move here");
+                    click(ui, "Confirm move here");
+                    await flush();
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()).toBeNull();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                });
+            });
+
+            it("leaves another failure that is showing alone", async () => {
+                await inRoot(async () => {
+                    const { ui, set, external } = mkStored(undefined);
+                    await flush();
+                    external(fail("killed"));
+                    set({ ...held(), atMs });
+                    vi.advanceTimersByTime(ELSEWHERE_BACK_MS * 3);
+                    expect(ui.row()!.title).toBe("T-killed");
+                });
+            });
+        });
+
+        describe("the pane that had the agent is gone", () => {
+            const stored = (): [Accessor<unknown>, (v: unknown) => void] => {
+                const [now, set] = createSignal<unknown>(held());
+                hub.storedNow = now;
+                return [now, set];
+            };
+            afterEach(() => {
+                hub.storedNow = null;
+            });
+
+            it("the row goes when srv takes the refusal back, and a refused message returns to the composer", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    const { ui } = mk({ onMoveHere: vi.fn(async () => {}) });
+                    await flush();
+                    fire(held());
+                    expect(ui.row()).not.toBeNull();
+                    restoreRefusedSendMock.mockClear();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                    expect(restoreRefusedSendMock).toHaveBeenCalledWith(BLOCK_ID);
+                });
+            });
+
+            it("the row stays, with its message, while the agent works in the other pane and completes turns there", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    const { ui } = mk({ onGoThere: vi.fn(), onMoveHere: vi.fn(async () => {}) });
+                    await flush();
+                    fire(held());
+                    restoreRefusedSendMock.mockClear();
+                    for (let turn = 0; turn < 3; turn++) {
+                        vi.advanceTimersByTime(20_000);
+                        fireEvent(BLOCK_ID, { type: "turn-ended", outcome: "completed", statsMerged: false, stoppingCleared: false });
+                    }
+                    await flush();
+                    expect(ui.row()?.actions.map((a) => a.label)).toEqual(expect.arrayContaining(["Go there", "Move here"]));
+                    expect(restoreRefusedSendMock).not.toHaveBeenCalled();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                });
+            });
+
+            it("a move under way is left to end the row and to send the refused message", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    let done = () => {};
+                    const { ui } = mk({ onMoveHere: () => new Promise<void>((r) => (done = r)) });
+                    await flush();
+                    fire(held());
+                    click(ui, "Move here");
+                    click(ui, "Confirm move here");
+                    restoreRefusedSendMock.mockClear();
+                    set(null);
+                    await flush();
+                    expect(ui.row()).not.toBeNull();
+                    expect(restoreRefusedSendMock).not.toHaveBeenCalled();
+                    done();
+                    await flush();
+                    expect(ui.row()).toBeNull();
+                });
+            });
+
+            it("another failure that is on screen stays", async () => {
+                await inRoot(async () => {
+                    const [, set] = stored();
+                    const { ui } = mk();
+                    await flush();
+                    fire(fail("killed"));
+                    set(null);
+                    await flush();
+                    expect(ui.row()).not.toBeNull();
+                });
+            });
+        });
+
         it("a failed move says so in its own words", async () => {
             await inRoot(async () => {
                 const { ui } = mk({ onMoveHere: vi.fn(async () => Promise.reject(new Error("stuck"))) });
@@ -1167,6 +1347,24 @@ describe("Take over and Move here", () => {
                 await flush();
                 fire(held());
                 expect(ui.row()!.meta).toContain('not sent: "please do the thing"');
+            });
+        });
+
+        it("says it on a sign-in failure too, but never of AgentMux's own document", async () => {
+            rememberRefusedSend(BLOCK_ID, { text: "please do the thing", attachments: [] });
+            await inRoot(async () => {
+                const { ui } = mk();
+                await flush();
+                fire(fail("auth"));
+                expect(ui.row()!.meta).toContain('not sent (the Log in button sends it, otherwise it goes back to the box): "please do the thing"');
+            });
+            forgetRefusedSend(BLOCK_ID);
+            rememberRefusedSend(BLOCK_ID, { text: "# Session Context", attachments: [], system: true });
+            await inRoot(async () => {
+                const { ui } = mk();
+                await flush();
+                fire(fail("auth"));
+                expect(ui.row()!.meta).not.toContain("not sent");
             });
         });
 

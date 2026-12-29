@@ -757,3 +757,22 @@ async fn a_message_told_before_the_first_sync_does_not_hide_the_ones_missed_befo
     assert!(!apply_sync_answer(&state, &bob, &ids, "COPY1", answer));
     assert_eq!(state.mstore.chat_read("COPY1", &local_person(), None, None, None).unwrap().messages.len(), 3, "the one already here once");
 }
+
+#[tokio::test]
+async fn the_sending_machines_own_person_is_named_by_the_pairing_not_by_what_it_calls_itself() {
+    let state = crate::server::tests::test_state();
+    let bob = peer("install-bob", "loc:bob", "Bob");
+    let ids = ids_of(ME, &bob);
+    let member = |person: &str, name: &str| WireMember { person: person.into(), name: name.into(), owner: false };
+    let members = vec![member("loc:bob", "You"), member(ME, "Me"), member("loc:cy", "Cy")];
+    let conversation = WireConversation { id: "G1".into(), kind: ChatConversationKind::Group, name: "Crew".into(), topic: String::new(), created: 5, members };
+    apply(&state, &bob, &ids, WireOp::Conv { v: WIRE_VERSION, conversation }).unwrap();
+    let listed = state.mstore.chat_conversation_for("G1", &local_person()).unwrap();
+    let named = |key: &str| listed.members.iter().find(|m| m.principal.key() == key).map(|m| m.principal.name.clone());
+    assert_eq!(named("person:loc_bob").as_deref(), Some("Bob"));
+    assert_eq!(named("person:loc_cy").as_deref(), Some("Cy"), "another person keeps the name the home gives");
+
+    let told = WireMessage { author_name: "You".into(), ..message("01-BOB-9", "G1", "loc:bob", "hi") };
+    apply(&state, &bob, &ids, WireOp::Msg { v: WIRE_VERSION, message: told }).unwrap();
+    assert_eq!(state.mstore.chat_message("01-BOB-9", &local_person()).unwrap().author.name, "Bob");
+}

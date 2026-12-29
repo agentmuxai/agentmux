@@ -460,6 +460,20 @@ pub struct FsOpCancelReq {
     pub op_id: String,
 }
 
+/// Request for `fs.op.running`: ops a window shows, to ask which still run.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FsOpRunningReq {
+    pub op_ids: Vec<String>,
+}
+
+/// Those of the asked ops that are queued or running. One that is not has ended, and its last event was sent.
+#[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "../../../frontend/types/rpc/")]
+pub struct FsOpRunningResult {
+    pub running: Vec<String>,
+}
+
 /// Where an op is. `done`, `failed` and `canceled` are final: no event
 /// follows them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -543,6 +557,11 @@ pub struct FsOpEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub failures: Option<Vec<FsOpResult>>,
+    /// Set once the op has written a file or folder anew where one side is over SSH, which carries no extended
+    /// attributes. A rename keeps them. Absent until then, and for a job on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub wrote_anew: Option<bool>,
 }
 
 // ── Git status (spec §12 Phase 2: git decorations) ───────────────────────

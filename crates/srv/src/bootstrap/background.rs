@@ -178,6 +178,10 @@ fn deploy_shell_integration() {
 /// Removes the `~/.agentmux/shell/<hash>` folders of instances whose data dir is gone. In the
 /// background: it reads every instance's folder listing. See `shellintegration_prune`.
 fn prune_stale_shell_integration(current_base: std::path::PathBuf) {
+    let home_override = std::env::var_os("AGENTMUX_HOME_OVERRIDE");
+    if !backend::shellintegration_prune::may_tidy_the_persons_home(home_override.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
         let user_home = backend::base::get_home_dir();
         let home = user_home.join(".agentmux");
@@ -545,6 +549,9 @@ fn start_cloud_services(
     crate::backend::update::init(event_bus.clone(), config_watcher.clone());
     // Whether this start is an upgrade, for the note resumed agents get.
     crate::backend::upgrade_notice::init(mstore.clone());
+    // The sensitive requests the last run left open are settled here: a few are asked again, the rest end and who has to know
+    // is told.
+    crate::backend::sensitive_restart::start(mstore.clone(), broker.clone());
     // What the last quit stopped of the agents' background work, to tell them.
     crate::backend::background_work::init();
 }
@@ -745,7 +752,7 @@ fn start_session_archiver(mstore: &Arc<Store>, filestore: &Arc<FileStore>) {
         let archiver = Arc::new(backend::session_archive::SessionArchiver::new(
             mstore.clone(),
             filestore.clone(),
-            7,                              // inactive days
+            backend::session_archive::INACTIVE_DAYS,
             archive_dir,
         ));
         tokio::spawn(run_archive_sweeps(move || {
@@ -783,7 +790,7 @@ fn cloud_subscriber_disabled_from_env() -> bool {
 /// MuxBus on its own (`muxbus:channel:<ch>`, never the host-wide set), so a channel with no
 /// sign-in of its own has nothing to read and stays skipped; one that has its own reconnects, as
 /// on Windows and Linux. Otherwise an in-app upgrade (the same channel, a new version) came back
-/// signed out on every version (starpower, 0.60.6). An explicit `AGENTMUX_ISOLATED_MUXBUS=1`
+/// signed out on every version (stockroom, 0.60.6). An explicit `AGENTMUX_ISOLATED_MUXBUS=1`
 /// still skips.
 fn skip_cloud_subscriber(reason: agentmux_common::IsolatedMuxbusReconnectReason, own_sign_in: bool) -> bool {
     use agentmux_common::IsolatedMuxbusReconnectReason as Reason;
@@ -1026,7 +1033,7 @@ mod boot_reconnect_tests {
     use super::*;
     use agentmux_common::IsolatedMuxbusReconnectReason as Reason;
 
-    /// starpower (macOS, a `local-…` channel kept current by in-app upgrades) came back signed out
+    /// stockroom (macOS, a `local-…` channel kept current by in-app upgrades) came back signed out
     /// on every version: the default isolation skipped the reconnect even though the channel had
     /// signed in on its own. A channel with its own sign-in reconnects.
     #[test]

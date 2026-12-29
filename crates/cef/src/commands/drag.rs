@@ -428,11 +428,17 @@ pub fn tear_off_pool_promote(
     // across the handoff (Chrome-style no-teleport tear-off).
     let tab_anchor_x = args.get("tabAnchorX").and_then(|v| v.as_f64()).map(|n| n as i32);
     let tab_anchor_y = args.get("tabAnchorY").and_then(|v| v.as_f64()).map(|n| n as i32);
-    // A picture that followed the cursor (live_follow.rs) says where the window opens: where the user saw it.
+    // A picture that followed the cursor (live_follow.rs) says where the window opens: where the user saw it,
+    // whole on the monitor the pointer is on.
     #[cfg(target_os = "windows")]
-    let (tab_anchor_x, tab_anchor_y) = match super::live_follow::landing() {
-        Some((x, y)) => (Some(x), Some(y)),
-        None => (tab_anchor_x, tab_anchor_y),
+    let (screen_x, screen_y, tab_anchor_x, tab_anchor_y) = match super::live_follow::landing() {
+        Some(landing) => {
+            use super::window_pool::{POOL_HEIGHT, POOL_WIDTH};
+            let size = (width.unwrap_or(POOL_WIDTH) as f64, height.unwrap_or(POOL_HEIGHT) as f64);
+            let (x, y) = landing.open_at(size);
+            (landing.pointer.0, landing.pointer.1, Some(x), Some(y))
+        }
+        None => (screen_x, screen_y, tab_anchor_x, tab_anchor_y),
     };
 
     match super::window_pool::promote_pool_window(
@@ -851,6 +857,29 @@ pub async fn stop_tab_drag_tracking_blocking() -> Result<serde_json::Value, Stri
 pub fn stop_tab_drag_tracking() -> Result<serde_json::Value, String> {
     crate::commands::tear_off_hook::stop_active_hook_session();
     Ok(serde_json::Value::Null)
+}
+
+fn tab_id_arg(args: &serde_json::Value) -> Result<String, String> {
+    let id = args.get("tabId").and_then(|v| v.as_str()).ok_or_else(|| "missing tabId".to_string())?;
+    Ok(id.to_string())
+}
+
+/// The window a tab was let go over says whether it takes it (`tear_off_hook/handover.rs`). Answers whether that still
+/// counts.
+pub fn answer_tab_drop(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let taken = args.get("taken").and_then(|v| v.as_bool()).unwrap_or(false);
+    let drag = args.get("drag").and_then(|v| v.as_u64()).ok_or_else(|| "missing drag".to_string())?;
+    let counts = crate::commands::tear_off_hook::answer_tab_drop(drag, taken);
+    Ok(serde_json::json!(counts))
+}
+
+/// Whether another window takes the tab that was let go. Waits for that window's answer, so on the blocking pool.
+pub async fn tab_drop_taken_blocking(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let tab_id = tab_id_arg(args)?;
+    tokio::task::spawn_blocking(move || crate::commands::tear_off_hook::tab_drop_taken(&tab_id))
+        .await
+        .map(|taken| serde_json::json!(taken))
+        .map_err(|e| format!("tab_drop_taken join error: {}", e))
 }
 
 /// Poll state.browsers for `label` until its host's HWND is non-null

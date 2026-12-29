@@ -21,6 +21,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::srv_spawner::GoBack;
+
 /// Where a package puts AgentMux's programs.
 pub const INSTALL_BIN: &str = "/opt/agentmux/bin";
 /// The helper's name in [`INSTALL_BIN`].
@@ -236,29 +238,31 @@ pub fn go_back_question(from: &str, to: &str, why: &str) -> String {
 }
 
 /// The new version could not be kept running (`why` finishes "AgentMux X ___"): offer to
-/// go back to the version the last upgrade replaced. `true` once the helper has
+/// go back to the version the last upgrade replaced. [`GoBack::Accepted`] once the helper has
 /// accepted and is waiting for this launcher to exit: the caller exits, and the waiter
 /// starts the old version. Only for a `.deb`/`.rpm` install, one upgrade from the app
 /// ago (the helper's record), and the user's yes.
-pub fn offer_go_back(own_version: &str, own_dir: &Path, data_dir: &Path, why: &str) -> bool {
+pub fn offer_go_back(own_version: &str, own_dir: &Path, data_dir: &Path, why: &str) -> GoBack {
     if own_dir != Path::new(INSTALL_BIN) || !own_dir.join(HELPER_NAME).is_file() {
-        return false;
+        return GoBack::NotOffered;
     }
     let record = Path::new(STATE_DIR).join("last-upgrade");
-    let Some(from) = go_back_version(&record, own_version, std::time::SystemTime::now()) else { return false };
+    let Some(from) = go_back_version(&record, own_version, std::time::SystemTime::now()) else { return GoBack::NotOffered };
     crate::log(&format!("upgrade: {own_version} {why}; offering to go back to {from}"));
-    if !crate::upgrade_linux::confirm_labelled("Go back to the previous AgentMux?", &go_back_question(&from, own_version, why), "Go back") {
-        return false;
+    match crate::upgrade_linux::ask_labelled("Go back to the previous AgentMux?", &go_back_question(&from, own_version, why), "Go back") {
+        None => return GoBack::NotOffered,
+        Some(false) => return GoBack::Declined,
+        Some(true) => {}
     }
     let up = PackageUpgrade::go_back(&from, data_dir);
     if authorize(&up, std::process::id(), GO_BACK_AUTHORIZE_WITHIN) {
-        return true;
+        return GoBack::Accepted;
     }
     // Nothing was installed: the reason is the result file's, if there is one (a cancelled prompt has none).
     if let Some(error) = read_result(&up) {
         crate::upgrade_linux::notify("AgentMux couldn't go back", &format!("The install didn't finish: {error}"));
     }
-    false
+    GoBack::Declined
 }
 
 /// Close the password prompt (and with it the waiter), as "Not now".

@@ -53,6 +53,20 @@ async fn written_by_command(dir: &std::path::Path) -> String {
     panic!("the command wrote nothing to {}", out.display());
 }
 
+/// The test runtime has one thread, so the runner has not run when the create answers: the status must not wait for it.
+#[tokio::test]
+async fn a_job_asked_about_at_once_reads_as_running() {
+    let state = crate::server::tests::test_state();
+    let agent = agent_id();
+    insert_agent_block(&state, &agent, &[]);
+
+    let (status, reply) = post_create(&state, json!({ "agent_block_id": agent, "cmd": "echo long-done" })).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+
+    let job = state.shell_sessions.get_status(reply["shell_id"].as_str().unwrap());
+    assert_eq!((job.running, job.exit_code), (true, None));
+}
+
 /// With no cwd of its own the command starts in the agent block's `cmd:cwd`; its environment is the
 /// block's `cmd:env` with the caller's values laid over it.
 #[cfg(unix)]

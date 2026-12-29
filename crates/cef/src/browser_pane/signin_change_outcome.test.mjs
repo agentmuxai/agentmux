@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { runPageScript, stopPageScripts } from "./run_page_script.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const NOTICE = readFileSync(join(here, "signin_notice.js"), "utf8");
@@ -20,6 +21,7 @@ beforeAll(() => {
 });
 beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] }));
 afterEach(() => {
+    stopPageScripts();
     vi.useRealTimers();
     document.body.innerHTML = "";
 });
@@ -36,7 +38,7 @@ function install() {
         get: (target, key) => (key in extra ? extra[key] : typeof target[key] === "function" ? target[key].bind(target) : target[key]),
         set: (target, key, value) => ((extra[key] = value), true),
     });
-    new Function("window", NOTICE)(win);
+    runPageScript(NOTICE, win);
     const fire = (type, init) => {
         const e = { isTrusted: true, defaultPrevented: false, preventDefault: () => {}, stopImmediatePropagation: () => {}, ...init };
         for (const fn of handlers[type] || []) fn(e);

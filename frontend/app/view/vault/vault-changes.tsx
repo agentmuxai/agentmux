@@ -76,8 +76,10 @@ function ChangeRow(props: { change: AgentChange; busy: boolean; run: (what: () =
     const c = () => props.change;
     const [confirming, setConfirming] = createSignal(false);
     const proposal = () => isProposal(c());
+    // A row that can be accepted or undone is the person's to answer; it holds nothing else in the pane back.
+    const persons = () => (proposal() || c().undo ? "" : undefined);
     return (
-        <li class="vault-change" data-seq={c().seq} data-kind={c().kind} data-first={proposal() || c().replaces_yours ? "" : undefined}>
+        <li class="vault-change" data-seq={c().seq} data-kind={c().kind} data-first={proposal() || c().replaces_yours ? "" : undefined} data-operator-only={persons()} data-operator-item={persons()}>
             <div class="vault-change__what">{changeSentence(c())}</div>
             {/* What the sentence says, as a before and after: for the eye, so a screen reader is not read it twice. */}
             <Show when={c().proposal}>

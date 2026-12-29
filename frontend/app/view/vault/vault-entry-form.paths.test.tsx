@@ -870,13 +870,11 @@ describe("the note before the first save", () => {
         expect(note.classList.contains("vault-prompt-note")).toBe(true);
     });
 
-    it("tells Linux about the keyring", () => {
+    it("says nothing on Linux, where a save asks nothing", () => {
         h.platform = "linux";
         h.entries = [];
         mountNew();
-        expect(screen.getByRole("note").textContent).toBe(
-            "Saving creates your Vault key: if your keyring is locked, your desktop asks for its password."
-        );
+        expect(screen.queryByRole("note")).toBeNull();
     });
 
     it("shows it while the list has not loaded", () => {

@@ -188,7 +188,7 @@ async fn c1_a_container_agents_rotation_is_refused_before_the_person_is_asked() 
     let (s, out) = call(&app, Some(&token), "/api/v1/vault/rotate", body).await;
     assert_eq!(s, StatusCode::FORBIDDEN, "{out}");
     assert!(out["error"].as_str().unwrap().contains("container agent can't"), "{out}");
-    assert!(vault::uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
+    assert!(vault::uses::uses().list().iter().all(|u| u.agent != "vid-box"), "nobody was asked");
     assert!(history_of(&state, &id).iter().all(|l| l.actor != "agent:vid-box"));
 }
 
@@ -211,6 +211,6 @@ async fn a_rotation_missing_a_part_is_refused_before_the_person_is_asked() {
         assert_eq!(s, want_status, "{body}: {out}");
         assert!(out["error"].as_str().unwrap_or_default().contains(want_text), "{body}: {out}");
     }
-    assert!(vault::uses::uses().list().iter().all(|u| u.entry_id != id), "nobody was asked");
+    assert!(vault::uses::uses().list().iter().all(|u| u.agent != "vid-rot"), "nobody was asked");
     assert!(history_of(&state, &id).iter().all(|l| l.actor != "agent:vid-rot"));
 }

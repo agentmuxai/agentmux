@@ -235,8 +235,8 @@ mod tests {
             }
             m
         };
-        assert!(wants(&meta("area54", Some(true)), None));
-        assert!(!wants(&meta("area54", Some(false)), None));
+        assert!(wants(&meta("atrium", Some(true)), None));
+        assert!(!wants(&meta("atrium", Some(false)), None));
         assert!(!wants(&meta("local", Some(true)), None));
         assert!(!wants(&meta("wsl://Ubuntu", Some(true)), None));
 

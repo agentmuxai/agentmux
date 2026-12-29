@@ -79,6 +79,11 @@ describe("Shortcuts pane: the filter bar", () => {
         expect(document.activeElement).toBe(filter);
     });
 
+    it("offers no factory set-up: that is for the Kanban and the Factory pane", () => {
+        const { container } = mountPane();
+        expect(container.querySelector(".factory-offer")).toBeNull();
+    });
+
     it("narrows the tiles as you type, and Escape brings them all back", () => {
         const { filter } = mountPane();
         expect(tiles()).toEqual(["Agent", "Terminal", "Browser", "Drone"]);
@@ -105,19 +110,6 @@ describe("Shortcuts pane: the filter bar", () => {
         fireEvent.keyDown(filter, { key: "Enter", code: "Enter" });
         await vi.waitFor(() => expect(h.replaceBlock).toHaveBeenCalledTimes(1));
         expect(h.replaceBlock.mock.calls[0][1]).toMatchObject({ meta: { view: "browser" } });
-    });
-
-    it("leaves Enter and the arrows to a button on the factory card, which takes its own press", async () => {
-        const { tab, container } = mountPane();
-        await Promise.resolve();
-        const button = container.querySelector<HTMLButtonElement>(".factory-offer button");
-        button?.focus();
-        expect(document.activeElement).toBe(button);
-        for (const key of ["Enter", "ArrowDown"]) {
-            const pressed = adaptFromReactOrNativeKeyEvent(new KeyboardEvent("keydown", { key, code: key }));
-            expect(tab.onKeyDown?.(pressed)).toBe(false);
-        }
-        expect(h.replaceBlock).not.toHaveBeenCalled();
     });
 
     it("says which keys do what, and what to do when nothing matches", () => {

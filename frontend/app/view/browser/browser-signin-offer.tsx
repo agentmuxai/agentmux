@@ -7,13 +7,16 @@
 // `browser:signin_offer` meta with only the exact origin and the masked user name,
 // so a page can't make the question say anything else.
 
-import { createMemo, createSignal, onCleanup, Show, type JSX } from "solid-js";
+import { createMemo, createRenderEffect, createSignal, on, onCleanup, Show, type JSX } from "solid-js";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { agentDisplayName, followAgentNames } from "@/app/store/agent-names";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { readSigninOffer, readSigninPending, signinOfferQuestion, signinPendingText } from "./browser-signin-offer-model";
+
+/** How long a strip's buttons take no click after it came up, so a click meant for the one before it doesn't answer it. */
+export const SETTLE_MS = 600;
 
 export function BrowserSigninOffer(props: {
     blockId: string;
@@ -23,7 +26,15 @@ export function BrowserSigninOffer(props: {
 }): JSX.Element {
     const offer = createMemo(() => readSigninOffer(props.meta()));
     const [error, setError] = createSignal<string | null>(null);
+    // Memos, so that another update of the pane (its title, say) starts neither of these again.
+    const offerId = createMemo(() => offer()?.id);
+    const covered = createMemo(() => props.covered());
+    let upSince = 0;
+    createRenderEffect(on([offerId, covered], () => (upSince = performance.now())));
+    // Why an answer failed is about the question it was for.
+    createRenderEffect(on(offerId, () => setError(null)));
     const answer = (id: string, answer: "save" | "never" | "not_now" | "undo") => {
+        if (performance.now() - upSince < SETTLE_MS) return;
         setError(null);
         RpcApi.SigninOfferAnswerCommand(TabRpcClient, { block_id: props.blockId, id, answer }).catch((e) =>
             setError(e instanceof Error ? e.message : String(e))

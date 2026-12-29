@@ -83,9 +83,17 @@ export type StreamEvent =
     | AgentMessageEvent
     | UserMessageEvent
     | SessionEndEvent
+    | AttemptEndEvent
     | ErrorResultEvent
     | PermissionRequestEvent
     | ProviderWaitingEvent;
+
+/** Closes open text/thinking runs after a failed attempt that srv retries or supersedes, without ending the pane's turn. */
+interface AttemptEndEvent {
+    type: "attempt_end";
+    /** True during a busy-retry wait (no prompt in flight): settle the pane back to Idle after flushing the error text. */
+    settleIdle?: boolean;
+}
 
 /** Provider is rate-limited and retrying. Updates lastEventMs; shows "Rate limited…" in working row. */
 interface ProviderWaitingEvent {
@@ -104,11 +112,15 @@ export interface ErrorResultEvent {
 export interface TextEvent {
     type: "text";
     content: string;
+    /** `content` is a whole block, to take the place of these words of it at the open row's end. */
+    replaces?: string;
 }
 
 export interface ThinkingEvent {
     type: "thinking";
     content: string;
+    /** As `TextEvent.replaces`. */
+    replaces?: string;
 }
 
 export interface ToolCallEvent {
@@ -256,4 +268,6 @@ export interface UserMessageEvent {
 interface SessionEndEvent {
     type: "session_end";
     stats: SessionStats;
+    /** True when the turn ended in an error rather than completing normally. */
+    failed?: boolean;
 }

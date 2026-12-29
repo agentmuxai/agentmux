@@ -17,16 +17,17 @@ interface InstallHint {
 }
 
 const HINTS: Record<string, InstallHint> = {
+    // TypeScript 6, not latest: TypeScript 7 has no lib/tsserver.js, so typescript-language-server cannot start with it.
     typescript: {
         serverName: "TypeScript language server",
         binary: "typescript-language-server",
-        install: "npm install -g typescript-language-server typescript",
+        install: "npm install -g typescript-language-server typescript@6",
         docs: "https://github.com/typescript-language-server/typescript-language-server",
     },
     javascript: {
         serverName: "TypeScript language server",
         binary: "typescript-language-server",
-        install: "npm install -g typescript-language-server typescript",
+        install: "npm install -g typescript-language-server typescript@6",
         docs: "https://github.com/typescript-language-server/typescript-language-server",
     },
     rust: {

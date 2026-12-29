@@ -123,6 +123,7 @@ const BLOCK_REGISTRY: Record<BlockKind, BlockKindMeta> = {
         color: "#14b8a6", // colour: fixed (the block's identity colour)
         defaultData: {
             query: "muxbus",
+            after: "",
             agent: "",
             holder: "",
             state: "",

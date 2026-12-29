@@ -116,7 +116,7 @@ fn bundled_dir_in(exe_dir: &Path) -> PathBuf {
 
 /// Returns `~/.agentmux/tools/bin/`.
 pub fn user_tools_dir() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = agentmux_common::home::dir()?;
     Some(home.join(".agentmux").join("tools").join("bin"))
 }
 
@@ -200,7 +200,7 @@ pub fn bashwrap_path() -> Option<PathBuf> {
 
 /// Returns `~/.agentmux/tools/downloads/`.
 fn downloads_dir() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = agentmux_common::home::dir()?;
     Some(home.join(".agentmux").join("tools").join("downloads"))
 }
 
@@ -470,10 +470,36 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
 
     // Extract / copy into bin dir.
     let dest_path = bin_dir.join(&platform_spec.bin);
+    place_tool(id, &dl_path, &dest_path, platform_spec)?;
 
+    // Clean up download.
+    let _ = std::fs::remove_file(&dl_path);
+
+    let dest_str = dest_path.to_string_lossy().into_owned();
+    tracing::info!(tool = %id, path = %dest_str, "tool installed successfully");
+    Ok(dest_str)
+}
+
+/// Put the tool out of its download at `dest_path`, ready to run. It is written in a folder of its own beside that place
+/// and renamed there only when whole, because a file under the tool's name counts as installed ([`get_tool_statuses`]): a
+/// failure leaves what was there.
+fn place_tool(id: &str, dl_path: &Path, dest_path: &Path, platform_spec: &PlatformSpec) -> Result<(), String> {
+    let bin_dir = dest_path.parent().ok_or_else(|| format!("tool '{id}' has no folder to go in"))?;
+    // Removed with what is left in it when it goes out of scope.
+    let work = tempfile::Builder::new()
+        .prefix(".unpack-")
+        .tempdir_in(bin_dir)
+        .map_err(|e| format!("create a folder to unpack '{id}' in: {e}"))?;
+    let part = work.path().join("tool");
+    unpack_tool(id, dl_path, &part, platform_spec)?;
+    std::fs::rename(&part, dest_path).map_err(|e| format!("put '{id}' in place: {e}"))
+}
+
+/// Write the tool of the download at `dest_path`, executable.
+fn unpack_tool(id: &str, dl_path: &Path, dest_path: &Path, platform_spec: &PlatformSpec) -> Result<(), String> {
     match platform_spec.extract.as_str() {
         "none" => {
-            std::fs::copy(&dl_path, &dest_path)
+            std::fs::copy(dl_path, dest_path)
                 .map_err(|e| format!("copy '{id}' to bin: {e}"))?;
         }
         "zip" => {
@@ -482,7 +508,7 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
                 .as_deref()
                 .ok_or_else(|| format!("tool '{id}': extract=zip but bin_in_archive is missing"))?;
 
-            let zip_data = std::fs::read(&dl_path)
+            let zip_data = std::fs::read(dl_path)
                 .map_err(|e| format!("read zip file: {e}"))?;
             let cursor = std::io::Cursor::new(zip_data);
             let mut archive = zip::ZipArchive::new(cursor)
@@ -492,7 +518,7 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
                 .by_name(archive_in)
                 .map_err(|e| format!("zip entry '{archive_in}': {e}"))?;
 
-            let mut out = std::fs::File::create(&dest_path)
+            let mut out = std::fs::File::create(dest_path)
                 .map_err(|e| format!("create dest file: {e}"))?;
             std::io::copy(&mut entry, &mut out)
                 .map_err(|e| format!("extract zip entry: {e}"))?;
@@ -503,7 +529,7 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
                 .as_deref()
                 .ok_or_else(|| format!("tool '{id}': extract=tar_gz but bin_in_archive is missing"))?;
 
-            let gz_file = std::fs::File::open(&dl_path)
+            let gz_file = std::fs::File::open(dl_path)
                 .map_err(|e| format!("open tar.gz: {e}"))?;
             let gz_decoder = flate2::read::GzDecoder::new(gz_file);
             let mut archive = tar::Archive::new(gz_decoder);
@@ -514,7 +540,7 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
                 let path = entry.path().map_err(|e| format!("tar entry path: {e}"))?;
                 if path.to_string_lossy() == archive_in {
                     entry
-                        .unpack(&dest_path)
+                        .unpack(dest_path)
                         .map_err(|e| format!("unpack tar entry: {e}"))?;
                     found = true;
                     break;
@@ -535,21 +561,16 @@ pub async fn install_tool(id: &str, http_client: &reqwest::Client) -> Result<Str
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mut perms = std::fs::metadata(&dest_path)
+        let mut perms = std::fs::metadata(dest_path)
             .map_err(|e| format!("stat installed binary: {e}"))?
             .permissions();
         let mode = perms.mode();
         perms.set_mode(mode | 0o111);
-        std::fs::set_permissions(&dest_path, perms)
+        std::fs::set_permissions(dest_path, perms)
             .map_err(|e| format!("set executable bit: {e}"))?;
     }
 
-    // Clean up download.
-    let _ = std::fs::remove_file(&dl_path);
-
-    let dest_str = dest_path.to_string_lossy().into_owned();
-    tracing::info!(tool = %id, path = %dest_str, "tool installed successfully");
-    Ok(dest_str)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -681,5 +702,100 @@ mod bundled_dir_tests {
     fn a_folder_with_neither_is_still_the_tools_folder_that_is_missing() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(bundled_dir_in(dir.path()), dir.path().join("tools").join("bin"));
+    }
+}
+
+#[cfg(test)]
+mod place_tool_tests {
+    use super::*;
+    use std::io::Write as _;
+
+    fn spec(extract: &str) -> PlatformSpec {
+        PlatformSpec { url: String::new(), sha256: String::new(), extract: extract.into(), bin: "rg".into(), bin_in_archive: Some("pkg/rg".into()) }
+    }
+
+    /// Bytes that do not compress, so half of an archive holds half of them.
+    fn tool_bytes() -> Vec<u8> {
+        let mut x: u32 = 1;
+        std::iter::repeat_with(|| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .take(200_000)
+        .collect()
+    }
+
+    fn tar_gz(body: &[u8]) -> Vec<u8> {
+        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default()));
+        let mut header = tar::Header::new_gnu();
+        header.set_size(body.len() as u64);
+        header.set_mode(0o644);
+        builder.append_data(&mut header, "pkg/rg", body).unwrap();
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// A zip whose entry is damaged near its end: all of it is read before the check says so.
+    fn damaged_zip(body: &[u8]) -> Vec<u8> {
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer.start_file("pkg/rg", stored).unwrap();
+        writer.write_all(body).unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        let at = bytes.windows(16).position(|w| w == &body[..16]).unwrap();
+        bytes[at + body.len() - 1] ^= 0xFF;
+        bytes
+    }
+
+    /// A download, and the folder the tool goes in.
+    fn folders(download: &[u8]) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let dl = dir.path().join("rg-download");
+        std::fs::write(&dl, download).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        (dir, dl, bin)
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    /// A file under the tool's name counts as installed, so an unpacking that fails half way must leave none (#51676).
+    #[test]
+    fn an_archive_cut_short_leaves_nothing_behind() {
+        let whole = tar_gz(&tool_bytes());
+        for (extract, download) in [("tar_gz", whole[..whole.len() / 2].to_vec()), ("zip", damaged_zip(&tool_bytes()))] {
+            let (_dir, dl, bin) = folders(&download);
+            assert!(place_tool("rg", &dl, &bin.join("rg"), &spec(extract)).is_err(), "{extract}");
+            assert_eq!(names_in(&bin), Vec::<String>::new(), "{extract}");
+        }
+    }
+
+    #[test]
+    fn a_failed_install_leaves_the_tool_that_was_there() {
+        let whole = tar_gz(&tool_bytes());
+        let (_dir, dl, bin) = folders(&whole[..whole.len() / 2]);
+        std::fs::write(bin.join("rg"), b"the tool that works").unwrap();
+        assert!(place_tool("rg", &dl, &bin.join("rg"), &spec("tar_gz")).is_err());
+        assert_eq!(std::fs::read(bin.join("rg")).unwrap(), b"the tool that works");
+    }
+
+    #[test]
+    fn a_whole_download_is_put_under_the_tools_name_ready_to_run() {
+        let body = tool_bytes();
+        for (extract, download) in [("tar_gz", tar_gz(&body)), ("none", body.clone())] {
+            let (_dir, dl, bin) = folders(&download);
+            std::fs::write(bin.join("rg"), b"an older one").unwrap();
+            place_tool("rg", &dl, &bin.join("rg"), &spec(extract)).unwrap();
+            assert_eq!(std::fs::read(bin.join("rg")).unwrap(), body, "{extract}");
+            assert_eq!(names_in(&bin), ["rg"], "{extract}: nothing else is left in the folder");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                assert_ne!(std::fs::metadata(bin.join("rg")).unwrap().permissions().mode() & 0o111, 0, "{extract}");
+            }
+        }
     }
 }

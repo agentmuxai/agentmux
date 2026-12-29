@@ -56,7 +56,7 @@ export const AnsweredQuestionMessage = (props: AnsweredQuestionMessageProps): JS
             <Show when={props.node.questionText}>
                 {(text) => (
                     <div class="agent-markdown-block">
-                        <Markdown text={text()} highlight scrollable={false} />
+                        <Markdown text={text()} highlight scrollable={false} linkIcons />
                     </div>
                 )}
             </Show>

@@ -9,6 +9,7 @@
  */
 
 import { openTaskLink } from "@/app/element/link-destinations";
+import { sayIfNotOpened } from "@/app/element/link-failed";
 import { tip } from "@/app/element/tip";
 import { Button } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
@@ -52,7 +53,7 @@ function TaskLine(props: { task: AtlasTask }): JSX.Element {
                 {...tip(`#${task().num} ${task().title}`)}
                 onClick={(e) => {
                     e.stopPropagation();
-                    void openTaskLink(task().num);
+                    sayIfNotOpened(`agentmux://task/${task().num}`, openTaskLink(task().num));
                 }}
             >
                 #{task().num} {task().title}

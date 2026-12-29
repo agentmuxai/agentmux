@@ -30,6 +30,7 @@ import { WpsEvent } from "@/app/store/mps-events";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { BlockInputSender } from "@/app/view/term/block-input-sender";
 import { TermWrap } from "@/app/view/term/termwrap";
+import { registerShellDrawer, shellScreen } from "../flows/shell-sign-in";
 import { readText as clipboardReadText, writeText as clipboardWriteText } from "@/util/clipboard";
 import { handleShellDrawerKeydown } from "./shell-drawer-keys";
 import { buildShellDrawerClipboardItems, type ShellDrawerMenuDeps } from "./shell-drawer-menu";
@@ -347,6 +348,7 @@ export const AgentShellSubblock = (props: AgentShellSubblockProps): JSX.Element 
 
     onMount(() => {
         registerShellMenu(s);
+        registerForSignIn(s);
         void attachShell(s, s.subBlockId());
     });
 
@@ -567,6 +569,22 @@ function registerShellMenu(s: ShellState): void {
             })
         );
     }
+}
+
+// The pane's sign-in buttons type a container agent's sign-in command into this shell (flows/shell-sign-in.ts).
+function registerForSignIn(s: ShellState): void {
+    onCleanup(
+        registerShellDrawer(s.props.parentBlockId, {
+            screen: () => shellScreen(s.termWrap?.terminal),
+            type: (text) => {
+                const id = s.subBlockId();
+                // No shell to take it, or the agent is driving this one.
+                if (!id || !s.termWrap || s.lastObservedExit?.id === id || s.agentLocked()) return false;
+                new BlockInputSender(id).send(text);
+                return true;
+            },
+        })
+    );
 }
 
 // Re-attach when the parent's `term:shellsubblockid` meta repoints at a

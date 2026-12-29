@@ -246,3 +246,40 @@ async fn the_cards_say_who_made_each_drone_whether_it_is_on_and_how_it_last_ran(
     // The RPC answers the same cards, for every saved drone.
     assert_eq!(crate::server::drone_handlers::list_drone_cards(&state).unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn a_waits_key_is_shown_when_the_graph_the_run_is_on_was_not_kept() {
+    let state = crate::server::tests::test_state();
+    let event = crate::backend::drone_wait::new_key();
+    let approval = crate::backend::drone_wait::new_key();
+    let _event = crate::backend::drone_wait::open(&event);
+    let _approval = crate::backend::drone_wait::open_for_person(&approval);
+    let checkpoint = json!({
+        "schema_version": 1, "run_id": "run-old", "step": 0,
+        "state": { "vars": {}, "reducers": {} },
+        "frontier": { "ready": [], "running": [], "waiting": ["hold", "ask"] },
+        "loop_counters": {}, "cost_usd": 0.0, "elapsed_ms": 1, "deadlines": {},
+        "resume_on": { "hold": event, "ask": approval },
+        "graph": { "version": 0, "hash": "a graph nobody kept" }, "drone_id": "gone",
+    });
+    state.mstore.drone_checkpoint_put("run-old", 0, "full", &serde_json::to_vec(&checkpoint).unwrap(), 1).unwrap();
+    let shown = checkpoint_of(&state, "run-old");
+    assert_eq!(shown["waiting"][0]["resume_key"], json!(event), "{shown:#}");
+    assert!(shown["waiting"][1].get("resume_key").is_none(), "no key for what only the person answers: {shown:#}");
+}
+
+#[tokio::test]
+async fn a_run_whose_bodies_were_removed_says_so_instead_of_having_no_checkpoint() {
+    let state = crate::server::tests::test_state();
+    let drone = saved(&state, "Old", json!([node("v", json!({ "kind": "variables" }))]));
+    let day = 24 * 3_600_000;
+    let at = 1_800_000_000_000;
+    insert_run_placeholder(&state, "run-swept", &drone.id, at).unwrap();
+    state.mstore.drone_checkpoint_put("run-swept", 0, "full", b"{}", 1).unwrap();
+    let mut row = state.mstore.drone_run_get("run-swept").unwrap().unwrap();
+    (row.status, row.ended_at) = ("done".to_string(), at + 1);
+    state.mstore.drone_run_update(&row).unwrap();
+    assert_eq!(state.mstore.drone_run_bodies_drop(at + 31 * day).unwrap(), 1);
+    let shown = checkpoint_of(&state, "run-swept");
+    assert!(shown["removed"].as_str().unwrap().contains("30 days"), "{shown:#}");
+}

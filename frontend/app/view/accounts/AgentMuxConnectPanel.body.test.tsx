@@ -85,6 +85,37 @@ describe("AgentMuxConnectBody while signed out", () => {
     });
 });
 
+/** A locked keyring keeps the stored sign-in from being read, so the status says "not connected" though it is there. */
+describe("AgentMuxConnectBody while the keyring is locked", () => {
+    const show = (state: "keyring_locked" | "connected" | "needs_sign_in") => {
+        acceptMuxbusDelivery({ state, since_ms: Date.now(), keyring_locked: true });
+        render(() => <AgentMuxConnectBody muxbus={controller("idle")} />);
+    };
+
+    it.each(["keyring_locked", "connected"] as const)(
+        "says what is locked, with Unlock, and asks for no sign-in (%s)",
+        (state) => {
+            show(state);
+            expect(screen.getByRole("status").textContent).toMatch(/keyring on this computer is locked/);
+            expect(screen.getByRole("button", { name: "Unlock" })).toBeTruthy();
+            expect(screen.queryByText(/Sign in to AgentMux Cloud/)).toBeNull();
+            expect(screen.queryByRole("button", { name: /Continue with Google/ })).toBeNull();
+            expect(screen.queryByRole("button", { name: /Sign in with email/ })).toBeNull();
+        }
+    );
+
+    it("still offers a sign-in when the sign-in itself was refused", () => {
+        show("needs_sign_in");
+        expect(screen.getByRole("button", { name: /Sign in with email/ })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Unlock" })).toBeTruthy();
+    });
+
+    it("draws Unlock as the app's own button", () => {
+        show("keyring_locked");
+        expect(screen.getByRole("button", { name: "Unlock" }).classList.contains("ui-button")).toBe(true);
+    });
+});
+
 describe("signing out", () => {
     const page = "https://auth.example.test/logout?client_id=c";
     const signOut = async (answer: Record<string, string>) => {

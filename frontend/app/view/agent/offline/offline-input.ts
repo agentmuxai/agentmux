@@ -24,6 +24,7 @@ import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { Reachability } from "@/types/rpc/Reachability";
 import type { ServiceStatus } from "@/types/rpc/ServiceStatus";
 import type { DocumentNode } from "../../../agent-model/types";
+import { sendsHeld } from "./held-sends";
 
 /** One held message. */
 export interface HeldInput {
@@ -37,6 +38,8 @@ export interface HeldInput {
     unconfirmed?: boolean;
     /** The latest send of it; a late answer to an earlier one is ignored. */
     attempt?: string;
+    /** The id its latest send goes by, to end that send when the message goes with the agent to another pane. */
+    sentAs?: string;
 }
 
 /** What the pane keeps between reloads. */
@@ -81,7 +84,8 @@ const LATE_ANSWER_MS = 30 * 60_000;
  * runs would only join the pane's own queue, which a reload drops, so it
  * isn't sent. With no answer by `timeoutMs`, or the send path giving up on
  * one (`pending-expired`), it is `unknown`: srv may still have it, and an
- * answer that comes later still reaches `onLate`.
+ * answer that comes later still reaches `onLate`. `onSent` hears the id the
+ * message goes by, before it goes.
  */
 export function confirmedSend(
     send: (text: string, attachments?: AttachmentRef[]) => Promise<void>,
@@ -89,7 +93,7 @@ export function confirmedSend(
     working: () => boolean,
     timeoutMs = 120_000
 ): OfflineInputDeps["deliver"] {
-    return (text, attachments, onLate) => {
+    return (text, attachments, onLate, onSent) => {
         if (working()) return Promise.resolve("rejected");
         return new Promise<DeliveryOutcome>((resolve) => {
             let id: string | null = null;
@@ -116,8 +120,10 @@ export function confirmedSend(
             };
             // The send path queues its entry synchronously, before any await.
             const unsub = listen((e) => {
-                if (e.type === "pending-queued" && id === null) id = e.id ?? null;
-                else if (id !== null && e.id === id) {
+                if (e.type === "pending-queued" && id === null) {
+                    id = e.id ?? null;
+                    if (id !== null) onSent?.(id);
+                } else if (id !== null && e.id === id) {
                     if (e.type === "pending-accepted") settle(true);
                     else if (e.type === "pending-rejected") settle(false);
                     else if (e.type === "pending-expired") giveUp();
@@ -245,7 +251,8 @@ export interface OfflineInputDeps {
     deliver: (
         text: string,
         attachments?: AttachmentRef[],
-        onLate?: (accepted: boolean) => void
+        onLate?: (accepted: boolean) => void,
+        onSent?: (id: string) => void
     ) => Promise<DeliveryOutcome>;
     /** Stop the running turn. */
     stop: () => void;
@@ -261,6 +268,10 @@ export interface OfflineInputDeps {
 export interface OfflineInput {
     held: Accessor<HeldInput[]>;
     notices: Accessor<OfflineNotice[]>;
+    /** Whether the oldest held message will go out by itself once the pane is idle and ready. */
+    willAutoRelease: Accessor<boolean>;
+    /** Whether a held message is currently being sent to srv. */
+    releasing: Accessor<boolean>;
     /** The composer's send: holds while {@link holdsInput} says so, or
      *  while earlier held messages haven't gone yet. */
     submit: (text: string, attachments?: AttachmentRef[]) => Promise<void>;
@@ -275,6 +286,26 @@ const DEFAULT_STOP_WAIT_MS = 5_000;
 const STOP_POLL_MS = 100;
 
 let nextHeldSeq = 0;
+
+/**
+ * Send a held message. `mark` stores it as possibly gone, with the id it goes by, before it goes: a reload
+ * before srv's answer must not send it again.
+ */
+function deliverMarked(
+    deps: OfflineInputDeps,
+    item: HeldInput,
+    mark: (sentAs?: string) => void,
+    onLate: (accepted: boolean) => void
+): Promise<DeliveryOutcome> {
+    let marked = false;
+    const answer = deps.deliver(item.text, item.attachments, onLate, (sentAs) => {
+        marked = true;
+        sendsHeld(sentAs, item.id);
+        mark(sentAs);
+    });
+    if (!marked) mark();
+    return answer;
+}
 
 export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     const now = deps.now ?? Date.now;
@@ -351,27 +382,26 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     };
 
     /**
-     * Send the oldest held message, and take it off the list only once srv
-     * accepted it, so a rejected send, or a reload mid-send, keeps it. One
-     * at a time, each when the pane is idle: a message sent during a turn
-     * would only join the pane's own queue, which a reload loses.
+     * Send the oldest held message one at a time when idle, keeping it until
+     * srv accepts so a rejected send or reload mid-send does not lose it.
      */
+    const willAutoRelease = () => {
+        const item = held()[0];
+        return !!item && !paused() && (forced() || !item.unconfirmed || item.id === inFlight());
+    };
+    const canReleaseNow = () => willAutoRelease() && (forced() || !holding());
     const releaseOne = (): Promise<void> =>
         deps.lock.run(async () => {
             const item = untrack(held)[0];
-            const isForced = untrack(forced);
-            // One that may have gone already waits for the operator, and so
-            // does everything after it.
-            const blocked = !isForced && (untrack(holding) || !!item?.unconfirmed);
-            if (disposed || !item || blocked || untrack(paused) || untrack(deps.working) || !untrack(deps.ready)) return;
+            if (disposed || !item || !untrack(canReleaseNow) || untrack(deps.working) || !untrack(deps.ready)) return;
             const wasUnconfirmed = !!item.unconfirmed;
             setInFlight(item.id);
-            // Stored as possibly gone before it goes: a reload before srv's
-            // answer must not send it again.
             const attempt = `${now()}_${nextAttempt++}`;
-            markHeld(item.id, { unconfirmed: true, attempt });
-            const outcome = await deps.deliver(item.text, item.attachments, (ok) => settleLate(item.id, attempt, ok));
+            const mark = (sentAs?: string) => markHeld(item.id, { unconfirmed: true, attempt, sentAs });
+            const outcome = await deliverMarked(deps, item, mark, (ok) => settleLate(item.id, attempt, ok));
             setInFlight(null);
+            // The agent left the pane meanwhile and the message went with it (`dropReturnedHeld`).
+            if (outcome !== "accepted" && !untrack(held).some((m) => m.id === item.id)) return void setForced(false);
             if (outcome === "unknown") {
                 setForced(false);
                 notice("No answer yet for your held message, so it may have gone. It stays here and isn't sent again by itself.");
@@ -400,8 +430,7 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     // Release once nothing holds (the API is known reachable and the turn
     // isn't retrying) and the pane is idle; the next goes when that turn ends.
     createEffect(() => {
-        const due = held().length > 0 && (forced() || !holding()) && !paused() && deps.ready() && !deps.working();
-        if (due && inFlight() === null) void releaseOne();
+        if (canReleaseNow() && deps.ready() && !deps.working() && inFlight() === null) void releaseOne();
     });
     // A new outage starts over: what didn't go out last time is tried again.
     createEffect(() => {
@@ -455,6 +484,8 @@ export function createOfflineInput(deps: OfflineInputDeps): OfflineInput {
     return {
         held: () => held().filter((m) => m.id !== inFlight()),
         notices,
+        willAutoRelease,
+        releasing: () => inFlight() !== null,
         submit,
         sendNow,
         cancel,

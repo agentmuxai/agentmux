@@ -244,6 +244,7 @@ export function VaultImportDialog(props: { onClose: () => void; into?: string })
 
     return (
         <Modal
+            operatorOnly
             open={true}
             scope="pane"
             onClose={props.onClose}
@@ -337,6 +338,7 @@ function DeleteFile(props: { s: ImportState; left: number }): JSX.Element {
             }
         >
             <ConfirmPanel
+                operatorOnly
                 title={t("vault.import.deleteUnimportedTitle")}
                 confirmLabel={t("vault.import.deleteFile")}
                 cancelLabel={t("vault.import.cancel")}

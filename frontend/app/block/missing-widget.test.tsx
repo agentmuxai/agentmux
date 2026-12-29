@@ -51,6 +51,7 @@ function pkg(over: Partial<WidgetPackageInfo> = {}): WidgetPackageInfo {
         files_url: null,
         implied: false,
         folder: "",
+        pack: null,
         ...over,
     };
 }

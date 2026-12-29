@@ -9,16 +9,28 @@
  * message sent from the composer before then would go out without them.
  */
 
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { getAttachmentDraft } from "../attachments/attachment-draft";
 import { restoreToComposer } from "../composer-restore";
-import { forgetRefusedSend, refusedSendOf } from "./refused-send";
+import { forgetRefusedSend, oweStartupDocument, refusedSendOf, takeRefusedBeforeReload } from "./refused-send";
 
 export async function restoreRefusedSend(blockId: string): Promise<void> {
     const kept = refusedSendOf(blockId);
     if (!kept) return;
+    oweStartupDocument(blockId);
     forgetRefusedSend(blockId);
     // AgentMux's own document is not the person's to edit and send as theirs.
     if (kept.system) return;
+    await giveBack(blockId, kept);
+}
+
+/** Give a pane back the message it had refused when its window was reloaded: the row that named it is gone. */
+export async function restoreRefusedAfterReload(blockId: string): Promise<void> {
+    const kept = takeRefusedBeforeReload(blockId);
+    if (kept) await giveBack(blockId, kept);
+}
+
+async function giveBack(blockId: string, kept: { text: string; attachments: AttachmentRef[] }): Promise<void> {
     if (kept.attachments.length > 0) await getAttachmentDraft(blockId).restoreRefs(kept.attachments);
     restoreToComposer(blockId, kept.text);
 }

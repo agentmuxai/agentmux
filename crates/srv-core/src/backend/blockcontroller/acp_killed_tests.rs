@@ -22,9 +22,14 @@ struct Pane {
 impl Pane {
     /// A pane with a queued prompt, whose stub runs `then` once the session is open.
     fn started(then: &str) -> Self {
+        Self::named("acp-killed", then)
+    }
+
+    /// The same on a pane of its own, for a test that reads what is kept by pane.
+    fn named(block_id: &str, then: &str) -> Self {
         let broker = Arc::new(mps::Broker::new());
-        let c = AcpController::new("tab".to_string(), "acp-killed".to_string(), Some(Arc::clone(&broker)), None, None, None);
-        c.inner.lock().unwrap().pending_prompt = Some("hello".to_string());
+        let c = AcpController::new("tab".to_string(), block_id.to_string(), Some(Arc::clone(&broker)), None, None, None);
+        c.inner.lock().unwrap().pending_prompt = Some("hello".to_string().into());
         let script = reply(r#"{"protocolVersion":1,"agentCapabilities":{}}"#) + &reply(r#"{"sessionId":"s-stub"}"#) + then;
         let dir = std::env::temp_dir().to_string_lossy().to_string();
         c.spawn_process("sh".to_string(), vec!["-c".to_string(), script], dir, HashMap::new()).expect("the stub starts");
@@ -53,7 +58,7 @@ impl Pane {
 
     fn failures(&self) -> Vec<String> {
         self.broker
-            .read_event_history(mps::EVENT_AGENT_FAILURE, "block:acp-killed", 10)
+            .read_event_history(mps::EVENT_AGENT_FAILURE, &format!("block:{}", self.c.block_id), 10)
             .iter()
             .map(|e| e.data.as_ref().unwrap()["code"].as_str().unwrap().to_string())
             .collect()
@@ -111,4 +116,28 @@ async fn a_stop_in_a_turn_is_no_failure() {
     Controller::stop(&pane.c, true, STATUS_DONE).unwrap();
     pane.over().await;
     assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+}
+
+/// The harness may leave as soon as it is told it is ending, before the kill is asked for: the stop is on record by then,
+/// so its exit is no failure to show, and the turn it cuts off is marked as not finished.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_harness_that_leaves_on_the_exit_notice_is_no_failure() {
+    // The first line it reads is the prompt, the second the notice.
+    let pane = Pane::named("acp-told", "read l; read l; exit 1");
+    pane.working().await;
+    pane.c.tell_harness_it_is_ending();
+    pane.over().await;
+    assert!(pane.failures().is_empty(), "{:?}", pane.failures());
+    assert!(crate::backend::turn_failed::take("acp-told"));
+}
+
+/// A stop is no failure to show, but the turn it cut off did not finish: what follows a reminder must not read it as one
+/// that did nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_in_a_turn_marks_the_turn_as_not_finished() {
+    let pane = Pane::named("acp-stopped-mark", "read l; exec sleep 60");
+    pane.working().await;
+    Controller::stop(&pane.c, true, STATUS_DONE).unwrap();
+    pane.over().await;
+    assert!(crate::backend::turn_failed::take("acp-stopped-mark"));
 }

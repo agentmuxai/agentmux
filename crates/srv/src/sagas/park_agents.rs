@@ -21,7 +21,11 @@ pub(crate) fn enabled(state: &AppState) -> bool {
 
 /// The agent a block belongs to: the instance bound to the block (a block launched from a template
 /// keeps the template's id in `agentId` and binds its agent that way), else the agent `agentId` names.
+/// A pane that names none has none, though the record of the agent that left it may still point here.
 pub(crate) fn agent_of_block(state: &AppState, block_id: &str, block: &Block) -> Option<crate::backend::storage::agents::AgentInstance> {
+    if obj::is_empty_agent_pane(&block.meta) {
+        return None;
+    }
     if let Ok(Some(bound)) = state.mstore.instance_get_by_block_id(block_id) {
         return Some(bound);
     }
@@ -99,7 +103,7 @@ fn record_running_as_desired(state: &AppState, block_id: &str) {
     let running = crate::backend::blockcontroller::get_controller(block_id)
         .is_some_and(|c| c.get_runtime_status().shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
     if running && desired_of(&block).is_none() {
-        set_desired(&state.mstore, block_id, DESIRED_RUNNING);
+        set_desired(state, block_id, DESIRED_RUNNING);
     }
 }
 
@@ -282,6 +286,9 @@ pub(crate) async fn reattach_window_agents(state: &AppState, workspace_id: &str,
 /// Whether `block` belongs to the agent definition `agent_id`: a bound instance decides (a block launched from a
 /// template keeps the template's id in `agentId`), else the block's own `agentId`/`agent:id` matches.
 fn block_belongs_to(state: &AppState, block: &Block, agent_id: &str) -> bool {
+    if obj::is_empty_agent_pane(&block.meta) {
+        return false;
+    }
     if let Ok(Some(bound)) = state.mstore.instance_get_by_block_id(&block.oid) {
         return bound.id == agent_id;
     }
@@ -291,6 +298,24 @@ fn block_belongs_to(state: &AppState, block: &Block, agent_id: &str) -> bool {
 /// `block_ids` without the parked ones: what the close still stops and deletes.
 pub(crate) fn not_parked(block_ids: &[String], parked: &[String]) -> Vec<String> {
     block_ids.iter().filter(|b| !parked.contains(b)).cloned().collect()
+}
+
+/// The agent `block_id` belongs to now: the one it names, else the one bound to it (a pane launched from a template
+/// names the template). The name comes first: a pane just switched to another agent still has the old one's launch
+/// bound to it until the new one starts.
+pub(crate) fn agent_now(state: &AppState, block_id: &str) -> Option<String> {
+    let block = state.mstore.get::<Block>(block_id).ok().flatten()?;
+    if obj::is_empty_agent_pane(&block.meta) {
+        return None;
+    }
+    let named = obj::block_meta_agent_id(&block.meta).and_then(|id| state.mstore.instance_get(id).ok().flatten());
+    named.or_else(|| agent_of_block(state, block_id, &block)).map(|agent| agent.id)
+}
+
+/// [`forget_agent_names`] for the names no live block holds: another block of the agent keeps its registry files.
+pub(crate) fn forget_unheld_names(state: &AppState, names: &[String]) {
+    let gone: Vec<String> = names.iter().filter(|name| !state.reactive_handler.has_live_name(name)).cloned().collect();
+    forget_agent_names(state, &gone);
 }
 
 /// Drop `names` from the local reactive registry, the shared host registry and the cloud relay subscription. A name

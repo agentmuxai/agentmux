@@ -46,7 +46,7 @@ vi.mock("@/app/store/focusManager", () => ({
 import { paneHeldByDrag } from "@/app/block/pane-body-hold";
 import { LayoutModel } from "@/layout/lib/layoutModel";
 import { newLayoutNode } from "@/layout/lib/layoutNode";
-import { FlexDirection, type LayoutNode } from "@/layout/lib/types";
+import { FlexDirection, LayoutTreeActionType, type LayoutNode, type LayoutTreeDeleteNodeAction } from "@/layout/lib/types";
 
 const undo: (() => void)[] = [];
 
@@ -150,5 +150,20 @@ describe("the body holds of a border drag", () => {
         vi.advanceTimersByTime(40);
         expect(model.splitterHeldNodeIds()).toBeNull();
         expect(holding.size).toBe(0);
+    });
+});
+
+describe("a pane that goes while its border is dragged", () => {
+    it("is released without a throw, resizes nothing and leaves the window not resizing", () => {
+        const { model, handles } = rowOf(["A", "B", "C"]);
+        model.onResizeMove(handles[0], handles[0].centerPx + 40, 100);
+        vi.advanceTimersByTime(40);
+        model.treeReducer({ type: LayoutTreeActionType.DeleteNode, nodeId: model.treeState.rootNode.children![1].id } as LayoutTreeDeleteNodeAction);
+        const sizes = () => model.treeState.rootNode.children!.map((c) => c.size);
+        const before = sizes();
+        expect(() => model.onResizeEnd()).not.toThrow();
+        vi.advanceTimersByTime(40);
+        expect(model.isSplitterDragging()).toBe(false);
+        expect(sizes()).toEqual(before);
     });
 });

@@ -13,6 +13,7 @@ import { paneZoom } from "@/app/store/pane-zoom-local";
 import { selectTrace } from "@/app/util/select-trace";
 import { createFrameMemo } from "@/util/frame-memo";
 import { getLayoutModelForTabById } from "@/layout/lib/layoutModelHooks";
+import { Tag } from "@/app/element/ui";
 import type { AgentRuntime } from "@/types/rpc/AgentRuntime";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
 import { phaseToDisplayStatus } from "./swarm-display-status";
@@ -26,6 +27,7 @@ import { LOCAL_PART_ID, localPartLabel, partsByOrigin } from "./swarm-origin-par
 import { stableAgentTree } from "./swarm-node-identity";
 import { NeedsNewerNotes } from "./swarm-needs-newer";
 import { remoteChip, remoteRows, remoteSections, type RemoteRow } from "./swarm-remote";
+import { stableRemoteRows } from "./swarm-remote-identity";
 import { agentsWithoutRow } from "./swarm-runtime";
 import { openAgentInActiveTab, sharedAgentRuntime, startAgent } from "@/app/store/agent-runtime-live";
 import { SwarmGroupByControl, SwarmSeatList, useSwarmSeats } from "./swarm-seats";
@@ -135,7 +137,11 @@ export function useSwarmAgents(model: SwarmViewModel, ctx: PaneTabHostContext): 
     });
     const rowsByKey = createMemo(() => new Map(keyedRows()));
     const clearableCount = createMemo(() => collectClearableRows(tree()).length);
-    const remote = createMemo(() => remoteRows(remoteSections(model.otherInstancesAtom())));
+    // Like the listing: a pane nobody can see keeps its last rows, and a row that shows the same keeps its object.
+    const remote = createMemo<RemoteRow[]>((last) => {
+        if (ctx.visibility() !== "active" || attention() === "away") return last;
+        return stableRemoteRows(last, remoteRows(remoteSections(model.otherInstancesAtom())));
+    }, []);
     const remoteByKey = createMemo(
         () => new Map(remote().map((r) => [remoteAgentKey(r.section, r.agent), r] as const))
     );
@@ -181,6 +187,7 @@ function OriginPart(props: {
                 <div class="swarm-origin-heading" role="heading" aria-level={2} data-origin={props.id}>
                     <span class="swarm-origin-heading__label">{props.part?.label}</span>
                     <span class="swarm-origin-heading__count">{props.part?.keys.length}</span>
+                    <For each={props.part?.tags}>{(tag) => <Tag size="xs">{tag}</Tag>}</For>
                 </div>
             </Show>
             <SwarmSeatList seats={props.seats} order={() => props.part?.keys ?? []}>
@@ -190,7 +197,7 @@ function OriginPart(props: {
                     rowsByKey().has(key) ? (
                         <AgentRowHost rowKey={key} rows={rowsByKey} focusedBlockId={props.focusedBlockId} model={props.model} />
                     ) : remoteByKey().has(key) ? (
-                        <RemoteAgentRowHost rowKey={key} rows={remoteByKey} model={props.model} />
+                        <RemoteAgentRowHost rowKey={key} rows={remoteByKey} model={props.model} underHeading={props.labelled} />
                     ) : null
                 }
             </SwarmSeatList>

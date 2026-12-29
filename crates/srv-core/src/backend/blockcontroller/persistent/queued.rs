@@ -5,8 +5,9 @@
 //! them to the process: the human path's queue around a spawn
 //! ([`QueuedMessage`]) and the deliveries waiting for the process to take a
 //! write ([`Deferred`]). Each carries where the message came from, for the
-//! record written when it is delivered.
+//! record written when it is delivered. [`QueueDrainClaim`] says who may empty the first.
 
+use super::PersistentInner;
 use crate::backend::message_origin::RecordOrigin;
 
 /// A single entry in `pending_send_messages`: the formatted stdin JSON
@@ -99,6 +100,25 @@ impl From<String> for Deferred {
             ),
             expires_at_ms: None,
             notes: Vec::new(),
+        }
+    }
+}
+
+/// Which exclusivity claim a queue-drain task runs under — the spawn
+/// claim (`spawning_in_progress`, the post-spawn drain) or the retry
+/// flush claim (`drain_claim`, issue #2367). The task must release
+/// exactly the claim its initiator took, and nothing else.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum QueueDrainClaim {
+    SpawnClaim,
+    RetryFlush,
+}
+
+impl QueueDrainClaim {
+    pub(super) fn release(self, inner: &mut PersistentInner) {
+        match self {
+            QueueDrainClaim::SpawnClaim => inner.spawning_in_progress = false,
+            QueueDrainClaim::RetryFlush => inner.drain_claim = false,
         }
     }
 }

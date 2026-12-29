@@ -73,17 +73,16 @@ describe("what the nodes list", () => {
 
 describe("when the nodes list their tasks", () => {
     it("does when the fitted map with the lines is read at the least scale or more", () => {
-        expect(showTaskLines(TASK_LINES_MIN_K, false, 0.3)).toBe(true);
-        expect(showTaskLines(1.2, false, 0.3)).toBe(true);
+        expect(showTaskLines(true, false, 0.3)).toBe(true);
     });
 
     it("does not in a busy map's fitted view, which says only how many", () => {
-        expect(showTaskLines(0.6, false, 0.6)).toBe(false);
-        expect(showTaskLines(0.6, false, 1.5)).toBe(false);
+        expect(showTaskLines(false, false, 0.6)).toBe(false);
+        expect(showTaskLines(false, false, 1.5)).toBe(false);
     });
 
     it("does once the person has zoomed in to the least scale, and stops when they zoom out", () => {
-        expect(showTaskLines(0.6, true, TASK_LINES_MIN_K)).toBe(true);
-        expect(showTaskLines(0.6, true, TASK_LINES_MIN_K - 0.01)).toBe(false);
+        expect(showTaskLines(false, true, TASK_LINES_MIN_K)).toBe(true);
+        expect(showTaskLines(false, true, TASK_LINES_MIN_K - 0.01)).toBe(false);
     });
 });

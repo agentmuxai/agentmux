@@ -76,10 +76,10 @@ fn an_archive_is_sent_in_chunks_of_the_size_the_destination_expects() {
 fn a_move_that_stopped_is_remembered_so_it_can_be_resumed() {
     let uid = uuid::Uuid::new_v4().to_string();
     assert!(read_journal(&uid).is_none());
-    let journal = Journal { move_id: "m".into(), attempt: 2, host: "narko".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()], runtime: "native".into() };
+    let journal = Journal { move_id: "m".into(), attempt: 2, host: "niche".into(), file: PathBuf::from("a.abf"), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec!["memory: 1 files".into()], runtime: "native".into() };
     write_journal(&uid, &journal).unwrap();
     let back = read_journal(&uid).unwrap();
-    assert_eq!((back.move_id.as_str(), back.attempt, back.host.as_str()), ("m", 2, "narko"));
+    assert_eq!((back.move_id.as_str(), back.attempt, back.host.as_str()), ("m", 2, "niche"));
     std::fs::remove_file(journal_path(&uid)).unwrap();
 }
 
@@ -153,6 +153,13 @@ fn a_move_that_stopped_is_ended_at_the_destination_before_the_agent_is_brought_b
     let src = include_str!("agent_move.rs");
     assert!(src.contains("did not confirm the move ended"), "an unconfirmed end keeps the agent handed over");
     assert!(src.contains("did not answer where the move stands; nothing was changed"), "a resume that cannot read the destination's state changes nothing");
+}
+
+#[test]
+fn a_resumed_move_refused_for_its_saved_route_says_to_resume() {
+    // At the offer the agent is already handed over, so what is left to do after picking a model is the resume.
+    let src = include_str!("agent_move.rs");
+    assert!(src.contains(r#"route_to_copy(state, &target, "resume the move").map_err(stopped)"#), "the refusal at the offer names the resume");
 }
 
 #[test]
@@ -324,10 +331,10 @@ fn keep_a_move(state: &AppState, journals: &Path, archives: &Path, who: &AgentDe
     std::fs::create_dir_all(archives).unwrap();
     let file = archives.join(name);
     std::fs::write(&file, b"archive").unwrap();
-    let journal = Journal { move_id: "m".into(), attempt: 1, host: "narko".into(), file: file.clone(), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec![], runtime: "native".into() };
+    let journal = Journal { move_id: "m".into(), attempt: 1, host: "niche".into(), file: file.clone(), manifest_hash: "h".into(), dest_install: "i".into(), contents: vec![], runtime: "native".into() };
     std::fs::write(journals.join(format!("{}.json", who.id)), serde_json::to_vec(&journal).unwrap()).unwrap();
     if let Some(hash) = mark {
-        let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "narko".into(), at_ms: 1, manifest_hash: hash.into() };
+        let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "niche".into(), at_ms: 1, manifest_hash: hash.into() };
         state.mstore.agent_handover_set(&who.id, Some(&mark)).unwrap();
     }
     file
@@ -358,6 +365,22 @@ async fn at_a_start_only_the_archives_of_moves_still_waiting_for_a_resume_are_ke
     assert!(journals.join("notes.txt").is_file(), "what is not a journal is left alone");
     // A second start finds nothing more to remove.
     assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
+}
+
+#[tokio::test]
+async fn a_start_where_the_shared_definitions_did_not_open_removes_nothing() {
+    // No definition store attached, as after a failed open: no hand-over mark can be read, so no move is known to be over.
+    let state = test_state();
+    let data = tempfile::tempdir().unwrap();
+    let (journals, archives) = (data.path().join("move-journals"), data.path().join("move-archives"));
+    let waiting = agent(&state, "Sweep-unopened");
+    let file = keep_a_move(&state, &journals, &archives, &waiting, "unopened.abf", None);
+    let unlisted = archives.join("unlisted.abf");
+    std::fs::write(&unlisted, b"archive").unwrap();
+
+    assert_eq!(sweep_in(&state.mstore, &journals, &archives, &|| false), 0);
+    assert!(file.is_file() && journals.join(format!("{}.json", waiting.id)).is_file(), "the stopped move can still be resumed");
+    assert!(unlisted.is_file(), "an archive is not judged without the definitions either");
 }
 
 #[tokio::test]
@@ -428,14 +451,14 @@ async fn a_hand_over_to_a_computer_with_no_journal_is_not_brought_back_without_f
     let lead = agent(&state, "Lost-lead");
     let worker = agent(&state, "Lost-worker");
     state.mstore.agent_seat_set(&worker.id, Some(&AgentSeat { role: "worker".into(), lead: Some(lead.id.clone()), ..AgentSeat::default() })).unwrap();
-    let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "charlie".into(), at_ms: 1, manifest_hash: "h".into() };
+    let mark = crate::registry::Handover { state: Handover::HANDED_OVER.to_string(), to: "chamber".into(), at_ms: 1, manifest_hash: "h".into() };
     state.mstore.agent_handover_set(&worker.id, Some(&mark)).unwrap();
     assert!(read_journal(&worker.id).is_none());
     let actor = actor_of(&state, Some(&Caller::Agent { uid: lead.id.clone() }), "bring_back").ok().unwrap();
     let req = |force: bool| -> crate::server::app_api::agent_handover::HandoverRequest { serde_json::from_value(json!({ "agent": worker.slug, "force": force })).unwrap() };
     let refused = release_kept_move(&state, &actor, &req(false)).await.unwrap_err();
     assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.message);
-    assert!(refused.message.contains("charlie") && refused.message.contains("force"), "{}", refused.message);
+    assert!(refused.message.contains("chamber") && refused.message.contains("force"), "{}", refused.message);
     // With force, or for a hand-over to a file, there is nothing to ask and it goes on.
     let ok = release_kept_move(&state, &actor, &req(true)).await;
     assert!(ok.is_ok(), "{ok:?}");
@@ -465,4 +488,70 @@ async fn the_audit_names_the_person_for_what_they_did_with_the_leader_as_through
         assert_eq!(row.source_agent.as_deref(), Some("you"), "{row:?}");
         assert!(row.reason.as_deref().unwrap_or("").starts_with(&format!("the person, through {} ", lead.slug)), "{row:?}");
     }
+}
+
+#[test]
+fn every_export_warning_reaches_the_person_who_decides_and_the_answer() {
+    let cut = "memory file notes.md could not be read and was left out: access denied";
+    let contents = contents_of(&json!({ "memory_files": 1, "sessions": 1, "warnings": [cut] }));
+    assert!(contents.iter().any(|line| line.contains("notes.md")), "the offer names it: {contents:?}");
+
+    let answer = warnings_of(&contents, &json!({ "warnings": ["one session was opened read-only"] }));
+    assert_eq!(answer, vec![json!(cut), json!("one session was opened read-only")]);
+
+    let many: Vec<String> = (0..25).map(|i| format!("memory file {i}.md was cut")).collect();
+    let contents = contents_of(&json!({ "warnings": many }));
+    assert_eq!(contents.last().map(String::as_str), Some("note: and 5 more things were cut or left out"));
+}
+
+#[tokio::test]
+async fn a_move_goes_on_when_its_caller_stops_waiting() {
+    let (done, finished) = tokio::sync::oneshot::channel();
+    let work = async move {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let _ = done.send(());
+        Ok(json!({}))
+    };
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(5), to_completion(work)).await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), finished).await.expect("still running").expect("it finished");
+}
+
+/// An agent with no provider of its own runs on its bundle's: the offer names that harness, in itself and in the model route,
+/// so the destination keeps the route.
+#[tokio::test]
+async fn the_offer_names_the_harness_an_agent_without_its_own_provider_runs_on() {
+    let (state, _dir) = seated_state();
+    state
+        .id_store
+        .bundle_upsert(&crate::backend::storage::store::Bundle {
+            id: "b-offer".into(),
+            name: "b-offer".into(),
+            description: String::new(),
+            is_blank: false,
+            is_global: false,
+            provider: "claude".into(),
+            model: String::new(),
+            instructions: String::new(),
+            instructions_by_provider: "{}".into(),
+            context_files: "[]".into(),
+            mcp_servers: "[]".into(),
+            skills: "[]".into(),
+            sort_order: 0,
+            created_at: 0,
+            updated_at: 0,
+            is_system: false,
+        })
+        .unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut def = test_agent_def(&id, "Bundled", "", "host", 1, "");
+    def.memory_id = "b-offer".into();
+    state.mstore.agent_def_insert(&mut def).unwrap();
+    let def = state.mstore.agent_def_get(&id).unwrap().unwrap();
+    assert!(def.provider.is_empty(), "the agent has no provider of its own: {:?}", def.provider);
+    let saved = crate::backend::model_gateway::launch::set_choice(&state.mstore, &id, "claude", "openrouter", "deepseek/deepseek-v4.1-flash-1017").unwrap();
+
+    let (harness, route) = offered_harness(&state, &def, crate::backend::model_gateway::launch::choice_of(&state.mstore, &id));
+    assert_eq!(harness, "claude");
+    let route = route.expect("the picked route is offered");
+    assert_eq!((route.harness, route.route, route.model), ("claude".to_string(), saved.route, saved.model));
 }

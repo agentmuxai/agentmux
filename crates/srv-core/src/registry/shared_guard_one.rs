@@ -76,6 +76,18 @@ mod tests {
     }
 
     #[test]
+    fn a_headless_start_does_not_take_its_own_data_copy_for_a_desktop_app() {
+        use crate::registry::shared_guard::counts_as_headless;
+        let root = tempfile::tempdir().unwrap();
+        let dir = writers_dir(root.path());
+        // `migrate --prepare` is no server of either kind by itself; a Headless says it runs it for a Headless.
+        register(&dir, &writer(10, counts_as_headless(false, Some(std::ffi::OsStr::new("1"))))).unwrap();
+        assert_eq!(other_kind(&dir, &writer(30, true), &all_alive), None, "a Headless starts beside it");
+        register(&dir, &writer(20, counts_as_headless(false, None))).unwrap();
+        assert_eq!(other_kind(&dir, &writer(30, true), &all_alive).map(|w| w.pid), Some(20), "a desktop's copy is a desktop's");
+    }
+
+    #[test]
     fn a_server_of_the_same_kind_and_a_process_that_is_gone_do_not_count() {
         let root = tempfile::tempdir().unwrap();
         let dir = writers_dir(root.path());

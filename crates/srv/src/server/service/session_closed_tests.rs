@@ -36,7 +36,7 @@ pub(super) async fn open_window(state: &AppState, label: &str, cold_start: bool)
 
 /// A window the tray opens: it asks to restore; `another_opening` when the
 /// host has another window still opening beside it.
-async fn open_tray_window(state: &AppState, label: &str, another_opening: bool) -> Window {
+pub(super) async fn open_tray_window(state: &AppState, label: &str, another_opening: bool) -> Window {
     let args = vec![Value::Null, json!(""), json!(label), json!(true), Value::Null, Value::Null, Value::Null, json!(another_opening)];
     let ret = rpc(state, "CreateWindow", args).await;
     assert!(ret.success, "CreateWindow failed: {:?}", ret.error);

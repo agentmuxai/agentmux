@@ -73,6 +73,9 @@ export function runCommand(line: string, saved: Record<string, string> = {}): st
 
 const crlf = (text: string) => text.replace(/\r?\n/g, "\r\n");
 
+/** The shell's fixed text. */
+export const shellText = () => [GREETING, FILES, HELP];
+
 export function newShell(): ShellState {
     return { out: crlf(GREETING) + PROMPT, line: "", history: [], at: 0 };
 }

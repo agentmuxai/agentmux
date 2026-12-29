@@ -17,6 +17,7 @@ use crate::backend::attachments::{self, prompt};
 use crate::backend::reactive::sanitize::quote_in_jekt;
 use crate::backend::reactive::types::{FilesDelivery, InjectionRequest};
 use super::agent_handlers::turn_steps::rehome_for_container;
+use super::lan_retry::{self, Reach};
 use std::sync::Arc;
 
 /// Why a request's files can't be accepted at all, before anything is
@@ -475,19 +476,22 @@ async fn transfer_parts(svc: &attachments::Service, req: &InjectionRequest) -> R
 }
 
 /// Whether the LAN peer at `url` takes files for `target`: its agent answer
-/// lists the feature (spec §3.4). `None` when the question went unanswered
+/// lists the feature (spec §3.4). `Err` when the question went unanswered
 /// (unreachable, an error status, a body that isn't JSON), which says
-/// nothing about the peer's build.
-pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Option<bool> {
-    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.ok()?;
+/// nothing about the peer's build; it is `Gone` when nothing was taken there (`lan_retry`).
+pub(crate) async fn peer_accepts_files(client: &reqwest::Client, url: &str, auth_key: &str, target: &str) -> Result<bool, Reach> {
+    crate::backend::lan::envelope_send::may_send(url, crate::backend::lan::gate::Surface::Lookup).await.map_err(|_| Reach::Known)?;
     let mut get = client.get(format!("{url}/agentmux/reactive/agent")).query(&[("id", target)]);
     if !auth_key.is_empty() {
         get = get.header(agentmux_common::AUTH_KEY_HEADER, auth_key);
     }
     let get = crate::backend::lan::envelope_send::attach(get, url);
-    let resp = get.send().await.ok().filter(|r| r.status().is_success())?;
-    let body = resp.json::<serde_json::Value>().await.ok()?;
-    Some(
+    let resp = get.send().await.map_err(|e| lan_retry::reach_of_unanswered_question(&e))?;
+    if !resp.status().is_success() {
+        return Err(if resp.status() == reqwest::StatusCode::UNAUTHORIZED { Reach::Gone } else { Reach::Known });
+    }
+    let body = resp.json::<serde_json::Value>().await.map_err(|e| lan_retry::reach_of_unanswered_question(&e))?;
+    Ok(
         body.get("jekt_features")
             .and_then(|f| f.as_array())
             .is_some_and(|f| f.iter().any(|v| v.as_str() == Some(jekt_files::FEATURE))),
@@ -574,7 +578,7 @@ async fn read_request_with_head<R: tokio::io::AsyncRead + Unpin>(reader: &mut R)
     Ok((req, head))
 }
 
-async fn receive<R: tokio::io::AsyncRead + Unpin>(
+pub(super) async fn receive<R: tokio::io::AsyncRead + Unpin>(
     state: &super::AppState,
     auth_via: super::ReactiveAuthVia,
     caller_uid: &str,
@@ -591,6 +595,7 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
     verify_reagent_signature(&mut req, agentmux_common::time::now_secs());
     verify_lan_signature(state, &mut req).await;
     if let Err(answer) = super::lan_gate::jekt::late(state, auth_via, &mut req).await { return answer; }
+    moved_sender::settle(state, auth_via, &mut req);
     verify_cross_channel_signature(state, &mut req);
     let mut replay = replay::reserve(&mut req, agentmux_common::time::now_secs());
     req.route_unsigned_target();
@@ -613,16 +618,11 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
         return serde_json::json!({ "success": false, "error": format!("agent not found: {target}") });
     }
     let withheld = withheld_reason(&req).is_some();
-    // Signed out or out of quota until a known reset (SPEC_UNRESPONSIVE_AGENTS_2026_10_23.md §5): a
-    // verified sender's message waits for it, files and all (they are read below, then both are held for
-    // up to 24 h); any other is refused before a byte is read, as `reactive::deliver` refuses it.
-    let mut waits_for = None;
-    if let Some(unavailable) = super::jekt_hold::local_target_unavailable(state, &target).await {
-        if !super::jekt_hold::peer_files_wait(&req, withheld) {
-            return super::jekt_hold::hold_for_unavailable(state, auth_via, &req, &unavailable, &mut replay).await;
-        }
-        waits_for = Some(unavailable);
-    }
+    // An agent that can't work now, or one the message is no reason to start: answered or held (`jekt_hold`).
+    let waits_for = match super::jekt_hold::before_files_are_read(state, auth_via, &req, withheld, &mut replay).await {
+        Ok(unavailable) => unavailable,
+        Err(answer) => return answer,
+    };
     // Files over the LAN come only from a verified sender (spec §4.3): refuse
     // the rest before reading a byte, rather than drain what anyone holding
     // the broadcast LAN key chose to upload.
@@ -648,10 +648,7 @@ async fn receive<R: tokio::io::AsyncRead + Unpin>(
         }
         Ok(Ok(())) => {}
     }
-    if let Some(unavailable) = waits_for {
-        // The files that arrived whole are in the store, which keeps them for the hold; the replay
-        // builds what the agent is given for them (`prepare`), and says so for any that didn't arrive.
-        let answer = super::jekt_hold::hold_for_unavailable(state, auth_via, &req, &unavailable, &mut replay).await;
+    if let Some(answer) = super::jekt_hold::hold_received_files(state, auth_via, &req, waits_for.as_ref(), &mut replay).await {
         if claimed && answer.get("held").and_then(|h| h.as_bool()) != Some(true) {
             release(&msgid);
         }
@@ -813,18 +810,20 @@ pub(crate) async fn lan_peer_takes(
     auth_key: &str,
     too_old: &mut bool,
     candidate_seen: &mut bool,
+    reach: &mut Reach,
 ) -> Result<bool, serde_json::Value> {
     let Some(files) = req.files.as_deref() else {
         return Ok(true);
     };
     match peer_accepts_files(client, url, auth_key, &req.target_agent).await {
-        Some(true) => {}
-        Some(false) => {
+        Ok(true) => {}
+        Ok(false) => {
             *too_old = true;
             return Ok(false);
         }
-        None => {
+        Err(why) => {
             *candidate_seen = true;
+            *reach = why;
             return Ok(false);
         }
     }
@@ -912,6 +911,14 @@ pub(crate) fn with_count(mut answer: serde_json::Value, req: &InjectionRequest) 
 #[cfg(test)]
 #[path = "jekt_wan_check_tests.rs"]
 mod wan_check_tests;
+
+#[cfg(test)]
+#[path = "jekt_files_start_tests.rs"]
+mod start_tests;
+
+#[cfg(test)]
+#[path = "jekt_files_after_start_tests.rs"]
+mod after_start_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1327,7 +1334,7 @@ mod tests {
         let req = req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "host");
         let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build().unwrap();
         let (mut too_old, mut seen) = (false, false);
-        let takes = lan_peer_takes(&client, &req, "http://127.0.0.1:1", "", &mut too_old, &mut seen).await;
+        let takes = lan_peer_takes(&client, &req, "http://127.0.0.1:1", "", &mut too_old, &mut seen, &mut Reach::Known).await;
         assert_eq!(takes.ok(), Some(false));
         assert!(!too_old && seen, "a peer that didn't answer may still be up to date");
     }

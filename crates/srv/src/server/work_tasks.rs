@@ -25,9 +25,13 @@ use serde_json::{json, Value};
 use agentmux_common::time::now_ms;
 
 use crate::backend::kanban::prs::{link_if_from, pr_in_text};
+use crate::backend::storage::work_prs::{already_linked, gives_way};
 use crate::backend::reactive::types::AgentRegistration;
+use crate::backend::storage::store::Store;
+use crate::backend::storage::work_done::{Answer, Judged};
 use crate::backend::storage::work_board::{requested, BoardTask, CardUpdate, ChecklistItem, NewCard, WorkEvent};
 use crate::backend::storage::work_queue::{work_state, ClaimFilter, WorkItem};
+use crate::backend::work_facts::live_phrase;
 
 use super::caller::Caller;
 use super::AppState;
@@ -230,18 +234,39 @@ pub(super) struct Filing {
     pub review: Option<bool>,
 }
 
+/// The repository stored on a card. A filing that names none stores none: the filer's checkout is the
+/// filer's, and in a fork it is the fork, so the task's own pull request would read as another repository's.
+pub(super) fn stored_repo(named: Option<&str>) -> String {
+    named.map(str::trim).filter(|r| !r.is_empty()).unwrap_or("").to_string()
+}
+
+/// The repository a privacy notice warns about. A named one, otherwise the filer's checkout when the
+/// filing is local. That checkout is not stored on the card.
+pub(super) fn notice_repo(stored: &str, remote: bool, filer_checkout: &str) -> String {
+    let stored = stored.trim();
+    if remote || !stored.is_empty() { stored.to_string() } else { filer_checkout.to_string() }
+}
+
+/// `notice_repo` for a card already built. The filer's checkout is read only when the card stored none.
+pub(super) async fn repo_for_notice(state: &AppState, caller: Option<&Caller>, stored: &str, remote: bool) -> String {
+    let checkout = if remote || !stored.is_empty() {
+        String::new()
+    } else {
+        repo_of(state, caller_reg(state, caller).as_ref()).await.0
+    };
+    notice_repo(stored, remote, &checkout)
+}
+
 /// The card of a task about to be enqueued: who asked, the repository, the
 /// filer. Worked out before the row exists, so nothing awaits between the
 /// row and its card (`file_card`).
-pub(super) async fn prepare_card(state: &AppState, caller: Option<&Caller>, created_by: &str, f: Filing) -> NewCard {
+pub(super) fn prepare_card(state: &AppState, caller: Option<&Caller>, created_by: &str, f: Filing) -> NewCard {
     let reg = caller_reg(state, caller);
     let (requested_by, kind, request_text) = provenance(state, reg.as_ref());
     // Not the branch the filer is on: that is its current work's, not this
     // task's. The task's branch comes from the PR it opens (kanban::on_new_prs).
-    let repo = match f.repo.filter(|r| !r.trim().is_empty()) {
-        Some(r) => r.trim().to_string(),
-        None => repo_of(state, reg.as_ref()).await.0,
-    };
+    // Not the filer's checkout either (`stored_repo`).
+    let repo = stored_repo(f.repo.as_deref());
     let filer = reg.as_ref().map(|r| r.agent_id.clone()).unwrap_or_else(|| created_by.to_string());
     NewCard {
         board: f.board,
@@ -343,9 +368,15 @@ fn renews_lease(item: &WorkItem, unavailable: Option<&crate::backend::agent_stat
     decide(&status, Intent::Lease { aimed_at_agent, now_ms }, || false) == Decision::Renew
 }
 
+/// Whether a holder still has its claims: its process runs, or its status line says it is waiting and the time it named
+/// (`quiet_until`) has not ended. Waiting on long work is not dropping it.
+fn holds_on(running: bool, quiet_until: Option<u64>, now_ms: i64) -> bool {
+    running || quiet_until.is_some_and(|until| until > u64::try_from(now_ms).unwrap_or(0))
+}
+
 /// Keep the leases of claims whose holder is alive, so a long tool call or a
 /// model that never calls `heartbeat` doesn't lose its task (§6.8). A holder
-/// is alive while it is registered and its process runs; one that is out of
+/// is alive while it is registered and its process runs or it said it is waiting ([`holds_on`]); one that is out of
 /// quota or signed out is alive but may let go of a task nobody in particular
 /// owns (`renews_lease`). Run before the reap.
 pub(super) fn extend_live_leases(state: &AppState, now: i64) {
@@ -360,8 +391,10 @@ pub(super) fn extend_live_leases(state: &AppState, now: i64) {
                 || (item.claimed_by_uid.is_empty() && r.agent_id == item.claimed_by)
         });
         let alive = holder.is_some_and(|r| {
-            crate::backend::blockcontroller::get_block_controller_status(&r.block_id)
-                .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING)
+            let running = crate::backend::blockcontroller::get_block_controller_status(&r.block_id)
+                .is_some_and(|s| s.shellprocstatus == crate::backend::blockcontroller::STATUS_RUNNING);
+            let pane = state.mstore.get::<crate::backend::obj::Block>(&r.block_id).ok().flatten();
+            holds_on(running, pane.and_then(|b| live_phrase::waiting_until(&b.meta)), now)
         });
         if alive {
             let unavailable = holder.and_then(|r| {
@@ -371,6 +404,34 @@ pub(super) fn extend_live_leases(state: &AppState, now: i64) {
                 let _ = state.work_store.work_extend_lease(&item.id, item.attempts, now, LEASE_MS);
             }
         }
+    }
+}
+
+/// How often each srv renews the leases of the holders it runs. Other instances on the computer can share the store;
+/// they know nothing of these holders, and whichever of them claims next reaps a lease that has run out.
+const RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(40);
+/// How long every claim is kept when srv starts, while its agents are still being resumed one after another.
+const START_GRACE_MS: i64 = 10 * 60 * 1000;
+
+/// Keep claims alive on a timer, not only when a claim is about to reap. Called once, when srv starts.
+pub(crate) fn keep_leases(state: &AppState) {
+    hold_claims_over_a_start(state, now_ms());
+    let state = state.clone();
+    tokio::spawn(async move {
+        let mut every = tokio::time::interval(RENEW_EVERY);
+        loop {
+            every.tick().await;
+            let state = state.clone();
+            let _ = tokio::task::spawn_blocking(move || extend_live_leases(&state, now_ms())).await;
+        }
+    });
+}
+
+/// Every claim, also one that ran out while nothing was running: its holder is not back yet.
+fn hold_claims_over_a_start(state: &AppState, now: i64) {
+    let Ok(claimed) = state.work_store.work_claimed_all() else { return };
+    for item in claimed {
+        let _ = state.work_store.work_extend_lease(&item.id, item.attempts, now, START_GRACE_MS);
     }
 }
 
@@ -418,6 +479,9 @@ pub(super) struct UpdateRequest {
     /// Why it is handed in without media.
     #[serde(default)]
     pub no_media_reason: Option<String>,
+    /// `submit`: how each "done means" point was met. Absent from a caller that knows nothing of points.
+    #[serde(default)]
+    pub done: Option<Vec<crate::backend::storage::work_done::Answer>>,
 }
 
 /// The attempt of a call only a holder can make (`ask`, `submit`).
@@ -462,6 +526,8 @@ fn card_update(req: &UpdateRequest) -> CardUpdate {
         branch: one(&req.branch),
         pr_url: one(&req.pr_url),
         pr_source: None,
+        pr_by: None,
+        pr_by_keep: false,
         doc: one(&req.doc),
     }
 }
@@ -504,6 +570,58 @@ fn owns_expired(state: &AppState, id: &str, agent_id: &str, uid: &str, attempt: 
         .unwrap_or(false)
 }
 
+fn card_repo_of(state: &AppState, id: &str) -> String {
+    state.work_store.work_board_get(id).ok().flatten().map(|t| t.card.repo).unwrap_or_default()
+}
+
+/// The caller's checkout, read only for a bare number on a card that names no repository.
+async fn checkout_for_bare(state: &AppState, caller: Option<&Caller>, card_repo: &str, bare: bool) -> String {
+    if !bare || !card_repo.trim().is_empty() {
+        return String::new();
+    }
+    repo_of(state, caller_reg(state, caller).as_ref()).await.0
+}
+
+/// A bare `links.pr` on a card that stores no repository becomes an address in the caller's checkout.
+/// That checkout is not written on the card. A bare number that names no GitHub repository is refused,
+/// and nothing is written.
+async fn rewrite_pr(
+    state: &AppState,
+    caller: Option<&Caller>,
+    id: &str,
+    u: &mut CardUpdate,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let Some(pr) = u.pr_url.clone() else { return Ok(()) };
+    let card_repo = card_repo_of(state, id);
+    let bare = crate::backend::storage::work_card_prs::bare_pr_number(&pr);
+    let checkout = checkout_for_bare(state, caller, &card_repo, bare).await;
+    match crate::backend::storage::work_card_prs::address_for_card(&pr, &card_repo, &checkout) {
+        Ok(addr) => {
+            u.pr_url = Some(addr);
+            Ok(())
+        }
+        Err(()) => {
+            Err((StatusCode::BAD_REQUEST, Json(json!({ "error": "links.pr is not a pull request address" }))))
+        }
+    }
+}
+
+/// `links.unpr` as a pull request. A bare number is read in the card's repository, or in the caller's
+/// checkout when the card names none.
+async fn resolve_unpr(
+    state: &AppState,
+    caller: Option<&Caller>,
+    id: &str,
+    addr: &str,
+) -> Result<(String, u64), (StatusCode, Json<Value>)> {
+    let card_repo = card_repo_of(state, id);
+    let bare = crate::backend::storage::work_card_prs::bare_pr_number(addr);
+    let checkout = checkout_for_bare(state, caller, &card_repo, bare).await;
+    crate::backend::storage::work_card_prs::parse_pr_for_card(addr, &card_repo, &checkout).ok_or_else(|| {
+        (StatusCode::BAD_REQUEST, Json(json!({ "error": "links.unpr is not a pull request address" })))
+    })
+}
+
 /// `POST /agentmux/work/:id/update`: a progress note, a checklist, links. Also
 /// a heartbeat.
 pub(super) async fn handle_work_update(
@@ -517,7 +635,7 @@ pub(super) async fn handle_work_update(
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": why })));
     }
     let id = resolve_id(&state, &id);
-    let Some(attempt) = req.attempt else { return annotate(&state, caller, &id, &req) };
+    let Some(attempt) = req.attempt else { return annotate(&state, caller, &id, &req).await };
     let Ok(Some(item)) = state.work_store.work_queue_get(&id) else { return conflict() };
     if !holds(&item, &req.agent_id, holder_uid(caller), attempt) {
         return conflict();
@@ -525,16 +643,21 @@ pub(super) async fn handle_work_update(
     if let Some(why) = doc_problem(&req) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": why })));
     }
-    // The address to take off is checked before anything is written, so a bad one leaves the card as it was.
+    // The addresses are checked before anything is written, so a bad one leaves the card as it was.
+    let mut u = card_update(&req);
+    if let Err(refused) = rewrite_pr(&state, caller, &id, &mut u).await {
+        return refused;
+    }
+    if u.pr_url.is_some() {
+        u.pr_by = Some(holder_uid(caller).to_string());
+        u.pr_by_keep = false;
+    }
     let unpr = match req.unpr.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         None => None,
-        Some(addr) => {
-            let repo = state.work_store.work_board_get(&id).ok().flatten().map(|t| t.card.repo).unwrap_or_default();
-            match crate::backend::storage::work_card_prs::parse_pr_ref(addr, &repo) {
-                Some(found) => Some(found),
-                None => return (StatusCode::BAD_REQUEST, Json(json!({ "error": "links.unpr is not a pull request address" }))),
-            }
-        }
+        Some(addr) => match resolve_unpr(&state, caller, &id, addr).await {
+            Ok(found) => Some(found),
+            Err(refused) => return refused,
+        },
     };
     let now = now_ms();
     let _ = state.work_store.work_card_ensure(&id, now);
@@ -542,7 +665,6 @@ pub(super) async fn handle_work_update(
         Ok(rows) => rows,
         Err(refused) => return refused,
     };
-    let u = card_update(&req);
     if let Err(e) = state.work_store.work_card_update(&id, &u, now) {
         return failed(e);
     }
@@ -585,7 +707,7 @@ pub(super) async fn handle_work_update(
 /// hold), as any agent can already hold, move or edit one. It is not a claim: no attempt is used and no lease
 /// is touched. The note is written as "<agent>: <note>" so the card says who wrote it, and the history line
 /// carries the same agent. A claimed task's note, checklist and files stay its holder's.
-fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &UpdateRequest) -> (StatusCode, Json<Value>) {
+async fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &UpdateRequest) -> (StatusCode, Json<Value>) {
     let who = req.agent_id.trim();
     if who.is_empty() {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "agent_id is required" })));
@@ -627,6 +749,13 @@ fn annotate(state: &AppState, caller: Option<&Caller>, id: &str, req: &UpdateReq
     u.note = u.note.map(|n| format!("{who}: {n}"));
     if let Some(why) = u.note.as_deref().and_then(|n| text_too_long("note", n)) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": why })));
+    }
+    if let Err(refused) = rewrite_pr(state, caller, id, &mut u).await {
+        return refused;
+    }
+    if u.pr_url.is_some() {
+        u.pr_by = Some(holder_uid(caller).to_string());
+        u.pr_by_keep = true;
     }
     let now = now_ms();
     let _ = state.work_store.work_card_ensure(id, now);
@@ -710,6 +839,11 @@ pub(super) async fn handle_work_submit(
     {
         return conflict();
     }
+    // A bare pull-request number is resolved before anything is written.
+    let mut update = card_update(&req);
+    if let Err(refused) = rewrite_pr(&state, caller, &id, &mut update).await {
+        return refused;
+    }
     // The files first, so the check below sees them; a bad file fails the call before anything changes.
     let attached = match super::work_media::apply(&state, &item, &req.agent_id, holder_uid(caller), &req.media_call()) {
         Ok(rows) => rows,
@@ -719,7 +853,7 @@ pub(super) async fn handle_work_submit(
         let names = attached.iter().map(|m| m.name.as_str()).collect::<Vec<_>>().join(", ");
         record(&state, &id, &req.agent_id, "agent", "media", &item.state, &item.state, &format!("attached {names}"));
     }
-    let (status, Json(mut body)) = finish(&state, caller, &id, &req.agent_id, attempt, &result, Some(card_update(&req))).await;
+    let (status, Json(mut body)) = finish(&state, caller, &id, &req.agent_id, attempt, &result, Some(update), req.done.clone()).await;
     if !attached.is_empty() {
         body["attached"] = super::work_media::attached_json(&attached);
     }
@@ -757,6 +891,15 @@ pub(super) fn viewer(state: &AppState, caller: Option<&Caller>) -> Option<(Strin
     Some((reg.agent_id.clone(), reg.uid.clone().unwrap_or_default()))
 }
 
+/// The task's "done means" points as numbered lines, on the answer to `get` and `claim`.
+pub(super) fn with_done_when(store: &Store, id: &str, body: &mut Value) {
+    if let Ok(lines) = store.work_done_lines(id) {
+        if !lines.is_empty() {
+            body["done_when"] = json!(lines);
+        }
+    }
+}
+
 /// The most history lines `GET /agentmux/work/:id` returns.
 const GET_HISTORY: usize = 30;
 
@@ -781,6 +924,7 @@ pub(super) async fn handle_work_get(
     let _ = state.work_store.work_card_ensure(&id, now_ms());
     let Ok(Some(task)) = state.work_store.work_board_get(&id) else { return none() };
     let mut v = serde_json::to_value(&task).unwrap_or_default();
+    with_done_when(state.work_store.as_ref(), &task.item.id, &mut v);
     let history = state.work_store.work_events(&task.item.id, GET_HISTORY).unwrap_or_default();
     v["history"] = serde_json::to_value(history).unwrap_or_default();
     // The one line of the task's tokens (`Tasks get` shows it; the detail is `Tasks tokens`).
@@ -1038,6 +1182,9 @@ pub(super) fn why_not_claimed(state: &AppState, id: &str, filter: &ClaimFilter, 
     if !item.target_group.is_empty() && !groups.contains(&item.target_group) {
         return format!("{name} is for group {}, which you aren't in", item.target_group);
     }
+    if let Ok(Some((stage, reason))) = state.work_store.work_hold_of(id) {
+        return format!("{name} is on stage {stage}, which is held: {reason}");
+    }
     if let Some(kind) = filter.kind.as_deref().filter(|k| !k.is_empty() && *k != item.kind) {
         return format!("{name} is not of kind {kind}");
     }
@@ -1056,6 +1203,7 @@ pub(super) fn why_not_claimed(state: &AppState, id: &str, filter: &ClaimFilter, 
 /// Finish a claimed task, for `complete` and `submit`: to Review when it needs
 /// review (the agent can't accept its own work), else done. Answers with the
 /// resulting state and the agent's next waiting task.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn finish(
     state: &AppState,
     caller: Option<&Caller>,
@@ -1064,8 +1212,9 @@ pub(super) async fn finish(
     attempt: i64,
     result: &str,
     update: Option<CardUpdate>,
+    done: Option<Vec<Answer>>,
 ) -> (StatusCode, Json<Value>) {
-    let out = finish_task(state, caller, id, agent_id, attempt, result, update).await;
+    let out = finish_task(state, caller, id, agent_id, attempt, result, update, done).await;
     // A finished task is a boundary: the caller's next work may start fresh
     // (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.5).
     if out.0.is_success() {
@@ -1078,6 +1227,7 @@ pub(super) async fn finish(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn finish_task(
     state: &AppState,
     caller: Option<&Caller>,
@@ -1086,9 +1236,17 @@ async fn finish_task(
     attempt: i64,
     result: &str,
     update: Option<CardUpdate>,
+    done: Option<Vec<Answer>>,
 ) -> (StatusCode, Json<Value>) {
     let now = now_ms();
     let uid = holder_uid(caller);
+    let mut update = update;
+    if let Some(u) = update.as_mut() {
+        if u.pr_url.is_some() {
+            u.pr_by = Some(uid.to_string());
+            u.pr_by_keep = false;
+        }
+    }
     // A UI task that waits for the operator is handed in with media (submit and complete alike); the
     // holder's own call only, so a stale or foreign one still gets the usual conflict.
     if let Ok(Some(item)) = state.work_store.work_queue_get(id) {
@@ -1096,14 +1254,24 @@ async fn finish_task(
             if let Some(why) = super::work_media::submit_refusal(&state.work_store, id, item.attempts) {
                 return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": why })));
             }
+            link_handed_in_pr(state, id, update.as_ref(), now);
         }
     }
-    let review = state
-        .work_store
-        .work_board_get(id)
-        .ok()
-        .flatten()
-        .is_some_and(|t| t.card.review_required);
+    // What the card's "done means" points make of this hand-in; a refusal is the holder's to hear.
+    let judged = match state.work_store.work_done_judge(id, super::work_done::cleaned(done).as_deref()) {
+        Ok(j) => j,
+        Err(e) => return failed(e),
+    };
+    if let (Judged::Refused(why), Ok(Some(item))) = (&judged, state.work_store.work_queue_get(id)) {
+        if holds(&item, agent_id, uid, attempt) || owns_expired(state, id, agent_id, uid, attempt) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "error": why })));
+        }
+    }
+    let task = state.work_store.work_board_get(id).ok().flatten();
+    let waits = matches!(judged, Judged::Accept { wait: true, .. });
+    // A reopened task goes back to Review: only an accept closes it again.
+    let reopened = state.work_store.work_reopened(id).unwrap_or(false);
+    let review = reopened || waits || judged == Judged::Unanswered || task.as_ref().is_some_and(|t| t.card.review_required);
     let before = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.state).unwrap_or_default();
     let matched = if review {
         state.work_store.work_submit(id, agent_id, uid, attempt, result, now)
@@ -1112,6 +1280,9 @@ async fn finish_task(
     };
     match matched {
         Ok(Some(_)) => {
+            if let Some(t) = &task {
+                super::work_done::handed_in(state, t, &judged, agent_id, now);
+            }
             if let Some(u) = update {
                 let _ = state.work_store.work_card_ensure(id, now);
                 let _ = state.work_store.work_card_update(id, &u, now);
@@ -1119,12 +1290,7 @@ async fn finish_task(
             // A result naming one PR links it, so the card shows it and its
             // merge can close the task, once GitHub says it is from the
             // branch the agent is on (kanban::prs).
-            if let Ok(Some(t)) = state.work_store.work_board_get(id) {
-                if let Some(pr) = t.card.pr_url.is_empty().then(|| pr_in_text(result, &t.card.repo)).flatten() {
-                    let (repo, branch) = repo_of(state, caller_reg(state, caller).as_ref()).await;
-                    link_if_from(id.to_string(), pr, repo, branch);
-                }
-            }
+            link_named_pr(state, caller, id, result).await;
             let _ = state.work_store.work_card_set_question(id, "", now);
             let to = if review { work_state::REVIEW } else { work_state::DONE };
             record(state, id, agent_id, "agent", if review { "submitted" } else { "completed" }, &before, to, result);
@@ -1136,6 +1302,9 @@ async fn finish_task(
             let holder_uid = state.work_store.work_queue_get(id).ok().flatten().map(|i| i.claimed_by_uid).unwrap_or_default();
             let next_uid = if uid.is_empty() { holder_uid } else { uid.to_string() };
             let mut body = json!({ "ok": true, "state": to });
+            if waits {
+                body["waiting_for_check"] = json!(true);
+            }
             // An agent the operator switched off going on (`kanban:continue`)
             // is told of no next task.
             let goes_on = caller_reg(state, caller).is_none_or(|r| crate::backend::kanban::continues(&state.mstore, &r.block_id));
@@ -1147,6 +1316,45 @@ async fn finish_task(
         Ok(None) => conflict(),
         Err(e) => failed(e),
     }
+}
+
+/// A result naming one pull request links it, once GitHub says it is from the branch the agent is on.
+/// A bare number is read against the card's repository, or the filer's checkout when the card names none.
+/// The checkout is not written onto the card. A link already there stays unless the new one is the task's own.
+/// Naming the one already there still records who handed the task in, after that same branch check.
+async fn link_named_pr(state: &AppState, caller: Option<&Caller>, id: &str, result: &str) {
+    let Ok(Some(t)) = state.work_store.work_board_get(id) else { return };
+    let own = if t.card.repo.is_empty() {
+        Some(repo_of(state, caller_reg(state, caller).as_ref()).await)
+    } else {
+        None
+    };
+    let against = own.as_ref().map(|(repo, _)| repo.as_str()).unwrap_or(t.card.repo.as_str());
+    let Some(pr) = pr_in_text(result, against) else { return };
+    let replaces = t.card.pr_url.is_empty() || gives_way(&t.card.repo, &t.card.pr_url, &pr.repo);
+    if !replaces && !already_linked(&t, &pr.repo, pr.number) {
+        return;
+    }
+    let (repo, branch) = match own {
+        Some(pair) => pair,
+        None => repo_of(state, caller_reg(state, caller).as_ref()).await,
+    };
+    link_if_from(id.to_string(), pr, repo, branch, holder_uid(caller).to_string());
+}
+
+/// A pull request named in the hand-in's own links counts for its points.
+fn link_handed_in_pr(state: &AppState, id: &str, update: Option<&CardUpdate>, now: i64) {
+    let Some(u) = update else { return };
+    let Some(pr_url) = u.pr_url.clone() else { return };
+    if !state.work_store.work_done_points(id).is_ok_and(|p| !p.is_empty()) {
+        return;
+    }
+    let _ = state.work_store.work_card_ensure(id, now);
+    let _ = state.work_store.work_card_update(
+        id,
+        &CardUpdate { pr_url: Some(pr_url), pr_by: u.pr_by.clone(), pr_by_keep: u.pr_by_keep, ..Default::default() },
+        now,
+    );
 }
 
 #[cfg(test)]

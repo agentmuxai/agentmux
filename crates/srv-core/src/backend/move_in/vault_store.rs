@@ -11,7 +11,7 @@
 //! request; filling an entry records the answer, and dismissing or undoing removes the request, never an entry
 //! the person saved.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
@@ -20,6 +20,7 @@ use sha2::{Digest, Sha256};
 
 use crate::backend::vault::requests::{self, VaultRequest};
 
+use super::older_copies;
 use super::plan;
 use super::secrets::FoundSecret;
 use super::stores::Tool;
@@ -164,8 +165,8 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     plan::write_atomic_private(path, bytes)
 }
 
-fn write_secrets(data_dir: &Path, file: &SecretsFile) -> Result<(), String> {
-    let path = json_path(data_dir, &file.plan_id, SECRETS_JSON);
+fn write_secrets(data_dir: &Path, plan_id: &str, file: &SecretsFile) -> Result<(), String> {
+    let path = json_path(data_dir, plan_id, SECRETS_JSON);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("the plan folder could not be made: {e}"))?;
     }
@@ -222,7 +223,7 @@ pub fn record_found(
             hint: found.hint.clone(),
             found_ms: now_ms,
         });
-        write_secrets(data_dir, &secrets)?;
+        write_secrets(data_dir, plan_id, &secrets)?;
     }
     if requests_file.requests.iter().any(|r| r.id == request_id) {
         return Ok(());
@@ -287,6 +288,10 @@ pub fn mark_status(
     let Some(record) = file.requests.iter_mut().find(|r| r.id == id) else {
         return Ok(None);
     };
+    // A filled, dismissed or undone request has no value left to fill a form with: it stays as it ended.
+    if matches!(status, PENDING | DEFERRED) && matches!(record.status.as_str(), FILLED | DISMISSED | UNDONE) {
+        return Err(format!("that request is {} and can't be opened again", record.status));
+    }
     record.status = status.to_string();
     record.answered_ms = Some(now_ms);
     if let Some(entry_id) = entry_id {
@@ -296,24 +301,44 @@ pub fn mark_status(
     write_requests(data_dir, &file)?;
     if status == FILLED || status == DISMISSED || status == UNDONE {
         // A filled, dismissed or undone request no longer needs its withheld value on disk.
-        remove_stored_secret(data_dir, plan_id, &updated.secret_id)?;
+        remove_stored_secrets(data_dir, plan_id, |id| id == updated.secret_id)?;
+        older_copies::forget_settled(data_dir);
     }
     Ok(Some(updated))
 }
 
-/// Delete one withheld value from the plan's host-only secrets file; deleting the file when it becomes empty.
-fn remove_stored_secret(data_dir: &Path, plan_id: &str, secret_id: &str) -> Result<(), String> {
+/// Delete the withheld values `gone` names from the plan's host-only secrets file; deleting the file when it becomes empty.
+pub(super) fn remove_stored_secrets(data_dir: &Path, plan_id: &str, gone: impl Fn(&str) -> bool) -> Result<(), String> {
     let mut secrets = read_secrets(data_dir, plan_id)?;
     let before = secrets.secrets.len();
-    secrets.secrets.retain(|s| s.id != secret_id);
+    secrets.secrets.retain(|s| !gone(&s.id));
     if secrets.secrets.len() == before {
         return Ok(());
     }
     if secrets.secrets.is_empty() {
         delete_secrets_file(data_dir, plan_id)
     } else {
-        write_secrets(data_dir, &secrets)
+        write_secrets(data_dir, plan_id, &secrets)
     }
+}
+
+/// Settle each request of the plan that is still open for a value in `settled` (by secret id), with the status it was given
+/// there: it is not offered, and an import that finds the value again does not store it. Takes no lock: the caller may
+/// hold the request lock.
+pub(super) fn settle_requests(data_dir: &Path, plan_id: &str, settled: &HashMap<String, VaultRequestRecord>) -> Result<(), String> {
+    let mut file = read_requests(data_dir, plan_id)?;
+    let mut changed = false;
+    for record in file.requests.iter_mut().filter(|r| matches!(r.status.as_str(), PENDING | DEFERRED)) {
+        if let Some(by) = settled.get(&record.secret_id) {
+            record.status = by.status.clone();
+            record.answered_ms = by.answered_ms;
+            changed = true;
+        }
+    }
+    if changed {
+        write_requests(data_dir, &file)?;
+    }
+    Ok(())
 }
 
 fn delete_secrets_file(data_dir: &Path, plan_id: &str) -> Result<(), String> {
@@ -340,7 +365,9 @@ pub fn mark_request(
 /// Remove the plan's host-only withheld values (undo): requests are gone and no form can fill them.
 pub fn clear_secrets(data_dir: &Path, plan_id: &str) -> Result<(), String> {
     let _req = lock_requests();
-    delete_secrets_file(data_dir, plan_id)
+    delete_secrets_file(data_dir, plan_id)?;
+    older_copies::forget_settled(data_dir);
+    Ok(())
 }
 
 /// Mark every pending or deferred request of a plan undone (undo), under the request-file lock.
@@ -358,6 +385,7 @@ pub fn mark_all_undone(data_dir: &Path, plan_id: &str, now_ms: i64) -> Result<us
     if count > 0 {
         write_requests(data_dir, &file)?;
         delete_secrets_file(data_dir, plan_id)?;
+        older_copies::forget_settled(data_dir);
     }
     Ok(count)
 }
@@ -433,6 +461,12 @@ pub fn sync_all(data_dir: &Path) {
         }
         let _ = sync_plan(data_dir, &plan_id);
     }
+}
+
+/// At start: settles here the requests another version of this install has settled for the same plan since.
+pub fn take_settled_elsewhere(data_dir: &Path) {
+    let _req = lock_requests();
+    older_copies::take_settled(data_dir);
 }
 
 /// The request records that can still be acted on, for the panel and the MCP status.
@@ -513,6 +547,21 @@ mod tests {
         clear_secrets(dir.path(), "p1").unwrap();
         assert!(secret_value(dir.path(), &id).is_err(), "undo clears the host-only values");
         clear_secrets(dir.path(), "p1").unwrap();
+    }
+
+    #[test]
+    fn a_settled_request_is_not_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = found("hunter2hunter2", "login", Some("password"));
+        record_found(dir.path(), "p-again", "codex", "s1", "/h/s1", 1, &secret, 10).unwrap();
+        let id = request_id("p-again", &secret_id_for(&secret.value));
+        mark_status(dir.path(), "p-again", &id, DEFERRED, None, 20).unwrap();
+        mark_status(dir.path(), "p-again", &id, PENDING, None, 30).unwrap();
+        mark_status(dir.path(), "p-again", &id, DISMISSED, None, 40).unwrap();
+        for status in [PENDING, DEFERRED] {
+            assert!(mark_status(dir.path(), "p-again", &id, status, None, 50).is_err(), "{status}");
+        }
+        assert_eq!(read_requests(dir.path(), "p-again").unwrap().requests[0].status, DISMISSED);
     }
 
     #[test]

@@ -13,7 +13,7 @@ vi.mock("@/app/store/agent-names", async () => {
     const [agentRoster, setRoster] = createSignal<Entry[]>([]);
     return { followAgentNames: () => {}, agentRoster, setRoster };
 });
-vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ hostName: "narko" }) }));
+vi.mock("@/app/store/srv-info", () => ({ srvInfo: () => ({ hostName: "niche" }) }));
 vi.mock("./entities/openers", async (orig) => ({ ...(await orig<typeof import("./entities/openers")>()), openAgentEntity: openAgent }));
 
 import * as names from "@/app/store/agent-names";
@@ -90,6 +90,7 @@ describe("agent names and task numbers in a message", () => {
 
     it("keep only the entity classes a message may carry", () => {
         const c = mount('<a class="entity-link rainbow" href="https://example.com/x">x</a>');
-        expect([...(c.querySelector("a") as HTMLElement).classList]).toEqual(["entity-link"]);
+        // The two `link-icon` classes are the Markdown link's own, added after the sanitizer.
+        expect([...(c.querySelector("a") as HTMLElement).classList]).toEqual(["entity-link", "link-icon", "link-icon--web"]);
     });
 });

@@ -342,7 +342,7 @@ pub async fn write_file(r: Remote<'_>, path: &str, bytes: Vec<u8>) -> Result<(),
     let target = resolve(&home, path);
     if !editor_may_write(&home, &target) {
         return Err(format!(
-            "writeeditorfile: {target} on {} is outside your home folder there",
+            "The Editor saves only inside your home folder on {}.",
             r.connection
         ));
     }
@@ -524,7 +524,7 @@ mod tests {
         assert!(write_file(r, "/etc/x", b"x".to_vec())
             .await
             .unwrap_err()
-            .contains("outside your home"));
+            .contains("saves only inside your home folder on "));
         assert!(read_file(r, "~").await.unwrap_err().contains("folder"));
     }
 

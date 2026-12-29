@@ -9,7 +9,7 @@
  * ResizeObserver or animation-frame callback, that repaint runs a frame later,
  * so each column or row change showed one blank terminal frame: the text
  * flickered all through a window drag
- * (docs/analysis/ANALYSIS_TERMINAL_TEXT_FLICKER_ON_WINDOW_RESIZE_2026_10_13.md).
+ * (ANALYSIS_TERMINAL_TEXT_FLICKER_ON_WINDOW_RESIZE_2026_10_13).
  *
  * Painting reaches into xterm's render service, as the fit sequence copied
  * from FitAddon already did. If a later xterm renames these, the optional

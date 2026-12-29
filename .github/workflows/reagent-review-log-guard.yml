@@ -17,6 +17,9 @@ permissions: {}
 
 jobs:
   guard:
+    # A skipped review run ran no step, so it has no logs to scan: no runner is asked for. Every other conclusion
+    # (cancelled and failed too) may have printed something, and is scanned.
+    if: github.event.workflow_run.conclusion != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -21,7 +21,7 @@ use crate::registry::RetiredMark;
 use agentmux_common::api_types::ImportAgentRequest;
 
 use super::*;
-use crate::backend::agent_archive::definition::{arriving_cli_source, ParsedDefinition, PortableDefinition};
+use crate::backend::agent_archive::definition::{arriving_cli_source, ParsedDefinition, PortableDefinition, MAX_DEFINITION_BYTES};
 use crate::backend::agent_archive::manifest::Manifest;
 use crate::backend::agent_archive::place::{self, NoteFacts};
 use crate::backend::agent_archive::{ArchiveReader, Limits, SignatureState};
@@ -39,6 +39,11 @@ use runtime::Where;
 const AUDIT_ACTION: &str = "agent.import";
 /// The names of the notes the agent is given, in its Personal Memory.
 const NOTE_FILE: &str = "arrival-note.md";
+
+/// Whether the agent `uid` came here by an import: only an import writes the arrival note into a memory record.
+pub(crate) fn was_imported(record: &crate::backend::storage::filestore::FileStore, uid: &str) -> bool {
+    place::knows_memory_file(record, uid, NOTE_FILE)
+}
 const CONVERSATION_FILE: &str = "imported-conversation.md";
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -121,9 +126,11 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
     let at = Where::decide(state, container).await;
     let st = state.clone();
     let (name, loaded) = (req.name.clone(), loaded);
+    let by_uid = leader.def.id.clone();
     let (loaded, plan) = tokio::task::spawn_blocking(move || -> Result<(Loaded, Plan), SpawnError> {
         let (mut plan, how) = plan_import(&st, &loaded, asked, name.as_deref(), &at)?;
         plan.warnings.extend(how);
+        drop_rank_not_theirs_to_give(&st, &mut plan, &by_uid);
         Ok((loaded, plan))
     })
     .await
@@ -137,26 +144,23 @@ async fn import(state: &AppState, caller: Option<&crate::server::caller::Caller>
         return Err(refuse(StatusCode::CONFLICT, format!("Agents import: {}", plan.blockers.join("; "))));
     }
 
-    let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
     let headline = format!("{} is importing an agent, {}", one_line(&leader.def.name, 60), one_line(&plan.name, 60));
-    let body = format!(
-        "From an archive ({}) {}. It adds {} memory files and {} conversations ({} MiB) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.",
-        one_line(&loaded.manifest.source.os, 12),
-        origin_line(&plan, &loaded),
-        plan.memory.len(),
-        plan.conversations(),
-        (size >> 20).max(1),
-        one_line(&plan.name, 60),
-    ) + &plan.route_line;
+    let body = card_body(&plan, &loaded);
     // An archive that names a paid route is asked about every time: a waiver for the person's own turn does not cover who pays.
     // So is one that is not from a computer pinned here: the person sees that it is from an unknown computer, and Stop it is theirs.
-    announce_start(state, &leader, &req.user_instruction, !plan.route_line.is_empty() || !plan.origin.verified(), headline, body, "").await?;
+    let asked_twice = !plan.route_line.is_empty() || !plan.origin.verified();
+    announce_card(crate::sagas::agent_notice::Kind::Import, state, &leader, &req.user_instruction, asked_twice, headline, body, "").await?;
 
     let st = state.clone();
     let path = file;
     let name = plan.name.clone();
     let by = leader.def.slug.clone();
-    let outcome = tokio::task::spawn_blocking(move || apply(&st, &path, &loaded, plan, &by))
+    // A quit waits for it: it makes the agent last, after its conversations and memory, so a cut one leaves half.
+    let quit = crate::server::quit_holds::QUIT_HOLDS.hold("agent import");
+    let outcome = tokio::task::spawn_blocking(move || {
+        let _quit = quit;
+        apply(&st, &path, &loaded, plan, &by)
+    })
         .await
         .map_err(|e| refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("Agents import: {e}")))?;
     match outcome {
@@ -185,7 +189,7 @@ fn load(path: &std::path::Path) -> Result<Loaded, SpawnError> {
     let mut reader = ArchiveReader::open(std::io::BufReader::new(file), Limits::default()).map_err(|e| bad(e.to_string()))?;
     // Every part before any is used: a changed archive is refused whole, not placed up to the part that was changed.
     reader.verify_all().map_err(|e| bad(e.to_string()))?;
-    let json = reader.read_part_bytes("agent.json", 1 << 20).map_err(|e| bad(e.to_string()))?;
+    let json = reader.read_part_bytes("agent.json", MAX_DEFINITION_BYTES).map_err(|e| bad(e.to_string()))?;
     let parsed = PortableDefinition::parse(&json).map_err(|e| bad(e.to_string()))?;
     Ok(Loaded { manifest: reader.manifest().clone(), signature: reader.signature().clone(), parsed })
 }
@@ -312,11 +316,10 @@ fn make_plan_on(state: &AppState, loaded: &Loaded, mode: Mode, asked_name: Optio
             definition.harness
         ));
     }
-    if !definition.parent_id.is_empty() {
-        warnings.push("it was a fork or a worker of another agent; that link is not carried".to_string());
-    }
-    if definition.seat.as_ref().is_some_and(|s| s.lead.is_some() || !s.also_leads.is_empty()) {
-        warnings.push("its seat's lead and further leads are not carried: a lead is another agent, who may not be here".to_string());
+    warnings.extend(left_behind(&definition));
+    warnings.extend(brought_instructions(&definition).map(|what| format!("the file brings {what}")));
+    for kind in &loaded.parsed.oversize_instructions {
+        warnings.push(format!("its {kind} instructions are larger than 256 KiB and were not taken"));
     }
 
     let mut memory = Vec::new();
@@ -472,27 +475,29 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.memory_skipped.push(format!("{name} ({size} bytes): {e}")),
         }
     }
+    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+    let conversation = reader.read_part_bytes("history/transcript.md", 64 << 20).ok().filter(|_| !taken.contains(&CONVERSATION_FILE));
     let facts = NoteFacts {
         name: plan.name.clone(),
+        copy: plan.mode == Mode::Copy,
         host_hint: loaded.manifest.source.host_hint.clone(),
         os: loaded.manifest.source.os.clone(),
         app_version: loaded.manifest.source.app_version.clone(),
         signature: origin_line(&plan, loaded),
         dropped: loaded.parsed.dropped.clone(),
+        left_out: loaded.parsed.definition.left_out.and_then(|left| left.words()),
         memory_files: plan.memory.len(),
         sessions: plan.conversations(),
+        conversation_file: conversation.is_some(),
     };
-    let taken: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut notes: Vec<(String, Vec<u8>)> = Vec::new();
     if !taken.contains(&NOTE_FILE) {
         notes.push((NOTE_FILE.to_string(), place::arrival_note(&facts).into_bytes()));
     } else {
         extra.warnings.push(format!("{NOTE_FILE} is a memory file of the archive's own, so no arrival note was written"));
     }
-    if let Ok(md) = reader.read_part_bytes("history/transcript.md", 64 << 20) {
-        if !taken.contains(&CONVERSATION_FILE) {
-            notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
-        }
+    if let Some(md) = conversation {
+        notes.push((CONVERSATION_FILE.to_string(), place::conversation_note(&String::from_utf8_lossy(&md)).into_bytes()));
     }
     files.extend(notes);
     if let Some(gfs) = state.global_transcript_store.as_deref() {
@@ -510,6 +515,10 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
         return Err(fail(e));
     }
     extra.slug = def.slug.clone();
+    // My Agents lists instances, not bare definitions, so the agent gets the row a created one has.
+    if let Err(e) = crate::server::app_api::agent_define::make_stub_idempotent(&state.mstore, &plan.uid, &def.name, def.created_at) {
+        extra.warnings.push(format!("it is not listed in My Agents yet: {e}"));
+    }
     // Always written, so an agent arriving on AgentMux's own copy clears what an earlier agent of this id left (a move keeps
     // the id, and a row is not removed with its agent). Not kept is said, and the answer says what is stored.
     match state.mstore.agent_cli_source_set(&plan.uid, plan.cli_source) {
@@ -525,8 +534,70 @@ fn apply(state: &AppState, path: &std::path::Path, loaded: &Loaded, plan: Plan, 
             Err(e) => extra.warnings.push(format!("its route {}/{} was not set: {e}", r.route, r.model)),
         }
     }
+    keep_instructions(state, &plan, &mut extra.warnings);
+    keep_look(state, &plan, &mut extra.warnings);
     extra.seat = set_seat(state, &plan, &mut extra.warnings);
+    place_initiatives(state, &mut reader, &plan, &mut extra.warnings);
     Ok((Loaded { manifest: loaded.manifest.clone(), signature: loaded.signature.clone(), parsed: loaded.parsed.clone() }, plan, extra))
+}
+
+/// Whether an import takes the archive's initiatives. Each says who set it, the person among them, so they are taken only
+/// with the agent they belong to (a move), from a file a computer known here signed.
+fn takes_initiatives(mode: Mode, origin: &Origin) -> bool {
+    mode == Mode::Move && origin.verified()
+}
+
+fn place_initiatives(state: &AppState, reader: &mut ArchiveReader<std::io::BufReader<std::fs::File>>, plan: &Plan, warnings: &mut Vec<String>) {
+    use crate::backend::supervisor::initiative;
+    if !reader.manifest().parts.iter().any(|p| p.path == initiative::ARCHIVE_PART) {
+        return;
+    }
+    if !takes_initiatives(plan.mode, &plan.origin) {
+        warnings.push("its initiatives were not taken: they are only from a move whose file this computer, or one it pins, signed, since each says who set it".to_string());
+        return;
+    }
+    let placed = reader
+        .read_part_bytes(initiative::ARCHIVE_PART, 64 << 10)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| initiative::arrive(&state.mstore, &plan.uid, &bytes, agentmux_common::time::now_ms_u64()));
+    if let Err(e) = placed {
+        warnings.push(format!("its initiatives were not all placed: {e}"));
+    }
+}
+
+/// An archive's seat that ranks arrives only when the importing agent `by_uid` may give that role
+/// ([`crate::backend::agent_seat::may_give_rank`]); otherwise the agent arrives with no seat, and the answer says so.
+fn drop_rank_not_theirs_to_give(state: &AppState, plan: &mut Plan, by_uid: &str) {
+    let Some(role) = plan.definition.seat.as_ref().map(|s| s.role.clone()) else { return };
+    let defs = state.mstore.agent_def_list().unwrap_or_default();
+    let current = state.mstore.agent_seat_get(&plan.uid).map(|s| s.role);
+    if let Err(why) = crate::backend::agent_seat::may_give_rank(&state.mstore, &defs, Some(by_uid), current.as_deref(), &role) {
+        plan.definition.seat = None;
+        plan.warnings.push(format!("it arrives with no seat: {why}"));
+    }
+}
+
+/// Keeps the color and backdrop the archive carried, checked as the file was read.
+fn keep_look(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) {
+    let look = [("ui:color", &plan.definition.color), (crate::backend::agent_backdrop::CONTENT_TYPE, &plan.definition.backdrop)];
+    for (content_type, value) in look {
+        let Some(content) = value.clone() else { continue };
+        let row = crate::backend::storage::store::AgentContent { agent_id: plan.uid.clone(), content_type: content_type.to_string(), content, updated_at: agentmux_common::time::now_ms() };
+        if let Err(e) = state.mstore.agent_content_set(&row) {
+            warnings.push(format!("its {content_type} could not be kept: {e}"));
+        }
+    }
+}
+
+/// Keeps the instructions the archive carried. One that could not be kept says why in `warnings`.
+fn keep_instructions(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) {
+    for (content_type, text) in [("soul", &plan.definition.soul), ("agentmd", &plan.definition.agentmd)] {
+        let Some(content) = text.clone() else { continue };
+        let row = crate::backend::storage::store::AgentContent { agent_id: plan.uid.clone(), content_type: content_type.to_string(), content, updated_at: agentmux_common::time::now_ms() };
+        if let Err(e) = state.mstore.agent_content_set(&row) {
+            warnings.push(format!("its {content_type} instructions could not be kept: {e}"));
+        }
+    }
 }
 
 /// Gives the agent the seat the archive named, without its leads (a lead is another agent's uid, meaningless here) and
@@ -539,6 +610,14 @@ fn set_seat(state: &AppState, plan: &Plan, warnings: &mut Vec<String>) -> bool {
     if !crate::backend::agent_seat::is_role(&seat.role) {
         warnings.push(format!("its seat role {:?} is not a role here, so it has no seat", seat.role));
         return false;
+    }
+    // One foreman here: an arriving one does not push out this computer's own.
+    if seat.role == crate::backend::agent_seat::FOREMAN_ROLE {
+        let defs = state.mstore.agent_def_list().unwrap_or_default();
+        if crate::backend::agent_seat::foreman_holder(&state.mstore, &defs).is_some_and(|holder| holder != plan.uid) {
+            warnings.push("this computer already has a foreman, so it has no seat".to_string());
+            return false;
+        }
     }
     match state.mstore.agent_seat_set(&plan.uid, Some(&seat)) {
         Ok(()) => true,
@@ -629,9 +708,9 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
         out["route"] = json!(e.route.map(|(r, m)| format!("{r}/{m}")));
         out["seat"] = json!(e.seat);
         let told = gets_arrival_note(&plan.definition.harness);
-        out["arrival_note_given_to_agent"] = json!(told);
+        out["arrival_note_read_at_start"] = json!(told);
         out["next"] = json!(if told {
-            "It is in My Agents, stopped. Start it with Agents open; its first message to itself is the arrival-note.md in its Personal Memory."
+            "It is in My Agents, stopped. Start it with Agents open. It starts with its Personal Memory, which has arrival-note.md saying where it came from. The note is not sent to it as a message, so ask it to read it."
         } else {
             "It is in My Agents, stopped. Start it with Agents open. Its harness is not given the arrival note or the conversation at its first start, so tell it where it came from yourself; both are in its Personal Memory."
         });
@@ -639,9 +718,84 @@ fn report(loaded: &Loaded, plan: &Plan, dry_run: bool, extra: Option<Extra>) -> 
     out
 }
 
+/// The text of the card the person decides an import on: what arrives, what the file does not hold, who would pay.
+fn card_body(plan: &Plan, loaded: &Loaded) -> String {
+    let size: u64 = plan.sessions.iter().chain(plan.memory.iter()).map(|(_, n)| n).sum();
+    let left = loaded.parsed.definition.left_out.and_then(|left| left.words());
+    let left = left.map_or_else(String::new, |what| format!(" It had {what}, which the file does not hold."));
+    let brought = brought_instructions(&loaded.parsed.definition).map_or_else(String::new, |what| format!(" The file brings {what}."));
+    format!(
+        "From an archive ({}) {}. It adds {} and {} ({}) to My Agents as {}, stopped: nothing starts until someone starts it. The history is carried as it is.{brought}{left}",
+        one_line(&loaded.manifest.source.os, 12),
+        origin_line(plan, loaded),
+        counted(plan.memory.len(), "memory file"),
+        counted(plan.conversations(), "conversation"),
+        size_words(size),
+        one_line(&plan.name, 60),
+    ) + &plan.route_line
+}
+
+/// The startup instructions the file brings. They were written wherever the file was, which may be a computer nobody
+/// here knows, so whoever decides on the import is told they are there and how much there is.
+fn brought_instructions(definition: &PortableDefinition) -> Option<String> {
+    let size: usize = [&definition.soul, &definition.agentmd].into_iter().flatten().map(String::len).sum();
+    (size > 0).then(|| format!("startup instructions of its own ({}), which the agent follows once started", size_words(size as u64)))
+}
+
+/// What the agent had that does not come with it, a sentence each.
+fn left_behind(definition: &PortableDefinition) -> Vec<String> {
+    let mut said = Vec::new();
+    if !definition.parent_id.is_empty() {
+        said.push("it was a fork or a worker of another agent; that link is not carried".to_string());
+    }
+    if definition.seat.as_ref().is_some_and(|s| s.lead.is_some() || !s.also_leads.is_empty()) {
+        said.push("its seat's lead and further leads are not carried: a lead is another agent, who may not be here".to_string());
+    }
+    if let Some(what) = definition.left_out.and_then(|left| left.words()) {
+        said.push(format!("it had {what}, which the file does not hold: add them again here"));
+    }
+    said
+}
+
+/// "1 memory file", "3 conversations".
+fn counted(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// A size as a person reads it: in KiB below a MiB.
+fn size_words(bytes: u64) -> String {
+    if bytes < 1 << 20 {
+        format!("{} KiB", (bytes >> 10).max(1))
+    } else {
+        format!("{} MiB", bytes >> 20)
+    }
+}
+
 #[cfg(test)]
 #[path = "import/cli_source_tests.rs"]
 mod cli_source_tests;
 #[cfg(test)]
+#[path = "import/left_out_tests.rs"]
+mod left_out_tests;
+#[cfg(test)]
+#[path = "import/listed_tests.rs"]
+mod listed_tests;
+#[cfg(test)]
 #[path = "import/reserved_id_tests.rs"]
 mod reserved_id_tests;
+
+#[cfg(test)]
+mod initiative_rule_tests {
+    use super::origin::Pin;
+    use super::*;
+
+    #[test]
+    fn initiatives_come_only_with_a_move_that_a_known_computer_signed() {
+        let pinned = Origin::Pinned { computer: "desk".to_string(), how: Pin::Lan };
+        assert!(takes_initiatives(Mode::Move, &pinned));
+        assert!(!takes_initiatives(Mode::Copy, &pinned));
+        for unproven in [Origin::Unpinned, Origin::Unsigned, Origin::Invalid] {
+            assert!(!takes_initiatives(Mode::Move, &unproven));
+        }
+    }
+}

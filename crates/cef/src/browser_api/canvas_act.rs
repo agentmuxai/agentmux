@@ -252,14 +252,19 @@ async fn drag(cdp: &mut CdpSession, from: (f64, f64), to: (f64, f64)) -> Result<
     moved.and(released)
 }
 
+/// Why nothing was found at a point. No node there is a point the page does not show yet: the pane may still be giving the
+/// page back the room the approval card had, so it is the same answer as a point out of view, and is looked for again.
+fn no_hit(e: &str) -> String {
+    match e.contains("No node found") {
+        true => NOT_IN_VIEW.to_string(),
+        false => format!("what is at that point of the pane could not be found: {e}"),
+    }
+}
+
 /// Is the canvas `backend` what the mouse would reach at `at` (a dialog, a sticky bar or anything else over it would take
 /// the click, which the person approved for the canvas)?
 async fn reaches_canvas(cdp: &mut CdpSession, backend: i64, at: (f64, f64)) -> Result<(), String> {
-    let (x, y) = super::zoom::scale_point(cdp.label(), at.0, at.1);
-    let hit = cdp
-        .call("DOM.getNodeForLocation", json!({ "x": x.round() as i64, "y": y.round() as i64, "includeUserAgentShadowDOM": false, "ignorePointerEventsNone": false }))
-        .await
-        .map_err(|e| format!("what is at that point of the pane could not be found: {e}"))?;
+    let hit = super::locate::node_at(cdp, at.0, at.1).await.map_err(|e| no_hit(&e))?;
     if hit.get("backendNodeId").and_then(Value::as_i64) == Some(backend) {
         return Ok(());
     }
@@ -271,11 +276,23 @@ pub fn in_view(v: (f64, f64), client: (f64, f64)) -> bool {
     v.0 >= 0.0 && v.1 >= 0.0 && v.0 <= client.0 && v.1 <= client.1
 }
 
-/// The points of `g` as points of the viewport, the canvas scrolled into view first, or why one is not in view.
+/// The part of the canvas (shown at `shown`) that holds all of `points`, with some room around it, as
+/// `DOM.scrollIntoViewIfNeeded` takes it: a canvas larger than the pane is scrolled to where it is acted on, not to its middle.
+fn part_to_show(shown: (f64, f64), drawn: (f64, f64), points: &[(f64, f64)]) -> Value {
+    const ROOM: f64 = 16.0;
+    let at: Vec<_> = points.iter().map(|p| viewport_point((0.0, 0.0, shown.0, shown.1), drawn, *p)).collect();
+    let least = |f: fn(&(f64, f64)) -> f64| at.iter().map(f).fold(f64::INFINITY, f64::min) - ROOM;
+    let most = |f: fn(&(f64, f64)) -> f64| at.iter().map(f).fold(f64::NEG_INFINITY, f64::max) + ROOM;
+    let (x, y) = (least(|p| p.0), least(|p| p.1));
+    json!({ "x": x, "y": y, "width": most(|p| p.0) - x, "height": most(|p| p.1) - y })
+}
+
+/// The points of `g` as points of the viewport, that part of the canvas scrolled into view first, or why one is not in view.
 async fn placed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
-    let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend })).await;
-    let seen = canvas_clip::target(cdp, backend, name).await?;
-    let r = &seen.region;
+    let r = canvas_clip::target(cdp, backend, name).await?.region;
+    let part = part_to_show((r.width, r.height), drawn, &g.points());
+    let _ = cdp.call("DOM.scrollIntoViewIfNeeded", json!({ "backendNodeId": backend, "rect": part })).await;
+    let r = canvas_clip::target(cdp, backend, name).await?.region;
     let rect = (r.x, r.y, r.width, r.height);
     let (_, client) = view(cdp).await?;
     g.points()
@@ -299,13 +316,22 @@ const SETTLE_PAUSE: Duration = Duration::from_millis(200);
 /// How often the points are taken again when the page changes size under them.
 const RESIZE_TRIES: u32 = 3;
 
+/// [`placed`], each point checked to reach the canvas.
+async fn placed_on_canvas(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
+    let at = placed(cdp, backend, name, g, drawn).await?;
+    for v in &at {
+        reaches_canvas(cdp, backend, *v).await?;
+    }
+    Ok(at)
+}
+
 /// The points of `g` in the viewport once the page has its size back after the card, each still reaching the canvas.
 async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn: (f64, f64)) -> Result<Vec<(f64, f64)>, String> {
     let (mut hidden, mut resized) = (0, 0);
     loop {
         click_delivery::settle(cdp).await;
         let before = click_delivery::page_size(cdp).await;
-        let at = match placed(cdp, backend, name, g, drawn).await {
+        let at = match placed_on_canvas(cdp, backend, name, g, drawn).await {
             Err(e) if e == NOT_IN_VIEW && hidden < SETTLE_TRIES => {
                 hidden += 1;
                 tokio::time::sleep(SETTLE_PAUSE).await;
@@ -313,9 +339,6 @@ async fn aimed(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn
             }
             done => done?,
         };
-        for v in &at {
-            reaches_canvas(cdp, backend, *v).await?;
-        }
         if resized >= RESIZE_TRIES || click_delivery::page_size(cdp).await == before {
             return Ok(at);
         }
@@ -356,6 +379,11 @@ async fn make(cdp: &mut CdpSession, backend: i64, name: &str, g: Gesture, drawn:
 }
 
 async fn run(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable, backend: i64, req: &ActReq) -> Result<(Value, Option<super::types::ScreenshotData>, Option<Value>), String> {
+    if req.approved {
+        // The page is getting back the room the card had. A picture taken across that change would leave the page at the
+        // size it had when the picture began, so the size is waited for first.
+        click_delivery::settle(cdp).await;
+    }
     let now = page_url(cdp).await;
     if !table.url.is_empty() && now != table.url {
         return Err(format!("the page changed since the snapshot (now {}); take a new snapshot", agentmux_common::shown_url::shown_url(&now)));
@@ -405,6 +433,21 @@ pub async fn route(state: &Arc<AppState>, cdp: &mut CdpSession, table: &RefTable
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_point_with_nothing_there_yet_is_looked_for_again_and_a_real_failure_is_told() {
+        assert_eq!(no_hit("CDP DOM.getNodeForLocation error: No node found at given location"), NOT_IN_VIEW);
+        let failed = no_hit("CDP timeout waiting for reply to DOM.getNodeForLocation");
+        assert!(failed.contains("could not be found") && failed.contains("timeout"), "{failed}");
+    }
+
+    #[test]
+    fn the_part_of_a_tall_canvas_that_is_acted_on_is_what_is_scrolled_to() {
+        // An 800x1200 canvas shown at 280x300: (400, 1100) is 25 px above its bottom edge.
+        assert_eq!(part_to_show((280.0, 300.0), (800.0, 1200.0), &[(400.0, 1100.0)]), json!({ "x": 124.0, "y": 259.0, "width": 32.0, "height": 32.0 }));
+        // Both ends of a drag, whichever way it goes.
+        assert_eq!(part_to_show((280.0, 300.0), (800.0, 1200.0), &[(400.0, 1100.0), (200.0, 800.0)]), json!({ "x": 54.0, "y": 184.0, "width": 102.0, "height": 107.0 }));
+    }
 
     fn at(x: f64, y: f64, to: Option<(f64, f64)>) -> Point {
         Point { x, y, to_x: to.map(|t| t.0), to_y: to.map(|t| t.1) }

@@ -14,7 +14,8 @@
  *   pins.
  * - `agentmux_container_start` — a container agent's container is coming up:
  *   "Downloading the agent image… 42%", "Starting the container…", then
- *   "Container ready (12 s)" or "Couldn't start the container". Every frame of
+ *   "Container ready (12 s)" or "Couldn't start the container". A `rebuilt` start-up removed the old
+ *   container first, and the row says what that lost. Every frame of
  *   one start-up shares a `start_id`, so it is one row that updates in place.
  * - `agentmux_agent_ready` — a container agent is up and nothing is on its way to it: "Ready: send a
  *   message to start", so the pane never ends a start-up silent.
@@ -99,6 +100,26 @@ function compactionFailedNode(e: Record<string, unknown>, now: number): CliNotic
     };
 }
 
+/** One frame of a container's start-up (`agentmux_container_start`). */
+function containerStartNode(e: Record<string, unknown>, provider: string, timestamp: number): CliNoticeNode | null {
+    const startId = str(e.start_id);
+    const startState = CONTAINER_START_STATES.find((s) => s === e.state);
+    if (!startId || !startState) return null;
+    return {
+        type: "cli_notice",
+        id: `container-start-${startId}`,
+        kind: "container_start",
+        provider,
+        startState,
+        percent: typeof e.percent === "number" ? e.percent : undefined,
+        image: str(e.image) ?? undefined,
+        rebuilt: e.rebuilt === true ? true : undefined,
+        seconds: typeof e.seconds === "number" ? e.seconds : undefined,
+        error: str(e.error) ?? undefined,
+        timestamp,
+    };
+}
+
 /**
  * The node for a CLI notice frame, or `null` if `rawEvent` isn't one or is
  * malformed. `now` stands in for a frame with no usable timestamp (the live
@@ -130,23 +151,7 @@ export function parseCliNoticeFrame(rawEvent: unknown, now: number): CliNoticeNo
             timestamp,
         };
     }
-    if (e.subtype === CONTAINER_START_SUBTYPE) {
-        const startId = str(e.start_id);
-        const startState = CONTAINER_START_STATES.find((s) => s === e.state);
-        if (!startId || !startState) return null;
-        return {
-            type: "cli_notice",
-            id: `container-start-${startId}`,
-            kind: "container_start",
-            provider,
-            startState,
-            percent: typeof e.percent === "number" ? e.percent : undefined,
-            image: str(e.image) ?? undefined,
-            seconds: typeof e.seconds === "number" ? e.seconds : undefined,
-            error: str(e.error) ?? undefined,
-            timestamp,
-        };
-    }
+    if (e.subtype === CONTAINER_START_SUBTYPE) return containerStartNode(e, provider, timestamp);
     if (e.subtype === AGENT_READY_SUBTYPE) {
         const readyId = str(e.ready_id);
         if (!readyId) return null;
@@ -419,19 +424,26 @@ function containerLimitText(node: CliNoticeNode): { label: string; detail: strin
 
 /** A container agent's start-up, one row per start. */
 function containerStartText(node: CliNoticeNode): { label: string; detail: string | null; tone: CliNoticeTone } {
+    const rebuiltDetail = node.rebuilt ? t("cliNotice.start.rebuiltDetail") : null;
     switch (node.startState) {
         case "pulling": {
             const percent = node.percent != null ? String(Math.round(node.percent)) : null;
             return {
                 label: percent != null ? t("cliNotice.start.downloadingPercent", { percent }) : t("cliNotice.start.downloading"),
-                detail: t("cliNotice.start.firstOnly"),
+                detail: rebuiltDetail ?? t("cliNotice.start.firstOnly"),
                 tone: "info",
             };
         }
-        case "starting":
-            return { label: t("cliNotice.start.starting"), detail: null, tone: "info" };
+        case "starting": {
+            const label = node.rebuilt ? t("cliNotice.start.rebuilding") : t("cliNotice.start.starting");
+            return { label, detail: rebuiltDetail, tone: "info" };
+        }
         case "ready": {
             const seconds = tookSeconds(node);
+            if (node.rebuilt) {
+                const label = seconds ? t("cliNotice.start.rebuiltTook", { seconds }) : t("cliNotice.start.rebuilt");
+                return { label, detail: rebuiltDetail, tone: "warn" };
+            }
             const label = seconds ? t("cliNotice.start.readyTook", { seconds }) : t("cliNotice.start.ready");
             return { label, detail: null, tone: "info" };
         }

@@ -15,6 +15,9 @@ name: Headless upgrade check
 # place of an unpublished candidate, so a change to the rehearsal, to the release workflow or to the harness is exercised before a release needs
 # it. It never runs when a release calls this workflow (the release has its own).
 #
+# By hand, `release-run-id` rehearses on macOS against a release that is not published: the macOS Headless package and the signed manifest
+# that the release run uploaded, checked as the release's own job checks them. Only `rehearsal-macos` runs then.
+#
 # Report-only (an explicit input, not the event: a called workflow sees its caller's event): every step that can fail ends green, and
 # a failure leaves an error annotation and the failed cases in the job summary, so a flaky registry never marks a Release red. Without
 # it (a pull request, a manual run) a failed case fails the check.
@@ -50,6 +53,10 @@ on:
         description: 'The release to upgrade from (blank: the latest published release before it)'
         required: false
         default: ''
+      release-run-id:
+        description: 'macOS rehearsal only, against an unpublished release: the id of its release run (blank: the latest published release)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -57,6 +64,7 @@ permissions:
 jobs:
   published:
     name: previous Headless release to this release
+    if: ${{ !inputs.release-run-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -148,6 +156,7 @@ jobs:
 
   built:
     name: test builds, refusals and rollback
+    if: ${{ !inputs.release-run-id }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -212,7 +221,7 @@ jobs:
     name: pre-publish rehearsal, previous release to the latest
     # A called workflow sees its caller's event (release.yml can be started by hand), so the release's own call, which sets report-only, is
     # told apart by that input.
-    if: ${{ inputs.report-only != true && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ inputs.report-only != true && !inputs.release-run-id && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -278,7 +287,7 @@ jobs:
   rehearsal-windows:
     name: pre-publish rehearsal (Windows), previous release to the latest
     # A called workflow sees its caller's event, so the release's own call (which sets report-only) is told apart by that input.
-    if: ${{ inputs.report-only != true && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ inputs.report-only != true && !inputs.release-run-id && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') }}
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -372,22 +381,63 @@ jobs:
         with:
           node-version: '24'
 
-      - name: The latest release's macOS package and signed files
+      # The latest published release's files, or, with `release-run-id`, those an unpublished release's run uploaded (the same two
+      # artifacts the release's `upgrade-rehearsal-macos` job takes). Either way the manifest's signature is checked against the keys
+      # this commit pins, and the package against the manifest.
+      #
+      # No `actions: read` on this job: a release calls this workflow with `contents: read` only, and GitHub refuses the whole release
+      # run when a called job asks for more, even a job that would be skipped. A public repository's artifacts need no more.
+      - name: The macOS package and signed files
         id: files
         shell: bash
+        env:
+          RELEASE_RUN: ${{ inputs.release-run-id }}
         run: |
           set -euo pipefail
-          TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a release tag"; exit 1; }
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          V="${TAG#v}"
           mkdir candidate release-manifest
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir candidate \
-            --pattern "agentmux-headless-${V}-macos-arm64.tar.gz" --pattern "AgentMux-${V}-manifest.json" --pattern "AgentMux-${V}-envelope.json*"
-          cp candidate/AgentMux-* release-manifest/
+          if [ -n "$RELEASE_RUN" ]; then
+            [[ "$RELEASE_RUN" =~ ^[0-9]+$ ]] || { echo "::error::'$RELEASE_RUN' is not a run id"; exit 1; }
+            # A run that was started again holds one artifact of a name per attempt that uploaded it: take the newest, as the
+            # release's later jobs do, and say which.
+            fetch() { # artifact name, folder
+              local id at
+              read -r id at <<< "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN/artifacts?name=$1&per_page=100" \
+                --jq '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | "\(.id // "") \(.created_at // "")"')"
+              [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::run $RELEASE_RUN has no artifact named $1"; exit 1; }
+              echo "$1: artifact $id of $at" | tee -a "$GITHUB_STEP_SUMMARY"
+              gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$1.zip"
+              mkdir -p "$2" && unzip -q "$1.zip" -d "$2"
+            }
+            fetch release-manifest release-manifest
+            fetch server-package-macos-arm64 release-artifacts
+            manifests=(release-manifest/AgentMux-*-manifest.json)
+            V=$(basename "${manifests[0]}"); V="${V#AgentMux-}"; V="${V%-manifest.json}"
+            TAG="v$V"
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::the run's manifest names no release version"; exit 1; }
+            # bash 3.2 on the runner has no mapfile
+            pkgs=$(find release-artifacts -type f -name "agentmux-headless-${V}-macos-arm64.tar.gz")
+            [ "$(printf '%s\n' "$pkgs" | grep -c .)" -eq 1 ] || { echo "::error::expected one macOS Headless package of $V in run $RELEASE_RUN, found: $pkgs"; exit 1; }
+            cp "$pkgs" candidate/
+          else
+            TAG=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not a release tag"; exit 1; }
+            V="${TAG#v}"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir candidate \
+              --pattern "agentmux-headless-${V}-macos-arm64.tar.gz" --pattern "AgentMux-${V}-manifest.json" --pattern "AgentMux-${V}-envelope.json*"
+            cp candidate/AgentMux-* release-manifest/
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           KEY_ID=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("crates/common/update-keys.json","utf8")).keys[0].id)')
           node scripts/release-manifest.mjs verify --dir release-manifest --tag "$TAG" --id "$KEY_ID" --keys-file crates/common/update-keys.json
           node scripts/upgrade-rehearsal/check-package.mjs release-manifest "candidate/agentmux-headless-${V}-macos-arm64.tar.gz"
+          cp release-manifest/* candidate/
+          {
+            echo "Rehearsing $TAG${RELEASE_RUN:+ (unpublished, from release run $RELEASE_RUN)}."
+            echo
+            echo '```'
+            shasum -a 256 "release-manifest/AgentMux-${V}-manifest.json" "candidate/agentmux-headless-${V}-macos-arm64.tar.gz"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Rehearse the upgrade
         shell: bash
         run: bash scripts/upgrade-rehearsal/run-in-ci.sh "${{ steps.files.outputs.tag }}" candidate

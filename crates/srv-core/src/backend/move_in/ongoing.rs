@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::filestore::FileStore;
 
 use super::ingest;
@@ -39,6 +40,40 @@ static STATE_LOCK: Mutex<()> = Mutex::new(());
 /// toggle is never overwritten by a poll that read the state earlier.
 pub fn lock_state() -> MutexGuard<'static, ()> {
     STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where "turned off" is noted in the transcript store, which every installed version reads. The record above
+/// is one version's own, so going back a version would otherwise find ongoing mode still on there.
+const OFF_ZONE: &str = "move-in-ongoing";
+const OFF_FILE: &str = "off";
+
+/// Note for every installed version that the person turned ongoing mode off.
+pub fn note_off(fs: &FileStore) -> Result<(), String> {
+    match fs.make_file(OFF_ZONE, OFF_FILE, Default::default(), Default::default()) {
+        Ok(()) | Err(StoreError::AlreadyExists) => Ok(()),
+        Err(e) => Err(format!("turning ongoing mode off could not be noted: {e}")),
+    }
+}
+
+/// Take the note back: the person turned ongoing mode on.
+pub fn note_on(fs: &FileStore) -> Result<(), String> {
+    match fs.delete_file(OFF_ZONE, OFF_FILE) {
+        Ok(()) | Err(StoreError::NotFound) => Ok(()),
+        Err(e) => Err(format!("turning ongoing mode on could not be noted: {e}")),
+    }
+}
+
+/// Whether another version noted a turn off that this version's record doesn't have; the record takes it.
+fn turned_off_elsewhere(fs: &FileStore, data_dir: &Path) -> Result<bool, String> {
+    if fs.stat(OFF_ZONE, OFF_FILE).map_err(|e| format!("the ongoing mode note could not be read: {e}"))?.is_none() {
+        return Ok(false);
+    }
+    let _state = lock_state();
+    if let Some(mut current) = read(data_dir)? {
+        stop_polling(&mut current);
+        write(data_dir, &current)?;
+    }
+    Ok(true)
 }
 
 /// The ongoing-mode state kept across restarts.
@@ -280,6 +315,9 @@ fn poll_after_scan(
             "ongoing mode is off".to_string()
         });
     }
+    if turned_off_elsewhere(fs, data_dir)? {
+        return Ok(PollOutcome::default());
+    }
     if state.tools.is_empty() {
         record_progress(data_dir, &state, now_ms, None)?;
         return Ok(PollOutcome::default());
@@ -298,7 +336,7 @@ fn poll_after_scan(
             && !row
                 .content_hash
                 .as_deref()
-                .is_some_and(|hash| checkpoint.entries.iter().any(|e| e.tool == row.tool && e.content_hash == hash))
+                .is_some_and(|hash| checkpoint.entries.iter().any(|e| e.tool == row.tool && e.source_hash == hash))
     });
     // The scan makes its own plan id; what it imports belongs to the ongoing plan's folder, checkpoint and undo.
     found.plan_id = state.plan_id.clone();
@@ -309,6 +347,13 @@ fn poll_after_scan(
     };
     found.sessions.retain(|row| still.tools.contains(&row.tool));
     let report = ingest::run(fs, &found, data_dir)?;
+    // What is new reaches the agent made for its folder, not only the store; with no domain map, it reaches nobody.
+    let made = plan::read_ready(data_dir, &state.plan_id)?;
+    if let (Some(mut ready), Some(map)) = (made, plan::read_domains(data_dir, &state.plan_id)?) {
+        if super::create::take_new_sessions(&mut ready, &map, &found.sessions) > 0 {
+            plan::write_ready(data_dir, &ready).map_err(|e| format!("the agents could not be given the new sessions: {e}"))?;
+        }
+    }
     let _ = super::manifest::refresh(data_dir, &state.plan_id, now_ms);
     let imported = report.imported + report.appended;
     let failed = report.failed.len();
@@ -332,6 +377,7 @@ fn request_from(inventory: &Inventory, state: &State, home: Home, now_ms: i64) -
 mod tests {
     use super::*;
     use crate::backend::move_in::plan::Consent;
+    use crate::backend::move_in::domains::{self, DomainState};
     use crate::backend::move_in::stores::Os;
     use crate::backend::move_in::{inventory, Tool};
     use std::path::Path;
@@ -423,6 +469,27 @@ mod tests {
     }
 
     #[test]
+    fn a_poll_reads_again_only_the_sessions_that_changed() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        let second = home.path().join(".claude/projects/-work-site/s2.jsonl");
+        let s2 = CLAUDE_ONE.replace("\"s1\"", "\"s2\"").replace("why is it slow?", "and this one?");
+        std::fs::write(&second, &s2).unwrap();
+        let home_of = || Home::for_os(Os::Linux, home.path());
+        assert_eq!(poll(&fs, &data, home_of(), 2_000).unwrap().imported, 2);
+
+        std::fs::write(&second, format!("{s2}{}", s2.replace("and this one?", "still there?"))).unwrap();
+        let read_before = ingest::PARSED_SOURCES.with(|n| n.get());
+        let out = poll(&fs, &data, home_of(), 3_000).unwrap();
+        assert_eq!((out.imported, out.failed), (1, 0));
+        assert_eq!(ingest::PARSED_SOURCES.with(|n| n.get()) - read_before, 1, "the unchanged session was not read again");
+    }
+
+    #[test]
     fn turning_it_off_while_a_check_reads_the_sources_imports_nothing() {
         let home = tempfile::tempdir().unwrap();
         let inv = scanned(home.path());
@@ -445,6 +512,76 @@ mod tests {
         assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
     }
 
+    /// What an agent made for `/work/site` holds after a second session appears there and one check runs, with
+    /// the domain map changed by `edit` first.
+    fn held_after_a_new_session(edit: impl FnOnce(&mut DomainState)) -> Vec<String> {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        let mut map = domains::build(&inv, 1);
+        let own = map.domains[0].id.clone();
+        edit(&mut map);
+        plan::write_domains(&data, &map).unwrap();
+        let ready: super::super::create::ReadyState = serde_json::from_value(serde_json::json!({
+            "version": 1, "planId": inv.plan_id, "createdMs": 1, "undoneMs": null,
+            "agents": [{
+                "proposedId": "a-1", "domainId": own, "domainName": "Site", "definitionId": "def-1", "slug": "webby",
+                "name": "Webby", "provider": "claude", "workspace": "/work/site", "workspaceCreated": false,
+                "instanceStubId": null, "createdMs": 1,
+                "sessions": [{ "tool": "claude_code", "sessionId": "s1", "path": "/p", "cwd": "/work/site", "startedMs": 1, "endedMs": 2, "messages": 1 }],
+            }],
+        }))
+        .unwrap();
+        plan::write_ready(&data, &ready).unwrap();
+        let second = home.path().join(".claude/projects/-work-site/s2.jsonl");
+        std::fs::write(&second, CLAUDE_ONE.replace("\"s1\"", "\"s2\"").replace("why is it slow?", "and this one?")).unwrap();
+
+        poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000).unwrap();
+
+        let held = plan::read_ready(&data, &inv.plan_id).unwrap().unwrap().agents[0].sessions.clone();
+        held.into_iter().map(|s| s.session_id).collect()
+    }
+
+    #[test]
+    fn a_new_session_of_an_agents_project_is_given_to_that_agent() {
+        assert_eq!(held_after_a_new_session(|_| {}), ["s1", "s2"]);
+    }
+
+    #[test]
+    fn a_new_session_is_given_to_no_agent_unless_the_folder_is_wholly_its_own() {
+        // Part of the folder's work was split off into another domain.
+        let shared = |private: bool| {
+            move |map: &mut DomainState| {
+                let mut other = map.domains[0].clone();
+                other.id = "d-other".into();
+                other.private = private;
+                other.sessions[0].session_id = "s0".into();
+                map.domains.push(other);
+            }
+        };
+        // A folder above that was marked: a private one covers this folder too, a skipped one does not.
+        let above = |private: bool| {
+            move |map: &mut DomainState| {
+                let mut other = map.domains[0].clone();
+                other.id = "d-above".into();
+                other.private = private;
+                other.skipped = !private;
+                other.sessions[0].session_id = "s0".into();
+                other.sessions[0].cwd = Some("/work".into());
+                map.domains.push(other);
+            }
+        };
+        assert_eq!(held_after_a_new_session(above(true)), ["s1"]);
+        assert_eq!(held_after_a_new_session(above(false)), ["s1", "s2"]);
+        assert_eq!(held_after_a_new_session(shared(true)), ["s1"]);
+        assert_eq!(held_after_a_new_session(shared(false)), ["s1"]);
+        assert_eq!(held_after_a_new_session(|map| map.domains[0].private = true), ["s1"]);
+        assert_eq!(held_after_a_new_session(|map| map.domains[0].skipped = true), ["s1"]);
+    }
+
     #[test]
     fn a_poll_result_keeps_a_stop_extend_or_toggle_made_while_it_ran() {
         let dir = tempfile::tempdir().unwrap();
@@ -464,6 +601,27 @@ mod tests {
         assert!(current.last_stamp.is_none(), "a failed session is retried on the next poll");
         record_progress(&data, &started, 2_100, Some((3, 0, "clean".into()))).unwrap();
         assert_eq!(read(&data).unwrap().unwrap().last_stamp.as_deref(), Some("clean"));
+    }
+
+    #[test]
+    fn a_turn_off_noted_by_another_version_stops_this_one() {
+        let home = tempfile::tempdir().unwrap();
+        let inv = scanned(home.path());
+        let data = data_dir(home.path());
+        let fs = FileStore::open_in_memory().unwrap();
+        plan::write(&data, &inv).unwrap();
+        start(&data, &inv.plan_id, 1_000, vec!["claude_code".into()]).unwrap();
+        note_off(&fs).unwrap();
+        note_off(&fs).unwrap();
+        let out = poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 2_000).unwrap();
+        assert!(!out.checked);
+        assert!(!read(&data).unwrap().unwrap().enabled, "the panel shows it off");
+        assert!(ingest::read_checkpoint(&data, &inv.plan_id).unwrap().entries.is_empty());
+
+        note_on(&fs).unwrap();
+        note_on(&fs).unwrap();
+        start(&data, &inv.plan_id, 3_000, vec!["claude_code".into()]).unwrap();
+        assert_eq!(poll(&fs, &data, Home::for_os(Os::Linux, home.path()), 4_000).unwrap().imported, 1);
     }
 
     #[test]

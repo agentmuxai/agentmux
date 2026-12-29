@@ -23,7 +23,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@/store/global", () => ({
-    getHostName: () => "narko",
+    getHostName: () => "niche",
     getApi: () => ({
         openDataDirInFileManager: () => {
             h.log.push("host openDataDirInFileManager");
@@ -78,6 +78,7 @@ vi.mock("@/app/view/accounts/muxbus-sign-out", () => ({
 }));
 
 import { HostPopoverPanel } from "./HostPopover";
+import { onSrvInfo, UI_VERSION } from "@/app/store/srv-info";
 
 const T = h.log;
 const log = (line: string) => T.push(line);
@@ -111,7 +112,7 @@ const flush = async () => {
 };
 
 const INFO = {
-    hostname: "NARKO",
+    hostname: "NICHE",
     os: "Windows x86_64",
     localIp: "203.0.113.20",
     version: "0.60.17",
@@ -152,7 +153,7 @@ function mount(initial: Record<string, any> = {}) {
         <HostPopoverPanel
             anchor={anchor}
             onClose={() => log("onClose")}
-            hostname="narko"
+            hostname="niche"
             hostInfo={info}
             lanInstances={peers}
             lanCount={() => peers().length}
@@ -327,8 +328,10 @@ describe("Host popover panel: MuxBus Cloud", () => {
     });
 
     it("signed out: Sign in, with the keychain notice on macOS and the keyring notice on Linux", async () => {
-        for (const p of ["win", "mac", "linux"] as const) {
+        // The notices and the LAN button's words follow the server's system.
+        for (const [p, server] of [["win", "win32"], ["mac", "darwin"], ["linux", "linux"]] as const) {
             h.platform = p;
+            onSrvInfo({ version: UI_VERSION, platform: server });
             mount({ status: null });
             look(`${p}, no status`);
             await click("Sign in");
@@ -336,6 +339,7 @@ describe("Host popover panel: MuxBus Cloud", () => {
         }
         mount({ status: signIn({ connected: false, valid: false }) });
         look("status, not connected");
+        onSrvInfo({ version: UI_VERSION });
         return snapshot("muxbus-signed-out");
     });
 

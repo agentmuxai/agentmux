@@ -37,7 +37,7 @@ use notes::{ExpiredItem, Note, NoteBook, NoteKind, RetryQueue, OUTAGE_KEY, PAUSE
 
 use crate::backend::eventbus::EventBus;
 use crate::backend::mps::Broker;
-use crate::backend::rpc_types::MuxBusDeliveryStatus;
+use crate::backend::rpc_types::{MuxBusDeliveryState, MuxBusDeliveryStatus};
 use crate::broker::CredentialState;
 
 /// The WebSocket event carrying a changed [`MuxBusDeliveryStatus`].
@@ -99,7 +99,90 @@ pub fn install(event_bus: Arc<EventBus>, broker: Arc<Broker>) {
     });
 }
 
+/// Takes note of what the last read of the sign-in said about the keyring. While it is locked the lock is looked at
+/// again here, without unlocking anything, so that an unlock made anywhere is picked up.
+fn look_at_keyring() {
+    look_at_keyring_with(reload_the_subscriber);
+}
+
+fn look_at_keyring_with(reload: impl FnOnce()) {
+    use crate::identity::linux_keyring::{refuse_while_locked, seen_locked};
+    if seen_locked() {
+        let _ = refuse_while_locked();
+    }
+    // Decided by what was noted here before, not by what the last read found: any other read may have been the first
+    // to see the unlock.
+    let was_locked = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).keyring_locked();
+    let locked = seen_locked();
+    if was_locked && !locked {
+        keyring_unlocked_with(reload);
+    } else {
+        set_keyring_locked(locked);
+    }
+}
+
+/// A read refused for a locked keyring is noted with whatever is told to the status next, not up to a tick later. It is
+/// only ever noted here, never taken back: the tick is what sees the unlock and acts on it.
+fn note_refused_read(machine: &mut Machine, broker: Option<&CredentialState>, now_ms: i64) -> Vec<Effect> {
+    if crate::identity::linux_keyring::seen_locked() {
+        machine.set_keyring_locked(true, broker, now_ms)
+    } else {
+        Vec::new()
+    }
+}
+
+/// A call a person made was just refused for a locked keyring: the status says so now, not up to a tick later, so that
+/// what offered the call shows why.
+pub fn keyring_refused_a_call() {
+    if crate::identity::linux_keyring::seen_locked() {
+        set_keyring_locked(true);
+    }
+}
+
+fn set_keyring_locked(locked: bool) {
+    let broker = broker_state();
+    let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).set_keyring_locked(locked, broker.as_ref(), now_ms());
+    apply(effects);
+}
+
+static ON_VAULT_KEY_BACK: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+/// What was left out for want of the Vault key is read again by `again`, once an unlock has brought the key.
+pub fn on_vault_key_back(again: impl Fn() + Send + Sync + 'static) {
+    let _ = ON_VAULT_KEY_BACK.set(Box::new(again));
+}
+
+/// The keyring is unlocked again: the status says so, and a subscriber that is not connected reads the sign-in now.
+pub fn keyring_unlocked() {
+    keyring_unlocked_with(reload_the_subscriber);
+}
+
+fn keyring_unlocked_with(reload: impl FnOnce()) {
+    set_keyring_locked(false);
+    // The Vault key was not read while it was locked, and some of its readers only look at the copy already read. A
+    // thread of its own: this is called from the tick, and reading the store blocks.
+    std::thread::spawn(|| match crate::backend::vault::seal::stored_key() {
+        Ok(Some(_)) => {
+            if let Some(again) = ON_VAULT_KEY_BACK.get() {
+                again();
+            }
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(error = %e, "the Vault key could not be read after the unlock"),
+    });
+    if status().state != MuxBusDeliveryState::Connected {
+        reload();
+    }
+}
+
+fn reload_the_subscriber() {
+    if let Some(subscriber) = crate::muxbus::cloud_subscriber::get_global_subscriber() {
+        subscriber.reload_token();
+    }
+}
+
 fn run_tick() {
+    look_at_keyring();
     let broker = broker_state();
     let now = now_ms();
     let agents = subscribed_agents();
@@ -131,7 +214,13 @@ pub fn status() -> MuxBusDeliveryStatus {
 /// The subscriber found a stored sign-in, or a sign-in just succeeded.
 pub fn saw_session(email: Option<String>) {
     let broker = broker_state();
-    let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).saw_session(email, broker.as_ref(), now_ms());
+    let now = now_ms();
+    let effects = {
+        let mut machine = rt().machine.lock().unwrap_or_else(|e| e.into_inner());
+        let mut effects = note_refused_read(&mut machine, broker.as_ref(), now);
+        effects.extend(machine.saw_session(email, broker.as_ref(), now));
+        effects
+    };
     apply(effects);
 }
 
@@ -150,7 +239,13 @@ pub fn signed_out() {
 /// What the subscriber's loop is doing now.
 pub fn set_link(link: Link) {
     let broker = broker_state();
-    let effects = rt().machine.lock().unwrap_or_else(|e| e.into_inner()).set_link(link, broker.as_ref(), now_ms());
+    let now = now_ms();
+    let effects = {
+        let mut machine = rt().machine.lock().unwrap_or_else(|e| e.into_inner());
+        let mut effects = note_refused_read(&mut machine, broker.as_ref(), now);
+        effects.extend(machine.set_link(link, broker.as_ref(), now));
+        effects
+    };
     apply(effects);
 }
 
@@ -312,6 +407,119 @@ mod tests {
 
     fn note(agent: &str, text: &str, kind: NoteKind) -> Note {
         Note { agent: agent.to_string(), text: text.to_string(), kind }
+    }
+
+    /// What was seen of the lock is the process's own: a test of it starts from a keyring nobody has seen locked.
+    fn start_unlocked() {
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        fake::set_locked(false);
+        refuse_while_locked().expect("unlocked");
+        set_keyring_locked(false);
+    }
+
+    /// A read refused for the lock shows with the next thing the subscriber says, not up to a tick later.
+    #[test]
+    fn a_refused_read_shows_as_soon_as_the_sign_in_is_seen() {
+        start_unlocked();
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        saw_session(None);
+        assert!(status().keyring_locked);
+    }
+
+    #[test]
+    fn a_refused_read_shows_as_soon_as_the_link_changes() {
+        start_unlocked();
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        saw_session(None);
+        assert!(!status().keyring_locked);
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        set_link(Link::Unreachable("no token".to_string()));
+        assert!(status().keyring_locked);
+    }
+
+    /// The Vault key is not read while the keyring is locked, and some of its readers only look at the copy already
+    /// read: noticing the unlock reads it again.
+    #[test]
+    fn an_unlock_reads_the_vault_key_again() {
+        start_unlocked();
+        use crate::backend::vault::seal;
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        seal::forget_cached();
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        set_keyring_locked(true);
+
+        fake::set_locked(false);
+        look_at_keyring_with(|| {});
+
+        for _ in 0..200 {
+            if seal::cached().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(seal::cached().is_some(), "read again after the unlock");
+    }
+
+    #[test]
+    fn a_call_refused_for_a_locked_keyring_is_said_at_once() {
+        start_unlocked();
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        // The status shows a lock only where there is a sign-in for it to hold up.
+        saw_session(Some("me@example.com".to_string()));
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        keyring_refused_a_call();
+        let locked = status().keyring_locked;
+        fake::set_locked(false);
+        assert!(locked, "not left to the next tick");
+    }
+
+    #[test]
+    fn an_unlock_reads_again_what_was_left_out_for_want_of_the_vault_key() {
+        start_unlocked();
+        use crate::backend::vault::seal;
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        seal::forget_cached();
+        crate::identity::secret_store::put_plain(seal::KEY_ID, &hex::encode(&seal::test_key()[..])).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = std::sync::Mutex::new(tx);
+        on_vault_key_back(move || {
+            let _ = tx.lock().unwrap().send(seal::cached().is_some());
+        });
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        set_keyring_locked(true);
+
+        fake::set_locked(false);
+        look_at_keyring_with(|| {});
+
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)), Ok(true), "called once the key is read");
+    }
+
+    /// Any read of the sign-in looks at the keyring, so one between two ticks can be the first to find it unlocked.
+    /// The subscriber is told all the same.
+    #[test]
+    fn an_unlock_another_read_saw_first_still_reaches_the_subscriber() {
+        start_unlocked();
+        use crate::identity::linux_keyring::{fake, refuse_while_locked};
+        let told = std::cell::Cell::new(0);
+        let tick = || look_at_keyring_with(|| told.set(told.get() + 1));
+        fake::set_locked(true);
+        let _ = refuse_while_locked();
+        // What the tick that found it locked left behind.
+        set_keyring_locked(true);
+
+        fake::set_locked(false);
+        refuse_while_locked().expect("unlocked");
+        tick();
+        assert_eq!(told.get(), 1);
+        tick();
+        assert_eq!(told.get(), 1, "told once");
     }
 
     /// The notes are held, never sent: the global handler here has no sender

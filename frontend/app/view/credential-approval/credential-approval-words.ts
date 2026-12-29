@@ -62,12 +62,17 @@ type Asked = {
     maskedUsername: string;
     /** The login that names no realm yet is answering the first prompt it meets. */
     firstUse: boolean;
+    /** That login is saved for another site and lists this one among its other sites. */
+    extraSite?: boolean;
+    /** That login's own site, when it lists this one. */
+    savedSite?: string;
 };
 
 /**
  * The window's words. A first use names the box as the browser's own sign-in box for the site's realm (not the page, so
  * a page can't pass its own form off as it), and offers "Allow once" and "Deny" only: the realm is remembered on the
  * login only if the site accepts it, and there is no "Always" for a login that has never answered this prompt before.
+ * A login that only lists the site among its other sites has nothing remembered, so it is asked each time.
  */
 export function approvalWords(a: Asked): ApprovalWords {
     const who = plainText(a.maskedUsername, 40) || t("credentialApproval.thisAccount");
@@ -78,13 +83,17 @@ export function approvalWords(a: Asked): ApprovalWords {
     if (a.firstUse && !a.isProxy) {
         const site = origin || t("credentialApproval.thisSiteInline");
         const realm = shownRealm ? t("credentialApproval.realmOnSite", { realm: shownRealm, site }) : site;
+        const savedFor = a.extraSite ? siteText(a.savedSite ?? "") : "";
+        const body = savedFor
+            ? t("credentialApproval.extraSiteSavedForBody", { where: realm, site: savedFor, who })
+            : t(a.extraSite ? "credentialApproval.extraSiteBody" : "credentialApproval.firstUseBody", { where: realm, who });
         return {
             origin,
             realm: shownRealm,
             siteLine,
             title: t("credentialApproval.firstUseTitle"),
-            body: t("credentialApproval.firstUseBody", { where: realm, who }),
-            note: t("credentialApproval.firstUseNote"),
+            body,
+            note: t(a.extraSite ? "credentialApproval.extraSiteNote" : "credentialApproval.firstUseNote"),
             allow: t("vault.use.allowOnce"),
             deny: t("vault.use.deny"),
         };

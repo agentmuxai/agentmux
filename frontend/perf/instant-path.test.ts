@@ -61,6 +61,25 @@ describe("afterPaint", () => {
         expect(order).toEqual(["first", "second"]);
     });
 
+    it("runs from a timer when no frame comes (a hidden window), once and in the order asked for", () => {
+        const frames: (() => void)[] = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));
+        vi.stubGlobal("cancelAnimationFrame", () => {});
+        const order: string[] = [];
+        afterPaint(() => order.push("first"));
+        afterPaint(() => order.push("second"));
+        const cancel = afterPaint(() => order.push("cancelled"));
+        cancel();
+        vi.advanceTimersByTime(249);
+        expect(order).toEqual([]);
+        vi.advanceTimersByTime(1);
+        expect(order).toEqual(["first", "second"]);
+        // The frames that come once the window is shown again run nothing a second time.
+        frames.forEach((cb) => cb());
+        vi.advanceTimersByTime(1000);
+        expect(order).toEqual(["first", "second"]);
+    });
+
     it("can be cancelled before it runs", () => {
         const frames: (() => void)[] = [];
         vi.stubGlobal("requestAnimationFrame", (cb: () => void) => frames.push(cb));

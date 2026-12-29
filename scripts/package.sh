@@ -186,10 +186,14 @@ if [ "${STRIP_MAPS:-0}" = "1" ] && [ -z "${CARGO_PROFILE_RELEASE_DEBUG:-}" ]; th
     export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
     RELEASE_DEBUG_SET_HERE=1
 fi
-task build:backend
+# Thin LTO for these two, and the server in 16 units (scripts/release-lto.sh says why).
+. "$REPO_ROOT/scripts/release-lto.sh"
+release_lto_begin
+build_srv
 phase_done "srv (cargo build --release)"
 task build:host
 phase_done "host"
+release_lto_end
 # Only those two: what is built after this (the remote helpers, for other platforms) keeps the profile as it is.
 if [ "$RELEASE_DEBUG_SET_HERE" = "1" ]; then
     unset CARGO_PROFILE_RELEASE_DEBUG

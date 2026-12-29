@@ -50,7 +50,7 @@ pub mod sign_in;
 pub mod supervisor;
 use delivery::{claim_and_deliver, PendingResp};
 use session::{SessionLimits, Watchdog};
-use sign_in::{classify_refresh_token_error, note_refresh, refreshed_same_account, token_for_loop, usable_or_refreshable, wait_for_sign_in};
+use sign_in::{classify_refresh_token_error, token_for_loop, usable_or_refreshable, wait_for_sign_in};
 
 // The relay's WebSocket endpoint has its own domain, and the handshake is at
 // the domain root: no path suffix. The relay side is designed in the private
@@ -390,24 +390,7 @@ async fn run_loop(
                                 "signed in to a user pool AgentMux Cloud no longer uses".to_string(),
                             ));
                         }
-                        // Preserve-on-failure: `refresh_token` returning Err
-                        // here means `muxbus_save` is simply never called —
-                        // the last-known-good credential in the store is
-                        // left untouched rather than overwritten with a
-                        // failed/partial result.
-                        let refreshed = crate::muxbus::host_adopt::refresh(&current, discovered.as_ref(), &http)
-                            .await
-                            .map_err(classify_refresh_token_error)?;
-                        if !refreshed_same_account(&current, &refreshed) {
-                            return Err(RefreshErrorKind::PermanentAuthFailure(
-                                "the refreshed sign-in belongs to another account".to_string(),
-                            ));
-                        }
-                        let save_store = mstore.clone();
-                        tokio::task::spawn_blocking(move || save_store.muxbus_save(&refreshed))
-                            .await
-                            .map_err(|e| RefreshErrorKind::Transient(format!("muxbus_save task: {e}")))?
-                            .map_err(|e| RefreshErrorKind::Transient(e.to_string()))
+                        sign_in::refresh_and_save(&mstore, current, discovered, &http).await
                     })
                 },
             )
@@ -879,38 +862,24 @@ fn is_credential_rejected(status: reqwest::StatusCode) -> bool {
     status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN
 }
 
-/// What to do when the SHARED account-level token itself (not a per-agent
-/// credential — that case is already handled by the invalidate-and-retry
-/// branch above) is rejected. 401 and 403 are NOT interchangeable here even
-/// though both satisfy `is_credential_rejected`:
+/// What to do when the SHARED account-level token itself (not a per-agent credential, which is invalidated and
+/// retried above) is rejected. Either way this agent's messages aren't arriving, so MuxBus is not connected.
 ///
-/// - 401 (expired) → `ReconnectSharedTokenExpired`. Reconnecting is
-///   productive: the outer loop's `load_valid_token` calls
-///   `RefreshScheduler::ensure_fresh` first, which can mint a genuinely new,
-///   accepted access token from the refresh_token before retrying.
-/// - 403 (the agent-binding check rejected this account for `agent_id`) →
-///   `AgentSyncOutcome::Ok` (skip this agent this cycle, log a warning).
-///   `MuxBusCredentials::is_valid()` is purely expiry-based, so the still
-///   time-valid access token survives `load_valid_token` unchanged after a
-///   reconnect — and even a genuine refresh would mint a new token for the
-///   same binding, so nothing about tearing down and reconnecting the WS
-///   session can fix a binding mismatch. Treating it like a 401 anyway
-///   (the original extension of this function) churned the whole shared
-///   session through repeated reconnects with the identical rejected token,
-///   starving `InjectAvailable` delivery for every OTHER registered agent
-///   too — reagentx P1 on PR #2573. Matches this project's pre-403-handling
-///   behavior for exactly this case (log-only, no reconnect); only the
-///   per-agent-credential branch above actually gained 403 recovery.
+/// - 401 (expired) → `ReconnectSharedTokenExpired`: the outer loop's `load_valid_token` refreshes before it
+///   reconnects. If it can't (a locked keyring), the status stays off "connected" until a pull answers.
+/// - 403 (the agent-binding check rejected this account for `agent_id`) → `Ok`: skip this agent this cycle.
+///   A refreshed token has the same binding, and reconnecting over it churned the shared session and starved
+///   every other agent's delivery (PR #2573).
 fn shared_token_rejection_outcome(status: reqwest::StatusCode, agent_id: &str) -> AgentSyncOutcome {
     if status == reqwest::StatusCode::FORBIDDEN {
         tracing::warn!(
             agent_id = %agent_id,
             "cloud_subscriber: shared token rejected (binding mismatch) for this agent — skipping this cycle, not reconnecting"
         );
-        // Not reconnecting, but this agent's messages aren't arriving either.
         delivery_status::pull_failed(agent_id, "the relay refused this agent's messages (403)");
         return AgentSyncOutcome::Ok;
     }
+    delivery_status::pull_failed(agent_id, "the relay refused the sign-in (401)");
     AgentSyncOutcome::ReconnectSharedTokenExpired
 }
 
@@ -1181,7 +1150,7 @@ where
 /// rule, and a registration already gone (`false`) read as "a newer spawn
 /// owns it" — so the agent stayed subscribed, and the lease tick renewed
 /// its WAN lease for as long as the srv ran, fencing it on every other
-/// instance (charlie, 2026-09-26). Keep it only while a live block holds it.
+/// instance (chamber, 2026-09-26). Keep it only while a live block holds it.
 pub(crate) fn drop_cloud_subscription_on_exit(registration_was_ours: bool, still_held: bool) -> bool {
     registration_was_ours || !still_held
 }
@@ -1255,9 +1224,9 @@ async fn shared_token_now(mstore: &Arc<Store>, connection_token: &str) -> String
 /// (PKCE) token, not an agent-bound M2M one.
 pub async fn load_valid_token(
     mstore: &Arc<Store>,
-    scheduler: &crate::broker::RefreshScheduler,
+    scheduler: &Arc<crate::broker::RefreshScheduler>,
 ) -> Option<String> {
-    note_refresh(scheduler.ensure_fresh(crate::muxbus::CREDENTIAL_ID).await);
+    sign_in::refresh_to_its_end(scheduler).await;
     // Preserve-on-failure means a failed refresh leaves the last-known-good
     // credential in place — re-read regardless of ensure_fresh's outcome and
     // fall back to it if it's still within its validity window, matching the
@@ -1327,15 +1296,15 @@ mod tests {
             access_token: access,
             ..Default::default()
         };
-        assert!(super::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-a"), jwt("user-a"))));
-        assert!(!super::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-b"), jwt("user-b"))));
+        assert!(super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-a"), jwt("user-a"))));
+        assert!(!super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(jwt("user-b"), jwt("user-b"))));
         assert!(
-            super::refreshed_same_account(&current("user-a"), &refreshed(String::new(), jwt("user-a"))),
+            super::sign_in::refreshed_same_account(&current("user-a"), &refreshed(String::new(), jwt("user-a"))),
             "no id token: the access token's"
         );
-        assert!(!super::refreshed_same_account(&current("user-a"), &refreshed("x".into(), "y".into())), "unreadable");
+        assert!(!super::sign_in::refreshed_same_account(&current("user-a"), &refreshed("x".into(), "y".into())), "unreadable");
         assert!(
-            super::refreshed_same_account(&current(""), &refreshed(jwt("user-b"), jwt("user-b"))),
+            super::sign_in::refreshed_same_account(&current(""), &refreshed(jwt("user-b"), jwt("user-b"))),
             "an older row with no account recorded can't be checked"
         );
     }
@@ -1352,7 +1321,7 @@ mod tests {
         assert_eq!(token, "fresh");
     }
 
-    // Charlie 2026-09-26: a spawn's exit found its block's registration
+    // Chamber 2026-09-26: a spawn's exit found its block's registration
     // already gone, took that for "a newer spawn owns it" and kept the
     // agent in the cloud subscription — whose lease tick then renewed its
     // WAN lease for as long as the srv ran, fencing the agent everywhere.

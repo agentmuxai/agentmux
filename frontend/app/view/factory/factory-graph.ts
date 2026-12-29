@@ -5,7 +5,6 @@
 // stage graph as data, laid over one board's own stage set and live counts. A board stage that takes
 // several sources is one node summing them; a source no stage takes draws no node. Pure, with its tests.
 
-import { columnsFor, ENGINE_PAD, wrapWidthForColumns, type LayoutGraphInput, type LayoutPoint } from "../drone/drone-layout";
 import type { KanbanStage } from "../kanban/kanban-stages";
 import type { KanbanFactoryGraph } from "../kanban/kanban-types";
 
@@ -107,20 +106,12 @@ export function factoryModel(graph: KanbanFactoryGraph, stages: readonly KanbanS
     return { nodes, gates: factoryGates(graph, nodes) };
 }
 
-
-/** The fixed tile every drawn stage and gate occupies; the buttons inside it fill it. */
-export const FACTORY_TILE = { width: 176, height: 56 };
-
-/** One tile of the drawn flow: a stage node, or a gate after its node. */
+/** One step of the drawn flow: a stage node, or a gate after its node. */
 export interface FactoryFlowItem {
     kind: "node" | "gate";
     /** The model id (a stage's or gate's own, for lookup and selection). */
     id: string;
-    /**
-     * The layout key: kind-qualified, because a stage and a gate can share one id
-     * (the built-in graph has both a `review` stage and a `review` gate) — as raw
-     * layout keys they would share one position and one worker node.
-     */
+    /** Kind-qualified, because a stage and a gate can share one id (the built-in graph has both a `review` of each). */
     key: string;
 }
 
@@ -134,65 +125,4 @@ export function factoryFlowItems(chain: readonly FactoryNode[], gates: readonly 
         }
     }
     return items;
-}
-
-/** The flow's edges: each tile to the next, which is the chain's own order with gates riding along it. */
-export function factoryFlowEdges(items: readonly FactoryFlowItem[]): LayoutGraphInput["edges"] {
-    return items.slice(1).map((item, i) => ({ id: `${items[i].key}>${item.key}`, source: items[i].key, target: item.key }));
-}
-
-/**
- * The wrap width to ask the engine for at a given container width. The drawn
- * stage is wider than its tiles: measured against the engine, the drawing
- * including the row-turn gutter bends (which run 58 px past the last tile's
- * right edge and 46 px left of the first tile's margin) spans
- * cols * (tile + gap) + 80 — so the column count is chosen for the container
- * minus the canvas padding (8 px a side) and that 80 px, not for the tiles
- * alone. Asking at the plain container width chose one column too many in a
- * band of widths (750 px asked for three columns needing 752 px), which left
- * the graph side-scrolling where a wrap would have fitted.
- */
-export function factoryWrapWidth(containerWidth: number): number {
-    const cols = Math.max(1, Math.floor((containerWidth - 16 - 80) / (FACTORY_TILE.width + 48)));
-    return wrapWidthForColumns(cols, FACTORY_TILE.width);
-}
-
-/**
- * How far the drawn stage must scale down to fit the container, below 1 only
- * when even the one-column stage (304 px with its gutter bends) is wider than
- * the space the canvas padding leaves — a pane sliver under about 320 px. The
- * tiles shrink rather than side-scroll: at that width the alternative cuts
- * every label at the pane edge, and the drawing staying whole matters more
- * than tile size (the pane, not the user, chose the size). 1 at ordinary widths.
- */
-export function factoryFitScale(containerWidth: number, stageWidth: number): number {
-    if (containerWidth <= 0 || stageWidth <= 0) return 1;
-    return Math.min(1, (containerWidth - 16) / stageWidth);
-}
-
-/**
- * Where the tiles sit before the layout worker answers (and if it never does):
- * the intended columns at the engine's own gaps and margin, reading left to
- * right like words — the same shape the engine returns, so the swap to its
- * positions and bends is a refinement, not a jump to a different drawing.
- */
-export function factoryFallbackLayout(
-    items: readonly FactoryFlowItem[],
-    wrapWidth: number,
-): { positions: Record<string, LayoutPoint>; width: number; height: number } {
-    if (items.length === 0) return { positions: {}, width: 0, height: 0 };
-    const cols = Math.min(columnsFor(wrapWidth, FACTORY_TILE.width), items.length);
-    const rows = Math.ceil(items.length / cols);
-    const positions: Record<string, LayoutPoint> = {};
-    items.forEach((item, i) => {
-        positions[item.key] = {
-            x: ENGINE_PAD + (i % cols) * (FACTORY_TILE.width + 48),
-            y: ENGINE_PAD + Math.floor(i / cols) * (FACTORY_TILE.height + 24),
-        };
-    });
-    return {
-        positions,
-        width: 2 * ENGINE_PAD + cols * FACTORY_TILE.width + (cols - 1) * 48,
-        height: 2 * ENGINE_PAD + rows * FACTORY_TILE.height + (rows - 1) * 24,
-    };
 }

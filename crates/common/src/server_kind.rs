@@ -175,12 +175,22 @@ cap_enum!(
     PageAccess { HostProves => "host-proves", ConfirmedBrowserSession => "confirmed-browser-session", CloudGateway => "cloud-gateway" }
 );
 cap_enum!(
+    /// `disk.warn`: what a low space warning goes by: the space left, or how much of the volume is used (a
+    /// volume of a size the person chose, small enough that a fixed number of free gigabytes is most of it).
+    DiskWarn { FreeSpace => "free-space", ShareUsed => "share-used" }
+);
+cap_enum!(
     /// `update.who`: who updates it.
     UpdateWho { App => "app", Person => "person", Cloud => "cloud" }
 );
 cap_enum!(
     /// `secrets.store`: where secrets are kept by default.
     SecretStore { Keychain => "keychain", FilesByDefault => "files-by-default", WorkspaceFiles => "workspace-files" }
+);
+cap_enum!(
+    /// `vault.requests`: what an agent may ask the person to add to the Vault: anything, or only the one entry a page
+    /// with no desktop host can give (the DeepSeek key), so that nothing else is left waiting for a form no one can see.
+    VaultRequests { Any => "any", KeyOnly => "key-only" }
 );
 cap_enum!(
     /// `browser.panes`: what browser a page can show.
@@ -233,6 +243,7 @@ pub struct ServerCaps {
     pub update_self_apply: bool,
     pub secrets_store: SecretStore,
     pub vault: bool,
+    pub vault_requests: VaultRequests,
     pub browser_panes: BrowserPanes,
     pub host_open_in_os: OpenInOs,
     pub host_commands: HostCommands,
@@ -249,6 +260,7 @@ pub struct ServerCaps {
     pub lifecycle_stop: Lifecycle,
     pub time_zone: TimeZone,
     pub version_install_kind: InstallLabels,
+    pub disk_warn: DiskWarn,
 }
 
 impl ServerCaps {
@@ -267,6 +279,7 @@ impl ServerCaps {
             ("update.self_apply", flag(self.update_self_apply)),
             ("secrets.store", self.secrets_store.name()),
             ("vault", flag(self.vault)),
+            ("vault.requests", self.vault_requests.name()),
             ("browser.panes", self.browser_panes.name()),
             ("host.open_in_os", self.host_open_in_os.name()),
             ("host.commands", self.host_commands.name()),
@@ -281,6 +294,7 @@ impl ServerCaps {
             ("lifecycle.stop", self.lifecycle_stop.name()),
             ("time.zone", self.time_zone.name()),
             ("version.install_kind", self.version_install_kind.name()),
+            ("disk.warn", self.disk_warn.name()),
         ]
     }
 }
@@ -300,6 +314,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
         update_self_apply: true,
         secrets_store: SecretStore::Keychain,
         vault: true,
+        vault_requests: VaultRequests::Any,
         browser_panes: BrowserPanes::RealPanes,
         host_open_in_os: OpenInOs::Yes,
         host_commands: HostCommands::ThisComputer,
@@ -314,6 +329,7 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
         lifecycle_stop: Lifecycle::PersonStops,
         time_zone: TimeZone::Computer,
         version_install_kind: InstallLabels::Desktop,
+        disk_warn: DiskWarn::FreeSpace,
     };
     match kind {
         ServerKind::Desktop => desktop,
@@ -358,8 +374,10 @@ pub const fn caps_for(kind: ServerKind) -> ServerCaps {
             agents_provider_login: ProviderLogin::UrlAndCode,
             crash_reports: false,
             lifecycle_stop: Lifecycle::CloudStops,
+            vault_requests: VaultRequests::KeyOnly,
             time_zone: TimeZone::Page,
             version_install_kind: InstallLabels::Workspace,
+            disk_warn: DiskWarn::ShareUsed,
             ..desktop
         },
     }
@@ -485,7 +503,7 @@ mod tests {
         for id in &in_spec {
             assert!(in_code.contains(id), "{id} is a row of the spec's table but not a capability in the code");
         }
-        assert_eq!(in_code.len(), 25);
+        assert_eq!(in_code.len(), 27);
         // Every kind answers every row with a name of its own, none empty.
         for k in [ServerKind::Desktop, ServerKind::Headless, ServerKind::Web] {
             let rows = caps_for(k).rows();

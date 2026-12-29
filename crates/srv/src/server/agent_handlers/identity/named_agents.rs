@@ -21,7 +21,7 @@ struct Lookups<'a> {
     defs: &'a [AgentDefinition],
     memories: &'a [Bundle],
     links_by_agent: HashMap<&'a str, Vec<&'a AgentIdentityLink>>,
-    account_names: HashMap<&'a str, &'a str>,
+    account_names: HashMap<&'a str, String>,
     mirror_failed: bool,
 }
 

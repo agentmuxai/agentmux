@@ -47,6 +47,20 @@ export function readSupervisorMode(meta: Meta): SupervisorMode {
     return v === "steady" || v === "drive" ? v : "off";
 }
 
+/** Whether the person switched this agent's Supervisor off (an Off anyone else set holds nothing), as srv reads it. */
+export function supervisorOffByPerson(meta: Meta): boolean {
+    const setBy = meta?.["supervisor:setby"] as { rank?: unknown } | undefined;
+    return readSupervisorMode(meta) === "off" && setBy?.rank === "person";
+}
+
+/** What srv says of the agent's initiatives for its chip, or null when it says nothing. */
+export function readInitiativeSummary(meta: Meta): { active: number; slipped: boolean; stopped: boolean; paused?: string } | null {
+    const v = meta?.["supervisor:aims"] as { active?: unknown; slipped?: unknown; stopped?: unknown; paused?: unknown } | null | undefined;
+    if (!v || typeof v !== "object" || typeof v.active !== "number") return null;
+    const paused = typeof v.paused === "string" ? { paused: v.paused } : {};
+    return { active: v.active, slipped: v.slipped === true, stopped: v.stopped === true, ...paused };
+}
+
 /** The run state srv wrote, or null. */
 export function readSupervisorState(meta: Meta): SupervisorState | null {
     const v = meta?.[META_SUPERVISOR_STATE];
@@ -82,7 +96,10 @@ export function supervisorPauseReason(meta: Meta, live: boolean): string | null 
     return state.reason?.trim() || "The Supervisor stopped for you.";
 }
 
-/** The chip's short state: "judging", "3/15", "paused", "stuck", "auto" (a worker's own Steady) … or null for none. */
+/** How srv starts a reason that says nothing judged the pane (`runner::NOT_JUDGED`). */
+const NOT_JUDGED = "Not judged: ";
+
+/** The chip's short state: "judging", "3/15", "paused", "stuck", "not judged", "auto" (a worker's own Steady) … or null. */
 export function supervisorChipDetail(state: SupervisorState | null, mode: SupervisorMode, live: boolean): string | null {
     if (mode === "off" || !state || state.mode !== mode) return null;
     switch (state.status) {
@@ -98,6 +115,10 @@ export function supervisorChipDetail(state: SupervisorState | null, mode: Superv
             return live ? null : "done";
         case "continued":
             return state.continuations > 0 ? `${state.continuations}/${state.limit}` : state.auto ? "auto" : null;
+        case "watching":
+            // A supervised agent that stays quiet for this reason should not leave anyone wondering: the tooltip says why.
+            if (!live && state.reason?.startsWith(NOT_JUDGED)) return "not judged";
+            return state.auto ? "auto" : null;
         default:
             return state.auto ? "auto" : null;
     }

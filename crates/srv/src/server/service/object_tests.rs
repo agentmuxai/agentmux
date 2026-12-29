@@ -426,3 +426,20 @@ async fn an_unknown_method_is_named_in_the_refusal() {
     let res = call(&state, "Frobnicate", None, vec![]).await;
     assert_eq!(error_of(&res), "unknown object method: Frobnicate");
 }
+
+// ---- the person's stored text ----
+
+#[tokio::test]
+async fn neither_create_block_nor_update_object_meta_writes_the_persons_stored_text() {
+    let state = test_state();
+    let (_, tab_id) = seed_tab(&state).await;
+    let held = json!({ "agentId": "ag", "messages": [{ "id": "m", "text": "x", "heldAt": 1 }] });
+    let block_id = create_block(&state, &tab_id, json!({ "view": "agent", "agent:held_input": held.clone() })).await;
+    assert!(!block_of(&state, &block_id).meta.contains_key("agent:held_input"));
+
+    for key in ["agent:held_input", "agent:retried_turn"] {
+        let res = call(&state, "UpdateObjectMeta", None, vec![json!(format!("block:{block_id}")), json!({ key: held.clone() })]).await;
+        assert!(!res.success, "{key}: {res:?}");
+        assert!(!block_of(&state, &block_id).meta.contains_key(key), "{key}");
+    }
+}

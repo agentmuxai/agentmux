@@ -203,7 +203,7 @@ pub struct HostState {
     /// are atomic under the single host_state lock — a separate `Mutex`
     /// allowed a TOCTOU where the close path replayed before the stash landed,
     /// orphaning it (reagent P1 on #1168). See
-    /// docs/analysis/ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.md.
+    /// ANALYSIS_BROWSER_PANE_REDOCK_LOAD_RACE_2026_05_29.
     pub pending_browser_pane_creates: HashMap<String, crate::state::PendingBrowserPaneCreate>,
 
     /// Next sequence number for a browser-pane label (`next_browser_pane_label`).
@@ -232,6 +232,19 @@ impl HostState {
             .values()
             .filter(|e| matches!(e.lifecycle, crate::state::BrowserPaneLifecycle::Live) && e.window_label == window_label)
             .map(|e| e.label.clone())
+            .collect()
+    }
+
+    /// The blocks of the browser panes that go with window `window_label` when it closes: the live ones whose entry
+    /// records that window. A pane that moved (a tab or pane torn off, a redock) records the window it is in now, so
+    /// closing the one it came from leaves it alone.
+    // Asked by the Windows close only: elsewhere a closed window is gone, and its panes with it.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub fn panes_closing_with(&self, window_label: &str) -> Vec<String> {
+        self.browser_panes
+            .iter()
+            .filter(|(_, e)| matches!(e.lifecycle, crate::state::BrowserPaneLifecycle::Live) && e.window_label == window_label)
+            .map(|(block_id, _)| block_id.clone())
             .collect()
     }
 
@@ -268,6 +281,12 @@ impl HostState {
             next_browser_pane_label_seq: 1,
             event_version: 0,
         }
+    }
+
+    /// Whether AgentMux goes on after a window closing now: background service is on and no quit is under way.
+    /// `CloseWindow` carries it, so srv keeps the last window's agents going.
+    pub fn stays_running_after_close(&self) -> bool {
+        self.background_service_enabled && self.quit_state == QuitState::Running
     }
 
     /// Allocate the next event version. Called inside reducer arms

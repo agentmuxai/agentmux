@@ -57,7 +57,7 @@ function NoticeCard(props: { notice: Notice; onClose: () => void }): JSX.Element
                     }
                 >
                     <Button density="compact" onClick={go}>
-                        {t("notices.open")}
+                        {n().action.kind === "cloud-sign-in" ? t("statusbar.notifications.action.cloud-sign-in") : t("notices.open")}
                     </Button>
                     <Show when={n().snooze.length > 0}>
                         <Button density="compact" variant="chrome" class="notif-panel__filter" onClick={() => toggle(true)}>

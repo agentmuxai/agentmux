@@ -38,21 +38,18 @@ pub(super) fn apply_tab_reordered(
     tab_id: &str,
     new_index: u32,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(mut ws) = mstore.get::<Workspace>(workspace_id)? else {
-        return Ok(());
-    };
-    let mut changed = fold_pinned_into_tabids(&mut ws);
-    if let Some(current_pos) = ws.tabids.iter().position(|t| t == tab_id) {
-        let target = (new_index as usize).min(ws.tabids.len().saturating_sub(1));
-        if current_pos != target {
-            let id = ws.tabids.remove(current_pos);
-            ws.tabids.insert(target, id);
-            changed = true;
+    super::patch_obj::<Workspace>(mstore, workspace_id, |ws| {
+        let mut changed = fold_pinned_into_tabids(ws);
+        if let Some(current_pos) = ws.tabids.iter().position(|t| t == tab_id) {
+            let target = (new_index as usize).min(ws.tabids.len().saturating_sub(1));
+            if current_pos != target {
+                let id = ws.tabids.remove(current_pos);
+                ws.tabids.insert(target, id);
+                changed = true;
+            }
         }
-    }
-    if changed {
-        mstore.update(&mut ws)?;
-    }
+        changed
+    })?;
     Ok(())
 }
 

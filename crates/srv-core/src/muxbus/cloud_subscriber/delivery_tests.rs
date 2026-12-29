@@ -699,7 +699,7 @@ async fn a_message_the_relay_held_for_minutes_says_when_it_was_sent() {
 fn sealing_agent(seed: u8, name: &str) -> (crate::backend::jekt_seal::Recipient, ([u8; 32], [u8; 32])) {
     use agentmux_common::jekt_sign::{generate_wan_keypair, WanKeyRecord};
     let (public, private) = generate_wan_keypair([seed; 32]);
-    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "starpower", 1_792_000_000).unwrap();
+    let record = WanKeyRecord::certify(&[9; 32], name, "stable", &public, "stockroom", 1_792_000_000).unwrap();
     let offer = crate::backend::jekt_seal::offer(&record.instance_id, name, &public, &private).unwrap();
     (crate::backend::jekt_seal::check_offer(&offer, &record, name).unwrap(), (public, private))
 }
@@ -770,4 +770,36 @@ async fn a_pull_of_only_sealed_bodies_that_do_not_open_claims_nothing() {
 
     assert!(lines(&asked).is_empty(), "nothing claimed, nothing released");
     assert!(typed.lock().unwrap().is_empty());
+}
+
+/// A stopped agent's relayed message is waiting, not left because the agent could not work: no note about it, and it is
+/// not claimed and handed back again on every pull.
+#[tokio::test]
+async fn a_relayed_message_that_waits_for_a_start_is_given_back_once_and_no_note_is_queued() {
+    let agent = agent_name();
+    let (handler, typed) = live_pane(&agent);
+    // Notes are held on the process's own handler.
+    let global = crate::backend::reactive::handler::get_global_handler();
+    let block = format!("notes-{agent}");
+    global.register_agent(&agent, &block, None).unwrap();
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().push(agent.clone());
+    let pulled = || rows(serde_json::json!([{ "id": "inj-1", "message": "[muxreview] reviewed" }]));
+    let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack", "POST /reactive/release"]);
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked).len(), 2, "not claimed again while it waits: {:?}", lines(&asked));
+    assert!(typed.lock().unwrap().is_empty());
+
+    crate::muxbus::server_hooks::TEST_WAITING.lock().unwrap().retain(|a| a != &agent);
+    let (base, asked) = relay(vec![won(&["inj-1"])]).await;
+    claim(&base, &agent, handler, pulled(), true).await;
+    assert_eq!(lines(&asked), ["POST /reactive/ack"]);
+    assert_eq!(typed.lock().unwrap().join("").matches("[muxreview] reviewed").count(), 1);
+
+    let (message, notes) = crate::backend::reactive::held_notes::attach(&block, "hi");
+    notes.delivered();
+    assert_eq!(message, "hi", "nothing to tell: the message only waited");
+    global.unregister_block(&block);
 }

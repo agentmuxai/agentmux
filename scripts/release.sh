@@ -9,7 +9,7 @@
 # commits the staged changes and opens a release PR.
 #
 # Usage:
-#   scripts/release.sh [--dry-run] [--as <patch|minor|major>]
+#   scripts/release.sh [--dry-run] [--as <patch|minor|major>] [--nightly-red-reason "<why>"]
 #
 # By default the bump type is the HIGHEST among the pending changesets
 # (major > minor > patch). `--as <type>` forces a specific bump regardless —
@@ -18,10 +18,16 @@
 # still consumed and listed in VERSION_HISTORY, just under the forced version.
 # The script warns loudly when the override is lower than the computed type.
 #
+# Before it changes anything it asks whether the nightly package build of main is green
+# (scripts/release-nightly-check.sh, which can also be run by itself). If not, it names the
+# failed runs and stops; `--nightly-red-reason "<why>"` goes on, and prints the reason for the
+# release PR. A dry run does not ask.
+#
 # After the release PR merges the release workflow builds every package and publishes only when ALL of them succeeded
 # (the desktop installers and the Headless server package for every platform). If a package job fails, for example on a
 # registry or network error, nothing is published: open the run and use "Re-run failed jobs", and the release publishes
-# when every job passes. The tag stays; no new version is needed for it.
+# when every job passes. The tag stays; no new version is needed for it. If a newer version was published in the
+# meantime, the older one is published without becoming "latest".
 #
 # RFC #857 Phase 2 / spec docs/specs/SPEC_MULTI_AGENT_VERSION_COORDINATION_2026_05_15.md.
 
@@ -30,6 +36,7 @@ set -euo pipefail
 DRY_RUN=0
 FORCE_TYPE=""
 FORCE_SET=0   # whether --as/--bump was passed (so an empty value still errors)
+NIGHTLY_RED_REASON=""
 # Each branch consumes its own args — no loop-bottom `shift`, which under
 # `set -euo pipefail` would abort cryptically when `--as` is the final token
 # (the in-branch shift empties $@, then a second shift fails).
@@ -53,8 +60,22 @@ while [[ $# -gt 0 ]]; do
             FORCE_TYPE="${1#*=}"          # empty for `--as=` → caught below
             shift
             ;;
+        --nightly-red-reason)
+            # Without a value the next option would become the reason: `--nightly-red-reason --dry-run` would
+            # then do the real bump. A reason that starts with a dash can be given with `=`.
+            if [[ $# -lt 2 || "$2" == -* ]]; then
+                echo "ERROR: --nightly-red-reason needs the reason after it, in quotes${2:+ (got the option '$2')}." >&2
+                exit 1
+            fi
+            NIGHTLY_RED_REASON="$2"   # empty counts as no reason: the check stops
+            shift 2
+            ;;
+        --nightly-red-reason=*)
+            NIGHTLY_RED_REASON="${1#*=}"
+            shift
+            ;;
         *)
-            echo "ERROR: unknown argument '$1' (expected --dry-run and/or --as <patch|minor|major>)." >&2
+            echo "ERROR: unknown argument '$1' (expected --dry-run, --as <patch|minor|major> and/or --nightly-red-reason \"<why>\")." >&2
             exit 1
             ;;
     esac
@@ -164,11 +185,15 @@ done
 if (( DRY_RUN )); then
     echo >&2
     echo "DRY RUN — would bump $RELEASE_TYPE with these entries:" >&2
-    for d in "${DESCRIPTIONS[@]}"; do
+    for d in ${DESCRIPTIONS[@]+"${DESCRIPTIONS[@]}"}; do
         echo "  - $d" >&2
     done
     exit 0
 fi
+
+# A red nightly package build means this release would most likely fail in the same place, with its tag already made.
+# Asked before anything is changed; the script names the runs and says how to go on.
+bash scripts/release-nightly-check.sh --reason "$NIGHTLY_RED_REASON" || exit 1
 
 # Bump version + sync lockfiles. The wrapper handles --commit; we run WITHOUT
 # --commit so we can fold the version-history update + changeset deletes into
@@ -201,7 +226,7 @@ TODAY="$(date +%Y-%m-%d)"
     echo
     echo "## $NEW_VERSION — $TODAY"
     echo
-    for d in "${DESCRIPTIONS[@]}"; do
+    for d in ${DESCRIPTIONS[@]+"${DESCRIPTIONS[@]}"}; do
         echo "- $d"
     done
     # No extra `echo` here: `tail -n +2` below already reproduces the blank

@@ -34,10 +34,14 @@ pub struct Step {
     pub file: String,
     pub expect: Expect,
     pub change: Change,
-    /// What the file is like once the step has run. A file already like this is a step done by an earlier, interrupted
-    /// run: it is left out of the plan, so an apply or a revert that stopped half way is finished by running it again.
+    /// What the file is like once the step has run. A file already like this is left out of the plan, so an apply or a
+    /// revert that stopped half way is finished by running it again. An apply also asks for proof that this dream ran
+    /// the step ([`Ran`]): the text alone may be someone else's.
     pub target: Expect,
 }
+
+/// Whether this dream is the one that left a file the way a step would leave it.
+pub type Ran<'a> = &'a dyn Fn(&Step) -> bool;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
@@ -137,8 +141,8 @@ fn revert_steps(o: &DreamOp) -> Result<Vec<Step>, String> {
     })
 }
 
-/// The steps that apply `ops`, if every file they touch is as the pass read it.
-pub fn plan_apply(ops: &[DreamOp], heads: Heads) -> Plan {
+/// The steps that apply `ops`, if every file they touch is as the pass read it, or as this dream already left it (`ran`).
+pub fn plan_apply(ops: &[DreamOp], heads: Heads, ran: Ran) -> Plan {
     let mut steps = Vec::new();
     for o in ops {
         match apply_steps(o) {
@@ -146,18 +150,20 @@ pub fn plan_apply(ops: &[DreamOp], heads: Heads) -> Plan {
             Err(e) => return Plan::Malformed(e),
         }
     }
-    settle(steps, heads)
+    settle(steps, heads, ran)
 }
 
 /// The steps that undo what `ops` applied, if every file is still as the dream left it. Only an operation that was
 /// applied (it noted the version it wrote) is undone.
 pub fn plan_revert(ops: &[DreamOp], heads: Heads) -> Plan {
-    plan_take_back(ops, &[], heads)
+    plan_take_back(ops, &[], heads, &|_| false)
 }
 
 /// `plan_revert`, for an apply that stopped part way: an operation in `unfinished` noted nothing, so only its files that
-/// are already as the apply leaves them are undone. A file the apply had not reached, edited since or not, is left alone.
-pub fn plan_take_back(ops: &[DreamOp], unfinished: &[DreamOp], heads: Heads) -> Plan {
+/// this dream left as the apply leaves them (`ran`) are undone. A file the apply had not reached, edited since or not, is
+/// left alone, and so is one that someone else gave the same text. A removal writes no proof of its own: once the apply had
+/// begun, a file someone else removed counts as removed by it and comes back.
+pub fn plan_take_back(ops: &[DreamOp], unfinished: &[DreamOp], heads: Heads, ran: Ran) -> Plan {
     let mut steps = Vec::new();
     for o in ops.iter().filter(|o| !o.applied_version_id.is_empty()) {
         match revert_steps(o) {
@@ -170,10 +176,11 @@ pub fn plan_take_back(ops: &[DreamOp], unfinished: &[DreamOp], heads: Heads) -> 
             (Ok(did), Ok(back)) => (did, back),
             (Err(e), _) | (_, Err(e)) => return Plan::Malformed(e),
         };
-        let done = |file: &str| did.iter().any(|d| d.file == file && holds(&heads(file), &d.target));
+        let done = |file: &str| did.iter().any(|d| d.file == file && holds(&heads(file), &d.target) && ran(d));
         steps.extend(back.into_iter().filter(|b| done(&b.file)));
     }
-    settle(steps, heads)
+    // A revert step already done changes nothing, whoever did it.
+    settle(steps, heads, &|_| true)
 }
 
 /// The steps that put every file an applied operation changed back as the pass read it, whatever the files are now: a
@@ -206,12 +213,12 @@ pub fn plan_restore(ops: &[DreamOp], heads: Heads) -> Plan {
             step(o, &file, expect, change)
         })
         .collect();
-    settle(steps, heads)
+    settle(steps, heads, &|_| true)
 }
 
-/// Check the steps against the heads: a file named twice is malformed, a step already done is left out, a file that is
-/// neither as the step expects nor as it leaves it is stale.
-fn settle(steps: Vec<Step>, heads: Heads) -> Plan {
+/// Check the steps against the heads: a file named twice is malformed, a step already done (`ran`) is left out, and a
+/// file that is not as the step expects is stale.
+fn settle(steps: Vec<Step>, heads: Heads, ran: Ran) -> Plan {
     let mut seen: Vec<&str> = Vec::new();
     for s in &steps {
         if seen.contains(&s.file.as_str()) {
@@ -223,7 +230,8 @@ fn settle(steps: Vec<Step>, heads: Heads) -> Plan {
     let mut stale = Vec::new();
     for s in steps {
         let now = heads(&s.file);
-        if holds(&now, &s.target) {
+        // Already as the step leaves it: nothing to write when it was so to begin with, or when this dream did it.
+        if holds(&now, &s.target) && (holds(&now, &s.expect) || ran(&s)) {
             continue;
         }
         if holds(&now, &s.expect) {

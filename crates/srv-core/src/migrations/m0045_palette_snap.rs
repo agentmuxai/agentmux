@@ -152,6 +152,7 @@ pub(in crate::migrations) mod tests {
     pub(in crate::migrations) fn insert_def(mstore: &Store, name: &str) -> String {
         let mut def = AgentDefinition {
             seat: None,
+            steward: None,
             conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
             id: format!("test-{name}"),
             slug: String::new(),

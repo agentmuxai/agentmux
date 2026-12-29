@@ -9,7 +9,8 @@
 //!   like the host's `health-signal` payloads (`kind` is `record`; a `normal` level clears it). It is persisted,
 //!   so a window that opens later gets it. It is published when the rules look (once an hour), while there is
 //!   something to say and once more when there no longer is.
-//! - Each steward running here (an agent whose seat says so, `agent_seat::is_steward`) gets one held note for
+//! - Each steward running here (`agent_seat::is_steward`: the agent holding the duty, or, while none does, one whose
+//!   seat says so) gets one held note for
 //!   the flags a look wrote: it waits for the agent's next turn and starts none, and a later one replaces one
 //!   not read yet. With no steward here nobody is told; the flags are in the record all the same.
 //!
@@ -47,9 +48,14 @@ pub struct RecordFlagLine {
     /// `growth`: the size's level over the last day.
     #[ts(type = "number | null")]
     pub level: Option<u64>,
-    /// `growth`: what its trend gained in the last day.
+    /// `growth`: what its trend gained in the last day (or how much more is held than by earlier loads at the
+    /// same age, with `by: "age"`).
     #[ts(type = "number | null")]
     pub rise: Option<u64>,
+    /// `growth`: what comparison was made (`age` when compared across reloads at matching ages).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by: Option<String>,
 }
 
 /// The `record-flags` event's payload (`mps_events::RecordFlags`), shaped like the host's `health-signal`
@@ -81,6 +87,7 @@ fn line(e: &Value) -> Option<RecordFlagLine> {
         unit: e["unit"].as_str().map(str::to_string),
         level: n("level"),
         rise: n("rise"),
+        by: e["by"].as_str().map(str::to_string),
     })
 }
 
@@ -102,7 +109,13 @@ fn about(flag: &Flag) -> String {
     match flag.rule {
         "stalls" => format!("{stalled} stalled {} times for 5 s or more in one hour (the longest {} s)", n("n"), n("worst_ms") / 1000),
         "long_stall" => format!("{stalled} stalled for {} s", n("worst_ms") / 1000),
-        "growth" => format!("{} has grown two days running, by more than a fifth of its size each day", flag.key),
+        "growth" => {
+            if flag.fields["by"].as_str() == Some("age") {
+                format!("{} holds more than earlier loads did at the same age", flag.key)
+            } else {
+                format!("{} has grown two days running, by more than a fifth of its size each day", flag.key)
+            }
+        }
         other => format!("{other}: {}", flag.key),
     }
 }
@@ -126,10 +139,14 @@ pub fn note_text(new: &[Flag]) -> Option<String> {
 /// The stewards running here, as a note is addressed to them (uid, else id), each once.
 pub fn steward_targets(mstore: &crate::backend::storage::store::Store) -> Vec<String> {
     let defs = mstore.agent_def_list().unwrap_or_default();
+    let holder = crate::backend::agent_seat::steward_holder(mstore, &defs);
     let mut out: Vec<String> = Vec::new();
     for rec in crate::backend::reactive::get_global_handler().list_agents() {
         let def = defs.iter().find(|d| rec.uid.as_deref() == Some(d.id.as_str()) || d.slug == rec.agent_id || d.id == rec.agent_id);
-        if !def.and_then(|d| crate::backend::agent_seat::effective_seat(mstore, d)).is_some_and(|seat| crate::backend::agent_seat::is_steward(&seat)) {
+        let steward = def.is_some_and(|d| {
+            crate::backend::agent_seat::effective_seat(mstore, d).is_some_and(|seat| crate::backend::agent_seat::is_steward(holder.as_deref(), &d.id, &seat))
+        });
+        if !steward {
             continue;
         }
         let target = rec.uid.clone().filter(|u| !u.is_empty()).unwrap_or(rec.agent_id.clone());
@@ -188,7 +205,7 @@ mod tests {
         assert_eq!(e.flags.len(), 2);
         assert_eq!(
             e.flags[0],
-            RecordFlagLine { rule: "growth".into(), key: "page:main:heap".into(), t: END - 3_600_000, n: None, worst_ms: None, unit: Some("mb".into()), level: Some(306), rise: Some(72) }
+            RecordFlagLine { rule: "growth".into(), key: "page:main:heap".into(), t: END - 3_600_000, n: None, worst_ms: None, unit: Some("mb".into()), level: Some(306), rise: Some(72), by: None }
         );
         assert_eq!((e.flags[1].rule.as_str(), e.flags[1].n, e.flags[1].worst_ms), ("stalls", Some(4), Some(6_200)));
 
@@ -213,5 +230,16 @@ mod tests {
         assert!(two.contains("flagged 2 things: srv's runtime stalled 4 times for 5 s or more in one hour (the longest 6 s); core:srv has grown two days running"), "{two}");
         assert!(two.contains("`App record`"));
         assert!(two.contains("Nothing was stopped"));
+    }
+
+    #[test]
+    fn segmented_growth_flag_tells_steward_it_holds_more_than_earlier_loads_at_same_age() {
+        let note = note_text(&[Flag {
+            rule: "growth",
+            key: "page:main:dom".into(),
+            fields: json!({ "unit": "elements", "level": 36_000, "rise": 12_000, "by": "age" }),
+        }])
+        .unwrap();
+        assert!(note.contains("page:main:dom holds more than earlier loads did at the same age"), "{note}");
     }
 }

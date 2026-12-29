@@ -12,7 +12,9 @@
 import { t } from "@/app/i18n/i18n";
 import { type JSX, Show } from "solid-js";
 
+import { Button, Notice } from "@/app/element/ui";
 import { setWidgetPackages } from "@/app/store/widget-packages-store";
+import { createBlock } from "@/app/store/block-layout-actions";
 import { settingEntry, type SettingsIndexEntry } from "../settings-model";
 import { SectionHeader } from "../settings-controls";
 import { WidgetCatalog } from "./widget-catalog";
@@ -48,6 +50,17 @@ export function WidgetsSection(): JSX.Element {
                     }}
                 />
                 <ReplacePrompt s={s} />
+                <Show when={s.packPicked()}>
+                    <Notice
+                        actions={
+                            <Button onClick={() => createBlock({ meta: { view: "toolchain" } })}>
+                                {t("settings.widgets.openToolchain")}
+                            </Button>
+                        }
+                    >
+                        {t("settings.widgets.isAPack")}
+                    </Notice>
+                </Show>
                 <Show when={error()}>
                     <div class="settings-config-error" role="alert">
                         {error()}

@@ -186,11 +186,23 @@ pub(crate) async fn handle_google_gmail(
         id_store: &state.id_store,
         identity_store: &state.identity_store,
     };
+    gmail_answer(&deps, &HostApprover { state: &state, action: body.action.trim() }, &def, &body).await
+}
+
+/// [`handle_google_gmail`] once it knows the caller, with what reaches Google, the token store and the person passed in,
+/// so that a test can stand in for them.
+async fn gmail_answer<G, O, S, A>(deps: &CallDeps<'_, G, O, S>, approver: &A, def: &AgentDefinition, body: &GmailBody) -> Response
+where
+    G: crate::backend::google::GoogleHttp,
+    O: crate::identity::oauth_tokens::OAuthHttp,
+    S: crate::identity::oauth_tokens::TokenSecrets,
+    A: Approver,
+{
     let action = body.action.trim();
     let result = if WRITE_ACTIONS.contains(&action) {
-        gmail_write(&deps, &HostApprover { state: &state, action }, &def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
+        gmail_write(deps, approver, def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
     } else {
-        gmail_read(&deps, &def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
+        gmail_read(deps, def, action, &body.args, body.account.as_deref(), chrono::Utc::now()).await
     };
     match result {
         Ok(v) => Json(v).into_response(),
@@ -657,10 +669,7 @@ pub(crate) fn grant_as(
     let defs = state.mstore.agent_def_list().map_err(|e| e.to_string())?;
     let target_def = match target {
         None => yourself.cloned().ok_or("agent is required: name the agent on this computer to grant")?,
-        Some(t) => defs
-            .into_iter()
-            .find(|d| d.id == t || d.name.eq_ignore_ascii_case(t))
-            .ok_or_else(|| format!("no agent \"{t}\""))?,
+        Some(t) => agent_meant(state, defs, t)?,
     };
     // The same email can be connected twice (each connection has its own consent). Take the one that
     // can back the level asked for; to turn a service off, the one the agent holds it on.
@@ -719,6 +728,16 @@ pub(crate) fn grant_as(
     Ok(json!({ "account": email, "agent": target_def.name, "service": service.as_str(), "level": level_name }))
 }
 
+/// The agent `asked` names: its id or slug, else its name when one agent has it. A name two agents share is
+/// refused, with their ids, so a grant or ungrant never lands on the other one.
+fn agent_meant(state: &AppState, defs: Vec<AgentDefinition>, asked: &str) -> Result<AgentDefinition, String> {
+    let id = match defs.iter().any(|d| d.id == asked) {
+        true => asked.to_string(),
+        false => crate::backend::agent_resolve::resolve_agent_named(&state.mstore, asked)?,
+    };
+    defs.into_iter().find(|d| d.id == id).ok_or_else(|| format!("no agent \"{asked}\""))
+}
+
 /// Set an agent's grant on `chosen`, one of the connections of an email (`same_email`, all of them). The agent
 /// names an email, so one grant per email: the service is cleared on the email's other connections, or an
 /// ungrant (or a change of level) would leave an older grant usable.
@@ -758,6 +777,10 @@ fn grant_notice(
 
 #[path = "google_connect.rs"]
 pub(crate) mod connect;
+
+#[cfg(test)]
+#[path = "google_gmail_draft_tests.rs"]
+mod draft_tests;
 
 #[cfg(test)]
 #[path = "google_handlers_tests.rs"]

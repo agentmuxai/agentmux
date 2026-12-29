@@ -37,6 +37,22 @@ pub fn global() -> Option<Arc<AgentProcessRegistry>> {
     GLOBAL.get().cloned()
 }
 
+/// How much higher than srv's own `oom_score_adj` what it starts for an agent or a pane is set.
+#[cfg(target_os = "linux")]
+const OOM_SCORE_RAISE: i32 = 500;
+
+/// Has the kernel end `pid`, and whatever it forks from here on, before srv when memory runs out. Best effort: a
+/// process that has already gone has nothing to raise. Never srv's own process.
+fn kill_before_srv(pid: u32) {
+    #[cfg(target_os = "linux")]
+    if pid != std::process::id() {
+        let own = std::fs::read_to_string("/proc/self/oom_score_adj").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
+        let _ = std::fs::write(format!("/proc/{pid}/oom_score_adj"), (own + OOM_SCORE_RAISE).min(1000).to_string());
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = pid;
+}
+
 /// Assign a freshly-spawned child PID to `block_id`'s tracker, creating the
 /// tracker if needed. The single call site every `Controller` impl should use
 /// immediately after its own spawn — no-ops silently if the registry global
@@ -93,6 +109,7 @@ pub fn place_spawn(block_id: &str, cmd: &mut tokio::process::Command, create: bo
     #[cfg(unix)]
     if create {
         cmd.process_group(0);
+        name_roots_file(global().is_some(), |name, file| set_or_remove(cmd, name, file));
         if let Some(level) = spawn_nice() {
             nice_before_exec(cmd, level);
         }
@@ -137,6 +154,22 @@ fn nice_before_exec(cmd: &mut tokio::process::Command, level: i32) {
     }
 }
 
+/// Tells a CLI about to be spawned where it will be recorded (`roots_file`), so that a command it runs can look for it. A
+/// CLI that won't be recorded is told of no file: srv may have the name of another AgentMux's file, when an agent there
+/// started this one.
+#[cfg(unix)]
+fn name_roots_file(recorded: bool, set: impl FnOnce(&str, Option<std::path::PathBuf>)) {
+    set(agentmux_common::agent_roots::FILE_ENV, recorded.then(super::roots_file::path));
+}
+
+#[cfg(unix)]
+fn set_or_remove(cmd: &mut tokio::process::Command, name: &str, value: Option<std::path::PathBuf>) {
+    match value {
+        Some(value) => cmd.env(name, value),
+        None => cmd.env_remove(name),
+    };
+}
+
 /// Wrap a PTY command's argv so it runs at `nice -n level` (`portable_pty`
 /// has no pre-exec hook). The wrapper `exec`s, so the PID is the agent's.
 /// Leaves an empty argv alone: that is the user's default shell, never an agent.
@@ -156,7 +189,10 @@ fn nice_wrap_argv(argv: &mut Vec<std::ffi::OsString>, level: i32) {
 /// can't reach srv. Call [`record_untracked_cli`] once it is spawned.
 pub fn own_process_group(cmd: &mut tokio::process::Command) {
     #[cfg(unix)]
-    cmd.process_group(0);
+    {
+        cmd.process_group(0);
+        name_roots_file(global().is_some(), |name, file| set_or_remove(cmd, name, file));
+    }
     #[cfg(not(unix))]
     let _ = cmd;
 }
@@ -167,6 +203,7 @@ pub fn record_untracked_cli(pid: Option<u32>) {
     #[cfg(unix)]
     if let Some(pid) = pid {
         debug_assert!(agentmux_common::process::leads_own_group(pid), "{pid} should lead its own process group");
+        kill_before_srv(pid);
         if global().is_some() {
             super::roots_file::record(pid);
         }
@@ -241,6 +278,11 @@ fn start_suspended(block_id: &str, cmd: &mut tokio::process::Command, create: bo
 /// [`place_spawn`] for an agent's PTY spawn, which has no pre-exec hook: the
 /// command is wrapped to join first (`cgroup_linux::join_before_exec_pty`).
 pub fn place_pty_spawn(block_id: &str, cmd: &mut portable_pty::CommandBuilder) {
+    #[cfg(unix)]
+    name_roots_file(global().is_some(), |name, file| match file {
+        Some(file) => cmd.env(name, file),
+        None => cmd.env_remove(name),
+    });
     // Before the cgroup wrapper, so the wrapper stays the outermost command.
     #[cfg(unix)]
     if let Some(level) = spawn_nice() {
@@ -464,6 +506,7 @@ impl AgentProcessRegistry {
     /// The tracker is an agent's or a terminal's (see
     /// [`ensure_tracker_kind`](Self::ensure_tracker_kind)).
     pub fn assign_kind(&self, block_id: &str, pid: u32, agent: bool) -> Result<(), String> {
+        kill_before_srv(pid);
         let tracker = self.ensure_tracker_kind(block_id, agent);
         // Before the assignment: what srv started here is recorded even when the tracker refuses it.
         self.note_started(block_id, pid);
@@ -514,9 +557,26 @@ impl AgentProcessRegistry {
             Some(e) => e.tracker.clone(),
             None => return Ok(false),
         };
+        kill_before_srv(pid);
         self.note_started(block_id, pid);
         tracker.assign_process(pid)?;
         Ok(true)
+    }
+
+    /// The block's own processes that run (the agent's CLI, or a terminal's shell), and the pid of every one it ever had.
+    /// More than one runs while a new one has started and the one before it is still going. What srv ran for the agent
+    /// besides is in neither. Both are of one moment: a pid without a running process is one that has ended, and not one
+    /// that came in between.
+    pub fn roots(&self, block_id: &str) -> (Vec<agentmux_procstats::ProcKey>, HashSet<u32>) {
+        let map = self.inner.lock();
+        let Some(entry) = map.get(block_id) else { return Default::default() };
+        let own = |k: &&agentmux_procstats::ProcKey| entry.roots.contains(&k.pid) && agentmux_procstats::is_running(**k);
+        (entry.started.iter().filter(own).copied().collect(), entry.roots.clone())
+    }
+
+    /// Whether `block_id` is an agent's pane, not a terminal a person types in. `false` without a tracker.
+    pub fn is_agent_block(&self, block_id: &str) -> bool {
+        self.inner.lock().get(block_id).is_some_and(|e| e.agent)
     }
 
     /// Drop a block's tracker — call when the pane closes. The tracker's
@@ -547,11 +607,22 @@ impl AgentProcessRegistry {
     /// confirmation. Excludes the CLI itself, conhost and MCP servers;
     /// `kill_tree` still takes all of them.
     pub fn list_block(&self, block_id: &str) -> Vec<TrackedProcess> {
+        self.listed(block_id, |tracker| tracker.list_members())
+    }
+
+    /// [`list_block`](Self::list_block) from a read made for this call, for what ends the processes it lists: the list the
+    /// panes share may be a moment old, and a program that started since is not in it.
+    pub fn list_block_now(&self, block_id: &str) -> Vec<TrackedProcess> {
+        let asked = std::time::Instant::now();
+        self.listed(block_id, |tracker| tracker.list_members_since(asked))
+    }
+
+    fn listed(&self, block_id: &str, read: impl FnOnce(&dyn TrackerHandle) -> Vec<TrackedProcess>) -> Vec<TrackedProcess> {
         let (tracker, roots) = match self.inner.lock().get(block_id) {
             Some(e) => (e.tracker.clone(), e.roots.clone()),
             None => return Vec::new(),
         };
-        agent_started(tracker.list_members(), &roots)
+        agent_started(read(tracker.as_ref()), &roots)
     }
 
     /// Everything in `block_id`'s tree that descends from `root_pid`, MCP servers and shells included: what a stopped agent
@@ -567,11 +638,13 @@ impl AgentProcessRegistry {
     }
 
     /// The block of the agent whose process tree holds any of `pids` (a process and its ancestors), if one does. Terminals
-    /// a person types in are not agents' trees. The trackers are queried outside the registry lock.
+    /// a person types in are not agents' trees. The answer is from a read made for this question, so a process that started a
+    /// moment ago is in it. The trackers are queried outside the registry lock.
     pub fn agent_block_holding(&self, pids: &[u32]) -> Option<String> {
+        let asked = std::time::Instant::now();
         let trackers: Vec<(String, Arc<dyn TrackerHandle>)> =
             self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, e)| (id.clone(), e.tracker.clone())).collect();
-        trackers.into_iter().find(|(_, t)| t.member_pids().iter().any(|m| pids.contains(m))).map(|(id, _)| id)
+        trackers.into_iter().find(|(_, t)| t.member_pids_since(asked).iter().any(|m| pids.contains(m))).map(|(id, _)| id)
     }
 
     /// [`agent_block_holding`](Self::agent_block_holding) by how a process was started alone: a process that only carries a
@@ -583,7 +656,7 @@ impl AgentProcessRegistry {
     }
 
     /// The block of the agent whose environment tag one of `pids` carries, read from the processes themselves: a tracker that
-    /// holds its tree by the kernel's own grouping does not look at it, and one that does may answer from a moment ago.
+    /// holds its tree by the kernel's own grouping does not look at it.
     #[cfg(target_os = "linux")]
     pub fn agent_block_in_environment(&self, pids: &[u32]) -> Option<String> {
         let blocks: Vec<String> = self.inner.lock().iter().filter(|(_, e)| e.agent).map(|(id, _)| id.clone()).collect();
@@ -796,6 +869,37 @@ pub fn spawn_poller(registry: Arc<AgentProcessRegistry>) -> tokio::task::JoinHan
 mod tests {
     use super::*;
 
+    /// What a spawned CLI is told of the file: `Some(None)` when a name srv itself has is taken away from it.
+    #[cfg(unix)]
+    fn told(cmd: &tokio::process::Command) -> Option<Option<std::path::PathBuf>> {
+        let name = std::ffi::OsStr::new(agentmux_common::agent_roots::FILE_ENV);
+        cmd.as_std().get_envs().find(|(n, _)| *n == name).map(|(_, file)| file.map(Into::into))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_is_told_of_the_file_it_is_recorded_in_and_of_no_other() {
+        let mut cmd = tokio::process::Command::new("true");
+        name_roots_file(true, |name, file| set_or_remove(&mut cmd, name, file));
+        assert_eq!(told(&cmd), Some(Some(crate::backend::process_tracker::roots_file::path())));
+        name_roots_file(false, |name, file| set_or_remove(&mut cmd, name, file));
+        assert_eq!(told(&cmd), Some(None));
+    }
+
+    /// Each way srv starts a CLI says one or the other, and a process that only joins an agent's says nothing.
+    #[cfg(unix)]
+    #[test]
+    fn every_cli_spawn_is_told() {
+        let command = || tokio::process::Command::new("true");
+        let (mut agent, mut adopted, mut untracked) = (command(), command(), command());
+        place_spawn("", &mut agent, true);
+        place_spawn("", &mut adopted, false);
+        own_process_group(&mut untracked);
+        assert!(told(&agent).is_some());
+        assert!(told(&adopted).is_none());
+        assert!(told(&untracked).is_some());
+    }
+
     #[test]
     fn a_memory_limit_report_is_repeated_only_when_the_peak_has_grown() {
         assert!(limit_report_due(None, 10));
@@ -862,6 +966,36 @@ mod tests {
             let _ = child.kill();
             let _ = child.wait();
         }
+    }
+
+    /// One that is put on record while they are read is in both or in neither.
+    #[test]
+    fn a_blocks_own_processes_are_read_at_one_moment() {
+        let reg = Arc::new(AgentProcessRegistry::new(None));
+        reg.ensure_tracker_kind("one-moment", true);
+        let key = agentmux_procstats::key_of(std::process::id()).unwrap();
+        let recorded = std::thread::spawn({
+            let reg = reg.clone();
+            move || {
+                for round in 0..20_000 {
+                    let mut map = reg.inner.lock();
+                    let entry = map.get_mut("one-moment").unwrap();
+                    if round % 2 == 0 {
+                        entry.started.push(key);
+                        entry.roots.insert(key.pid);
+                    } else {
+                        entry.started.clear();
+                        entry.roots.clear();
+                    }
+                }
+            }
+        });
+        while !recorded.is_finished() {
+            let (running, all) = reg.roots("one-moment");
+            assert_eq!(running.len(), all.len(), "a process that runs looks like one that has ended");
+        }
+        recorded.join().unwrap();
+        reg.remove("one-moment");
     }
 
     /// A process in an agent's tree is found, with the block it belongs to; one in a terminal a person types in, or in no tree, is not.
@@ -1069,6 +1203,32 @@ mod tests {
         // to terminate.
         let _ = child.kill();
         let _ = child.wait();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_srv_starts_for_a_pane_is_ended_for_memory_before_srv() {
+        let score = |pid: &str| std::fs::read_to_string(format!("/proc/{pid}/oom_score_adj")).unwrap().trim().parse::<i32>().unwrap();
+        let registry = AgentProcessRegistry::new(None);
+        let mut child = std::process::Command::new("sleep").arg("5").spawn().unwrap();
+        let own = score("self");
+        assert_eq!(registry.adopt("no-such-block", child.id()), Ok(false));
+        assert_eq!(score(&child.id().to_string()), own, "a process of no tracked pane is left as it was");
+        let _ = registry.assign_kind("test-block-oom", child.id(), true);
+        // The kernel's highest score is 1000, which srv itself can already be at.
+        assert_eq!(score(&child.id().to_string()), (own + OOM_SCORE_RAISE).min(1000));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn only_a_pane_an_agent_was_started_in_is_an_agents_block() {
+        let registry = AgentProcessRegistry::new(None);
+        registry.ensure_tracker_kind("test-block-terminal", false);
+        registry.ensure_tracker_kind("test-block-agent", true);
+        assert!(!registry.is_agent_block("test-block-terminal"));
+        assert!(registry.is_agent_block("test-block-agent"));
+        assert!(!registry.is_agent_block("no-such-block"));
     }
 
     #[test]

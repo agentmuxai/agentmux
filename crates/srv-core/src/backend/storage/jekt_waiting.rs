@@ -30,11 +30,12 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_waiting (
         digest     TEXT NOT NULL DEFAULT '',
         seen_at    INTEGER NOT NULL DEFAULT 0,
         first_state TEXT NOT NULL DEFAULT '',
+        told_at_ms INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (target, msg_id)
     );";
 
 /// The table, created if there is none, and brought up to date if an older build made it: a column added later is added here (the
-/// table ships on installs from before `origin`, `digest`, `seen_at` and `first_state`).
+/// table ships on installs from before `origin`, `digest`, `seen_at`, `first_state` and `told_at_ms`).
 fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
     conn.execute_batch(SCHEMA)?;
     let has = |column: &str| -> Result<bool, StoreError> {
@@ -45,8 +46,10 @@ fn ready(conn: &rusqlite::Connection) -> Result<(), StoreError> {
             conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"))?;
         }
     }
-    if !has("seen_at")? {
-        conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN seen_at INTEGER NOT NULL DEFAULT 0")?;
+    for column in ["seen_at", "told_at_ms"] {
+        if !has(column)? {
+            conn.execute_batch(&format!("ALTER TABLE db_jekt_waiting ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"))?;
+        }
     }
     if !has("first_state")? {
         conn.execute_batch("ALTER TABLE db_jekt_waiting ADD COLUMN first_state TEXT NOT NULL DEFAULT ''")?;
@@ -119,6 +122,15 @@ pub struct WaitingRow {
     /// The digest of the words delivered (`jekt_drone_sent::words_digest`), made once, at delivery: what a record of what a drone run
     /// sent is compared with.
     pub digest: String,
+    /// When its lead was told of it (unix ms); 0 while nobody was.
+    pub told_at_ms: i64,
+}
+
+impl WaitingRow {
+    /// The agent that was asked to decide it when it arrived. Its agent's seat may name another lead by now.
+    pub fn asked(&self) -> &str {
+        &self.lead
+    }
 }
 
 /// A message that has just been delivered and waits on the person.
@@ -152,10 +164,11 @@ fn read(r: &Row<'_>) -> rusqlite::Result<WaitingRow> {
         asks_credential: r.get::<_, i64>(11)? != 0,
         origin: r.get(12)?,
         digest: r.get(13)?,
+        told_at_ms: r.get(14)?,
     })
 }
 
-const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential, origin, digest";
+const COLUMNS: &str = "target, msg_id, sender, trust, lead, state, arrived_at, decided_by, decided_at, block_id, action, asks_credential, origin, digest, told_at_ms";
 
 impl Store {
     /// Record that `msg_id` waits on `target` for `lead`. A message already recorded keeps its row and state: a second delivery of
@@ -183,6 +196,14 @@ impl Store {
         )? == 1;
         conn.execute("DELETE FROM db_jekt_waiting WHERE state != 'waiting' AND decided_at <= ?1", params![now - KEEP_DECIDED_SECS])?;
         Ok(inserted)
+    }
+
+    /// The lead of the message `msg_id` was told of it at `now_ms` (unix ms).
+    pub fn jekt_waiting_told(&self, target: &str, msg_id: &str, now_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn.lock().unwrap();
+        ready(&conn)?;
+        conn.execute("UPDATE db_jekt_waiting SET told_at_ms = ?3 WHERE target = ?1 AND msg_id = ?2", params![target.to_lowercase(), msg_id, now_ms])?;
+        Ok(())
     }
 
     /// The row for a message waiting on `target`, whatever its state.
@@ -413,10 +434,10 @@ mod tests {
             .unwrap();
         let old = s.jekt_waiting_get("beeb", "old").unwrap().unwrap();
         assert_eq!((old.origin.as_str(), old.digest.as_str(), old.arrived_at), ("", "", 5), "the row from before the columns is still there");
-        let with = NewWaiting { origin: "area54~1", digest: "d", ..new("beeb", "m-1", "drone", "agenty") };
+        let with = NewWaiting { origin: "atrium~1", digest: "d", ..new("beeb", "m-1", "drone", "agenty") };
         assert!(s.jekt_waiting_add(&with, 1_000).unwrap());
         let row = s.jekt_waiting_get("beeb", "m-1").unwrap().unwrap();
-        assert_eq!((row.origin.as_str(), row.digest.as_str()), ("area54~1", "d"));
+        assert_eq!((row.origin.as_str(), row.digest.as_str()), ("atrium~1", "d"));
     }
 
     #[test]

@@ -20,7 +20,8 @@
 import { createMemo, type JSX } from "solid-js";
 import type { AgentViewModel } from "../agent-model";
 import { AgentHistoryView } from "./AgentHistoryView";
-import { HISTORY_SOURCE_BLOCK_ID_META_KEY, returnToConversation } from "../open-history-tab";
+import { conversationHasPane, conversationIsBeside, HISTORY_SOURCE_BLOCK_ID_META_KEY, returnToConversation } from "../open-history-tab";
+import { MOS } from "@/app/store/global";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { HISTORY_AT_META_KEY } from "./history-start-at";
 import { readZoom } from "@/app/store/zoom-factor";
@@ -34,6 +35,18 @@ export function AgentHistoryTabView({ model }: { model: AgentViewModel }): JSX.E
     // tab-open time. Falls back to this (never-launched) block's own id
     // only if somehow absent, matching AgentHistoryView's own default.
     const sourceBlockId = (): string | undefined => block()?.meta?.[HISTORY_SOURCE_BLOCK_ID_META_KEY] as string | undefined;
+    const agentId = (): string | undefined =>
+        (block()?.meta?.["agent:historyTabFor"] as string | undefined) ?? (block()?.meta?.["agentId"] as string | undefined);
+    // Held, not only read: the conversation's pane may be in another tab or window, where nothing here keeps its block.
+    const conversation = createMemo(() => {
+        const id = sourceBlockId();
+        return id ? MOS.useMuxObjectValue<Block>(MOS.makeORef("block", id))[0] : undefined;
+    });
+    const back = createMemo((): (() => void) | undefined => {
+        const id = sourceBlockId();
+        if (!id || !(conversationIsBeside(model.blockId, id) || conversationHasPane(conversation()?.(), agentId()))) return undefined;
+        return () => returnToConversation(model.blockId, id);
+    });
 
     // Same clamp/default as AgentPresentationView's own zoomFactor — the
     // universal zoom framework (Ctrl+/-/0, Ctrl+Wheel) writes `term:zoom`
@@ -58,11 +71,12 @@ export function AgentHistoryTabView({ model }: { model: AgentViewModel }): JSX.E
                 sourceBlockId={sourceBlockId()}
                 startAt={() => block()?.meta?.[HISTORY_AT_META_KEY]}
                 onStartAtApplied={() => void setBlockMeta(model.blockId, { [HISTORY_AT_META_KEY]: null })}
-                onBackToConversation={sourceBlockId() ? () => returnToConversation(model.blockId, sourceBlockId()!) : undefined}
+                onBackToConversation={back()}
+                conversationBeside={() => conversationIsBeside(model.blockId, sourceBlockId())}
                 outputFormat={outputFormat}
                 agentName={agentName}
                 zoomFactor={zoomFactor}
-                agentId={(block()?.meta?.["agent:historyTabFor"] as string | undefined) ?? (block()?.meta?.["agentId"] as string | undefined)}
+                agentId={agentId()}
             />
         </div>
     );

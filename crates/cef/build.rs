@@ -9,6 +9,16 @@
 #[cfg(target_os = "windows")]
 const WINDOWS_APP_MANIFEST: &str = include_str!("../common/src/windows-app.manifest");
 
+/// The three functions of src/no_key_layout.rs stand before libxkbcommon's for the engine's library: that needs their names in the
+/// program's own table, where a program's functions are not by default. Remove with engine 160.
+fn export_no_key_layout() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        for name in ["xkb_state_update_mask", "xkb_state_get_keymap", "xkb_keymap_num_mods"] {
+            println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol={name}");
+        }
+    }
+}
+
 fn main() {
     // No blanket `cargo:rerun-if-changed` directive by design: emitting even
     // one disables Cargo's default "rerun build.rs when any package file
@@ -35,6 +45,7 @@ fn main() {
         std::env::var("TARGET").unwrap()
     );
 
+    export_no_key_layout();
     // Embed the git short hash + build timestamp for the Instance panel's
     // Build / Time rows. Falls back to "unknown" / 0 when git is unavailable
     // (e.g. building from a source tarball) — never fails the build.

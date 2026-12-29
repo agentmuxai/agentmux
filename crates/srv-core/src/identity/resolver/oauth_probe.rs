@@ -143,6 +143,17 @@ fn probe_login_file(provider: &str, dir: &Path, now_ms: i64) -> Option<OAuthProb
     }
 }
 
+/// [`probe_oauth_status`], looked at twice before "signed out" is believed: a CLI rewriting its file leaves it half written
+/// for a moment. `between_looks` is the pause.
+pub fn probe_oauth_status_twice(provider: &str, dir: &str, now_ms: i64, between_looks: impl FnOnce()) -> Option<OAuthProbeStatus> {
+    let first = probe_oauth_status(provider, dir, now_ms);
+    if first != Some(OAuthProbeStatus::NeedsReauth) {
+        return first;
+    }
+    between_looks();
+    probe_oauth_status(provider, dir, now_ms)
+}
+
 /// Cheap on-disk probe of the per-bundle OAuth token file for a
 /// provider. No network calls — just reads + parses the token JSON,
 /// then compares `expiresAt` against `now_ms`.
@@ -301,6 +312,19 @@ pub fn probe_oauth_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_half_written_file_is_looked_at_again_before_it_signs_the_account_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".credentials.json");
+        let half = r#"{"claudeAiOauth":{"accessTo"#;
+        let whole = r#"{"claudeAiOauth":{"accessToken":"a","refreshToken":"r","expiresAt":4102444800000}}"#;
+        let looked = |between: &dyn Fn()| probe_oauth_status_twice("claude", dir.path().to_str().unwrap(), 1, between);
+        std::fs::write(&file, half).unwrap();
+        assert_eq!(looked(&|| std::fs::write(&file, whole).unwrap()), Some(OAuthProbeStatus::Valid));
+        std::fs::write(&file, half).unwrap();
+        assert_eq!(looked(&|| {}), Some(OAuthProbeStatus::NeedsReauth), "still unreadable at the second look");
+    }
 
     // ── PR D — OAuth expiry probe + status semantics ───────────────────
 

@@ -17,10 +17,15 @@ vi.mock("@/app/store/block-component-registry", () => ({ openOrFocusPaneByView: 
 // A bare view is opened through the resolver (deeplinks/open-view.ts).
 vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson: (view: string) => open(view) }));
 vi.mock("@/app/store/agent-runtime-live", () => ({ sharedAgentRuntime: () => ({ rows: () => [] }) }));
-// The live Kanban count would start the board's feed; a test that wants tasks passes `tasks`.
-vi.mock("@/app/view/kanban/kanban-held", () => ({ useKanbanNeeds: () => () => 0, HeldTaskChip: () => null }));
+// The live Kanban count would start the board's feed; a test that wants tasks passes `tasks`, and sets what the open
+// panel is sent in `need`: the tasks (null from a srv that only counts) and the account episodes.
+const need = vi.hoisted(() => ({ tasks: null as unknown[] | null, episodes: [] as unknown[] }));
+vi.mock("@/app/view/kanban/kanban-held", () => ({ useKanbanNeeds: () => () => 0, useKanbanNeedRows: () => () => need.tasks, HeldTaskChip: () => null }));
+vi.mock("@/app/store/account-availability", async (orig) => ({ ...(await orig<object>()), useAccountEpisodes: () => () => need.episodes }));
+const openTask = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock("@/app/util/open-kanban-task", () => ({ openKanbanTask: openTask }));
 const goTo = vi.hoisted(() => vi.fn());
-vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, isParkedItem: (i: { blockId: string }) => i.blockId === "parked" }));
+vi.mock("@/app/notification/attention-go", () => ({ goToAttention: goTo, attentionClick: () => () => true, isParkedItem: (i: { blockId: string }) => i.blockId === "parked" }));
 vi.mock("@/app/notification/attention-list", () => ({ attentionItems: () => [], sharedAttentionRows: () => [], attentionTint: (hex?: string) => hex }));
 vi.mock("@/app/notification/waiting-for-you", () => ({ waitingApps: () => [] }));
 vi.mock("@/app/view/vault/vault-store", () => ({ vaultUses: () => [], vaultRequests: () => [] }));
@@ -39,6 +44,9 @@ afterEach(() => {
     goTo.mockClear();
     openVaultAt.mockClear();
     openSettingsAt.mockClear();
+    openTask.mockClear();
+    need.tasks = null;
+    need.episodes = [];
     motion.pulse.mockClear();
     motion.allowed = true;
 });
@@ -329,6 +337,70 @@ describe("SummaryStatus", () => {
             fireEvent.click(part(container, "tasks")!);
             fireEvent.click(screen.getByRole("button", { name: "Open the Kanban" }));
             expect(open).toHaveBeenCalledWith("kanban");
+        });
+
+        const needTask = (num: number, updatedAt: number, over: Record<string, unknown> = {}, card: Record<string, unknown> = {}) => ({
+            id: `w${num}`,
+            title: `Made-up task ${num}`,
+            state: "blocked",
+            attempts: 0,
+            claimed_by_uid: "",
+            holder: null,
+            updated_at: updatedAt,
+            card: { num, board: "main", task_ref: `#${num}`, question: "Which one?", ...card },
+            ...over,
+        });
+        const openTasks = () => {
+            const view = render(() => <SummaryStatus {...base} tasks={() => 2} />);
+            fireEvent.click(part(view.container, "tasks")!);
+            return screen.getByRole("dialog", { name: "Tasks" });
+        };
+        const rowsOf = (dialog: HTMLElement) => [...dialog.querySelectorAll("li[data-row] button")] as HTMLElement[];
+
+        it("lists the tasks that need the person, longest wait first, and a click anywhere on a row opens its card", () => {
+            need.tasks = [needTask(7, Date.now() - 60_000), needTask(3, Date.now() - 600_000, { state: "failed", attempts: 2 })];
+            const dialog = openTasks();
+            const rows = rowsOf(dialog);
+            expect(rows.map((r) => r.querySelector(".attention-list-name")?.textContent)).toEqual(["#3 Made-up task 3", "#7 Made-up task 7"]);
+            expect(rows[0].getAttribute("title")).toContain("#3 Made-up task 3");
+            expect(rows[1].textContent).toContain("Which one?");
+            expect(within(dialog).queryByText("2 tasks need you")).toBeNull();
+            // The panel is "Tasks"; its list is headed by what the rows are.
+            expect(dialog.querySelector(".attention-list-section-title")?.textContent).toBe("Need you");
+            fireEvent.click(rows[1].querySelector(".attention-list-why")!);
+            expect(openTask).toHaveBeenCalledWith({ number: 7 });
+            expect(screen.queryByRole("dialog")).toBeNull();
+        });
+
+        it("names the board of a task that is not on the default one", () => {
+            need.tasks = [needTask(1, Date.now(), {}, { board: "work", task_ref: "work#1" })];
+            const rows = rowsOf(openTasks());
+            expect(rows[0].textContent).toContain("work#1 Made-up task 1");
+            fireEvent.click(rows[0]);
+            expect(openTask).toHaveBeenCalledWith({ number: 1, board: "work" });
+        });
+
+        it("keeps a way to the whole Kanban under the list", () => {
+            need.tasks = [needTask(7, Date.now())];
+            const dialog = openTasks();
+            fireEvent.click(within(dialog).getByRole("button", { name: "Open the Kanban" }));
+            expect(open).toHaveBeenCalledWith("kanban");
+        });
+
+        it("shows an account episode as one row of its own, which goes to Fleet", () => {
+            need.tasks = [];
+            need.episodes = [{ account_id: "a1", account_label: "Work", state: "signed_out", resets_at_ms: null, since_ms: Date.now() - 1_000, agent_ids: [], block_ids: [], tasks: [{ task_ref: "#4" }, { task_ref: "#9" }] }];
+            const rows = rowsOf(openTasks());
+            expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Account Workneeds you to sign in again · holding #4, #9")]);
+            fireEvent.click(rows[0]);
+            expect(open).toHaveBeenCalledWith("swarm");
+        });
+
+        it("keeps the one row that opens the Kanban while srv sends no tasks (older, failed or not answered)", () => {
+            need.tasks = null;
+            const dialog = openTasks();
+            expect(within(dialog).getByText("2 tasks need you")).toBeTruthy();
+            expect(rowsOf(dialog)).toEqual([]);
         });
 
         it("says a Vault use that goes ahead on silence, with its countdown", () => {

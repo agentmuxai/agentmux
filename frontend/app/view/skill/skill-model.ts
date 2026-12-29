@@ -107,6 +107,18 @@ export class SkillCatalogModel extends CatalogModel<SkillCatalogItem, SkillDraft
         }
     }
 
+    /** Archive a learned skill, so no agent is given it, or restore it. */
+    async setLearnedArchived(skillId: string, archived: boolean): Promise<void> {
+        this.setError(null);
+        try {
+            await RpcApi.SkillLearnedSetArchivedCommand(TabRpcClient, { skill_id: skillId, archived });
+            await this.refresh();
+        } catch (e) {
+            const key = archived ? "skill.learned.archiveFailed" : "skill.learned.restoreFailed";
+            this.setError(t(key, { error: String((e as Error).message ?? e) }));
+        }
+    }
+
     /** The agents a skill is bound to. */
     async boundAgents(skill: SkillCatalogItem): Promise<{ id: string; name: string }[]> {
         return this.probeBoundAgents(skill);

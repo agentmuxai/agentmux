@@ -967,6 +967,63 @@
     }
   },
   {
+    "command": "agent:memory:dream_all",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllData",
+    "requestName": "CommandDreamAllData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllData"
+      ],
+      "name": "CommandDreamAllData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllResult",
+    "responseName": "DreamAllResult",
+    "responseTs": {
+      "imports": [
+        "DreamAllResult"
+      ],
+      "name": "DreamAllResult"
+    }
+  },
+  {
+    "command": "agent:memory:dream_all_plan",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllPlanData",
+    "requestName": "CommandDreamAllPlanData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllPlanData"
+      ],
+      "name": "CommandDreamAllPlanData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllPlan",
+    "responseName": "DreamAllPlan",
+    "responseTs": {
+      "imports": [
+        "DreamAllPlan"
+      ],
+      "name": "DreamAllPlan"
+    }
+  },
+  {
+    "command": "agent:memory:dream_all_stop",
+    "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamAllStopData",
+    "requestName": "CommandDreamAllStopData",
+    "requestTs": {
+      "imports": [
+        "CommandDreamAllStopData"
+      ],
+      "name": "CommandDreamAllStopData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::dreams::DreamAllResult",
+    "responseName": "DreamAllResult",
+    "responseTs": {
+      "imports": [
+        "DreamAllResult"
+      ],
+      "name": "DreamAllResult"
+    }
+  },
+  {
     "command": "agent:memory:dream_apply",
     "request": "agentmux_srv_core::backend::rpc_types::dreams::CommandDreamApplyData",
     "requestName": "CommandDreamApplyData",
@@ -2130,6 +2187,25 @@
         "AttachmentsIngestResult"
       ],
       "name": "AttachmentsIngestResult"
+    }
+  },
+  {
+    "command": "attachments.save-as",
+    "request": "agentmux_srv_core::backend::rpc_types::attachments::CommandAttachmentsSaveAsData",
+    "requestName": "CommandAttachmentsSaveAsData",
+    "requestTs": {
+      "imports": [
+        "CommandAttachmentsSaveAsData"
+      ],
+      "name": "CommandAttachmentsSaveAsData"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {
@@ -3729,6 +3805,120 @@
     }
   },
   {
+    "command": "contacts.accept",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsAcceptData",
+    "requestName": "CommandContactsAcceptData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsAcceptData"
+      ],
+      "name": "CommandContactsAcceptData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.block",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.ignore",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsRequestData",
+    "requestName": "CommandContactsRequestData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsRequestData"
+      ],
+      "name": "CommandContactsRequestData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.revoke",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.unblock",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsKeyData",
+    "requestName": "CommandContactsKeyData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsKeyData"
+      ],
+      "name": "CommandContactsKeyData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
+    "command": "contacts.view",
+    "request": "agentmux_srv_core::backend::rpc_types::contacts::CommandContactsViewData",
+    "requestName": "CommandContactsViewData",
+    "requestTs": {
+      "imports": [
+        "CommandContactsViewData"
+      ],
+      "name": "CommandContactsViewData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::contacts::ContactsView",
+    "responseName": "ContactsView",
+    "responseTs": {
+      "imports": [
+        "ContactsView"
+      ],
+      "name": "ContactsView"
+    }
+  },
+  {
     "command": "containerimagecheck",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::agent::CommandContainerImageCheckData>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::agent::CommandContainerImageCheckData>",
@@ -4904,6 +5094,25 @@
     }
   },
   {
+    "command": "fs.op.running",
+    "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningReq",
+    "requestName": "FsOpRunningReq",
+    "requestTs": {
+      "imports": [
+        "FsOpRunningReq"
+      ],
+      "name": "FsOpRunningReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::fs::FsOpRunningResult",
+    "responseName": "FsOpRunningResult",
+    "responseTs": {
+      "imports": [
+        "FsOpRunningResult"
+      ],
+      "name": "FsOpRunningResult"
+    }
+  },
+  {
     "command": "fs.op.start",
     "request": "agentmux_srv_core::backend::rpc_types::fs::FsOpStartReq",
     "requestName": "FsOpStartReq",
@@ -5759,6 +5968,25 @@
     }
   },
   {
+    "command": "history.entry_location",
+    "request": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocationReq",
+    "requestName": "HistoryEntryLocationReq",
+    "requestTs": {
+      "imports": [
+        "HistoryEntryLocationReq"
+      ],
+      "name": "HistoryEntryLocationReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::history::HistoryEntryLocation",
+    "responseName": "HistoryEntryLocation",
+    "responseTs": {
+      "imports": [
+        "HistoryEntryLocation"
+      ],
+      "name": "HistoryEntryLocation"
+    }
+  },
+  {
     "command": "history.locate",
     "request": "agentmux_srv_core::backend::rpc_types::history::HistoryLocateReq",
     "requestName": "HistoryLocateReq",
@@ -5870,6 +6098,25 @@
         "IdentityAccountMoveAgentsResult"
       ],
       "name": "IdentityAccountMoveAgentsResult"
+    }
+  },
+  {
+    "command": "identity.account.set_address",
+    "request": "agentmux_srv::server::app_api::identity::IdentityAccountSetAddressReq",
+    "requestName": "IdentityAccountSetAddressReq",
+    "requestTs": {
+      "imports": [
+        "IdentityAccountSetAddressReq"
+      ],
+      "name": "IdentityAccountSetAddressReq"
+    },
+    "response": "agentmux_srv::server::app_api::identity::IdentityAccountSetAddressResult",
+    "responseName": "IdentityAccountSetAddressResult",
+    "responseTs": {
+      "imports": [
+        "IdentityAccountSetAddressResult"
+      ],
+      "name": "IdentityAccountSetAddressResult"
     }
   },
   {
@@ -6649,6 +6896,44 @@
         "JsonValue"
       ],
       "name": "JsonValue"
+    }
+  },
+  {
+    "command": "lan.computers.list",
+    "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
+    "requestTs": {
+      "imports": [
+        "NoArgsReq"
+      ],
+      "name": "NoArgsReq | null"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_computers::LanComputersResult",
+    "responseName": "LanComputersResult",
+    "responseTs": {
+      "imports": [
+        "LanComputersResult"
+      ],
+      "name": "LanComputersResult"
+    }
+  },
+  {
+    "command": "lan.computers.set",
+    "request": "agentmux_srv_core::backend::rpc_types::lan_computers::CommandLanComputersSetData",
+    "requestName": "CommandLanComputersSetData",
+    "requestTs": {
+      "imports": [
+        "CommandLanComputersSetData"
+      ],
+      "name": "CommandLanComputersSetData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::lan_computers::LanComputersSetResult",
+    "responseName": "LanComputersSetResult",
+    "responseTs": {
+      "imports": [
+        "LanComputersSetResult"
+      ],
+      "name": "LanComputersSetResult"
     }
   },
   {
@@ -7727,6 +8012,25 @@
     }
   },
   {
+    "command": "muxbus.unlock_keyring",
+    "request": "agentmux_srv::server::muxbus_handlers::MuxBusUnlockKeyringReq",
+    "requestName": "MuxBusUnlockKeyringReq",
+    "requestTs": {
+      "imports": [
+        "MuxBusUnlockKeyringReq"
+      ],
+      "name": "MuxBusUnlockKeyringReq"
+    },
+    "response": "agentmux_srv::server::muxbus_handlers::MuxBusUnlockKeyringResp",
+    "responseName": "MuxBusUnlockKeyringResp",
+    "responseTs": {
+      "imports": [
+        "MuxBusUnlockKeyringResp"
+      ],
+      "name": "MuxBusUnlockKeyringResp"
+    }
+  },
+  {
     "command": "notifications.clear",
     "request": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
     "requestName": "core::option::Option<agentmux_srv_core::backend::rpc_types::websocket::NoArgsReq>",
@@ -8026,6 +8330,63 @@
         "OperatorChallengeResult"
       ],
       "name": "OperatorChallengeResult"
+    }
+  },
+  {
+    "command": "packs.list",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "agentmux_srv::server::pack_handlers::PackListResult",
+    "responseName": "PackListResult",
+    "responseTs": {
+      "imports": [
+        "PackListResult"
+      ],
+      "name": "PackListResult"
+    }
+  },
+  {
+    "command": "packs.rollback",
+    "request": "agentmux_srv::server::pack_handlers::PackIdReq",
+    "requestName": "PackIdReq",
+    "requestTs": {
+      "imports": [
+        "PackIdReq"
+      ],
+      "name": "PackIdReq"
+    },
+    "response": "agentmux_srv_core::backend::pack::store::types::PackStageResult",
+    "responseName": "PackStageResult",
+    "responseTs": {
+      "imports": [
+        "PackStageResult"
+      ],
+      "name": "PackStageResult"
+    }
+  },
+  {
+    "command": "packs.stage",
+    "request": "agentmux_srv::server::pack_handlers::PackStageReq",
+    "requestName": "PackStageReq",
+    "requestTs": {
+      "imports": [
+        "PackStageReq"
+      ],
+      "name": "PackStageReq"
+    },
+    "response": "agentmux_srv_core::backend::pack::store::types::PackStageResult",
+    "responseName": "PackStageResult",
+    "responseTs": {
+      "imports": [
+        "PackStageResult"
+      ],
+      "name": "PackStageResult"
     }
   },
   {
@@ -8682,6 +9043,25 @@
     }
   },
   {
+    "command": "remotepane.ask",
+    "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneAskReq",
+    "requestName": "RemotePaneAskReq",
+    "requestTs": {
+      "imports": [
+        "RemotePaneAskReq"
+      ],
+      "name": "RemotePaneAskReq"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneAskResult",
+    "responseName": "RemotePaneAskResult",
+    "responseTs": {
+      "imports": [
+        "RemotePaneAskResult"
+      ],
+      "name": "RemotePaneAskResult"
+    }
+  },
+  {
     "command": "remotepane.close",
     "request": "agentmux_srv_core::backend::rpc_types::remote_panes::RemotePaneCloseReq",
     "requestName": "RemotePaneCloseReq",
@@ -9184,6 +9564,23 @@
         "SensitiveDecideResult"
       ],
       "name": "SensitiveDecideResult"
+    }
+  },
+  {
+    "command": "sensitive.seen",
+    "request": "agentmux_srv::sagas::sensitive_window::CommandSensitiveSeenData",
+    "requestName": "CommandSensitiveSeenData",
+    "requestTs": {
+      "imports": [
+        "CommandSensitiveSeenData"
+      ],
+      "name": "CommandSensitiveSeenData"
+    },
+    "response": "()",
+    "responseName": "()",
+    "responseTs": {
+      "imports": [],
+      "name": "null"
     }
   },
   {
@@ -9922,6 +10319,44 @@
     }
   },
   {
+    "command": "skill.learned.list",
+    "request": "agentmux_srv_core::backend::rpc_types::skill::CommandSkillLearnedListData",
+    "requestName": "CommandSkillLearnedListData",
+    "requestTs": {
+      "imports": [
+        "CommandSkillLearnedListData"
+      ],
+      "name": "CommandSkillLearnedListData"
+    },
+    "response": "alloc::vec::Vec<agentmux_srv_core::backend::rpc_types::skill::LearnedSkillItem>",
+    "responseName": "alloc::vec::Vec<agentmux_srv_core::backend::rpc_types::skill::LearnedSkillItem>",
+    "responseTs": {
+      "imports": [
+        "LearnedSkillItem"
+      ],
+      "name": "Array<LearnedSkillItem>"
+    }
+  },
+  {
+    "command": "skill.learned.set_archived",
+    "request": "agentmux_srv_core::backend::rpc_types::skill::CommandSkillLearnedSetArchivedData",
+    "requestName": "CommandSkillLearnedSetArchivedData",
+    "requestTs": {
+      "imports": [
+        "CommandSkillLearnedSetArchivedData"
+      ],
+      "name": "CommandSkillLearnedSetArchivedData"
+    },
+    "response": "agentmux_srv_core::backend::rpc_types::skill::SkillLearnedChanged",
+    "responseName": "SkillLearnedChanged",
+    "responseTs": {
+      "imports": [
+        "SkillLearnedChanged"
+      ],
+      "name": "SkillLearnedChanged"
+    }
+  },
+  {
     "command": "skill.list",
     "request": "agentmux_srv_core::backend::rpc_types::skill::SkillAgentScopeData",
     "requestName": "SkillAgentScopeData",
@@ -9993,6 +10428,44 @@
     "responseTs": {
       "imports": [],
       "name": "null"
+    }
+  },
+  {
+    "command": "supervisor.initiatives",
+    "request": "agentmux_srv_core::backend::rpc_types::fleet::CommandSupervisorInitiativesData",
+    "requestName": "CommandSupervisorInitiativesData",
+    "requestTs": {
+      "imports": [
+        "CommandSupervisorInitiativesData"
+      ],
+      "name": "CommandSupervisorInitiativesData"
+    },
+    "response": "agentmux_srv_core::backend::supervisor::initiative::SupervisorInitiatives",
+    "responseName": "SupervisorInitiatives",
+    "responseTs": {
+      "imports": [
+        "SupervisorInitiatives"
+      ],
+      "name": "SupervisorInitiatives"
+    }
+  },
+  {
+    "command": "supervisor.save-initiative",
+    "request": "agentmux_srv_core::backend::rpc_types::fleet::CommandSupervisorSaveInitiativeData",
+    "requestName": "CommandSupervisorSaveInitiativeData",
+    "requestTs": {
+      "imports": [
+        "CommandSupervisorSaveInitiativeData"
+      ],
+      "name": "CommandSupervisorSaveInitiativeData"
+    },
+    "response": "agentmux_srv_core::backend::supervisor::initiative::SupervisorInitiatives",
+    "responseName": "SupervisorInitiatives",
+    "responseTs": {
+      "imports": [
+        "SupervisorInitiatives"
+      ],
+      "name": "SupervisorInitiatives"
     }
   },
   {
@@ -10536,6 +11009,25 @@
         "Bundle"
       ],
       "name": "Bundle"
+    }
+  },
+  {
+    "command": "vault.deepseek_key",
+    "request": "serde_json::value::Value",
+    "requestName": "Value",
+    "requestTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
+    },
+    "response": "serde_json::value::Value",
+    "responseName": "Value",
+    "responseTs": {
+      "imports": [
+        "JsonValue"
+      ],
+      "name": "JsonValue"
     }
   },
   {

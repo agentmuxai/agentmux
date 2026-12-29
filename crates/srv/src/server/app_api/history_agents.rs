@@ -3,10 +3,11 @@
 
 //! The History pane: `history.agents` lists every agent whose history
 //! the global transcript store holds (`backend::history_registry`), and
-//! `history.agent_sessions` one agent's sessions from its record. The Agent
-//! History view's `history.locate` finds the line to load up to for a time or
-//! a session's end. The window's, not agent APIs: a connection registered as
-//! an agent is refused.
+//! `history.agent_sessions` one agent's sessions from its record, and
+//! `history.entry_location` the zone and byte an entry's message range ends at.
+//! The Agent History view's `history.locate` finds the line to load up to for a
+//! time or a session's end. The window's, not agent APIs: a connection
+//! registered as an agent is refused.
 
 use super::tower_pane::not_an_agent_api;
 use super::*;
@@ -56,6 +57,27 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             tokio::task::spawn_blocking(move || history.agent_sessions(&req.definition_id))
                 .await
                 .map_err(|e| format!("history.agent_sessions: {e}"))
+        }
+    });
+
+    let history = state.history_service.clone();
+    engine.register_typed(COMMAND_HISTORY_ENTRY_LOCATION, move |req: HistoryEntryLocationReq, ctx| {
+        let history = history.clone();
+        async move {
+            not_an_agent_api(&ctx)?;
+            if !crate::backend::agent_session::is_valid_definition_id(&req.definition_id) {
+                return Err(format!("history.entry_location: invalid agent id {:?}", req.definition_id));
+            }
+            if req.session_id.is_empty() {
+                return Err("history.entry_location: no session named".to_string());
+            }
+            // The first read of a long record scans it: off the async workers.
+            let found = tokio::task::spawn_blocking(move || {
+                history.entry_location(&req.definition_id, &req.session_id, req.first_pos, req.last_pos)
+            })
+            .await
+            .map_err(|e| format!("history.entry_location: {e}"))??;
+            found.ok_or_else(|| "history.entry_location: that message range is not in the agent's record".to_string())
         }
     });
 

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useNodePeek } from "./useNodePeek";
 import * as pointerDragState from "@/app/util/pointer-drag-state";
 import { beginDrag, endDrag } from "@/app/drag/drag-session";
+import { setOpenMenuAt } from "@/app/util/menu-at-open";
 
 describe("useNodePeek", () => {
     beforeEach(() => vi.useFakeTimers());
@@ -318,5 +319,56 @@ describe("useNodePeek in the drag mode of a pane or a tab", () => {
             expect(peek.isPeeking()).toBe(true);
             dispose();
         });
+    });
+});
+
+describe("useNodePeek and a menu", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => {
+        setOpenMenuAt(null);
+        vi.useRealTimers();
+    });
+    const mount = () => createRoot((dispose) => ({ peek: useNodePeek(50), dispose }));
+    const rest = () => vi.advanceTimersByTime(50);
+
+    it("a peek goes when a menu opens, and stays away until the pointer has left and come back", () => {
+        const { peek, dispose } = mount();
+        peek.handlePeekEnter();
+        rest();
+        expect(peek.isPeeking()).toBe(true);
+        setOpenMenuAt(() => {});
+        expect(peek.isPeeking()).toBe(false);
+        setOpenMenuAt(null);
+        peek.handlePeekEnter();
+        rest();
+        expect(peek.isPeeking()).toBe(false);
+        peek.handlePeekLeave();
+        peek.handlePeekEnter();
+        rest();
+        expect(peek.isPeeking()).toBe(true);
+        dispose();
+    });
+
+    it("a peek still waiting its delay, or asked for while the menu is open, does not show", () => {
+        const { peek, dispose } = mount();
+        peek.handlePeekEnter();
+        setOpenMenuAt(() => {});
+        rest();
+        expect(peek.isPeeking()).toBe(false);
+        peek.handlePeekLeave();
+        peek.handlePeekEnter();
+        rest();
+        expect(peek.isPeeking()).toBe(false);
+        dispose();
+    });
+
+    it("a row the pointer was not on peeks as usual once the menu has closed", () => {
+        const { peek, dispose } = mount();
+        setOpenMenuAt(() => {});
+        setOpenMenuAt(null);
+        peek.handlePeekEnter();
+        rest();
+        expect(peek.isPeeking()).toBe(true);
+        dispose();
     });
 });

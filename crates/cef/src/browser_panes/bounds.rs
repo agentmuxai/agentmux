@@ -7,7 +7,7 @@
 //! each was applied on its own by a cross-thread `SetWindowPos` from the IPC
 //! thread that waited for the UI thread. A window drag over nine panes queued
 //! up to 111 requests, so panes trailed the page by about half a second
-//! (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06.md). Now the frontend
+//! (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06). Now the frontend
 //! sends one batch per window, at most 3 out at once and numbered (`RectsOrder`)
 //! (`frontend/app/view/browser/pane-rect-batcher.ts`), and here:
 //!
@@ -420,6 +420,13 @@ type PageRects = HashMap<String, (String, (i32, i32, i32, i32))>;
 
 #[cfg(target_os = "windows")]
 static PAGE_RECTS: LazyLock<Mutex<PageRects>> = LazyLock::new(Default::default);
+
+/// The window pane `label` sits in and the rect its page last sent. `None` also while another thread holds
+/// the rects: a caller in a window procedure never waits for them.
+#[cfg(target_os = "windows")]
+pub(crate) fn page_rect(label: &str) -> Option<(String, (i32, i32, i32, i32))> {
+    PAGE_RECTS.try_lock()?.get(label).cloned()
+}
 
 /// Where each of `window_label`'s shown panes that has a layout base goes in a
 /// client area of `client`, by label.

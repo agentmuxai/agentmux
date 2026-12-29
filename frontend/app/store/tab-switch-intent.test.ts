@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.2: setActiveTab publishes
+// ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.2: setActiveTab publishes
 // where it is going before the round trip, and keeps it until the committed
 // activeTabId catches up — never just because the RPC returned, since the
 // Workspace push can land after the reply.

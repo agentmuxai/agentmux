@@ -141,40 +141,7 @@ impl PersistentSubprocessController {
     /// continuation packet for a process that starts without it
     /// (SPEC_DURABLE_CONVERSATION_MEMORY_2026_09_23.md §4.4).
     pub(super) fn continuation_packet(&self) -> Option<String> {
-        let zone = global_prior_zone(self.mstore.as_deref(), &self.block_id);
-        // A zone found corrupt is left out: the packet is built from the pane's own transcript.
-        let gfs = zone.as_deref().and_then(crate::backend::transcript::damage::global_for);
-        let global = zone.as_deref().zip(gfs.as_deref()).map(|(z, g)| (g, z));
-        let (tail, starts_mid_line) = packet_history_tail(
-            self.filestore.as_deref(),
-            &self.block_id,
-            global,
-            crate::backend::continuity::PACKET_TAIL_BYTES,
-        )?;
-        // The agent's running summary, kept beside its global transcript
-        // (`continuity_state.rs`). Missing for panes that aren't anchored to
-        // an agent, or until the first update has run.
-        let state = global.and_then(|(g, z)| crate::backend::continuity_state::latest_state(g, z));
-        // What AgentMux itself knows right now, written without a model: the packet
-        // is right about "in flight" even when the summary is old or was never made.
-        let now_ms = agentmux_common::time::now_ms();
-        let facts_text = self.mstore.as_deref().map(|mstore| {
-            // The claimed tasks are on the work store: the identity store, unless the build has its own.
-            let work_store = crate::backend::work_store_handle::get().or_else(|| self.identity_store.clone());
-            let facts = crate::backend::continuity_facts::collect(mstore, work_store.as_deref(), &self.block_id);
-            crate::backend::continuity_facts::render(&facts, now_ms)
-        });
-        crate::backend::continuity::build_continuation_packet(
-            &tail,
-            starts_mid_line,
-            state.as_ref().map(|s| crate::backend::continuity::RunningState {
-                text: &s.text,
-                created_at_ms: s.created_at_ms,
-            }),
-            facts_text
-                .as_deref()
-                .map(|text| crate::backend::continuity::RuntimeFacts { text, at_ms: now_ms }),
-        )
+        continuation_packet_for(self.mstore.as_deref(), self.filestore.as_deref(), self.identity_store.as_ref(), &self.block_id)
     }
 
     /// The continuation packet a fresh spawn onto prior history carries, or
@@ -815,6 +782,50 @@ pub(crate) fn pane_history_tail(
     read_transcript_tail(&gfs, &zone, crate::backend::agent_session::OUTPUT_FILE, max_bytes)
 }
 
+/// [`PersistentSubprocessController::continuation_packet`] for a controller that holds the three stores itself (a per-turn
+/// controller, which has no `persistent` state).
+pub(crate) fn continuation_packet_for(
+    mstore: Option<&Store>,
+    filestore: Option<&FileStore>,
+    identity_store: Option<&Arc<Store>>,
+    block_id: &str,
+) -> Option<String> {
+    let zone = global_prior_zone(mstore, block_id);
+    // A zone found corrupt is left out: the packet is built from the pane's own transcript.
+    let gfs = zone.as_deref().and_then(crate::backend::transcript::damage::global_for);
+    let global = zone.as_deref().zip(gfs.as_deref()).map(|(z, g)| (g, z));
+    let (tail, starts_mid_line) = packet_history_tail(
+        filestore,
+        block_id,
+        global,
+        crate::backend::continuity::PACKET_TAIL_BYTES,
+    )?;
+    // The agent's running summary, kept beside its global transcript
+    // (`continuity_state.rs`). Missing for panes that aren't anchored to
+    // an agent, or until the first update has run.
+    let state = global.and_then(|(g, z)| crate::backend::continuity_state::latest_state(g, z));
+    // What AgentMux itself knows right now, written without a model: the packet
+    // is right about "in flight" even when the summary is old or was never made.
+    let now_ms = agentmux_common::time::now_ms();
+    let facts_text = mstore.map(|mstore| {
+        // The claimed tasks are on the work store: the identity store, unless the build has its own.
+        let work_store = crate::backend::work_store_handle::get().or_else(|| identity_store.cloned());
+        let facts = crate::backend::continuity_facts::collect(mstore, work_store.as_deref(), block_id);
+        crate::backend::continuity_facts::render(&facts, now_ms)
+    });
+    crate::backend::continuity::build_continuation_packet(
+        &tail,
+        starts_mid_line,
+        state.as_ref().map(|s| crate::backend::continuity::RunningState {
+            text: &s.text,
+            created_at_ms: s.created_at_ms,
+        }),
+        facts_text
+            .as_deref()
+            .map(|text| crate::backend::continuity::RuntimeFacts { text, at_ms: now_ms }),
+    )
+}
+
 /// The transcript a continuation packet is built from: the agent's global
 /// zone when the pane has one, else the pane's own transcript.
 ///
@@ -836,16 +847,20 @@ pub(super) fn packet_history_tail(
         .or_else(|| filestore.and_then(|fs| read_transcript_tail(fs, block_id, PERSISTENT_OUTPUT_SUBJECT, max_bytes)))
 }
 
-/// The agent's global transcript zone, when this pane would render it:
-/// agent-anchored and not archived.
+/// The agent's global transcript zone, when this pane's next session goes on
+/// with what it holds: agent-anchored, and the conversation was not ended by an
+/// archive. One the sweep archived because the agent was left alone for a week
+/// was not: the pane shows it again as soon as the agent writes, so the agent
+/// has to know it too.
 pub(super) fn global_prior_zone(mstore: Option<&Store>, block_id: &str) -> Option<String> {
+    use crate::backend::session_archive as archive;
     let block = mstore?.must_get::<crate::backend::obj::Block>(block_id).ok()?;
-    let archived = block
-        .meta
-        .get(crate::backend::session_archive::META_SESSION_ARCHIVED_AT)
-        .and_then(|v| v.as_i64())
-        .is_some_and(|v| v > 0);
-    if archived {
+    if archive::ended_by_archive(&block.meta) {
+        return None;
+    }
+    // A quick launch's zone is shared by every pane of its provider, and its own copy is in the archive only.
+    let quick_launch = || crate::backend::providers::get_provider(&crate::backend::obj::meta_get_string(&block.meta, "agentId", "")).is_some();
+    if archive::archived_idle(&block.meta) && quick_launch() {
         return None;
     }
     crate::backend::agent_session::agent_zone_for_block_meta(&block.meta)

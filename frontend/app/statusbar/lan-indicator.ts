@@ -30,6 +30,7 @@ export type LanIndicatorState =
     | "needs-setup"
     | "public-network"
     | "managed"
+    | "unknown"
     | "off";
 
 interface LanIndicatorInput {
@@ -37,7 +38,7 @@ interface LanIndicatorInput {
     enabled: boolean;
     /** `lanDiscoverabilityAtom().state` — whether OTHER machines can find this
      *  one. `"undiscoverable"` means the mDNS service never announced on any
-     *  IPv4 address, so peers cannot see us even though we may see them (Area54,
+     *  IPv4 address, so peers cannot see us even though we may see them (Atrium,
      *  2026-10-01). It outranks "peers": hearing peers says nothing about being
      *  heard, which is the whole failure. */
     discoverability?: "healthy" | "degraded" | "undiscoverable" | "off" | null;
@@ -51,7 +52,7 @@ interface LanIndicatorInput {
      *  exist.
      *  The inferred verdicts can be wrong for rules we cannot read, which is why
      *  their wording says what is missing rather than that LAN is broken.
-     *  See SPEC_LAN_FIREWALL_SETUP_2026_10_01.md 4.3. */
+     *  See SPEC_LAN_FIREWALL_SETUP_2026_10_01 4.3. */
     firewall?: "ok" | "needs-setup" | "blocked" | "public-network" | "managed" | "unknown" | "off" | null;
     /** Number of DISCOVERED peers — excludes this instance, post-#3025. */
     peerCount: number;
@@ -62,8 +63,8 @@ interface LanIndicatorInput {
     error?: string | null;
 }
 
-/** The firewall verdicts that are problems (everything but ok/unknown/off/none). */
-type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed";
+/** The firewall verdicts that are problems: all but `ok`, `off` (LAN off, or no network to judge) and no verdict. */
+type FirewallProblem = "blocked" | "needs-setup" | "public-network" | "managed" | "unknown";
 
 /** Where a firewall sentence is read. The popover has the Set up button as a row
  *  of its own menu, so its words may say "Open this menu"; Settings > Paired
@@ -97,6 +98,12 @@ const FIREWALL_TEXT: Record<FirewallProblem, { prefix: string; fact: string; act
         get prefix() { return t("lanIndicator.prefix.lan"); },
         get fact() { return t("lanIndicator.managed"); },
     },
+    // The check could not prove that anything is let in (an unreadable rule, a rule that may block), so srv binds no
+    // LAN listener: a real stop, not "still searching".
+    unknown: {
+        get prefix() { return t("lanIndicator.prefix.lan"); },
+        get fact() { return t("lanIndicator.unknownRules"); },
+    },
 };
 
 function messageFor(problem: FirewallProblem, surface: FirewallSurface): string {
@@ -111,11 +118,12 @@ export const FIREWALL_MESSAGES: Record<FirewallProblem, string> = {
     get "needs-setup"() { return messageFor("needs-setup", "menu"); },
     get "public-network"() { return messageFor("public-network", "menu"); },
     get managed() { return messageFor("managed", "menu"); },
+    get unknown() { return messageFor("unknown", "menu"); },
 };
 
 /** The firewall verdicts that are problems, as a type the rest of this file can narrow to. */
 function firewallProblemState(status: string | null | undefined): FirewallProblem | null {
-    return status === "blocked" || status === "needs-setup" || status === "public-network" || status === "managed"
+    return status === "blocked" || status === "needs-setup" || status === "public-network" || status === "managed" || status === "unknown"
         ? status
         : null;
 }

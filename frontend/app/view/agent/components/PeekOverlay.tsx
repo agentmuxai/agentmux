@@ -93,7 +93,7 @@ import { hoverPanelMayOpen } from "@/app/drag/drag-session";
 import clsx from "clsx";
 import { onCleanup, Show, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
-import { createPeekBridge, usePeekLinger } from "./peek-overlay-bridge";
+import { createPeekBridge, usePeekGivesWay, usePeekLinger } from "./peek-overlay-bridge";
 import { createPeekMeasure } from "./peek-overlay-measure";
 import { createPeekPlacement } from "./peek-overlay-placement";
 import { createPeekState, type PeekOverlayProps } from "./peek-overlay-state";
@@ -107,6 +107,7 @@ export function PeekOverlay(props: PeekOverlayProps): JSX.Element {
     const s = createPeekState(props);
     const bridge = createPeekBridge(s);
     usePeekLinger(s, bridge);
+    usePeekGivesWay(s, bridge);
     const placement = createPeekPlacement(s, createPeekMeasure(s));
     const { registerFloating } = usePeekTracking(s, placement, bridge);
 

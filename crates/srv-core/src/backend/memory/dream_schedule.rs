@@ -66,6 +66,8 @@ pub mod hold {
     pub const NIGHTLY: &str = "nightly budget";
     /// A pass spent its whole budget on the proposer's call, so the check was not made and nothing was applied.
     pub const PASS_BUDGET: &str = "this pass reached its budget before the check";
+    /// The check's answer alone could cost more than a pass may spend, so nothing was called.
+    pub const CHECKER_TOO_DEAR: &str = "the check model could cost more than one pass may spend: choose a cheaper one (dreams:checkmodel)";
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

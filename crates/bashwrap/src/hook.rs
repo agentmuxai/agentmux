@@ -21,6 +21,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 
+use crate::bash_timeout;
+
 /// Subset of the PreToolUse payload we care about. Extra fields are
 /// ignored (serde default).
 #[derive(Deserialize)]
@@ -120,10 +122,14 @@ pub fn build_response(stdin_payload: &str) -> Value {
         .filter(|a| !a.is_empty())
         .map(|a| format!(" --agent={}", shell_quote(a)))
         .unwrap_or_default();
+    let waited_for = bash_timeout::waited_for_as_made(&input.tool_input, bash_timeout::default_from_env(), bash_timeout::max_from_env())
+        .map(|ms| format!(" --waited-for-ms={ms}"))
+        .unwrap_or_default();
     let wrapped = format!(
-        "{} exec --tool-id={} --b64-cmd={}{}{}",
+        "{} exec --tool-id={}{} --b64-cmd={}{}{}",
         WRAPPER_BINARY,
         shell_quote(&input.tool_use_id),
+        waited_for,
         b64,
         if declared_background { " --declared-background" } else { "" },
         agent
@@ -178,6 +184,7 @@ pub fn record_response(stdin_payload: &str) -> Value {
             .map(str::trim)
             .filter(|d| !d.is_empty())
             .map(str::to_string);
+        record.waited_for_ms = bash_timeout::waited_for(&input.tool_input, bash_timeout::default_from_env(), bash_timeout::max_from_env());
         record.agent_id = input.agent_id.as_deref().map(str::trim).filter(|a| !a.is_empty()).map(str::to_string);
         if let Err(e) = crate::prefix::register(&input.session_id, &record) {
             tracing::warn!(target: "bashwrap", tool_id = %input.tool_use_id, error = %e, "couldn't record the Bash call; it runs unstreamed");
@@ -185,7 +192,7 @@ pub fn record_response(stdin_payload: &str) -> Value {
     }
     // The call's timeout: a long one clamped so the call goes to the background, or a long one for a call
     // the CLI would stop at the timeout (`bash_timeout`).
-    crate::bash_timeout::response_from_env(&input.tool_input).unwrap_or_else(passthrough)
+    bash_timeout::response_from_env(&input.tool_input).unwrap_or_else(passthrough)
 }
 
 fn passthrough() -> Value {
@@ -738,6 +745,21 @@ line' && cat $HOME/.env"#;
     }
 
     #[test]
+    fn says_how_long_the_agent_waits() {
+        let payload = json!({
+            "tool_name": "Bash",
+            "tool_use_id": "toolu_wait",
+            "tool_input": { "command": "cargo build", "timeout": 90_000 }
+        })
+        .to_string();
+        let resp = build_response(&payload);
+        let updated = &resp["hookSpecificOutput"]["updatedInput"];
+        let cmd = updated["command"].as_str().unwrap();
+        assert!(cmd.contains(" --waited-for-ms=90000 "), "{cmd}");
+        assert_eq!(updated["timeout"], 90_000, "the call's own timeout stands");
+    }
+
+    #[test]
     fn omits_declared_background_flag_when_run_in_background_false_or_absent() {
         let with_false = json!({
             "tool_name": "Bash",
@@ -847,6 +869,7 @@ line' && cat $HOME/.env"#;
         })
         .to_string();
         let clamped = record_response(&long_build);
+        let waited_for = crate::prefix::claim("sess-git", "cargo build").and_then(|r| r.waited_for_ms);
         std::env::remove_var("BASH_DEFAULT_TIMEOUT_MS");
         let no_default = record_response(&call("git push origin x"));
         std::env::remove_var("AGENTMUX_BASHWRAP_CALLS_DIR");
@@ -856,6 +879,7 @@ line' && cat $HOME/.env"#;
         assert_eq!(hso["updatedInput"]["description"], "Push the branch");
         assert!(hso.get("permissionDecision").is_none());
         assert_eq!(other, json!({}));
+        assert_eq!(waited_for, Some(30_000), "the record says how long the agent waits");
         assert_eq!(clamped["hookSpecificOutput"]["updatedInput"]["timeout"], 30_000, "a long timeout is clamped so the call goes to the background");
         assert_eq!(no_default, json!({}));
     }

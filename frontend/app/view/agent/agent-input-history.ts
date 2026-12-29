@@ -17,6 +17,7 @@
  * the same entry.
  */
 
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { WpsEvent } from "@/app/store/mps-events";
 import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -243,25 +244,59 @@ export function movedCursor(pos: number, length: number, where: Arrival, n: numb
     return pos >= at + n ? pos - n : Math.min(pos, at);
 }
 
-/** The agent's draft as srv keeps it. */
-export async function agentDraft(agentId: string): Promise<string | undefined> {
+/** The agent's draft as srv keeps it, and when it was stored. */
+export async function agentDraft(agentId: string): Promise<{ text: string; savedAt: number } | undefined> {
     try {
-        return (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? undefined;
+        const { text, saved_at } = await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId });
+        return text ? { text, savedAt: saved_at ?? 0 } : undefined;
     } catch {
         return undefined;
     }
 }
 
+/** Keep files with the agent's draft; false unless srv says the draft holds each one. */
+export async function keepDraftFiles(agentId: string, files: AttachmentRef[]): Promise<boolean> {
+    try {
+        const held = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, add_files: files })).files;
+        return files.every((file) => held?.some((h) => h.id === file.id));
+    } catch {
+        return false;
+    }
+}
+
+/** The files kept with the agent's draft, which holds them no more. */
+export async function takeDraftFiles(agentId: string): Promise<AttachmentRef[]> {
+    try {
+        return (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, take_files: true })).files ?? [];
+    } catch {
+        return [];
+    }
+}
+
 const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const draftPending = new Map<string, string>();
+/** The latest draft write sent to srv, per agent. */
+const draftWrites = new Map<string, Promise<unknown>>();
 
-function flushDraft(agentId: string): void {
+function flushDraft(agentId: string): Promise<unknown> | undefined {
     clearTimeout(draftTimers.get(agentId));
     draftTimers.delete(agentId);
     const text = draftPending.get(agentId);
     draftPending.delete(agentId);
-    if (text === undefined) return;
-    void RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text }).catch(() => {});
+    if (text !== undefined) {
+        draftWrites.set(agentId, RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text }).catch(() => {}));
+    }
+    return draftWrites.get(agentId);
+}
+
+/**
+ * Make the draft write still waiting now, and resolve when srv has answered it. For what has srv write the draft next
+ * (Shut down): a write of ours landing later would replace what srv put there.
+ */
+export async function flushAgentDraft(agentId: string): Promise<void> {
+    // `/shutdown` runs from inside the send that then empties the box: let that write be queued first.
+    await Promise.resolve();
+    await flushDraft(agentId);
 }
 
 /** Keep the agent's draft in srv, a moment after the last change; an empty one removes it. */
@@ -285,4 +320,5 @@ export function resetAgentInputHistoryForTests(): void {
     for (const t of draftTimers.values()) clearTimeout(t);
     draftTimers.clear();
     draftPending.clear();
+    draftWrites.clear();
 }

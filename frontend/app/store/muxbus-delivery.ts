@@ -38,7 +38,8 @@ export function acceptMuxbusDelivery(next: unknown): void {
         s?.state !== "signed_out" &&
         s?.state !== "connected" &&
         s?.state !== "reconnecting" &&
-        s?.state !== "needs_sign_in"
+        s?.state !== "needs_sign_in" &&
+        s?.state !== "keyring_locked"
     ) {
         return;
     }
@@ -78,6 +79,8 @@ interface MuxBusIndicator {
     tip: string;
     /** Clicking it starts the sign-in. */
     signIn: boolean;
+    /** Clicking it asks the system to unlock the keyring. */
+    unlock?: boolean;
 }
 
 /**
@@ -108,6 +111,23 @@ export function muxbusIndicator(
                 tip: t("muxbusDelivery.reconnectingTip", { time: clockTime(s.since_ms), error: errorNote(s.last_error) }),
                 signIn: false,
             };
+        case "keyring_locked":
+            return {
+                tone: "error",
+                label: t("muxbusDelivery.keyringLabel"),
+                tip: t("muxbusDelivery.keyringTip", { time: clockTime(s.since_ms) }),
+                signIn: false,
+                unlock: true,
+            };
+        case "connected":
+            if (!s.keyring_locked) return null;
+            return {
+                tone: "warn",
+                label: t("muxbusDelivery.keyringLabel"),
+                tip: t("muxbusDelivery.keyringSoonTip"),
+                signIn: false,
+                unlock: true,
+            };
         default:
             return null;
     }
@@ -122,6 +142,7 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
     const email = s.account_email;
     switch (s.state) {
         case "connected":
+            if (s.keyring_locked) return t("muxbusDelivery.keyringLockedSoon");
             return email ? t("muxbusDelivery.connectedAs", { email }) : t("muxbusDelivery.connected");
         case "reconnecting":
             return t("muxbusDelivery.reconnecting", { time: clockTime(s.since_ms), error: errorNote(s.last_error) });
@@ -129,6 +150,8 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
             const time = clockTime(s.since_ms);
             return email ? t("muxbusDelivery.needsSignInAs", { time, email }) : t("muxbusDelivery.needsSignIn", { time });
         }
+        case "keyring_locked":
+            return t("muxbusDelivery.keyringLocked", { time: clockTime(s.since_ms) });
         case "signed_out":
             return t("muxbusDelivery.signedOut");
     }
@@ -140,10 +163,14 @@ export function muxbusDeliveryLine(s: MuxBusDeliveryStatus | null | undefined): 
  * stored sign-in is fine and recovers by itself; signing out deletes it, and
  * signing in again needs both to be reachable. It also says signing out ends
  * every other window's sign-in on this channel: the stored sign-in is the
- * channel's, shared by all its processes.
+ * channel's, shared by all its processes. A locked keyring is said too: the
+ * sign-in in it can't be deleted until it is unlocked.
  */
 export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined): string | null {
     const alsoEndsOtherWindows = ` ${t("muxbusSignOut.alsoEndsOtherWindows")}`;
+    if (muxbusOnlyLocked(s)) {
+        return t("muxbusDelivery.signOutWhileLocked");
+    }
     if (s?.state === "reconnecting") {
         return `${t("muxbusDelivery.signOutWhileDown", { time: clockTime(s.since_ms) })}${alsoEndsOtherWindows}`;
     }
@@ -156,4 +183,9 @@ export function muxbusSignOutWarning(s: MuxBusDeliveryStatus | null | undefined)
 /** Settings offers "Sign in" in these states, "Sign out" in the others. */
 export function muxbusOffersSignIn(s: MuxBusDeliveryStatus | null | undefined): boolean {
     return !s || s.state === "signed_out" || s.state === "needs_sign_in";
+}
+
+/** The keyring that holds the sign-in is locked and no new sign-in is called for: Unlock is what helps. */
+export function muxbusOnlyLocked(s: MuxBusDeliveryStatus | null | undefined): boolean {
+    return !!s?.keyring_locked && !muxbusOffersSignIn(s);
 }

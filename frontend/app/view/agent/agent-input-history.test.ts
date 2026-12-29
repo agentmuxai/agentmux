@@ -181,7 +181,7 @@ describe("agent input history", () => {
         expect(draft).toHaveBeenCalledTimes(1);
         expect(draft).toHaveBeenCalledWith({}, { agent_id: "a1", text: "half a thought" });
         vi.useRealTimers();
-        draft.mockResolvedValueOnce({ text: "half a thought" });
-        expect(await agentDraft("a1")).toBe("half a thought");
+        draft.mockResolvedValueOnce({ text: "half a thought", saved_at: 7 });
+        expect(await agentDraft("a1")).toEqual({ text: "half a thought", savedAt: 7 });
     });
 });

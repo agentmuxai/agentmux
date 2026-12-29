@@ -28,7 +28,16 @@ pub(super) fn link_agent_identity(deps: &LinkDeps, cmd: &CommandLinkAgentIdentit
     identity_store
         .agent_identity_link(&cmd.agent_id, &cmd.account_id, &cmd.provider)
         .map_err(|e| format!("linkagentidentity: {e}"))?;
-    crate::server::account_episodes::after_rebind(panes, event_bus, failed, &cmd.account_id);
+    crate::backend::model_gateway::pending_route::forget_for_account(panes, &cmd.agent_id, &cmd.provider);
+    let is_bad = identity_store
+        .identity_get(&cmd.account_id)
+        .ok()
+        .flatten()
+        .is_some_and(|a| crate::server::account_episodes::is_bad_key(&a));
+    if !is_bad {
+        crate::server::account_episodes::after_rebind(panes, event_bus, failed, &cmd.account_id);
+    }
+    crate::server::account_episodes::refresh_linked_auth_env(panes, event_bus, identity_store, &cmd.agent_id, &cmd.account_id, &cmd.provider);
     broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&cmd.agent_id, &(), vec![], 0);
     // See app_api/identity.rs's identical call: watch_agent's one-shot config-dir resolution can race ahead of
     // this exact binding.
@@ -57,6 +66,8 @@ pub(super) fn unlink_agent_identity(deps: &LinkDeps, cmd: &CommandUnlinkAgentIde
         // leaves the agent without an account, so its old limit goes.
         if !cmd.silent {
             crate::server::account_episodes::after_rebind(panes, event_bus, failed, "");
+            // Taking the account off is a choice of the harness's own sign-in.
+            crate::backend::model_gateway::pending_route::forget_for_account(panes, &cmd.agent_id, &cmd.provider);
         }
         broker.publish_event_for::<crate::backend::mps_events::AgentIdentitiesChanged>(&cmd.agent_id, &(), vec![], 0);
         // Spec §3 names unlink alongside delete: a live process for this agent still holds the unlinked

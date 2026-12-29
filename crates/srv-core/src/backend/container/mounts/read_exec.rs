@@ -30,6 +30,9 @@ pub const TIMED_OUT_EXIT: i64 = 124;
 /// The answer for a container that is not running.
 pub const NOT_RUNNING: &str = "The agent's container isn't running.";
 
+/// The answer where there is no container runtime.
+pub const NO_RUNTIME: &str = "No container runtime is running.";
+
 /// How much of the command's error text is kept.
 const KEEP_STDERR: usize = 16 * 1024;
 
@@ -106,7 +109,7 @@ pub fn install(handle: &Arc<ContainerRuntimeHandle>) {
 pub async fn installed_manager() -> Result<ContainerManager, String> {
     match RUNTIME.get() {
         Some(handle) => handle.get_or_explain().await,
-        None => Err("No container runtime is running.".to_string()),
+        None => Err(NO_RUNTIME.to_string()),
     }
 }
 
@@ -140,7 +143,7 @@ pub async fn read(
         None => None,
     };
     let Some(manager) = manager else {
-        return Err("No container runtime is running.".to_string());
+        return Err(NO_RUNTIME.to_string());
     };
     manager.exec_read(container, argv, env, limit, max_stdout).await
 }

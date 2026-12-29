@@ -5,7 +5,7 @@
 //! the history records the agent that did it, never the operator
 //! (`server/work_delegate.rs`).
 
-/// How long the operator can Reopen a task an agent accepted.
+/// How long an accepted task can be reopened.
 pub const REOPEN_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Why a decision was refused. `code` is stable (the audit and the logs carry

@@ -54,7 +54,7 @@ use std::sync::Arc;
     // ── pty_size_from_rt_opts ────────────────────────────────────────────
     // Seeds the initial PTY geometry from the resync `rtopts` payload so the
     // agent pane is born at the right width (no post-spawn resize race).
-    // See docs/analysis/AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+    // See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 
     #[test]
     fn pty_size_defaults_when_rt_opts_absent() {
@@ -302,6 +302,38 @@ use std::sync::Arc;
         let status = ctrl.get_runtime_status();
         assert_eq!(status.shellprocstatus, STATUS_DONE);
         assert_eq!(status.shellprocexitcode, -1);
+    }
+
+    /// "running" goes out before the process exists, so a start that fails must publish that it ended, or the page
+    /// goes on showing a running shell and Enter has nothing to retry.
+    #[test]
+    fn a_failed_start_is_published_as_ended() {
+        let broker = Arc::new(mps::Broker::new());
+        let ctrl = ShellController::new(
+            "shell".to_string(),
+            "tab-1".to_string(),
+            "block-failed-start".to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            None,
+            String::new(),
+        );
+        assert!(ctrl.try_lock_run());
+
+        ctrl.end_failed_start();
+
+        let history =
+            broker.read_event_history(mps::EVENT_CONTROLLER_STATUS, "block:block-failed-start", 1);
+        assert_eq!(
+            history.len(),
+            1,
+            "a failed start must publish a controllerstatus event"
+        );
+        let published: super::super::BlockControllerRuntimeStatus =
+            serde_json::from_value(history[0].data.clone().unwrap()).unwrap();
+        assert_eq!(published.shellprocstatus, STATUS_DONE);
+        assert_eq!(published.shellprocexitcode, -1);
     }
 
     #[test]
@@ -645,6 +677,65 @@ use std::sync::Arc;
             );
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+    }
+
+    /// A job started with `&` in an interactive shell has a process group of its own, so the signals to the shell's
+    /// group never reached it: closing the terminal left it running, holding its port.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stop_ends_a_background_job_of_an_interactive_shell() {
+        use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+        use std::io::{Read as _, Write as _};
+
+        let Ok(bash) = which::which("bash") else {
+            eprintln!("skipped: no bash");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let pair = native_pty_system().openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).unwrap();
+        let mut command = CommandBuilder::new(bash);
+        command.args(["--noprofile", "--norc", "-i"]);
+        let mut shell = pair.slave.spawn_command(command).unwrap();
+        drop(pair.slave);
+        // Read as the pane does: this end of the terminal stays open, so nothing hangs the shell up but `stop`.
+        let mut reader = pair.master.try_clone_reader().unwrap();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while reader.read(&mut buf).is_ok_and(|n| n > 0) {}
+        });
+        let mut writer = pair.master.take_writer().unwrap();
+        writeln!(writer, "sleep 300 & echo $! > '{0}.new' && mv '{0}.new' '{0}'", pid_file.display()).unwrap();
+        let wait = |what: &'static str, limit: u64, done: &dyn Fn() -> bool| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(limit);
+            while !done() {
+                assert!(std::time::Instant::now() < deadline, "{what}");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        };
+        tokio::task::block_in_place(|| wait("the job never started", 15, &|| pid_file.exists()));
+        let job: libc::pid_t = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+        let alive = || unsafe { libc::kill(job, 0) == 0 };
+        assert!(alive());
+
+        let ctrl = ShellController::new("shell".to_string(), "tab-1".to_string(), "test-stop-bg-job".to_string(), None, None, None, None, String::new());
+        {
+            let mut inner = ctrl.inner.lock().unwrap();
+            inner.child_pid = shell.process_id();
+            inner.runs_shell = true;
+        }
+        Controller::stop(&ctrl, true, STATUS_DONE).unwrap();
+
+        let reaped = std::thread::spawn(move || shell.wait());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while alive() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let left = alive();
+        // Never leave it behind, whatever the test finds.
+        unsafe { libc::kill(job, libc::SIGKILL) };
+        let _ = reaped.join();
+        assert!(!left, "the background job outlived its terminal");
     }
 
     #[test]
@@ -1382,4 +1473,32 @@ mod close_never_types {
         assert!(!marker.exists(), "closing the pane ran the half-typed `touch` line");
         assert!(ended, "the hang-up must end the shell");
     }
+}
+
+/// A terminal restored after quitting inside a full-screen program must not stay in it: the reset goes after the
+/// stored output, and nowhere when there is none.
+#[test]
+fn a_new_process_in_a_pane_with_stored_output_resets_the_terminal_first() {
+    let fs = Arc::new(FileStore::open_in_memory().unwrap());
+    let broker = Arc::new(mps::Broker::new());
+    let controller = |block_id: &str| {
+        ShellController::new(
+            "shell".to_string(),
+            "tab-reset".to_string(),
+            block_id.to_string(),
+            Some(broker.clone()),
+            None,
+            None,
+            Some(fs.clone()),
+            String::new(),
+        )
+    };
+    let left_in_vim: &[u8] = b"$ vim a\r\n\x1b[?1049h\x1b[?1002h~";
+    super::file_ops::handle_append_block_file(&broker, "reset-old", "term", left_in_vim, Some(&fs), None);
+    controller("reset-old").reset_restored_terminal();
+    let stored = fs.read_file("reset-old", "term").unwrap().unwrap();
+    assert_eq!(stored, [left_in_vim, super::start_io::NEW_PROCESS_RESET].concat());
+
+    controller("reset-new").reset_restored_terminal();
+    assert!(fs.read_file("reset-new", "term").unwrap().is_none_or(|data| data.is_empty()), "a new pane gets nothing");
 }

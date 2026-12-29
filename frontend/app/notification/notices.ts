@@ -17,13 +17,14 @@ import { pushNotification } from "@/app/store/flash-notifications";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
+import { onMuxbusStatusEvent } from "@/app/store/muxbus-delivery";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { makeWindowFocusSignal } from "@/app/window/window-focus";
 import { getApi } from "@/util/app-api";
 import type { NoticeStateRow } from "@/types/rpc/NoticeStateRow";
 import { noticesPaused } from "./attention-toast";
-import { runChecks, snoozeArgs, visibleNotices, type Finding, type Notice, type SnoozeChoice } from "./notice-checks";
+import { CLOUD_SIGN_IN_LAST_DAY_NOTICE, CLOUD_SIGN_IN_NOTICE, runChecks, snoozeArgs, visibleNotices, type Finding, type Notice, type SnoozeChoice } from "./notice-checks";
 import { setHistoryRecording, startNotificationHistory } from "./notification-history";
 import { setNotificationAction } from "./usenotification";
 
@@ -174,6 +175,10 @@ function installNotices(): void {
         setTimeout(() => void notices.refresh(true), START_DELAY_MS);
         setInterval(() => void notices.refresh(false), RECHECK_MS);
         onMuxEvent(WpsEvent.NotificationsChanged, () => void notices.reread());
+        // A new sign-in takes its notice away at once, not at the next hourly run.
+        onMuxbusStatusEvent(() => {
+            if (open().some((n) => n.key === CLOUD_SIGN_IN_NOTICE || n.key === CLOUD_SIGN_IN_LAST_DAY_NOTICE)) void notices.refresh(false);
+        });
     });
 }
 

@@ -17,13 +17,40 @@ import type { useSending } from "./agent-view-sending";
 import type { useShownDocument } from "./agent-view-transcript";
 import type { TurnAndLaunch } from "./agent-view-turn";
 import { useAgentAccountBinding } from "./failure/useAgentAccountBinding";
-import { refusedSendOf } from "./failure/refused-send";
+import { sendRefused } from "./failure/refused-send";
+import { useSignInFollowUps } from "./failure/useSignInFollowUps";
 import { useAuthHealth, useSyntheticAuthRow } from "./failure/useAuthHealth";
 import { useFailureRow } from "./failure/useFailureRow";
 import { useHeldMessageDelivery } from "./hooks/useTurnReconciliation";
+import { ownSendOf } from "./offline/own-send";
 import { retryMessage, useOfflineInput } from "./offline/useOfflineInput";
 import { createSpendCards } from "./spend-stopped";
 import { useAgentUnavailable } from "./unavailable/useAgentUnavailable";
+import { turnFailure } from "./failure/refused-message";
+
+// The failure row's Retry: re-send the message that started the failed turn, with its attachments, when this window
+// sent it, and ask the agent to go on otherwise (`retryMessage`; an older message is never sent again). With none (the
+// agent failed on its first launch) relaunch the agent, rather than dismissing the row silently (spec §5.1).
+function makeRetryLastTurn(p: {
+    blockId: string;
+    commands: ReturnType<typeof useSending>["commands"];
+    getDocument: ReturnType<typeof useShownDocument>["getDocument"];
+    startLaunchFlow: TurnAndLaunch["status"]["startLaunchFlow"];
+    log: PaneFoundation["shell"]["log"];
+}): () => void {
+    return () => {
+        // Refused, so never in the conversation: it goes first, as new.
+        if (sendRefused(p.blockId, p.commands.sendWithState)) return;
+        const last = retryMessage(p.getDocument(), ownSendOf(p.blockId));
+        if (last) {
+            // The conversation holds it from the first send: a retry delivers it again but adds no second copy.
+            void p.commands.sendWithState(last.text, last.attachments, last.system, true);
+        } else {
+            p.log("agent", "Retry — no prior message to re-send; relaunching the agent");
+            void p.startLaunchFlow();
+        }
+    };
+}
 
 export function useFailureHandling(p: {
     found: PaneFoundation;
@@ -40,33 +67,26 @@ export function useFailureHandling(p: {
     const { status, loginStatus } = turn;
     const { commands } = p.sending;
 
-    // The failure row's Retry: re-send the message that started the failed turn, with its attachments, or ask the agent
-    // to go on when something else started it (`retryMessage`; an older message is never sent again). With none (the
-    // agent failed on its first launch) relaunch the agent, rather than dismissing the row silently (spec §5.1).
-    const retryLastTurn = () => {
-        const unsent = refusedSendOf(model.blockId); // Refused, so never in the conversation: it goes first, as new.
-        if (unsent) return void commands.sendWithState(unsent.text, unsent.attachments, unsent.system);
-        const last = retryMessage(p.shown.getDocument());
-        if (last) {
-            // The conversation holds it from the first send: a retry delivers it again but adds no second copy.
-            void commands.sendWithState(last.text, last.attachments, last.system, true);
-        } else {
-            log("agent", "Retry — no prior message to re-send; relaunching the agent");
-            void status.startLaunchFlow();
-        }
-    };
+    const retryLastTurn = makeRetryLastTurn({
+        blockId: model.blockId,
+        commands,
+        getDocument: p.shown.getDocument,
+        startLaunchFlow: status.startLaunchFlow,
+        log,
+    });
     late.retryLastTurn = retryLastTurn;
     // Input held while the model API is unreachable; a network-failed turn retried when it's back.
     const offline = useOfflineInput({
         blockId: model.blockId, paneModel, provider, agentId: () => agentId, send: commands.sendWithState, stop: commands.stopAgent,
     });
+    late.isRetrying = () => offline.apiRetry() !== null;
     // Pre-launch auth failure -> the "Not signed in" failure row (failure/useAuthHealth.ts).
     useSyntheticAuthRow({ canRetry: status.canRetry, paneModel });
 
     // Bind/switch account for this agent (failure/useAccountBinding.ts).
     const account = useAgentAccountBinding({
         blockId: model.blockId, providerId: () => provider()?.id, bindExistingAccount: status.bindExistingAccount,
-        signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: paneModel.state.failure?.turnAttempted ?? false }),
+        signedOut: () => loginStatus() === "unauthenticated", onLogin: () => void status.relogin({ retryAfterLogin: turnFailure(paneModel.state.failure)?.turnAttempted ?? false }),
         // "Sign in again" restarts the controller on success: disabled while the pane works. paneBusy
         // alone goes dark for a turn held only by background work, whose controller is still live.
         busy: () => p.sending.paneBusy() || workingFromPhase(paneModel.state.turnPhase),
@@ -78,9 +98,12 @@ export function useFailureHandling(p: {
         agentDefinitionId: () => getBlockMetaKeyAtom(model.blockId, "agentId")() as string | undefined,
         paneModel,
         status,
-        refreshLinkedAccountId: account.refreshLinkedAccountId,
+        account,
     });
     late.declareAuthHealthy = declareAuthHealthy;
+
+    // A refused message given back, and a sign-in made from outside (failure/useSignInFollowUps.ts).
+    useSignInFollowUps({ blockId: model.blockId, paneModel, loginStatus, status, declareAuthHealthy });
 
     // The failure row and its actions: per-class buttons and a bounded auto-retry ladder for transient
     // throttling (SPEC_AGENT_FAILURE_RECOVERY_UI_2026_06_16).

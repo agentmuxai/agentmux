@@ -23,6 +23,8 @@ pub const TYPING_QUIET_MS: u64 = 2 * 60 * 1000;
 /// What is true of an agent around the moment a continuation would go.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SendFacts {
+    /// Somebody stopped the agent (its lead, or the person from outside the window) and nothing has started it since.
+    pub stopped: bool,
     /// A permission, question or decision waits for the person's answer.
     pub waiting_on_person: bool,
     /// Messages queued to reach the agent.
@@ -31,8 +33,14 @@ pub struct SendFacts {
     pub person_active_ms: Option<u64>,
 }
 
+/// What the pane says of an agent that was stopped: a stop is undone by a start or a message, never by the Supervisor.
+pub const STOPPED: &str = "it was stopped, and waits to be started or for a message";
+
 /// Why a continuation is not sent now, in a sentence the pane shows after "Not continued:"; `None` when it may go.
 pub fn blocker(facts: &SendFacts, now_ms: u64) -> Option<String> {
+    if facts.stopped {
+        return Some(STOPPED.to_string());
+    }
     if facts.waiting_on_person {
         return Some("it is waiting on your answer, which the Supervisor never gives".to_string());
     }
@@ -43,6 +51,15 @@ pub fn blocker(facts: &SendFacts, now_ms: u64) -> Option<String> {
         Some(at) if now_ms.saturating_sub(at) < TYPING_QUIET_MS => Some("you wrote to it a moment ago".to_string()),
         _ => None,
     }
+}
+
+/// When the person's typing is what stands in the way, the time it no longer does; `None` when something else does, or
+/// nothing.
+pub fn typing_ends_ms(facts: &SendFacts, now_ms: u64) -> Option<u64> {
+    if facts.waiting_on_person || facts.queued > 0 {
+        return None;
+    }
+    facts.person_active_ms.map(|at| at.saturating_add(TYPING_QUIET_MS)).filter(|end| *end > now_ms)
 }
 
 /// [`SendFacts`] for the agent in `block`, as the app reads them now.
@@ -56,7 +73,8 @@ pub fn facts_of(mstore: &Store, block: &Block, now_ms: u64) -> SendFacts {
     let waiting_state = agent_state::current_state_at(mstore, &block.oid, now_ms) == Some(AgentState::Waiting);
     let agent_id = obj::meta_get_string(&block.meta, "agentId", "");
     let person_active_ms = if agent_id.is_empty() { None } else { mstore.input_last_activity_ms(&agent_id).ok().flatten().map(|ms| ms.max(0) as u64) };
-    SendFacts { waiting_on_person: waiting_state || pending.open.is_some(), queued: pending.queued.max(subprocess_queue), person_active_ms }
+    let stopped = agent_state::wanted_stopped(block);
+    SendFacts { stopped, waiting_on_person: waiting_state || pending.open.is_some(), queued: pending.queued.max(subprocess_queue), person_active_ms }
 }
 
 /// How a controller's routing answer leads to the continuation going.
@@ -94,8 +112,22 @@ pub fn set_turn_starter(starter: TurnStarter) {
     let _ = STARTER.set(starter);
 }
 
+static LEAVING: OnceLock<fn(&str) -> bool> = OnceLock::new();
+
+/// Register what says whether an agent is on its way out of a pane (Move here). Later calls change nothing.
+pub fn set_leaving(leaving: fn(&str) -> bool) {
+    let _ = LEAVING.set(leaving);
+}
+
+/// Whether the agent of `block_id` is on its way to another pane. A continuation sent now would start it again in the pane it
+/// leaves, and the run it was decided in ends with the move, so it is dropped ([`NO_LONGER_WANTED`]) and does not go along.
+pub fn is_leaving(block_id: &str) -> bool {
+    LEAVING.get().is_some_and(|leaving| leaving(block_id))
+}
+
 /// What the server layer answers when it drops a continuation just before dispatching it, because the Supervisor no longer
-/// wants it sent (`Supervisor::delivery_wanted`): the pane was turned off, or taken over, while the turn was being prepared.
+/// wants it sent (`Supervisor::delivery_wanted`): the pane was turned off, or taken over, or its agent went to another
+/// pane, while the turn was being prepared.
 pub const NO_LONGER_WANTED: &str = "the Supervisor no longer wants this continuation sent";
 
 /// Start a turn of `text` in `block_id`, as the Supervisor's own input.
@@ -128,9 +160,29 @@ mod tests {
     }
 
     #[test]
+    fn typing_alone_says_when_it_stops_standing_in_the_way() {
+        let typed = SendFacts { person_active_ms: Some(NOW - 30_000), ..Default::default() };
+        assert_eq!(typing_ends_ms(&typed, NOW), Some(NOW - 30_000 + TYPING_QUIET_MS));
+        assert_eq!(typing_ends_ms(&SendFacts { queued: 1, ..typed }, NOW), None);
+        assert_eq!(typing_ends_ms(&SendFacts { waiting_on_person: true, ..typed }, NOW), None);
+        assert_eq!(typing_ends_ms(&typed, NOW + TYPING_QUIET_MS), None, "passed");
+    }
+
+    #[test]
     fn a_question_the_agent_waits_on_outranks_everything_else() {
-        let facts = SendFacts { waiting_on_person: true, queued: 2, person_active_ms: Some(NOW) };
+        let facts = SendFacts { stopped: false, waiting_on_person: true, queued: 2, person_active_ms: Some(NOW) };
         assert!(blocker(&facts, NOW).unwrap().contains("waiting on your answer"));
+    }
+
+    /// A lead's stop is no turn of the window, so only the pane's own record says it (#51418).
+    #[test]
+    fn a_stopped_agent_is_sent_nothing_until_it_is_started() {
+        let store = Store::open_in_memory().unwrap();
+        let mut pane = Block { oid: "stopped-pane".into(), ..Default::default() };
+        pane.meta.insert(agent_state::META_DESIRED.into(), serde_json::json!(agent_state::DESIRED_STOPPED));
+        assert_eq!(blocker(&facts_of(&store, &pane, NOW), NOW).as_deref(), Some(STOPPED));
+        pane.meta.insert(agent_state::META_DESIRED.into(), serde_json::json!("running"));
+        assert_eq!(blocker(&facts_of(&store, &pane, NOW), NOW), None);
     }
 
     #[test]

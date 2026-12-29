@@ -39,11 +39,11 @@ mod tests {
     use crate::backend::storage::agent_retirements::{source, NewProposal, Proposal};
 
     fn here() -> Origin {
-        Origin::Pinned { computer: "narko".into(), how: Pin::ThisComputer }
+        Origin::Pinned { computer: "niche".into(), how: Pin::ThisComputer }
     }
 
     fn marked(state: &str) -> RetiredMark {
-        RetiredMark::Marked(Handover { state: state.to_string(), to: "charlie".into(), at_ms: 5, manifest_hash: String::new() })
+        RetiredMark::Marked(Handover { state: state.to_string(), to: "chamber".into(), at_ms: 5, manifest_hash: String::new() })
     }
 
     #[test]
@@ -60,9 +60,9 @@ mod tests {
             assert!(!keeps_its_id(&here(), true, &gone), "{gone:?} says it lives elsewhere");
         }
         for other in [
-            Origin::Pinned { computer: "narko".into(), how: Pin::Lan },
-            Origin::Pinned { computer: "narko".into(), how: Pin::Wan },
-            Origin::Pinned { computer: "narko".into(), how: Pin::Offer },
+            Origin::Pinned { computer: "niche".into(), how: Pin::Lan },
+            Origin::Pinned { computer: "niche".into(), how: Pin::Wan },
+            Origin::Pinned { computer: "niche".into(), how: Pin::Offer },
             Origin::Unpinned,
             Origin::Unsigned,
             Origin::Invalid,
@@ -80,7 +80,7 @@ mod tests {
         let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");
         state.mstore.agent_def_insert(&mut def).unwrap();
         if let Some(mark) = mark {
-            let mark = Handover { state: mark.to_string(), to: "charlie".into(), at_ms: 7, manifest_hash: String::new() };
+            let mark = Handover { state: mark.to_string(), to: "chamber".into(), at_ms: 7, manifest_hash: String::new() };
             state.mstore.agent_handover_set(&id, Some(&mark)).unwrap();
         }
         assert!(state.mstore.agent_def_delete(&id).unwrap());
@@ -156,7 +156,7 @@ mod tests {
         // The mark is put on the kept record while the person decides.
         let path = dir.path().join("definitions").join("retired").join(format!("{id}.json"));
         let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        value["data"]["handover"] = serde_json::json!({ "state": Handover::MOVED, "to": "charlie", "at_ms": 9, "manifest_hash": "" });
+        value["data"]["handover"] = serde_json::json!({ "state": Handover::MOVED, "to": "chamber", "at_ms": 9, "manifest_hash": "" });
         std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(super::super::recheck_restore(&state, &id, true).is_err(), "the look after the yes refuses");
         let mut def = crate::backend::storage::agents::test_agent_def(&id, "Restored", "claude", "host", 1, "");

@@ -31,9 +31,7 @@ pub const CATALOG_URL: &str = "https://agentmuxai.github.io/skills/index.json";
 /// The catalog keys AgentMux trusts for this index (base64 Ed25519 public keys), more than one for a rotation. The
 /// private half is a secret of the catalog's own repository; the widget catalog has a different key.
 pub const PACK_CATALOG_KEYS: &[&str] = &[
-    // 2026-11-06, the first skills catalog key.
-    "VBSn+oh9qB6bnv+BoGifqfwqDXTh3BPIsQb/8RMg+Do=",
-    // 2026-12-19, the rotated skills catalog key. Trusted beside the first one until the first is dropped.
+    // 2026-12-19, the rotated skills catalog key.
     "/Yt/UUaEMMSPVhrlwpUICcL2/zcg+nGXSfqP0dZfQkU=",
 ];
 

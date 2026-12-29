@@ -220,8 +220,8 @@ describe("GlobalBundleManager — where an entry goes", () => {
         reachListMock.mockResolvedValue({ entries: [{ id: "a", reach: "fleet" }, { id: "b", reach: "machine" }] });
         render(() => <GlobalBundleManager />);
         await openTile("Alpha");
-        await waitFor(() => expect(checked()).toBe("Every machine"));
-        expect(reachRadios().map((r) => r.textContent)).toEqual(["Every machine", "This machine only"]);
+        await waitFor(() => expect(checked()).toBe("Every host on the network"));
+        expect(reachRadios().map((r) => r.textContent)).toEqual(["Every host on the network", "This machine only"]);
 
         cleanup();
         render(() => <GlobalBundleManager />);
@@ -235,7 +235,7 @@ describe("GlobalBundleManager — where an entry goes", () => {
         setReachMock.mockResolvedValue({ id: "a", reach: "machine" });
         render(() => <GlobalBundleManager />);
         await openTile("Alpha");
-        await waitFor(() => expect(checked()).toBe("Every machine"));
+        await waitFor(() => expect(checked()).toBe("Every host on the network"));
 
         fireEvent.click(reachRadios()[1]);
         await waitFor(() => expect(setReachMock).toHaveBeenCalledTimes(1));
@@ -249,11 +249,11 @@ describe("GlobalBundleManager — where an entry goes", () => {
         setReachMock.mockRejectedValue(new Error("disk full"));
         render(() => <GlobalBundleManager />);
         await openTile("Alpha");
-        await waitFor(() => expect(checked()).toBe("Every machine"));
+        await waitFor(() => expect(checked()).toBe("Every host on the network"));
 
         fireEvent.click(reachRadios()[1]);
         expect(await screen.findByText(/Could not change where this memory goes: disk full/)).toBeInTheDocument();
-        expect(checked()).toBe("Every machine");
+        expect(checked()).toBe("Every host on the network");
     });
 
     test("no switch for an AgentMux entry, and none before srv has said where entries go", async () => {
@@ -270,6 +270,23 @@ describe("GlobalBundleManager — where an entry goes", () => {
         await openTile("Alpha");
         await screen.findByText("Remove");
         expect(reachRadios()).toHaveLength(0);
+    });
+});
+
+describe("GlobalBundleManager — a removed memory can come back", () => {
+    test("the question says where it can be restored, for an entry of the person's own", async () => {
+        listMemoriesMock.mockResolvedValue([bundle("sys-1", "Policy", "p", { is_system: true }), bundle("a", "Alpha", "x")]);
+        render(() => <GlobalBundleManager />);
+        await openTile("Alpha");
+        fireEvent.click(await screen.findByText("Remove"));
+        expect(await screen.findByText(/restore it later under Removed/)).toBeInTheDocument();
+
+        cleanup();
+        render(() => <GlobalBundleManager />);
+        await openTile("Policy");
+        fireEvent.click(await screen.findByText("Remove"));
+        expect(await screen.findByText(/Remove "Policy" from Global Memory/)).toBeInTheDocument();
+        expect(screen.queryByText(/under Removed/)).toBeNull();
     });
 });
 
@@ -331,6 +348,23 @@ describe("GlobalBundleManager — share with limited providers", () => {
 });
 
 describe("GlobalBundleManager — tiles first", () => {
+    // Cut at one line, a tile wide enough for only the shared words reads like every other built-in one.
+    test("a built-in entry's tile is named by what differs, with the full name in its hover and for screen readers", async () => {
+        const full = "AgentMux Operator Config: Building widgets";
+        listMemoriesMock.mockResolvedValue([
+            bundle("sys-1", full, "w", { is_system: true }),
+            bundle("sys-2", "AgentMux Operator Config: MuxAPI", "m", { is_system: true }),
+            bundle("mine", "AgentMux Operator Config: my notes", "n"),
+        ]);
+        render(() => <GlobalBundleManager />);
+
+        // A person's own entry keeps its whole name, whatever it starts with.
+        await waitFor(() => expect(tileTitles().slice(0, 3)).toEqual(["Building widgets", "MuxAPI", "AgentMux Operator Config: my notes"]));
+        const tile = document.querySelector('[data-id="sys-1"]');
+        expect(tile?.querySelector(".memory-file-card-title")?.getAttribute("data-hover-tip")).toBe(full);
+        expect(tile?.getAttribute("aria-label")?.startsWith(full)).toBe(true);
+    });
+
     test("one tile per entry (system first, badged), then CLAUDE.md, what a host agent is delivered, and + Add memory last", async () => {
         listMemoriesMock.mockResolvedValue([
             bundle("g-b", "Beta", "b", { sort_order: 1 }),

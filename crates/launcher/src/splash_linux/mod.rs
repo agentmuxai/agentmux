@@ -43,7 +43,7 @@ pub(crate) const PADDING: i32 = 28;
 /// ~60 fps animation tick.
 pub(crate) const FRAME_MS: u64 = 16;
 /// Self-dismiss if the host never signals first paint (crash before frame).
-pub(crate) const DISMISS_TIMEOUT: Duration = Duration::from_secs(10);
+const DISMISS_TIMEOUT: Duration = Duration::from_secs(10);
 /// Rounded-corner radius for the backdrop (px). Matches splash_mac.rs.
 pub(crate) const CORNER_RADIUS_PX: f32 = 16.0;
 /// Opacity fade-out duration on dismiss. Matches splash_mac.rs.
@@ -122,6 +122,11 @@ impl StageList {
     /// arrive in the same call.
     pub(super) fn apply_tick(&mut self, fresh: Vec<StartupEvent>) -> bool {
         self.timeline.apply_tick(fresh)
+    }
+
+    /// [`StageTimeline::gave_up`] with [`DISMISS_TIMEOUT`].
+    pub(super) fn gave_up(&self, started: std::time::Instant) -> bool {
+        self.timeline.gave_up(started, std::time::Instant::now(), DISMISS_TIMEOUT)
     }
 
     /// Call once, at the instant dismiss becomes eligible (fade about to
@@ -328,9 +333,12 @@ pub(crate) fn render_frame(
     // Center the brain in the brain region (above stage band and footer), not the
     // whole card — otherwise the stage band + footer would push it off-center.
     let oy = (h - FOOTER_H - STAGE_H - BRAIN_H) / 2;
-    // The mark on a clear, pre-multiplied BGRA square (logo_flip.rs), blended over the backdrop below.
-    let mut mark = vec![0u8; (BRAIN_W * BRAIN_H * 4) as usize];
-    crate::logo_flip::paint(&mut mark, BRAIN_W, BRAIN_H, 0.0, 0.0, BRAIN_W as f32, mark_t.unwrap_or(0.0), mark_t.is_none());
+    // The mark on a clear, pre-multiplied BGRA square (logo_flip.rs), blended over the backdrop below. The square has
+    // room around the mark for the corners that turn past it.
+    let pad = crate::logo_flip::margin_px(BRAIN_W as f32);
+    let (mark_w, mark_h) = (BRAIN_W + 2 * pad, BRAIN_H + 2 * pad);
+    let mut mark = vec![0u8; (mark_w * mark_h * 4) as usize];
+    crate::logo_flip::paint(&mut mark, mark_w, mark_h, pad as f32, pad as f32, BRAIN_W as f32, mark_t.unwrap_or(0.0), mark_t.is_none());
     for y in 0..h {
         for x in 0..w {
             // Backdrop, in RGB.
@@ -338,9 +346,9 @@ pub(crate) fn render_frame(
             let mut gg = BG_G as f32;
             let mut bb = BG_B as f32;
             // Mark over backdrop (pre-multiplied B, G, R, A).
-            let (bx, by) = (x - ox, y - oy);
-            if bx >= 0 && bx < BRAIN_W && by >= 0 && by < BRAIN_H {
-                let si = ((by * BRAIN_W + bx) * 4) as usize;
+            let (bx, by) = (x - ox + pad, y - oy + pad);
+            if bx >= 0 && bx < mark_w && by >= 0 && by < mark_h {
+                let si = ((by * mark_w + bx) * 4) as usize;
                 let inv = 1.0 - mark[si + 3] as f32 / 255.0;
                 rr = rr * inv + mark[si + 2] as f32;
                 gg = gg * inv + mark[si + 1] as f32;

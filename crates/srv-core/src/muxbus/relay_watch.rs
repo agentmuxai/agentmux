@@ -499,7 +499,7 @@ pub fn queued_answer(request_id: String, target_in_account: Option<bool>, lan_pe
     let mut body = serde_json::to_value(&body).unwrap_or_default();
     if let Some(obj) = body.as_object_mut() {
         // Passed through for the `Message` tool, which warns of a likely typo
-        // on `false` (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md R-3).
+        // on `false` (PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 R-3).
         if let Some(in_account) = target_in_account {
             obj.insert("target_in_account".to_string(), Value::Bool(in_account));
         }
@@ -726,12 +726,12 @@ mod tests {
 
     #[test]
     fn the_queued_answer_carries_the_hint_fields_and_the_declared_window() {
-        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Area54/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
+        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Atrium/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
         assert_eq!(v["success"], true);
         assert_eq!(v["request_id"], "inj-w-1");
         assert_eq!(v["target_in_account"], false);
         assert_eq!(v["delivery_ttl_seconds"], 1800);
-        assert_eq!(v["lan_peers"][0], "Area54/stable (Microsoft Store, no agents)");
+        assert_eq!(v["lan_peers"][0], "Atrium/stable (Microsoft Store, no agents)");
         // An older relay that doesn't say leaves the field out; the peers list is always there.
         let v = queued_answer("inj-w-2".into(), None, vec![], None, 7);
         assert!(v.get("target_in_account").is_none());

@@ -39,6 +39,9 @@ pub const JOB_TEMPLATE: Domain = Domain { prefix: b"agentmux-job-template-sig-v1
 /// A computer-use skill (docs/specs/SPEC_PACKS_2026_11_05.md §5): signed over `<publisher>.<id>`, its version and its content hash.
 pub const COMPUTER_USE_SKILL: Domain = Domain { prefix: b"agentmux-skill-sig-v1\0", sig_file: "skill.sig" };
 
+/// A pack (docs/specs/SPEC_PACK_FILE_2026_12_23.md §4): signed over its id, version and content hash.
+pub const PACK: Domain = Domain { prefix: b"agentmux-pack-sig-v1\0", sig_file: "pack.sig" };
+
 pub const SIG_FILE: &str = WIDGET.sig_file;
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +137,14 @@ fn base32(bytes: &[u8]) -> String {
     out
 }
 
+/// Our own name as a publisher. No key is kept for it here: until the one releases are signed with is built in, a
+/// package under this name proves nothing about who made it, and the first key that used it must not come to own it.
+pub const RESERVED_PUBLISHER: &str = "agentmux";
+
+pub fn is_reserved(publisher: &str) -> bool {
+    publisher == RESERVED_PUBLISHER
+}
+
 /// The publisher part of a package id (`acme` of `acme.pr-dashboard`).
 pub fn publisher_of(id: &str) -> &str {
     id.split_once('.').map_or(id, |(p, _)| p)
@@ -179,7 +190,8 @@ pub type Pins = BTreeMap<String, String>;
 
 pub fn describe(id: &str, signer: Option<&str>, pins: &Pins) -> WidgetSignatureInfo {
     let publisher = publisher_of(id).to_string();
-    let pinned = pins.get(&publisher);
+    // A pin kept for our own name before this rule counts for nothing.
+    let pinned = pins.get(&publisher).filter(|_| !is_reserved(&publisher));
     let state = match (signer, pinned) {
         (Some(k), Some(p)) if k == p => SignatureState::Signed,
         (Some(_), Some(_)) | (None, Some(_)) => SignatureState::KeyChanged,

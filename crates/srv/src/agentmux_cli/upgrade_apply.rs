@@ -541,7 +541,7 @@ fn remove_launchd_job(plan: &Plan) {
         return;
     }
     let _ = std::fs::remove_file(plan.base.join(UPGRADE_DIR).join(format!("{}.plist", helper_label(plan))));
-    let _ = std::process::Command::new("launchctl").args(["bootout", &format!("gui/{}/{}", current_uid(), helper_label(plan))]).status();
+    let _ = super::manager_program::run("launchctl", &["bootout", &format!("gui/{}/{}", current_uid(), helper_label(plan))]);
 }
 
 #[cfg(test)]

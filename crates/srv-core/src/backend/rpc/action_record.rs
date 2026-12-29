@@ -81,7 +81,10 @@ pub fn target_of(data: &Value) -> Target {
 /// What a call of `command` acted on: [`target_of`], and for a settings write the names, never the values, of the
 /// settings it set; for a remote's settings, the connection and those names.
 fn target_for(command: &str, data: &Value) -> Target {
-    use crate::backend::rpc_types::{COMMAND_REMOTE_SET_CONFIG, COMMAND_SET_CONFIG};
+    use crate::backend::rpc_types::{COMMAND_REMOTE_SET_CONFIG, COMMAND_SET_CONFIG, COMMAND_VAULT_DEEPSEEK_KEY};
+    if command == COMMAND_VAULT_DEEPSEEK_KEY {
+        return key_call_target(data);
+    }
     let mut target = target_of(data);
     if command == COMMAND_SET_CONFIG {
         target.subject = data.as_object().map(|keys| format!("keys={}", crate::backend::settings_consent::key_names(keys)));
@@ -95,6 +98,20 @@ fn target_for(command: &str, data: &Value) -> Target {
         target.subject = Some(format!("device={device}{}", set.unwrap_or_default()));
     }
     target
+}
+
+/// A call that carries a key: the operation and the request it answered, and nothing else. Both are recorded only in
+/// the shape they are meant to have, so a key sent in the wrong field is not written down.
+fn key_call_target(data: &Value) -> Target {
+    let text = |name: &str| data.get(name).and_then(Value::as_str).unwrap_or_default();
+    let op = match text("op") {
+        "" | "save" => "save",
+        "decline" => "decline",
+        _ => "other",
+    };
+    let id = text("request_id");
+    let request = (id.len() == 36 && uuid::Uuid::parse_str(id).is_ok()).then(|| format!(" request={id}")).unwrap_or_default();
+    Target { subject: Some(format!("op={op}{request}")), ..Target::default() }
 }
 
 /// Commands that answer `{ "ok": false }` when they did nothing.

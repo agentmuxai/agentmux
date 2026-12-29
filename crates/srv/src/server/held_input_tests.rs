@@ -17,18 +17,23 @@ fn meta(held: Value, parked: bool) -> MetaMapType {
 }
 
 fn held(messages: Value) -> Value {
-    json!({ "agentId": "ag", "messages": messages })
+    json!({ "agentId": "ag", "messages": messages, "proven": true })
 }
 
 fn msg(id: &str) -> Value {
     json!({ "id": id, "text": format!("text {id}"), "heldAt": 1 })
 }
 
-fn block_with(store: &Store, meta: MetaMapType) -> String {
+fn block_with(store: &Store, mut meta: MetaMapType) -> String {
+    // The held list is stored as the person's window stores it: an ordinary insert has none of it.
+    let held = meta.remove(HELD_INPUT_META_KEY);
     let mut block = Block::default();
     block.oid = uuid::Uuid::new_v4().to_string();
     block.meta = meta;
     store.insert(&mut block).unwrap();
+    if let Some(held) = held {
+        store.set_person_text(&block.oid, HELD_INPUT_META_KEY, Some(held)).unwrap();
+    }
     block.oid
 }
 
@@ -48,10 +53,12 @@ fn the_oldest_message_goes_unless_it_may_have_gone_already() {
 
 #[test]
 fn only_messages_typed_to_this_blocks_agent_are_sent() {
-    let mut m = meta(json!({ "agentId": "someone-else", "messages": [msg("a")] }), true);
+    let mut m = meta(json!({ "agentId": "someone-else", "messages": [msg("a")], "proven": true }), true);
     assert!(sendable(&m).is_none(), "a pane switched to another agent never sends them there");
     m.insert("agentId".into(), json!("someone-else"));
     assert!(sendable(&m).is_some());
+    m.insert(HELD_INPUT_META_KEY.into(), json!({ "agentId": "someone-else", "messages": [msg("a")] }));
+    assert!(sendable(&m).is_none(), "nor one stored without the mark of the person's window");
     assert!(sendable(&meta(held(json!([])), true)).is_none());
     assert!(sendable(&MetaMapType::new()).is_none());
 }
@@ -160,4 +167,23 @@ fn a_send_that_failed_is_held_again_but_a_later_send_is_left_alone() {
     assert!(!release(&store, &id, "a", "srv_other").unwrap(), "another attempt's mark is not ours to clear");
     assert!(release(&store, &id, "a", "srv_1").unwrap());
     assert_eq!(read(&store, &id).meta[HELD_INPUT_META_KEY]["messages"][0]["unconfirmed"], json!(false));
+}
+
+#[test]
+fn shut_down_reads_the_texts_held_for_this_blocks_agent() {
+    let m = meta(held(json!([msg("a"), msg("b")])), false);
+    assert_eq!(held_typed(&m), ["a", "b"].map(|id| Typed { text: format!("text {id}"), held_id: Some(id.into()), ..Default::default() }));
+    assert!(held_typed(&MetaMapType::new()).is_empty());
+}
+
+/// The same words held twice: the one that went is taken off, not the first that reads like it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn of_two_held_with_the_same_words_the_one_that_went_is_taken_off() {
+    let state = crate::server::tests::test_state();
+    let again = json!({ "id": "b", "text": "text a", "heldAt": 2 });
+    let id = block_with(&state.mstore, meta(held(json!([msg("a"), again])), false));
+    let both = held_typed(&read(&state.mstore, &id).meta);
+    let taken = take_held(&state.mstore, &state.event_bus, &id, both, |message| message.held_id.as_deref() == Some("b"));
+    assert_eq!(taken.len(), 1);
+    assert_eq!(read(&state.mstore, &id).meta[HELD_INPUT_META_KEY]["messages"], json!([msg("a")]));
 }

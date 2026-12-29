@@ -14,8 +14,9 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
+import { noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
 import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
-import { agentDraft, rememberSent, saveAgentDraft } from "../agent-input-history";
+import { agentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
 import type { ComposerCtx } from "./composer-context";
@@ -225,14 +226,34 @@ export function handleSend(c: ComposerCtx): boolean {
  */
 export function restoreDraftOnMount(c: ComposerCtx): void {
     if (!c.textarea()) return;
-    const restore = (draft: string | undefined) => {
+    const files = restoreDraftFiles(c);
+    const restore = (draft: string | undefined): boolean => {
         const ta = c.textarea();
-        if (!draft || !ta || ta.value) return;
+        if (!draft || !ta || ta.value) return false;
         ta.value = draft;
         c.setIsBangCmd(isBangCommand(draft));
         updateAutocomplete(c);
+        return true;
+    };
+    const fromAgent = async (agent: string) => {
+        const stored = await agentDraft(agent);
+        if (stored && restore(stored.text) && c.draftBlockId) noteComposerOpenedWith(c.draftBlockId, stored);
     };
     const draft = c.draftBlockId ? getComposerDraft(c.draftBlockId) : undefined;
     if (draft) restore(draft);
-    else if (c.historyAgent) void agentDraft(c.historyAgent).then(restore);
+    const text = !draft && c.historyAgent ? fromAgent(c.historyAgent) : undefined;
+    if (c.draftBlockId) noteComposerDraftRead(c.draftBlockId, Promise.allSettled([files, text]));
+}
+
+/** The files of messages that never went, kept with the agent's draft, back into the tray. */
+async function restoreDraftFiles(c: ComposerCtx): Promise<void> {
+    const agent = c.historyAgent;
+    const tray = c.attachmentDraft;
+    if (!agent || !tray) return;
+    const files = await takeDraftFiles(agent);
+    if (files.length === 0) return;
+    // Gone while srv answered: a tray nobody shows would lose them, so they stay with the draft.
+    if (!c.textarea()?.isConnected) return void (await keepDraftFiles(agent, files));
+    const has = tray.refs();
+    await tray.restoreRefs(files.filter((file) => !has.some((h) => h.id === file.id)));
 }

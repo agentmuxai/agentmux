@@ -11,7 +11,7 @@
 // favicon event during a window drag, ~750 lines a second) fill the
 // connections every other IPC call shares, and browser panes trailed a resize
 // by ~90 ms waiting for one
-// (docs/analysis/ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06.md §8).
+// (ANALYSIS_BROWSER_PANE_RESIZE_ARCHITECTURE_2026_10_06 §8).
 //
 // Usage: call initLogPipe() once at startup, before any other code.
 

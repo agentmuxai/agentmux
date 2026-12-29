@@ -54,7 +54,7 @@ all required by [`scripts/package-macos.sh`](../../scripts/package-macos.sh).
 ```
 1. Checkout agentmuxai/agentmux at <ref> (AGENTMUX_CHECKOUT_TOKEN)
 2. Install Rust (stable) + dtolnay/rust-toolchain
-3. Install Node 22 + npm ci (A5AF_PACKAGES_TOKEN for @a5af packages)
+3. Install Node 22 + npm ci (a packages token for private packages)
 4. Download + extract patched CEF framework from agentmuxai/cef release;
    set AGENTMUX_CEF_RUNTIME_DIR_DARWIN  (CEF_RUNTIME_TOKEN)
 5. Import Developer ID certificate into a temporary keychain
@@ -152,7 +152,7 @@ Only runs when `release-tag` input is non-empty.
 |--------|-------|------------------------------|
 | `AGENTMUX_CHECKOUT_TOKEN` | PAT (repo) to clone agentmuxai/agentmux | ✅ |
 | `AGENTMUX_RELEASE_TOKEN` | PAT (repo) to upload release assets | ✅ |
-| `A5AF_PACKAGES_TOKEN` | npm GitHub Packages token | ✅ |
+| Packages token | npm GitHub Packages token | ✅ |
 | `APPLE_CERTIFICATE` | Base64-encoded Developer ID .p12 | ✅ |
 | `APPLE_CERTIFICATE_PASSWORD` | .p12 export password | ✅ |
 | `APPLE_SIGNING_IDENTITY` | Full cert name (optional — auto-detected) | ✅ |
@@ -256,7 +256,7 @@ the AppImage runtime baseline.
 ```
 1.  Checkout agentmuxai/agentmux at <ref> (AGENTMUX_CHECKOUT_TOKEN)
 2.  Install Rust (stable) + dtolnay/rust-toolchain
-3.  Install Node 22 + npm ci (A5AF_PACKAGES_TOKEN)
+3.  Install Node 22 + npm ci (packages token)
 4.  Install system deps (ninja-build cmake libwayland-dev libxkbcommon-dev libgtk-3-dev)
 5.  Download + extract patched libcef.so from agentmuxai/cef release
 6.  Set AGENTMUX_CEF_RUNTIME_DIR to the extracted directory
@@ -337,7 +337,7 @@ Only runs when `release-tag` input is non-empty.
 |--------|-------|------------------------------|
 | `AGENTMUX_CHECKOUT_TOKEN` | PAT to clone agentmuxai/agentmux | ✅ |
 | `AGENTMUX_RELEASE_TOKEN` | PAT to upload release assets | ✅ |
-| `A5AF_PACKAGES_TOKEN` | npm GitHub Packages token | ✅ |
+| Packages token | npm GitHub Packages token | ✅ |
 | `CEF_RUNTIME_TOKEN` | PAT (`contents:read`) for agentmuxai/cef | ❌ **new** |
 
 One new secret: `CEF_RUNTIME_TOKEN` — a fine-grained PAT scoped to

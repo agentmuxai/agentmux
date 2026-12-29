@@ -7,13 +7,13 @@
 //! - **its ask to join again**: this machine was removed and its person asked to be let in (`sharing_rejoin`), so it sends the join to the
 //!   machines the chain lists every few seconds until a person on one of them allows it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::runtime::Handle;
 
-use super::sync_loop::{answer_of, retry_after, seen_on_lan, Mine, Peer, REASON};
+use super::sync_loop::{answer_of, called_back, seen_on_lan, tell_again_after, Mine, Peer, REASON};
 use super::{fleet_sync, send, sync_ops};
 use crate::backend::storage::store::Store;
 use crate::backend::storage::wan_identity::{self, WanIdentityStore};
@@ -34,15 +34,30 @@ pub(super) struct Told {
     done: bool,
     retry_at: Option<Instant>,
     failures: u32,
+    tried_at: Option<Instant>,
 }
 
 /// What the loop keeps between looks for these two calls.
 #[derive(Default)]
 pub(super) struct Memory {
-    /// By collection, machine removed and the key epoch its removal started.
-    told: HashMap<(String, String, u32), Told>,
+    /// By collection, machine removed and the hash of the entry that removed it.
+    told: HashMap<(String, String, String), Told>,
     /// When the join was last sent to a machine, by collection and machine.
     asked: HashMap<(String, String), Instant>,
+    /// The answers not taken that the pane has been told of, by collection and machine.
+    not_taken: HashSet<(String, String)>,
+}
+
+impl Memory {
+    /// A removed computer that calls is told sooner: it is sharing again ([`super::sync_loop::heard`]).
+    pub(super) fn call_back(&mut self, calls: &[(String, Option<String>)]) {
+        for ((collection, machine, _), told) in self.told.iter_mut().filter(|(_, t)| !t.done) {
+            if let Some(at) = told.tried_at.and_then(|tried| called_back(calls, machine, collection, tried)) {
+                told.retry_at = told.retry_at.map(|retry| retry.min(at));
+                told.failures = 0;
+            }
+        }
+    }
 }
 
 /// Whether this install holds any collection at all: one that holds none never asks for the computer's sync lock, which another install of this
@@ -52,9 +67,9 @@ fn holds_collections(store: &Store) -> bool {
     log::init(&conn).is_ok() && chain_store::load_all(&conn).is_ok_and(|chains| !chains.is_empty())
 }
 
-/// The machines this machine removed from a shared Vault it is in, with the epoch each removal started: the ones the chain once listed and
+/// The machines this machine removed from a shared Vault it is in, each with the entry that removed it: the ones the chain once listed and
 /// does not now.
-fn removed_by_this_machine(store: &Store, wan: &WanIdentityStore) -> Vec<(String, String, u32)> {
+fn removed_by_this_machine(store: &Store, wan: &WanIdentityStore) -> Vec<(String, String, String)> {
     if !holds_collections(store) {
         return Vec::new();
     }
@@ -74,7 +89,8 @@ fn removed_by_this_machine(store: &Store, wan: &WanIdentityStore) -> Vec<(String
             }).collect();
             let vault = crate::backend::user_sync::ops::kind_of(ctx.conn, collection).is_ok_and(|kind| kind == sync_capture::KIND);
             for id in was.into_iter().filter(|id| vault && *id != ctx.me.id && !state.members.contains_key(*id)) {
-                out.push((collection.clone(), id.to_string(), state.epoch));
+                let removal = chain.entries.iter().rev().find(|e| e.change.puts_out().contains(&id));
+                out.push((collection.clone(), id.to_string(), removal.map(|e| e.hash()).unwrap_or_default()));
             }
         }
         out
@@ -93,21 +109,28 @@ pub(super) async fn tell_removed(state: &AppState, memory: &mut Memory) {
         tokio::task::spawn_blocking(move || removed_by_this_machine(&store, &wan)).await.unwrap_or_default()
     };
     let seen = seen_on_lan(state);
-    for (collection, machine, epoch) in removed {
+    for (collection, machine, removal) in removed {
         let Some(peer) = seen.iter().find(|p| p.install_id == machine) else { continue };
-        let key = (collection.clone(), machine.clone(), epoch);
+        let key = (collection.clone(), machine.clone(), removal);
         let now = Instant::now();
         if memory.told.get(&key).is_some_and(|t| t.done || t.retry_at.is_some_and(|at| now < at)) {
             continue;
         }
         let failures = memory.told.get(&key).map_or(0, |t| t.failures);
         let done = run_tell(state.clone(), store.clone(), wan.clone(), slug.clone(), peer.host.clone(), collection.clone()).await;
+        // What the call learned here (the peer had removed this machine too) is read by the pane now. An entry that only is held
+        // beside the chain can raise a question too and counts for nothing taken, so whatever the call changed tells the pane.
+        if done.as_ref().is_some_and(|r| r.changed()) {
+            crate::server::vault_handlers::publish_event(&state.broker);
+        }
         if done.as_ref().is_some_and(|r| matches!(r.ended, Ended::Synced)) {
             tracing::info!(collection = %collection, peer = %peer.host, "sync: a machine this machine removed from a Vault was told it was removed");
-            memory.told.insert(key, Told { done: true, retry_at: None, failures: 0 });
+            memory.told.insert(key, Told { done: true, retry_at: None, failures: 0, tried_at: None });
         } else {
             let failures = failures.saturating_add(1);
-            memory.told.insert(key, Told { done: false, retry_at: Some(Instant::now() + retry_after(failures)), failures });
+            let stopped = done.as_ref().is_some_and(|r| matches!(r.ended, Ended::NotAMemberThere));
+            let tried = Instant::now();
+            memory.told.insert(key, Told { done: false, retry_at: Some(tried + tell_again_after(failures, stopped)), failures, tried_at: Some(tried) });
         }
     }
 }
@@ -132,7 +155,7 @@ fn asked_for(store: &Store, wan: &WanIdentityStore) -> Vec<(String, Vec<String>)
         if !ctx.active {
             return Vec::new();
         }
-        let collections = sharing_rejoin::asking(ctx.conn).unwrap_or_default();
+        let collections = sharing_rejoin::still_asking(ctx);
         collections.into_iter().map(|c| {
             let machines = sharing_rejoin::to_ask(ctx, &c);
             (c, machines)
@@ -184,7 +207,12 @@ pub(super) async fn ask_rejoins(state: &AppState, memory: &mut Memory) {
                             crate::server::vault_handlers::publish_event(&state.broker);
                             super::sync_loop::wake();
                         }
-                        Ok(Ok(Err(e))) => tracing::warn!(peer = %peer.host, error = %e, "sync: this machine was let into a Vault again, but could not take it"),
+                        Ok(Ok(Err(e))) => {
+                            tracing::warn!(peer = %peer.host, error = %e, "sync: this machine was let into a Vault again, but could not take it");
+                            if memory.not_taken.insert(key.clone()) {
+                                crate::server::vault_handlers::publish_event(&state.broker);
+                            }
+                        }
                         _ => {}
                     }
                 }

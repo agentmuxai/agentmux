@@ -70,9 +70,15 @@ wrap_task! {
 ///
 /// A redirect hop of an ALREADY-armed navigation must NOT call this — see
 /// `update_pane_load_watchdog_url` for why.
-pub(crate) fn arm_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, browser: Browser, url: String) {
+///
+/// A navigation whose `method` has no limit (`load_wait::has_limit`) only ends the limit of the load it replaces.
+pub(crate) fn arm_pane_load_watchdog(state: &Arc<AppState>, block_id: &str, browser: Browser, url: String, method: &str) {
     // A fresh navigation of the pane starts here too: its timing (browser_pane::open_timing).
     crate::browser_pane::open_timing::begin_navigation(block_id);
+    if !crate::browser_pane::load_wait::has_limit(method) {
+        state.browser_pane_load_watchdog.lock().remove(block_id);
+        return;
+    }
     let epoch = PANE_LOAD_WATCHDOG_NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
     state
         .browser_pane_load_watchdog
@@ -427,13 +433,15 @@ pub fn on_before_close_browser_pane(state: &Arc<AppState>, label: &str, browser_
     crate::browser_panes::bounds::forget_hidden(browser_id);
     // The close it was marked for is done.
     crate::browser_pane::leaving::forget(browser_id);
+    // A page it was still waiting for never comes.
+    crate::credential_broker::challenge_kind::load_ended(browser_id);
 
     // Step 1 (Linux/macOS): destroy the deferred OverlayController.
     // Safe now because the Browser is fully torn down and Chromium has
     // drained any queued tasks holding `WeakPtr<View>` to its BrowserView.
     {
         let stashed = state.pending_overlay_destroy.lock().remove(label);
-        if let Some(controller) = stashed {
+        if let Some((_, controller)) = stashed {
             controller.destroy();
             tracing::info!(
                 label = %label,
@@ -631,6 +639,9 @@ pub fn on_loading_state_change_browser_pane(
     can_go_back: bool,
     can_go_forward: bool,
 ) {
+    if !is_loading {
+        crate::credential_broker::challenge_kind::load_ended(browser.identifier());
+    }
     if let Some(block_id) = resolve_pane_block_id(state, browser) {
         if !is_loading {
             // Navigation settled — either it committed normally or CEF's own
@@ -706,7 +717,7 @@ fn emit_current_favicons(state: &Arc<AppState>, block_id: &str, browser: &Browse
         state,
         block_id,
         "browser-pane-favicon-urls",
-        &serde_json::json!({ "block_id": block_id, "urls": urls }),
+        &serde_json::json!({ "block_id": block_id, "page_url": current, "urls": urls }),
     );
 }
 

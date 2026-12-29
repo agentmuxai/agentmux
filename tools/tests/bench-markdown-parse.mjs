@@ -15,7 +15,7 @@
 //
 // Whether that actually matters is an empirical question this answers:
 //   - if per-commit cost is FLAT in n, the O(n^2) framing is irrelevant in
-//     practice and ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md §2 is
+//     practice and ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22 §2 is
 //     refuted — do not rewrite the markdown path;
 //   - if it RISES and crosses a frame budget at realistic message sizes, §2 is
 //     confirmed and incremental parsing is the fix.
