@@ -285,6 +285,9 @@ impl PersistentSubprocessController {
     /// idle and an immediate replace is safe — the caller then proceeds
     /// exactly as before.
     ///
+    /// Also `true`, with the process restarted in this controller, when it
+    /// is idle and still holds messages: a replacement would lose them.
+    ///
     /// Called from `resync_controller`'s forced-replace path. See
     /// [`PersistentInner::restart_when_idle`] for what the old
     /// kill-immediately behaviour destroyed.
@@ -309,7 +312,15 @@ impl PersistentSubprocessController {
         // acquisition, so the order can't invert.
         let mut inner = self.inner.lock().unwrap();
         if !self.health_monitor.is_active_turn() {
-            return false;
+            // The pane reads as idle between an answer and the CLI's start on what waits.
+            let live = inner.stdin_tx.is_some() && !inner.stop_pending;
+            let holds = inner.sent.has_unbegun() || !inner.deferred_deliveries.is_empty() || !inner.pending_send_messages.is_empty();
+            if !live || !holds {
+                return false;
+            }
+            drop(inner);
+            self.restart_now_or_after_turn();
+            return true;
         }
         inner.restart_when_idle = true;
         drop(inner);
@@ -500,7 +511,7 @@ impl PersistentSubprocessController {
         inner.restart_pending = true;
         inner.config_restart_generation = Some(inner.spawn_generation);
         drop(inner);
-        tracing::info!(block_id = %self.block_id, "MCP self-heal: restarting the agent in the safe profile");
+        tracing::info!(block_id = %self.block_id, "restarting the agent's process in this controller");
         self.stop_for_config_restart();
     }
 

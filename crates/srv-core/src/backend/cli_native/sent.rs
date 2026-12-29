@@ -213,6 +213,11 @@ impl SentPrompts {
         waits
     }
 
+    /// Whether there is a turn that [`Self::take_unread`] would find, as things stand.
+    pub fn has_unbegun(&self) -> bool {
+        self.sent().unbegun()
+    }
+
     /// As [`Self::end_to_give_back`], for a process that another is to replace: whether there is a turn, anyone's, that it has
     /// not begun with and that the next one is to get.
     pub fn end_for_unbegun(&self) -> bool {
