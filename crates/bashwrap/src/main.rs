@@ -277,6 +277,30 @@ fn main() -> Result<()> {
 /// Names the log file, for a test that starts this program: it must not write into the person's home.
 const LOG_FILE_OVERRIDE_ENV: &str = "AGENTMUX_BASHWRAP_LOG_FILE";
 
+/// How large the log may get before the next command starts a new one.
+const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+
+/// Past [`LOG_LIMIT`] the log becomes `bashwrap-debug.log.1`, in place of the one before, and the clean-up of old logs
+/// (`agentmux_common::log_retention`) takes that name. A command still writing goes on in the file it has open. Of commands that
+/// start at once one moves the log, under a lock it doesn't wait for, so none moves the new one over the old. Best effort: a
+/// log that can't be moved never stops a command.
+fn move_aside_when_large(log: &std::path::Path) {
+    let is_large = || std::fs::metadata(log).is_ok_and(|m| m.len() > LOG_LIMIT);
+    let beside = |ending: &str| {
+        let mut name = log.as_os_str().to_owned();
+        name.push(ending);
+        std::path::PathBuf::from(name)
+    };
+    if !is_large() {
+        return;
+    }
+    // Not named `.log.`: the clean-up of old logs would take it.
+    let Ok(turn) = std::fs::File::create(log.with_extension("lock")) else { return };
+    if turn.try_lock().is_ok() && is_large() {
+        let _ = std::fs::rename(log, beside(".1"));
+    }
+}
+
 /// Initialize tracing to write to `~/.agentmux/logs/bashwrap-debug.log`
 /// at INFO by default. Writing to a file instead of stderr means:
 ///
@@ -297,6 +321,7 @@ fn init_tracing() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        move_aside_when_large(&path);
         if let Ok(file) = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
