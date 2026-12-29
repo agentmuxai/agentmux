@@ -49,16 +49,26 @@ pub struct View {
 pub struct Cache {
     path: PathBuf,
     stored: Stored,
+    /// The file is there and could not be read, so it is not written over: it may hold withdrawals and revocations.
+    unread: bool,
 }
 
 impl Cache {
-    /// What `path` holds. A missing or unreadable file is an empty cache: the build's baseline.
+    /// What `path` holds. A file that is missing, unreadable or not this shape is an empty cache: the build's baseline.
     pub fn load(path: &Path) -> Cache {
-        let stored = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
-        Cache { path: path.to_path_buf(), stored }
+        Cache::from_read(path, std::fs::read(path))
+    }
+
+    pub(super) fn from_read(path: &Path, read: std::io::Result<Vec<u8>>) -> Cache {
+        let unread = read.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound);
+        let stored = read.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        Cache { path: path.to_path_buf(), stored, unread }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
+        if self.unread {
+            return Err(std::io::Error::other("the file could not be read, so it is left as it is"));
+        }
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir)?;
         }

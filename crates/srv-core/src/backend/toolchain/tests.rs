@@ -204,6 +204,20 @@ fn an_expired_manifest_offers_nothing_until_a_status_renews_it() {
 }
 
 #[test]
+fn a_file_that_could_not_be_read_is_not_written_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("toolchain.json");
+    std::fs::write(&path, "what was kept").unwrap();
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    assert!(Cache::from_read(&path, Err(denied)).save().is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "what was kept");
+    // A file that is not there, or not this shape, starts over.
+    let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+    assert!(Cache::from_read(&path, Err(missing)).save().is_ok());
+    assert!(Cache::load(&path).save().is_ok());
+}
+
+#[test]
 fn what_is_withdrawn_stays_withdrawn() {
     let keys = TestKeys::new();
     let (_dir, mut cache) = empty_cache();

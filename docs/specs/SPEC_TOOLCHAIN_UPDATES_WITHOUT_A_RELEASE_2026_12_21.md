@@ -342,8 +342,8 @@ Tests: each reason gives the line and a running agent; the pin applies later.
 Order: 1, then 3, then 2 and 2b, then 4 and 5. Publishing (6) is separate. The steps keep their numbers.
 
 1. **Manifest and baseline.** Format, verify, fetch, last-good cache, trusted key list, the generated baseline replacing
-   both pin copies and retiring the parity test. Tests: a signed fixture verifies; a bad signature, a lower sequence, an
-   expired file and an unknown field are each refused; a build with no network equals today; with an empty key list nothing
+   both pin copies and retiring the parity test. Tests: a signed fixture verifies; a bad signature, a lower sequence and an
+   unknown field are each refused; an expired file offers nothing new; a build with no network equals today; with an empty key list nothing
    is fetched, and no test key is in a release build; with `update:auto` off nothing is fetched by itself.
 2. **Models.** `toolchain.models`, the pickers and dropdown read it, the pane's model switches and Add by id, the
    removed and deprecated behaviour at next start, the recorded model per agent (3.4a), the new-model notice and

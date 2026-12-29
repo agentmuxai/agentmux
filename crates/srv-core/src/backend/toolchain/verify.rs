@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::Keys;
@@ -147,7 +147,7 @@ pub(super) fn signer(signed: &Signed, kind: Kind, keys: &Keys<'_>, revoked: &BTr
         let key = keys.for_kind(kind).iter().find(|k| k.id == id && !revoked.contains(k.id))?;
         let verifying = VerifyingKey::from_bytes(&key.public).ok()?;
         let sig: [u8; 64] = BASE64.decode(sig).ok()?.try_into().ok()?;
-        verifying.verify(signed.envelope.as_bytes(), &Signature::from_bytes(&sig)).ok().map(|()| key.id)
+        verifying.verify_strict(signed.envelope.as_bytes(), &Signature::from_bytes(&sig)).ok().map(|()| key.id)
     });
     let by = by.ok_or(Refused::Unsigned)?;
     let envelope: Envelope = parse(&signed.envelope)?;
