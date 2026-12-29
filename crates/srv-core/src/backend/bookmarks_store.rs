@@ -58,27 +58,70 @@ pub fn bookmarks_file_path() -> Option<PathBuf> {
 /// over silent data loss, e.g. the ABF import path's warning-budget
 /// conventions).
 pub fn read_bookmarks(path: &Path) -> Result<Vec<BrowserBookmark>, String> {
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let content = std::fs::read_to_string(path).map_err(|e| format!("read bookmarks: {e}"))?;
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("read bookmarks: {e}")),
+    };
     if content.trim().is_empty() {
         return Ok(Vec::new());
     }
     serde_json::from_str(&content).map_err(|e| format!("parse bookmarks: {e}"))
 }
 
-/// Write the whole bookmarks list, replacing whatever was there before —
-/// the same wholesale-replace shape as `widget:pinned`'s `SetConfigCommand`
-/// convention, just pointed at this dedicated file instead of
-/// `settings.json`. Writes to a per-call unique temp file then renames over
-/// the real path, so a crash or concurrent write never leaves a
-/// half-written, corrupt `browser-bookmarks.json` behind (mirrors the
-/// tmp-then-rename pattern used for native-memory file writes in
-/// `bundle_import_for_agent_impl`). Two windows writing at the same instant
-/// still race at the whole-file level — last write wins, no merge — an
-/// accepted limitation, not something this function tries to solve.
-pub fn write_bookmarks(path: &Path, bookmarks: &[BrowserBookmark]) -> Result<(), String> {
+/// Save the page at `url`, unless it is saved already (one bookmark per URL).
+/// The list as it is saved now. A page without a title yet is listed by its URL.
+pub fn add_bookmark(path: &Path, url: &str, title: &str, favicon_url: &str) -> Result<Vec<BrowserBookmark>, String> {
+    change_bookmarks(path, |list| {
+        if list.iter().any(|b| b.url == url) {
+            return;
+        }
+        list.push(BrowserBookmark {
+            id: uuid::Uuid::new_v4().to_string(),
+            title: if title.is_empty() { url } else { title }.to_string(),
+            url: url.to_string(),
+            favicon_url: favicon_url.to_string(),
+            created_at: agentmux_common::time::now_ms(),
+        });
+    })
+}
+
+/// Take the bookmark for `url` off the list. The list as it is saved now.
+pub fn remove_bookmark(path: &Path, url: &str) -> Result<Vec<BrowserBookmark>, String> {
+    change_bookmarks(path, |list| list.retain(|b| b.url != url))
+}
+
+/// One change to the saved list, made to what is stored at that moment. The
+/// file is shared by every pane, window and install on the computer, so an OS
+/// file lock on `browser-bookmarks.json.lock` (never removed: that would give
+/// two writers two locks) spans the read and the write. A list that can't be
+/// read is an error and stays as it is.
+fn change_bookmarks(path: &Path, change: impl FnOnce(&mut Vec<BrowserBookmark>)) -> Result<Vec<BrowserBookmark>, String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
+    }
+    let turn = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.with_file_name(format!("{BOOKMARKS_FILE_NAME}.lock")))
+        .map_err(|e| format!("lock bookmarks: {e}"))?;
+    turn.lock().map_err(|e| format!("lock bookmarks: {e}"))?;
+    let mut list = read_bookmarks(path)?;
+    let before = list.len();
+    change(&mut list);
+    if list.len() != before {
+        write_bookmarks(path, &list)?;
+    }
+    Ok(list)
+}
+
+/// Write the whole bookmarks list, replacing whatever was there before: only
+/// for [`change_bookmarks`], which holds the lock. Writes to a per-call unique
+/// temp file then renames over the real path, so a crash never leaves a
+/// half-written, corrupt `browser-bookmarks.json` behind.
+fn write_bookmarks(path: &Path, bookmarks: &[BrowserBookmark]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("mkdir: {e}"))?;
     }
@@ -135,21 +178,53 @@ mod tests {
         assert_eq!(read_bookmarks(&path).unwrap(), bookmarks);
     }
 
-    #[test]
-    fn write_creates_missing_parent_directories() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested").join("dir").join(BOOKMARKS_FILE_NAME);
-        write_bookmarks(&path, &[bookmark("b1", "https://example.com")]).unwrap();
-        assert!(path.exists());
+    fn urls(list: &[BrowserBookmark]) -> Vec<&str> {
+        list.iter().map(|b| b.url.as_str()).collect()
     }
 
     #[test]
-    fn write_overwrites_a_previous_list_wholesale() {
+    fn a_change_keeps_every_other_bookmark() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("dir").join(BOOKMARKS_FILE_NAME);
+        add_bookmark(&path, "https://example.com", "Example", "https://example.com/f.ico").unwrap();
+        let two = add_bookmark(&path, "https://agentmux.ai", "", "").unwrap();
+        assert_eq!(urls(&two), ["https://example.com", "https://agentmux.ai"]);
+        assert_eq!((two[0].title.as_str(), two[0].favicon_url.as_str()), ("Example", "https://example.com/f.ico"));
+        assert_eq!(two[1].title, "https://agentmux.ai", "a page with no title yet");
+        assert!(two[0].created_at > 0 && two[0].id != two[1].id);
+        assert_eq!(add_bookmark(&path, "https://example.com", "Again", "").unwrap(), two, "one bookmark per URL");
+        assert_eq!(urls(&remove_bookmark(&path, "https://example.com").unwrap()), ["https://agentmux.ai"]);
+        assert_eq!(urls(&remove_bookmark(&path, "https://not.saved").unwrap()), ["https://agentmux.ai"]);
+        assert_eq!(urls(&read_bookmarks(&path).unwrap()), ["https://agentmux.ai"]);
+    }
+
+    #[test]
+    fn panes_that_add_at_the_same_time_all_keep_theirs() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(BOOKMARKS_FILE_NAME);
-        write_bookmarks(&path, &[bookmark("b1", "https://example.com")]).unwrap();
-        write_bookmarks(&path, &[bookmark("b2", "https://agentmux.ai")]).unwrap();
-        assert_eq!(read_bookmarks(&path).unwrap(), vec![bookmark("b2", "https://agentmux.ai")]);
+        std::thread::scope(|scope| {
+            for pane in 0..8 {
+                let path = &path;
+                scope.spawn(move || {
+                    for page in 0..5 {
+                        add_bookmark(path, &format!("https://example.com/{pane}/{page}"), "", "").unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read_bookmarks(&path).unwrap().len(), 40);
+    }
+
+    #[test]
+    fn a_list_that_can_not_be_read_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(BOOKMARKS_FILE_NAME);
+        for unreadable in [&b"[{\"id\":\"b1\""[..], &b"[\"caf\xe9\"]"[..]] {
+            std::fs::write(&path, unreadable).unwrap();
+            assert!(add_bookmark(&path, "https://example.com", "", "").is_err());
+            assert!(remove_bookmark(&path, "https://example.com").is_err());
+            assert_eq!(std::fs::read(&path).unwrap(), unreadable);
+        }
     }
 
     #[test]

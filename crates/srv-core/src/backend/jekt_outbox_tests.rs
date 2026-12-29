@@ -21,6 +21,7 @@ fn row(msg: &str) -> Row {
         pin_chain: None,
         pin_action: None,
         told: false,
+        tell: None,
     }
 }
 
@@ -140,4 +141,18 @@ fn a_full_outbox_still_takes_a_message_that_already_has_its_entry() {
     store.jekt_outbox_put("msg-new-0001", Some(T0), None, "{}", T0 + 2).unwrap();
     assert!(!room_for(Some(&store), "msg-fill-0"), "an ended row is not a live entry to reuse");
     assert!(room_for(Some(&store), "msg-new-0001"), "the new live entry is reused");
+}
+
+#[test]
+fn a_row_whose_sender_is_still_to_be_told_stays_due_after_its_verdict() {
+    let store = Store::open_in_memory().unwrap();
+    sent("msg-owed-0001", true);
+    let kept = row("msg-owed-0001");
+    assert!(keep_in(&store, &kept, T0));
+    assert!(jekt_receipts::refused_here("msg-owed-0001", Some("not_paired"), T0 + 1));
+    assert!(owed_in(&store, kept, "refused", T0 + 1));
+    assert!(store.jekt_outbox_due(T0 + 1 + TELL_AGAIN_SECS - 1, 10).unwrap().is_empty());
+    let due = store.jekt_outbox_due(T0 + 1 + TELL_AGAIN_SECS, 10).unwrap();
+    let back: Row = serde_json::from_str(&due[0]).unwrap();
+    assert_eq!((back.tell.as_deref(), back.told), (Some("refused"), false));
 }
