@@ -10,7 +10,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isMain } from "./lib/is-main.mjs";
 
 /** The number of `#[kani::proof]` functions in one Rust file. */
 export function proofsIn(text) {
@@ -44,7 +44,7 @@ export function problems(log, written) {
     return found;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+if (isMain(import.meta.url)) {
     const [log, crate = "crates/srv-core/src"] = process.argv.slice(2);
     const written = proofFiles(crate).reduce((sum, f) => sum + f.proofs, 0);
     const found = problems(readFileSync(log, "utf8"), written);
