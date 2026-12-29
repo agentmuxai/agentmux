@@ -246,12 +246,21 @@ async fn connect(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
             return Err(e);
         }
     };
-    Ok(format!(
+    Ok(format!("{}{}", connect_reply(&opened, &session), said(&started)))
+}
+
+/// What srv asked the agent to tell the person about this connect, as a paragraph of its own.
+fn said(started: &Value) -> String {
+    started.get("say").and_then(Value::as_str).map(|say| format!("\n\nTell the person: {say}")).unwrap_or_default()
+}
+
+fn connect_reply(opened: &str, session: &str) -> String {
+    format!(
         "{opened}\n\nGoogle connect started: session {session}. The consent page is open in that pane. \
          Drive it with the Browser tool (pick the account, on the unverified-app screen choose Advanced and then Continue, tick every box). \
          If it asks for a password, a code or an administrator's approval, use Browser handoff and say what the person should do. \
          Then call Google connect_status with this session (wait_seconds up to {MAX_STATUS_WAIT_SECS}) until it says connected or failed; cancel ends it."
-    ))
+    )
 }
 
 #[cfg(test)]
@@ -365,6 +374,13 @@ mod tests {
         assert!(bad(&cx, json!({ "action": "call", "tool": "Drive" })).await.contains("arguments is required"));
         assert!(bad(&cx, json!({ "action": "call", "tool": "Drive", "arguments": "search_files" })).await.contains("must be an object"));
         assert!(srv.seen.lock().unwrap().is_empty(), "nothing reached srv");
+    }
+
+    #[test]
+    fn what_srv_says_about_a_connect_reaches_the_agent() {
+        let say = "Gmail for me@example.com becomes a connection of its own.";
+        assert_eq!(said(&json!({ "session": "s", "say": say })), format!("\n\nTell the person: {say}"));
+        assert_eq!(said(&json!({ "session": "s" })), "");
     }
 
     #[test]
