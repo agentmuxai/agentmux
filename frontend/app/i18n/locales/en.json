@@ -1754,6 +1754,7 @@
     "oauthAccount.allowed": "Allowed",
     "oauthAccount.reconnectNeeded": "Reconnect needed: {{provider}} no longer accepts this sign-in. Reconnect to keep using it.",
     "oauthAccount.reconnect": "Reconnect",
+    "oauthAccount.reconnectWithoutGmail": "Gmail uses a connection of its own, so this reconnect doesn't ask for it. Connect Gmail from Connectors.",
     "oauthClient.unavailable": "{{label}} isn't available in this version of AgentMux yet.",
     "oauthClient.starting": "Starting…",
     "oauthClient.reconnect": "Reconnect",

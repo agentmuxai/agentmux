@@ -31,6 +31,7 @@ import {
 } from "./oauth-account-state";
 import { githubAppCan, githubAppCannot } from "./github-account-copy";
 import { GithubInstallationsSection } from "./GithubInstallationsSection";
+import { GoogleReconnect } from "./GoogleReconnect";
 import { GoogleServicesSection } from "./GoogleServicesSection";
 import { OAuthConnectPanel } from "./OAuthConnectPanel";
 import { t } from "@/app/i18n/i18n";
@@ -120,17 +121,24 @@ function SignInDetails(props: {
                     </Show>
                 }
             >
-                <OAuthConnectPanel
-                    provider={a().provider}
-                    accountId={a().id}
-                    scopes={reconnectScopes(a())}
-                    clientIdHint={a().context.oauth_client?.client_id}
-                    useBuiltinClient={isBrokeredGithub(a())}
-                    autoStart
-                    onRunning={(running) => props.onRunning?.(running)}
-                    onConnected={() => setReconnecting(false)}
-                    onCancel={() => setReconnecting(false)}
-                />
+                <Show
+                    when={a().provider === "google"}
+                    fallback={
+                        <OAuthConnectPanel
+                            provider={a().provider}
+                            accountId={a().id}
+                            scopes={reconnectScopes(a())}
+                            clientIdHint={a().context.oauth_client?.client_id}
+                            useBuiltinClient={isBrokeredGithub(a())}
+                            autoStart
+                            onRunning={(running) => props.onRunning?.(running)}
+                            onConnected={() => setReconnecting(false)}
+                            onCancel={() => setReconnecting(false)}
+                        />
+                    }
+                >
+                    <GoogleReconnect account={a()} onRunning={props.onRunning} onDone={() => setReconnecting(false)} />
+                </Show>
             </Show>
             <Show when={a().provider === "google" && props.services !== false}>
                 <GoogleServicesSection account={a()} />

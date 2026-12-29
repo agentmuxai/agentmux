@@ -51,7 +51,7 @@ const GMAIL = SERVICES.find((x) => x.service === "gmail")!;
  * Where writing for a service stands on this sign-in: whether it has to be a new connection (Gmail, on a sign-in that
  * can't be given more of it), the address's own Gmail connection, and whether that one already writes.
  */
-function createWriteHome(account: () => Account, info: () => ServiceInfo) {
+export function createWriteHome(account: () => Account, info: () => ServiceInfo) {
     const [early] = createResource(loadGmailEarly);
     // With a client of the person's own saved, a sign-in goes to that client, which takes Gmail on the account it is.
     const [saved] = createResource(loadSavedGoogleClient);
