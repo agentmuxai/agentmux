@@ -50,10 +50,29 @@ describe("handleAgentOpened", () => {
     });
 
     it("says it when the new pane held the focus for a moment as the event came", async () => {
-        let asked = 0;
-        const { deps, pushed } = fakes({ focused: () => ++asked > 1 });
+        let back = false;
+        const { deps, pushed } = fakes({
+            focused: () => back,
+            isShowing: async () => {
+                back = true;
+                return false;
+            },
+        });
         expect(await handleAgentOpened(event, deps)).toBe(true);
         expect(pushed).toHaveLength(1);
+    });
+
+    it("says nothing in a window the person left while the pane was drawing", async () => {
+        let here = true;
+        const { deps, pushed } = fakes({
+            focused: () => here,
+            isShowing: async () => {
+                here = false;
+                return false;
+            },
+        });
+        expect(await handleAgentOpened(event, deps)).toBe(false);
+        expect(pushed).toEqual([]);
     });
 
     it("names the pane by the agent's title, else its own name, else its view", async () => {

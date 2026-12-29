@@ -38,11 +38,9 @@ async function nameFor(d: PaneAgentOpenedEvent, deps: AgentOpenedDeps): Promise<
 
 /** Handle one event. Returns whether this window put the notice up. */
 export async function handleAgentOpened(d: PaneAgentOpenedEvent | undefined, deps: AgentOpenedDeps): Promise<boolean> {
-    if (!d?.block_id) return false;
-    // A new floating pane can hold the focus for a moment before it is handed back (Linux), so a window that
-    // hasn't it now is asked again once the pane has had time to draw.
-    const wasFocused = deps.focused();
-    if ((await deps.isShowing(d.block_id)) || !(wasFocused || deps.focused())) return false;
+    // Focus is asked once the pane has had time to draw: a new floating pane can hold it for a moment before it is
+    // handed back (Linux). Every window asks at the same point, so one of them at most says it.
+    if (!d?.block_id || (await deps.isShowing(d.block_id)) || !deps.focused()) return false;
     const id = `agent-opened:${d.block_id}`;
     deps.onAction(`${id}:show`, () => deps.show(d.block_id, d.tab_id));
     deps.push({
