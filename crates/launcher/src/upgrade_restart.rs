@@ -483,6 +483,7 @@ fn restart_question(version: &str, from: &Path, stopping: &[String]) -> String {
 /// this version's data folder; srv's `update::restart`) of what agents left
 /// running and what runs in terminals that the restart stops. One
 /// written more than 15 minutes ago is from an earlier attempt and ignored.
+/// It holds command lines, so it is removed here, shown or not.
 pub fn stopping_note(data_dir: &Path) -> Vec<String> {
     let path = data_dir.join("updates").join("stopping.txt");
     let fresh = std::fs::metadata(&path)
@@ -490,10 +491,8 @@ pub fn stopping_note(data_dir: &Path) -> Vec<String> {
         .ok()
         .and_then(|t| t.elapsed().ok())
         .is_some_and(|age| age < Duration::from_secs(15 * 60));
-    if !fresh {
-        return Vec::new();
-    }
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let text = if fresh { std::fs::read_to_string(&path).unwrap_or_default() } else { String::new() };
+    let _ = std::fs::remove_file(&path);
     let mut lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(160).collect()).collect();
     let more = lines.len().saturating_sub(8);
     if more > 0 {
