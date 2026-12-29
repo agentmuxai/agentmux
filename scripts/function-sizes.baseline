@@ -206,7 +206,7 @@
 103 crates/srv/src/server/agent_takeover.rs::handle_agent_release
 195 frontend/app-init.ts::initAppInner
 163 frontend/app-init.ts::initHostNewWindow
-207 frontend/app-init.ts::initMux
+199 frontend/app-init.ts::initMux
 346 frontend/app/block/block.tsx::Block
 134 frontend/app/block/block.tsx::BlockFull
 259 frontend/app/block/blockframe.tsx::BlockFrame_Header
