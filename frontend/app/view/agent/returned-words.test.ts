@@ -52,6 +52,7 @@ vi.mock("./attachments/attachment-draft", () => ({
     }),
 }));
 
+import { resetAgentInputHistoryForTests } from "./agent-input-history";
 import { noteComposerOpenedWith, useComposerRestore } from "./composer-restore";
 import { restoreDraftOnMount, setComposerValue } from "./components/composer-actions";
 import type { ComposerCtx } from "./components/composer-context";
@@ -110,6 +111,8 @@ afterEach(() => {
     noteComposerOpenedWith(HERE, { text: "", savedAt: 0 });
     model.dispatchPane.mockReset();
     resetReloadPersistenceForTests();
+    // A draft write still waiting is this test's, not the next one's.
+    resetAgentInputHistoryForTests();
     sessionStorage.clear();
 });
 

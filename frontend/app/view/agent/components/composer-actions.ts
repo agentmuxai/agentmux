@@ -14,9 +14,9 @@ import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
 import { MENU_ICON } from "@/app/util/menu-icons";
 import { isBangCommand } from "../bang-command";
 import { attachmentNoun, fileKind } from "../attachments/file-kind";
-import { noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
+import { holdsWords, joinDraft, noteComposerDraftRead, noteComposerOpenedWith } from "../composer-restore";
 import { getComposerDraft, saveSentHistory, SENT_HISTORY_MAX, setComposerDraft } from "../reload-persistence";
-import { agentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
+import { agentDraft, flushAgentDraft, keepDraftFiles, rememberSent, saveAgentDraft, takeDraftFiles } from "../agent-input-history";
 import type { SlashCommand } from "../commands/types";
 import { settlePastedCopies } from "../hooks/pasted-copies";
 import type { ComposerCtx } from "./composer-context";
@@ -222,26 +222,42 @@ export function handleSend(c: ComposerCtx): boolean {
  * Restore a draft left behind by a prior mount of this block (a tab switch away and back). A direct
  * `.value` write, like every other programmatic write here, that does not dispatch `input` and so
  * does not trip the history-cursor reset before the user has touched anything. After a restart or in
- * a new pane, the agent's own draft is used if the composer is still empty when it arrives.
+ * a new pane, the agent's own draft is used. It is read also when this window has text of its own
+ * for the block: srv adds to the stored draft what a Shut down found waiting, and the block can stay.
+ * What the person types before it arrives stays, with the stored words behind it.
  */
 export function restoreDraftOnMount(c: ComposerCtx): void {
     if (!c.textarea()) return;
     const files = restoreDraftFiles(c);
-    const restore = (draft: string | undefined): boolean => {
+    const restore = (draft: string): void => {
         const ta = c.textarea();
-        if (!draft || !ta || ta.value) return false;
+        if (!ta || ta.value) return;
         ta.value = draft;
         c.setIsBangCmd(isBangCommand(draft));
         updateAutocomplete(c);
-        return true;
     };
-    const fromAgent = async (agent: string) => {
+    const fromAgent = async (agent: string, own: string) => {
+        // A write of this window's still waiting goes first: read before it, the stored draft would be behind the box.
+        await flushAgentDraft(agent);
         const stored = await agentDraft(agent);
-        if (stored && restore(stored.text) && c.draftBlockId) noteComposerOpenedWith(c.draftBlockId, stored);
+        const ta = c.textarea();
+        // A box that is gone leaves it to the one that is there now, and would write over what that one holds.
+        if (!stored || !ta?.isConnected) return;
+        // Beside text of this window's own, only what stands behind that text in the stored draft is new.
+        const kept = own.trimEnd();
+        const added = !kept ? stored.text : stored.text.startsWith(`${kept}\n\n`) ? stored.text.slice(kept.length + 2) : "";
+        if (!added || holdsWords(ta.value, added)) return;
+        if (!ta.value && !kept) restore(added);
+        else {
+            const { value, selectionStart, selectionEnd } = ta;
+            writeComposerValue(c, joinDraft(value, added));
+            if (value.trim()) ta.setSelectionRange(selectionStart, selectionEnd);
+        }
+        if (c.draftBlockId) noteComposerOpenedWith(c.draftBlockId, stored);
     };
     const draft = c.draftBlockId ? getComposerDraft(c.draftBlockId) : undefined;
     if (draft) restore(draft);
-    const text = !draft && c.historyAgent ? fromAgent(c.historyAgent) : undefined;
+    const text = c.historyAgent ? fromAgent(c.historyAgent, draft ?? "") : undefined;
     if (c.draftBlockId) noteComposerDraftRead(c.draftBlockId, Promise.allSettled([files, text]));
 }
 
