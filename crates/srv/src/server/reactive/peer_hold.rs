@@ -293,7 +293,7 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None, person: None },
     };
     match forward_inject_to_peer(state, &req, &signed, peer).await {
-        ForwardOutcome::Delivered(_) => Sent::Delivered,
+        ForwardOutcome::Delivered(body) => after_taking(&body),
         ForwardOutcome::Refused(body) => after_refusal(&body),
         ForwardOutcome::Stale | ForwardOutcome::NoAnswer => {
             state.lan_discovery.evict_agent(&row.target_agent);
@@ -301,6 +301,12 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         }
         ForwardOutcome::Inconclusive => Sent::Later,
     }
+}
+
+/// What a held message comes to when a peer took it and answered `body`: delivered only when that says so. A peer that sent it on to
+/// the cloud relay has it, no more.
+fn after_taking(body: &serde_json::Value) -> Sent {
+    if super::lan_outbox::answered_as_delivered(body) { Sent::Delivered } else { Sent::Gone }
 }
 
 /// What a held message comes to when the peer that has its agent answered `body`, a refusal.
@@ -584,7 +590,7 @@ async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
         let computer = format!("{}'s computer", person_send::one_safe_line(&pairing.person_name));
         let (outcome, reach) = person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held", Some(&computer)).await;
         match outcome {
-            ForwardOutcome::Delivered(_) => settle(state, row, Sent::Gone).await,
+            ForwardOutcome::Delivered(body) => settle(state, row, after_taking(&body)).await,
             ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => settle(state, row, Sent::Gone).await,
             ForwardOutcome::Refused(body) if is_final(&body) => give_up(state, row, their_words(&body)).await,
             // Their computer can't take it now: it waits out its time, and what was said is kept for the end of it.

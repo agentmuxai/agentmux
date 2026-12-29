@@ -33,7 +33,8 @@ pub struct PeerEnd {
 }
 
 impl Store {
-    /// Another person's agent (`peer:person|`) has no ending here: its sender is told by the replay's own notice.
+    /// Another person's agent (`peer:person|`) has an ending here only when the message arrived: of any other, its sender is told by
+    /// the replay's own notice.
     ///
     /// The held message `request_id` ended as `state`. Called while its row is still there; only a message held for another
     /// computer's agent is recorded, and the first ending stands.
@@ -43,7 +44,7 @@ impl Store {
         conn.execute(
             "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
              SELECT request_id, lower(source_agent), target_agent, ?2, ?3 FROM db_jekt_held
-              WHERE request_id = ?1 AND target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%' AND source_agent <> ''",
+              WHERE request_id = ?1 AND target_uid LIKE 'peer:%' AND (target_uid NOT LIKE 'peer:person|%' OR ?2 = 'delivered') AND source_agent <> ''",
             params![request_id, state, now_ms],
         )?;
         // The hold can run out while the send is still waiting for its answer: an arrival, or a hand-over, replaces that
@@ -94,7 +95,7 @@ impl Store {
         }
         Ok(conn
             .query_row(
-                "SELECT target_agent FROM db_jekt_held WHERE request_id = ?1 AND lower(source_agent) = lower(?2) AND target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%'",
+                "SELECT target_agent FROM db_jekt_held WHERE request_id = ?1 AND lower(source_agent) = lower(?2) AND target_uid LIKE 'peer:%' AND last_error NOT LIKE 'to tell|%'",
                 params![request_id, from],
                 |r| Ok((r.get(0)?, "held".to_string(), None)),
             )
