@@ -300,8 +300,15 @@ impl AgentMuxHandler {
     }
 
     /// The crashes that aren't a user window's own page: a spare window's and a web page's. True when dealt with here.
+    /// Otherwise the window's page is noted as gone: what loads until the app registers again can't answer a close.
     fn recover_not_a_window(&mut self, browser: &Browser, reason: &str, error_code: i32) -> bool {
-        self.recover_spare_window(browser, reason) || self.recover_web_page(browser, reason, error_code)
+        if self.recover_spare_window(browser, reason) || self.recover_web_page(browser, reason, error_code) {
+            return true;
+        }
+        if let Some(label) = self.window_label_for(&mut browser.clone()) {
+            crate::commands::window::close_ask::page_gone(&label);
+        }
+        false
     }
 
     /// A hidden spare window of either pool. Left in the queue it would be handed to the next tear-off, dead: it comes
