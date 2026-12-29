@@ -776,6 +776,18 @@ describe("a rejected API key", () => {
         expect(marked?.secondaries).not.toContain("try_key");
     });
 
+    it("cannot dismiss a refused turn's card, which holds the only Try again", () => {
+        const refused = facts({ verdict: "active", failure: { code: "auth", title: "Authentication failed", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
+        const d = resolveUnavailable(refused)!;
+        expect(d.dismissible).toBe(false);
+        expect(d.secondaries).not.toContain("dismiss");
+        // One dismissed before this rule comes back.
+        expect(isDismissed(d, { kind: d.dismissKey, at: NOW })).toBe(false);
+        const marked = resolveUnavailable(facts({ runtime: { state: "signed_out" }, account: keyed("anthropic") }))!;
+        expect(marked.dismissible).toBe(true);
+        expect(marked.secondaries).toContain("dismiss");
+    });
+
     it("does not call a good key rejected when nothing was found to sign in with, or the key could not be read", () => {
         const notSignedIn = facts({ verdict: "active", failure: { code: "auth", title: "Not signed in", turnAttempted: true, at: NOW }, account: keyed("anthropic", "valid") });
         // The key route answers 503 for a key it cannot read (a locked keyring): the provider refused nothing.

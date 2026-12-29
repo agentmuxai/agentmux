@@ -492,15 +492,17 @@ function describeAccount(kind: "no_account" | "sign_in_expired" | "signed_out", 
     }
     // A key is not signed in again: it is replaced, in Connectors.
     if (keyRejected(kind, f)) {
+        // The composer holds messages while the key is rejected, and Try again is on this card: it can't be dismissed.
+        const turnOnly = refusedOnATurnOnly(f);
         return {
             tone: "warning",
             sigil: "🔑",
             title: t("unavailable.title.keyRejected"),
             primary: "open_accounts",
-            secondaries: [...useAccount, ...(refusedOnATurnOnly(f) ? (["try_key"] as UnavailableActionId[]) : []), "details", "dismiss"],
-            detail: t(refusedOnATurnOnly(f) ? "unavailable.detail.keyRefused" : "unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
+            secondaries: [...useAccount, ...((turnOnly ? ["try_key", "details"] : ["details", "dismiss"]) as UnavailableActionId[])],
+            detail: t(turnOnly ? "unavailable.detail.keyRefused" : "unavailable.detail.keyRejected", { provider: keyIssuer(f) }),
             codeLine: codeLineOf(failure),
-            dismissible: true,
+            dismissible: !turnOnly,
             dismissKey: `key_rejected:${failure?.at ?? ""}`,
             ...(failure?.detail ? { rawDetail: failure.detail } : {}),
         };
