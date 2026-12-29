@@ -25,6 +25,10 @@ fn srv(home: &Path) -> Command {
     let data = home.join("data");
     std::fs::create_dir_all(&data).unwrap();
     let shared = home.join(".agentmux").join("shared");
+    // Nothing of an AgentMux this may be run inside: its folders and channel would point srv at the person's own.
+    for (name, _) in std::env::vars_os().filter(|(n, _)| n.to_string_lossy().starts_with("AGENTMUX_")) {
+        cmd.env_remove(name);
+    }
     cmd.env("AGENTMUX_AUTH_KEY", "start-test-key")
         .env("AGENTMUX_DATA_DIR", &data)
         .env("AGENTMUX_SHARED_DIR", &shared)
@@ -35,9 +39,6 @@ fn srv(home: &Path) -> Command {
         .env("HOME", home)
         // HOME is this test's own folder, so the "real home" is too.
         .env("AGENTMUX_DEV_USE_REAL_HOME", "1")
-        .env_remove("AGENTMUX_DATA_HOME")
-        .env_remove("AGENTMUX_HOME_OVERRIDE")
-        .env_remove("AGENTMUX_ALLOW_SIDE_BY_SIDE")
         .env("RUST_LOG", "info")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())

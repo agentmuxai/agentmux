@@ -305,7 +305,7 @@ mod tests {
     fn a_backup_that_fails_prunes_nothing() {
         let old = vec![format!("pre-migration-0.1.0-{}", secs_ago(40 * 24 * 60 * 60))];
         let (home, data) = home_with(&old);
-        damage(&home.path().join("shared/store.db"));
+        damage(&data.path().join("db/objects.db"));
         assert!(backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).is_err());
         assert!(there(home.path(), &old[0]), "it may be the only backup there is");
     }
@@ -314,7 +314,9 @@ mod tests {
     fn a_backup_that_fails_leaves_no_partial_folder() {
         let home = tempfile::tempdir().unwrap();
         let data = tempfile::tempdir().unwrap();
-        damage(&home.path().join("shared/store.db"));
+        // The second store: the first is copied before this one fails.
+        db(&home.path().join("shared/store.db"));
+        damage(&data.path().join("db/objects.db"));
         assert!(backup_stores_to(home.path(), &home.path().join("shared/store.db"), data.path(), false).is_err());
         assert_eq!(std::fs::read_dir(home.path().join("shared/backups")).unwrap().count(), 0);
     }
