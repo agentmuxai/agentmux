@@ -34,6 +34,7 @@
 
 import { createEffect, createSignal, on, onCleanup, untrack } from "solid-js";
 import { dispatch as dispatchDoc, dispatchIfRegistered } from "@/app/store/agent-document-store";
+import { ANSWER_NOTE_STARTS, DECLINE_NOTE } from "@/app/store/agent-document/answer-note";
 import { endWaitingForYou, isAgentWaitingForYou, startWaitingForYou } from "@/app/notification/waiting-for-you";
 import { reconcileWhenHistoryLoads, syncAwaitingUser } from "./awaiting-user";
 import { getPaneModel } from "@/app/store/agent-pane-registration";
@@ -120,11 +121,11 @@ function answerNote(outcome: AnswerOutcome): string {
     const how =
         outcome.autoFilledCount === 0
             ? outcome.answers.some((a) => a.other)
-                ? "The person answered your question"
-                : "The person picked from the options you offered"
+                ? ANSWER_NOTE_STARTS.typed
+                : ANSWER_NOTE_STARTS.picked
             : outcome.autoFilledCount === outcome.answers.length
-              ? `Nobody answered your question ${waited}, so a default was used`
-              : "The person answered part of your question and a default was used for the rest";
+              ? `${ANSWER_NOTE_STARTS.timedOut} ${waited}, so a default was used`
+              : ANSWER_NOTE_STARTS.partly;
     return `[AgentMux] ${how}: ${answers}`;
 }
 
@@ -143,7 +144,7 @@ function answerNote(outcome: AnswerOutcome): string {
  *  pins the literal on that side; the "handleCancel fallback" describe block
  *  in useAgentQuestions.test.ts (asserting `sendMessage` was called with this
  *  exact text) pins it here. Neither test can see the other language's constant. */
-const CANCEL_FALLBACK_MESSAGE = "The user declined to answer this question.";
+const CANCEL_FALLBACK_MESSAGE = DECLINE_NOTE;
 
 /** The question's node once `outcome` is its answer. */
 function answeredNode(n: ToolNode, outcome: AnswerOutcome): ToolNode {

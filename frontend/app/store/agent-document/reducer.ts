@@ -18,6 +18,7 @@ import { isAcceptedBackgroundLaunch, isFinishedDockedTool } from "../../agent-mo
 import { planRollOff } from "../../agent-model/live-feed";
 import { planLogFree, planUnload, unloadResult } from "../../agent-model/tool-result-unload";
 import { fallbackEchoIndexes, isFallbackEchoPart } from "./fallback-echo";
+import { isAnswerNoteRow } from "./answer-note";
 import { lastFreshBoundaryIndex } from "@/app/store/agent-document/session-outcome";
 import { nameFoundCalls, rejoinSplitToolCalls, withItsCall } from "./split-tool-call";
 import { pickHandler } from "@/util/handler-map";
@@ -189,12 +190,17 @@ function cancelRunningTool(pass: ScrubPass, i: number, n: ToolNode): void {
 /** Text rows AgentMux itself puts in the pane, by how their ids start: a process's stderr, a stop, a status or sign-in line. */
 const AGENTMUX_TEXT_ID = /^(stderr-|interrupted-|system_notification_)/;
 
-/** Whether the main agent's own text or thinking stands after `nodes[i]`, which a question it asked only allows once it is
- *  answered. No other row says so: a call made beside the question, or a subagent's, runs while the question waits. */
+/** Whether the agent went on from the question at `nodes[i]`, which it only does once it is answered: the main agent's own
+ *  text or thinking stands after it, or a call stands after the note that carried its answer. No other row says so: a call
+ *  made beside the question, or a subagent's, runs while the question waits. */
 function agentWentOn(nodes: DocumentNode[], i: number, after: DocumentNode[] = []): boolean {
-    const own = (n: DocumentNode) => n.type === "markdown" && !AGENTMUX_TEXT_ID.test(n.id);
-    for (let j = i + 1; j < nodes.length; j++) if (own(nodes[j])) return true;
-    return after.some(own);
+    let answerSent = false;
+    for (const n of [...nodes.slice(i + 1), ...after]) {
+        if (n.type === "markdown" && !AGENTMUX_TEXT_ID.test(n.id)) return true;
+        if (answerSent && n.type === "tool") return true;
+        answerSent ||= isAnswerNoteRow(n);
+    }
+    return false;
 }
 
 /** An AskUserQuestion the agent went on from was answered: resolve it and clear `question`. */

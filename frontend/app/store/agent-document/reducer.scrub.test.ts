@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { DocumentNode, ShellNode, ToolNode } from "../../agent-model/types";
+import { parseHistoryLines } from "../../view/agent/parseHistoryLines";
 import { update } from "./reducer";
 import { AgentDocumentState, initialState, ReducerResult } from "./types";
 
@@ -494,6 +495,54 @@ describe("an open question that other tool rows came after", () => {
         const r = update(seed([...others, result]), { type: "HistoryLoaded", nodes: [q] });
 
         expect(r.state.nodes.find((n) => n.id === "q1")).toMatchObject({ status: "success" });
+    });
+});
+
+describe("an answered question whose agent then only called tools, read back after a reload", () => {
+    const note = (text: string): DocumentNode => ({ type: "system_note", id: "n1", text });
+    const own = (message: string, system?: true): DocumentNode => ({
+        type: "user_message",
+        id: "u1",
+        message,
+        ...(system ? { system } : {}),
+    });
+    const statusOf = (nodes: DocumentNode[]) => {
+        const r = update(seed([]), { type: "HistoryLoaded", nodes });
+        return (r.state.nodes.find((n) => n.id === "q1") as ToolNode).status;
+    };
+    const call = tool("t-next", { status: "success" });
+
+    it("is answered when a call follows the note that carried the answer", () => {
+        for (const text of [
+            "The person picked from the options you offered: Env: Staging",
+            "The person answered your question: Env: Other: mine",
+            "Nobody answered your question in 30s, so a default was used: Env: Staging",
+            "The user declined to answer this question.",
+        ]) {
+            expect(statusOf([question("q1"), note(text), call]), text).toBe("success");
+        }
+        expect(statusOf([question("q1"), own("[AgentMux] The person picked from the options you offered: a", true), call])).toBe("success");
+    });
+
+    it("stays open with no call after the note, or with calls after words that are not that note", () => {
+        const answer = "The person picked from the options you offered: a";
+        expect(statusOf([question("q1"), call, note(answer)])).toBe("awaiting_answer");
+        expect(statusOf([question("q1"), note("AgentMux was upgraded."), call])).toBe("awaiting_answer");
+        expect(statusOf([question("q1"), own(`[AgentMux] ${answer}`), call])).toBe("awaiting_answer");
+    });
+
+    it("is answered from the stream's own lines, by its result or by the note", () => {
+        const use = (id: string, name: string, input: unknown) =>
+            JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] } });
+        const user = (content: unknown) => JSON.stringify({ type: "user", message: { role: "user", content } });
+        const result = (id: string) => user([{ type: "tool_result", tool_use_id: id, content: "ok" }]);
+        const ask = use("q1", "AskUserQuestion", { questions: [{ question: "Env?", header: "Env", options: [] }] });
+        const calls = [use("t1", "Bash", { command: "ls" }), result("t1")];
+        const replay = (lines: string[]) => statusOf(parseHistoryLines(lines, "claude-stream-json").nodes);
+
+        expect(replay([ask, ...calls])).toBe("awaiting_answer");
+        expect(replay([ask, result("q1"), ...calls])).toBe("success");
+        expect(replay([ask, user("[AgentMux] The person picked from the options you offered: Env: a"), ...calls])).toBe("success");
     });
 });
 
