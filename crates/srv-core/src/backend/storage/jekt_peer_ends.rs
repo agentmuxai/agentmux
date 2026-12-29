@@ -19,6 +19,9 @@ pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_peer_ends (
         told       INTEGER NOT NULL DEFAULT 0
     );";
 
+/// The state of a row that waits for the outbox to settle its message.
+const AWAITED: &str = "sending";
+
 /// How long an ending is kept: to tell a sender that is away, and to be asked about.
 const KEEP_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -56,6 +59,40 @@ impl Store {
         Ok(())
     }
 
+    /// `from` was told that its message `request_id` to `to` is still being sent by the outbox, so it is owed the word that it
+    /// arrived. Nothing is owed yet, and `jekt_peer_message` doesn't answer from this.
+    pub fn jekt_peer_end_awaited(&self, request_id: &str, from: &str, to: &str, now_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms, told) VALUES (?1, lower(?2), ?3, ?4, ?5, 1)",
+            params![request_id, from, to, AWAITED, now_ms],
+        )?;
+        Ok(())
+    }
+
+    /// The messages whose arrival is awaited.
+    pub fn jekt_peer_ends_awaited(&self) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        let mut stmt = conn.prepare("SELECT request_id FROM db_jekt_peer_ends WHERE state = ?1")?;
+        let rows = stmt.query_map(params![AWAITED], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The awaited message `request_id` arrived, so its sender is owed that; or (`arrived` false) it ended some other way, which the
+    /// outbox's own note tells.
+    pub fn jekt_peer_end_awaited_over(&self, request_id: &str, arrived: bool, now_ms: i64) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute_batch(SCHEMA)?;
+        if arrived {
+            conn.execute("UPDATE db_jekt_peer_ends SET state = 'delivered', at_ms = ?2, told = 0 WHERE request_id = ?1 AND state = ?3", params![request_id, now_ms, AWAITED])?;
+        } else {
+            conn.execute("DELETE FROM db_jekt_peer_ends WHERE request_id = ?1 AND state = ?2", params![request_id, AWAITED])?;
+        }
+        Ok(())
+    }
+
     /// Endings whose sender has not been told, the oldest first, at most `per_sender` of each sender's: a sender that never takes
     /// another turn hides no other sender's.
     pub fn jekt_peer_ends_untold(&self, per_sender: usize) -> Result<Vec<PeerEnd>, StoreError> {
@@ -86,7 +123,7 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         conn.execute_batch(SCHEMA)?;
         let ended: Option<(String, String, Option<i64>)> = conn
-            .query_row("SELECT to_agent, state, at_ms FROM db_jekt_peer_ends WHERE request_id = ?1 AND from_agent = lower(?2)", params![request_id, from], |r| {
+            .query_row("SELECT to_agent, state, at_ms FROM db_jekt_peer_ends WHERE request_id = ?1 AND from_agent = lower(?2) AND state <> ?3", params![request_id, from, AWAITED], |r| {
                 Ok((r.get(0)?, r.get(1)?, Some(r.get(2)?)))
             })
             .optional()?;

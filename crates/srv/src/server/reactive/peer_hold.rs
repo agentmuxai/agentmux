@@ -224,12 +224,50 @@ async fn being_sent_again(state: &AppState, req: &InjectionRequest, resp: &Injec
             return None;
         }
     }
+    await_arrival(state, req, resp).await;
     Some(sent_again_answer(req, resp, host, expires))
+}
+
+/// The sender of `req` is being told that the outbox is still sending it: it is told when it arrives ([`note_arrivals`]).
+async fn await_arrival(state: &AppState, req: &InjectionRequest, resp: &InjectionResponse) {
+    let Some(from) = req.source_agent.clone().filter(|s| !s.is_empty()) else { return };
+    let (mstore, to) = (state.mstore.clone(), req.target_agent.clone());
+    let id = req.request_id.clone().unwrap_or_else(|| resp.request_id.clone());
+    let kept = tokio::task::spawn_blocking(move || mstore.jekt_peer_end_awaited(&id, &from, &to, agentmux_common::time::now_ms())).await;
+    if !matches!(kept, Ok(Ok(()))) {
+        tracing::warn!("peer jekt: a message being sent again was not noted, so its arrival is not told");
+    }
+}
+
+/// What the outbox has settled of the messages whose arrival is awaited.
+async fn note_arrivals(state: &AppState) {
+    use crate::backend::jekt_receipts::{state_of, State};
+    let mstore = state.mstore.clone();
+    let _ = tokio::task::spawn_blocking(move || {
+        for id in mstore.jekt_peer_ends_awaited().unwrap_or_default() {
+            let arrived = match state_of(&id).map(|kept| kept.state) {
+                Some(State::Delivered) => true,
+                Some(state) if state.is_terminal() => false,
+                _ => continue,
+            };
+            if let Err(e) = mstore.jekt_peer_end_awaited_over(&id, arrived, agentmux_common::time::now_ms()) {
+                tracing::warn!(error = %e, "peer jekt: how a message being sent again ended was not kept");
+            }
+        }
+    })
+    .await;
+}
+
+/// [`still_being_sent`], for a sender that is about to be told so: it is then told when the message arrives.
+pub(super) async fn told_still_being_sent(state: &AppState, row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
+    let answer = still_being_sent(row, req, resp)?;
+    await_arrival(state, req, resp).await;
+    Some(answer)
 }
 
 /// The answer for a message nothing took when the relay was asked (`row` is its outbox row): while the outbox is still sending it,
 /// it is on its way, not "agent not found". `None` for a message the outbox is not sending.
-pub(super) fn still_being_sent(row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
+fn still_being_sent(row: Option<crate::backend::jekt_outbox::Row>, req: &InjectionRequest, resp: &InjectionResponse) -> Option<serde_json::Value> {
     let row = row.filter(|row| row.state.max_attempts > 1)?;
     let name = crate::backend::reactive::sanitize::route_name(&req.target_agent)?.to_lowercase();
     let host = seen_agents::lookup(&name).map_or_else(|| "its machine".to_string(), |seen| seen.hostname);
@@ -492,6 +530,7 @@ fn rotated(mut keys: Vec<String>, by: usize) -> Vec<String> {
 /// local agents, whose pass also drops what expired.
 pub(crate) async fn replay_pass(state: &AppState) {
     // Told first: sending can use up the whole time a pass is given.
+    note_arrivals(state).await;
     tell_ends(state).await;
     send_held(state).await;
 }
