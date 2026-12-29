@@ -405,6 +405,13 @@ impl Store {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// Free what the replay or an agent's queue had claimed. For a start of AgentMux only: one server uses a store, so
+    /// whoever held these claims has ended.
+    pub fn jekt_held_release_earlier_run(&self) -> Result<usize, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        Ok(conn.execute("UPDATE db_jekt_held SET claimed_at_ms = 0, claimed_by = '' WHERE claimed_by IN ('replay', 'queued')", [])?)
+    }
+
     /// How many of `target_uid`'s unread messages wait in a digest, and when the oldest of them was sent.
     pub fn jekt_held_digest_waiting(&self, target_uid: &str) -> Result<Option<(i64, i64)>, StoreError> {
         let conn = self.conn().lock().unwrap();

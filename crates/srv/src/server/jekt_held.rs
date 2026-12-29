@@ -202,6 +202,10 @@ pub(crate) fn install(state: &AppState) {
     super::carried_messages::install(state);
     // A message an agent's queue holds has its copy here while it waits.
     super::jekt_queued::install(state);
+    // Before any pass or send: what the run before this one had claimed goes now, not when the claim runs out.
+    if let Err(e) = state.mstore.jekt_held_release_earlier_run() {
+        tracing::warn!(error = %e, "durable jekt: could not free the claims of the run before");
+    }
     let peers = state.clone();
     tokio::spawn(async move {
         loop {
