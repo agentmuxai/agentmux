@@ -802,6 +802,24 @@ never attached
     }
 
     #[test]
+    fn an_older_note_going_out_does_not_count_as_the_newer_one() {
+        let block = "held-notes-replaced-while-out";
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        hold(block, "mode", "[AgentMux] older");
+        let (_, older) = attach(block, "first");
+        // The note is replaced while the message that carries the older text waits to be written.
+        let flag = seen.clone();
+        when_delivered(block, "mode", "[AgentMux] newer", move || flag.store(true, std::sync::atomic::Ordering::SeqCst));
+        hold(block, "mode", "[AgentMux] newer");
+        older.delivered();
+        assert!(!seen.load(std::sync::atomic::Ordering::SeqCst), "only the older text was written");
+        let (message, newer) = attach(block, "second");
+        assert_eq!(message, "second\n\n[AgentMux] newer");
+        newer.delivered();
+        assert!(seen.load(std::sync::atomic::Ordering::SeqCst), "the newer text was written");
+    }
+
+    #[test]
     fn a_held_note_without_the_marker_gets_it() {
         let block = "held-notes-marker-test";
         hold(block, "unmarked", "Task #5 can start");
