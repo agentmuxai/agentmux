@@ -237,3 +237,12 @@ describe("a pass whose every change was dropped", () => {
         expect(allDropped("not json")).toBe(false);
     });
 });
+
+describe("reverting a pass that changed nothing", () => {
+    it("is not offered", () => {
+        const applied = { state: "applied", memory_kind: "personal" };
+        expect(decisionsFor(applied, [])).toEqual([]);
+        expect(decisionsFor(applied, [{ applied_version_id: "v1" }])).toEqual(["revert"]);
+        expect(decisionsFor(applied)).toEqual(["revert"]);
+    });
+});

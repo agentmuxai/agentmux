@@ -142,6 +142,12 @@ fn settle_empty(state: &AppState, dreams: &mut [Dream]) {
         if !state.id_store.dream_ops(&d.id).is_ok_and(|ops| ops.is_empty()) {
             continue;
         }
+        // One whose every change was dropped says so, as a pass that ends that way does now.
+        if d.caps_hit.contains("\"operation ") {
+            if let Err(e) = state.id_store.dream_note(&d.id, crate::backend::memory::dream_runner::NOTHING_LEFT) {
+                tracing::warn!(dream = %d.id, "dream: an empty pass could not be noted: {e}");
+            }
+        }
         let at = d.ended_at_ms.unwrap_or(d.created_at_ms);
         match state.id_store.dream_move(&d.id, dstate::READY, dstate::APPLIED, "", "auto", at) {
             Ok(true) => d.state = dstate::APPLIED.to_string(),
