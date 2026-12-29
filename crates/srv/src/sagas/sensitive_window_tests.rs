@@ -204,7 +204,7 @@ async fn it_cannot_be_vetoed_once_it_is_under_way() {
     let id = reg.request("u-asker", "asker", "vault_always_allow", &facts(&[("entry", &unique), ("kind", "login")]), "", now_ms()).unwrap().id;
     reg.approve(&id, "super", now_ms()).unwrap();
     open(&state, &id, Duration::from_millis(10)).unwrap();
-    started.notified().await;
+    tokio::time::timeout(Duration::from_secs(10), started.notified()).await.expect("the operation never started");
     assert_eq!(status(&id).unwrap().status, "proceeding");
     assert_eq!(veto(&state, &id), "too_late");
     release.notify_one();
