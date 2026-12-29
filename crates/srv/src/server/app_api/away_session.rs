@@ -30,7 +30,7 @@
 
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tokio::time::timeout;
@@ -68,23 +68,34 @@ pub(crate) struct AwayLink {
     pub outgoing: mpsc::Sender<Outgoing>,
 }
 
+/// The sealed channel to one browser: the session reads with it, and each message is sealed with it as it is written.
+type SharedChannel = Arc<Mutex<Channel>>;
+
+fn lock(channel: &SharedChannel) -> MutexGuard<'_, Channel> {
+    channel.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// One message for the carrier.
 pub(crate) enum Outgoing {
-    /// The handshake, the ready and the end.
+    /// In the clear: the challenge and a refusal.
     Word(String),
-    /// A piece of the feed, with the view it belongs to: once that view has ended it is not to be written.
-    Feed(String, CancellationToken),
+    /// To be said sealed. It takes its number in the channel only as it is written, so one that is never written leaves no gap
+    /// for the browser to wait at. A piece of the feed names its view: once that view has ended it is not to be written.
+    Sealed { plain: Vec<u8>, channel: SharedChannel, view: Option<CancellationToken> },
 }
 
 impl Outgoing {
-    /// Whether this is a piece of the feed of a view that has ended.
-    pub(crate) fn stale(&self) -> bool {
-        matches!(self, Self::Feed(_, view) if view.is_cancelled())
-    }
-
-    pub(crate) fn into_text(self) -> String {
+    /// The text to write now, or `None` for a piece of the feed of a view that has ended.
+    pub(crate) fn into_text(self) -> Option<String> {
         match self {
-            Self::Word(text) | Self::Feed(text, _) => text,
+            Self::Word(text) => Some(text),
+            Self::Sealed { plain, channel, view } => {
+                if view.is_some_and(|view| view.is_cancelled()) {
+                    return None;
+                }
+                let frame = lock(&channel).seal(&plain)?;
+                serde_json::to_string(&Out::Sealed { c: &URL_SAFE_NO_PAD.encode(frame) }).ok()
+            }
         }
     }
 }
@@ -169,7 +180,7 @@ struct Opened {
     view: AwayView,
     agent_id: String,
     block_id: String,
-    channel: Channel,
+    channel: SharedChannel,
 }
 
 /// Say `out` in the clear, giving up when the carrier does not take it in time.
@@ -179,20 +190,18 @@ async fn say(link: &AwayLink, out: Out<'_>, wait: Duration) -> bool {
 }
 
 /// Say `said` sealed.
-async fn say_sealed(link: &AwayLink, channel: &mut Channel, said: Said<'_>, wait: Duration) -> bool {
-    let Ok(text) = serde_json::to_vec(&said) else { return false };
-    let Some(frame) = channel.seal(&text) else { return false };
-    say(link, Out::Sealed { c: &URL_SAFE_NO_PAD.encode(frame) }, wait).await
+async fn say_sealed(link: &AwayLink, channel: &SharedChannel, said: Said<'_>, wait: Duration) -> bool {
+    let Ok(plain) = serde_json::to_vec(&said) else { return false };
+    let out = Outgoing::Sealed { plain, channel: channel.clone(), view: None };
+    matches!(timeout(wait, link.outgoing.send(out)).await, Ok(Ok(())))
 }
 
 /// Say `said`, a piece of a running view's feed: a carrier that stops taking messages cannot hold the view open. While it waits
 /// the view is still asked every `check`, the wait ends when the view is cancelled as well as when it times out, and a piece still
-/// waiting when the view ends is marked as its.
-async fn say_while(state: &AppState, link: &AwayLink, channel: &mut Channel, said: Said<'_>, view: &AwayView, timing: SessionTiming) -> bool {
-    let Ok(text) = serde_json::to_vec(&said) else { return false };
-    let Some(frame) = channel.seal(&text) else { return false };
-    let Ok(out) = serde_json::to_string(&Out::Sealed { c: &URL_SAFE_NO_PAD.encode(frame) }) else { return false };
-    let send = timeout(timing.send, link.outgoing.send(Outgoing::Feed(out, view.token().clone())));
+/// waiting when the view ends is not written.
+async fn say_while(state: &AppState, link: &AwayLink, channel: &SharedChannel, said: Said<'_>, view: &AwayView, timing: SessionTiming) -> bool {
+    let Ok(plain) = serde_json::to_vec(&said) else { return false };
+    let send = timeout(timing.send, link.outgoing.send(Outgoing::Sealed { plain, channel: channel.clone(), view: Some(view.token().clone()) }));
     tokio::pin!(send);
     let mut tick = tokio::time::interval(timing.check);
     loop {
@@ -290,10 +299,11 @@ async fn handshake(state: &AppState, link: &mut AwayLink, held: &Held, timing: S
     };
     let ours = Ephemeral::new();
     let computer_epk = *ours.public();
-    let Some(mut channel) = ours.agree(Side::Computer, &browser_epk, &nonce) else {
+    let Some(channel) = ours.agree(Side::Computer, &browser_epk, &nonce) else {
         refuse(link, "session key", timing.send).await;
         return None;
     };
+    let channel: SharedChannel = Arc::new(Mutex::new(channel));
     let Some(csig) = held.computer.as_ref().and_then(|k| k.sign_challenge(&nonce, grant.jti(), &browser_epk, &computer_epk)) else {
         refuse(link, "no computer key", timing.send).await;
         return None;
@@ -303,7 +313,7 @@ async fn handshake(state: &AppState, link: &mut AwayLink, held: &Held, timing: S
         return None;
     }
     // 3. proof: the first sealed frame
-    let proof = next_text(link, timing.step).await.and_then(|t| open_frame(&mut channel, &t));
+    let proof = next_text(link, timing.step).await.and_then(|t| open_frame(&mut lock(&channel), &t));
     let Some(Inside::Proof { agent, sig }) = proof else {
         refuse(link, "no proof", timing.send).await;
         return None;
@@ -331,15 +341,16 @@ pub(crate) async fn run_session(state: &AppState, mut link: AwayLink, held: &Hel
 
 /// Step 4: ready, then the feed, until the view ends.
 async fn watch(state: &AppState, mut link: AwayLink, held: &Held, timing: SessionTiming, opened: Opened) {
-    let Opened { mut view, agent_id, block_id, mut channel } = opened;
-    if !say_sealed(&link, &mut channel, Said::Ready, timing.send).await {
+    let Opened { mut view, agent_id, block_id, channel } = opened;
+    if !say_sealed(&link, &channel, Said::Ready, timing.send).await {
         view.token().cancel();
         return;
     }
     let Some(lease) = view.take_lease() else { return };
     tracing::info!(pairing = %view.pairing_id(), agent = %agent_id, "away: a paired browser is watching");
     // The feed, and with it the view's place under the feed caps, is dropped when the loop ends, before the last word is said.
-    let reason = {
+    // `ran_out` is a feed that ended by itself (the agent went or was hidden, or the view fell behind): its last events say why.
+    let ran_out = {
         let stream = feed_stream(
             FeedSource::of(state, &block_id),
             provider_of(state, &block_id),
@@ -355,36 +366,36 @@ async fn watch(state: &AppState, mut link: AwayLink, held: &Held, timing: Sessio
         'view: loop {
             tokio::select! {
                 biased;
-                _ = view.token().cancelled() => break "ended",
+                _ = view.token().cancelled() => break false,
                 _ = tick.tick() => {
                     if !view_allowed(state, &view) || inbox.stuck(std::time::Instant::now(), timing.gap) {
-                        break "ended";
+                        break false;
                     }
                 }
                 sent = link.incoming.recv() => {
                     // A browser that has gone, a message in the clear or a frame that is not to be had ends it.
-                    let Some(frames) = sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| open_frames(&mut channel, &mut inbox, &t)) else {
-                        break "ended";
+                    let Some(frames) = sent.filter(|t| t.len() <= MAX_MESSAGE).and_then(|t| open_frames(&mut lock(&channel), &mut inbox, &t)) else {
+                        break false;
                     };
                     for frame in frames {
                         match serde_json::from_slice::<Inside>(&frame) {
                             Ok(Inside::Grant { grant }) => {
                                 if renew(state, &view, &grant, &held.keys, &held.who).is_err() {
-                                    break 'view "ended";
+                                    break 'view false;
                                 }
                             }
                             // Anything else: a proof again, or goodbye.
-                            _ => break 'view "ended",
+                            _ => break 'view false,
                         }
                     }
                 }
                 chunk = stream.next() => match chunk {
-                    None => break "ended",
+                    None => break true,
                     Some(Ok(bytes)) => {
                         let text = String::from_utf8_lossy(&bytes);
                         for piece in pieces(&text, MAX_EVENT) {
-                            if !view_allowed(state, &view) || !say_while(state, &link, &mut channel, Said::Event { sse: piece }, &view, timing).await {
-                                break 'view "ended";
+                            if !view_allowed(state, &view) || !say_while(state, &link, &channel, Said::Event { sse: piece }, &view, timing).await {
+                                break 'view false;
                             }
                         }
                     }
@@ -393,8 +404,13 @@ async fn watch(state: &AppState, mut link: AwayLink, held: &Held, timing: Sessio
             }
         }
     };
+    // A view ended for any other reason writes no more of its feed. After a feed that ran out, the last events are written
+    // first: the last word is taken only behind them, and the view is marked ended after it.
+    if !ran_out {
+        view.token().cancel();
+    }
+    say_sealed(&link, &channel, Said::End { reason: "ended" }, timing.send).await;
     view.token().cancel();
-    say_sealed(&link, &mut channel, Said::End { reason }, timing.send).await;
     tracing::info!(pairing = %view.pairing_id(), "away: a paired browser's view ended");
 }
 
@@ -541,9 +557,14 @@ mod tests {
             serde_json::from_slice(&plain).unwrap()
         }
 
+        /// The next message, taken as the connector takes it: a piece of an ended view's feed is passed over.
         async fn hear(&mut self) -> serde_json::Value {
-            let text = timeout(Duration::from_secs(5), self.from.recv()).await.expect("nothing heard in 5 s").expect("session ended without a word").into_text();
-            self.read(text)
+            loop {
+                let said = timeout(Duration::from_secs(5), self.from.recv()).await.expect("nothing heard in 5 s").expect("session ended without a word");
+                if let Some(text) = said.into_text() {
+                    return self.read(text);
+                }
+            }
         }
 
         /// A sealed frame carrying `v`, not sent.
@@ -581,7 +602,8 @@ mod tests {
                     Err(_) => return None,
                     Ok(None) => return Some(serde_json::json!({ "t": "closed" })),
                     Ok(Some(said)) => {
-                        let m = self.read(said.into_text());
+                        let Some(text) = said.into_text() else { continue };
+                        let m = self.read(text);
                         if m["t"] != "event" {
                             return Some(m);
                         }
@@ -846,9 +868,34 @@ mod tests {
             assert!(tokio::time::Instant::now() < end, "the view was still open");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        // Now the carrier goes away, so the last word has nowhere to wait and the session returns.
-        drop(run.from);
+        // The carrier takes messages again: the pieces left waiting are not written, and the last word still opens at the
+        // browser's end, so nothing it was waiting for is missing.
+        assert_eq!(run.hear_control().await, serde_json::json!({ "t": "end", "reason": "ended" }));
         timeout(Duration::from_secs(3), run.task).await.expect("the session did not return").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_feed_that_ends_by_itself_says_why_before_the_last_word() {
+        let w = world();
+        let browser = Key::new();
+        // Room for one message, as the connector gives.
+        let mut run = start_with(&w, quick(), 1);
+        let grant = w.cloud.grant(&w.pairing, SUB, &jti(1), &browser.thumbprint(), 120);
+        assert_eq!(go(&w, &mut run, &browser, &browser, grant).await["t"], "ready");
+        let block_id = w.state.reactive_handler.get_agent(&w.agent).unwrap().block_id;
+        let block = w.state.mstore.get::<crate::backend::obj::Block>(&block_id).unwrap().unwrap();
+        let def_id = crate::backend::obj::meta_get_string(&block.meta, "agentId", "");
+        assert!(w.state.mstore.agent_hide_from_devices_set(&def_id, true).unwrap());
+        let mut said = String::new();
+        let last = loop {
+            let m = run.hear().await;
+            if m["t"] != "event" {
+                break m;
+            }
+            said.push_str(m["sse"].as_str().unwrap());
+        };
+        assert_eq!(last, serde_json::json!({ "t": "end", "reason": "ended" }));
+        assert!(said.ends_with("event: reset\ndata: {\"reason\":\"hidden\"}\n\n"), "the reason was not heard: {said}");
     }
 
     #[tokio::test]
@@ -938,7 +985,7 @@ mod tests {
         let state = w.state.clone();
         let task = tokio::spawn(async move { run_session(&state, AwayLink { incoming, outgoing }, &held, quick()).await });
         to.send(hello(&browser, &w.cloud.grant(&w.pairing, SUB, &jti(2), &jkt, 120), &BrowserEphemeral::new()).to_string()).await.unwrap();
-        let said: serde_json::Value = serde_json::from_str(&from.recv().await.unwrap().into_text()).unwrap();
+        let said: serde_json::Value = serde_json::from_str(&from.recv().await.unwrap().into_text().unwrap()).unwrap();
         assert_eq!(said, serde_json::json!({ "t": "end", "reason": "refused" }));
         task.await.unwrap();
     }

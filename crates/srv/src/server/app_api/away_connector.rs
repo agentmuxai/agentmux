@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::{ClientRequestBuilder, Message};
 
-use super::away::{away_allowed, who_i_am};
+use super::away::away_allowed;
 use super::away_session::{run_session, AwayLink, Held, Outgoing, SessionTiming};
 use crate::muxbus::away_install;
 use crate::muxbus::away_open::{self, AwayOpen};
@@ -60,7 +60,10 @@ pub fn start(state: AppState) {
         loop {
             match opens.recv().await {
                 Ok(open) => {
-                    if !wanted(away_allowed(&state), &who_i_am(&state).1, &open) {
+                    // The computer's id alone, and only with the setting on: the sign-in is not read here.
+                    let allowed = away_allowed(&state);
+                    let own = allowed.then(crate::backend::fleet_source::install_id).flatten().unwrap_or_default();
+                    if !wanted(allowed, &own, &open) {
                         continue;
                     }
                     let Ok(slot) = slots.clone().try_acquire_owned() else {
@@ -100,7 +103,11 @@ async fn join(state: &AppState, session_id: &str) -> Result<(), &'static str> {
     }
     let (socket, _) = crate::muxbus::ws_connect::connect_within(request, CONNECT_WITHIN).await.map_err(|_| "the cloud did not take the connection")?;
     let (write, read) = socket.split();
-    let held = Held::of(state);
+    // Reading the account takes the sign-in's lock and the keychain: off the async workers.
+    let held = {
+        let state = state.clone();
+        tokio::task::spawn_blocking(move || Held::of(&state)).await.map_err(|_| "this computer's account could not be read")?
+    };
     bridge(read, write, PING_EVERY, SEND_WITHIN, |link| run_session(state, link, &held, SessionTiming::default())).await;
     Ok(())
 }
@@ -134,8 +141,11 @@ where
             loop {
                 let text = tokio::select! {
                     said = out_rx.recv() => match said {
-                        Some(said) if said.stale() => continue,
-                        Some(said) => said.into_text(),
+                        // Sealed here, as it is written. A piece of an ended view's feed is passed over and takes no number.
+                        Some(said) => match said.into_text() {
+                            Some(text) => text,
+                            None => continue,
+                        },
                         None => break,
                     },
                     _ = ping.tick() => PING.to_string(),
