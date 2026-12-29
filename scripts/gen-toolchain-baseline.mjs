@@ -22,6 +22,8 @@ const HEADER = `// Copyright 2026, AgentMux Corp.
 `;
 
 const VERSION = /^\d+\.\d+\.\d+(?:[.-][0-9A-Za-z][0-9A-Za-z.-]*)?$/;
+/** Written before Claude's version in a built binary, so scripts/ui-screenshots/install-fake-claude.mjs finds it. */
+export const CLAUDE_MARK = "agentmux-claude-pin=";
 const constName = (s) => s.replace(/^@/, "").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
 
 /** The two generated files' contents for the parsed `baseline`. */
@@ -36,7 +38,16 @@ export function render(baseline) {
     };
     for (const id of Object.keys(baseline.providers).sort()) {
         const entry = baseline.providers[id];
-        rust.push(`pub const ${constName(id)}: &str = "${check(id, entry.version)}";`);
+        const version = check(id, entry.version);
+        if (id === "claude") {
+            rust.push(
+                "/// Kept with a mark before it, so a built binary can be asked which Claude it pins.",
+                `const CLAUDE_MARKED: &str = "${CLAUDE_MARK}${version};";`,
+                `pub const CLAUDE: &str = CLAUDE_MARKED.split_at(CLAUDE_MARKED.len() - 1).0.split_at(${CLAUDE_MARK.length}).1;`
+            );
+        } else {
+            rust.push(`pub const ${constName(id)}: &str = "${version}";`);
+        }
         pins.push(`    ${id}: "${entry.version}",`);
         for (const [name, version] of Object.entries(entry.companions ?? {}).sort()) {
             rust.push(`pub const ${constName(id)}_${constName(name)}: &str = "${check(name, version)}";`);

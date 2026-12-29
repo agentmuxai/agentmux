@@ -9,7 +9,7 @@ use base64::Engine;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
 
-use super::fetch::{by_itself, refresh};
+use super::fetch::{by_itself, cache_path, download, take};
 use super::*;
 use crate::backend::memory::record::sha256_hex;
 
@@ -47,7 +47,7 @@ fn signed_as(kind: &str, body: Value, (id, seed): (&str, u8)) -> Signed {
     let body = body.to_string();
     let envelope = json!({ "format": 1, "kind": kind, "sha256": sha256_hex(body.as_bytes()) }).to_string();
     let signature = BASE64.encode(SigningKey::from_bytes(&[seed; 32]).sign(envelope.as_bytes()).to_bytes());
-    Signed { signatures: format!("{id} {signature}\n"), envelope, body }
+    Signed { signatures: format!("{id} {signature}\n"), envelope, body, ..Signed::default() }
 }
 
 fn manifest_body(sequence: u64, versions: &[(&str, &str)]) -> Value {
@@ -211,10 +211,83 @@ fn a_file_that_could_not_be_read_is_not_written_over() {
     let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
     assert!(Cache::from_read(&path, Err(denied)).save().is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "what was kept");
-    // A file that is not there, or not this shape, starts over.
+    // One in a shape this build does not read is left too: it may be a newer build's.
+    assert!(Cache::load(&path).save().is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "what was kept");
+    // One that is not there starts over.
     let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
     assert!(Cache::from_read(&path, Err(missing)).save().is_ok());
     assert!(Cache::load(&path).save().is_ok());
+}
+
+#[test]
+fn the_next_version_sees_what_this_one_was_told() {
+    let version = |v| agentmux_common::DataPaths::resolve(v, &agentmux_common::RuntimeMode::Portable).unwrap();
+    let (old, new) = (version("0.1.0"), version("0.2.0"));
+    assert_ne!(old.data_dir, new.data_dir);
+    assert_eq!(cache_path(&old), cache_path(&new));
+
+    let keys = TestKeys::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("toolchain.json");
+    Cache::update(&path, |c| c.take_revocation(revocation(&["s1"], RECOVERY), &keys.get()).unwrap()).unwrap();
+    let mut next = Cache::load(&path);
+    assert_eq!(next.take_manifest(manifest(1, &[]), &keys.get(), NOW), Err(Refused::Unsigned));
+}
+
+#[test]
+fn writers_at_the_same_time_lose_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("toolchain.json");
+    std::thread::scope(|scope| {
+        for n in 0..8 {
+            let path = &path;
+            scope.spawn(move || {
+                let keys = TestKeys::new();
+                let told = revocation(&[&format!("gone-{n}")], RECOVERY);
+                Cache::update(path, |c| c.take_revocation(told, &keys.get()).unwrap()).unwrap();
+            });
+        }
+    });
+    let kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(kept["revocations"].as_array().unwrap().len(), 8);
+}
+
+#[test]
+fn an_older_build_keeps_what_it_does_not_know() {
+    let keys = TestKeys::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("toolchain.json");
+    let held = signed_as("manifest", manifest_body(1, &[]), SIGNING_NEXT);
+    Cache::update(&path, |c| c.take_manifest(held.clone(), &keys.get(), NOW).unwrap()).unwrap();
+    let mut kept: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    kept["later"] = json!({ "a": 1 });
+    kept["manifest"]["later"] = json!(2);
+    kept["manifest_seen"]["s2"]["later"] = json!(3);
+    std::fs::write(&path, kept.to_string()).unwrap();
+
+    // A build that does not know `s2` yet, told of another key's revocation.
+    let older = Keys { signing: &keys.signing[..1], ..keys.get() };
+    Cache::update(&path, |c| c.take_revocation(revocation(&["t1"], RECOVERY), &older).unwrap()).unwrap();
+    // And a build that does, fetching the file it already holds.
+    Cache::update(&path, |c| c.take_manifest(held.clone(), &keys.get(), NOW).unwrap()).unwrap();
+
+    let after: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after["later"], json!({ "a": 1 }));
+    assert_eq!(after["manifest"]["later"], json!(2));
+    assert_eq!(after["manifest_seen"]["s2"]["later"], json!(3));
+}
+
+#[test]
+fn a_key_this_build_no_longer_lists_sets_no_floor() {
+    let keys = TestKeys::new();
+    let (_dir, mut cache) = empty_cache();
+    cache.take_manifest(manifest(u64::MAX, &[]), &keys.get(), NOW).unwrap();
+
+    // The next build drops `s1`, with no revocation.
+    let next = Keys { signing: &keys.signing[1..], ..keys.get() };
+    let honest = signed_as("manifest", manifest_body(2, &[]), SIGNING_NEXT);
+    assert_eq!(cache.take_manifest(honest, &next, NOW), Ok(()));
 }
 
 #[test]
@@ -274,12 +347,13 @@ fn a_recovery_key_cannot_be_revoked() {
 
 /// Serves `files` by name, counting what is asked for.
 async fn refresh_from(cache: &mut Cache, keys: &Keys<'_>, files: &HashMap<String, String>, asked: &Cell<usize>) {
-    refresh(cache, keys, NOW, |name, _max| {
+    let fetched = download(keys, |name, _max| {
         asked.set(asked.get() + 1);
         let answer = files.get(&name).map(|s| s.clone().into_bytes()).ok_or_else(|| "404".to_string());
         async move { answer }
     })
     .await;
+    take(cache, keys, NOW, fetched);
 }
 
 fn served(kind: &str, signed: &Signed) -> HashMap<String, String> {

@@ -51,6 +51,15 @@ pub struct Signed {
     pub envelope: String,
     pub signatures: String,
     pub body: String,
+    /// What a newer build kept beside the three.
+    #[serde(flatten)]
+    pub more: serde_json::Map<String, serde_json::Value>,
+}
+
+impl Signed {
+    pub(super) fn same_file(&self, other: &Signed) -> bool {
+        (&self.envelope, &self.signatures, &self.body) == (&other.envelope, &other.signatures, &other.body)
+    }
 }
 
 /// Why a file was not taken.

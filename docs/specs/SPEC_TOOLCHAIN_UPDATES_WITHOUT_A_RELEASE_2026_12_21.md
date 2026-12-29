@@ -1,6 +1,6 @@
 # Spec: the Toolchain keeps models and provider tools current without a new release
 
-Status: approved for building. No code yet. Author: Hollis, 2026-12-21. AgentA, 2026-12-25: added section 3.7 (seven cases
+Status: approved for building. Step 1 is built (nothing is published and no key is listed). Author: Hollis, 2026-12-21. AgentA, 2026-12-25: added section 3.7 (seven cases
 that decide whether moving a CLI version is safe), corrected section 2, and reordered section 5.
 
 ## 1. What this is for

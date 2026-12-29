@@ -6,20 +6,28 @@
 //! The rules that need memory live here: a sequence never goes back, a withdrawn version stays withdrawn, and a revoked
 //! key's files stop counting, including what they withdrew and the sequences they claimed (so a stolen key cannot shut out
 //! later honest files).
+//!
+//! One file serves every AgentMux version and channel on the computer, so what it remembers outlives an upgrade. Several
+//! can run at once, older ones included: every write goes through [`Cache::update`], and a build keeps what it does not
+//! know.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::verify::{self, Kind, Manifest, Refused, Signed};
-use super::Keys;
+use super::{Key, Keys};
 
 /// The highest sequence taken from one key, and the content it came with.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Seen {
     sequence: u64,
     sha256: String,
+    /// What a newer build kept here.
+    #[serde(flatten)]
+    more: Map<String, Value>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -36,6 +44,9 @@ struct Stored {
     /// Withdrawn versions by provider, by the key that withdrew them.
     #[serde(default)]
     withdrawn: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+    /// What a newer build kept here.
+    #[serde(flatten)]
+    more: Map<String, Value>,
 }
 
 /// The manifest in force.
@@ -49,23 +60,44 @@ pub struct View {
 pub struct Cache {
     path: PathBuf,
     stored: Stored,
-    /// The file is there and could not be read, so it is not written over: it may hold withdrawals and revocations.
+    /// The file is there and could not be read, or is not a shape this build reads, so it is not written over: it may
+    /// hold withdrawals and revocations.
     unread: bool,
 }
 
 impl Cache {
     /// What `path` holds. A file that is missing, unreadable or not this shape is an empty cache: the build's baseline.
+    /// Only a missing one is ever written.
     pub fn load(path: &Path) -> Cache {
         Cache::from_read(path, std::fs::read(path))
     }
 
     pub(super) fn from_read(path: &Path, read: std::io::Result<Vec<u8>>) -> Cache {
-        let unread = read.as_ref().is_err_and(|e| e.kind() != std::io::ErrorKind::NotFound);
-        let stored = read.ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let (stored, unread) = match read {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(stored) => (stored, false),
+                Err(_) => (Stored::default(), true),
+            },
+            Err(e) => (Stored::default(), e.kind() != std::io::ErrorKind::NotFound),
+        };
         Cache { path: path.to_path_buf(), stored, unread }
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    /// Loads what `path` holds, lets `change` at it and writes it back while other AgentMux processes wait, so none
+    /// writes back a copy read before another's write.
+    pub fn update(path: &Path, change: impl FnOnce(&mut Cache)) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let mut options = std::fs::OpenOptions::new();
+        let lock = options.read(true).write(true).create(true).truncate(false).open(path.with_extension("lock"))?;
+        crate::registry::lock_exclusive(&lock)?;
+        let mut cache = Cache::load(path);
+        change(&mut cache);
+        cache.save()
+    }
+
+    pub(super) fn save(&self) -> std::io::Result<()> {
         if self.unread {
             return Err(std::io::Error::other("the file could not be read, so it is left as it is"));
         }
@@ -93,7 +125,7 @@ impl Cache {
     pub fn take_revocation(&mut self, signed: Signed, keys: &Keys<'_>) -> Result<(), Refused> {
         verify::signer(&signed, Kind::Revocation, keys, &BTreeSet::new())?;
         verify::revocation(&signed.body)?;
-        if !self.stored.revocations.contains(&signed) {
+        if !self.stored.revocations.iter().any(|held| held.same_file(&signed)) {
             self.stored.revocations.push(signed);
         }
         let revoked = self.revoked(keys);
@@ -101,8 +133,13 @@ impl Cache {
         stored.manifest_seen.retain(|id, _| !revoked.contains(id));
         stored.status_seen.retain(|id, _| !revoked.contains(id));
         stored.withdrawn.retain(|id, _| !revoked.contains(id));
+        // A file signed by a key this build does not know is a newer build's: only a revoked key's goes.
+        let none = BTreeSet::new();
         for (held, kind) in [(&mut stored.manifest, Kind::Manifest), (&mut stored.status, Kind::Status)] {
-            if held.as_ref().is_some_and(|s| verify::signer(s, kind, keys, &revoked).is_err()) {
+            let by_a_revoked_key = |s: &Signed| {
+                verify::signer(s, kind, keys, &none).is_ok() && verify::signer(s, kind, keys, &revoked).is_err()
+            };
+            if held.as_ref().is_some_and(by_a_revoked_key) {
                 *held = None;
             }
         }
@@ -111,30 +148,33 @@ impl Cache {
 
     /// Takes a fetched manifest on a computer that says it is `now`.
     pub fn take_manifest(&mut self, signed: Signed, keys: &Keys<'_>, now: i64) -> Result<(), Refused> {
-        let by = verify::signer(&signed, Kind::Manifest, keys, &self.revoked(keys))?;
+        let revoked = self.revoked(keys);
+        let by = verify::signer(&signed, Kind::Manifest, keys, &revoked)?;
         let manifest = verify::manifest(&signed.body, Some(now))?;
         let sha256 = verify::body_hash(&signed);
-        advance(&mut self.stored.manifest_seen, by, manifest.sequence, sha256)?;
+        advance(&mut self.stored.manifest_seen, keys.signing, &revoked, by, manifest.sequence, sha256)?;
         for (provider, entry) in &manifest.providers {
             let gone = entry.versions.iter().filter(|v| v.status == verify::VersionStatus::Withdrawn);
             self.withdraw(by, provider, gone.map(|v| v.version.clone()));
         }
-        self.stored.manifest = Some(signed);
+        hold(&mut self.stored.manifest, signed);
         Ok(())
     }
 
     /// Takes a fetched status file for the manifest held.
     pub fn take_status(&mut self, signed: Signed, keys: &Keys<'_>, now: i64) -> Result<(), Refused> {
-        let by = verify::signer(&signed, Kind::Status, keys, &self.revoked(keys))?;
+        let revoked = self.revoked(keys);
+        let by = verify::signer(&signed, Kind::Status, keys, &revoked)?;
         let status = verify::status(&signed.body, Some(now))?;
         if self.stored.manifest.as_ref().map(verify::body_hash) != Some(status.manifest_sha256) {
             return Err(Refused::OtherManifest);
         }
-        advance(&mut self.stored.status_seen, by, status.sequence, verify::body_hash(&signed))?;
+        let sha256 = verify::body_hash(&signed);
+        advance(&mut self.stored.status_seen, keys.status, &revoked, by, status.sequence, sha256)?;
         for (provider, versions) in status.withdrawn {
             self.withdraw(by, &provider, versions.into_iter());
         }
-        self.stored.status = Some(signed);
+        hold(&mut self.stored.status, signed);
         Ok(())
     }
 
@@ -170,15 +210,36 @@ impl Cache {
     }
 }
 
-/// Records `sequence` for the key `by`, refusing one that goes back. The floor is the highest any trusted key has
-/// reached, so the files of a key being rotated out cannot bring an older list back.
-fn advance(seen: &mut BTreeMap<String, Seen>, by: &str, sequence: u64, sha256: String) -> Result<(), Refused> {
-    if let Some(highest) = seen.values().max_by_key(|s| s.sequence) {
+/// Keeps `signed` in `held`, unless it is there already, with whatever a newer build kept beside it.
+fn hold(held: &mut Option<Signed>, signed: Signed) {
+    if !held.as_ref().is_some_and(|h| h.same_file(&signed)) {
+        *held = Some(signed);
+    }
+}
+
+/// Records `sequence` for the key `by`, refusing one that goes back. The floor is the highest reached by any key this
+/// build lists and has not revoked, so the files of a key being rotated out cannot bring an older list back, and a key
+/// no longer listed cannot shut honest files out.
+fn advance(
+    seen: &mut BTreeMap<String, Seen>,
+    listed: &[Key],
+    revoked: &BTreeSet<String>,
+    by: &str,
+    sequence: u64,
+    sha256: String,
+) -> Result<(), Refused> {
+    let counted = seen.iter().filter(|(id, _)| !revoked.contains(*id) && listed.iter().any(|k| k.id == id.as_str()));
+    if let Some((_, highest)) = counted.max_by_key(|(_, s)| s.sequence) {
         let same_file = sequence == highest.sequence && sha256 == highest.sha256;
         if sequence < highest.sequence || (sequence == highest.sequence && !same_file) {
             return Err(Refused::Older);
         }
     }
-    seen.insert(by.to_string(), Seen { sequence, sha256 });
+    match seen.get_mut(by) {
+        Some(own) => (own.sequence, own.sha256) = (sequence, sha256),
+        None => {
+            seen.insert(by.to_string(), Seen { sequence, sha256, more: Map::new() });
+        }
+    }
     Ok(())
 }
