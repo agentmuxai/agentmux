@@ -245,6 +245,8 @@ export interface UseAgentCommands {
     recallLatestQueued: () => Recalled | Promise<Recalled | null> | null;
     /** True when there are queued-while-busy messages awaiting delivery. */
     hasHeldMessages: () => boolean;
+    /** The pane knows the agent is signed out: a message sent now would be refused. */
+    signedOut: () => boolean;
     /** Return to the agent picker by clearing the agent-identity meta keys. */
     back: () => Promise<void>;
     /**
@@ -333,6 +335,7 @@ export function useAgentCommands(opts: UseAgentCommandsOptions): UseAgentCommand
         recallLatestHeld: () => recallLatestHeld(opts, s),
         recallLatestQueued: () => recallLatestHeld(opts, s) ?? recallLatestWaiting(waitingRecall(opts, s)),
         hasHeldMessages: () => s.heldQueue.length > 0,
+        signedOut: () => opts.canRetry() || opts.loginWaiting() || !!isAuthFailure(paneSnapshot(opts.blockId)?.failure),
         back: () => back(opts),
         stopAgent: () => stopAgent(opts),
         stopRetrying: () => stopRetrying(opts),
@@ -1278,6 +1281,8 @@ function rejectHeldItem(opts: UseAgentCommandsOptions, s: CommandsState, item: H
         });
     }
     keepUnsent(opts, s, item.id, item.text, s.resendMessages.has(item.id));
+    // The person saw it queued: back to the box, as the sign-in panel over the row offers no message.
+    if (!s.systemMessages.has(item.id)) void restoreRefusedSend(opts.blockId);
     s.attachmentsByMessage.delete(item.id);
     s.systemMessages.delete(item.id);
     opts.model.dispatchPane({ type: "PendingMessageRejected", id: item.id });

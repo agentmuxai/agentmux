@@ -190,6 +190,12 @@ export function handleSend(c: ComposerCtx): boolean {
         c.showSendHint(t("composerActions.waitingConversation"));
         return false;
     }
+    // Held before anything is cleared: the words stay in the box, so nothing has to be kept and given back.
+    const held = c.props.sendHeld?.(message);
+    if (held) {
+        c.showSendHint(held);
+        return false;
+    }
     if (!c.props.onSendMessage) return false;
     // agent-submit span (SPEC_INPUT_RESPONSIVENESS §7.1) includes the synchronous onSendMessage cost.
     markStart("agent-submit");

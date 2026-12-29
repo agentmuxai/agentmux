@@ -1527,6 +1527,7 @@
     "agentSeatPanel.cleared": "Seat cleared.",
     "attachTarget.openFailed": "Couldn't open {{name}}",
     "composerActions.waitingAttachments": "Waiting for {{n}} {{noun}} to finish processing",
+    "composerActions.signedOut": "Not sent: this agent is signed out. Your message stays here until you sign in.",
     "composerActions.waitingConversation": "Waiting for the conversation to load",
     "myAgentsRow.duplicate": "Duplicate",
     "myAgentsRow.viewHistory": "View History",
