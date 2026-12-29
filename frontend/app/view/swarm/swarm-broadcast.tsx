@@ -12,7 +12,7 @@ import { t } from "@/app/i18n/i18n";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { registerRecycleBlocker } from "@/app/store/recycle-blockers";
-import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
+import { registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
 import type { SwarmAgents } from "./swarm-agent-list";
 import { gapSummary, localFleetTargets, partitionTargets, remoteFleetTargets } from "./swarm-fleet-targets";
 import type { SwarmViewModel } from "./swarm-model";
@@ -64,19 +64,25 @@ export function followBroadcastProgress(id: string, set: (p: BroadcastProgress |
 interface BroadcastState {
     draft: Accessor<string>;
     setDraft: Setter<string>;
-    /** Lets the window recycle again: the pane is closing. */
+    /** Lets the window recycle again and the pane go without asking: the pane is closing. */
     end: () => void;
 }
 
 const states = new WeakMap<object, BroadcastState>();
 
 /** The draft of one Swarm pane, created on first use and kept for its life. */
-function broadcastStateOf(model: object): BroadcastState {
+function broadcastStateOf(model: SwarmViewModel): BroadcastState {
     let state = states.get(model);
     if (!state) {
         const [draft, setDraft] = createSignal("");
         // A window reload would lose what is typed, whether or not the box is on screen.
-        const end = registerRecycleBlocker(() => (draft().trim() ? "a broadcast is typed but not sent" : null));
+        const endBlocker = registerRecycleBlocker(() => (draft().trim() ? "a broadcast is typed but not sent" : null));
+        // Asked about before the pane goes, from here and not from the box: Atlas takes its box down with the selection.
+        const stopHolding = registerUnsavedHolder(model.blockId, () => (draft().trim() ? t("unsaved.broadcast") : null));
+        const end = () => {
+            endBlocker();
+            stopHolding();
+        };
         state = { draft, setDraft, end };
         states.set(model, state);
     }
@@ -234,7 +240,7 @@ export function BroadcastDock(props: { model: SwarmViewModel; agents: Pick<Swarm
             : t("swarm.broadcast.tip", { who: agentsOf(recipients()), newlineKey: keyLabel("shift+Enter") });
 
     return (
-        <div ref={holdUnsaved(() => (state.draft().trim() ? t("unsaved.broadcast") : null))} class="swarm-broadcast-dock" data-operator-only="">
+        <div class="swarm-broadcast-dock" data-operator-only="">
             <TextArea
                 class="swarm-broadcast-input"
                 ref={watch}

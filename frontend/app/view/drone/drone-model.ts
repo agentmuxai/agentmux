@@ -493,7 +493,14 @@ export class DroneViewModel {
     private base: { content: string } | null = null;
     // The draft as it was last loaded, started or saved here: what "unsaved edits" is measured against. Unlike `base` a new
     // drone has one too.
-    private kept = droneContent(BLANK_DRONE());
+    // Signals, as is the open form below: whoever says the drone is unsaved (the window's record) hears of each change.
+    private _kept = createSignal(droneContent(BLANK_DRONE()));
+    private get kept(): string {
+        return this._kept[0]();
+    }
+    private set kept(content: string) {
+        this._kept[1](content);
+    }
     private pendingLeave: ((leave: boolean) => void) | null = null;
     private _leaving = createSignal(false);
     /** True while the pane asks what to do with unsaved edits before it leaves the draft. */
@@ -618,7 +625,13 @@ export class DroneViewModel {
     }
 
     /** The open trigger form, whose typing is not in the draft until it is committed. */
-    private openForm: OpenTriggerForm | null = null;
+    private _openForm = createSignal<OpenTriggerForm | null>(null);
+    private get openForm(): OpenTriggerForm | null {
+        return this._openForm[0]();
+    }
+    private set openForm(form: OpenTriggerForm | null) {
+        this._openForm[1](() => form);
+    }
 
     /** The open trigger form says what it holds; the answer undoes it when the form closes. */
     watchTriggerForm(form: OpenTriggerForm): () => void {
