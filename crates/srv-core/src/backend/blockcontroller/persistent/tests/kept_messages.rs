@@ -13,6 +13,7 @@ use crate::backend::obj::Block;
 /// - "die": ends in the middle of its turn 200 ms after the second message. "begin": so too, but says first that it began with that.
 /// - "end": its turn ends 400 ms after the second message.
 ///
+/// An interrupt ends the running command: it logs "interrupt" and begins with what waits, as Claude Code does.
 /// It leaves 800 ms after its stdin is closed.
 /// Started with "mute" it writes nothing. Started with `--resume gone` it says on stderr that there is no such conversation, and ends.
 const STUB: &str = r#"
@@ -26,6 +27,10 @@ if (!starting) out({ type: "system", subtype: "init", session_id: "s1" });
 let first = "", uuids = [];
 rl.on("line", (line) => {
   let m; try { m = JSON.parse(line); } catch { return; }
+  if (m.type === "control_request" && m.request.subtype === "interrupt") {
+    fs.appendFileSync(log, "interrupt\n"); uuids.slice(1).forEach((u) => life(u, "started"));
+    out({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "s1" });
+  }
   if (m.type !== "user") return;
   const text = m.message.content.split("\n").pop();
   if (process.argv.includes("gone")) return;
@@ -144,14 +149,43 @@ async fn shut_down_gives_back_what_the_process_had_not_begun_with_once_and_in_it
     assert!(p.c.typed_left_by_process().await.is_empty() && p.c.take_typed().is_empty(), "once");
 }
 
-/// The process says so only while it leaves: a message in the conversation is not given back as well.
+/// An interrupt, or a closed input, frees it to begin with what waits, and it would be ended in the middle of that: with words
+/// of the person's waiting it is ended at once, and they are all in the box.
 #[tokio::test(flavor = "multi_thread")]
-async fn shut_down_does_not_give_back_what_the_process_began_with_at_the_last_moment() {
+async fn shut_down_does_not_let_the_process_begin_with_what_is_going_back() {
+    for first in ["work", "late"] {
+        let p = Pane::new();
+        p.given(&[first]).await;
+        p.given(&[first, "second"]).await;
+        p.given(&[first, "second", "third"]).await;
+        assert_eq!(p.shut_down().await, ["second", "third"], "{first}");
+        assert_eq!(p.heard(), [first, "second", "third"], "not interrupted");
+    }
+}
+
+/// With nothing of the person's waiting the running turn is interrupted, as before.
+#[tokio::test(flavor = "multi_thread")]
+async fn shut_down_interrupts_a_turn_that_nothing_waits_behind() {
+    let p = Pane::new();
+    p.given(&["work"]).await;
+    assert!(p.shut_down().await.is_empty());
+    assert_eq!(p.heard(), ["work", "interrupt"]);
+}
+
+/// The same for a new model: what waits goes to the next process, not to one that is about to be ended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_model_does_not_let_the_old_process_begin_with_what_waits() {
     let p = Pane::new();
     p.given(&["late"]).await;
     p.given(&["late", "second"]).await;
-    p.given(&["late", "second", "third"]).await;
-    assert_eq!(p.shut_down().await, ["third"]);
+    {
+        let mut inner = p.c.inner.lock().unwrap();
+        inner.restart_pending = true;
+        inner.config_restart_generation = Some(inner.spawn_generation);
+    }
+    p.c.stop_for_config_restart();
+    p.gone().await;
+    assert_eq!(p.heard_after("third", 4).await, ["late", "second", "second", "third"]);
 }
 
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.
