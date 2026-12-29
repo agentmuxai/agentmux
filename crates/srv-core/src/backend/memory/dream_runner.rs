@@ -592,6 +592,7 @@ where
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
     let mut unreadable: Option<String> = None;
+    let mut read = false;
     if !clean.is_empty() {
         let prompt = dream_check::build(id, &clean, &built.included, omitted);
         match (checker.call)(prompt.text.clone()).await {
@@ -599,15 +600,16 @@ where
                 if let Some(spent) = &e.spent {
                     add_usage(store, id, spent)?;
                 }
-                unreadable = Some(format!("check failed: {}", e.reason));
+                unreadable = Some(format!("{}: {}", verdict::CHECK_FAILED, e.reason));
             }
             Ok(answer) => {
                 add_usage(store, id, &answer)?;
                 let decided = dream_check::parse(&answer.text, &prompt.expected).and_then(|verdicts| {
+                    read = true;
                     dream_check::decide(&built.included, omitted, clean.clone(), &verdicts).map(|d| (verdicts, d))
                 });
                 match decided {
-                    Err(why) => unreadable = Some(format!("check failed: {why}")),
+                    Err(why) => unreadable = Some(format!("{}: {why}", verdict::CHECK_FAILED)),
                     Ok((verdicts, (kept, refused))) => {
                         let problems_of = |op_id: &str| verdicts.iter().find(|v| v.op_id == op_id).map(problems_json).unwrap_or_else(|| "[]".into());
                         for o in &clean {
@@ -639,7 +641,12 @@ where
         return Ok(End::Ready { ops: all.len(), dropped });
     }
     if approved == 0 {
-        let why = unreadable.unwrap_or_else(|| "no operation passed the checks".to_string());
+        // Only a pass nobody judged says "check failed" itself: it is one that did not read the memory (`Dream::check_failed`).
+        let why = match unreadable {
+            Some(why) if read => format!("no operation passed the checks ({why})"),
+            Some(why) => why,
+            None => "no operation passed the checks".to_string(),
+        };
         move_from_checking(store, id, state::REFUSED, &why, clock.stamp())?;
         return Ok(End::Refused(why));
     }

@@ -630,6 +630,33 @@ async fn two_models_of_one_maker_hold_the_pass_before_anything_is_sent() {
 }
 
 #[tokio::test]
+async fn only_a_pass_whose_checker_could_not_be_read_is_marked_as_one_nobody_judged() {
+    let mut fs = files();
+    for n in [1, 2] {
+        fs.push(MemoryFile { name: format!("MEMORY__conflict_{n}.md"), hash: format!("i{n}"), text: "- [Old](old.md)\n".into() });
+    }
+    fs.push(MemoryFile { name: "old.md".into(), hash: "h7".into(), text: "An old note.\n".into() });
+    // Approved without the rewrite that keeps the entry, the two removals lose it together: the rules refuse what is left.
+    let ops = json!([
+        { "op": "rewrite", "file": "MEMORY.md", "new_text": "- [Tests](tests.md)\n- [Old](old.md)\n", "reason": "one index",
+          "evidence": [{ "source": "MEMORY.md", "quote": "- [Tests](tests.md)" }] },
+        { "op": "remove", "file": "MEMORY__conflict_1.md", "reason": "covered" },
+        { "op": "remove", "file": "MEMORY__conflict_2.md", "reason": "covered" },
+    ]);
+    let read = verdicts(&[("MEMORY.md", "reject"), ("MEMORY__conflict_1.md", "approve"), ("MEMORY__conflict_2.md", "approve")]);
+    for (said_by_checker, unjudged) in [("I think this is fine".to_string(), true), (read, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let checker = second(true, |_p| async { Ok(said(said_by_checker)) });
+        let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops.clone())) }, Some(checker)).await.unwrap();
+        assert!(matches!(end, End::Refused(_)), "{end:?}");
+        let d = s.dream_get("d1").unwrap().unwrap();
+        assert_eq!(d.check_failed(), unjudged, "{}", d.error);
+    }
+}
+
+#[tokio::test]
 async fn an_empty_autonomous_proposal_is_applied_with_nothing_to_change_and_no_check() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);

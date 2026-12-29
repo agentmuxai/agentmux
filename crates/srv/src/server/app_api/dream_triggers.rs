@@ -52,12 +52,10 @@ pub(crate) fn local_time(ms: i64) -> LocalTime {
 }
 
 /// The passes of an agent that read its memory and ended: what "since the last pass" counts from. A held or failed pass read
-/// nothing to the end, and a queued one has not started.
+/// nothing to the end, a queued one has not started, and one whose checker could not be reached or read (`Dream::check_failed`)
+/// is tried again: nobody judged what it proposed.
 fn read_the_memory(d: &Dream) -> bool {
-    matches!(
-        d.state.as_str(),
-        dstate::READY | dstate::APPLIED | dstate::PARTLY | dstate::REFUSED | dstate::REJECTED | dstate::REVERTED
-    )
+    READ_STATES.contains(&d.state.as_str()) && !d.check_failed()
 }
 
 const READ_STATES: [&str; 6] = [dstate::READY, dstate::APPLIED, dstate::PARTLY, dstate::REFUSED, dstate::REJECTED, dstate::REVERTED];

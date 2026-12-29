@@ -185,6 +185,8 @@ pub mod verdict {
     pub const BY_FLAG: &str = "flag";
     pub const BY_CHECKER: &str = "checker";
     pub const BY_RULE: &str = "rule";
+    /// How the reason begins when the second check could not be made or read: nobody judged the operations.
+    pub const CHECK_FAILED: &str = "check failed";
 }
 
 /// A file operation a dream proposes (§2.5).
@@ -225,6 +227,11 @@ pub struct Dream {
 }
 
 impl Dream {
+    /// The pass was refused because its second check could not be made or read, not for what it proposed.
+    pub fn check_failed(&self) -> bool {
+        self.state == state::REFUSED && self.error.starts_with(verdict::CHECK_FAILED)
+    }
+
     /// A queued dream with nothing read yet.
     pub fn queued(
         id: &str,
@@ -444,16 +451,18 @@ impl Store {
     }
 
     /// The pass of `agent_id` that read its memory last: of the dreams in one of `states`, the one that started latest (a pass
-    /// that never started falls back to its end, then its creation). Asked of the record directly, so newer held or failed
-    /// dreams cannot push it out of a page of the newest few.
+    /// that never started falls back to its end, then its creation). One whose check failed (`Dream::check_failed`) is passed
+    /// over: what it read came to nothing. Asked of the record directly, so newer held or failed dreams cannot push it out of
+    /// a page of the newest few.
     pub fn dream_last_read(&self, memory_kind: &str, agent_id: &str, states: &[&str]) -> Result<Option<Dream>, StoreError> {
-        let marks = (0..states.len()).map(|i| format!("?{}", i + 3)).collect::<Vec<_>>().join(",");
+        let marks = (0..states.len()).map(|i| format!("?{}", i + 5)).collect::<Vec<_>>().join(",");
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(&format!(
             "SELECT {DREAM_COLS} FROM db_dreams WHERE memory_kind = ?1 AND agent_id = ?2 AND state IN ({marks})
+               AND NOT (state = ?3 AND instr(error, ?4) = 1)
              ORDER BY COALESCE(started_at_ms, ended_at_ms, created_at_ms) DESC, id DESC LIMIT 1"
         ))?;
-        let args = std::iter::once(memory_kind).chain(std::iter::once(agent_id)).chain(states.iter().copied());
+        let args = [memory_kind, agent_id, state::REFUSED, verdict::CHECK_FAILED].into_iter().chain(states.iter().copied());
         Ok(stmt.query_row(rusqlite::params_from_iter(args), dream_from).optional()?)
     }
 

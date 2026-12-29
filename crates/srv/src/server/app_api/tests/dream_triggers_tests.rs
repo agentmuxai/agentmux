@@ -175,6 +175,40 @@ async fn a_held_or_failed_pass_read_nothing_so_the_memory_is_still_changed() {
     assert!(memory_changed(&state, "a-held").unwrap());
 }
 
+/// A pass that started and ended at `at` and was refused for `why`.
+fn refused(state: &AppState, id: &str, kind: &str, agent: &str, why: &str, at: i64) {
+    state.id_store.dream_insert(&Dream::queued(id, kind, agent, trigger::NIGHTLY, at)).unwrap();
+    for (from, to, detail) in [(dstate::QUEUED, dstate::RUNNING, ""), (dstate::RUNNING, dstate::CHECKING, ""), (dstate::CHECKING, dstate::REFUSED, why)] {
+        assert!(state.id_store.dream_move(id, from, to, detail, "auto", at).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_pass_whose_checker_could_not_be_read_is_tried_again_and_one_the_checker_refused_is_not() {
+    let state = crate::server::tests::test_state();
+    let (_a, _b) = (agent_with_memory(&state, "a-timeout"), agent_with_memory(&state, "a-no"));
+    let at = i64::MAX / 2;
+    refused(&state, "p-timeout", memory_kind::PERSONAL, "a-timeout", "check failed: timeout", at);
+    refused(&state, "p-no", memory_kind::PERSONAL, "a-no", "no operation passed the checks", at);
+    assert!(memory_changed(&state, "a-timeout").unwrap(), "nobody judged what the pass proposed");
+    assert!(!memory_changed(&state, "a-no").unwrap(), "the checker read it and said no");
+    // The pass before it still counts: over the same notes there is nothing new.
+    passed(&state, "p-before", "a-timeout", trigger::PERSON, 1, at - 10);
+    assert!(!memory_changed(&state, "a-timeout").unwrap());
+}
+
+#[tokio::test]
+async fn global_memory_is_tidied_again_after_a_pass_whose_checker_could_not_be_read() {
+    let state = crate::server::tests::test_state();
+    put_global(&state, "g1", "Rules", 10);
+    refused(&state, "g-no", memory_kind::GLOBAL, GLOBAL_ID, "no operation passed the checks", 20);
+    assert!(!global_changed(&state, &global_passes(&state)).unwrap());
+    let state = crate::server::tests::test_state();
+    put_global(&state, "g1", "Rules", 10);
+    refused(&state, "g-timeout", memory_kind::GLOBAL, GLOBAL_ID, "check failed: timeout", 20);
+    assert!(global_changed(&state, &global_passes(&state)).unwrap());
+}
+
 #[tokio::test]
 async fn the_last_pass_that_read_the_memory_is_found_behind_newer_held_dreams() {
     let state = crate::server::tests::test_state();

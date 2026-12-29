@@ -17,9 +17,6 @@ use crate::backend::storage::store::Store;
 /// The checker model the five-proposal lab measured: it counts as having passed until a result says otherwise.
 const MEASURED_CHECKER: &str = super::dream_run::BEDROCK_CHECKER;
 
-/// How the second check words a refusal for an unreadable or unreachable checker (`dream_runner`).
-const CHECK_FAILED: &str = "check failed";
-
 /// The key a model's trust is kept under: (`harness` or `route`, the harness or route, the model).
 pub(crate) type Key = (&'static str, String, String);
 
@@ -77,7 +74,7 @@ pub(crate) fn checker_lab(store: &Store, route: &str, model: &str) -> bool {
 fn ruled_on(c: &OpCheck) -> bool {
     match c.outcome.as_str() {
         verdict::APPROVED => true,
-        verdict::REFUSED => c.by == verdict::BY_RULE || (c.by == verdict::BY_CHECKER && !c.why.starts_with(CHECK_FAILED)),
+        verdict::REFUSED => c.by == verdict::BY_RULE || (c.by == verdict::BY_CHECKER && !c.why.starts_with(verdict::CHECK_FAILED)),
         _ => false,
     }
 }
