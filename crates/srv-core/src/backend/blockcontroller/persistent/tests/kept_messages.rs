@@ -14,6 +14,7 @@ use crate::backend::obj::Block;
 /// - "end": its turn ends 400 ms after the second message, and it begins with that one right after, in the same write, as Claude
 ///   Code does. "end2": so with two, after the third. "end-tool": and calls a tool. "end-begun": it says that it began before
 ///   its turn ends.
+/// - "hold": its turn ends 100 ms after the second message, and it says nothing of that one.
 ///
 /// An interrupt ends the running command: it logs "interrupt" and begins with what waits, as Claude Code does.
 /// It leaves 800 ms after its stdin is closed.
@@ -43,6 +44,7 @@ rl.on("line", (line) => {
   if (uuids.length !== (first === "end2" ? 3 : 2)) return;
   if (first === "begin") life(m.uuid, "started");
   if (first === "die" || first === "begin") setTimeout(() => process.exit(3), 200);
+  if (first === "hold") setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" }), 100);
   if (first.startsWith("end")) setTimeout(() => {
     const line = (o) => JSON.stringify(o) + "\n";
     const began = uuids.slice(1).map((u) => line({ type: "command_lifecycle", command_uuid: u, state: "started" })).join("");
@@ -194,6 +196,28 @@ async fn a_new_model_does_not_let_the_old_process_begin_with_what_waits() {
     p.c.stop_for_config_restart();
     p.gone().await;
     assert_eq!(p.heard_after("third", 4).await, ["late", "second", "second", "third"]);
+}
+
+/// Between an answer and its start on what waits the pane reads as idle, and a forced restart would replace the controller,
+/// with what it holds: with anything held the process is restarted in this one instead. With nothing held it is replaced.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restart_between_turns_keeps_what_the_process_still_holds() {
+    for (first, queued_too, kept) in [("hold", false, true), ("end-begun", true, true), ("end-begun", false, false)] {
+        let p = Pane::new();
+        p.given(&[first]).await;
+        p.type_in("second");
+        until("the turn to end", || !p.c.health_monitor.is_active_turn()).await;
+        if queued_too {
+            queue(&p.c, "queued");
+        }
+        assert_eq!(p.c.request_restart_when_idle(), kept, "{first} {queued_too}");
+        if !kept {
+            continue;
+        }
+        p.gone().await;
+        let next = if queued_too { "queued" } else { "second" };
+        assert_eq!(p.heard_after("third", 4).await, [first, "second", next, "third"], "{first}");
+    }
 }
 
 /// It claims the next start while the old process leaves, and that one ends before the new one is there.
