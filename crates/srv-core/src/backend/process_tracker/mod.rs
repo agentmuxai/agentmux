@@ -30,6 +30,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 pub mod ancestry;
+#[cfg_attr(not(windows), allow(dead_code))] // Only the Job Object leaves anything behind.
+pub mod keep;
 pub mod memory_limit;
 pub mod registry;
 
@@ -291,6 +293,13 @@ pub trait TrackerHandle: Send + Sync {
     /// samples. `None` where the platform keeps no such account.
     fn cpu_time_ns(&self) -> Option<u64> {
         None
+    }
+
+    /// The pane closing is a terminal the person opened: the programs with windows started from it, and what those
+    /// started, go on when this tracker is dropped, and the rest is ended now ([`keep`]). Only a Job Object holds a
+    /// person's terminal, so elsewhere there is nothing to do. Returns the processes left.
+    fn leave_programs_with_windows(&self) -> Vec<u32> {
+        Vec::new()
     }
 
     /// Where a child about to be spawned joins the tree before it execs

@@ -6,6 +6,7 @@
 import { Show, type Accessor, type JSX } from "solid-js";
 
 import { AsciiSpinner } from "@/app/element/AsciiSpinner";
+import { useAgentDormant } from "../agent-dormancy";
 import { Tooltip } from "@/app/element/tooltip";
 import { Button } from "@/app/element/ui/Button";
 import type { RowMetrics } from "./working-row-metrics";
@@ -69,12 +70,13 @@ export function LiveLine(props: {
 }): JSX.Element {
     const { s, metrics, summary } = props;
     const row = s.props;
+    const dormant = useAgentDormant();
     return (
         <span
             class="agent-working-row agent-working-row--loading"
             classList={{ "is-settling": !row.loading && props.settling(), "is-signing-in": summary.showCancelLogin() }}
         >
-            <AsciiSpinner />
+            <AsciiSpinner paused={dormant} />
             <span class="agent-working-row-left">
                 <span class="agent-working-row-primary">{props.leftText().slice(0, s.revealed())}</span>
             </span>

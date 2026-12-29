@@ -13,11 +13,12 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
+import { answeredInTime } from "@/app/util/press-answer";
 import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
-import { answerUse, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
+import { answerUse, denyLostLine, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
 // The question's styles, loaded with it: a card in an agent's pane is drawn
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -308,8 +309,11 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
     });
     const decide = async (decision: UseDecision) => {
         setBusy(true);
+        setError(null);
         try {
-            await answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
+            const sent = answerUse(u.id, decision, u.needs_value && decision !== "deny" ? { value: typed(), save: save() } : undefined, u.choices?.length && decision !== "deny" ? card() : undefined, u.import?.share && decision !== "deny" ? share() : undefined);
+            // Only a Deny races the countdown; the host would wait for a hung srv longer than it lasts.
+            await (decision === "deny" ? answeredInTime(sent) : sent);
             // The typed value doesn't outlive the answer.
             setTyped("");
             setAnswered(true);
@@ -321,7 +325,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(message);
+            setError(decision === "deny" ? denyLostLine(e, u.goes_ahead) : message);
             setBusy(false);
         }
     };
@@ -495,13 +499,14 @@ export function UseQuestion(props: { use: UseRequest; answer: UseAnswerState; Bo
                 </Show>
                 <p class="warden-manager-dim">{promptNote(u)}</p>
                 <Show when={alwaysNote(u)}>{(note) => <p class="warden-manager-dim">{note()}</p>}</Show>
+            </props.Body>
+            <props.Actions>
+                {/* With the buttons, which stay on screen: at the end of the text above it would be out of sight in a pane. */}
                 <Show when={a.error()}>
-                    <div class="warden-manager-error" role="alert">
+                    <div class="warden-manager-error vault-use-answer-error" role="alert">
                         {a.error()}
                     </div>
                 </Show>
-            </props.Body>
-            <props.Actions>
                 <Button tone="danger" disabled={a.busy()} onClick={() => a.decide("deny")}>
                     {t(u.agent_typed ? "vault.use.typed.dontSave" : "vault.use.deny")}
                 </Button>

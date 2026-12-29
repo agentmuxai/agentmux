@@ -182,9 +182,24 @@ function transcriptReset(pipeline: StreamPipeline, remote: RemotePaneSource | un
     };
 }
 
-/** The pane's live transcript events: a remote pane's feed, or the block's output file. */
+/**
+ * The pane's live transcript events: a remote pane's feed, or the block's output file. A block's file is followed for
+ * as long as it is held, so what was taken here is given back with the subscription.
+ */
 function transcriptSubject(blockId: string, remote: RemotePaneSource | undefined): RemotePaneSource["subject"] {
-    return remote ? remote.subject : getFileSubject(blockId, OutputFileName);
+    if (remote) return remote.subject;
+    const held = getFileSubject(blockId, OutputFileName);
+    return {
+        subscribe(deliver) {
+            const subscription = held.subscribe(deliver);
+            return {
+                unsubscribe: () => {
+                    subscription.unsubscribe();
+                    held.release?.();
+                },
+            };
+        },
+    };
 }
 
 /**
@@ -419,7 +434,7 @@ export function useAgentStream({
                 level === "warn" ? console.warn(`[useAgentStream] ${message}`) : console.debug(`[useAgentStream] ${message}`),
         });
         const unregisterCursorStats = agentPerfStore.registerTranscriptCursor(blockId, cursor.stats);
-        const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg), () => cursor.release()); // once per frame, stream-inbox.ts
+        const stopInbox = subscribeThroughInbox(fileSubject, (msg) => cursor.push(msg), cursor); // once per frame, stream-inbox.ts
         releaseCursorWhenShown(cursor, cursorHold, offScreen);
         const stopWaiting = waitForHistory(cursor, transcriptSettle);
 

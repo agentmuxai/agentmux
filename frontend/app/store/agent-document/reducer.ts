@@ -734,18 +734,11 @@ function onToolChunkAppend(
     command: Cmd<"ToolChunkAppend">,
 ): ReducerResult {
     const idx = findToolIndex(state, command.toolId);
-    if (idx === -1) {
-        return {
-            state,
-            events: [
-                {
-                    type: "tool-chunk-dropped",
-                    toolId: command.toolId,
-                    reason: nodeReasonFor(state, command.toolId),
-                },
-            ],
-        };
-    }
+    const incoming = chunksOf(command);
+    // One event for each line dropped, however many came together: they are counted.
+    const dropped = (reason: "unknown-tool-id" | "node-not-tool" | "duplicate", lines: number) =>
+        Array.from({ length: lines }, () => ({ type: "tool-chunk-dropped" as const, toolId: command.toolId, reason }));
+    if (idx === -1) return { state, events: dropped(nodeReasonFor(state, command.toolId), incoming.length) };
     const tool = state.nodes[idx] as ToolNode;
     // A tool that finished with a result never shows its log again
     // (U1): a late or replayed chunk is dropped, not buffered. Expected,
@@ -758,20 +751,10 @@ function onToolChunkAppend(
     // monotonic-by-timestamp from a single provider), so a
     // last-chunk compare is sufficient.
     const existingChunks = tool.log?.chunks ?? [];
-    if (isDuplicate(existingChunks, command.chunk)) {
-        return {
-            state,
-            events: [
-                {
-                    type: "tool-chunk-dropped",
-                    toolId: command.toolId,
-                    reason: "duplicate",
-                },
-            ],
-        };
-    }
+    const { chunks, repeats } = withNewChunks(existingChunks, incoming);
+    if (!chunks) return { state, events: dropped("duplicate", repeats) };
     const nextLog: ToolStreamingLog = {
-        chunks: [...existingChunks, command.chunk],
+        chunks,
         open: tool.log?.open ?? (tool.status === "running"),
     };
     const nextNodes = state.nodes.slice();
@@ -779,6 +762,7 @@ function onToolChunkAppend(
     return {
         state: { ...state, nodes: nextNodes },
         events: [
+            ...dropped("duplicate", repeats),
             {
                 type: "tool-chunk-appended",
                 toolId: command.toolId,
@@ -857,10 +841,10 @@ function onShellChunkAppend(
     const idx = findNodeIndex(state, command.shellId, "shell");
     if (idx === -1) return { state, events: [] };
     const shell = state.nodes[idx] as ShellNode;
-    const existingChunks = shell.log.chunks;
-    if (isDuplicate(existingChunks, command.chunk)) return { state, events: [] };
+    const { chunks } = withNewChunks(shell.log.chunks, chunksOf(command));
+    if (!chunks) return { state, events: [] };
     const nextLog: ToolStreamingLog = {
-        chunks: [...existingChunks, command.chunk],
+        chunks,
         open: shell.log.open,
     };
     const nextNodes = state.nodes.slice();
@@ -1200,6 +1184,25 @@ function nodeReasonFor(
     const node = state.nodes[idx];
     if (node != null && node.id === toolId && node.type !== "tool") return "node-not-tool";
     return "unknown-tool-id";
+}
+
+/** The lines of an append, in the order they came. */
+function chunksOf(command: { chunk: ToolLogChunk; more?: ToolLogChunk[] }): ToolLogChunk[] {
+    return command.more ? [command.chunk, ...command.more] : [command.chunk];
+}
+
+/**
+ * `chunks` with each of `incoming` that does not repeat the line before it, copied once however many there are; null
+ * when none is new. `repeats` counts those left out.
+ */
+function withNewChunks(chunks: ReadonlyArray<ToolLogChunk>, incoming: ToolLogChunk[]): { chunks: ToolLogChunk[] | null; repeats: number } {
+    let next: ToolLogChunk[] | null = null;
+    let repeats = 0;
+    for (const chunk of incoming) {
+        if (isDuplicate(next ?? chunks, chunk)) repeats++;
+        else (next ??= chunks.slice()).push(chunk);
+    }
+    return { chunks: next, repeats };
 }
 
 function isDuplicate(

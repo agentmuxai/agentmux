@@ -279,7 +279,8 @@ pub(crate) fn report(outcome: Option<FocusOutcome>, foreground: bool) -> serde_j
 /// Raise the window `label` and wait for what happened. From the IPC thread (never the UI thread).
 pub(crate) fn focus_window_blocking(state: &Arc<AppState>, label: &str) -> serde_json::Value {
     // A held "main" (a notification click, the macOS Dock) is shown, not raised: AgentMux itself reveals it.
-    if label == crate::start_hidden::HELD_LABEL && crate::start_hidden::release_for_request(state, "focus_window") {
+    // Any other held window is shown by the release, then raised as usual.
+    if crate::start_hidden::release_for_focus(state, label) {
         return serde_json::json!({ "found": true, "raised": true, "restored": false, "moved": false, "foreground": true, "held_main_shown": true });
     }
     let (tx, rx) = std::sync::mpsc::sync_channel::<FocusOutcome>(1);

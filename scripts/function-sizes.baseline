@@ -65,8 +65,8 @@
 152 crates/cef/src/macos_compat.rs::install_macos_accessibility_governor
 135 crates/cef/src/macos_compat.rs::set_macos_app_display_name_impl
 138 crates/cef/src/memory_heartbeat.rs::start
-144 crates/cef/src/reducer/mod.rs::HostCommand::fmt
-121 crates/cef/src/reducer/mod.rs::update
+145 crates/cef/src/reducer/mod.rs::HostCommand::fmt
+122 crates/cef/src/reducer/mod.rs::update
 265 crates/cef/src/sidecar.rs::spawn_backend
 134 crates/cef/src/srv_ipc.rs::connect_to_srv
 130 crates/cef/src/state/mod.rs::log_host_event
@@ -132,7 +132,7 @@
 217 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::attach_once
 177 crates/srv-core/src/backend/blockcontroller/durable_ssh.rs::Run::run
 130 crates/srv-core/src/backend/blockcontroller/msp.rs::MspController::spawn_process
-188 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
+186 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::drain_queue_with_claim
 107 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::respawn_once_for_leftover_queue
 110 crates/srv-core/src/backend/blockcontroller/persistent/queue.rs::PersistentSubprocessController::send_message_with_images_from
 197 crates/srv-core/src/backend/blockcontroller/persistent/resume_retry.rs::PersistentSubprocessController::retry_after_resume_failure
@@ -268,14 +268,13 @@
 264 frontend/app/view/agent/hooks/useLiveFeedRollOff.ts::useLiveFeedRollOff
 172 frontend/app/view/agent/hooks/usePaneReveal.ts::usePaneReveal
 118 frontend/app/view/agent/hooks/usePtyWidth.ts::usePtyWidth
-140 frontend/app/view/agent/hooks/useShellNodeStream.ts::useShellNodeStream
+139 frontend/app/view/agent/hooks/useShellNodeStream.ts::useShellNodeStream
 124 frontend/app/view/agent/hooks/useSnapshotPersistence.ts::useSnapshotPersistence
 173 frontend/app/view/agent/hooks/useSubagentBackfillGate.ts::useSubagentBackfillGate
 185 frontend/app/view/agent/offline/offline-input.ts::createOfflineInput
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
 166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
-118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
-121 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
+112 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease

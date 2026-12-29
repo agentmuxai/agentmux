@@ -338,7 +338,7 @@ export function dispatch(
     if (slot.hold != null && command.type === "ToolChunkAppend") {
         const unknown = (e: AgentDocumentEvent) => e.type === "tool-chunk-dropped" && e.reason === "unknown-tool-id";
         if (events.some(unknown)) {
-            holdChunk(blockId, slot.hold, command.toolId, command.chunk);
+            for (const chunk of [command.chunk, ...(command.more ?? [])]) holdChunk(blockId, slot.hold, command.toolId, chunk);
             events = events.filter((e) => !unknown(e));
         }
     }

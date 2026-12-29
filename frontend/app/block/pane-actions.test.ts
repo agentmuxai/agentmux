@@ -273,7 +273,7 @@ describe("buildPaneContextMenu — Paste", () => {
         paste.click!();
         await new Promise((r) => setTimeout(r, 0));
         expect(viewModel.paste).not.toHaveBeenCalled();
-        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error" }));
+        expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ type: "error", message: "Couldn't paste: Failed to open clipboard" }));
     });
 });
 

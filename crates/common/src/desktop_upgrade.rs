@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! The record a Windows desktop upgrade leaves when it did not finish
+//! The record a desktop upgrade leaves when it did not finish
 //! (`docs/specs/SPEC_UNATTENDED_UPGRADES_NEVER_WAIT_ON_A_PERSON_2026_12_20.md` §4).
 //!
 //! The hand-off script of a `setup.exe` upgrade (`crates/launcher`, `upgrade_script`) runs in a temporary folder that the next
@@ -11,12 +11,15 @@
 //! The names match the Headless record (`headless_upgrade`: `result.json`, a log), and the folder differs: Headless keeps its
 //! record in its install folder, this one in the channel's instance folder (`DataPaths::instance_dir`); the two are different
 //! folders and neither is below the other.
+//!
+//! On Linux the old launcher writes the same record when the new version of a portable or an AppImage ends at once
+//! (`upgrade_linux::start_this_version_again`).
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::headless_upgrade::{Outcome, RESULT_FILE, UPGRADE_DIR};
+use crate::headless_upgrade::{write_text, Outcome, RESULT_FILE, UPGRADE_DIR};
 
 /// The installer's own log, as far as 64 KB of its end, kept beside the record.
 pub const SETUP_LOG: &str = "setup.log";
@@ -56,6 +59,13 @@ pub fn record_dir(instance_dir: &Path) -> PathBuf {
     instance_dir.join(UPGRADE_DIR)
 }
 
+/// Leave `record` for the next start of the channel whose instance folder is `instance_dir`.
+pub fn write(instance_dir: &Path, record: &Record) -> std::io::Result<()> {
+    let dir = record_dir(instance_dir);
+    std::fs::create_dir_all(&dir)?;
+    write_text(&dir.join(RESULT_FILE), &serde_json::to_string(record).map_err(std::io::Error::other)?)
+}
+
 /// The record of the channel whose instance folder is `instance_dir`. A missing, unreadable or corrupt record is none.
 pub fn read(instance_dir: &Path) -> Option<Record> {
     let text = std::fs::read_to_string(record_dir(instance_dir).join(RESULT_FILE)).ok()?;
@@ -85,6 +95,8 @@ mod tests {
         let text = r#"{"outcome":"failed","from":"0.60.88","to":"0.60.89","finished_unix":100,"reason":"the installer ended with code 7","starting":"old"}"#;
         std::fs::write(record_dir(dir.path()).join(RESULT_FILE), text).unwrap();
         assert_eq!(read(dir.path()), Some(record()));
+        write(dir.path(), &Record { reason: "another".into(), ..record() }).unwrap();
+        assert_eq!(read(dir.path()).unwrap().reason, "another", "a newer record takes the older one's place");
         let none = serde_json::to_string(&Record { starting: Starting::Nothing, ..record() }).unwrap();
         assert!(none.contains("\"starting\":\"none\""), "{none}");
         clear(dir.path());

@@ -39,10 +39,10 @@ fn what_claude_never_began_with_is_not_given_again_when_its_sender_was_removed()
     let line = |text: &str| serde_json::json!({ "type": "user", "uuid": text, "message": { "role": "user", "content": text } }).to_string();
     {
         let inner = c.inner.lock().unwrap();
-        inner.sent.keep(&line("begun"), &from_person("loc:pat"), None);
-        inner.sent.keep(&line("theirs"), &from_person("loc:pat"), None);
-        inner.sent.keep(&line("another's"), &from_person("loc:kit"), None);
-        inner.sent.keep(&line("mine"), &RecordOrigin::new(MessageOrigin::from_sender("agent1")), None);
+        inner.sent.keep(&line("begun"), &from_person("loc:pat"), None, 0);
+        inner.sent.keep(&line("theirs"), &from_person("loc:pat"), None, 0);
+        inner.sent.keep(&line("another's"), &from_person("loc:kit"), None, 0);
+        inner.sent.keep(&line("mine"), &RecordOrigin::new(MessageOrigin::from_sender("agent1")), None, 0);
         inner.sent.done_with("begun");
     }
 
