@@ -14,6 +14,7 @@ import { stagesOfBoard } from "../kanban/kanban-stages";
 import type { KanbanBoardInfo } from "../kanban/kanban-types";
 import { stageEmoji } from "./factory-emoji";
 import { EXAMPLE_WORK, type ExampleWork, type GateState, type WorkResult } from "./factory-example";
+import { FactoryTaskTime, FactoryTimeline } from "./factory-timeline";
 
 import "../drone/drone-runs.scss";
 import "./factory-screens.scss";
@@ -75,19 +76,12 @@ function WorkRow(props: { item: Item; selected: boolean; select: () => void }): 
 }
 
 function WorkDetail(props: { item: Item; onOpen: () => void; onClose: () => void }): JSX.Element {
-    const place = () => placeOf(props.item);
     const field = (label: string, value: string) => (
         <div class="drone-runs-detail-field">
             <span class="drone-runs-detail-label">{label}</span>
             <span class="drone-runs-detail-value">{value}</span>
         </div>
     );
-    /** The state of the step at `index`, seen from where the work is. */
-    const stepState = (index: number): { words: string; tone: PillTone; glyph: string } => {
-        if (index < place().index || props.item.result === "done") return { words: "Done", tone: "ok", glyph: "done" };
-        if (index > place().index) return { words: "Not started", tone: "neutral", glyph: "waiting" };
-        return { words: RESULT_WORDS[props.item.result], tone: RESULT_TONES[props.item.result], glyph: props.item.result };
-    };
     return (
         <section class="drone-runs-detail" aria-label="Work">
             <div class="drone-runs-detail-head">
@@ -124,20 +118,7 @@ function WorkDetail(props: { item: Item; onOpen: () => void; onClose: () => void
                     </For>
                 </div>
             </Show>
-            <div class="drone-runs-steps">
-                <span class="drone-runs-detail-label">Steps</span>
-                <For each={place().stages}>
-                    {(stage, index) => (
-                        <div class="drone-runs-step">
-                            <span class="drone-runs-step-id">{stepLabel(stage)}</span>
-                            <Pill tone={stepState(index()).tone}>
-                                <OutcomeGlyph result={stepState(index()).glyph} animateKey={`factory-step:${props.item.id}:${stage.id}`} />
-                                {stepState(index()).words}
-                            </Pill>
-                        </div>
-                    )}
-                </For>
-            </div>
+            <FactoryTaskTime item={props.item} />
         </section>
     );
 }
@@ -147,6 +128,7 @@ export function FactoryWork(props: { boards: KanbanBoardInfo[]; zoom: number | s
     const [by, setBy] = createSignal("all");
     const [result, setResult] = createSignal("all");
     const [selected, setSelected] = createSignal<string | null>(null);
+    const [view, setView] = createSignal("list");
     const all = createMemo<Item[]>(() =>
         props.boards.length === 0 ? [] : EXAMPLE_WORK.map((r) => ({ ...r, board: props.boards[r.factory % props.boards.length] }))
     );
@@ -190,29 +172,39 @@ export function FactoryWork(props: { boards: KanbanBoardInfo[]; zoom: number | s
                             onChange={setResult}
                         />
                     </Field>
+                    <SegmentedControl
+                        value={view()}
+                        options={[
+                            { value: "list", label: "List" },
+                            { value: "timeline", label: "Timeline" },
+                        ]}
+                        onChange={setView}
+                    />
                 </div>
                 <Show when={picked()} keyed>
                     {(item) => <WorkDetail item={item} onOpen={() => props.onOpen(item.board.slug)} onClose={() => setSelected(null)} />}
                 </Show>
-                <div class="drone-runs-list-head" aria-hidden="true">
-                    <span>Started</span>
-                    <span>Factory</span>
-                    <span>Task</span>
-                    <span>Step</span>
-                    <span>With</span>
-                    <span>Took</span>
-                    <span>Result</span>
-                </div>
-                <Show
-                    when={shown().length > 0}
-                    fallback={
-                        <div class="drone-runs-empty">
-                            <ArtPicture />
-                            <p class="drone-runs-note">No work yet. It appears here when a task starts through a factory.</p>
-                        </div>
-                    }
-                >
-                    <For each={shown()}>{(item) => <WorkRow item={item} selected={selected() === item.id} select={() => setSelected(item.id)} />}</For>
+                <Show when={view() === "list"} fallback={<FactoryTimeline items={shown()} selected={selected()} select={setSelected} />}>
+                    <div class="drone-runs-list-head" aria-hidden="true">
+                        <span>Started</span>
+                        <span>Factory</span>
+                        <span>Task</span>
+                        <span>Step</span>
+                        <span>With</span>
+                        <span>Took</span>
+                        <span>Result</span>
+                    </div>
+                    <Show
+                        when={shown().length > 0}
+                        fallback={
+                            <div class="drone-runs-empty">
+                                <ArtPicture />
+                                <p class="drone-runs-note">No work yet. It appears here when a task starts through a factory.</p>
+                            </div>
+                        }
+                    >
+                        <For each={shown()}>{(item) => <WorkRow item={item} selected={selected() === item.id} select={() => setSelected(item.id)} />}</For>
+                    </Show>
                 </Show>
             </div>
         </div>
