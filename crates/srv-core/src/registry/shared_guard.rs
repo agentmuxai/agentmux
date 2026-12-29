@@ -611,7 +611,10 @@ fn claim_this_process(version: &str, ask_update: bool) -> Option<(Writer, Claim)
                 }),
             })
         }
-        _ => None,
+        _ => {
+            eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-another-version", &owner.version));
+            None
+        }
     };
     // One AgentMux per machine: before this srv takes a place, a srv of the other kind that is running refuses it. Only a srv that
     // starts as itself: `migrate` is a subcommand, not a server of either kind, so it asks nothing here

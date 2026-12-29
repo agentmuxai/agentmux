@@ -29,6 +29,8 @@ const MAX_FAILURES: u32 = 2;
 const RETRY_EVERY_MS: u64 = 24 * 60 * 60 * 1000;
 /// How long an srv opening the store waits for a reclaim in progress.
 const GATE_WAIT: Duration = Duration::from_secs(120);
+/// How long it waits before it tells a supervisor so.
+const SAY_AFTER: Duration = Duration::from_secs(1);
 /// Free disk the rewrite needs beyond the live data: ×1.2 + 1 GB (spec §4.2).
 const DISK_SLACK_BYTES: u64 = 1 << 30;
 /// Below these the incremental step does nothing (spec §5).
@@ -330,11 +332,20 @@ pub fn recover_if_alone(paths: &Paths) -> Recovered {
 /// open goes ahead (a running reclaim then sees this srv and gives up).
 pub fn gate_shared(db: &Path) -> Option<File> {
     let file = open_gate(&Paths::for_db(db)).ok()?;
-    let deadline = Instant::now() + GATE_WAIT;
+    let started = Instant::now();
+    let mut said = false;
     loop {
         match file.try_lock_shared() {
             Ok(()) => return Some(file),
-            Err(TryLockError::WouldBlock) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(250)),
+            Err(TryLockError::WouldBlock) if started.elapsed() < GATE_WAIT => {
+                // Another srv's reclaim takes longer than a supervisor waits for ESTART; its look at the store does not.
+                if !said && started.elapsed() >= SAY_AFTER {
+                    said = true;
+                    let who = crate::backend::transcript::framer::other_srv().unwrap_or_else(|| "another AgentMux".to_string());
+                    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-the-history", who));
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
             Err(_) => {
                 tracing::warn!("history reclaim: the store's gate stayed locked; opening anyway");
                 return None;

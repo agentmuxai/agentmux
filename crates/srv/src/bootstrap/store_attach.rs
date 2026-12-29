@@ -27,8 +27,14 @@ fn open_retrying<T>(
 ) -> Result<T, StoreError> {
     let mut attempt = 1;
     loop {
+        let began = std::time::Instant::now();
         match open() {
             Err(e) if attempt < OPEN_ATTEMPTS && !matches!(e, StoreError::SchemaTooNew { .. }) => {
+                // It waited for a program that holds the file. The tries of the three shared databases together take
+                // longer than a supervisor waits for ESTART.
+                if attempt == 1 && began.elapsed() >= std::time::Duration::from_secs(1) {
+                    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-a-shared-database", db));
+                }
                 tracing::warn!(db, attempt, error = %e, "shared database did not open — trying again");
                 std::thread::sleep(pause);
                 attempt += 1;
