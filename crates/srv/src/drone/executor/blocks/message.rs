@@ -51,23 +51,29 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         // A scheduled prompt job's one-step Message sends the same run line the old cron message action did.
         req.message = with_scheduled_run_line(req.message, scope);
     }
+    let answer = send(state, scope, req).await;
+    if job_message && answer.get("held").and_then(Value::as_bool) == Some(true) {
+        let why = answer.get("held_reason").and_then(Value::as_str).unwrap_or("not_running");
+        return Err(format!("message to {to} wasn't delivered: held ({why})"));
+    }
+    outcome(&answer, &to, &id)
+}
+
+/// Sends a drone's request ([`drone_request`]) the way an ordinary message goes, and gives what delivery answered.
+pub(crate) async fn send(state: &crate::server::AppState, scope: &ExecutionScope, mut req: InjectionRequest) -> Value {
     if let Some(run) = req.drone_run.as_mut() {
         (run.owner, run.editor) = authors(&*state.id_store, &scope.drone_id);
     }
+    let id = req.request_id.clone().unwrap_or_default();
     // srv's own record that this run sent this id: what ties a copy of it that comes back unproven to its sender (a lead's confirm).
-    if let Err(e) = state.mstore.jekt_drone_sent_add(&id, &to, &scope.drone_id, &scope.run_id, &crate::backend::storage::jekt_drone_sent::words_digest(&req.message), agentmux_common::time::now_secs() as i64) {
+    if let Err(e) = state.mstore.jekt_drone_sent_add(&id, &req.target_agent, &scope.drone_id, &scope.run_id, &crate::backend::storage::jekt_drone_sent::words_digest(&req.message), agentmux_common::time::now_secs() as i64) {
         tracing::warn!(error = %e, "drone message: could not record the send");
     }
     // Unattributed: no agent sent it, the drone did (the request's source is "drone").
     // Boxed: the delivery's state is large (every step `deliver` gains grows it), and the scheduler's dispatch holds this block's
     // future inline in each frame of its recursion (a for-each body). Held here, it would carry the delivery's size into every
     // frame, and a test thread's stack on Windows is close to what the deepest scheduler test uses.
-    let answer = Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await;
-    if job_message && answer.get("held").and_then(Value::as_bool) == Some(true) {
-        let why = answer.get("held_reason").and_then(Value::as_str).unwrap_or("not_running");
-        return Err(format!("message to {to} wasn't delivered: held ({why})"));
-    }
-    outcome(&answer, &to, &id)
+    Box::pin(crate::server::reactive::deliver(state, crate::server::ReactiveAuthVia::FullAuthKey, "", req)).await
 }
 
 /// A one-step Message job's message carries the job run's id as its own, as the old message action did, so the
@@ -180,23 +186,28 @@ pub(crate) fn build_request(node: &FlowNode, scope: &ExecutionScope) -> Result<(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     let id = uuid::Uuid::new_v4().to_string();
-    let req = InjectionRequest {
+    let req = drone_request(to, body, reply, &id, job_run_id.unwrap_or_default(), scope);
+    Ok((req, id))
+}
+
+/// A message a drone's run sends to the agent `to`.
+pub(crate) fn drone_request(to: &str, message: String, reply: &str, id: &str, job_run_id: String, scope: &ExecutionScope) -> InjectionRequest {
+    InjectionRequest {
         target_agent: to.to_string(),
-        message: body,
+        message,
         source_agent: Some(crate::backend::reactive::types::DRONE_SENDER.to_string()),
         // What proves the sender: this run of this drone, in this AgentMux (`InjectionRequest::prove_drone`).
         drone_run: Some(Box::new(crate::backend::reactive::types::DroneRun {
             drone_id: scope.drone_id.clone(),
             run_id: scope.run_id.clone(),
-            job_run_id: job_run_id.unwrap_or_default(),
+            job_run_id,
             ..Default::default()
         })),
-        request_id: Some(id.clone()),
+        request_id: Some(id.to_string()),
         reply: Some(reply.to_string()),
         delivery_tier: Some("host".to_string()),
         ..Default::default()
-    };
-    Ok((req, id))
+    }
 }
 
 /// `template` with each `{{...}}` value quoted, and the standing line first when there is one.

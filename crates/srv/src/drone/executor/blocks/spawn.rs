@@ -14,16 +14,20 @@
 //!
 //! It goes through the path an agent's own `spawn` takes, so the leader must be running, a worker can
 //! not be a leader, at most `MAX_LIVE_WORKERS` are open at once, and unless the person's settings let
-//! agents start agents they are shown a card with a countdown first.
+//! agents start agents they are shown a card with a countdown first. The brief is then sent to the
+//! worker as its first message; the step fails when nothing takes it.
 //!
 //! Output: `{ "spawned": true, "agent_id": "<id>", "name": "<name>", "message_to": "<slug>",
-//! "block_id": "<pane>", "asked_user": bool }`.
+//! "block_id": "<pane>", "asked_user": bool, "keep": bool, "brief_held": bool }`.
+
+use std::future::Future;
 
 use serde_json::{json, Value};
 
+use crate::backend::reactive::types::InjectionRequest;
 use crate::backend::storage::agents::AgentDefinition;
 use crate::drone::data_flow::ExecutionScope;
-use crate::drone::executor::blocks::message::quoted_text;
+use crate::drone::executor::blocks::message::{drone_request, outcome, quoted_text, send};
 use crate::drone::types::FlowNode;
 
 /// What the block starts.
@@ -48,7 +52,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let worker = crate::server::app_api::agent_spawn::spawn_for_drone(state, &leader.id, &brief, spec.model, spec.account)
         .await
         .map_err(|e| format!("spawn block: {e}"))?;
-    Ok(json!({
+    let out = json!({
         "spawned": true,
         "agent_id": worker.agent_id,
         "name": worker.name,
@@ -56,7 +60,22 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         "block_id": worker.block_id,
         "asked_user": worker.asked_user,
         "keep": spec.keep_worker,
-    }))
+    });
+    brief_worker(out, &worker.agent_id, &worker.name, brief, scope, |req| send(state, scope, req)).await
+}
+
+/// Gives the worker that was just opened its brief, as its first message. Opening a worker only shows the brief on the
+/// person's card: without this the worker sits idle and the step reads done.
+async fn brief_worker<S, F>(mut out: Value, uid: &str, name: &str, brief: String, scope: &ExecutionScope, deliver: S) -> Result<Value, String>
+where
+    S: FnOnce(InjectionRequest) -> F,
+    F: Future<Output = Value>,
+{
+    let id = uuid::Uuid::new_v4().to_string();
+    let answer = deliver(drone_request(uid, brief, "none", &id, String::new(), scope)).await;
+    let sent = outcome(&answer, name, &id).map_err(|e| format!("spawn block: {name} is open but has no brief, so close it: {e}"))?;
+    out["brief_held"] = sent["held"].clone();
+    Ok(out)
 }
 
 /// A graph-only text field: trimmed, empty when absent, never a `{{reference}}`.
@@ -113,6 +132,24 @@ mod tests {
         let mut d = crate::backend::storage::agents::test_agent_def(id, name, "claude", "agent", 1, "");
         d.slug = slug.to_string();
         d
+    }
+
+    #[tokio::test]
+    async fn the_worker_is_sent_its_brief_and_the_step_fails_when_nothing_takes_it() {
+        let scope = ExecutionScope::for_drone("sweep", json!({}));
+        let sent = std::sync::Mutex::new(None);
+        let out = brief_worker(json!({ "spawned": true }), "uid-9", "AgentY worker 1", "Check the notes".to_string(), &scope, |req| {
+            *sent.lock().unwrap() = Some((req.target_agent.clone(), req.message.clone()));
+            async { json!({ "success": true }) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(out, json!({ "spawned": true, "brief_held": false }));
+        assert_eq!(sent.lock().unwrap().take(), Some(("uid-9".to_string(), "Check the notes".to_string())));
+        let err = brief_worker(json!({}), "uid-9", "AgentY worker 1", "x".to_string(), &scope, |_| async { json!({ "success": false, "error": "agent not found" }) })
+            .await
+            .unwrap_err();
+        assert!(err.contains("AgentY worker 1 is open but has no brief") && err.contains("agent not found"), "{err}");
     }
 
     #[test]
