@@ -25,6 +25,16 @@ pub(super) async fn token_for_loop(mstore: &Arc<Store>, scheduler: &Arc<crate::b
     token
 }
 
+/// Says that a refresh is tried again after `delay_secs`. A sign-in that can't be read has been said once already, by
+/// the store, so that is only for debugging.
+pub(super) fn say_retry(unreadable: bool, delay_secs: impl std::fmt::Display) {
+    if unreadable {
+        tracing::debug!("cloud_subscriber: the sign-in can't be read, retrying in {}s", delay_secs);
+    } else {
+        tracing::warn!("cloud_subscriber: token refresh failed, retrying in {}s", delay_secs);
+    }
+}
+
 /// Classify a `pkce::refresh_token` failure for the broker's `RefreshErrorKind`. Only a missing refresh token, or a refusal in
 /// the token server's own words, means the credential itself is the problem (only a fresh `muxbus.login` fixes it). A 4xx with
 /// any other body is someone else's answer (a company network's own page, say), and 408/429 mean the request was throttled or

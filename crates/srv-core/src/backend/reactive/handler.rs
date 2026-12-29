@@ -31,7 +31,7 @@ pub struct Handler {
     /// (a respawn). Empty for blocks the server has no row for (quick-launch
     /// panes, PTY shells), which are then reachable by name only.
     uid_to_block: HashMap<String, String>,
-    block_to_uid: HashMap<String, String>,
+    pub(super) block_to_uid: HashMap<String, String>,
     /// A stored agent's UID → the reserved names it had when srv started, which it keeps (`reserved_names::kept_names`).
     pub(super) reserved_kept: HashMap<String, Vec<String>>,
     /// Lowercased name → every block bound to it. A name may hold several
@@ -49,6 +49,7 @@ pub struct Handler {
     /// When set, it is tried before the PTY keystroke path so messages reach (and
     /// steer) agents that have no terminal. See `set_message_sender`.
     pub(super) message_sender: Option<MessageSender>,
+    pub(super) copy_keeper: Option<super::queued_copy::CopyKeeper>,
     /// Queries a resolved delivery target's own live identity before
     /// delivering, as a check independent of this handler's own
     /// `uid_to_block` / `name_to_blocks` registry. See
@@ -177,6 +178,7 @@ impl Handler {
             agent_info: HashMap::new(),
             input_sender: None,
             message_sender: None,
+            copy_keeper: None,
             agent_identity_confirmer: None,
             stable_agent_identity_confirmer: None,
             display_identity_confirmer: None,
@@ -1077,6 +1079,11 @@ impl ReactiveHandler {
 
     pub fn set_message_sender(&self, sender: MessageSender) {
         self.inner.lock().set_message_sender(sender);
+    }
+
+    /// Who keeps the disk copy of a queued message.
+    pub fn set_copy_keeper(&self, keeper: super::queued_copy::CopyKeeper) {
+        self.inner.lock().copy_keeper = Some(keeper);
     }
 
     pub fn set_agent_identity_confirmer(&self, confirmer: AgentIdentityConfirmer) {

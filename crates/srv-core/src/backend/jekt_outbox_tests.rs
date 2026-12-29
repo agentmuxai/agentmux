@@ -156,3 +156,16 @@ fn a_row_whose_sender_is_still_to_be_told_stays_due_after_its_verdict() {
     let back: Row = serde_json::from_str(&due[0]).unwrap();
     assert_eq!((back.tell.as_deref(), back.told), (Some("refused"), false));
 }
+
+#[test]
+fn a_message_still_in_the_outbox_is_sent_again_after_a_restart() {
+    sent("msg-before-0001", true);
+    let mut row = row("msg-before-0001");
+    // As a new process finds it: in the store, and not in the ledger.
+    row.state.msg = "msg-after-restart-0001".into();
+    let store = Store::open_in_memory().unwrap();
+    store.jekt_outbox_put("msg-after-restart-0001", Some(T0 + 6), None, &serde_json::to_string(&row).unwrap(), T0).unwrap();
+    assert_eq!(step("msg-after-restart-0001", T0 + 60), Step::Done, "unknown until restored");
+    restore_all(&store);
+    assert_eq!(step("msg-after-restart-0001", T0 + 60), Step::Send);
+}
