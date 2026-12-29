@@ -12,15 +12,6 @@ fn now() -> u64 {
     agentmux_common::time::now_ms_u64()
 }
 
-/// The tests share the process's record of logins told about.
-static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-fn serial() -> std::sync::MutexGuard<'static, ()> {
-    let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
-    login_expiry::TOLD.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    guard
-}
-
 fn held_for(block: &str) -> Vec<String> {
     held_notes::attach(block, "").1.note_texts()
 }
