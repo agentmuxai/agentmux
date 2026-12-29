@@ -7,7 +7,7 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type Accessor, type JSX } from "solid-js";
 
 import { tip } from "@/app/element/tip";
-import { Button, openMenuAt, Pill, StatusDot } from "@/app/element/ui";
+import { Button, openMenuAt, Pill } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
 import { accountNote } from "@/app/view/accounts/account-card";
 import { CliSignInSection } from "@/app/view/accounts/CliSignInSection";
@@ -25,6 +25,7 @@ import { ProviderLogo } from "@/element/ProviderLogo";
 import { accountState, type ConnectorEntry } from "./connector-entries";
 import "./google-details.scss";
 import { GOOGLE_ROWS, isGeminiAccount, serviceInfo, serviceOn, type GoogleRow } from "./google-tile";
+import { TileAccountWho, tileChevron, TileRow } from "./tile-parts";
 
 interface GoogleDetailsProps {
     entry: Accessor<ConnectorEntry>;
@@ -34,17 +35,11 @@ interface GoogleDetailsProps {
     toggleRow: (row: GoogleRow) => void;
 }
 
-const chevron = (open: boolean) => (
-    <i class={`fa-solid ${open ? "fa-chevron-down" : "fa-chevron-right"} google-chevron`} aria-hidden="true" />
-);
-
 /** One account on a line: who, its state, Details, Edit, Delete. */
 function AccountLine(props: { account: Account; all: Account[]; model: IdentityViewModel }): JSX.Element {
     const a = () => props.account;
     const state = () => accountState(a());
     const who = () => accountLabel(a(), props.all);
-    // By code points: an emoji at a display name's end stays whole.
-    const letters = () => Array.from(who());
     const open = () => props.model.selectedAccountAtom()?.id === a().id;
     const attention = () => state().tone === "warn" || state().tone === "error";
     const asked = () => props.model.pendingDeleteAtom()?.id === a().id;
@@ -60,42 +55,38 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
     };
     return (
         <div
-            class="google-account"
+            class="tile-account"
             classList={{ "is-attention": a().status === "invalid" || !!oauthNote(a().id)?.blocked }}
         >
-            <div class="google-account-line" onContextMenu={openMenu}>
-                <span class="google-account-who">
-                    <ProviderLogo provider="google" size={16} />
-                    <span class="google-account-name">
-                        {letters().slice(0, -3).join("")}
-                        <span class="google-account-end">
-                            {letters().slice(-3).join("")}
-                            <StatusDot tone={state().tone} label={state().word} />
-                        </span>
-                    </span>
-                </span>
+            <div class="tile-account-line" onContextMenu={openMenu}>
+                <TileAccountWho
+                    mark={<ProviderLogo provider="google" size={16} />}
+                    who={who()}
+                    tone={state().tone}
+                    word={state().word}
+                />
                 {/* What stopped it or what was left out; else the state, when it is not simply connected. */}
                 <Show
                     when={accountNote(a())}
                     fallback={
                         <Show when={state().tone !== "ok"}>
-                            <span class="google-account-state">{state().word}</span>
+                            <span class="tile-account-state">{state().word}</span>
                         </Show>
                     }
                 >
-                    {(note) => <span class="google-account-note">{note()}</span>}
+                    {(note) => <span class="tile-account-note">{note()}</span>}
                 </Show>
                 <Show when={clientModeTag(a())}>{(tag) => <Pill>{tag()}</Pill>}</Show>
                 <Button
                     variant="link"
-                    class="google-account-details-toggle"
+                    class="tile-account-details-toggle"
                     aria-expanded={open()}
                     onClick={() => props.model.setSelectedAccount(open() ? null : a())}
                 >
-                    {chevron(open())}
+                    {tileChevron(open())}
                     {t("connectors.google.details")}
                 </Button>
-                <span class="google-account-actions">
+                <span class="tile-account-actions">
                     <Button density="compact" onClick={() => props.model.openEditForm(a())}>
                         {t("accountsTab.action.edit")}
                     </Button>
@@ -110,7 +101,7 @@ function AccountLine(props: { account: Account; all: Account[]; model: IdentityV
             {/* A sign-in that needs attention is offered without opening Details. */}
             <Show when={open() || attention() || signingIn()}>
                 <div
-                    class="identity-account-panel google-account-details"
+                    class="identity-account-panel tile-account-details"
                     role="region"
                     aria-label={t("connectors.google.detailsFor", { who: who() })}
                 >
@@ -162,7 +153,7 @@ function rowAction(row: GoogleRow, turnOn: boolean): { text: string; name: strin
 
 /** The Connect an open row already shows under the early-access notice, if it shows one. */
 function earlyConnect(row: Element): HTMLButtonElement | null | undefined {
-    const notice = row.querySelector(".google-row-body .accounts-gmail-early");
+    const notice = row.querySelector(".tile-row-body .accounts-gmail-early");
     return notice?.closest(".accounts-add-status")?.querySelector<HTMLButtonElement>("button:not(:disabled)");
 }
 
@@ -218,7 +209,7 @@ function ServiceBody(props: {
                     return (
                         <>
                             <Show when={ids().length > 1}>
-                                <div class="google-row-account" {...tip(accountLabel(account(), props.all))}>
+                                <div class="tile-row-account" {...tip(accountLabel(account(), props.all))}>
                                     {accountLabel(account(), props.all)}
                                 </div>
                             </Show>
@@ -246,7 +237,7 @@ function withNames(text: string, names: string[]): JSX.Element[] {
     for (const name of names) {
         const at = rest.indexOf(name);
         if (at < 0) continue;
-        parts.push(rest.slice(0, at), <span class="google-row-who">{name}</span>);
+        parts.push(rest.slice(0, at), <span class="tile-row-who">{name}</span>);
         rest = rest.slice(at + name.length);
     }
     parts.push(rest);
@@ -269,37 +260,18 @@ function ServiceLine(props: {
 }): JSX.Element {
     const action = () => rowAction(props.row, props.turnOn);
     return (
-        <div class="google-row" data-google-row={props.row}>
-            <div class="google-row-line">
-                <Button
-                    variant="row"
-                    class="google-row-head"
-                    aria-expanded={props.open}
-                    onClick={() => props.onToggle()}
-                >
-                    {chevron(props.open)}
-                    <span class="google-row-icon">{rowIcon(props.row)}</span>
-                    <span class="google-row-text">
-                        <span class="google-row-name">{rowName(props.row)}</span>
-                        <span class="google-row-state" {...tip(props.names.length > 0 ? props.state : null)}>
-                            {withNames(props.state, props.names)}
-                        </span>
-                    </span>
-                </Button>
-                <Button
-                    density="compact"
-                    class="google-row-action"
-                    tone={props.turnOn ? "accent" : "neutral"}
-                    aria-label={action().name}
-                    onClick={(e) => props.onPress(e.currentTarget.closest(".google-row")!)}
-                >
-                    {action().text}
-                </Button>
-            </div>
-            <Show when={props.open}>
-                <div class="google-row-body">{props.children}</div>
-            </Show>
-        </div>
+        <TileRow
+            data-google-row={props.row}
+            icon={rowIcon(props.row)}
+            name={rowName(props.row)}
+            state={withNames(props.state, props.names)}
+            stateTip={props.names.length > 0 ? props.state : null}
+            open={props.open}
+            onToggle={() => props.onToggle()}
+            action={{ ...action(), accent: props.turnOn, onPress: (row) => props.onPress(row) }}
+        >
+            {props.children}
+        </TileRow>
     );
 }
 
@@ -398,7 +370,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
     return (
         <div class="google-details">
             <div class="identity-detail-section">{t("connectors.google.services")}</div>
-            <div class="google-rows">
+            <div class="tile-rows">
                 <For each={[...GOOGLE_ROWS]}>
                     {(row) => (
                         <ServiceLine
@@ -436,7 +408,7 @@ export function GoogleDetails(props: GoogleDetailsProps): JSX.Element {
             </div>
             <Show when={signIns().length > 0}>
                 <div class="identity-detail-section">{t("connectors.google.accounts")}</div>
-                <div class="google-accounts connector-accounts">
+                <div class="tile-accounts connector-accounts">
                     <AccountLines accounts={signIns} model={props.model} />
                 </div>
             </Show>

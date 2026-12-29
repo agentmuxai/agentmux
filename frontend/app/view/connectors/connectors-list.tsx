@@ -164,6 +164,8 @@ export function ConnectorsList(props: { pane?: SectionPaneModel<ConnectorsSectio
                                 openRows={s.openRows}
                                 openRow={s.openRow}
                                 toggleRow={s.toggleRow}
+                                openTile={s.show}
+                                openAssistants={() => props.pane?.selectSection("assistants")}
                             />
                         )}
                     />

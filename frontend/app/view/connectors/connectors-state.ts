@@ -14,8 +14,9 @@ import type { Way } from "@/app/view/accounts/GoogleConnectChoice";
 import { requestReconnect } from "@/app/view/accounts/oauth-account-state";
 import { useAgentDefinitions } from "@/app/view/agent/components/AgentPicker";
 import { IdentityViewModel } from "@/app/view/identity/identity-model";
+import { accountSignInOffered } from "@/app/store/server-caps";
 import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
-import { connectorEntries, connectorMatches, type ConnectorEntry } from "./connector-entries";
+import { connectorEntries, connectorMatches, type CloudSession, type ConnectorEntry } from "./connector-entries";
 import { connectWay, type GoogleRow } from "./google-tile";
 
 /** How long a card that has just connected shows "Connected" before it settles into its state. */
@@ -49,6 +50,8 @@ export interface ConnectorsState {
     linkRow: (row: GoogleRow) => void;
     close: () => void;
     toggle: (e: ConnectorEntry) => void;
+    /** Opens the card `key`, clearing a filter that would hide it. One already open stays open. */
+    show: (key: string) => void;
     /** Connect: opens the card's Connect section, or closes it when it is already showing. */
     connect: (e: ConnectorEntry) => void;
     reconnect: (e: ConnectorEntry) => void;
@@ -120,10 +123,13 @@ function useConnectFlash(entries: Accessor<ConnectorEntry[]>, openKey: Accessor<
 /** AgentMux Cloud as the cards are told of it. With a locked keyring the status can't read the sign-in and says
  *  "not connected"; delivery status knows better. */
 function cloudAccount(muxbus: MuxBusController) {
-    return () =>
-        muxbusOnlyLocked(muxbusDelivery())
+    return (): CloudSession | null => {
+        // A workspace's server has its account from AgentMux Cloud: no person signs in or out here.
+        if (!accountSignInOffered()) return { connected: true, valid: true, workspace: true, email: muxbus.status()?.email };
+        return muxbusOnlyLocked(muxbusDelivery())
             ? { connected: false, valid: false, keyringLocked: true, email: muxbusDelivery()?.account_email ?? undefined }
             : muxbus.status();
+    };
 }
 
 export function useConnectorsState(): ConnectorsState {
@@ -202,6 +208,11 @@ export function useConnectorsState(): ConnectorsState {
             }),
         close,
         toggle: (e) => (openKey() === e.key ? close() : open(e)),
+        show: (key) => {
+            setFilter("");
+            const e = entries().find((x) => x.key === key);
+            if (e && openKey() !== key) open(e);
+        },
         // A card that is not connected opens its Connect section as its details; a connected one, under its accounts.
         connect: (e) => {
             if (!e.connected) return openKey() === e.key ? close() : open(e);
@@ -210,6 +221,8 @@ export function useConnectorsState(): ConnectorsState {
         },
         // Reconnect runs in the account's details, which show the browser prompt.
         reconnect: (e) => {
+            // AgentMux has one sign-in and no account to pick: Reconnect starts it.
+            if (e.key === "agentmux") void muxbus.connect();
             if (e.reconnect) requestReconnect(e.reconnect.id);
             open(e);
             if (e.reconnect) model.setSelectedAccount(e.reconnect);

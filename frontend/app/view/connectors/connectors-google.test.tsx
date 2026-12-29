@@ -81,9 +81,9 @@ afterEach(() => {
 
 const tile = () => document.querySelector<HTMLElement>('[data-connector="google"]')!;
 const row = (name: string) => document.querySelector<HTMLElement>(`[data-google-row="${name}"]`)!;
-const rowState = (name: string) => row(name).querySelector(".google-row-state")!.textContent;
+const rowState = (name: string) => row(name).querySelector(".tile-row-state")!.textContent;
 const accountLines = (within_: ParentNode) =>
-    [...within_.querySelectorAll<HTMLElement>(":scope .google-account-line .google-account-name")].map(
+    [...within_.querySelectorAll<HTMLElement>(":scope .tile-account-line .tile-account-name")].map(
         (n) => n.textContent
     );
 
@@ -124,11 +124,11 @@ describe("the open Google tile", () => {
         expect(rowState("drive")).toBe("On for ok@example.com, Needs sign-in again · me@example.com, Couldn't connect · work@example.com");
         expect(rowState("calendar")).toBe("Off");
         // The status dot is held in one unbreakable piece with the address's last letters, so it never wraps alone.
-        const end = region.querySelector(".google-accounts .google-account-line .google-account-end")!;
+        const end = region.querySelector(".tile-accounts .tile-account-line .tile-account-end")!;
         expect(end.textContent).toBe("com");
         expect(end.querySelector(".ui-status-dot")).toBeTruthy();
         // Each address is its own shortenable piece, in the order the words name them.
-        const named = [...row("drive").querySelectorAll(".google-row-who")].map((n) => n.textContent);
+        const named = [...row("drive").querySelectorAll(".tile-row-who")].map((n) => n.textContent);
         expect(named).toEqual(["ok@example.com", "me@example.com", "work@example.com"]);
         // It is still the service it was granted: the row manages it, and does not offer to turn it on.
         expect(within(region).getByRole("button", { name: "Manage Gmail" })).toBeTruthy();
@@ -136,9 +136,9 @@ describe("the open Google tile", () => {
 
     it("lists each Google sign-in once, with Details closed and Edit and Delete beside it, and the Gemini one in its row only", async () => {
         const region = await openTile();
-        const accounts = region.querySelector<HTMLElement>(".google-accounts")!;
+        const accounts = region.querySelector<HTMLElement>(".tile-accounts")!;
         expect(accountLines(accounts)).toEqual(["me@example.com", "work@example.com"]);
-        const line = accounts.querySelector<HTMLElement>(".google-account")!;
+        const line = accounts.querySelector<HTMLElement>(".tile-account")!;
         expect(within(line).getByRole("button", { name: "Details" }).getAttribute("aria-expanded")).toBe("false");
         expect(within(line).getByRole("button", { name: "Edit" })).toBeTruthy();
         expect(within(line).getByRole("button", { name: "Delete account…" })).toBeTruthy();
@@ -153,7 +153,7 @@ describe("the open Google tile", () => {
 
     it("asks before deleting, in a panel under the account's line", async () => {
         const region = await openTile();
-        const line = region.querySelector<HTMLElement>(".google-accounts .google-account")!;
+        const line = region.querySelector<HTMLElement>(".tile-accounts .tile-account")!;
         fireEvent.click(within(line).getByRole("button", { name: "Delete account…" }));
         const asked = await within(line).findByRole("group", { name: "Delete me@example.com?" });
         expect(asked.classList.contains("ui-confirm-panel")).toBe(true);
@@ -205,7 +205,7 @@ describe("a sign-in starts only when it is asked for", () => {
     it("opening a row with no Google sign-in yet offers Connect and starts nothing; Turn on starts it", async () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([AGY]);
         const region = await openTile();
-        fireEvent.click(row("calendar").querySelector<HTMLElement>(".google-row-head")!);
+        fireEvent.click(row("calendar").querySelector<HTMLElement>(".tile-row-head")!);
         const connect = await within(row("calendar")).findByRole("button", { name: "Connect Google" });
         await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
@@ -217,7 +217,7 @@ describe("a sign-in starts only when it is asked for", () => {
         waiting();
         rpc.ListIdentityAccountsCommand.mockResolvedValue([ME]);
         await openTile();
-        const turnOn = () => fireEvent.click(row("calendar").querySelector<HTMLElement>(".google-row-action")!);
+        const turnOn = () => fireEvent.click(row("calendar").querySelector<HTMLElement>(".tile-row-action")!);
         const inRow = () => within(row("calendar"));
         // The first Cancel ends the attempt and leaves the panel open; the second closes it.
         const cancelAttempt = async () => {
@@ -250,9 +250,9 @@ describe("a sign-in starts only when it is asked for", () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([AGY, partial]);
         await refreshAccountCache();
         // The panel hears its success, records what was left out, and gives way to the account's row.
-        await waitFor(() => expect(region.querySelector(".google-account-note")).toBeTruthy(), { timeout: 5000 });
+        await waitFor(() => expect(region.querySelector(".tile-account-note")).toBeTruthy(), { timeout: 5000 });
         await waitFor(() => expect(within(row("calendar")).queryByText(/Waiting for browser/)).toBeNull());
-        expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy();
+        expect(row("calendar").querySelector(".tile-row-body .identity-detail-field")).toBeTruthy();
         expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1);
     }, 10000);
 
@@ -285,7 +285,7 @@ describe("a sign-in starts only when it is asked for", () => {
             status: { status: "success", accountId: "g9", missingScopes, email: "partial@example.com" },
         });
         await openTile();
-        const turnOn = () => fireEvent.click(row("calendar").querySelector<HTMLElement>(".google-row-action")!);
+        const turnOn = () => fireEvent.click(row("calendar").querySelector<HTMLElement>(".tile-row-action")!);
         turnOn();
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
         // The panel has closed: the row's own button and the one in its body are both back.
@@ -306,7 +306,7 @@ describe("a sign-in starts only when it is asked for", () => {
         });
     const openGmail = async () => {
         await openTile();
-        fireEvent.click(row("gmail").querySelector<HTMLElement>(".google-row-head")!);
+        fireEvent.click(row("gmail").querySelector<HTMLElement>(".tile-row-head")!);
     };
 
     it("shows the early notice and one Connect in the opened Gmail row, however many sign-ins lack Gmail", async () => {
@@ -317,7 +317,7 @@ describe("a sign-in starts only when it is asked for", () => {
         expect(within(row("gmail")).getAllByRole("button", { name: "Connect Google" })).toHaveLength(1);
         expect(row("gmail").querySelector(".accounts-gmail-early")).toBeTruthy();
         // Above what each sign-in's section says.
-        const body = row("gmail").querySelector(".google-row-body")!;
+        const body = row("gmail").querySelector(".tile-row-body")!;
         expect(body.firstElementChild!.textContent).toContain("Gmail is its own connection");
         expect(rpc.AccountOAuthStartCommand).not.toHaveBeenCalled();
     });
@@ -335,7 +335,7 @@ describe("a sign-in starts only when it is asked for", () => {
             gmailEarly: { available: true, open: true, clientId: "early" },
         });
         const region = await openTile();
-        fireEvent.click(row("gmail").querySelector<HTMLElement>(".google-row-head")!);
+        fireEvent.click(row("gmail").querySelector<HTMLElement>(".tile-row-head")!);
         const connect = await within(row("gmail")).findByRole("button", { name: "Connect Google" });
         await waitFor(() => expect((connect as HTMLButtonElement).disabled).toBe(false));
         fireEvent.click(within(region).getByRole("button", { name: "Turn on Gmail" }));
@@ -361,7 +361,7 @@ describe("one press of Turn on starts one sign-in", () => {
     };
     /** Time for a panel mounted by the last change to start by itself, if it was going to. */
     const settle = () => new Promise((r) => setTimeout(r, 50));
-    const turnOn = (name = "calendar") => fireEvent.click(row(name).querySelector<HTMLElement>(".google-row-action")!);
+    const turnOn = (name = "calendar") => fireEvent.click(row(name).querySelector<HTMLElement>(".tile-row-action")!);
     const inRow = () => within(row("calendar"));
     /** The first Cancel ends the attempt and leaves the panel open. */
     const cancelAttempt = async (leaves = "Reconnect") => {
@@ -449,8 +449,8 @@ describe("one press of Turn on starts one sign-in", () => {
             async () => {
                 await cancelAttempt("Connect Google");
                 fireEvent.click(inRow().getByRole("button", { name: "Cancel" }));
-                await waitFor(() => expect(row("calendar").querySelector(".google-row-body")).toBeNull());
-                fireEvent.click(row("calendar").querySelector<HTMLElement>(".google-row-head")!);
+                await waitFor(() => expect(row("calendar").querySelector(".tile-row-body")).toBeNull());
+                fireEvent.click(row("calendar").querySelector<HTMLElement>(".tile-row-head")!);
                 await inRow().findByRole("button", { name: "Connect Google" });
             },
         ],
@@ -467,7 +467,7 @@ describe("one press of Turn on starts one sign-in", () => {
         turnOn("drive");
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
         await accountsAre(google("g9", "new@example.com", ["drive"]), AGY);
-        await waitFor(() => expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy());
+        await waitFor(() => expect(row("calendar").querySelector(".tile-row-body .identity-detail-field")).toBeTruthy());
         rpc.AccountOAuthStartCommand.mockClear();
         turnOn();
         await waitFor(() => expect(rpc.AccountOAuthStartCommand).toHaveBeenCalledTimes(1));
@@ -516,9 +516,9 @@ describe("one press of Turn on starts one sign-in", () => {
         await accountsAre(google("g7", "new@example.com", ["drive"]), AGY);
         expect(inRow().queryByText(/Waiting for browser/)).toBeTruthy();
         rpc.AccountOAuthPollCommand.mockResolvedValue({ ...succeeded, accountId: "g7", missingScopes });
-        await waitFor(() => expect(document.querySelector(".google-account-note")).toBeTruthy(), { timeout: 5000 });
+        await waitFor(() => expect(document.querySelector(".tile-account-note")).toBeTruthy(), { timeout: 5000 });
         await waitFor(() => expect(inRow().queryByText(/Waiting for browser/)).toBeNull());
-        expect(row("calendar").querySelector(".google-row-body .identity-detail-field")).toBeTruthy();
+        expect(row("calendar").querySelector(".tile-row-body .identity-detail-field")).toBeTruthy();
     }, 10000);
 
     it("another row's Turn on leaves a sign-in that is under way alone", async () => {
@@ -578,7 +578,7 @@ describe("the Gemini row", () => {
         const region = await openTile();
         fireEvent.click(within(region).getByRole("button", { name: "Manage Gemini" }));
         fireEvent.click(await within(row("gemini")).findByRole("button", { name: "Details" }));
-        const head = row("gemini").querySelector<HTMLElement>(".google-row-head")!;
+        const head = row("gemini").querySelector<HTMLElement>(".tile-row-head")!;
         fireEvent.click(head);
         await waitFor(() => expect(head.getAttribute("aria-expanded")).toBe("false"));
         rpc.ListIdentityAccountsCommand.mockResolvedValue([ME, WORK, { ...AGY, updated_at: "2026-10-02T00:00:00Z" }]);
@@ -706,7 +706,7 @@ describe("a link to a Google card", () => {
             </div>
         ));
         await waitFor(() =>
-            expect(row(name)?.querySelector(".google-row-head")?.getAttribute("aria-expanded")).toBe("true")
+            expect(row(name)?.querySelector(".tile-row-head")?.getAttribute("aria-expanded")).toBe("true")
         );
         expect(tile().getAttribute("data-connector")).toBe("google");
         // The row of a service with no sign-in yet offers Connect; the link presses nothing.
@@ -739,7 +739,7 @@ describe("a sign-in outlives the change it makes to its account", () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([lost]);
         signInWaits();
         const region = await openTile();
-        const line = () => region.querySelector<HTMLElement>(".google-accounts .google-account")!;
+        const line = () => region.querySelector<HTMLElement>(".tile-accounts .tile-account")!;
         fireEvent.click(await within(line()).findByRole("button", { name: "Reconnect" }));
         await within(line()).findByText(/Waiting for browser/);
         rpc.ListIdentityAccountsCommand.mockResolvedValue([google("g6", "me@example.com", ["drive"])]);
@@ -768,7 +768,7 @@ describe("a sign-in outlives the change it makes to its account", () => {
         expect(screen.queryByRole("group", { name: "Connect Calendar" })).toBeNull();
         fireEvent.click(tile().querySelector<HTMLElement>(".connector-card-disclosure")!);
         const region = await screen.findByRole("region", { name: "Google details" });
-        await waitFor(() => expect(region.querySelector(".google-account-note")?.textContent).toContain("Partly granted"));
+        await waitFor(() => expect(region.querySelector(".tile-account-note")?.textContent).toContain("Partly granted"));
     });
 });
 
@@ -782,7 +782,7 @@ describe("a sign-in Google refused", () => {
         await waitFor(() => expect(within(tile()).getByRole("button", { name: /Reconnect/ })).toBeTruthy());
         fireEvent.click(tile().querySelector<HTMLElement>(".connector-card-disclosure")!);
         const region = await screen.findByRole("region", { name: "Google details" });
-        const line = region.querySelector<HTMLElement>(".google-accounts .google-account")!;
+        const line = region.querySelector<HTMLElement>(".tile-accounts .tile-account")!;
         expect(await within(line).findByRole("button", { name: "Reconnect" })).toBeTruthy();
         expect(line.textContent).toContain("Couldn't connect");
         expect(line.textContent).toContain("Reconnect needed");
@@ -796,19 +796,19 @@ describe("the open tile with a long address", () => {
     it("keeps the whole address in a tooltip where a row or a heading shortens it", async () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue([google("g7", LONG, ["drive"]), ME]);
         await openTile();
-        const state = row("drive").querySelector(".google-row-state")!;
+        const state = row("drive").querySelector(".tile-row-state")!;
         expect(state.textContent).toContain(LONG);
         expect(state.getAttribute("data-hover-tip")).toBe(state.textContent);
         // Each address is a part of its own, so it is shortened once, whole, not where the line happens to break.
-        expect([...state.querySelectorAll(".google-row-who")].map((n) => n.textContent)).toEqual(
+        expect([...state.querySelectorAll(".tile-row-who")].map((n) => n.textContent)).toEqual(
             expect.arrayContaining([LONG, "me@example.com"].filter((who) => state.textContent!.includes(who)))
         );
-        expect([...state.querySelectorAll(".google-row-who")].map((n) => n.textContent)).toContain(LONG);
+        expect([...state.querySelectorAll(".tile-row-who")].map((n) => n.textContent)).toContain(LONG);
         // A state that names no account has nothing to shorten.
-        expect(row("calendar").querySelector(".google-row-state")!.hasAttribute("data-hover-tip")).toBe(false);
-        fireEvent.click(row("drive").querySelector<HTMLElement>(".google-row-head")!);
-        await waitFor(() => expect(row("drive").querySelectorAll(".google-row-account")).toHaveLength(2));
-        const heading = [...row("drive").querySelectorAll(".google-row-account")].find((h) => h.textContent === LONG)!;
+        expect(row("calendar").querySelector(".tile-row-state")!.hasAttribute("data-hover-tip")).toBe(false);
+        fireEvent.click(row("drive").querySelector<HTMLElement>(".tile-row-head")!);
+        await waitFor(() => expect(row("drive").querySelectorAll(".tile-row-account")).toHaveLength(2));
+        const heading = [...row("drive").querySelectorAll(".tile-row-account")].find((h) => h.textContent === LONG)!;
         expect(heading.getAttribute("data-hover-tip")).toBe(LONG);
     });
 });
@@ -893,7 +893,7 @@ describe("early-access Gmail with a second sign-in", () => {
         rpc.ListIdentityAccountsCommand.mockResolvedValue(accounts);
         const region = await openTile();
         fireEvent.click(within(region).getByRole("button", { name: "Manage Gmail" }));
-        await waitFor(() => expect(row("gmail").querySelector(".google-row-account")).toBeTruthy());
+        await waitFor(() => expect(row("gmail").querySelector(".tile-row-account")).toBeTruthy());
     }
     const offer = async () => {
         const connect = await within(row("gmail")).findByRole("button", { name: "Connect Google" });
