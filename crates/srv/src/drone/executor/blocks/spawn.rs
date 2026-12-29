@@ -30,6 +30,10 @@ use crate::drone::data_flow::ExecutionScope;
 use crate::drone::executor::blocks::message::{drone_request, outcome, quoted_for_delivery, send};
 use crate::drone::types::FlowNode;
 
+/// The bytes left for `worker_brief`'s lines about who the worker reports to: its words and the leader's name twice,
+/// which is at most 64 characters.
+const AROUND_BRIEF_BYTES: usize = 1_000;
+
 /// What the block starts.
 #[derive(Debug, PartialEq)]
 pub(crate) struct SpawnSpec {
@@ -48,7 +52,7 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
     let state = crate::drone::host::state()?;
     let defs = state.mstore.agent_def_list().map_err(|e| format!("spawn block: {e}"))?;
     let leader = pick_leader(&defs, &spec.leader)?;
-    let brief = brief_for(&leader.name, node, scope);
+    let brief = crate::server::job_actions::worker_brief(&leader.name, &spec.brief);
     let worker = crate::server::app_api::agent_spawn::spawn_for_drone(state, &leader.id, &brief, spec.model, spec.account)
         .await
         .map_err(|e| format!("spawn block: {e}"))?;
@@ -62,14 +66,6 @@ pub async fn run(node: &FlowNode, scope: &ExecutionScope) -> Result<Value, Strin
         "keep": spec.keep_worker,
     });
     brief_worker(out, &worker.agent_id, &worker.name, brief, scope, |req| send(state, scope, req)).await
-}
-
-/// The worker's first message: `worker_brief`'s lines about who it reports to, then the graph's brief, the two
-/// together within what a delivered message holds.
-fn brief_for(leader: &str, node: &FlowNode, scope: &ExecutionScope) -> String {
-    let template = node.data.get("brief").and_then(Value::as_str).unwrap_or("");
-    let around = crate::server::job_actions::worker_brief(leader, "").len();
-    crate::server::job_actions::worker_brief(leader, &quoted_for_delivery(template, scope, around))
 }
 
 /// Gives the worker that was just opened its brief, as its first message. Opening a worker only shows the brief on the
@@ -108,7 +104,7 @@ pub(crate) fn compose(node: &FlowNode, scope: &ExecutionScope) -> Result<SpawnSp
         return Err("spawn block missing `leader`".to_string());
     }
     let template = node.data.get("brief").and_then(|v| v.as_str()).ok_or_else(|| "spawn block missing `brief`".to_string())?;
-    let brief = quoted_for_delivery(template, scope, 0);
+    let brief = quoted_for_delivery(template, scope, AROUND_BRIEF_BYTES);
     if brief.trim().is_empty() {
         return Err("spawn block: the brief is empty".to_string());
     }
@@ -172,9 +168,11 @@ mod tests {
     fn a_long_brief_fits_a_message_with_the_lines_about_the_leader() {
         let mut scope = ExecutionScope::new();
         scope.outputs.insert("a".to_string(), json!({ "log": "\u{e9}".repeat(6000) }));
-        let brief = brief_for("AgentY", &node(json!({ "leader": "agenty", "brief": "Why: {{a.log}}" })), &scope);
-        assert!(brief.len() <= agentmux_common::jekt_local::MAX_MESSAGE_BYTES, "{}", brief.len());
-        assert!(brief.starts_with("You are a worker of AgentY") && brief.contains("\u{201d}\n(cut: the first "), "{}", brief.len());
+        let spec = compose(&node(json!({ "leader": "agenty", "brief": "Why: {{a.log}}" })), &scope).unwrap();
+        // The longest name an agent can have, in four-byte characters.
+        let sent = crate::server::job_actions::worker_brief(&"\u{1f980}".repeat(64), &spec.brief);
+        assert!(sent.len() <= agentmux_common::jekt_local::MAX_MESSAGE_BYTES, "{}", sent.len());
+        assert!(sent.contains("\u{201d}\n(cut: the first "), "{}", sent.len());
     }
 
     #[test]
