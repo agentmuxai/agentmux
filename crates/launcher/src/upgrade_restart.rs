@@ -672,10 +672,9 @@ pub(crate) fn restart_env(cmd: &mut std::process::Command, vars: impl IntoIterat
 /// Restart into `staged`, detached, without this AgentMux's own environment
 /// except where it keeps its data ([`KEPT_ENV`]).
 ///
-/// Not on macOS: its swap script starts the new app with `open`, which gives it
-/// LaunchServices' environment, not the script's, so an isolated instance still
-/// comes back on the machine's real channel there. (Not tried on a Mac; `open
-/// --env` would carry them.)
+/// On macOS the swap script gets that environment and starts the new app with
+/// `open`, which passed it on when tried on macOS 27. Other macOS versions have
+/// not been tried.
 ///
 /// On Linux a portable or an AppImage that ends at once is an error too: it can't run here.
 pub fn relaunch(staged: &Staged) -> std::io::Result<()> {
