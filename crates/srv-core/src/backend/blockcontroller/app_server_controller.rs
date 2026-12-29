@@ -396,7 +396,13 @@ impl AppServerController {
         // `TurnAlreadyActive` rejection can be requeued instead of lost.
         let requeue_message = message.clone();
         tokio::spawn(async move {
-            if let Err(error) = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await {
+            let started = session.start_turn(message.text, message.images, OPERATION_TIMEOUT).await;
+            if started.is_ok() {
+                if let Some(controller) = weak.as_ref().and_then(Weak::upgrade) {
+                    crate::backend::reactive::held_notes::written_in(&controller.block_id, &requeue_message.text);
+                }
+            }
+            if let Err(error) = started {
                 // `TurnAlreadyActive` means a DIFFERENT turn is still running —
                 // this attempt (queued via `send_message`, which already returned
                 // `Ok` to its caller) was rejected, but the original turn and the
@@ -789,6 +795,10 @@ impl CodexTurnUsage {
 mod killed_tests;
 
 #[cfg(test)]
+#[path = "app_server_waiting_tests.rs"]
+mod waiting_tests;
+
+#[cfg(test)]
 mod tests {
 
     /// Identity M4b-2 wiring (spec §6.5.8): with a store, the App Server
@@ -879,26 +889,6 @@ mod tests {
             controller.controller_type(),
             super::super::BLOCK_CONTROLLER_APP_SERVER
         );
-    }
-
-    #[test]
-    fn a_waiting_message_from_a_removed_person_is_dropped_and_no_other() {
-        let controller = controller();
-        let message = |text: &str, person: Option<&str>| {
-            use crate::backend::message_origin::{MessageOrigin, OriginPerson, OriginRelation};
-            let mut origin = MessageOrigin::from_sender("an-agent");
-            origin.person = person.map(|id| OriginPerson { id: id.to_string(), name: "Pat".to_string(), relation: OriginRelation::Other });
-            QueuedMessage { text: text.to_string(), images: Vec::new(), record: Some(RecordOrigin::new(origin)) }
-        };
-        {
-            let mut inner = controller.inner.lock().unwrap();
-            inner.pending_messages.push_back(message("theirs", Some("loc:pat")));
-            inner.pending_messages.push_back(message("another's", Some("loc:kit")));
-            inner.pending_messages.push_back(message("mine", None));
-        }
-        assert_eq!(controller.drop_queued_from(&["loc:pat".to_string()]), 1);
-        let inner = controller.inner.lock().unwrap();
-        assert_eq!(inner.pending_messages.iter().map(|m| m.text.as_str()).collect::<Vec<_>>(), ["another's", "mine"]);
     }
 
     #[test]
@@ -1238,34 +1228,6 @@ mod tests {
             "the requeued message's turn never became active — it was drained but never actually sent"
         );
 
-        controller.stop(true, STATUS_DONE).unwrap();
-    }
-
-    /// A message that waits for the turn before it has not reached the App Server: what waits for its notes runs when its
-    /// own turn starts.
-    #[tokio::test]
-    async fn a_note_counts_as_delivered_only_once_the_app_server_has_the_words() {
-        use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
-        use crate::backend::reactive::held_notes;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        let block = "blk-app-server-note";
-        let controller = Arc::new(AppServerController::new(block.to_string(), Some(Arc::new(mps::Broker::new())), None, None, None));
-        controller.set_self_ref();
-        controller.start(app_server_meta("requeue-after-turn-completes"), None, false).unwrap();
-        assert!(wait_until(|| controller.inner.lock().unwrap().session.is_some(), Duration::from_secs(5)).await);
-        controller.send_message("first message".to_string()).unwrap();
-        assert!(wait_until(|| session_turn_id(&controller).is_some(), Duration::from_secs(5)).await);
-        held_notes::hold(block, "note", "[AgentMux] a bulletin");
-        let seen = Arc::new(AtomicBool::new(false));
-        let flag = seen.clone();
-        held_notes::when_delivered(block, "note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
-        let (message, attached) = held_notes::attach(block, "second");
-        let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
-        controller.send_message_from(message, Vec::new(), false, Some(&record)).unwrap();
-        attached.queued();
-        assert!(wait_until(|| controller.inner.lock().unwrap().pending_messages.len() == 1, Duration::from_secs(1)).await);
-        assert!(!seen.load(Ordering::SeqCst), "it waits for the turn before it");
-        assert!(wait_until(|| seen.load(Ordering::SeqCst), Duration::from_secs(5)).await, "written");
         controller.stop(true, STATUS_DONE).unwrap();
     }
 

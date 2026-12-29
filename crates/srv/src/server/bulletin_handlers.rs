@@ -118,6 +118,12 @@ async fn take_unseen(state: &AppState, reader: &str) -> Result<Vec<serde_json::V
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
+    // A copy still waiting for the reader's next message would give it the same words twice.
+    for pane in state.reactive_handler.list_agents().iter().filter(|r| r.agent_id.eq_ignore_ascii_case(reader)) {
+        for b in &unseen {
+            crate::backend::reactive::held_notes::forget_key(&pane.block_id, &note_key(b));
+        }
+    }
     Ok(unseen
         .iter()
         .map(|b| json!({ "id": b.id, "from": b.author, "key": b.key, "text": bulletin::render(b) }))

@@ -732,12 +732,12 @@ pub fn tell_sender(handler: &crate::backend::reactive::ReactiveHandler, msg: &st
 mod tests {
     #[test]
     fn a_note_for_a_sender_that_is_not_here_is_reported_as_not_held() {
-        record("ledger-tell-1", "hash-1", "tellsender", "parlo", None, 1_790_000_000);
+        record("ledger-tell-1", "hash-1", "tellsender", "quill", None, 1_790_000_000);
         let handler = crate::backend::reactive::ReactiveHandler::new();
         assert!(!tell_ended(&handler, "ledger-tell-1", "gave up"), "the sender is not here");
         handler.register_agent("tellsender", "ledger-tell-block", None).unwrap();
         assert!(tell_ended(&handler, "ledger-tell-1", "gave up"));
-        assert!(handler.holds_system_note("tellsender", "jekt-receipt:parlo"));
+        assert!(handler.holds_system_note("tellsender", "jekt-receipt:quill"));
         assert!(tell_ended(&handler, "ledger-tell-never", "gave up"), "nothing to tell");
     }
 

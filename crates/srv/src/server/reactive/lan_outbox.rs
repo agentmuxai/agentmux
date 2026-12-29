@@ -204,7 +204,7 @@ mod tests {
 
     /// A row of `from`'s message `msg` that still owes its sender the note `gave up`.
     fn owing(msg: &str, from: &str) -> Row {
-        jekt_receipts::record(msg, "hash-1", from, "parlo", None, 1_790_000_000);
+        jekt_receipts::record(msg, "hash-1", from, "quill", None, 1_790_000_000);
         jekt_receipts::put_in_outbox(msg, 1_790_086_400, true, 0);
         let state = jekt_receipts::to_keep(msg).unwrap();
         Row { state, request: String::new(), caller_uid: String::new(), pin_expires: None, pin_reply_by: None, pin_quote: None, pin_seq: None, pin_chain: None, pin_action: None, told: false, tell: Some("gave up".into()) }
@@ -217,11 +217,11 @@ mod tests {
         let delivered = owing("owed-delivered-1", "owedsender");
         assert!(jekt_receipts::delivered_here("owed-delivered-1", 1_790_000_100));
         tell_owed(&delivered, "gave up", 1_790_000_200);
-        assert!(!handler.holds_system_note("owedsender", "jekt-receipt:parlo"), "it arrived: nothing to tell");
+        assert!(!handler.holds_system_note("owedsender", "jekt-receipt:quill"), "it arrived: nothing to tell");
         let refused = owing("owed-refused-1", "owedsender");
         assert!(jekt_receipts::refused_here("owed-refused-1", Some("not_permitted"), 1_790_000_100));
         tell_owed(&refused, "gave up", 1_790_000_200);
-        assert!(handler.holds_system_note("owedsender", "jekt-receipt:parlo"), "the refusal is told");
+        assert!(handler.holds_system_note("owedsender", "jekt-receipt:quill"), "the refusal is told");
     }
 
     #[test]

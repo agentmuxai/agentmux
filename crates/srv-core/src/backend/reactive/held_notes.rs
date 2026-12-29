@@ -238,6 +238,13 @@ pub fn written_in(block_id: &str, prompt: &str) {
     }
 }
 
+/// [`written_in`] for a controller that kept a queued message's notes beside its words.
+pub fn written_with(block_id: &str, notes: &[String]) {
+    if !notes.is_empty() {
+        written_in(block_id, &notes.join("\n"));
+    }
+}
+
 /// `message`, then the notes held for its pane, one per line.
 pub fn with_notes(message: &str, notes: &[(String, String)]) -> String {
     if notes.is_empty() {
@@ -369,6 +376,16 @@ impl Attached {
             note_delivered(&self.block_id, key);
         }
         self.queued();
+    }
+
+    /// The message carrying the notes was handed to `ctrl`. A per-turn process has the words once it is started; the other
+    /// controllers say when they have written them ([`written_in`]).
+    pub fn handed_to(self, ctrl: &dyn crate::backend::blockcontroller::Controller) {
+        if ctrl.as_any().is::<crate::backend::blockcontroller::subprocess::SubprocessController>() {
+            self.delivered();
+        } else {
+            self.queued();
+        }
     }
 
     /// The message carrying the notes was taken to be written later: they go with it, and what waits for their delivery runs when
