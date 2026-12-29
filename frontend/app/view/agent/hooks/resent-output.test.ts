@@ -13,6 +13,7 @@ vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { ShellStatusCommand: () => new 
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 
 import { handleMuxEvent, mpsReconnectHandler } from "@/app/store/mps";
+import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover, TAB_SWITCH_COVER_FADE_MS } from "@/app/store/tab-switch-cover";
 import type { StreamFlushQueue } from "../stream-flush-queue";
 import { useShellNodeStream } from "./useShellNodeStream";
 import { useToolChunkStream } from "./useToolChunkStream";
@@ -88,6 +89,50 @@ describe("output srv sends again after a reconnect", () => {
         mpsReconnectHandler();
         send([...wide.slice(20), "end"]);
         expect(long.tool).toHaveLength(41);
+    });
+
+    // srv replays a scope once per connection, so a pane mounted again on it was sent only the lines since. After a
+    // drop it is sent the older ones too, ahead of those.
+    it("is not drawn twice in a pane mounted again, which had only the newest lines", () => {
+        const { tool } = mount();
+        send(numbered(4, 6));
+        mpsReconnectHandler();
+        send(numbered(1, 7));
+        expect([...tool].sort()).toEqual(numbered(1, 7));
+    });
+
+    it("is not drawn twice when a line was still held by a tab switch's fade as the window reconnected", () => {
+        vi.useFakeTimers();
+        try {
+            __resetTabSwitchCover();
+            const { tool } = mount();
+            send(numbered(1, 3));
+            beginTabSwitchCover("tab-2");
+            revealTabSwitchCover(1);
+            toolLine("line 4");
+            mpsReconnectHandler();
+            send(numbered(1, 5));
+            vi.advanceTimersByTime(TAB_SWITCH_COVER_FADE_MS + 100);
+            expect(tool).toEqual(numbered(1, 5));
+        } finally {
+            __resetTabSwitchCover();
+            vi.useRealTimers();
+        }
+    });
+
+    // The counts are kept only for as long as the resent lines can be on their way.
+    it("stops looking for resent lines a while after the reconnect", () => {
+        vi.useFakeTimers();
+        try {
+            const { tool } = mount();
+            send(["}"]);
+            mpsReconnectHandler();
+            vi.advanceTimersByTime(60_000);
+            send(["}"]);
+            expect(tool).toEqual(["}", "}"]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("holds through a second reconnect", () => {

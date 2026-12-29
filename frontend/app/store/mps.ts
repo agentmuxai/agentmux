@@ -40,6 +40,9 @@ const fileSubjects = new Map<string, SubjectWithRef<WSFileEventData>>();
 const muxEventSubjects = new Map<string, MuxEventSubjectContainer[]>();
 
 function mpsReconnectHandler() {
+    // What came before the drop and is still held (a tab switch's fade) is handed on first: a subscriber counts what
+    // it has had, to tell it from what srv now sends again (mps-resent.ts).
+    while (heldEvents.length > 0) dispatchEventNow(heldEvents.shift()!);
     announceMpsReconnect();
     for (const eventType of muxEventSubjects.keys()) {
         updateMuxEventSub(eventType);
