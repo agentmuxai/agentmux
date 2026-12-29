@@ -30,7 +30,7 @@ export function rememberAnswerNote(blockId: string, note: AnswerNote): void {
     notes.set(keyOf(blockId, note.toolUseId), note);
 }
 
-/** srv refused the note: its question is open again, with any answer filled in. */
+/** srv refused the note, or nobody knows whether it came: its question is open again, with any answer filled in. */
 export function answerNoteRefused(blockId: string, toolUseId: string): void {
     const note = notes.get(keyOf(blockId, toolUseId));
     if (!note) return;

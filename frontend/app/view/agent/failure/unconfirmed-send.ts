@@ -14,6 +14,7 @@ import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { restoreToComposer } from "../composer-restore";
 import { isFollowed } from "../offline/held-sends";
 import { raiseFailure } from "./failure-writer";
+import { answerNoteRefused } from "./refused-answer";
 import { oweUnconfirmedDocument } from "./refused-send";
 import { isRefusedMessage, NO_ANSWER, refusedMessageFailure } from "./refused-message";
 
@@ -24,6 +25,8 @@ interface Unconfirmed {
     attachments?: AttachmentRef[];
     /** AgentMux's own message: its words are not the person's to edit and send as theirs. */
     system?: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
 }
 
 export function giveBackUnconfirmed(pane: { blockId: string; model: Pick<AgentPaneModel, "dispatchPane"> }, message: Unconfirmed): void {
@@ -33,7 +36,9 @@ export function giveBackUnconfirmed(pane: { blockId: string; model: Pick<AgentPa
     if (!up || isRefusedMessage(up.data)) {
         raiseFailure(pane.model, { source: "command", failure: refusedMessageFailure(NO_ANSWER), at: Date.now(), endsTurn: false });
     }
-    if (message.system) oweUnconfirmedDocument(pane.blockId, message.text, message.attachments ?? []);
+    // The note of an answer: its question comes back, filled in, and the person decides whether to answer again.
+    if (message.answerFor) answerNoteRefused(pane.blockId, message.answerFor);
+    else if (message.system) oweUnconfirmedDocument(pane.blockId, message.text, message.attachments ?? []);
     else void putBack(pane.blockId, message);
 }
 

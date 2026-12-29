@@ -35,6 +35,7 @@ import { __resetAllSlots as resetDoc } from "@/app/store/agent-document-store";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
 import { __resetAllSlots as resetPane, addEventListener as addPaneEventListener } from "@/app/store/agent-pane-state-store";
 import { WSControl } from "@/app/store/ws";
+import { rememberAnswerNote, resetRefusedAnswersForTests } from "../failure/refused-answer";
 import { isRefusedMessage } from "../failure/refused-message";
 import { followSend } from "../offline/held-sends";
 import { getComposerDraft, setComposerDraft } from "../reload-persistence";
@@ -175,6 +176,21 @@ describe("a waiting message over a reconnect", () => {
         reconnect();
         await vi.advanceTimersByTimeAsync(60_000);
         expect(listed()).toEqual([]);
+    });
+
+    it("brings the question back when srv has restarted and the message was the note of an answer", async () => {
+        const show = vi.fn();
+        rememberAnswerNote(BLOCK, { toolUseId: "q1", show });
+        const note = { id: "n1", text: "[AgentMux] The person picked from the options: Apples", system: true, answerFor: "q1" };
+        model.dispatchPane({ type: "PendingMessageQueued", ...note, at: Date.now(), enqueuedWhileBusy: true }, "user");
+        hub.handlers.get("agent-message-queued")!({ message_id: "n1", ahead: 0 });
+        hub.states.mockResolvedValue({ states: [{ kind: "unknown" }] });
+        reconnect();
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(show).toHaveBeenCalledExactlyOnceWith(false);
+        expect(getComposerDraft(BLOCK) ?? "").toBe("");
+        expect(hub.agentInput).not.toHaveBeenCalled();
+        resetRefusedAnswersForTests();
     });
 
     it("asks nothing when nothing waits", async () => {

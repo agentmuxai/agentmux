@@ -663,6 +663,8 @@ export type AgentPaneCommand =
           system?: boolean;
           /** The same message again (a Retry): acceptance takes it off the queue and adds no second node. */
           resend?: boolean;
+          /** The note of an answer or a decline: the tool use id of its question. */
+          answerFor?: string;
           /**
            * True when the user sent this while a turn was in flight (isWorking was true before
            * TurnStart); false for idle sends. Stored on the PendingMessage entry;

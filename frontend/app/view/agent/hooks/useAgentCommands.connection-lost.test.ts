@@ -38,6 +38,7 @@ import { __resetAllSlots as resetPane, addEventListener as addPaneEventListener 
 import { RpcClient } from "@/app/store/rpc-client";
 import { setDefaultRouter } from "@/app/store/rpc-util-base";
 import { WSControl } from "@/app/store/ws";
+import { rememberAnswerNote, resetRefusedAnswersForTests } from "../failure/refused-answer";
 import { isRefusedMessage } from "../failure/refused-message";
 import { forgetOwedDocument, owedDocumentOf, refusedSendOf } from "../failure/refused-send";
 import { confirmedSend } from "../offline/offline-input";
@@ -120,6 +121,7 @@ afterEach(() => {
     resetPane();
     setComposerDraft(BLOCK, "");
     forgetOwedDocument(BLOCK);
+    resetRefusedAnswersForTests();
 });
 
 /** A turn runs, "one" was typed meanwhile and is on its way, unanswered. */
@@ -291,6 +293,31 @@ describe("the connection to srv closes under a send", () => {
         // Its sender keeps the words, and says that it may have gone.
         expect(box()).toBe("");
         expect(sent()).toEqual(["typed offline"]);
+    });
+
+    describe("the note of an answer", () => {
+        const NOTE = "[AgentMux] The person picked from the options: Apples";
+
+        it("brings its question back when it is cut off, and is not sent again", async () => {
+            const show = vi.fn();
+            rememberAnswerNote(BLOCK, { toolUseId: "q1", show });
+            answers = false;
+            void commands.sendWithState(NOTE, [], true, false, "q1");
+            await settle();
+            await cut();
+            await settle(3_600_000);
+            expect(show).toHaveBeenCalledExactlyOnceWith(false);
+            expect(saysNotConfirmed()).toBe(true);
+            expect(box()).toBe("");
+            expect(sent()).toEqual([NOTE]);
+        });
+
+        it("is listed with its question, for the question srv is asked after a reconnect", async () => {
+            answers = false;
+            void commands.sendWithState(NOTE, [], true, false, "q1");
+            await settle();
+            expect(model.state.pending).toMatchObject([{ text: NOTE, answerFor: "q1" }]);
+        });
     });
 
     describe("AgentMux's start-up document", () => {

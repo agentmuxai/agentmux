@@ -684,6 +684,8 @@ interface SendCall {
     system: boolean;
     /** The same message again (a Retry): the conversation already holds it, so it gets no second node or record. */
     resend: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
 }
 
 async function sendMessage(
@@ -705,7 +707,7 @@ async function sendMessage(
     // Intercept `!` and slash commands FIRST — client-side ones must not
     // touch the backend queue. Unknown `/foo` falls through to a turn.
     const trimmed = message.trim();
-    const call: SendCall = { message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend };
+    const call: SendCall = { message, wasAlreadyWorking, authFailureToPreserve, attachments, system, resend, answerFor };
 
     const bangCommand = attachments.length > 0 ? null : parseBangCommand(trimmed);
     if (bangCommand !== null) {
@@ -837,7 +839,7 @@ async function runSlashCommand(opts: UseAgentCommandsOptions, s: CommandsState, 
 }
 
 function queuePendingMessage(opts: UseAgentCommandsOptions, call: SendCall, messageId: string): void {
-    const { message, wasAlreadyWorking, attachments, system, resend } = call;
+    const { message, wasAlreadyWorking, attachments, system, resend, answerFor } = call;
     // Into the pending zone, not `document`: acceptance promotes it (a resend is only taken off: it adds no node).
     // Soft dispatch: a cascade can dispose the pane first (retro
     // 2026-05-23, agent-pane cascade → replaceChild quick-win).
@@ -852,6 +854,7 @@ function queuePendingMessage(opts: UseAgentCommandsOptions, call: SendCall, mess
             ...(attachments.length > 0 ? { attachments } : {}),
             ...(system ? { system: true } : {}),
             ...(resend ? { resend: true } : {}),
+            ...(answerFor ? { answerFor } : {}),
         },
         "user",
     );

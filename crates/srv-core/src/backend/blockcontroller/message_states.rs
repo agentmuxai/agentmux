@@ -24,9 +24,13 @@ struct Told {
 
 impl Told {
     fn note(&mut self, message_id: &str, accepted: bool) {
-        if self.accepted.insert(message_id.to_string(), accepted).is_some() {
+        if let Some(had) = self.accepted.get_mut(message_id) {
+            // The notice that it was queued is published after the queue's lock is let go, so it can come after the
+            // one that says the agent has it. What the agent has stays so.
+            *had |= accepted;
             return;
         }
+        self.accepted.insert(message_id.to_string(), accepted);
         self.order.push_back(message_id.to_string());
         if self.order.len() > REMEMBERED {
             if let Some(oldest) = self.order.pop_front() {
@@ -89,6 +93,8 @@ mod tests {
         assert_eq!(state(), MessageState::Unknown, "taken back");
         note_accepted("states-1");
         assert_eq!(state(), MessageState::Accepted);
+        note_queued("states-1");
+        assert_eq!(state(), MessageState::Accepted, "a late queued notice does not take it back from the agent");
     }
 
     #[test]
