@@ -195,6 +195,26 @@ async fn an_agent_that_changes_panes_takes_what_waited_and_what_was_held_along_o
     assert_eq!(state.mstore.input_draft_files_take("uid-r").unwrap(), [a, b]);
 }
 
+/// A message box that opens during the hand-over reads the draft and is told the words as well: it knows them only when the draft
+/// has all of them or none, so they are stored in one write.
+#[tokio::test]
+async fn what_waited_and_what_was_held_come_into_the_draft_in_one_write() {
+    let state = test_state();
+    define_agent(&state);
+    let writes = "CREATE TABLE draft_writes (text TEXT);
+        CREATE TRIGGER t1 AFTER INSERT ON db_agent_input_drafts BEGIN INSERT INTO draft_writes VALUES (NEW.text); END;
+        CREATE TRIGGER t2 AFTER UPDATE ON db_agent_input_drafts BEGIN INSERT INTO draft_writes VALUES (NEW.text); END;";
+    state.mstore.conn().lock().unwrap().execute_batch(writes).unwrap();
+    let long = "x".repeat(INPUT_HISTORY_MAX_TEXT + 1);
+    let held = serde_json::json!([{ "id": "m1", "text": long, "heldAt": 1 }, { "id": "m2", "text": "held", "heldAt": 2 }]);
+    let from = block_holding(&state, held);
+    let queued = ["first", "second"].map(|text| Typed { text: text.into(), ..Default::default() }).to_vec();
+    assert!(hand_over(&state.mstore, &state.event_bus, &state.broker, "uid-r", &from, "pane-to", queued));
+    let conn = state.mstore.conn().lock().unwrap();
+    let seen: Vec<String> = conn.prepare("SELECT text FROM draft_writes").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(seen, ["first\n\nsecond\n\nheld"]);
+}
+
 #[tokio::test]
 async fn a_pane_its_agent_has_not_left_keeps_what_it_holds_for_an_outage() {
     let state = test_state();

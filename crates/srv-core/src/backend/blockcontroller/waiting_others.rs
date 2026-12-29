@@ -13,7 +13,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use super::waiting_typed::typed_words;
+use crate::backend::blockcontroller::health::TriggerKind;
 use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
+use crate::backend::rpc_types::AttachmentRef;
 
 /// How long a message is carried for an agent that can't take it: as long as one is held for an agent that isn't running.
 pub const KEEP_MS: i64 = agentmux_common::jekt_windows::HELD_TTL_MS;
@@ -28,6 +30,8 @@ pub struct WaitingOther {
     /// The message as the agent would have been given it, without the notes srv appended.
     pub text: String,
     pub origin: MessageOrigin,
+    /// The files sent with it that its text does not name yet. One that waited in a queue has their list in its text.
+    pub files: Vec<AttachmentRef>,
     /// srv's notes that went with it, with their keys: held again for the agent's next message.
     pub notes: Vec<(String, String)>,
     /// The transcript has it already: it was written there when it was queued.
@@ -44,10 +48,11 @@ impl WaitingOther {
         let text = message.strip_suffix(&appended).filter(|_| !record.notes.is_empty()).unwrap_or(message).to_string();
         // A queue that keeps no keys: a note is its own.
         let notes = record.notes.iter().map(|note| (note.clone(), note.clone())).collect();
-        Some(Self { text, origin: record.origin.clone(), notes, recorded: recorded || record.resend, expires_at_ms: None })
+        Some(Self { text, origin: record.origin.clone(), files: Vec::new(), notes, recorded: recorded || record.resend, expires_at_ms: None })
     }
 
-    fn from_person_in(&self, person_ids: &[String]) -> bool {
+    /// Whether another person under one of `person_ids` sent it.
+    pub fn from_person_in(&self, person_ids: &[String]) -> bool {
         RecordOrigin::new(self.origin.clone()).from_other_person_in(person_ids)
     }
 }
@@ -81,8 +86,10 @@ impl Queue {
     }
 }
 
-/// Carry `messages` for `agent`, behind what is carried for it already.
-pub fn carry(agent: &str, messages: Vec<WaitingOther>, now_ms: i64) {
+/// Carry `messages` for `agent`, behind what is carried for it already. Not a continuation of the Supervisor: the run it was
+/// decided in is over once the agent leaves its pane.
+pub fn carry(agent: &str, mut messages: Vec<WaitingOther>, now_ms: i64) {
+    messages.retain(|m| m.origin.kind != TriggerKind::Supervisor);
     if agent.is_empty() || messages.is_empty() {
         return;
     }
@@ -90,22 +97,23 @@ pub fn carry(agent: &str, messages: Vec<WaitingOther>, now_ms: i64) {
     carried().entry(agent.to_string()).or_default().messages.extend(messages.into_iter().map(|message| Carried { message, since_ms: now_ms }));
 }
 
-/// The first message carried for `agent`. It stays until [`given`] or given up ([`failed`]); one whose time has passed is dropped.
-pub fn next_for(agent: &str, now_ms: i64) -> Option<WaitingOther> {
+/// The first message carried for `agent`. It stays until [`given`] or given up ([`failed`]), or its time has passed
+/// ([`take_expired`]).
+pub fn next_for(agent: &str) -> Option<WaitingOther> {
+    carried().get(agent)?.messages.front().map(|c| c.message.clone())
+}
+
+/// The messages carried for `agent` whose time has passed: they are carried no more, and nothing gives them to it.
+pub fn take_expired(agent: &str, now_ms: i64) -> Vec<WaitingOther> {
     let mut all = carried();
-    let queue = all.get_mut(agent)?;
-    queue.messages.retain(|c| {
-        let over = now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
-        if over {
-            tracing::warn!(agent, msg_id = ?c.message.origin.msg_id, "a message that went with the agent was not delivered in its time; dropped");
-        }
-        !over
-    });
-    let first = queue.messages.front().map(|c| c.message.clone());
-    if first.is_none() {
+    let Some(queue) = all.get_mut(agent) else { return Vec::new() };
+    let is_over = |c: &Carried| now_ms - c.since_ms >= KEEP_MS || c.message.expires_at_ms.is_some_and(|at| at <= now_ms);
+    let (over, left): (VecDeque<_>, VecDeque<_>) = std::mem::take(&mut queue.messages).into_iter().partition(is_over);
+    queue.messages = left;
+    if queue.messages.is_empty() {
         all.remove(agent);
     }
-    first
+    over.into_iter().map(|c| c.message).collect()
 }
 
 /// Nothing more is to be done with `message`, the one [`next_for`] gave: the agent has it, or no try would get it there. How many

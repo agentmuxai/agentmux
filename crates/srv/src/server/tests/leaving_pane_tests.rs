@@ -267,3 +267,107 @@ async fn what_a_pane_the_agent_never_ran_in_holds_stays_there() {
         end(&[&holder, &second]);
     }
 }
+
+/// Claude Code's stand-in: a message is "queued" once read and "started" when it goes into the conversation, and is echoed with the
+/// answer (measured with 2.1.354). One that comes during a turn waits for its end. A turn on "go on" has no end of its own: with a
+/// file `ends` in its folder it is answered a moment after the end of input, and without one only a kill ends it. What was started
+/// is in `began`. A "swallowed" message is read, and nothing more is ever said of it. Asked to, it says when it is idle.
+const TELLS_WHEN_IT_BEGINS: &str = r#"const fs = require("fs"); fs.appendFileSync(__dirname + "/starts", process.pid + "\n");
+const out = (o) => console.log(JSON.stringify({ session_id: "s", ...o })), waiting = []; let running = null, closed = false;
+const text = (m) => { const c = m.message.content; return typeof c === "string" ? c : c.map((b) => b.text ?? "").join("\n"); };
+const says = (m, state) => out({ type: "command_lifecycle", command_uuid: m.uuid, state });
+const begin = (m) => { running = m; says(m, "started"); fs.appendFileSync(__dirname + "/began", JSON.stringify(text(m)) + "\n"); if (!text(m).includes("go on")) answer(); };
+const answer = () => { out({ type: "user", uuid: running.uuid, isReplay: true, message: running.message });
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text: "ok" }] } });
+  out({ type: "result", subtype: "success", is_error: false, result: "ok" }); says(running, "completed"); running = null;
+  if (waiting.length) begin(waiting.shift()); else if (closed) process.exit(0); else if (process.env.CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS === "1") out({ type: "system", subtype: "session_state_changed", state: "idle" }); };
+out({ type: "system", subtype: "init" });
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line); if (m.type !== "user") return;
+  says(m, "queued"); if (text(m).includes("swallowed")) return; if (running) waiting.push(m); else begin(m);
+}).on("close", () => { closed = true; if (!running) process.exit(0); if (fs.existsSync(__dirname + "/ends")) setTimeout(answer, 300); });
+setInterval(() => {}, 1000);"#;
+
+/// What the stand-in of `agent` began with, once that is `least` messages, and a moment later.
+async fn until_began(agent: &Agent, least: usize) -> Vec<String> {
+    let began = || -> Vec<String> {
+        let lines = std::fs::read_to_string(agent.dir.path().join("began")).unwrap_or_default();
+        let words = lines.lines().map(|l| serde_json::from_str::<String>(l).unwrap());
+        words.map(|text| ["go on", "typed", "from another", "hello", "swallowed"].into_iter().find(|w| text.contains(w)).unwrap_or("?").to_string()).collect()
+    };
+    for _ in 0..400 {
+        if began().len() >= least {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    began()
+}
+
+/// Pane `holder`'s process holds the lease of `agent`: a move asks the one that does to go.
+fn lease(agent: &Agent, holder: &str) {
+    let leases = crate::registry::LeaseStore::open(agent.dir.path()).unwrap();
+    let held = crate::backend::agent_admission::acquire(&Arc::new(leases), &agent.uid, "Agent3", &Arc::from("this-srv"), holder, None, |_| {}).unwrap();
+    let ctrl = blockcontroller::get_controller(holder).unwrap();
+    ctrl.as_any().downcast_ref::<blockcontroller::persistent::PersistentSubprocessController>().unwrap().give_lease_for_test(held);
+}
+
+/// Claude read a message and said nothing more of it, then took an ordinary one and answered. The first is not waiting any more:
+/// a later move brings nothing along, neither what was typed nor what another agent sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_claude_dealt_with_in_silence_does_not_come_back_at_a_later_move() {
+    let state = test_state();
+    let told = told(&state);
+    let Some(agent) = Agent::new("persistent") else { return };
+    std::fs::write(agent.dir.path().join("cli.js"), TELLS_WHEN_IT_BEGINS).unwrap();
+    let holder = agent.pane(&state, None);
+    show(&state, &holder);
+    send(&state, &holder, "swallowed, typed", false).await.unwrap();
+    lease(&agent, &holder);
+    from_agent(&state, &holder, "swallowed, of another").await;
+    send(&state, &holder, "hello", true).await.unwrap();
+    assert_eq!(until_began(&agent, 1).await, ["hello"]);
+    let here = agent.pane(&state, Some(&holder));
+    show(&state, &here);
+
+    crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    assert_eq!(until_began(&agent, 1).await, ["hello"], "nothing is given again");
+    assert_eq!(boxes(&told), []);
+    assert_ne!(status(&holder), "running");
+    end(&[&here, &holder]);
+}
+
+/// Messages that the window and another agent sent during Claude's turn are with its process already when Move here ends the turn.
+/// What it never began with is not lost: the typed one is in the new pane's box, and the agent gets the other one there. When the
+/// turn ends in time, Claude reads both before it goes, and neither comes a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_claude_was_given_during_a_turn_and_never_began_with_goes_along() {
+    for ends in [false, true] {
+        let state = test_state();
+        let told = told(&state);
+        let Some(agent) = Agent::new("persistent") else { return };
+        std::fs::write(agent.dir.path().join("cli.js"), TELLS_WHEN_IT_BEGINS).unwrap();
+        if ends {
+            std::fs::write(agent.dir.path().join("ends"), "").unwrap();
+        }
+        let holder = agent.pane(&state, None);
+        show(&state, &holder);
+        send(&state, &holder, "go on", false).await.unwrap();
+        lease(&agent, &holder);
+        assert_eq!(until_began(&agent, 1).await, ["go on"], "ends: {ends}");
+        send(&state, &holder, "typed", true).await.unwrap();
+        from_agent(&state, &holder, "from another").await;
+        assert_eq!(until_began(&agent, 1).await, ["go on"], "ends: {ends}: they wait for the turn");
+        let here = agent.pane(&state, Some(&holder));
+        show(&state, &here);
+
+        crate::server::agent_move_here::move_here(&state, &here).await.unwrap();
+        let (box_of, all) = if ends { (vec![], vec!["go on", "typed", "from another"]) } else { (vec![(here.clone(), "typed".to_string())], vec!["go on", "from another"]) };
+        assert_eq!(until_began(&agent, all.len()).await, all, "ends: {ends}: the other agent's reached Claude once");
+        assert_eq!(boxes(&told), box_of, "ends: {ends}: the typed one");
+        assert_ne!(status(&holder), "running", "ends: {ends}");
+        end(&[&here, &holder]);
+    }
+}

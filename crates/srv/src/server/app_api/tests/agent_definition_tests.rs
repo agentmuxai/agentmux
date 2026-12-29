@@ -179,6 +179,22 @@ async fn the_model_changes_on_the_route_the_agent_is_on_and_the_agent_can_leave_
 }
 
 #[tokio::test]
+async fn a_stopped_agent_that_leaves_its_route_leaves_the_refusal_of_the_routes_key() {
+    let state = test_state();
+    let (me, target) = (agent(&state, "Editor"), agent(&state, "Refused"));
+    on_route(&state, &target);
+    let mut pane = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    let failed = crate::backend::blockcontroller::core::META_LAST_FAILURE;
+    for (key, value) in [("agentId", json!(target.id)), (crate::persist_subscriber::parked::PARKED_META_KEY, json!(true)), (failed, json!({ "code": "route_refused", "title": "Refused" }))] {
+        pane.meta.insert(key.to_string(), value);
+    }
+    state.mstore.insert(&mut pane).unwrap();
+    let (status, body) = update_call(&state, Some(&me), json!({ "agent": target.slug, "route": "" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!state.mstore.get::<crate::backend::obj::Block>(&pane.oid).unwrap().unwrap().meta.contains_key(failed), "the route's refusal stays with the route");
+}
+
+#[tokio::test]
 async fn an_update_does_not_put_an_agent_on_a_route_because_that_spends_the_persons_key() {
     let state = test_state();
     let (me, target) = (agent(&state, "Editor"), agent(&state, "Plain"));
