@@ -319,6 +319,10 @@ impl ProcessWaiter {
         let turn_cut_off = is_current_generation && !inner.stop_pending && self.health.is_active_turn();
         if is_current_generation {
             self.release_process(&mut inner, exit_code);
+            // A Stop that sent no kill, or lost to this exit: what was queued when it asked goes with the process.
+            if inner.stop_watch.stopped_since_install() {
+                inner.end_queue_with_process();
+            }
         }
         // One event resolves the ENTIRE retry/error-line
         // decision — including any earlier `StopRequested`

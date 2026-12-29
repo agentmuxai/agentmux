@@ -185,8 +185,12 @@ impl PersistentSubprocessController {
         if !config_restart {
             inner.config_restart_generation = None;
             inner.stop_watch.note_stop();
-            // Also with no kill to send: a process that has just ended still has its queue ended by this stop.
+            // Also with no kill to send: the process's exit ends the queue up to here (`record_exit`).
             inner.stop_watch.last_before_stop = inner.next_message_seq;
+            // With no process and none starting there is no exit to come.
+            if inner.current_pid.is_none() && !(inner.spawning_in_progress && inner.stop_watch.next_start_claimed()) {
+                inner.pending_send_messages.clear();
+            }
         }
         let drained = if drain_deferred {
             inner.deferred_deliveries.drain(..).collect()
