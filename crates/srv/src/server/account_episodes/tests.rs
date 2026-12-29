@@ -14,6 +14,14 @@ use crate::server::tests::{dispatch_apply, test_state};
 use agentmux_common::ipc::{Command, Event};
 use serde_json::json;
 
+/// Held by every test that runs `login_expiry`: the logins told about are one list for the whole process. It starts empty.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    login_expiry::TOLD.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    guard
+}
+
 async fn new_tab(state: &AppState) -> String {
     let ws = dispatch_apply(state, Command::CreateWorkspace { name: "w".into() })
         .await
