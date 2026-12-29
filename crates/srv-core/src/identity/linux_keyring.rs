@@ -231,6 +231,7 @@ pub mod fake {
 mod tests {
     #[test]
     fn a_locked_keyring_is_told_to_be_unlocked_not_restored() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         crate::backend::vault::seal::forget_cached();
         super::fake::set_locked(true);
         assert!(super::vault_key_fix().contains("Unlock in the Vault"), "{}", super::vault_key_fix());
@@ -241,6 +242,7 @@ mod tests {
     /// A pane restarted after a restart, and a memory write, meet the lock as a sealed environment.
     #[test]
     fn a_sealed_environment_is_told_of_the_lock_too() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         use crate::backend::blockcontroller::{refuse_sealed_env, META_KEY_CMD_ENV};
         use crate::backend::obj::MetaMapType;
         use crate::backend::memory::native_files::unreadable_env_write_refusal;
