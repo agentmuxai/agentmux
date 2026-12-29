@@ -505,6 +505,8 @@ pub(crate) fn open_window_with_kind(
 
     let window_id = uuid::Uuid::new_v4();
     let label = format!("window-{}", window_id.simple());
+    // Reopened at a login start, which holds "main": held with it.
+    state.start_hidden.hold_if_reopened(&label, reproject_of);
     // Windows places in pixels (`placement`): an `explicit_rect` there is a window's row or a tray panel's rect.
     #[cfg(target_os = "windows")]
     let explicit_rect = super::placement::for_new_window(&label, explicit_rect);

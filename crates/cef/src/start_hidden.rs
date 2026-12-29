@@ -91,6 +91,14 @@ impl StartHidden {
         }
     }
 
+    /// [`Self::hold_also`] for a window that may be one of the last run's, reopened because that run ended without a
+    /// quit: `reproject_of` is then what it replaces. A window somebody asks for has none, and is not held.
+    pub fn hold_if_reopened(&self, label: &str, reproject_of: Option<&str>) {
+        if reproject_of.is_some() {
+            self.hold_also(label);
+        }
+    }
+
     /// Called where a top-level window is about to be shown for the first
     /// time. `Skip::Yes` = do not show it; `first` marks the first skipped
     /// attempt (retries are skipped too), which starts the audit period.
@@ -224,6 +232,17 @@ fn record_attention(state: &Arc<AppState>, unattended: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reopened_window_is_held_and_a_new_one_is_not() {
+        let s = StartHidden::new(true);
+        s.hold_if_reopened("window-reopened", Some("w-1"));
+        // The srv window it replaces is not always known.
+        s.hold_if_reopened("window-reopened-unknown", Some(""));
+        s.hold_if_reopened("window-new", None);
+        assert!(s.holds("window-reopened") && s.holds("window-reopened-unknown"));
+        assert!(!s.holds("window-new"));
+    }
 
     #[test]
     fn not_held_changes_nothing() {
