@@ -8,7 +8,7 @@
 135 crates/bashwrap/src/bash_wrap.rs::run_command
 155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
 202 crates/bashwrap/src/bash_wrap.rs::run_via_pty
-133 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
+129 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 132 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing
@@ -275,7 +275,6 @@
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
 166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 118 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
-121 frontend/app/view/agent/stream-flush-queue.ts::createStreamFlushQueue
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream
 102 frontend/app/view/agent/virtualization/held-release.ts::useScrolledOffRelease

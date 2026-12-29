@@ -59,6 +59,7 @@ import type { AgentSkill } from "@/types/rpc/AgentSkill";
 import type { AgentSpendReq } from "@/types/rpc/AgentSpendReq";
 import type { AgentSpendResult } from "@/types/rpc/AgentSpendResult";
 import type { AgentStartResult } from "@/types/rpc/AgentStartResult";
+import type { AgentStopResult } from "@/types/rpc/AgentStopResult";
 import type { AgentTakeoverResult } from "@/types/rpc/AgentTakeoverResult";
 import type { AgentTrackedBlocksResult } from "@/types/rpc/AgentTrackedBlocksResult";
 import type { AgentWithdrawResult } from "@/types/rpc/AgentWithdrawResult";
@@ -154,6 +155,7 @@ import type { CommandAgentShutdownKeepData } from "@/types/rpc/CommandAgentShutd
 import type { CommandAgentShutdownNowData } from "@/types/rpc/CommandAgentShutdownNowData";
 import type { CommandAgentShutdownPreviewData } from "@/types/rpc/CommandAgentShutdownPreviewData";
 import type { CommandAgentStartData } from "@/types/rpc/CommandAgentStartData";
+import type { CommandAgentStopApiData } from "@/types/rpc/CommandAgentStopApiData";
 import type { CommandAgentStopData } from "@/types/rpc/CommandAgentStopData";
 import type { CommandAgentTakeoverData } from "@/types/rpc/CommandAgentTakeoverData";
 import type { CommandAgentWithdrawData } from "@/types/rpc/CommandAgentWithdrawData";
@@ -1309,6 +1311,10 @@ export const GeneratedApi = {
   // command "agent.start"
   AgentStartCommand(client: RpcClient, data: CommandAgentStartData, opts?: RpcOpts): Promise<AgentStartResult> {
     return client.rpcCall("agent.start", data, { timeout: 300000, ...opts });
+  },
+  // command "agent.stop"
+  AgentStopApiCommand(client: RpcClient, data: CommandAgentStopApiData, opts?: RpcOpts): Promise<AgentStopResult> {
+    return client.rpcCall("agent.stop", data, opts);
   },
   // command "agent.tracked-blocks"
   AgentTrackedBlocksCommand(
