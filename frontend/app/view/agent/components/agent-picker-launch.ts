@@ -7,7 +7,6 @@
 
 import { refusalWords } from "@/app/notification/action-failed";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
-import { setBlockMeta } from "@/app/store/block-meta";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -22,14 +21,13 @@ import { realAccountIdOrEmpty } from "../identity-carry-over";
 import { openOrFocusHistoryTab } from "../open-history-tab";
 import { beginAgentOpen, finishAgentOpen } from "../open-trace";
 import { getProvider } from "../providers";
-import { copyForkHistory, forkCarriesHistory, forkHistoryMeta } from "../quick-fork";
+import { copyForkHistory, forkCarriesHistory, noteForkPane } from "../quick-fork";
 import type { CreatedAgent } from "./AgentCreateForm";
 import type { SwitchToExistingResult } from "./MyAgentsList";
 import { switchToExistingAgent } from "./agent-switch";
 import { createdAgentStub } from "./created-agent-stub";
 import { t } from "@/app/i18n/i18n";
 import { isContainerAgentType } from "@/util/runtime-kind";
-import { Logger } from "@/util/logger";
 import { attachRunningAgent } from "./attach-target";
 import type { HeldLaunch } from "../agent-model";
 import {
@@ -92,6 +90,13 @@ async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLa
         branch_label: branchLabel,
         ...(forkCarriesHistory(row.session_id ?? "", providerId) ? { carries_history: true } : {}),
     });
+}
+
+/** Copies the row's history into its fork, when it has one. Answers as `copyForkHistory` does. */
+async function copyRowHistory(forkedDef: AgentDefinition, row: RecentSessionRow): Promise<string | null> {
+    if (!row.session_id) return null;
+    const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
+    return copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId);
 }
 
 /**
@@ -266,11 +271,7 @@ export function createPickerLaunch(
             refreshOpenDefinitions();
             // A fork is an exact copy: its pane opens with the parent's
             // history, when it continues the parent's conversation.
-            let notCopied: string | null = null;
-            if (row.session_id) {
-                const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
-                notCopied = await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId);
-            }
+            const notCopied = await copyRowHistory(forkedDef, row);
             const launched = await props.model.launchAgentDefinition(forkedDef, {
                 instanceName: branchLabel,
                 agentType: (forkedDef.agent_type as "host" | "container") || "host",
@@ -303,11 +304,7 @@ export function createPickerLaunch(
                 ...(row.session_id ? { continueSessionId: row.session_id, forkSession: true } : {}),
             });
             takeLaunchError();
-            if (launched && notCopied) {
-                await setBlockMeta(props.model.blockId, forkHistoryMeta(forkedDef.id, notCopied)).catch((e: unknown) =>
-                    Logger.warn("agent-picker", "failed to set the history note on the fork's pane", { error: String(e) }),
-                );
-            }
+            if (launched) await noteForkPane(props.model.blockId, forkedDef.id, notCopied);
         } finally {
             setLaunching(null);
         }

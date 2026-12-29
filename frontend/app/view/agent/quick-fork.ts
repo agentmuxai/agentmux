@@ -62,9 +62,17 @@ export const FORK_NO_HISTORY_FALLBACK_META_KEY = "quickfork:noHistoryFallback";
 /** Block-meta key of why a fork's pane lacks its parent's history, for the agent it names (`ForkProviderFallbackBanner`). */
 export const FORK_HISTORY_NOT_COPIED_META_KEY = "quickfork:historyNotCopied";
 
-/** The block meta that says `reason` in `forkId`'s pane; none when the history was not missed. */
-export function forkHistoryMeta(forkId: string, reason: string | null): Partial<MetaType> {
-    return reason ? { [FORK_HISTORY_NOT_COPIED_META_KEY]: { agentId: forkId, reason } } : {};
+/** Writes what `forkId`'s pane has to say about its fork (`ForkProviderFallbackBanner`); writes nothing when there is
+ *  nothing to say. `notCopied` is `copyForkHistory`'s answer. A failed write is logged. */
+export async function noteForkPane(blockId: string, forkId: string, notCopied: string | null, noHistoryFallback = false): Promise<void> {
+    const meta: Partial<MetaType> = {
+        ...(noHistoryFallback ? { [FORK_NO_HISTORY_FALLBACK_META_KEY]: true } : {}),
+        ...(notCopied ? { [FORK_HISTORY_NOT_COPIED_META_KEY]: { agentId: forkId, reason: notCopied } } : {}),
+    };
+    if (Object.keys(meta).length === 0) return;
+    await setBlockMeta(blockId, meta).catch((e: unknown) =>
+        Logger.warn("quick-fork", "failed to set the history note on the fork's pane", { error: String(e) }),
+    );
 }
 
 /**
@@ -175,7 +183,7 @@ export function forkCarriesHistory(sessionId: string, providerId: string): boole
  * its record knows where that session ends.
  * The fork launches either way. Returns why its pane is left without the
  * history, as a person reads it, for the caller to say there
- * ([`forkHistoryMeta`]); null when nothing is missing. Forks only: a worker
+ * ([`noteForkPane`]); null when nothing is missing. Forks only: a worker
  * (the `Agents` `spawn` action) never comes here ("Fork, spawn and worker" in
  * `server/agent_handlers/mod.rs`).
  */
@@ -392,11 +400,8 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
                 type: "error",
                 expiration: Date.now() + 8000,
             });
-        } else if (showNoHistoryFallback || notCopied) {
-            await setBlockMeta(newBlockId, {
-                ...(showNoHistoryFallback ? { [FORK_NO_HISTORY_FALLBACK_META_KEY]: true } : {}),
-                ...forkHistoryMeta(forkedDef.id, notCopied),
-            }).catch((e: any) => Logger.warn("quick-fork", "failed to set the history note on the fork's pane", { error: String(e) }));
+        } else {
+            await noteForkPane(newBlockId, forkedDef.id, notCopied, showNoHistoryFallback);
         }
         return launched;
     } catch (e: any) {
