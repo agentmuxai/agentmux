@@ -265,9 +265,15 @@ pub(crate) const WATCH: std::time::Duration = std::time::Duration::from_secs(3);
 #[cfg(target_os = "linux")]
 pub(crate) fn keeps_running(child: &mut std::process::Child) -> std::io::Result<()> {
     let Some(status) = exited_early(child, WATCH).filter(|status| !status.success()) else { return Ok(()) };
-    // SAFETY: a signal to the process group that `child` was started as the leader of.
-    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
+    end_what_it_started(child);
     Err(std::io::Error::other(format!("it ended as soon as it started ({status})")))
+}
+
+/// Ends what is left of a start that failed: the process group that `child` was started as the leader of.
+#[cfg(target_os = "linux")]
+pub(crate) fn end_what_it_started(child: &std::process::Child) {
+    // SAFETY: a signal to a process group; there may be nothing left in it.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) };
 }
 
 /// The new version at `new` did not start, because of `why`: start this one (its launcher is in `exe_dir`) again and leave the

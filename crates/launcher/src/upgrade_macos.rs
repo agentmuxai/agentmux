@@ -243,8 +243,16 @@ record_failure() {
   /bin/mkdir -p "$failure_dir" && printf '{"outcome":"failed","from":"%s","to":"%s","finished_unix":%s,"reason":"%s","starting":"old"}\n' \
     "$from" "$ver" "$(/bin/date +%s)" "$why" 2>/dev/null > "$tmp" && /bin/mv "$tmp" "$failure_dir/result.json" || say "couldn't leave the reason for the next start"
 }
-# A process that runs from this app, by the path it was started with: the launcher and the windows of an AgentMux on another channel.
-runs_from_app() { /bin/ps -axww -o pid= -o args= | APP="$app/" /usr/bin/awk '{ pid = $1; sub(/^ *[0-9]+ +/, "") } index($0, ENVIRON["APP"]) == 1 { print pid; exit }'; }
+# A process that runs from this app, by the path it was started with: the launcher, server and windows of an AgentMux on another
+# channel. Not the programs agents run (tools, MCP server, shell wrapper): one left behind by a background command is no other
+# AgentMux, and every AgentMux that runs has its launcher.
+runs_from_app() { /bin/ps -axww -o pid= -o args= | APP="$app/" /usr/bin/awk '
+  { pid = $1; sub(/^ *[0-9]+ +/, "") }
+  index($0, ENVIRON["APP"]) == 1 {
+    rest = substr($0, length(ENVIRON["APP"]) + 1)
+    if (index(rest, "Contents/MacOS/tools/") == 1 || index(rest, "Contents/Helpers/AgentMux MCP.app/") == 1 || index(rest, "Contents/Helpers/AgentMux Shell Wrapper.app/") == 1) next
+    print pid; exit
+  }'; }
 again=""
 fail() { say "failed: $*; opening the AgentMux that is in place"; record_failure "$*"; mark_failed; cleanup; /usr/bin/open $again "$app"; exit 1; }
 team_of() { /usr/bin/codesign -dv "$1" 2>&1 | /usr/bin/sed -n 's/^TeamIdentifier=//p'; }
@@ -621,6 +629,13 @@ mod tests {
             std::fs::read_to_string(&self.log).unwrap_or_default()
         }
 
+        /// A program that keeps running, as the process list shows one of the app's at `path`. Not a copy of `sleep` put there:
+        /// a Mac ends a copy of a system program.
+        fn running_at(&self, path: &str) -> std::process::Child {
+            use std::os::unix::process::CommandExt;
+            std::process::Command::new("/bin/sleep").arg0(self.app.join(path)).arg("30").spawn().unwrap()
+        }
+
         fn version_in_place(&self) -> String {
             std::fs::read_to_string(self.app.join("Contents/version")).unwrap_or_default().trim().to_string()
         }
@@ -663,9 +678,7 @@ mod tests {
     fn the_app_is_not_swapped_while_another_channel_runs_from_it() {
         let swap = Swap::new();
         // The other channel's AgentMux: a program of the app that keeps running.
-        let program = swap.app.join("Contents/MacOS/agentmux");
-        std::fs::copy("/bin/sleep", &program).unwrap();
-        let mut other = std::process::Command::new(&program).arg("30").spawn().unwrap();
+        let mut other = swap.running_at("Contents/MacOS/agentmux-launcher");
 
         let log = swap.run("release");
         let in_place = swap.version_in_place();
@@ -677,6 +690,27 @@ mod tests {
         assert!(record.reason.starts_with(&format!("another AgentMux still runs from this app (process {})", other.id())), "{}", record.reason);
         let left: Vec<_> = std::fs::read_dir(swap.app.parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["AgentMux.app"], "nothing else is left beside the app");
+    }
+
+    /// A shell wrapper can outlive the AgentMux that started it (a background command that left its session).
+    #[cfg(unix)]
+    #[test]
+    fn a_helper_left_behind_does_not_keep_the_app_from_being_swapped() {
+        let swap = Swap::new();
+        let mut left: Vec<_> = [
+            "Contents/MacOS/tools/bin/agentmux-bashwrap",
+            "Contents/Helpers/AgentMux Shell Wrapper.app/Contents/MacOS/agentmux-bashwrap",
+            "Contents/Helpers/AgentMux MCP.app/Contents/MacOS/agentmux-mcp",
+        ]
+        .map(|path| swap.running_at(path))
+        .into();
+
+        let log = swap.run("release");
+        for helper in &mut left {
+            helper.kill().unwrap();
+            helper.wait().unwrap();
+        }
+        assert_eq!(swap.version_in_place(), "0.60.103", "{log}");
     }
 
     #[cfg(unix)]

@@ -724,6 +724,8 @@ fn relaunch_with_env(staged: &Staged, inherited: impl IntoIterator<Item = (std::
             match scoped.spawn() {
                 Ok(mut child) => match crate::upgrade_linux::exited_early(&mut child, crate::upgrade_linux::WATCH) {
                     Some(status) if !status.success() => {
+                        // In a scope it did make, the next version may have started a part of itself before it failed.
+                        crate::upgrade_linux::end_what_it_started(&child);
                         crate::log(&format!("upgrade: no scope of its own for the next version (systemd-run ended with {status}); starting it in the service {unit}"))
                     }
                     _ => {
