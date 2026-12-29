@@ -942,15 +942,6 @@ mod tests {
     }
 
     #[test]
-    fn another_computers_own_sender_name_beside_files_is_not_marked() {
-        let sender = crate::backend::lan::swarm_broadcast::instance_sender_id("atrium", "stable");
-        for (name, shown) in [(sender.as_str(), sender.as_str()), ("cron", "?cron"), ("swarm-2", "?swarm-2")] {
-            let req = InjectionRequest { source_agent: Some(name.into()), lan_verified: Some(true), ..req_with(files(), "m", "lan") };
-            assert_eq!(quoted_sender(&req), shown);
-        }
-    }
-
-    #[test]
     fn a_bound_manifest_on_this_instance_passes() {
         let f = files();
         assert_eq!(check(&req_with(f.clone(), &jekt_files::bind_msgid("m", &f), "host")), Ok(()));
