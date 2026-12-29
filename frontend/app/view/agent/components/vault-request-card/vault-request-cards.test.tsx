@@ -125,6 +125,57 @@ describe("an agent's Vault requests as cards in its pane", () => {
         await waitFor(() => expect(screen.queryByTestId("pane-request-dock")).toBeNull());
     });
 
+    it("says after a few seconds that a Deny has no answer, and takes another press", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        // A server that hangs: the answer never comes.
+        vault.mockImplementationOnce(() => new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(deny);
+            await vi.advanceTimersByTimeAsync(5_000);
+            // With the buttons, which stay on screen; the text above them scrolls.
+            const line = screen.getByText(/No answer to Deny yet, so it may still go ahead\./);
+            expect(line.closest(".vault-request-card-actions")).not.toBeNull();
+            fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(calls("answer_use")).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("does not say a use that waits for a yes may go ahead when its Deny has no answer", async () => {
+        uses = [use({ kind: "ssn", entry_label: "Alex", what: "Social Security number", goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        vault.mockImplementationOnce(() => new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(deny);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(screen.getByText("No answer to Deny yet. Press it again.")).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says a Deny that failed at once did not go through, and to press again", async () => {
+        uses = [use()];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        vault.mockImplementationOnce(async () => {
+            throw new Error("the server closed the connection");
+        });
+        fireEvent.click(deny);
+        const line = await screen.findByText("Deny didn't go through. Press it again. (the server closed the connection)");
+        expect(line.closest(".vault-request-card-actions")).not.toBeNull();
+    });
+
     it("says an ID entry waits for a yes, with no countdown", async () => {
         uses = [use({ kind: "ssn", entry_label: "Alex", what: "Social Security number", goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN" })];
         await refreshVault();
@@ -247,6 +298,14 @@ describe("an agent's Vault requests as cards in its pane", () => {
         // Nothing gives the group of yeses a line of its own whatever it holds.
         expect(narrow).not.toContain(".vault-request-card-actions .vault-use-allow {");
         expect(narrow).toContain(`${one} > .ui-button, ${one} > .vault-use-allow, ${one} .vault-use-allow > .ui-button { flex: 1 1 auto; }`);
+    });
+
+    it("gives the line of a lost Deny the card's width, not a share of the stacked column's height", () => {
+        const scss = readFileSync(join(__dirname, "../../../vault/vault-view.scss"), "utf8").replace(/\s+/g, " ");
+        const rule = / \.vault-use-answer-error \{([^{}]*)\}/.exec(scss)?.[1];
+        expect(rule).toMatch(/width: 100%;/);
+        expect(rule).toMatch(/box-sizing: border-box;/);
+        expect(rule).not.toContain("flex-basis");
     });
 
     it("draws a use as an Allow card, with its label", async () => {

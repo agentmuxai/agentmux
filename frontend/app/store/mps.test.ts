@@ -20,7 +20,7 @@ vi.mock("./ws", () => ({
     },
 }));
 
-import { getFileSubject, handleMuxEvent, muxEventSubscribe } from "./mps";
+import { getFileSubject, handleMuxEvent, mpsReconnectHandler, muxEventSubscribe } from "./mps";
 import { __resetTabSwitchCover, beginTabSwitchCover, revealTabSwitchCover, TAB_SWITCH_COVER_FADE_MS } from "./tab-switch-cover";
 
 /** The scopes of the most recently sent eventsub command. */
@@ -200,5 +200,36 @@ describe("a window follows the output of the blocks it reads, and no others", ()
         expect(seen).toEqual(["term:dA==", "output:bw=="]);
         term.release();
         output.release();
+    });
+});
+
+describe("a reconnect while events are still held", () => {
+    it("subscribes again although a held event's subscriber throws", () => {
+        vi.useFakeTimers();
+        const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+        try {
+            __resetTabSwitchCover();
+            const seen: string[] = [];
+            const off = muxEventSubscribe({
+                eventType: "tool_chunk",
+                handler: (event: any) => {
+                    seen.push(event.data);
+                    if (event.data === "bad") throw new Error("subscriber failed");
+                },
+            });
+            beginTabSwitchCover("tab-2");
+            revealTabSwitchCover(1);
+            handleMuxEvent({ event: "tool_chunk", data: "bad", scopes: [] } as any);
+            handleMuxEvent({ event: "tool_chunk", data: "next", scopes: [] } as any);
+            sent.length = 0;
+            mpsReconnectHandler();
+            expect(seen).toEqual(["bad", "next"]);
+            expect(sent.map((m) => m.command)).toContain("eventsub");
+            off();
+        } finally {
+            logged.mockRestore();
+            __resetTabSwitchCover();
+            vi.useRealTimers();
+        }
     });
 });

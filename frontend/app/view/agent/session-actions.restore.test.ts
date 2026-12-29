@@ -5,9 +5,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const pushed: any[] = [];
 let restoreImpl: () => Promise<any> = async () => ({});
+let archiveImpl: () => Promise<any> = async () => ({});
 
 vi.mock("@/app/store/flash-notifications", () => ({ pushNotification: (n: any) => pushed.push(n) }));
-vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SessionRestoreCommand: () => restoreImpl() } }));
+vi.mock("@/app/store/rpc-api", () => ({ RpcApi: { SessionRestoreCommand: () => restoreImpl(), SessionArchiveCommand: () => archiveImpl() } }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/block-meta", () => ({ setBlockMeta: vi.fn() }));
 vi.mock("@/app/i18n/i18n", () => ({
@@ -15,7 +16,7 @@ vi.mock("@/app/i18n/i18n", () => ({
         vars ? `${key} ${Object.entries(vars).map(([k, v]) => `${k}=${v}`).join(" ")}` : key,
 }));
 
-import { restoreMessage, restoreSession } from "./session-actions";
+import { archiveSession, restoreMessage, restoreSession } from "./session-actions";
 
 const result = (over: Record<string, unknown>) => ({
     block_id: "b",
@@ -65,5 +66,14 @@ describe("what a Restore says", () => {
         expect(pushed).toHaveLength(1);
         expect(pushed[0].type).toBe("error");
         expect(pushed[0].message).toContain("archive file is gone");
+    });
+
+    it("shows a failed Archive as an error, and still reports it to the caller", async () => {
+        archiveImpl = async () => {
+            throw new Error("No space left on device");
+        };
+        await expect(archiveSession("b")).rejects.toThrow("No space left on device");
+        expect(pushed).toHaveLength(1);
+        expect(pushed[0]).toMatchObject({ type: "error", title: "session.archive.failedTitle", message: "No space left on device" });
     });
 });

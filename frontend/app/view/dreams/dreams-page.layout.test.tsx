@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@solidjs/testing-library";
 import * as sass from "sass";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { findBrowser, measureInBrowser } from "@/app/view/agent/components/layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "@/app/view/agent/components/layout-browser";
 
 const rpc = vi.hoisted(() => ({
     DreamsListCommand: vi.fn(async (): Promise<unknown> => ({ dreams: [], second_model: false })),
@@ -51,6 +51,7 @@ vi.mock("@/app/store/mps", () => ({ onMuxEvent: vi.fn(() => () => {}), muxEventS
 import { DreamsManager } from "./dreams-manager";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const root = join(__dirname, "../../..");
 const css = ["theme.scss", "element/ui/ui.scss", "element/ui/pane-parts.scss", "view/dreams/dreams-manager.scss", "view/dreams/dream-metrics-manager.scss"]
     .map((path) => sass.compile(join(root, "app", path), { loadPaths: [root] }).css)

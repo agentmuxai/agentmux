@@ -1918,3 +1918,49 @@ mod panes_of_a_closed_window {
         assert_eq!(closing_with(&state, "window-pool-a"), ["b2"]);
     }
 }
+
+/// A warm window whose renderer died must not be the next one handed to a tear-off.
+#[test]
+fn a_spare_window_whose_page_died_is_not_promoted_until_it_reports_ready_again() {
+    let mut state = HostState::default();
+    let label = || "floating-pool-a".to_string();
+    update(&mut state, HostCommand::PanePoolWindowSpawnStart { label: label() });
+    update(&mut state, HostCommand::PanePoolWindowReady { label: label() });
+
+    let out = update(&mut state, HostCommand::SparePoolPageDied { label: label(), reload: true });
+
+    assert!(out.was_spare_pool);
+    assert_eq!(update(&mut state, HostCommand::PopAndPromoteFrontPanePoolWindow).promoted_pane_pool_label, None);
+    // No second spare while it loads again.
+    let second = update(&mut state, HostCommand::PanePoolWindowSpawnStart { label: "floating-pool-b".into() });
+    assert!(!second.pane_pool_spawn_proceeding);
+
+    update(&mut state, HostCommand::PanePoolWindowReady { label: label() });
+    assert_eq!(update(&mut state, HostCommand::PopAndPromoteFrontPanePoolWindow).promoted_pane_pool_label, Some(label()));
+}
+
+#[test]
+fn a_spare_left_unloaded_makes_room_for_another() {
+    let mut state = HostState::default();
+    // One that was ready, and one that died while still loading.
+    update(&mut state, HostCommand::PoolWindowSpawnStart { label: "window-pool-a".into() });
+    update(&mut state, HostCommand::PoolWindowReady { label: "window-pool-a".into() });
+    update(&mut state, HostCommand::SparePoolPageDied { label: "window-pool-a".into(), reload: false });
+    assert_eq!(update(&mut state, HostCommand::PopAndPromoteFrontPoolWindow).promoted_pool_label, None);
+    assert!(update(&mut state, HostCommand::PoolWindowSpawnStart { label: "window-pool-b".into() }).pool_spawn_proceeding);
+
+    update(&mut state, HostCommand::SparePoolPageDied { label: "window-pool-b".into(), reload: false });
+    assert!(update(&mut state, HostCommand::PoolWindowSpawnStart { label: "window-pool-c".into() }).pool_spawn_proceeding);
+}
+
+#[test]
+fn a_window_already_handed_out_is_no_longer_a_spare() {
+    let mut state = HostState::default();
+    update(&mut state, HostCommand::PoolWindowSpawnStart { label: "window-pool-a".into() });
+    update(&mut state, HostCommand::PoolWindowReady { label: "window-pool-a".into() });
+    update(&mut state, HostCommand::PopAndPromoteFrontPoolWindow);
+
+    let out = update(&mut state, HostCommand::SparePoolPageDied { label: "window-pool-a".into(), reload: true });
+
+    assert!(!out.was_spare_pool);
+}

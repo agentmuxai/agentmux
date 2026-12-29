@@ -117,11 +117,11 @@ export type AgentDocumentCommand =
      * that watch the full node array length. See
      * SPEC_TOOL_BLOCK_LIVE_LOG_2026_05_11.md §3.3.
      */
-    | { type: "ToolChunkAppend"; toolId: string; chunk: ToolLogChunk }
+    | { type: "ToolChunkAppend"; toolId: string; chunk: ToolLogChunk; more?: ToolLogChunk[] }
     /** Create a new ShellNode in the document (fired on shell_node_create MPS event). */
     | { type: "ShellNodeCreate"; node: ShellNode }
     /** Append a streaming chunk to a ShellNode's live-log. */
-    | { type: "ShellChunkAppend"; shellId: string; chunk: ToolLogChunk }
+    | { type: "ShellChunkAppend"; shellId: string; chunk: ToolLogChunk; more?: ToolLogChunk[] }
     /** Update a ShellNode's terminal status (exit, stop). */
     | { type: "ShellStatusUpdate"; shellId: string; status: ShellNode["status"]; exitCode?: number; exitedAt: number }
     /**

@@ -43,7 +43,7 @@ describe("AgentHeldPane", () => {
         h.start.mockRejectedValue(new Error("capacity: memory is full"));
         render(() => <AgentHeldPane blockId="blk-1" agentId="def-1" name="Webby" />);
         fireEvent.click(screen.getByRole("button", { name: "Start Webby" }));
-        await waitFor(() => expect(screen.getByText("Could not start: capacity: memory is full")).toBeTruthy());
+        await waitFor(() => expect(screen.getByText("Could not start: Memory is full. Free up memory or stop an agent, then try again.")).toBeTruthy());
         expect(h.setMeta).not.toHaveBeenCalled();
     });
 });

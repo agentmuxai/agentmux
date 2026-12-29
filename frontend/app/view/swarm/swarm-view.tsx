@@ -26,6 +26,7 @@ import { RowHead } from "./swarm-row-head";
 import { InitiativesPanel } from "./swarm-initiatives";
 import { modelFactsForRow, restingState, signedOutBySrv } from "./swarm-model-facts";
 import { useAgentRowActivation, useSummaryFlash } from "./swarm-agent-row-hooks";
+import { otherLines } from "./swarm-background";
 import { BackgroundTaskBucket, SubagentBackgroundTasks, visibleBackgroundTasks } from "./swarm-background-tasks";
 import { phaseToDisplayStatus, type AgentDisplayStatus } from "./swarm-display-status";
 import { Highlight } from "./swarm-filter-bar";
@@ -374,7 +375,12 @@ function createRowState(node: Accessor<AgentTreeNode>, model: SwarmViewModel) {
         return turnRuns(node(), displayStatus()) ? null : signedOutBySrv(node().blockId);
     });
     const totalRows = createMemo(() =>
-        agentChildRowCount(node(), longRunningRows().length, ownBackgroundRows().length, supervisorDecisions().length)
+        agentChildRowCount(
+            node(),
+            longRunningRows().length,
+            ownBackgroundRows().length + otherLines(node().leftRunning),
+            supervisorDecisions().length
+        )
     );
     const hasChildren = createMemo(() => totalRows() > 0);
     const summaryFlash = useSummaryFlash(node);
@@ -536,7 +542,13 @@ function RowChildren({ s }: { s: RowState }) {
                     <ShellBucket rows={current.shellRows} />
                     <CronBucket rows={current.cronRows} />
                     <LongRunningBucket rows={s.longRunningRows()} />
-                    <BackgroundTaskBucket tasks={s.ownBackgroundRows()} />
+                    <BackgroundTaskBucket
+                        blockId={current.blockId}
+                        tasks={s.ownBackgroundRows()}
+                        all={current.backgroundTasks}
+                        left={current.leftRunning}
+                        shells={current.shellRows.length}
+                    />
                 </div>
             )}
         </Show>

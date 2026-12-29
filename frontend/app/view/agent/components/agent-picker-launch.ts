@@ -5,6 +5,7 @@
 // pane, forking one, opening a history tab, and launching the agent a template's form created. Split out of
 // AgentPicker.tsx (#13044 S6).
 
+import { refusalWords } from "@/app/notification/action-failed";
 import { noteOpenedByPerson } from "@/app/store/agent-open-note";
 import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
 import type { AgentDefinition } from "@/app/store/rpc-api";
@@ -127,7 +128,7 @@ function createLaunchNotices(model: AgentViewModel, setLaunching: (id: string | 
             await model.launchAgentDefinition(agent, overrides, targetBlockId, targetTabId);
             take();
         } catch (e) {
-            setLaunchError(e instanceof Error ? e.message : String(e));
+            setLaunchError(refusalWords(e instanceof Error ? e.message : String(e)));
         } finally {
             setLaunching(null);
         }

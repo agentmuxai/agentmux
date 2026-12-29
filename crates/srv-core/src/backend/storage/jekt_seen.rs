@@ -8,7 +8,7 @@
 //! reversible by dropping the table. A row lives as long as the signature it guards can still be fresh, and the rows past
 //! that are removed whenever one is recorded.
 
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 
 use super::error::StoreError;
 use super::store::Store;
@@ -23,6 +23,7 @@ const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS db_jekt_seen (
 
 impl Store {
     /// Whether a signed message from `source` to `target` with `msg_id` was delivered here and its entry is still live at `now`.
+    /// `Err` when that can't be read: not the same as a message that was not delivered.
     pub fn jekt_seen_contains(&self, source: &str, target: &str, msg_id: &str, now: i64) -> Result<bool, StoreError> {
         let conn = self.conn.lock().unwrap();
         conn.execute_batch(SCHEMA)?;
@@ -32,7 +33,7 @@ impl Store {
                 params![source.to_lowercase(), target.to_lowercase(), msg_id, now],
                 |r| r.get(0),
             )
-            .ok();
+            .optional()?;
         Ok(live.is_some())
     }
 
@@ -61,6 +62,13 @@ mod tests {
     #[test]
     fn nothing_is_delivered_before_it_is_recorded() {
         assert!(!store().jekt_seen_contains("agentx", "agenty", "m-1", 1_000).unwrap());
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_an_error_and_not_a_message_nobody_delivered() {
+        let s = store();
+        s.conn.lock().unwrap().execute_batch("CREATE TABLE db_jekt_seen (unrelated TEXT);").unwrap();
+        assert!(s.jekt_seen_contains("agentx", "agenty", "m-1", 1_000).is_err());
     }
 
     #[test]

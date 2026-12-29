@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
-//! `bookmarks.list` / `bookmarks.set` — the browser pane's saved-URL list.
+//! `bookmarks.list` / `.add` / `.remove` — the browser pane's saved-URL list.
 //! Deliberately a thin wrapper over `backend::bookmarks_store`: no `Store`/
 //! sqlite involvement, no per-agent scoping — see
 //! `docs/specs/SPEC_BROWSER_PANE_BOOKMARKS_AND_GO_ICON_2026_08_22.md` for why
@@ -13,7 +13,7 @@ use crate::backend::bookmarks_store::{self, BrowserBookmark};
 
 pub fn register(engine: &Arc<WshRpcEngine>, _state: &AppState) {
     register_bookmarks_list(engine);
-    register_bookmarks_set(engine);
+    register_bookmarks_changes(engine);
 }
 
 /// `None` from `bookmarks_file_path()` means `DataPaths` couldn't resolve
@@ -37,46 +37,30 @@ fn register_bookmarks_list(engine: &Arc<WshRpcEngine>) {
     });
 }
 
-fn register_bookmarks_set(engine: &Arc<WshRpcEngine>) {
-    engine.register_typed(
-        COMMAND_BOOKMARKS_SET,
-        move |req: CommandBookmarksSetData, _ctx| async move {
-            // Unlike bookmarks.list's best-effort empty fallback, a SET
-            // with nowhere to durably land must fail loudly — silently
-            // no-oping here would tell the caller a bookmark was saved
-            // when it wasn't (see the spec's "shared_dir can't be
-            // resolved" unhappy-path entry).
-            let path = bookmarks_store::bookmarks_file_path()
-                .ok_or_else(|| "bookmarks.set: could not resolve the shared data directory".to_string())?;
-            bookmarks_store::write_bookmarks(&path, &req.bookmarks)?;
-            Ok(BookmarksResult { bookmarks: req.bookmarks })
-        },
-    );
+/// `bookmarks.add` and `bookmarks.remove`: srv changes the stored list itself, so what a pane doesn't
+/// know of stays. Unlike bookmarks.list's best-effort empty fallback, a save with nowhere to durably
+/// land fails loudly (the spec's "shared_dir can't be resolved" entry).
+fn register_bookmarks_changes(engine: &Arc<WshRpcEngine>) {
+    engine.register_typed(COMMAND_BOOKMARKS_ADD, move |req: CommandBookmarksAddData, _ctx| {
+        change(move |path| bookmarks_store::add_bookmark(path, &req.url, &req.title, &req.favicon_url))
+    });
+    engine.register_typed(COMMAND_BOOKMARKS_REMOVE, move |req: CommandBookmarksRemoveData, _ctx| {
+        change(move |path| bookmarks_store::remove_bookmark(path, &req.url))
+    });
+}
+
+/// Off the async workers: it waits for a file lock.
+async fn change(
+    apply: impl FnOnce(&std::path::Path) -> Result<Vec<BrowserBookmark>, String> + Send + 'static,
+) -> Result<BookmarksResult, String> {
+    let path = bookmarks_store::bookmarks_file_path().ok_or_else(|| "bookmarks: could not resolve the shared data directory".to_string())?;
+    let bookmarks = tokio::task::spawn_blocking(move || apply(&path)).await.map_err(|e| e.to_string())??;
+    Ok(BookmarksResult { bookmarks })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn set_req_deserializes_a_bookmarks_array() {
-        let data = json!({
-            "bookmarks": [
-                {"id": "b1", "title": "T", "url": "https://example.com"}
-            ]
-        });
-        let req: CommandBookmarksSetData = serde_json::from_value(data).unwrap();
-        assert_eq!(
-            req.bookmarks,
-            vec![BrowserBookmark {
-                id: "b1".to_string(),
-                title: "T".to_string(),
-                url: "https://example.com".to_string(),
-                favicon_url: String::new(),
-                created_at: 0,
-            }]
-        );
-    }
 
     /// Pins the payload shape the FRONTEND actually sends for bookmarks.list.
     /// The stub's `data` defaults to `{}`, and serde accepts `()` only from
@@ -93,9 +77,8 @@ mod tests {
     }
 
     #[test]
-    fn set_req_rejects_missing_bookmarks_field() {
-        let data = json!({});
-        let result: Result<CommandBookmarksSetData, _> = serde_json::from_value(data);
-        assert!(result.is_err());
+    fn a_change_must_name_its_page() {
+        assert!(serde_json::from_value::<CommandBookmarksAddData>(json!({ "title": "T" })).is_err());
+        assert!(serde_json::from_value::<CommandBookmarksRemoveData>(json!({})).is_err());
     }
 }

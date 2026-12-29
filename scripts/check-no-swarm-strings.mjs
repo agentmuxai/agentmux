@@ -7,7 +7,8 @@
 //
 // It reads the English strings, the widget bar's labels, the settings schema's headings and descriptions, and what
 // agents read: the MCP tool descriptions (through the tool-list snapshot, which a Rust test keeps equal to the
-// schemas), Operator Config, the web demo's labels, and the README. What is still written with the old name on purpose
+// schemas), Operator Config and the README. The web demo's names are the widget bar's, read from the same file.
+// What is still written with the old name on purpose
 // (a stored key, a cited document, a header field) is in scripts/swarm-allowlist.json, each entry with a reason.
 //
 // Usage: node scripts/check-no-swarm-strings.mjs
@@ -22,19 +23,12 @@ const TOOLS = "crates/mcp/src/tests/tool_list.snapshot.json";
 const CONFIG = "crates/srv-core/operator-config-seed.json";
 const ALLOWLIST = "scripts/swarm-allowlist.json";
 const README = "README.md";
-// The web demo's tour and widget bar are code, not JSON: their labels are read out of the source.
-const DEMO = ["frontend/demo-host/tour.ts", "frontend/demo-host/transport/seed.ts"];
 
 /** Every string under `node` whose key `wanted` accepts, as `[path, text]`. Keys themselves are not text. */
 export function strings(node, wanted = () => true, path = "") {
     if (typeof node === "string") return wanted(path.slice(path.lastIndexOf(".") + 1)) ? [[path, node]] : [];
     if (node === null || typeof node !== "object") return [];
     return Object.entries(node).flatMap(([key, value]) => strings(value, wanted, path ? `${path}.${key}` : key));
-}
-
-/** The `label: "..."` and widget `entry("view", "...")` texts in a demo source file, as `[text, text]`. */
-export function demoLabels(source) {
-    return [...source.matchAll(/(?:\blabel:|\bentry\("[^"]*",)\s*"([^"]*)"/g)].map((m) => [m[1], m[1]]);
 }
 
 /** Every line of a Markdown file, as `["line N", text]`: all of it is what a person reads. */
@@ -60,7 +54,6 @@ function main() {
         [TOOLS]: strings(read(TOOLS), (key) => key === "description"),
         [CONFIG]: strings(read(CONFIG), (key) => key === "name" || key === "instructions"),
         [README]: lines(readFileSync(README, "utf8")),
-        ...Object.fromEntries(DEMO.map((file) => [file, demoLabels(readFileSync(file, "utf8"))])),
     };
     let failed = 0;
     for (const [file, entries] of Object.entries(shown)) {
