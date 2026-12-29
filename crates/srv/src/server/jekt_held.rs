@@ -474,7 +474,7 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
     if resp.success {
-        if super::jekt_queued::is_waiting(state, &row.request_id) {
+        if super::jekt_queued::is_waiting(&state.mstore, &row.request_id) {
             return ReplayOutcome::Queued;
         }
         finish_queued(state, &row).await;

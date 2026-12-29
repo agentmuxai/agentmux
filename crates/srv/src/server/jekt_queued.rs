@@ -61,6 +61,8 @@ fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: C
         row.target_uid = uid.to_string();
         row.hold_reason = REASON_QUEUED.to_string();
         kept = state.mstore.jekt_held_insert_queued(&row, now);
+        // A sender on the network stops sending it again; the hold tells it how it ends.
+        super::jekt_hold::tell_sender_accepted(req, matches!(kept, Ok(true)));
     }
     match kept {
         Ok(true) => {
@@ -74,8 +76,8 @@ fn keep(state: &AppState, req: &InjectionRequest, id: &str, uid: &str, ticket: C
 }
 
 /// Whether the message `id` waits in a queue with its copy on disk: it is not delivered yet.
-pub(super) fn is_waiting(state: &AppState, id: &str) -> bool {
-    waiting().iter().any(|w| Arc::ptr_eq(&w.mstore, &state.mstore) && w.id == id)
+pub(super) fn is_waiting(mstore: &Store, id: &str) -> bool {
+    waiting().iter().any(|w| std::ptr::eq(Arc::as_ptr(&w.mstore), mstore) && w.id == id)
 }
 
 /// Finish the copies of the messages that have left their queues, and keep the claim on the rest.
