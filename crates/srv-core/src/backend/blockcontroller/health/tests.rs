@@ -876,7 +876,10 @@ fn a_cli_pass_with_no_task_has_no_trigger() {
         process_gone: false,
         input_during_pass: false,
         cli_wake_pending: false,
-        continuation_expected: false,
+        note_during_pass: false,
+        owed: false,
+        owed_message: false,
+        continuation_until_ms: None,
         continuation_provenance: None,
         pending_join: None,
         ledger_seq: 0,
@@ -1016,4 +1019,73 @@ fn an_exit_agentmux_brought_about_is_logged_as_its_own_stop() {
     assert_eq!(super::turn_log_words("ended: the process exited", true), "ended: AgentMux stopped the process");
     assert_eq!(super::turn_log_words("ended: the process exited", false), "ended: the process exited");
     assert_eq!(super::turn_log_words("ended", true), "ended");
+}
+
+/// A note srv writes into a pass that can no longer read it (its last answer,
+/// a compaction) is answered in a pass of the CLI's own: the agent reads busy
+/// for it, in the same turn, and it is never taken for the user's.
+#[test]
+fn a_note_written_mid_pass_and_answered_in_the_next_pass_keeps_the_agent_busy() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("go")));
+    let first = t.ledger().unwrap().turn_id;
+    t.note_written_into_pass();
+    t.set_active_turn(false);
+    advance(&clock, 10);
+    assert!(t.mark_turn_active_from_cli(), "the CLI starts its own pass for the note");
+    assert!(t.is_active_turn());
+    assert_eq!(t.ledger().unwrap().turn_id, first);
+    let p = t.provenance().unwrap();
+    assert_eq!((p.origin, p.user_text), (TurnOrigin::Automated, None));
+}
+
+/// The next message, written in the moment between a pass's end and the CLI's
+/// own pass for the message before it, does not use that pass up: the one after
+/// is still counted busy, and the pass is trusted no more than either message.
+#[test]
+fn a_message_written_before_the_cli_starts_the_owed_pass_does_not_use_it_up() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("one")));
+    t.mark_turn_active_from(Some(jekt()));
+    t.set_active_turn(false);
+    advance(&clock, 46);
+    t.mark_turn_active_from(Some(user("three")));
+    assert!(t.provenance().unwrap().tainted, "this pass may be the jekt's");
+    assert!(!t.mark_turn_active_from_cli(), "a pass is running");
+    t.set_active_turn(false);
+    advance(&clock, 10);
+    assert!(t.mark_turn_active_from_cli(), "the third message's own pass");
+    assert!(t.is_active_turn());
+}
+
+/// A queued message that is not the person's, written while the CLI still owes
+/// a pass, may be read in that pass: it is not trusted as the person's alone.
+#[test]
+fn a_queued_message_written_before_the_owed_pass_taints_it() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("one")));
+    t.mark_turn_active_from(Some(user("two")));
+    t.set_active_turn(false);
+    t.note_queued_write(Some(TurnOrigin::Automated));
+    advance(&clock, 10);
+    assert!(t.mark_turn_active_from_cli(), "the second message's own pass");
+    assert!(t.provenance().unwrap().tainted);
+}
+
+/// Two messages written during one pass, which the CLI then answers one at a
+/// time, each get a busy pass; long after, an init explains nothing.
+#[test]
+fn two_messages_answered_one_at_a_time_after_a_pass_are_both_counted_busy() {
+    let (t, clock, _) = ledger_tracker();
+    t.mark_turn_active_from(Some(user("one")));
+    t.mark_turn_active_from(Some(user("two")));
+    t.mark_turn_active_from(Some(user("three")));
+    for owed in ["two", "three"] {
+        t.set_active_turn(false);
+        advance(&clock, 10);
+        assert!(t.mark_turn_active_from_cli(), "{owed}");
+    }
+    t.set_active_turn(false);
+    advance(&clock, TURN_SETTLE_MS + 1);
+    assert!(!t.mark_turn_active_from_cli());
 }

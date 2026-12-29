@@ -92,6 +92,24 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
+/// [`write_atomic`] for a file that is the person's: the new file has the old
+/// one's permissions, and a symbolic link stays one (the file it leads to is
+/// replaced; a link that leads nowhere is an error). A write that fails, on a
+/// full disk for one, leaves the file as it was.
+pub fn rewrite_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let is_link = std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink());
+    let target = if is_link { std::fs::canonicalize(path)? } else { path.to_path_buf() };
+    let parent = target.parent().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "rewrite_atomic: path has no parent"))?;
+    let mut tmp = tempfile::Builder::new().prefix(".agentmux-tmp-").tempfile_in(parent)?;
+    tmp.as_file_mut().write_all(bytes)?;
+    if let Ok(old) = std::fs::metadata(&target) {
+        tmp.as_file().set_permissions(old.permissions())?;
+    }
+    tmp.as_file().sync_all()?;
+    tmp.persist(&target).map_err(|e| e.error)?;
+    Ok(())
+}
+
 /// Atomic rename. Used for retire/unretire (same-directory tree).
 pub fn rename_atomic(from: &Path, to: &Path) -> std::io::Result<()> {
     if let Some(parent) = to.parent() {
@@ -119,6 +137,29 @@ mod tests {
         write_atomic(&target, b"v1").unwrap();
         write_atomic(&target, b"v2-longer").unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"v2-longer");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewrite_atomic_keeps_the_permissions_and_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let (real, link) = (tmp.path().join("dotfiles").join("list"), tmp.path().join("list"));
+        std::fs::create_dir(real.parent().unwrap()).unwrap();
+        std::fs::write(&real, "one").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o664)).unwrap();
+        std::os::unix::fs::symlink("dotfiles/list", &link).unwrap();
+
+        rewrite_atomic(&link, b"two").unwrap();
+
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"two");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o664);
+        assert_eq!(std::fs::read_dir(real.parent().unwrap()).unwrap().count(), 1, "no temporary file is left");
+
+        std::fs::remove_file(&real).unwrap();
+        assert!(rewrite_atomic(&link, b"three").is_err(), "a link that leads nowhere");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
     }
 
     fn aged(path: &Path, secs: u64) {

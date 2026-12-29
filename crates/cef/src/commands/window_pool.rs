@@ -797,7 +797,7 @@ pub fn on_pool_window_destroyed(state: &Arc<AppState>, label: &str) {
 /// `pool:promote` event (and to send `pool_window_ready` once booted).
 /// Shared by `spawn_pool_window` (fresh spawn) and the round-6 demote path
 /// (reloading a previously-promoted window back to its pool boot state).
-fn pool_frontend_url(state: &Arc<AppState>, label: &str) -> String {
+pub(crate) fn pool_frontend_url(state: &Arc<AppState>, label: &str) -> String {
     let ipc_port = *state.ipc_port.lock();
     match super::window::resolve_frontend_base_url(ipc_port) {
         Ok(base_url) => {

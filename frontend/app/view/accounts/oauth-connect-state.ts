@@ -37,6 +37,8 @@ export interface OAuthConnectPanelProps {
     accountId?: string;
     /** Scopes beyond the provider's base ones. */
     scopes?: string[];
+    /** The address the provider's account picker starts on (a new connection for one already connected). */
+    loginHint?: string;
     /** Start once the client is known, without a Connect click (a Reconnect). */
     autoStart?: boolean;
     /** Prefills the client id if the user has to enter the client again. */
@@ -241,6 +243,7 @@ function createConnect(
                 accountId: props.accountId,
                 scopes: scopes.length > 0 ? scopes : undefined,
                 replaceGithubUser: opts?.replaceGithubUser || undefined,
+                loginHint: props.loginHint,
                 sessionId: asked,
                 ...picked.fields,
             });

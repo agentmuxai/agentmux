@@ -332,6 +332,7 @@ impl StopOutcome {
 }
 
 pub type ShutdownFuture = std::pin::Pin<Box<dyn std::future::Future<Output = StopOutcome> + Send>>;
+pub type TypedFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Vec<String>> + Send>>;
 
 /// Grace period for closing agents: one deadline per close, shared by every
 /// agent it stops (spec §9.2). Matches the kill task's long-standing 5s.
@@ -374,6 +375,12 @@ pub trait Controller: Send + Sync {
     /// ([`waiting_typed`]). Shut down puts them back in the message box, as the queue goes with the controller.
     fn take_waiting_typed(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// Ask again after [`Self::shutdown`]: what the person typed that the process had been given and never began with, which
+    /// can be told only once it is gone. Typed before anything that waited in the queue.
+    fn take_typed_left_by_process(&self) -> TypedFuture {
+        Box::pin(std::future::ready(Vec::new()))
     }
 
     /// Take out the messages of others that no turn has run, in the order they came ([`waiting_others`]). Move here carries
@@ -927,16 +934,22 @@ pub fn deliver_agent_message_from(
     {
         let record = RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false };
         let outcome = persistent_ctrl.send_user_message_with_images_from(message, origin, inline.to_vec(), record, expires_at_ms, held.keyed_notes())?;
-        held.delivered();
         return Ok(match outcome {
-            SendOutcome::Sent => AgentDelivery::Structured,
-            SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
+            SendOutcome::Sent => {
+                held.delivered();
+                AgentDelivery::Structured
+            }
+            SendOutcome::Deferred => {
+                held.queued();
+                AgentDelivery::StructuredDeferred
+            }
         });
     }
 
     if let Some(agent) = session_agent::session_agent(ctrl.as_ref()) {
         let outcome = agent.send_message(message, None, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        // A session agent says when it has written the words (`held_notes::written_in`).
+        held.queued();
         return Ok(match outcome {
             SendOutcome::Sent => AgentDelivery::Structured,
             SendOutcome::Deferred => AgentDelivery::StructuredDeferred,
@@ -948,7 +961,7 @@ pub fn deliver_agent_message_from(
         .downcast_ref::<app_server_controller::AppServerController>()
     {
         app_server_ctrl.send_message_from(message, Vec::new(), false, Some(&RecordOrigin { origin: from, notes: held.note_texts(), resend: false, unshown: false }))?;
-        held.delivered();
+        held.queued();
         return Ok(AgentDelivery::Structured);
     }
 

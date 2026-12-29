@@ -58,7 +58,7 @@ pub fn open_restored_window(state: &Arc<AppState>, args: &serde_json::Value) -> 
             }),
         );
     }
-    super::open_new_window(state, &json!({ "workspace_id": workspace_id }))
+    super::creation::open_new_window_now(state, &json!({ "workspace_id": workspace_id }))
 }
 
 /// Where a window about to be built goes: `rect` (`x, y, width, height`) when its centre is on a
@@ -79,8 +79,28 @@ pub(crate) fn keep_on_a_display(
 
 #[cfg(test)]
 mod tests {
-    use super::{keep_on_a_display, saved_rect};
+    use std::sync::Arc;
+
+    use super::{keep_on_a_display, open_restored_window, saved_rect};
+    use crate::start_hidden::{Release, StartHidden};
+    use crate::state::{AppState, QuitReason, QuitState};
     use serde_json::json;
+
+    /// A login start holds "main" hidden. With no saved place the window opens as a new one does, and that must
+    /// not count as the person asking for a window: "main" would pop up and the workspace would get no window.
+    #[test]
+    fn restoring_a_window_does_not_release_a_login_starts_hold() {
+        let mut state = AppState::default();
+        state.start_hidden = StartHidden::new(true);
+        let state = Arc::new(state);
+        // Creation is refused before anything is built, so no CEF is needed.
+        state.host_state.lock().quit_state = QuitState::Draining { reason: QuitReason::LastWindowClosed };
+
+        let opened = open_restored_window(&state, &json!({ "workspace_id": "ws-1" }));
+
+        assert!(opened.is_err(), "the held \"main\" was handed back instead of a window for ws-1: {opened:?}");
+        assert_eq!(state.start_hidden.release(), Release::LoadWillReveal, "\"main\" is still held");
+    }
 
     #[test]
     fn only_a_whole_rect_with_a_size_is_used() {

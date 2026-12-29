@@ -17,6 +17,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use agentmux_common::background_call::is_marked;
+use agentmux_common::call_job::members_of;
 use agentmux_common::win32::NoWindow;
 
 /// How long a test waits for something that should come at once. A busy machine starts programs late.
@@ -91,11 +92,15 @@ fn program(name: &str) -> String {
     format!("bw-{name}-{}", std::process::id())
 }
 
+/// The processes that run now and have the name `program`, by id.
+fn pids(program: &str) -> Vec<u32> {
+    let is_it = |p: &&agentmux_procstats::ProcInfo| p.name.trim_end_matches(".exe") == program;
+    agentmux_procstats::snapshot().expect("list the processes").iter().filter(is_it).map(|p| p.pid).collect()
+}
+
 /// How many processes of the wrapper the test `name` started there are.
 fn processes(name: &str) -> usize {
-    let program = program(name);
-    let is_it = |p: &agentmux_procstats::ProcInfo| p.name.trim_end_matches(".exe") == program;
-    agentmux_procstats::snapshot().expect("list the processes").iter().filter(|p| is_it(p)).count()
+    pids(&program(name)).len()
 }
 
 /// The wrapper, about to run `command`, with a log file of its own.
@@ -147,6 +152,9 @@ fn a_job_goes_on(name: &str, start: &str) {
     assert!(job.goes_on(), "{name}: the job ended with the call, after {} beats", job.beats());
     assert!(says(&log, STAYS) && !says(&log, CLOSES), "{name}");
     assert_eq!(processes(name), 1, "{name}: one process keeps the terminal, however many jobs");
+    // Windows no longer knows who started the job. AgentMux asks that process, to count both as one.
+    let of_the_call = members_of(pids(&program(name))[0]).expect("what the call started can be asked for");
+    assert!(pids("bash").iter().any(|bash| of_the_call.contains(bash)), "{name}: the job is not among them");
     std::fs::write(job.dir.join("stop"), "").unwrap();
     assert!(within(PATIENCE, || processes(name) == 0), "{name}: the process that kept the terminal is still there");
     assert!(says(&log, CLOSES), "{name}");

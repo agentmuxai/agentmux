@@ -10,9 +10,11 @@ import { t } from "@/app/i18n/i18n";
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor, type JSX } from "solid-js";
 import { AsciiSpinner } from "@/app/element/AsciiSpinner";
 import { PREPARING_RECHECK_MS, preparingNow } from "../preparing";
+import { useAgentDormant } from "../agent-dormancy";
 import type { DocumentNode } from "../../../agent-model/types";
 
 export function AgentPreparingRow(props: { nodes: Accessor<readonly DocumentNode[]>; enabled: Accessor<boolean>; now?: () => number }): JSX.Element {
+    const dormant = useAgentDormant();
     // The give-up age is a time, not a change in the document: while the line is up it is looked at again now and then.
     const [tick, setTick] = createSignal(0);
     const preparing = createMemo(() => {
@@ -28,7 +30,7 @@ export function AgentPreparingRow(props: { nodes: Accessor<readonly DocumentNode
         <Show when={preparing()}>
             {(p) => (
                 <div class="agent-preparing-row" role="status" data-testid="agent-preparing-row">
-                    <AsciiSpinner class="agent-preparing-spinner" />
+                    <AsciiSpinner class="agent-preparing-spinner" paused={dormant} />
                     <span class="agent-preparing-title">{t("agentPreparing.title")}</span>
                     <span class="agent-preparing-phase">{p().phase}</span>
                 </div>

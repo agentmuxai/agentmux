@@ -5,7 +5,7 @@
 //!
 //! A D-Bus call has no deadline: a keyring daemon that owns its name and never replies holds every call until it dies.
 //! srv's start makes several, one after another, and a write waits for as long as it takes. So a keychain call first
-//! asks the service to open a session, which it answers without the person. The first caller waits up to [`WAIT`] for
+//! asks the service something it answers without the person. The first caller waits up to [`WAIT`] for
 //! that; while nothing has come back, every later call fails at once, and the first answer lets them through again.
 //! An error is an answer: the call that follows then says what is wrong.
 
@@ -97,11 +97,8 @@ fn service() -> &'static Service {
 
 /// An error while the Secret Service is not answering. Called before every keychain call, on that call's own thread.
 pub(super) fn check() -> Result<(), String> {
-    let ask = || {
-        // Opening a session never shows a dialog, and with a plain one there is nothing to compute.
-        let _ = secret_service::blocking::SecretService::connect(secret_service::EncryptionType::Plain);
-    };
-    if service().answers(WAIT, ask) {
+    // Which collection is the default: it never shows a dialog, and no session is opened for it.
+    if service().answers(WAIT, crate::identity::secret_bus::ping) {
         Ok(())
     } else {
         Err(SILENT.to_string())

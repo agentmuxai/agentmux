@@ -17,6 +17,7 @@
 
 import { onCleanup } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
+import { withoutResent } from "@/app/store/mps-resent";
 import { WpsEvent } from "@/app/store/mps-events";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
@@ -78,6 +79,16 @@ export function shellStatusCorrection(
         status: status.exit_code === 0 ? "exited-ok" : "exited-err",
         exitCode: status.exit_code ?? -1,
         exitedAt: fallbackTimestamp,
+    };
+}
+
+/** Follows one shell's own events, taking each once (a reconnect has srv send the kept ones again). The teardown. */
+function followShell(shellId: string, handler: (d: ShellChunkEvent) => void): () => void {
+    const fresh = withoutResent(handler);
+    const unsub = onMuxEvent(WpsEvent.ShellChunk, fresh.handle, `shell:${shellId}`);
+    return () => {
+        fresh.dispose();
+        unsub();
     };
 }
 
@@ -143,8 +154,7 @@ export function useShellNodeStream(opts: UseShellNodeStreamOptions): void {
     const perShellUnsubs = new Map<string, () => void>();
     const subscribeShellScope = (shellId: string) => {
         if (perShellUnsubs.has(shellId)) return;
-        const unsub = onMuxEvent(WpsEvent.ShellChunk, handleShellChunk, `shell:${shellId}`);
-        perShellUnsubs.set(shellId, unsub);
+        perShellUnsubs.set(shellId, followShell(shellId, handleShellChunk));
     };
     onCleanup(() => {
         for (const unsub of perShellUnsubs.values()) {

@@ -13,9 +13,10 @@ import * as sass from "sass";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { AccountAddressPanel } from "./account-address-panel";
-import { findBrowser, measureInBrowser } from "./layout-browser";
+import { findBrowser, measureInBrowser, NO_BROWSER_HINT } from "./layout-browser";
 
 const BROWSER = findBrowser();
+if (!BROWSER) console.info(NO_BROWSER_HINT);
 const css = ["../../../element/ui/ui.scss", "../styles/_composer-strip.scss"]
     .map((f) => sass.compile(join(__dirname, f)).css)
     .join("\n");

@@ -78,6 +78,18 @@ pub fn ran_in_own_process() -> bool {
     true
 }
 
+/// From here on no file this program writes grows past `bytes`: a write past it fails half done, as on a full disk. For a copy of
+/// the test program that a test starts, never for one that runs other tests.
+#[cfg(target_os = "linux")]
+pub fn no_file_larger_than(bytes: u64) {
+    let limit = libc::rlimit { rlim_cur: bytes, rlim_max: bytes };
+    // SAFETY: both calls only change how this process's own later writes end; `limit` lives through the call.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0, "{}", std::io::Error::last_os_error());
+    }
+}
+
 static OWN_FOLDER: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
 /// How the name of such a folder starts.
 const OWN_FOLDER_PREFIX: &str = "agentmux-test-";

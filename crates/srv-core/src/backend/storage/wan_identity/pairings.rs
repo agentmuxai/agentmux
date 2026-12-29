@@ -22,6 +22,10 @@ fn owed_key(install_id: &str) -> String {
 /// The `wan_meta` key of a person id this machine has had, before the id itself.
 const HELD_PREFIX: &str = "lan_person_held:";
 
+/// The `wan_meta` key of the person id another person's computer was kept under when its pairing ended, before its
+/// install id.
+const PAST_PREFIX: &str = "lan_past_person:";
+
 /// The `wan_meta` key of the name a computer of my own last had, before its install id.
 const OWN_NAME_PREFIX: &str = "lan_own_name:";
 
@@ -241,6 +245,12 @@ impl WanIdentityStore {
     pub fn lan_pairing_end(&self, install_id: &str, now: i64, by: &str) -> Result<(), StoreError> {
         let mut conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // Whose it was, if another person's: pairing that install again keeps the id, and no other install is given it.
+        tx.execute(
+            "INSERT INTO wan_meta (key, value) SELECT ?1, person_id FROM lan_pairings WHERE install_id = ?2 AND relation = ?3 \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![format!("{PAST_PREFIX}{install_id}"), install_id, Relation::Other.as_str()],
+        )?;
         let was_paired = tx.execute("DELETE FROM lan_pairings WHERE install_id = ?1", params![install_id])? > 0;
         tx.execute("DELETE FROM lan_person_agents WHERE install_id = ?1", params![install_id])?;
         tx.execute("DELETE FROM lan_computer_grants WHERE install_id = ?1", params![install_id])?;
@@ -284,6 +294,23 @@ impl WanIdentityStore {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let get = |key: &str| conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![key], |r| r.get::<_, String>(0)).optional();
         Ok(get("lan_person_id")?.map(|id| (id, get("lan_person_name").ok().flatten().unwrap_or_default())))
+    }
+
+    /// The person id another person's computer `install_id` was kept under when its pairing here last ended.
+    pub fn lan_past_person(&self, install_id: &str) -> Result<Option<String>, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row("SELECT value FROM wan_meta WHERE key = ?1", params![format!("{PAST_PREFIX}{install_id}")], |r| r.get(0)).optional()?)
+    }
+
+    /// Whether this store keeps something of someone else's under `person_id`: an ended pairing, or what is shared with them.
+    pub fn lan_person_known(&self, person_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM wan_meta WHERE substr(key, 1, ?2) = ?3 AND value = ?1) \
+                 OR EXISTS(SELECT 1 FROM lan_person_shares WHERE person_id = ?1)",
+            params![person_id, PAST_PREFIX.len() as i64, PAST_PREFIX],
+            |r| r.get(0),
+        )?)
     }
 
     /// Keep `person_id` as one this machine's person has had. An id it has had stays "me" to this machine after it has

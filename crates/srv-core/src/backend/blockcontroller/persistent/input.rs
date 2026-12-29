@@ -77,7 +77,9 @@ impl PersistentSubprocessController {
             .stdin_tx
             .as_ref()
             .ok_or("persistent process not running")?;
-        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms));
+        let tx = tx.clone();
+        let seq = inner.take_next_message_seq();
+        let kept = whose.map(|(record, expires_at_ms)| inner.sent.keep(line, record, expires_at_ms, seq));
         tx.try_send(kept.clone().unwrap_or_else(|| line.to_string())).map_err(|e| {
             if let Some(kept) = &kept {
                 inner.sent.not_sent(kept);
@@ -104,7 +106,6 @@ impl PersistentSubprocessController {
         // event carry a stale generation that `update()`'s catch-all silently
         // ignores. A no-op when no unconfirmed resume is in flight.
         let generation = inner.spawn_generation;
-        let seq = inner.take_next_message_seq();
         inner.apply_resume_event(persistent_resume::ResumeEvent::MessageAppendedToRetryBatch {
             generation,
             entry: persistent_resume::QueuedRetryEntry { seq, json: line.to_string() },
@@ -300,7 +301,10 @@ impl PersistentSubprocessController {
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
             let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
-            if !joined {
+            if joined {
+                // Under `inner` still, so the turn can't end before this is known.
+                self.health_monitor.note_written_into_pass();
+            } else {
                 crate::backend::reactive::held_notes::hold(&self.block_id, key, text);
             }
             joined
@@ -432,6 +436,9 @@ impl PersistentSubprocessController {
                 return (written, Some(e));
             }
             inner.deferred_deliveries.pop_front();
+            for (key, _) in &head.notes {
+                crate::backend::reactive::held_notes::note_delivered(block_id, key);
+            }
             written.push(head);
         }
         (written, None)
@@ -478,6 +485,7 @@ impl PersistentSubprocessController {
             // The restart token, set in the acquisition that commits the
             // restart: nothing later may re-arm it after a Stop cleared it.
             inner.config_restart_generation = Some(generation);
+            inner.stop_watch.restart_under_way = true;
         }
         Some(apply_deferred_restart)
     }

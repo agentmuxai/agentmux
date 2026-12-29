@@ -24,6 +24,10 @@ vi.mock("@/app/store/rpc-api", () => ({
         AgentInputDraftCommand: (_client: unknown, d: { agent_id: string; text?: string }) => draftWrite(d.agent_id, d.text),
     },
 }));
+const openViewForPerson = vi.hoisted(() => vi.fn());
+const actions = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("@/app/deeplinks/open-view", () => ({ openViewForPerson }));
+vi.mock("@/app/notification/usenotification", () => ({ setNotificationAction: (key: string, run: () => void) => actions.set(key, run) }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/store/pane-requests", () => ({ openPaneModal }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
@@ -55,6 +59,11 @@ describe("needsConfirm", () => {
         expect(needsConfirm({ ...idle, claims: 1 })).toBe(true);
         expect(needsConfirm({ ...idle, crons_targeting: ["nightly"] })).toBe(true);
     });
+
+    it("is true for an idle agent only when it runs something in the background", () => {
+        expect(needsConfirm({ ...idle, programs: [] })).toBe(false);
+        expect(needsConfirm({ ...idle, programs: ["npm run dev"] })).toBe(true);
+    });
 });
 
 describe("shutdownConfirmText", () => {
@@ -65,6 +74,68 @@ describe("shutdownConfirmText", () => {
         expect(t.description).toContain("2 work items it has claimed go back to the pool");
         expect(t.description).toContain("1 cron job targets it (nightly); it is kept");
         expect(t.description).toContain("The conversation is kept.");
+        expect(t.description).not.toContain("background");
+    });
+
+    it("says how many background programs are running", () => {
+        const say = (programs: string[]) => shutdownConfirmText("Korp", { ...idle, programs }).description;
+        expect(say(["npm run dev"])).toBe("1 background program is running. The conversation is kept.");
+        expect(say(["npm run dev", "vite"])).toBe("2 background programs are running. The conversation is kept.");
+    });
+});
+
+describe("requestShutdown of an agent with background programs", () => {
+    beforeEach(() => {
+        for (const m of [shutdownAgent, shutdownPreview, openPaneModal, pushNotification, beginShutdownLog, endShutdownLog, openViewForPerson]) m.mockReset();
+    });
+
+    const question = async (over: Partial<ShutdownPreview>) => {
+        shutdownPreview.mockResolvedValue({ ...idle, ...over });
+        await requestShutdown("blk-1", "Korp");
+        return openPaneModal.mock.calls[0][2] as { asksAboutPrograms: boolean; onConfirm: (stop?: boolean) => void };
+    };
+
+    it("asks about them, and tells srv the answer", async () => {
+        shutdownAgent.mockResolvedValue(summary());
+        const asked = await question({ programs: ["npm run dev"] });
+        expect(asked.asksAboutPrograms).toBe(true);
+        asked.onConfirm(false);
+        asked.onConfirm(true);
+        expect(shutdownAgent.mock.calls).toEqual([["blk-1", false], ["blk-1", true]]);
+    });
+
+    it("has no box when nothing runs, and gives no answer to a question it didn't ask", async () => {
+        shutdownAgent.mockResolvedValue(summary());
+        const asked = await question({ working: true, programs: [] });
+        expect(asked.asksAboutPrograms).toBe(false);
+        asked.onConfirm(undefined);
+        expect(shutdownAgent).toHaveBeenCalledWith("blk-1", undefined);
+    });
+
+    it("keeps the box when it isn't known what runs", async () => {
+        expect((await question({ working: true })).asksAboutPrograms).toBe(true);
+    });
+
+    it("says what goes on, with a way to it, and lets go of the pane that can be opened again", async () => {
+        shutdownAgent.mockResolvedValue(summary({ kept_programs: ["npm run dev", "vite"] }));
+        (await question({ programs: ["npm run dev", "vite"] })).onConfirm(false);
+        await vi.waitFor(() => expect(pushNotification).toHaveBeenCalled());
+        const notice = pushNotification.mock.calls[0][0];
+        expect(notice.title).toBe("Korp shut down");
+        expect(notice.message).toContain("2 background programs go on; see them in Fleet.");
+        expect(notice.actions).toHaveLength(1);
+        expect(notice.expiresWithActions).toBe(true);
+        actions.get(notice.actions[0].actionKey)?.();
+        expect(openViewForPerson).toHaveBeenCalledWith("swarm");
+        expect(endShutdownLog).toHaveBeenCalledWith("blk-1");
+    });
+
+    it("has no button when nothing goes on", async () => {
+        shutdownAgent.mockResolvedValue(summary({ kept_programs: [] }));
+        (await question({ programs: ["npm run dev"] })).onConfirm(true);
+        await vi.waitFor(() => expect(pushNotification).toHaveBeenCalled());
+        expect(pushNotification.mock.calls[0][0].actions).toBeUndefined();
+        expect(endShutdownLog).not.toHaveBeenCalled();
     });
 });
 
@@ -73,12 +144,12 @@ describe("requestShutdown", () => {
         for (const m of [shutdownAgent, shutdownPreview, openPaneModal, pushNotification, beginShutdownLog, endShutdownLog]) m.mockReset();
     });
 
-    it("shuts an idle agent down on the spot, with its background tasks kept, and says so", async () => {
+    it("shuts an idle agent down on the spot, and says so", async () => {
         shutdownPreview.mockResolvedValue(idle);
         shutdownAgent.mockResolvedValue(summary());
         await requestShutdown("blk-1", "Korp");
         expect(openPaneModal).not.toHaveBeenCalled();
-        expect(shutdownAgent).toHaveBeenCalledWith("blk-1", false);
+        expect(shutdownAgent).toHaveBeenCalledWith("blk-1", undefined);
         expect(beginShutdownLog).toHaveBeenCalledWith("blk-1");
         expect(pushNotification).toHaveBeenCalledWith(expect.objectContaining({ title: "Korp shut down", type: "info" }));
     });
