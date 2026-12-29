@@ -429,8 +429,9 @@ impl AcpController {
                         health_wait.set_active_turn(false);
                     }
                     settle_prompts(&block_id_wait, &outstanding_prompt_ids_wait, broker_wait.as_deref(), exit_code);
-                    // A harness in a container says why it ended; one on this computer is seen by its exit code.
-                    if in_container {
+                    // A harness in a container says why it ended; one on this computer is seen by its exit code. A stop somebody
+                    // asked for needs no line: the exit is its doing.
+                    if in_container && !stop_asked {
                         let end = super::container_start::HarnessEnd { code: exit_code, reason: reason.as_deref(), turn_was_active };
                         end.note_in_pane(&block_id_wait, broker_wait.as_ref(), filestore_wait.as_ref(), &mstore_wait);
                     }

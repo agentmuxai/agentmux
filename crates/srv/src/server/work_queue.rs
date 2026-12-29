@@ -700,7 +700,7 @@ pub(super) async fn handle_work_claim(
 
 /// Recover the leases that ran out, so the next agent that asks for work gets them; a claim is the
 /// only moment a stale one matters, which is why no background reaper exists.
-fn reap_before_claim(state: &AppState, now: i64) {
+pub(crate) fn reap_before_claim(state: &AppState, now: i64) {
     // A holder srv knows is alive keeps its lease whether or not it calls heartbeat (Kanban §6.8);
     // what still expires is recorded as such.
     super::work_tasks::extend_live_leases(state, now);

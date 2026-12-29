@@ -27,8 +27,14 @@ fn open_retrying<T>(
 ) -> Result<T, StoreError> {
     let mut attempt = 1;
     loop {
+        let began = std::time::Instant::now();
         match open() {
             Err(e) if attempt < OPEN_ATTEMPTS && !matches!(e, StoreError::SchemaTooNew { .. }) => {
+                // It waited for a program that holds the file. The tries of the three shared databases together take
+                // longer than a supervisor waits for ESTART.
+                if attempt == 1 && began.elapsed() >= std::time::Duration::from_secs(1) {
+                    eprintln!("{}", agentmux_common::srv_stderr::migrating_line("waiting-for-a-shared-database", db));
+                }
                 tracing::warn!(db, attempt, error = %e, "shared database did not open — trying again");
                 std::thread::sleep(pause);
                 attempt += 1;
@@ -506,14 +512,16 @@ fn open_later(path: std::path::PathBuf, pause: std::time::Duration, attempts: u3
 }
 
 /// Refuses account saves on the per-channel store when it stands in for a shared database that is
-/// there but did not open (`backend::storage::stand_in`). A build with no shared folder stands in
+/// there but did not open (`backend::storage::stand_in`), or for the ones in a folder this srv has given up. A build with no shared folder stands in
 /// for nothing.
 pub(super) fn guard_stand_in(mstore: &Arc<Store>, shared_missing: bool, identity_missing: bool) {
-    if !(shared_missing || identity_missing) {
+    use backend::storage::stand_in::{GIVEN_UP_REFUSAL, STAND_IN_REFUSAL};
+    let given_up = registry::shared_guard::deferred();
+    if !(shared_missing || identity_missing || given_up) {
         return;
     }
-    match mstore.refuse_account_saves() {
-        Ok(()) => tracing::warn!(shared_missing, identity_missing, "per-channel store stands in: account saves are refused"),
+    match mstore.refuse_account_saves(if given_up { GIVEN_UP_REFUSAL } else { STAND_IN_REFUSAL }) {
+        Ok(()) => tracing::warn!(shared_missing, identity_missing, given_up, "per-channel store stands in: account saves are refused"),
         Err(e) => tracing::error!(error = %e, "per-channel store stands in, and account saves could not be refused"),
     }
 }
