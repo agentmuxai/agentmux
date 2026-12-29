@@ -63,23 +63,26 @@ export type StepColour = StageColour | (typeof EXTRA_COLOURS)[number];
 
 /**
  * A colour for each step name among these boards, its own where no earlier name took it, so two steps of different
- * factories don't look alike. Steps where work happens choose before steps where a task only queues. The colour of
- * waiting is never handed out. With more names than colours, a later name keeps
- * its board's colour: its emoji and name still tell it apart. Give the same boards whatever is filtered, so a step keeps
- * its colour.
+ * factories don't look alike. Names in `shown`, the steps some task has been in, choose first, so a stage nothing has
+ * reached takes no colour from one on screen; then steps where work happens, before steps where a task only queues.
+ * The colour of waiting is never handed out. With more names than colours, a later name keeps its board's colour: its
+ * emoji and name still tell it apart. Give the same boards and names whatever is filtered, so a step keeps its colour.
  */
-export function stepColours(boards: readonly (readonly KanbanStage[])[]): Map<string, StepColour> {
+export function stepColours(boards: readonly (readonly KanbanStage[])[], shown?: ReadonlySet<string>): Map<string, StepColour> {
     // Grey last: it reads as "queued", which a step where work happens isn't.
     const hues = STAGE_PALETTE.map((p) => p.id).filter((c) => c !== "attention" && c !== "muted");
     const pool: StepColour[] = [...hues, ...EXTRA_COLOURS, "muted"];
     const taken = new Set<StepColour>();
     const colours = new Map<string, StepColour>();
-    for (const sources of COLOURED_SOURCES) {
-        for (const stage of boards.flat()) {
-            if (colours.has(stage.name) || !stage.takes.some((s) => sources.includes(s))) continue;
-            const free = stage.colour !== "attention" && !taken.has(stage.colour) ? stage.colour : pool.find((c) => !taken.has(c));
-            colours.set(stage.name, free ?? stage.colour);
-            taken.add(free ?? stage.colour);
+    for (const onScreen of [true, false]) {
+        for (const sources of COLOURED_SOURCES) {
+            for (const stage of boards.flat()) {
+                if ((shown?.has(stage.name) ?? true) !== onScreen) continue;
+                if (colours.has(stage.name) || !stage.takes.some((s) => sources.includes(s))) continue;
+                const free = stage.colour !== "attention" && !taken.has(stage.colour) ? stage.colour : pool.find((c) => !taken.has(c));
+                colours.set(stage.name, free ?? stage.colour);
+                taken.add(free ?? stage.colour);
+            }
         }
     }
     return colours;

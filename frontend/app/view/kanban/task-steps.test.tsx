@@ -81,6 +81,13 @@ describe("a step's colour", () => {
         expect(colours.get("Inbox")).not.toBe("active");
     });
 
+    test("steps that show have their own colour before steps that no task has been in", () => {
+        const unseen = [..."abcdefghijk"].map((n): [string, KanbanStage["colour"]] => [n, "active"]);
+        const queue = (name: string): KanbanStage => ({ id: name, name, colour: "muted", takes: ["backlog"] });
+        const colours = stepColours([[...board(unseen), queue("Backlog"), queue("Questions")]], new Set(["Backlog", "Questions"]));
+        expect(colours.get("Backlog")).not.toBe(colours.get("Questions"));
+    });
+
     test("the colour of waiting is never handed out", () => {
         const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"].map((n): [string, KanbanStage["colour"]] => [n, "research"]);
         expect([...stepColours([board(names)]).values()]).not.toContain("attention");
