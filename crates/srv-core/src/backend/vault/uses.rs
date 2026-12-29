@@ -26,6 +26,9 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::oneshot;
 
+use crate::backend::countdown;
+pub use crate::backend::countdown::{HOLD, LATE, MARGIN};
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "../../../frontend/types/rpc/")]
 pub struct UseRequest {
@@ -231,13 +234,6 @@ pub struct UseImport {
 
 /// How long a use that may go ahead on silence waits for a Deny.
 pub const VETO: Duration = Duration::from_secs(30);
-/// How long the person's last activity in a request holds its countdown.
-pub const HOLD: Duration = Duration::from_secs(15);
-/// How long past the end of a countdown silence decides, so a Deny pressed at the last moment arrives.
-pub const MARGIN: Duration = Duration::from_secs(2);
-/// Later than this past when silence was to decide, and srv stood still (the computer slept, the process was
-/// suspended): an answer may be waiting unread. [`MARGIN`] and this stay under the caller's grace past its own wait.
-pub const LATE: Duration = Duration::from_millis(1500);
 
 /// Whether a use of a `kind` entry goes ahead when nobody answers: an API
 /// key, a login or a note does; an ID, a card or a bank account never does,
@@ -409,14 +405,23 @@ pub fn uses() -> &'static Uses {
 
 /// When silence next has something to do for a request, and whether its deadline was just moved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Look {
+struct Next {
     at: u64,
     moved: bool,
 }
 
+/// The margin after `r`'s deadline: only a use that goes ahead on silence has one.
+fn margin_of(r: &UseRequest) -> Duration {
+    if r.goes_ahead {
+        MARGIN
+    } else {
+        Duration::ZERO
+    }
+}
+
 /// When silence decides `r`.
 fn decides_at(r: &UseRequest) -> u64 {
-    r.deadline_ms.saturating_add(if r.goes_ahead { ms(MARGIN) } else { 0 })
+    r.deadline_ms.saturating_add(ms(margin_of(r)))
 }
 
 /// At most this many of one agent's wait at once; its oldest is denied.
@@ -489,26 +494,26 @@ impl Uses {
     /// Decides `id` if silence's time for it has come by `now`: once if it may
     /// go ahead, else denied. `None` once nothing waits under `id`; else when to
     /// look again.
-    fn decide_unanswered(&self, id: &str, now: u64) -> Option<Look> {
+    fn decide_unanswered(&self, id: &str, now: u64) -> Option<Next> {
         let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
         let i = pending.iter().position(|(r, _)| r.id == id)?;
         let r = &mut pending[i].0;
-        let due = decides_at(r);
-        if now < due {
-            return Some(Look { at: due, moved: false });
-        }
-        // srv stood still: nobody has had the chance to say no, and a no may be waiting unread.
-        if r.goes_ahead && now - due > ms(LATE) {
-            let again = now.saturating_add(ms(HOLD));
-            if again <= r.expires_ms {
-                r.deadline_ms = again;
-            } else {
-                r.goes_ahead = false;
-                r.deadline_ms = r.expires_ms;
+        match countdown::look(r.deadline_ms, margin_of(r), now) {
+            countdown::Look::Wait(at) => return Some(Next { at, moved: false }),
+            // srv stood still: nobody has had the chance to say no, and a no may be waiting unread.
+            countdown::Look::StoodStill if r.goes_ahead => {
+                let again = now.saturating_add(ms(HOLD));
+                if again <= r.expires_ms {
+                    r.deadline_ms = again;
+                } else {
+                    r.goes_ahead = false;
+                    r.deadline_ms = r.expires_ms;
+                }
+                if now < decides_at(r) {
+                    return Some(Next { at: decides_at(r), moved: true });
+                }
             }
-            if now < decides_at(r) {
-                return Some(Look { at: decides_at(r), moved: true });
-            }
+            _ => {}
         }
         let (r, tx) = pending.remove(i);
         let _ = tx.send(UseAnswer::by(if r.goes_ahead { Decision::Once } else { Decision::Deny }, By::Silence));

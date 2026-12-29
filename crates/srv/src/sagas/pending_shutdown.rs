@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
+use crate::backend::countdown;
 use crate::server::AppState;
 
 mod batch;
@@ -406,16 +407,32 @@ pub(crate) fn request_within(
     view
 }
 
+/// srv stood still through the end of the window: a new one starts, and the banner and the toast show it, so Keep
+/// running can still be pressed.
+fn extend(state: &AppState, request_id: &str, deadline_ms: i64) {
+    let view = {
+        let mut map = entries();
+        let Some(e) = map.get_mut(request_id).filter(|e| e.view.status == "pending") else { return };
+        e.view.deadline_ms = deadline_ms;
+        e.view.clone()
+    };
+    for b in covers_of(request_id) {
+        publish_pending(state, &b, &view);
+    }
+    match view.blocks {
+        Some(_) => batch::raise_toast(state, &view),
+        None => raise_toast(state, &view),
+    }
+}
+
 /// Wait out the window (or the user's Keep running / Close now), then run what was asked and settle.
 fn spawn_window(state: &AppState, v: PendingView, window: std::time::Duration) {
     let kept = entries().get(&v.request_id).map(|e| e.kept.clone());
     let state = state.clone();
     tokio::spawn(async move {
         if let Some(kept) = kept {
-            tokio::select! {
-                _ = tokio::time::sleep(window) => {}
-                _ = kept.notified() => {}
-            }
+            let until = v.deadline_ms.max(0) as u64;
+            countdown::wait_out(until, countdown::margin_for(window), kept.notified(), |to| extend(&state, &v.request_id, to as i64)).await;
         }
         let Some(action) = begin(&v.request_id) else {
             return; // kept by the user
