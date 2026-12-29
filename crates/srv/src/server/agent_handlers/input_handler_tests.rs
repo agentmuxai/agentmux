@@ -51,3 +51,12 @@ fn the_window_taking_back_a_message_that_is_not_waiting_is_told_too_late() {
     let answer = agent_withdraw(&RpcContext::operator_for_tests(), &withdraw("blk-no-controller")).unwrap();
     assert!(!answer.withdrawn);
 }
+
+#[test]
+fn only_the_window_is_told_what_became_of_a_message_and_one_from_before_a_restart_is_unknown() {
+    let cmd = CommandAgentMessageStatesData { blockid: "blk-no-controller".into(), message_ids: vec!["user_1".into(), "user_2".into()] };
+    let agent = RpcContext { agent_id: "SomeAgent".into(), operator_proven: true, ..Default::default() };
+    assert!(agent_message_states(&agent, &cmd).unwrap_err().starts_with("FORBIDDEN: only the AgentMux window"));
+    let answer = agent_message_states(&RpcContext::operator_for_tests(), &cmd).unwrap();
+    assert_eq!(answer.states, [MessageState::Unknown, MessageState::Unknown]);
+}

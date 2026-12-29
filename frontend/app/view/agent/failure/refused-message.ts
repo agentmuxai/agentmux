@@ -57,6 +57,9 @@ const PLAIN = [
     /sign-in is being renewed [\s\S]*/,
 ];
 
+/** What a send ends with when no answer came in time (rpc-util-base.ts). */
+export const NO_ANSWER = "EC-TIME";
+
 /** What srv refused, told apart by its text; the billing texts are `ReserveError` and `spend.rs`'s own. */
 const KNOWN: [RegExp, (m: RegExpMatchArray) => Explained][] = [
     [

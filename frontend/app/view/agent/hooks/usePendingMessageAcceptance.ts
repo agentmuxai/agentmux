@@ -25,9 +25,11 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import type { Accessor } from "solid-js";
 import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
+import { giveBackUnconfirmed } from "../failure/unconfirmed-send";
 import { noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
+import { askSrvAfterReconnect } from "./ask-after-reconnect";
 
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
 export const SETTLE_WITHOUT_EVENT_MS = 15_000;
@@ -163,6 +165,29 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     settleDeliveredWithoutEvent(opts.blockId, getPending, accept);
 
     followSrvQueue(opts.blockId, opts.model, getPending);
+
+    askAfterReconnect(opts, getPending, accept);
+}
+
+/** What srv published of the pane's messages while the connection was down is asked for (ask-after-reconnect.ts). */
+function askAfterReconnect(
+    opts: UsePendingMessageAcceptanceOptions,
+    getPending: Accessor<PendingMessage[]>,
+    accept: (messageId: string, startTurn: boolean) => void,
+): void {
+    askSrvAfterReconnect({
+        blockId: opts.blockId,
+        pending: getPending,
+        // As the settle fallback: the turn may be over by now.
+        accepted: (id) => accept(id, false),
+        waiting: (id, ahead) => opts.model.dispatchPane({ type: "PendingMessageWaiting", id, ahead }),
+        unconfirmed: (message) => {
+            // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
+            opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });
+            opts.onPendingLeft?.();
+            giveBackUnconfirmed(opts, message);
+        },
+    });
 }
 
 /**

@@ -1,0 +1,46 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * A message that srv may or may not have: the connection closed before it said so. Sending it again could deliver it
+ * twice, so nothing here does. The person gets the words and the files back in the box, and the row for a message that
+ * had no answer. It is not kept with the refused messages (refused-send.ts): a sign-in or a retried turn sends those by
+ * itself.
+ */
+
+import { snapshot as paneSnapshot } from "@/app/store/agent-pane-state-store";
+import type { AgentPaneModel } from "@/app/store/agent-pane-registration";
+import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
+import { restoreToComposer } from "../composer-restore";
+import { isFollowed } from "../offline/held-sends";
+import { raiseFailure } from "./failure-writer";
+import { isRefusedMessage, NO_ANSWER, refusedMessageFailure } from "./refused-message";
+
+interface Unconfirmed {
+    /** The id it was sent with. */
+    id: string;
+    text: string;
+    attachments?: AttachmentRef[];
+    /** AgentMux's own message: its words are not the person's to edit and send as theirs. */
+    system?: boolean;
+}
+
+export function giveBackUnconfirmed(pane: { blockId: string; model: Pick<AgentPaneModel, "dispatchPane"> }, message: Unconfirmed): void {
+    if (isFollowed(message.id)) return;
+    // The row of another failure stays, with the way to its fix.
+    const up = paneSnapshot(pane.blockId)?.failure;
+    if (!up || isRefusedMessage(up.data)) {
+        raiseFailure(pane.model, { source: "command", failure: refusedMessageFailure(NO_ANSWER), at: Date.now(), endsTurn: false });
+    }
+    if (!message.system) void putBack(pane.blockId, message);
+}
+
+/** The files first: words sent before the tray has them would go without them. */
+async function putBack(blockId: string, { text, attachments }: Unconfirmed): Promise<void> {
+    if (attachments?.length) {
+        // Loaded here, as in `shutdown/return-unsent.ts`: the tray brings the app's global store with it.
+        const { getAttachmentDraft } = await import("../attachments/attachment-draft");
+        await getAttachmentDraft(blockId).restoreRefs(attachments);
+    }
+    restoreToComposer(blockId, text);
+}

@@ -204,6 +204,12 @@ fn went_to(deps: &AgentTurnDeps, block_id: &str) -> Option<String> {
     Some(to)
 }
 
+/// How many messages are in front of the one sent as `message_id` among what is kept for the pane the agent of `block_id`
+/// goes to.
+pub(crate) fn ahead_of(block_id: &str, message_id: &str) -> Option<usize> {
+    leaving().get(block_id)?.kept.iter().position(|(id, _)| id.as_deref() == Some(message_id))
+}
+
 /// Take back the message sent as `message_id` that is kept for the pane the agent of `block_id` goes to.
 pub(crate) fn withdraw(block_id: &str, message_id: &str) -> bool {
     let mut all = leaving();
