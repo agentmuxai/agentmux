@@ -24,12 +24,13 @@ use crate::backend::memory::dream_proposal::{MemoryFile, Source};
 use crate::backend::memory::pollination_receive::Offered;
 use crate::backend::model_gateway::bedrock;
 use crate::backend::memory::native_files::{agent_dream_account, DreamAccount};
-use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass};
+use crate::backend::memory::dream_runner::{run_with, CallFailed, Checker, CheckerPrice, End, ModelAnswer, Pass, Short};
 use crate::backend::memory::dream_schedule::{hold, pick, verdict, Candidate, Signals, Verdict};
 use crate::backend::move_in::dream as move_in_dream;
 use crate::backend::storage::agent_native_memory_versions::content_hash;
 use crate::backend::storage::dreams::{memory_kind, state as dstate, trigger, Dream};
 use crate::backend::storage::store::Store;
+use crate::server::assistant::dream_ask::MAX_PROMPT;
 use crate::server::model_oneshot::{ask_once, family_of, Answer, OneShot};
 
 pub(crate) const SETTING_ENABLED: &str = "dreams:enabled";
@@ -567,10 +568,12 @@ where
         pointers: &pointers,
         routing,
         global_titles: &global_titles,
+        short: None,
     };
     let extra = state.config_watcher.get_settings().extra;
     let proposer_runner = super::dream_run_record::proposer(&extra, via, &model);
-    let walked = super::dream_walk::context(state, settings, dream, &extra, !sessions.is_empty(), now_ms).map(|c| std::sync::Arc::new(c.with_own_account(own)));
+    let (walked, short) = walk_of(state, settings, dream, &extra, &pass, own, now_ms);
+    let pass = Pass { short: short.as_deref(), ..pass };
     let second = second.filter(|_| walked.is_none());
     let proposer_priced = via == Via::Bedrock && bedrock_price(&model).is_some();
     let route = Call { model, config_dir, via, agent_id: dream.agent_id.clone() };
@@ -611,6 +614,22 @@ where
     }
     apply_if_checked(state, &dream.id, &end);
     Ok(end)
+}
+
+/// The walk of the pass's group, when its agent is in one that lists proposers, and the shorter prompt of the pass when one of
+/// them is a connected assistant: it can be shown less than the pass's caps allow, and the other runners still get the whole.
+fn walk_of(
+    state: &AppState,
+    settings: &Settings,
+    dream: &Dream,
+    extra: &std::collections::HashMap<String, serde_json::Value>,
+    pass: &Pass<'_>,
+    own: super::dream_harness_call::OwnAccount,
+    now_ms: i64,
+) -> (Option<std::sync::Arc<super::dream_walk::Ctx>>, Option<std::sync::Arc<Short>>) {
+    let Some(walk) = super::dream_walk::context(state, settings, dream, extra, !pass.sessions.is_empty(), now_ms) else { return (None, None) };
+    let short = walk.asks_assistant().then(|| Short::of(pass, MAX_PROMPT)).flatten().map(std::sync::Arc::new);
+    (Some(std::sync::Arc::new(walk.with_own_account(own).with_short(short.clone()))), short)
 }
 
 /// What makes a pass's second check: the makers and model its verdicts carry, whether it applies on its own, and the pass's own

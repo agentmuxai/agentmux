@@ -332,3 +332,17 @@ fn a_pass_is_told_to_quote_the_note_that_keeps_a_removed_duplicates_facts() {
     let prompt = build(&input(&files, &[], &[]), &Caps::default()).unwrap().prompt;
     assert!(prompt.contains("A remove of a duplicate quotes the note that stays"));
 }
+
+#[test]
+fn a_prompt_built_within_a_number_of_bytes_is_never_longer() {
+    let files: Vec<MemoryFile> = (0..60).map(|i| file(&format!("n{i}.md"), &format!("h{i}"), &"é wide text\n".repeat(20 + i * 7))).collect();
+    let sessions = [session(label::PERSON, "s1", &"We always run the gates before a push. ".repeat(900))];
+    for bytes in [9_000, 20_001, 36_000] {
+        let caps = Caps::default().within_bytes(bytes);
+        let b = build(&input(&files, &sessions, &[]), &caps).unwrap();
+        assert!(b.prompt.len() <= bytes, "{} for {bytes}", b.prompt.len());
+        assert!(!b.included.is_empty() && !b.caps_hit.is_empty());
+    }
+    let low = Caps { max_input_tokens: 2_000, ..Caps::default() };
+    assert_eq!(low.within_bytes(36_000), low, "a lower cap of the person's stays");
+}

@@ -44,6 +44,7 @@ fn pass<'a>(id: &'a str, files: &'a [MemoryFile], sessions: &'a [Source], protec
         pointers: &[],
         routing: false,
         global_titles: &[],
+        short: None,
     }
 }
 
@@ -112,6 +113,46 @@ async fn an_empty_proposal_waits_for_nobody_whatever_the_mode() {
         assert_eq!((d.state.as_str(), d.decided_by.as_str()), (state::APPLIED, "auto"), "{mode}");
         assert!(d.ended_at_ms.is_some() && d.read_set.contains("tests.md"), "{mode}: what it read is on record");
         assert!(s.dream_ops("d1").unwrap().is_empty());
+    }
+}
+
+/// A memory of 40 notes of 1 KB, newest first, and the pass's own prompt too long for a runner shown 20,000 bytes.
+fn many_notes() -> Vec<MemoryFile> {
+    (0..40).map(|i| MemoryFile { name: format!("n{i}.md"), hash: format!("h{i}"), text: format!("Note {i} says something of its own.\n{}\n", "x".repeat(1000)) }).collect()
+}
+
+fn rewrite_of(n: usize) -> serde_json::Value {
+    let text = many_notes()[n].text.replace("something", "one thing");
+    json!([{ "op": "rewrite", "file": format!("n{n}.md"), "new_text": text, "reason": "clearer",
+        "evidence": [{ "source": format!("n{n}.md"), "quote": format!("Note {n} says something of its own.") }] }])
+}
+
+#[tokio::test]
+async fn an_answer_to_the_short_prompt_is_held_against_the_notes_that_prompt_carried() {
+    let fs = many_notes();
+    let short = Short::of(&pass("d1", &fs, &[], &[]), 20_000).unwrap();
+    assert!(short.prompt().len() <= 20_000, "{}", short.prompt().len());
+    assert!(short.prompt().contains("FILE name=n0.md") && !short.prompt().contains("FILE name=n39.md"));
+    // The last note was not shown, so a change to it is dropped; without the short prompt the same answer stands.
+    for (used, end) in [(true, End::Nothing { dropped: 1 }), (false, End::Ready { ops: 1, dropped: 0 })] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let short = Short::of(&pass("d1", &fs, &[], &[]), 20_000).unwrap();
+        let p = Pass { short: Some(&short), ..pass("d1", &fs, &[], &[]) };
+        let got = run(&s, &p, NOW, |full| {
+            assert!(full.contains("FILE name=n39.md"), "the call is given the pass's own prompt");
+            if used {
+                short.answered();
+            }
+            async { Ok(answer(rewrite_of(39))) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(got, end);
+        let d = s.dream_get("d1").unwrap().unwrap();
+        assert_eq!(d.caps_hit.contains("file omitted: n39.md"), used, "{}", d.caps_hit);
+        assert_eq!(!d.read_set.contains("\"n39.md\""), used, "the record names what was read");
     }
 }
 
@@ -590,6 +631,33 @@ async fn in_review_mode_a_checker_that_cannot_be_read_leaves_the_operations_unch
 }
 
 #[tokio::test]
+async fn only_a_pass_whose_checker_could_not_be_read_is_marked_as_one_nobody_judged() {
+    let mut fs = files();
+    for n in [1, 2] {
+        fs.push(MemoryFile { name: format!("MEMORY__conflict_{n}.md"), hash: format!("i{n}"), text: "- [Old](old.md)\n".into() });
+    }
+    fs.push(MemoryFile { name: "old.md".into(), hash: "h7".into(), text: "An old note.\n".into() });
+    // Approved without the rewrite that keeps the entry, the two removals lose it together: the rules refuse what is left.
+    let ops = json!([
+        { "op": "rewrite", "file": "MEMORY.md", "new_text": "- [Tests](tests.md)\n- [Old](old.md)\n", "reason": "one index",
+          "evidence": [{ "source": "MEMORY.md", "quote": "- [Tests](tests.md)" }] },
+        { "op": "remove", "file": "MEMORY__conflict_1.md", "reason": "covered" },
+        { "op": "remove", "file": "MEMORY__conflict_2.md", "reason": "covered" },
+    ]);
+    let read = verdicts(&[("MEMORY.md", "reject"), ("MEMORY__conflict_1.md", "approve"), ("MEMORY__conflict_2.md", "approve")]);
+    for (said_by_checker, unjudged) in [("I think this is fine".to_string(), true), (read, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let s = store(&dir);
+        queue(&s, "d1");
+        let checker = second(true, |_p| async { Ok(said(said_by_checker)) });
+        let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops.clone())) }, Some(checker)).await.unwrap();
+        assert!(matches!(end, End::Refused(_)), "{end:?}");
+        let d = s.dream_get("d1").unwrap().unwrap();
+        assert_eq!(d.check_failed(), unjudged, "{}", d.error);
+    }
+}
+
+#[tokio::test]
 async fn a_verdict_for_the_wrong_file_refuses_the_whole_pass() {
     let dir = tempfile::tempdir().unwrap();
     let s = store(&dir);
@@ -627,33 +695,6 @@ async fn two_models_of_one_maker_hold_the_pass_before_anything_is_sent() {
     let d = s.dream_get("d1").unwrap().unwrap();
     assert_eq!(d.state, state::HELD);
     assert!(d.hold_reason.contains("no second provider"), "{}", d.hold_reason);
-}
-
-#[tokio::test]
-async fn only_a_pass_whose_checker_could_not_be_read_is_marked_as_one_nobody_judged() {
-    let mut fs = files();
-    for n in [1, 2] {
-        fs.push(MemoryFile { name: format!("MEMORY__conflict_{n}.md"), hash: format!("i{n}"), text: "- [Old](old.md)\n".into() });
-    }
-    fs.push(MemoryFile { name: "old.md".into(), hash: "h7".into(), text: "An old note.\n".into() });
-    // Approved without the rewrite that keeps the entry, the two removals lose it together: the rules refuse what is left.
-    let ops = json!([
-        { "op": "rewrite", "file": "MEMORY.md", "new_text": "- [Tests](tests.md)\n- [Old](old.md)\n", "reason": "one index",
-          "evidence": [{ "source": "MEMORY.md", "quote": "- [Tests](tests.md)" }] },
-        { "op": "remove", "file": "MEMORY__conflict_1.md", "reason": "covered" },
-        { "op": "remove", "file": "MEMORY__conflict_2.md", "reason": "covered" },
-    ]);
-    let read = verdicts(&[("MEMORY.md", "reject"), ("MEMORY__conflict_1.md", "approve"), ("MEMORY__conflict_2.md", "approve")]);
-    for (said_by_checker, unjudged) in [("I think this is fine".to_string(), true), (read, false)] {
-        let dir = tempfile::tempdir().unwrap();
-        let s = store(&dir);
-        queue(&s, "d1");
-        let checker = second(true, |_p| async { Ok(said(said_by_checker)) });
-        let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops.clone())) }, Some(checker)).await.unwrap();
-        assert!(matches!(end, End::Refused(_)), "{end:?}");
-        let d = s.dream_get("d1").unwrap().unwrap();
-        assert_eq!(d.check_failed(), unjudged, "{}", d.error);
-    }
 }
 
 #[tokio::test]

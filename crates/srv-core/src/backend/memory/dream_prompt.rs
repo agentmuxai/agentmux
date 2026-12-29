@@ -67,6 +67,12 @@ impl Caps {
         let max_input_tokens = (context_tokens * 90 / 100).saturating_sub(max_output_tokens);
         Self { max_input_tokens, max_output_tokens, bytes_per_token_tenths: bytes_per_token_tenths.clamp(RATE_FLOOR_TENTHS, RATE_CEILING_TENTHS), ..Self::default() }
     }
+
+    /// These caps, lowered so that the prompt is at most `bytes` long.
+    pub fn within_bytes(self, bytes: usize) -> Self {
+        let fits = bytes as u64 * 10 / self.bytes_per_token_tenths.max(1);
+        Self { max_input_tokens: self.max_input_tokens.min(fits), ..self }
+    }
 }
 
 /// What a pass read, and what it was asked to do.

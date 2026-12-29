@@ -24,6 +24,7 @@
 //!   recorded either way, because the spend happened.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::dream_check::{self, Verdict};
 use super::dream_invariants;
@@ -99,6 +100,51 @@ pub struct Pass<'a> {
     pub routing: bool,
     /// The titles Global Memory has, and the ones already proposed and waiting: a proposal is not made twice.
     pub global_titles: &'a [String],
+    /// The shorter prompt for a runner that can't be shown all of the pass's own (a connected assistant), when there is one.
+    pub short: Option<&'a Short>,
+}
+
+/// A second prompt of the same pass, built to what a runner can be shown. The caller's model call decides which of the two it
+/// sends, and says so with `answered`: an answer is held against the notes its model read, never the ones it didn't.
+#[derive(Debug)]
+pub struct Short {
+    built: Built,
+    answered: AtomicBool,
+}
+
+impl Short {
+    /// The pass's prompt within `max_bytes`; `None` when none can be built.
+    pub fn of(pass: &Pass<'_>, max_bytes: usize) -> Option<Self> {
+        let built = dream_prompt::build(&input_of(pass), &pass.caps.within_bytes(max_bytes)).ok()?;
+        Some(Self { built, answered: AtomicBool::new(false) })
+    }
+
+    pub fn prompt(&self) -> &str {
+        &self.built.prompt
+    }
+
+    pub fn is_answered(&self) -> bool {
+        self.answered.load(Ordering::Relaxed)
+    }
+
+    /// The answer the call returns is to this prompt.
+    pub fn answered(&self) {
+        self.answered.store(true, Ordering::Relaxed);
+    }
+}
+
+fn input_of<'a>(pass: &Pass<'a>) -> Input<'a> {
+    Input {
+        dream_id: pass.dream_id,
+        memory_kind: pass.memory_kind,
+        files: pass.files,
+        sessions: pass.sessions,
+        protected: pass.protected,
+        lessons: pass.lessons,
+        offers: pass.offers,
+        targets: pass.targets,
+        routing: pass.routing,
+    }
 }
 
 /// Where the dream is when `run` returns.
@@ -252,18 +298,7 @@ where
     G: FnOnce(String) -> GFut,
     GFut: Future<Output = Result<ModelAnswer, CallFailed>>,
 {
-    let input = Input {
-        dream_id: pass.dream_id,
-        memory_kind: pass.memory_kind,
-        files: pass.files,
-        sessions: pass.sessions,
-        protected: pass.protected,
-        lessons: pass.lessons,
-        offers: pass.offers,
-        targets: pass.targets,
-        routing: pass.routing,
-    };
-    let built = match dream_prompt::build(&input, &pass.caps) {
+    let built = match dream_prompt::build(&input_of(pass), &pass.caps) {
         Ok(b) => b,
         Err(Refused::Nothing) => {
             finish(store, pass.dream_id, state::HELD, "nothing to read", clock.stamp())?;
@@ -295,11 +330,12 @@ where
             return Ok(End::Failed(why));
         }
     };
+    let built = pass.short.filter(|s| s.is_answered()).map_or(&built, |s| &s.built);
 
     let omitted: Vec<String> =
         pass.files.iter().filter(|f| !built.included.iter().any(|i| i.name == f.name)).map(|f| f.name.clone()).collect();
-    let judged = judge(pass, &built, &omitted, &answer.text);
-    record_result(store, pass.dream_id, &built, &judged.caps_hit, &answer)?;
+    let judged = judge(pass, built, &omitted, &answer.text);
+    record_result(store, pass.dream_id, built, &judged.caps_hit, &answer)?;
     if judged.checked.is_ok() {
         record_settled(store, pass.dream_id, &judged.settled, clock.start_ms)?;
         record_gives(store, pass, &judged.planned, clock.start_ms)?;
@@ -331,12 +367,12 @@ where
                     return Ok(End::Held(why));
                 }
                 // And the check is not made when, at its worst, it would take the pass past the cap.
-                if check_would_pass_the_cap(pass, &built, &omitted, &outcome, c.price, answer.cost_usd) {
+                if check_would_pass_the_cap(pass, built, &omitted, &outcome, c.price, answer.cost_usd) {
                     let why = super::dream_schedule::hold::PASS_BUDGET.to_string();
                     finish(store, pass.dream_id, state::HELD, &why, clock.stamp())?;
                     return Ok(End::Held(why));
                 }
-                check_and_record(store, pass, &built, &omitted, outcome, c, clock).await
+                check_and_record(store, pass, built, &omitted, outcome, c, clock).await
             }
         },
     }
