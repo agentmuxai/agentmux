@@ -527,29 +527,7 @@ pub(crate) fn open_window_placed(
         "[dnd:cef] open_window_at_position"
     );
 
-    // Build URL with IPC credentials and tear-off params
-    let ipc_port = *state.ipc_port.lock();
-    let url = match super::window::resolve_frontend_base_url(ipc_port) {
-        Ok(base_url) => {
-            let separator = if base_url.contains('?') { "&" } else { "?" };
-            let mut u = format!(
-                "{}{}ipc_port={}&windowLabel={}",
-                base_url, separator, ipc_port, label
-            );
-            if !workspace_id.is_empty() {
-                u.push_str(&format!("&workspaceId={}", workspace_id));
-            }
-            u
-        }
-        Err(e) => {
-            tracing::error!(
-                error = %e,
-                label = %label,
-                "[dnd:cef] frontend assets unavailable — opening static error page on tear-off",
-            );
-            super::window::assets_missing_data_url(&e)
-        }
-    };
+    let url = tear_off_url(state, &label, &workspace_id);
 
     // Phase B.5 (window_meta step d) — push the pre-create
     // handoff (label + kind + parent). Tear-offs are FullInstance
@@ -585,6 +563,33 @@ pub(crate) fn open_window_placed(
     // bridge to drive the InstancePanel atoms. No sync emit here.
 
     Ok(serde_json::json!(label))
+}
+
+/// The page of a torn-off window: the frontend with its IPC port, label and workspace, or the error page when the
+/// frontend's files are missing.
+fn tear_off_url(state: &Arc<AppState>, label: &str, workspace_id: &str) -> String {
+    let ipc_port = *state.ipc_port.lock();
+    match super::window::resolve_frontend_base_url(ipc_port) {
+        Ok(base_url) => {
+            let separator = if base_url.contains('?') { "&" } else { "?" };
+            let mut u = format!(
+                "{}{}ipc_port={}&windowLabel={}",
+                base_url, separator, ipc_port, label
+            );
+            if !workspace_id.is_empty() {
+                u.push_str(&format!("&workspaceId={}", workspace_id));
+            }
+            u
+        }
+        Err(e) => {
+            tracing::error!(
+                error = %e,
+                label = %label,
+                "[dnd:cef] frontend assets unavailable — opening static error page on tear-off",
+            );
+            super::window::assets_missing_data_url(&e)
+        }
+    }
 }
 
 /// Signal that a JS-level drag is starting or ending (Linux GTK guard).
