@@ -406,7 +406,8 @@ fn check_would_pass_the_cap(
     spent_usd: Option<f64>,
 ) -> bool {
     let (Some(price), Some(spent)) = (price, spent_usd) else { return false };
-    let (clean, _) = dream_check::split_flagged(outcome.ops.clone());
+    let (mut clean, _) = dream_check::split_flagged(outcome.ops.clone());
+    clean.retain(|o| !dream_index_repair::only_adds_srv_lines(o, &built.included));
     if clean.is_empty() {
         return false;
     }
