@@ -216,9 +216,9 @@ impl PersistentSubprocessController {
             if inner.deferred_deliveries.len() >= MAX_DEFERRED_DELIVERIES {
                 return Err(Self::deferred_queue_full());
             }
-            // Always enqueue first, then write the whole backlog in order.
-            // Writing this message directly while older ones are queued would
-            // reorder it ahead of them.
+            crate::backend::worker_failure_note::refuse_waiting_held_try(self.deferred_must_wait_locked(&inner))?;
+            // Always enqueue first, then write the whole backlog in order: writing this message directly while older
+            // ones are queued would reorder it ahead of them.
             inner.deferred_deliveries.push_back(Deferred { line: json_str, record, expires_at_ms, notes });
 
             // A spawn in flight counts as "wait" rather than as an error. This

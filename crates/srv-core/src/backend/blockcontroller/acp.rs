@@ -384,6 +384,7 @@ fn check_confirmed(inner: &AcpInner) -> Result<(), String> {
 
 /// Refuses a message that would have to wait when it may not: one from another person is not kept waiting.
 fn kept(may_wait: bool) -> Result<(), String> {
+    crate::backend::worker_failure_note::refuse_waiting_held_try(true)?;
     let refusal = "the agent can't take a message right now, and one from another person is not kept waiting: send it again later";
     may_wait.then_some(()).ok_or_else(|| refusal.to_string())
 }

@@ -91,6 +91,15 @@ pub(crate) fn held_try() -> Option<String> {
     HELD_TRY.with_borrow(Clone::clone)
 }
 
+/// With `would_wait`, refuses a held message being tried on this thread, so that it is tried again later: its copy on disk
+/// stays until it can be written.
+pub fn refuse_waiting_held_try(would_wait: bool) -> Result<(), String> {
+    if would_wait && held_try().is_some() {
+        return Err("the agent can't be written to yet: try again shortly".to_string());
+    }
+    Ok(())
+}
+
 /// The note about a held message's failed tries, one copy per watcher. Its being here says a try failed and a note was
 /// due; whether anyone has it, or is about to, is what silences the tries after it.
 #[derive(Default)]

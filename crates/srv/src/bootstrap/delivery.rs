@@ -50,6 +50,8 @@ pub(crate) fn route_agent_message_from(
     inline: &[serde_json::Value],
     expires_at_ms: Option<i64>,
 ) -> Result<AgentRoute, String> {
+    let waits = crate::server::leaving_pane::is_leaving(block_id) || turn_in_flight(block_id);
+    crate::backend::worker_failure_note::refuse_waiting_held_try(waits)?;
     // `inline` is not kept: each picture is a file the list in the text names as well.
     if crate::server::leaving_pane::keep(block_id, message, &from, &[], expires_at_ms, false) {
         return Ok(AgentRoute::Sent(reactive::SenderDelivery::Deferred));
