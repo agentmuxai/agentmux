@@ -8,7 +8,7 @@
 135 crates/bashwrap/src/bash_wrap.rs::run_command
 155 crates/bashwrap/src/bash_wrap.rs::run_via_pipes
 202 crates/bashwrap/src/bash_wrap.rs::run_via_pty
-128 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
+104 crates/bashwrap/src/bash_wrap.rs::spawn_publisher_loop
 102 crates/bashwrap/src/bash_wrap.rs::stream_reader
 218 crates/bashwrap/src/hook.rs::scan_redirect
 541 crates/cef/src/app/mod.rs::AgentMuxApp::App::on_before_command_line_processing

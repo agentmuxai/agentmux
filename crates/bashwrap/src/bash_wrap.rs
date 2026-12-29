@@ -42,6 +42,8 @@
 
 #[cfg(windows)]
 use agentmux_common::win32::NoWindow;
+#[cfg(test)]
+use crate::held_lines::collapse_cr;
 use crate::held_lines::{flush_eof_chunks, quiet_window, FramePreview, Replaces};
 use crate::live_text::live_text;
 use anyhow::{Context, Result, anyhow};
@@ -472,18 +474,19 @@ async fn publish_line(
     block_id: Option<&str>,
     kind: ToolChunkKind,
     line: &str,
+    preview: bool,
 ) -> Result<()> {
-    client
-        .publish_chunk(
-            block_id,
-            &ToolChunk::Chunk {
-                tool_id: tool_id.to_string(),
-                kind,
-                content: line.to_string(),
-                timestamp: now_ms(),
-            },
-        )
-        .await
+    let chunk = ToolChunk::Chunk {
+        tool_id: tool_id.to_string(),
+        kind,
+        content: line.to_string(),
+        timestamp: now_ms(),
+    };
+    if preview {
+        client.publish_preview(block_id, &chunk).await
+    } else {
+        client.publish_chunk(block_id, &chunk).await
+    }
 }
 
 /// Locate bash. Order:
@@ -598,7 +601,7 @@ where
                         combined.extend_from_slice(&buf[..n]);
                         pending.splice(0..0, combined);
                     } else {
-                        if tx.send(LineEvent { kind, bytes: deferred, preview: false }).await.is_err() {
+                        if tx.send(LineEvent { kind, bytes: frames.ended(deferred), preview: false }).await.is_err() {
                             return;
                         }
                         pending.extend_from_slice(&buf[..n]);
@@ -606,7 +609,7 @@ where
                 } else {
                     pending.extend_from_slice(&buf[..n]);
                 }
-                collapse_cr(&mut pending);
+                frames.collapse(&mut pending);
                 // Drain every complete line.
                 while let Some(nl_pos) = pending.iter().position(|&b| b == b'\n') {
                     let line: Vec<u8> = pending.drain(..=nl_pos).collect();
@@ -639,7 +642,7 @@ where
                 }
             }
         }
-        if let Some(bytes) = frames.due(&pending, pending_cr_override.as_deref(), std::time::Instant::now()) {
+        if let Some(bytes) = frames.due(&pending, pending_cr_override.as_deref(), deferred_pending.as_deref(), std::time::Instant::now()) {
             if tx.send(LineEvent { kind, bytes, preview: true }).await.is_err() {
                 return;
             }
@@ -1234,7 +1237,7 @@ fn pty_reader_loop(
                         combined.extend_from_slice(&chunk);
                         pending.splice(0..0, combined);
                     } else {
-                        if tx.blocking_send(LineEvent { kind, bytes: deferred, preview: false }).is_err() {
+                        if tx.blocking_send(LineEvent { kind, bytes: frames.ended(deferred), preview: false }).is_err() {
                             return;
                         }
                         pending.extend_from_slice(&chunk);
@@ -1245,7 +1248,7 @@ fn pty_reader_loop(
                 // P1a: collapse lone \r in the accumulated pending buffer,
                 // normalising mid-buffer overwrites and embedded multi-frame
                 // chunks identically to the pipe path.
-                collapse_cr(&mut pending);
+                frames.collapse(&mut pending);
                 // Any held CR override was already consumed and prepended into
                 // `pending` above, so it never survives to this drain loop —
                 // mirrors the pipe path in `stream_reader` which omits a
@@ -1301,7 +1304,7 @@ fn pty_reader_loop(
                 return;
             }
         }
-        if let Some(bytes) = frames.due(&pending, pending_cr_override.as_deref(), std::time::Instant::now()) {
+        if let Some(bytes) = frames.due(&pending, pending_cr_override.as_deref(), deferred_pending.as_deref(), std::time::Instant::now()) {
             if tx.blocking_send(LineEvent { kind, bytes, preview: true }).is_err() {
                 return;
             }
@@ -1548,82 +1551,6 @@ fn strip_ansi(chunk: &mut Vec<u8>) {
     *chunk = out;
 }
 
-/// Collapse lone carriage-returns in the `pending` byte buffer, simulating
-/// terminal overwrite: each `\r` NOT followed by `\n` discards the current
-/// visual line back to column 0.
-///
-/// **Why here and not in `strip_ansi`:** real spinner animations emit each
-/// frame as a separate `write()` syscall, so the preceding frame content and
-/// the overwriting `\r` arrive in different PTY reads. Running collapse on
-/// the `pending` accumulator (which spans reads for the current visual line)
-/// catches those cross-read overwrites.
-///
-/// **Leading `\r` is preserved — including through mid-buffer overwrites.**
-/// When a lone `\r` appears at the very start of a visual line, it is emitted
-/// as-is rather than discarded. When a subsequent lone `\r` overwrites a line
-/// that *itself* started with `\r` (e.g. `"\rframe1\rframe2"`), the leading
-/// `\r` is preserved in the result (`"\rframe2"`, not `"frame2"`). This lets
-/// the caller's `pending_cr_override` slot chain-collapse throttled spinner
-/// frames on successive reads: the collapsed result still starts with `\r`, so
-/// the slot engages again on the next quiet-window expiry.
-///
-/// **Trailing `\r` is left in place.** A `\r` at the very end of `pending`
-/// might be the first byte of a CRLF pair split across reads. Collapsing it
-/// immediately would discard the line's content before the `\n` arrives,
-/// causing silent data loss. The caller suppresses the eager partial-line
-/// flush when `pending` ends with `\r` so the next read can disambiguate.
-pub(crate) fn collapse_cr(pending: &mut Vec<u8>) {
-    if !pending.contains(&b'\r') {
-        return; // fast-path: no CR at all
-    }
-    let mut out: Vec<u8> = Vec::with_capacity(pending.len());
-    let mut line_start = 0usize;
-    let mut i = 0;
-    while i < pending.len() {
-        let b = pending[i];
-        if b == b'\n' {
-            out.push(b);
-            line_start = out.len();
-            i += 1;
-        } else if b == b'\r' {
-            if i + 1 < pending.len() {
-                if pending[i + 1] == b'\n' {
-                    // CRLF → LF (strip_ansi already handles this for
-                    // within-chunk pairs, but CRLF can straddle reads).
-                    out.push(b'\n');
-                    line_start = out.len();
-                    i += 2;
-                } else if out.len() == line_start {
-                    // Leading \r: nothing to overwrite on this line.
-                    // Preserve it so the caller's pending_cr_override slot
-                    // can recognise and hold leading-\r spinner frames
-                    // ("\rframe", npm/ora/tqdm style).
-                    out.push(b);
-                    i += 1;
-                } else {
-                    // Lone \r mid-buffer: discard current line back to column 0.
-                    // If the line opened with a leading \r (spinner convention),
-                    // preserve that leading \r so the pending_cr_override slot in
-                    // the reader can still recognise the result as a spinner frame
-                    // after collapsing "\rframe1\rframe2" → "\rframe2".
-                    let keep =
-                        usize::from(out.len() > line_start && out[line_start] == b'\r');
-                    out.truncate(line_start + keep);
-                    i += 1;
-                }
-            } else {
-                // Trailing \r — can't disambiguate yet; leave for next read.
-                out.push(b);
-                i += 1;
-            }
-        } else {
-            out.push(b);
-            i += 1;
-        }
-    }
-    *pending = out;
-}
-
 /// Shared publisher loop — drains the LineEvent channel, has model_text.rs aggregate it
 /// into the model-visible buffer, and publishes each line via MPS.
 ///
@@ -1673,15 +1600,7 @@ fn spawn_publisher_loop(
                     // model-visible blob already received this frame's bytes
                     // above, with the leading \r stripped to match.)
                     if let Some((prior_text, prior_kind)) = pending_cr_line.take() {
-                        match publish_line(
-                            client,
-                            &tool_id,
-                            block_id.as_deref(),
-                            prior_kind,
-                            &prior_text,
-                        )
-                        .await
-                        {
+                        match publish_line(client, &tool_id, block_id.as_deref(), prior_kind, &prior_text, false).await {
                             Ok(()) => chunks_published += 1,
                             Err(e) => {
                                 chunks_failed += 1;
@@ -1698,15 +1617,7 @@ fn spawn_publisher_loop(
                 } else {
                     // Non-\r line: flush any pending spinner frame first.
                     if let Some((cr_text, cr_kind)) = pending_cr_line.take() {
-                        match publish_line(
-                            client,
-                            &tool_id,
-                            block_id.as_deref(),
-                            cr_kind,
-                            &cr_text,
-                        )
-                        .await
-                        {
+                        match publish_line(client, &tool_id, block_id.as_deref(), cr_kind, &cr_text, false).await {
                             Ok(()) => chunks_published += 1,
                             Err(e) => {
                                 chunks_failed += 1;
@@ -1719,15 +1630,7 @@ fn spawn_publisher_loop(
                             }
                         }
                     }
-                    match publish_line(
-                        client,
-                        &tool_id,
-                        block_id.as_deref(),
-                        event.kind,
-                        &line_str,
-                    )
-                    .await
-                    {
+                    match publish_line(client, &tool_id, block_id.as_deref(), event.kind, &line_str, event.preview).await {
                         Ok(()) => chunks_published += 1,
                         Err(e) => {
                             chunks_failed += 1;
@@ -1747,7 +1650,7 @@ fn spawn_publisher_loop(
         // EOF: flush any remaining pending spinner frame.
         if let Some((cr_text, cr_kind)) = pending_cr_line.take() {
             if let Some(client) = mps.as_ref() {
-                match publish_line(client, &tool_id, block_id.as_deref(), cr_kind, &cr_text).await
+                match publish_line(client, &tool_id, block_id.as_deref(), cr_kind, &cr_text, false).await
                 {
                     Ok(()) => chunks_published += 1,
                     Err(e) => {
