@@ -50,6 +50,16 @@ describe("updateWait: what a restart says while it waits for agents", () => {
         });
     });
 
+    it("says both losses when files are unsaved and a command runs", () => {
+        const files = { agent: "", why: "unsaved_files", files: 1 };
+        const command = { agent: "", why: "terminal_work" };
+        expect(updateWait([files, command], 2)).toMatchObject({
+            interrupts: "Restart anyway loses unsaved changes. Restart anyway stops what runs in your terminals.",
+            unsaved: true,
+            terminal: true,
+        });
+    });
+
     it("counts more than three", () => {
         expect(updateWait(turn("A", "B", "C", "D"), 4)).toEqual({
             lines: ["Waiting for 4 agents to finish their turn."],

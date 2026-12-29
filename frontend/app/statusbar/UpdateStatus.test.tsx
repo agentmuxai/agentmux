@@ -302,6 +302,14 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
         expect(upgradeRestart).toHaveBeenLastCalledWith(true);
     });
 
+    it("names what will stop when files are unsaved too", async () => {
+        const waitingOn = [{ agent: "", why: "unsaved_files", files: 1 }, { agent: "", why: "terminal_work" }];
+        await openOn("waiting", { waiting_for: 2, waiting_on: waitingOn, stopping: ['Terminal "Night job": `sleep 900`, running 2 min'] });
+        expect(screen.getByText("Waiting for a command in a terminal to end.")).toBeTruthy();
+        expect(screen.getByText("The restart also stops what still runs:")).toBeTruthy();
+        expect(screen.getByText('Terminal "Night job": `sleep 900`, running 2 min')).toBeTruthy();
+    });
+
     it("an agent whose request is being retried is named with what holds it up", async () => {
         await openOn("waiting", { waiting_for: 2, waiting_on: [...on("Deke"), { agent: "Vmer", why: "network_retry" }] });
         expect(screen.getByText("Waiting for Deke to finish its turn.")).toBeTruthy();
