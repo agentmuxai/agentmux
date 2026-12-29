@@ -17,7 +17,7 @@
 //! the accounts when a limit is stored and at start.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::agents::failure::{AgentFailure, FailureClass, ROUTE_CREDITS_TITLE};
 use crate::backend::agent_state::{failure_of_block, RUN_ACCOUNT_META_KEY};
@@ -31,6 +31,14 @@ pub const GRACE_MS: u64 = 30_000;
 
 /// The accounts with a pane whose stored failure is a usage limit.
 static LIMITED_ACCOUNTS: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Told the account of every turn that ends clean, for what is kept about an account outside its panes.
+static ON_CLEAN: OnceLock<fn(&str)> = OnceLock::new();
+
+/// The first call stands.
+pub fn set_on_clean_turn(hook: fn(&str)) {
+    let _ = ON_CLEAN.set(hook);
+}
 
 /// The account a pane's run launched on.
 fn account_of(block: &Block) -> Option<String> {
@@ -115,6 +123,11 @@ pub(crate) fn plan(blocks: &[Block], account: &str, clean_block: &str, now_ms: u
 pub fn clean_turn(block_id: &str, mstore: &Option<Arc<Store>>, event_bus: &Option<Arc<EventBus>>) -> usize {
     super::agent_state::clear_launch_mark(block_id, mstore, event_bus);
     let Some(store) = mstore else { return 0 };
+    if let Some(hook) = ON_CLEAN.get() {
+        if let Some(account) = store.get::<Block>(block_id).ok().flatten().as_ref().and_then(account_of) {
+            hook(&account);
+        }
+    }
     if LIMITED_ACCOUNTS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_none_or(HashSet::is_empty) {
         return 0;
     }

@@ -244,7 +244,8 @@ The action is **Move these agents to another signed-in account**, done by a new 
 - **The wake**, if the block is still Limited for the same `resets_at_ms`:
   1. clear `agent:last_failure`;
   2. notify `held_jekt_wake()`;
-  3. if no held message is waiting for it and it holds a claimed Kanban task, give it one `[AgentMux]` note: "Your account's usage limit has reset. Continue with #163."
+  3. if no held message is waiting for it, give it one `[AgentMux]` note: its last step may not have finished, so check git status and its PR first, then carry on, naming its claimed Kanban tasks.
+- **Lifted before the reset.** A clean turn on the account clears its other limited panes (`limit_evidence`). With every agent on it limited there is no such turn, so srv starts one small check on one limited agent per account at most every 30 minutes, the first 30 minutes after the account is seen limited, and never for a 5-hour limit due within 30 minutes (`account_episodes/early_lift.rs`). The agent whose check worked gets the same note.
 - **An agent that a restart left stopped** because its account was out of quota has no process to wake. `restart_resume` remembers those it left for that reason alone, and starts them when the limit is cleared (`start_after_limit`), before the note.
 - **Limits.** One wake per `resets_at_ms` value. A limit hit again records a new failure and a new reset.
 - **Verified: it doesn't.** In 2,563 usage-limit errors in stored Claude Code transcripts, none was followed by the agent carrying on without a new message from a person or AgentMux. So the wake is needed, all three steps stay.

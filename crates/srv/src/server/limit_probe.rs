@@ -29,7 +29,7 @@ pub(super) const PROBE_EVERY_MS: u64 = 15 * 60 * 1000;
 
 /// What the agent is asked; any reply is a clean turn.
 pub(super) const PROBE_NOTE: &str =
-    "[AgentMux] A message for you is waiting while your account was out of quota. Reply with the single word: ok";
+    "[AgentMux] Checking whether your account can run again after its usage limit. Reply with the single word: ok";
 
 /// How long after it started a probe's turn is taken to still be running.
 const PROBE_WINDOW_MS: u64 = 10 * 60 * 1000;
@@ -167,6 +167,23 @@ fn take_person_check(block_id: &str, now_ms: u64) -> bool {
     }
     probing.insert(block_id.to_string(), now_ms);
     true
+}
+
+/// The panes whose check turn cleared their limit, each said once: a turn that worked is what clears it.
+pub(super) fn take_succeeded(mstore: &Store, now_ms: u64) -> Vec<String> {
+    let mut probing = PROBING.lock().unwrap_or_else(|e| e.into_inner());
+    let cleared: Vec<String> = probing
+        .iter()
+        .filter(|(id, started)| {
+            now_ms.saturating_sub(**started) < PROBE_WINDOW_MS
+                && mstore.get::<Block>(id).ok().flatten().is_some_and(|b| failure_of_block(&b).is_none())
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    for id in &cleared {
+        probing.remove(id);
+    }
+    cleared
 }
 
 /// The pause between the starts of the check turns of one account.
@@ -311,6 +328,20 @@ mod tests {
             );
         }
         store.insert(&mut b).unwrap();
+    }
+
+    #[test]
+    fn a_check_that_cleared_its_panes_limit_is_said_once() {
+        let store = Store::open_in_memory().unwrap();
+        let now = 9_000_000;
+        limited_block(&store, "succeeded-test-still", now, true);
+        limited_block(&store, "succeeded-test-cleared", now, false);
+        for id in ["succeeded-test-still", "succeeded-test-cleared"] {
+            PROBING.lock().unwrap().insert(id.to_string(), now);
+        }
+        assert_eq!(take_succeeded(&store, now + 1), vec!["succeeded-test-cleared".to_string()]);
+        assert_eq!(take_succeeded(&store, now + 2), Vec::<String>::new());
+        PROBING.lock().unwrap().remove("succeeded-test-still");
     }
 
     #[test]

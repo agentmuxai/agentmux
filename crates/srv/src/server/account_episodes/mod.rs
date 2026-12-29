@@ -34,6 +34,7 @@
 
 mod accounts;
 mod conversations;
+mod early_lift;
 pub(crate) mod clear_stale;
 pub mod failover;
 mod login_expiry;
@@ -188,6 +189,8 @@ fn completed_turn(data: Option<&serde_json::Value>) -> Option<(String, u64)> {
 /// Start following the episodes. Call once at startup.
 pub fn install(state: AppState) {
     crate::identity::sign_in_hook::set_after_sign_in(after_sign_in);
+    // An agent that was moved off a limited account may go back once a turn has run on it.
+    crate::backend::limit_evidence::set_on_clean_turn(|account| failover::worked(account, agentmux_common::time::now_ms_u64()));
     crate::backend::account_availability::set_covers_block(covers_block);
     let baseline = baseline(&state.mstore);
     let broker = state.broker.clone();
@@ -297,6 +300,7 @@ fn refresh() {
     failover::run(&rt.state, &panes);
     login_expiry::run(&rt.state, &panes);
     login_recheck::run(&rt.state, &panes);
+    early_lift::run(&rt.state, &panes);
     crate::identity::credential_watch::check(&rt.state.id_store, &rt.state.identity_store, Some(&rt.state.broker));
 }
 
