@@ -13,7 +13,7 @@
  */
 
 import { isHostApp } from "@/app/init/host-detect";
-import { PANE_GONE_AFTER_MS } from "@/app/util/pane-gone-delay";
+import { PANE_GONE_AFTER_MS, whenPaneGone } from "@/app/util/pane-gone-delay";
 import type { TabEncoding } from "./editor-encoding";
 
 const PREFIX = "agentmux:editor-unsaved:";
@@ -91,6 +91,8 @@ export class UnsavedTextKeeper {
     private readonly stored: Map<string, UnsavedText>;
     private timer: ReturnType<typeof setTimeout> | undefined;
     private lastChange = 0;
+    /** When a close was last answered with discard, until something changes again. */
+    private discardedAt: number | undefined;
 
     constructor(
         private readonly blockId: string,
@@ -109,6 +111,7 @@ export class UnsavedTextKeeper {
 
     /** The text or the tabs changed: stored once the typing pauses. A key costs a clock read, not a timer. */
     changed(): void {
+        this.discardedAt = undefined;
         this.lastChange = performance.now();
         this.timer ??= setTimeout(this.onPause, WRITE_DELAY_MS);
     }
@@ -140,6 +143,11 @@ export class UnsavedTextKeeper {
         return all;
     }
 
+    /** A close was answered with discard: the text stays stored only if the close then does not happen. */
+    discarded(): void {
+        this.discardedAt = performance.now();
+    }
+
     /** Nothing of this pane counts as stored any more. */
     forget(): void {
         clearTimeout(this.timer);
@@ -148,17 +156,26 @@ export class UnsavedTextKeeper {
     }
 
     /**
-     * The Editor is going. What it holds unsaved is stored for the one its pane may be built with next; if no pane of the
-     * window has this block a little later, it was closed or went to another window, and the text goes with it.
+     * The Editor is going. What it holds unsaved is stored for the one its pane may be built with next; once no pane of
+     * the window has this block, it was closed or went to another window, and the text goes with it. An Editor that goes
+     * because its close was answered with discard takes the text at once.
      */
-    dispose(stillInWindow: () => boolean): void {
-        this.flush();
+    dispose(stillInWindow: () => boolean | undefined): void {
+        const discarded = this.discardedAt !== undefined && performance.now() - this.discardedAt < PANE_GONE_AFTER_MS;
+        if (!discarded) this.flush();
         if (keepers.get(this.blockId) !== this) return;
         keepers.delete(this.blockId);
-        setTimeout(() => {
-            if (!keepers.has(this.blockId) && !stillInWindow()) dropUnsavedText(this.blockId);
-        }, PANE_GONE_AFTER_MS);
+        if (discarded) return dropUnsavedText(this.blockId);
+        whenPaneGone(
+            () => keepers.has(this.blockId) || stillInWindow(),
+            () => dropUnsavedText(this.blockId)
+        );
     }
+}
+
+/** The close of the pane `blockId` was answered with discard. */
+export function markDiscarded(blockId: string): void {
+    keepers.get(blockId)?.discarded();
 }
 
 /** Store everything now. False when a text could not be stored. */

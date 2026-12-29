@@ -691,17 +691,17 @@
 }
 
 .editor-disk-conflict-text,
-// Above a pane's body, whose own height must not squeeze the question.
-.editor-unsaved.editor-unsaved--pane {
-    flex-shrink: 0;
-    max-height: 100%;
-}
-
 .editor-unsaved-text {
     flex: 1 1 16em;
     min-width: 0;
     // A long file name has no spaces to wrap at.
     overflow-wrap: anywhere;
+}
+
+// Above a pane's body, whose own height must not squeeze the question.
+.editor-unsaved.editor-unsaved--pane {
+    flex-shrink: 0;
+    max-height: 100%;
 }
 
 // Why a pane stayed open. In a narrow pane the words get a line of their own, and Dismiss goes below them,

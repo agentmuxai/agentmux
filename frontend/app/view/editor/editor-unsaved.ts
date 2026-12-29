@@ -11,7 +11,7 @@
 import { createEffect, createMemo, createRoot, createSignal, type Accessor } from "solid-js";
 import { registerEditorPane, snapshot } from "@/app/store/editor-pane-state-store";
 import { makeORef, reloadMuxObject } from "@/app/store/mos";
-import { blocksWithUnsavedText, dropUnsavedText } from "./editor-unsaved-text";
+import { blocksWithUnsavedText, dropUnsavedText, markDiscarded } from "./editor-unsaved-text";
 
 /** One Editor's question before a close that would lose its unsaved text. */
 export class UnsavedQuestion {
@@ -127,6 +127,7 @@ export async function paneIsGone(blockId: string): Promise<boolean> {
  * when the close may go ahead: nothing unsaved, or "discard" everywhere.
  */
 export async function confirmClosingUnsaved(blockIds: readonly string[], reveal: (blockId: string) => Promise<unknown>): Promise<boolean> {
+    const answered: string[] = [];
     for (const blockId of unsavedBlocks(blockIds)) {
         await reveal(blockId);
         const editor = editors.get(blockId) ?? (await editorShown(blockId));
@@ -139,7 +140,10 @@ export async function confirmClosingUnsaved(blockIds: readonly string[], reveal:
             continue;
         }
         if (!(await editor.question.ask(editor.names()))) return false;
+        answered.push(blockId);
     }
+    // Only now: one pane's "Keep editing" keeps every pane as it was.
+    answered.forEach(markDiscarded);
     return true;
 }
 

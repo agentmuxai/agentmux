@@ -8,7 +8,7 @@ import { createRoot, createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneTabHostContext } from "@/app/store/pane-tab-registry";
 
-const h = vi.hoisted(() => ({ inWindow: [] as string[], files: new Map<string, string>(), gone: false, reads: [] as string[], watched: [] as string[], written: [] as Record<string, unknown>[] }));
+const h = vi.hoisted(() => ({ inWindow: [] as string[], unloaded: false, files: new Map<string, string>(), gone: false, reads: [] as string[], watched: [] as string[], written: [] as Record<string, unknown>[] }));
 
 vi.mock("@/app/store/global", () => ({
     pushNotification: () => {},
@@ -43,7 +43,7 @@ vi.mock("@/app/drag/file-drop-actions", () => ({ notifyDrop: { cantOpen: () => {
 vi.mock("@/app/util/reveal-block", () => ({ showBlockWithoutFocus: async () => {} }));
 vi.mock("@/app/store/mos", async (original) => ({
     ...(await original<typeof import("@/app/store/mos")>()),
-    getObjectValue: () => ({ blockids: h.inWindow }),
+    getObjectValue: () => (h.unloaded ? null : { blockids: h.inWindow }),
     reloadMuxObject: async (oref: string) => {
         if (h.gone) throw new Error(`not found: ${oref}`);
         return {};
@@ -52,7 +52,7 @@ vi.mock("@/app/store/mos", async (original) => ({
 
 import { snapshot, unregisterEditorPane } from "@/app/store/editor-pane-state-store";
 import { EditorViewModel } from "./editor-model";
-import { confirmClosingUnsaved, unsavedBlocks } from "./editor-unsaved";
+import { confirmClosingUnsaved, registerUnsavedEditor, UnsavedQuestion, unsavedBlocks } from "./editor-unsaved";
 import { blocksWithUnsavedText, dropUnsavedText, resetUnsavedTextForTests, unsavedTextOf } from "./editor-unsaved-text";
 
 const A = "/repo/a.ts";
@@ -107,6 +107,7 @@ beforeEach(() => {
     h.watched = [];
     h.written = [];
     h.inWindow = ["pane-1"];
+    h.unloaded = false;
 });
 afterEach(() => {
     for (const model of live) model.dispose();
@@ -234,6 +235,58 @@ describe("the kept text goes", () => {
         vi.useFakeTimers();
         h.inWindow = [];
         model.dispose();
+        await vi.advanceTimersByTimeAsync(10_000);
+        vi.useRealTimers();
+        nothingKept();
+    });
+
+    /** Asks as a close does, and gives the Editor's answer. */
+    async function answered(model: EditorViewModel, discard: boolean, ids = ["pane-1"]): Promise<boolean> {
+        const closing = confirmClosingUnsaved(ids, async () => {});
+        await vi.waitFor(() => expect(model.unsavedQuestion.names()).toEqual(["a.ts"]));
+        model.unsavedQuestion.answer(discard);
+        return closing;
+    }
+
+    it("at once when a close answered with discard takes the pane", async () => {
+        const model = await kept();
+        expect(await answered(model, true)).toBe(true);
+        h.inWindow = [];
+        model.dispose();
+        nothingKept();
+        expect(unsavedBlocks()).toEqual([]);
+    });
+
+    it("but not when another pane answered Keep editing", async () => {
+        const model = await kept();
+        const other = new UnsavedQuestion();
+        const unregister = registerUnsavedEditor("pane-2", { names: () => ["b.ts"], question: other });
+        const closing = answered(model, true, ["pane-1", "pane-2"]);
+        await vi.waitFor(() => expect(other.names()).toEqual(["b.ts"]));
+        other.answer(false);
+        expect(await closing).toBe(false);
+        unregister();
+        model.dispose();
+        expect(unsavedTextOf("pane-1")).toMatchObject([{ path: A, text: "a secret\n" }]);
+    });
+
+    it("but not what is typed after a discard whose close did not happen", async () => {
+        const model = await kept();
+        expect(await answered(model, true)).toBe(true);
+        model.onContentChange("a secret\nand more\n");
+        model.dispose();
+        expect(unsavedTextOf("pane-1")).toMatchObject([{ path: A, text: "a secret\nand more\n" }]);
+    });
+
+    it("not while a window tab is not loaded, and then once the pane proves gone", async () => {
+        const model = await kept();
+        vi.useFakeTimers();
+        h.inWindow = [];
+        h.unloaded = true;
+        model.dispose();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(unsavedTextOf("pane-1")).toHaveLength(1);
+        h.unloaded = false;
         await vi.advanceTimersByTimeAsync(10_000);
         vi.useRealTimers();
         nothingKept();
