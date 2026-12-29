@@ -284,6 +284,8 @@ fn spawn_daemon_in_launcher_tree(
     data_dir: &Path,
     #[cfg(target_os = "windows")] job_handle: windows_sys::Win32::Foundation::HANDLE,
 ) -> Result<(Child, u32), SrvSpawnError> {
+    #[cfg(target_os = "windows")]
+    crate::quit_keep::name_list(cmd);
     let spawned = spawn_tree(
         cmd,
         #[cfg(target_os = "windows")]

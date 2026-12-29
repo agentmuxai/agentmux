@@ -1309,7 +1309,7 @@ pub(crate) async fn run_windows(
         let _ = host_child.start_kill();
         let _ = srv_child.start_kill();
     }
-    drop(job);
+    crate::quit_keep::close(job);
     // A start that ended before any window is said: otherwise AgentMux just vanishes. The single-instance pipe goes first,
     // so a start made while the box is up starts.
     if let Some((title, body)) = crate::last_words::at_the_end(exit_code) {

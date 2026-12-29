@@ -371,6 +371,9 @@ pub struct AgentProcessRegistry {
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
     /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
     limit_hook: Mutex<Option<MemoryLimitHook>>,
+    /// Where what closed terminals left running is written for the launcher (`agentmux_common::left_running`). Held
+    /// while the file is rewritten.
+    left_list: Mutex<Option<std::path::PathBuf>>,
 }
 
 /// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
@@ -406,6 +409,7 @@ impl AgentProcessRegistry {
             broker,
             config: Mutex::new(None),
             limit_hook: Mutex::new(None),
+            left_list: Mutex::new(None),
         }
     }
 
@@ -591,6 +595,33 @@ impl AgentProcessRegistry {
         }
     }
 
+    /// Writes what closed terminals leave running to `list`, for the launcher to leave at a quit too.
+    pub fn write_left_running_to(&self, list: std::path::PathBuf) {
+        *self.left_list.lock() = Some(list);
+    }
+
+    fn note_left(&self, pids: &[u32]) {
+        let left = |key: agentmux_procstats::ProcKey| agentmux_common::left_running::Left { pid: key.pid, started: key.start_key };
+        let new: Vec<_> = pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)).map(left).collect();
+        let list = self.left_list.lock();
+        let Some(path) = list.as_ref().filter(|_| !new.is_empty()) else { return };
+        let running = |l: agentmux_common::left_running::Left| {
+            agentmux_procstats::is_running(agentmux_procstats::ProcKey { pid: l.pid, start_key: l.started })
+        };
+        if let Err(e) = agentmux_common::left_running::add(path, &new, running) {
+            tracing::warn!(err = %e, "[process-tracker] what was left running ends at a quit: its list can't be written");
+        }
+    }
+
+    /// Closes every terminal the person opened as a pane close does. For the app's exit, where their programs with
+    /// windows are to go on; ending srv without this ends them with their jobs.
+    pub fn release_persons_terminals(&self) {
+        let theirs: Vec<String> = self.inner.lock().iter().filter(|(_, e)| e.persons && !e.agent).map(|(id, _)| id.clone()).collect();
+        for block_id in theirs {
+            self.remove(&block_id);
+        }
+    }
+
     /// Drop a block's tracker — call when the pane closes. The tracker's
     /// Drop impl kills the whole process tree (`KILL_ON_JOB_CLOSE` on
     /// Windows, `cgroup.kill` on Linux; nothing on the stub). From a terminal
@@ -599,7 +630,7 @@ impl AgentProcessRegistry {
         // Taken out first: what follows reads processes, which needs no lock on the registry.
         let Some(entry) = self.inner.lock().remove(block_id) else { return };
         if entry.persons && !entry.agent {
-            entry.tracker.leave_programs_with_windows();
+            self.note_left(&entry.tracker.leave_programs_with_windows());
         }
         tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
     }

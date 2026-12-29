@@ -361,6 +361,8 @@ pub async fn app_exit(state: &AppState) -> usize {
     }
     // The kill tasks run taskkill/killpg asynchronously; give them a brief
     // grace to complete before srv exits. [reagent #1422 P2]
+    // The person's terminals are closed too: their programs with windows go on after the app (`left_running`).
+    state.process_tracker.release_persons_terminals();
     let live = state.shell_sessions.stop_all();
     if live > 0 {
         tracing::info!(count = live, "app exit: stopping leftover persistent shells");

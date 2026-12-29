@@ -482,10 +482,10 @@ pub fn open_url_in_default_browser_as(url: &str, shown: &str) -> Result<(), Stri
         // url.dll,FileProtocolHandler is the Windows built-in URL dispatcher:
         // it reads HKCR\https\shell\open\command and always opens the default
         // browser, handling any printable characters in the URL safely.
-        let _ = std::process::Command::new("rundll32.exe")
-            .args(["url.dll,FileProtocolHandler", url])
-            .spawn()
-            .map_err(|e| format!("Failed to open URL: {}", e))?;
+        let mut opener = std::process::Command::new("rundll32.exe");
+        opener.args(["url.dll,FileProtocolHandler", url]);
+        // A browser this starts is the person's, not ours: it stays open when AgentMux quits.
+        agentmux_common::left_running::spawn_kept(&mut opener).map_err(|e| format!("Failed to open URL: {}", e))?;
     }
     #[cfg(target_os = "macos")]
     {
