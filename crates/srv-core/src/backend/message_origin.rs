@@ -210,6 +210,10 @@ pub struct MessageOrigin {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub chat: Option<String>,
+    /// Set for a delivery whose disk copy is kept while it is queued.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub copy: crate::backend::reactive::queued_copy::QueuedCopy,
 }
 
 impl MessageOrigin {
@@ -229,6 +233,7 @@ impl MessageOrigin {
             delivered_ms: None,
             held_for_s: None,
             chat: None,
+            copy: Default::default(),
         }
     }
 

@@ -105,6 +105,7 @@ mod container_compaction_started;
 pub(crate) mod jekt_held;
 pub(crate) mod jekt_held_summary;
 pub(crate) mod jekt_hold;
+mod jekt_queued;
 pub(crate) mod jekt_inbox;
 pub(crate) mod jekt_waiting_route;
 pub(crate) mod jekt_endpoint;
