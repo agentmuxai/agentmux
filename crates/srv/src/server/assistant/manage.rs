@@ -661,17 +661,22 @@ pub(crate) async fn ask_scopes(state: &AppState, who: &Who, id: &str, asked: &[S
 /// Every task the connection held goes back to the pool, with a history line: work is never stranded behind a connection
 /// nobody can use. A task waiting for the person's answer to its question goes back too, its question cleared.
 pub(super) fn give_back_tasks(state: &AppState, entry: &Entry, who: &Who) {
+    let kind = if who.is_person() { "operator" } else { "agent" };
+    give_back(state, entry, who.label(), kind);
+}
+
+/// [`give_back_tasks`], recorded as `by`, of the kind `by_kind`.
+pub(super) fn give_back(state: &AppState, entry: &Entry, by: &str, by_kind: &str) {
     let holder = entry.holder();
     let now = agentmux_common::time::now_ms();
-    let reason = format!("{}: the connection {} was ended", who.label(), entry.label());
+    let reason = format!("{by}: the connection {} was ended", entry.label());
     let mut any = false;
     for s in [work_state::CLAIMED, work_state::BLOCKED] {
         let items = crate::server::work_queue::list_items(state, s, Some(500), Some(&entry.board_slug()), None).unwrap_or_default();
         for item in items.iter().filter(|i| i.get("claimed_by").and_then(Value::as_str) == Some(holder.as_str())) {
             let Some(work_id) = item.get("id").and_then(Value::as_str) else { continue };
             if let Ok(Some(back)) = state.work_store.work_take_back(work_id, None, &reason, now) {
-                let kind = if who.is_person() { "operator" } else { "agent" };
-                record(state, work_id, who.label(), kind, "taken_back", s, &back.state, &reason);
+                record(state, work_id, by, by_kind, "taken_back", s, &back.state, &reason);
                 any = true;
             }
         }

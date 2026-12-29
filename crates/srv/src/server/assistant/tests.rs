@@ -198,6 +198,20 @@ async fn a_claim_whose_lease_ran_out_no_longer_counts_against_the_two() {
 }
 
 #[tokio::test]
+async fn the_tasks_of_a_connection_ended_elsewhere_go_back() {
+    let state = test_state();
+    let e = Entry { id: "conn_GoneElsewhere7".into(), ..entry(&["tasks", "tasks:write"], "active") };
+    let n = file_task(&state, &e, "Write the thing");
+    assert!(!run(&state, &e, "Tasks", &json!({ "action": "claim", "id": n })).await.is_error);
+    super::released::give_back_gone(&state, "account-gone-test", std::slice::from_ref(&e));
+    assert_eq!(super::write::held_count(&state, &e), 1, "still listed, still its own");
+    super::released::give_back_gone(&state, "account-gone-test", &[]);
+    assert_eq!(super::write::held_count(&state, &e), 0);
+    let got = run(&state, &e, "Tasks", &json!({ "action": "get", "id": n })).await;
+    assert!(got.text.contains("\"state\":\"open\""), "{}", got.text);
+}
+
+#[tokio::test]
 async fn an_assistant_holds_at_most_two_tasks() {
     let state = test_state();
     let e = entry(&["tasks", "tasks:write"], "active");
