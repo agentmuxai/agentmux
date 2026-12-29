@@ -262,3 +262,80 @@ async fn a_held_message_with_files_waits_for_older_versions_attachments() {
     let outcomes = replay_pass_while(&t.state, false).await;
     assert!(outcomes.contains(&("req-files".to_string(), ReplayOutcome::Delivered)), "{outcomes:?}");
 }
+
+/// An agent whose controller takes a message only into its own queue: its process is starting, restarting or stopping.
+/// Nothing is written to it.
+fn queueing_agent() -> Starting {
+    let t = starting_agent();
+    let received = t.deliveries.clone();
+    t.state.reactive_handler.set_message_sender(Arc::new(move |_, message, _, _, _| {
+        received.lock().unwrap().push(message.to_string());
+        Ok(SenderDelivery::Deferred)
+    }));
+    testing::controller_arrived(&t.block_id);
+    t
+}
+
+/// The copies of `id` on disk, claimed or not.
+fn on_disk(t: &Starting, id: &str) -> i64 {
+    let conn = t.state.mstore.conn().lock().unwrap();
+    conn.query_row(&format!("SELECT COUNT(*) FROM db_jekt_held WHERE request_id = '{id}'"), [], |row| row.get(0)).unwrap()
+}
+
+fn held(t: &Starting, id: &str) {
+    let mut row = crate::server::jekt_hold::held_row(&request(&t.slug, id), id.to_string(), agentmux_common::time::now_ms());
+    row.target_uid = t.uid.clone();
+    t.state.mstore.jekt_held_insert(&row).unwrap();
+}
+
+/// A held message that only reaches the controller's queue keeps its copy on disk, and nobody is told it arrived.
+#[tokio::test]
+async fn a_replayed_message_that_is_only_queued_keeps_its_copy_and_is_not_called_delivered() {
+    use crate::backend::jekt_receipts::{take_waiting, tell_when_resent, Owed};
+    let t = queueing_agent();
+    held(&t, "req-queued");
+    tell_when_resent("req-queued", vec![Owed { msg: "m-replaced".into(), env: "hash".into(), from: "loap".into(), to: "sender".into(), ..Default::default() }]);
+
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "handed to the controller's queue");
+    let (copies, still_owed) = (on_disk(&t, "req-queued"), take_waiting("req-queued").len());
+    assert_eq!((copies, still_owed), (1, 1), "(copies on disk, receipts not yet sent) for a message held only in memory");
+
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "not handed over again while it is queued");
+}
+
+/// A send answered "queued" has a copy on disk, so stopping AgentMux before the write does not lose it.
+#[tokio::test]
+async fn a_send_answered_queued_has_a_copy_on_disk() {
+    let t = queueing_agent();
+    let v = crate::server::reactive::deliver(&t.state, crate::server::ReactiveAuthVia::FullAuthKey, "", request(&t.slug, "req-direct")).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "handed to the controller's queue: {v}");
+    assert_eq!(v["deferred"], true, "answered as queued: {v}");
+    assert_eq!(on_disk(&t, "req-direct"), 1, "copies on disk of a message held only in memory: {v}");
+
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "not handed over again while it is queued");
+}
+
+/// AgentMux stops after the write and before the held copy is removed: once the claim has run out, the message is not
+/// written a second time.
+#[tokio::test]
+async fn a_held_message_written_before_a_crash_is_not_written_again() {
+    let t = starting_agent();
+    testing::controller_arrived(&t.block_id);
+    t.controller.store(true, Ordering::SeqCst);
+    held(&t, "req-crash");
+    let sql = |statement: &str| t.state.mstore.conn().lock().unwrap().execute_batch(statement).unwrap();
+
+    sql("CREATE TRIGGER crash_before_removal BEFORE DELETE ON db_jekt_held BEGIN SELECT RAISE(ABORT, 'stopped'); END;");
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "written once");
+    assert_eq!(on_disk(&t, "req-crash"), 1, "its copy is still there, as after a crash");
+
+    sql("DROP TRIGGER crash_before_removal;");
+    let age = crate::backend::storage::jekt_held::CLAIM_TTL_MS + 1;
+    sql(&format!("UPDATE db_jekt_held SET claimed_at_ms = claimed_at_ms - {age} WHERE claimed_at_ms > 0;"));
+    replay_pass(&t.state).await;
+    assert_eq!(t.deliveries.lock().unwrap().len(), 1, "not written again");
+}
