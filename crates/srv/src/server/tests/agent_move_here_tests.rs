@@ -42,6 +42,11 @@ impl Fixture {
     }
 }
 
+/// What `stopped` gives once the holder pane was told to stop. A move that never tells it fails the test, which would wait for ever.
+async fn told_to_stop<T>(stopped: tokio::task::JoinHandle<T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(10), stopped).await.expect("the holder pane was never told to stop").unwrap()
+}
+
 /// Move here: the holder pane is told to stop (gracefully), the claimant waits until the agent is
 /// free, and the holder pane is left with the same notice, pointing back at the claimant.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -81,7 +86,7 @@ async fn moving_the_agent_here_stops_the_holder_pane_and_waits_for_its_lease() {
     let kept = |scope: &str| state.broker.read_event_history(<crate::backend::mps_events::AgentFailed as crate::backend::mps_events::Event>::NAME, scope, 1).len();
     assert_eq!(kept(&scope), 1, "the refusal is kept for replay before the move");
     let moved = crate::server::agent_move_here::move_here(&state, claimant.block_id()).await;
-    let graceful = stopped.await.unwrap();
+    let graceful = told_to_stop(stopped).await;
     assert_eq!(kept(&scope), 0, "a window that loads the pane after the move is not replayed the refusal");
     let notice = state.mstore.get::<crate::backend::obj::Block>(holder.block_id()).unwrap().unwrap();
     crate::backend::blockcontroller::delete_controller(holder.block_id());
@@ -135,7 +140,7 @@ async fn a_message_that_waits_for_claude_comes_along_when_the_agent_leaves_its_p
         } else {
             crate::server::agent_takeover::release_block(&state, holder.block_id(), "another").unwrap();
         }
-        stopped.await.unwrap();
+        told_to_stop(stopped).await;
         crate::backend::blockcontroller::delete_controller(holder.block_id());
         crate::backend::agent_admission::clear_handover_hold(&f.uid);
 
@@ -176,7 +181,7 @@ async fn another_agents_messages_that_wait_for_claude_go_with_it() {
     holder.defer_for_test(sent[1], "agent1", "[AgentMux] a note");
 
     crate::server::agent_move_here::move_here(&state, claimant.block_id()).await.unwrap();
-    stopped.await.unwrap();
+    told_to_stop(stopped).await;
     crate::backend::blockcontroller::delete_controller(holder.block_id());
 
     assert_eq!(state.mstore.input_draft_get(&f.uid).unwrap().as_deref(), Some("typed"));
@@ -232,7 +237,7 @@ async fn what_claudes_window_sends_when_the_turn_ends_goes_after_it() {
             }
         });
         let moved = crate::server::agent_move_here::move_here(&state, claimant.block_id()).await;
-        stopped.await.unwrap();
+        told_to_stop(stopped).await;
         assert_eq!(moved.is_ok(), lets_go, "{moved:?}");
         if lets_go {
             agent_input(&deps, &window, message("two")).await.unwrap();
