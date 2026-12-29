@@ -27,17 +27,19 @@ pub struct Looks {
 }
 
 /// Which of `members` are left running: every program with windows and everything it started. A program whose executable
-/// can't be read is left too: ending it could lose what the person has not saved.
+/// can't be read is left too, since ending it could lose what the person has not saved, but not for its sake what it
+/// started: the pane's own shell can be unreadable while it exits, and its console programs end all the same.
 pub fn programs_with_windows(members: &[TrackedProcess], looks: impl Fn(&TrackedProcess) -> Looks) -> HashSet<u32> {
-    let mut kept: HashSet<u32> = members
-        .iter()
-        .filter(|p| !CONSOLE_HOSTS.contains(&p.image().as_str()))
-        .filter(|p| {
-            let Looks { gui, window } = looks(p);
-            window || gui != Some(false)
-        })
-        .map(|p| p.pid)
-        .collect();
+    let mut kept: HashSet<u32> = HashSet::new();
+    let mut unread: Vec<u32> = Vec::new();
+    for p in members.iter().filter(|p| !CONSOLE_HOSTS.contains(&p.image().as_str())) {
+        let Looks { gui, window } = looks(p);
+        if window || gui == Some(true) {
+            kept.insert(p.pid);
+        } else if gui.is_none() {
+            unread.push(p.pid);
+        }
+    }
     loop {
         let started: Vec<u32> = members
             .iter()
@@ -45,6 +47,7 @@ pub fn programs_with_windows(members: &[TrackedProcess], looks: impl Fn(&Tracked
             .map(|p| p.pid)
             .collect();
         if started.is_empty() {
+            kept.extend(unread);
             return kept;
         }
         kept.extend(started);
@@ -126,10 +129,18 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_cannot_be_read_stays() {
-        let members = [proc(10, None, "")];
-        let kept = programs_with_windows(&members, |_| Looks { gui: None, window: false });
-        assert!(kept.contains(&10));
+    fn a_program_that_cannot_be_read_stays_but_not_what_it_started() {
+        // The pane's shell as it exits: its image can no longer be read, and its dev server ends all the same.
+        let members = [proc(10, None, ""), proc(11, Some(10), "node.exe")];
+        let looks = |p: &TrackedProcess| Looks { gui: (p.pid != 10).then_some(false), window: false };
+        assert_eq!(programs_with_windows(&members, looks), [10].into_iter().collect());
+    }
+
+    #[test]
+    fn what_cannot_be_read_under_an_editor_stays_with_what_it_started() {
+        let members = [proc(20, None, "Code.exe"), proc(21, Some(20), ""), proc(22, Some(21), "node.exe")];
+        let looks = |p: &TrackedProcess| Looks { gui: (p.pid != 21).then_some(p.pid == 20), window: false };
+        assert_eq!(programs_with_windows(&members, looks), [20, 21, 22].into_iter().collect());
     }
 
     fn executable(subsystem: u16) -> Vec<u8> {

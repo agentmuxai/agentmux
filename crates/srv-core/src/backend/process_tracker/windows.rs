@@ -399,13 +399,15 @@ impl TrackerHandle for JobObjectTracker {
     }
 }
 
-/// The processes that show a window of their own. A console's window is left out: it says nothing of the program in it.
+/// The processes that show a window of their own. A console's window and a pseudo console's (which Windows says the
+/// pane's own shell owns) are left out: they say nothing of the program in them.
 fn pids_showing_a_window() -> HashSet<u32> {
     unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
         if IsWindowVisible(window) != 0 {
             let mut class = [0u16; 32];
             let len = GetClassNameW(window, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
-            if String::from_utf16_lossy(&class[..len]) != "ConsoleWindowClass" {
+            let class = String::from_utf16_lossy(&class[..len]);
+            if class != "ConsoleWindowClass" && class != "PseudoConsoleWindow" {
                 let mut pid = 0;
                 GetWindowThreadProcessId(window, &mut pid);
                 // SAFETY: `found` is the set passed to `EnumWindows` below, which calls back on this thread.
