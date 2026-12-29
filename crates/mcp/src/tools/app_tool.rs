@@ -525,7 +525,7 @@ fn describe_status(st: &Value) -> String {
                     out.push_str(&not_confirmed_words(d));
                 }
                 "waiting" if d["waiting_on"].as_array().is_some_and(|on| on.iter().any(|w| s(w, "why") == "unsaved_files")) => {
-                    out.push_str(" A restart into it is waiting for the person to save Editor files with unsaved changes.");
+                    out.push_str(" A restart into it is waiting for the person to save or discard unsaved changes.");
                 }
                 "waiting" => out.push_str(" A restart into it is waiting for agents to finish their turn."),
                 "restarting" => out.push_str(" AgentMux is restarting into it now."),
@@ -650,7 +650,7 @@ mod tests {
         assert!(!text.contains("not confirmed"), "nothing unconfirmed to say: {text}");
 
         // What a restart waits for: agents, or the person's unsaved files.
-        for (why, words) in [("turn", "waiting for agents to finish"), ("unsaved_files", "waiting for the person to save Editor files")] {
+        for (why, words) in [("turn", "waiting for agents to finish"), ("unsaved_files", "waiting for the person to save or discard unsaved changes")] {
             let mut waiting = st.clone();
             waiting["download"]["state"] = json!("waiting");
             // As a remote answer sends it: the word alone (srv `download_summary`).

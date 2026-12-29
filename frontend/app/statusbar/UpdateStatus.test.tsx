@@ -281,7 +281,7 @@ describe("UpdateStatus chip, once srv has staged the release by itself", () => {
         render(() => <UpdateStatus />);
         fireEvent.click(await screen.findByText("Restart to update"));
         fireEvent.click(await screen.findByRole("button", { name: "Restart now" }));
-        expect(await screen.findByText("2 files have unsaved changes. Save them first.")).toBeTruthy();
+        expect(await screen.findByText("2 items have unsaved changes. Save or discard them first.")).toBeTruthy();
         expect(screen.getByText("The restart starts by itself then. Restart anyway loses unsaved changes.")).toBeTruthy();
         expect(screen.queryByText(/Waiting for/)).toBeNull();
         expect(upgradeRestart).toHaveBeenCalledTimes(1);
@@ -535,7 +535,7 @@ describe("Maintenance: Upgrade & restart", () => {
         updateStatus.mockResolvedValue(download("waiting", { ...FOLDER, waiting_for: 2, waiting_on }));
         upgradeRestart.mockResolvedValue(download("restarting", FOLDER));
         render(() => <MaintenanceSection />);
-        const said = "1 file has unsaved changes. Save it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
+        const said = "1 item has unsaved changes. Save or discard it first. Waiting for Vmer to finish its turn. The restart starts by itself then. Restart anyway loses unsaved changes. Restart anyway interrupts Vmer.";
         expect(await screen.findByText(said)).toBeTruthy();
         expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: "Restart anyway" }));

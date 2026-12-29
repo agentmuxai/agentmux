@@ -221,8 +221,8 @@ async fn it_says_that_the_restart_waits_for_unsaved_files_and_where_to_go_on_wit
     let server = Fake::new(plan("0.60.54", "available")).script(vec![held(1), held(0), Ok(plan("0.60.55", "up-to-date"))]);
     let mut screen = Screen::person("y");
     assert_eq!(run(&server, &mut screen, &mut Script::default(), &Options::default()).await, 0);
-    assert!(screen.said_has("1 file has unsaved changes in an AgentMux window. Save them there, or press Restart anyway in the page."));
-    assert!(screen.said_has("Files may have unsaved changes"), "a count that couldn't be read");
+    assert!(screen.said_has("1 item has unsaved changes in an AgentMux window. Save or discard the changes there, or press Restart anyway in the page."));
+    assert!(screen.said_has("Something may have unsaved changes"), "a count that couldn't be read");
     assert!(!screen.said_has("Waiting for 0 agents"), "{:?}", screen.said);
 }
 
