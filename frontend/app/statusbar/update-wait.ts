@@ -77,6 +77,8 @@ export function updateWait(waitingOn: readonly WaitingOn[] | undefined, count: n
             lines: [files, ...(agents?.lines ?? [])],
             interrupts: [t("restartPopover.losesUnsaved"), ...(agents ? [agents.interrupts] : [])].join(" "),
             unsaved: true,
+            // A command waits beside the files: what it stops is still to be named.
+            ...(agents?.terminal ? { terminal: true as const } : {}),
         };
     }
     const command = on.find((w) => w.why === "terminal_work");
