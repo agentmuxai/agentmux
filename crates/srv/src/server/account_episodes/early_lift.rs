@@ -3,7 +3,7 @@
 
 //! A limit lifted before its reset (the person reset their usage, or the plan was raised) says nothing by
 //! itself. A clean turn on the account clears its panes (`limit_evidence`), but when every agent on it is
-//! limited there is no turn to be clean. So now and then AgentMux starts one check on one limited agent of
+//! limited there is no turn to be clean. So now and then, less often each time, AgentMux starts one check on one limited agent of
 //! the account (`limit_probe::check_lifted`): a turn that runs clears the limit, and that agent is then told
 //! to carry on as the others are; one that fails leaves things as they were, and nobody is told of it. It needs an agent that is running: one a restart left
 //! stopped over its limit waits for the reset.
@@ -19,8 +19,15 @@ use super::machine::{BlockedPane, SESSION_WINDOW};
 /// The least time between two checks AgentMux starts on one account by itself.
 const EVERY_MS: u64 = 30 * 60 * 1000;
 
-/// When each account now limited was first seen so, or last checked.
-static CHECKED: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Default::default);
+/// The wait before the next check of an account: 30 minutes, then 1 hour, then every 2 hours. A check that finds the
+/// limit still there is a failed turn in one agent's conversation, read again when it runs.
+fn wait_ms(checks_made: u32) -> u64 {
+    EVERY_MS << checks_made.min(2)
+}
+
+/// By account now limited: when it was first seen so or last checked, and how many checks were made since.
+type Checked = HashMap<String, (u64, u32)>;
+static CHECKED: LazyLock<Mutex<Checked>> = LazyLock::new(Default::default);
 
 /// A 5-hour limit due within the interval is left to its own time.
 fn due_soon(pane: &BlockedPane, now_ms: u64) -> bool {
@@ -28,7 +35,7 @@ fn due_soon(pane: &BlockedPane, now_ms: u64) -> bool {
 }
 
 /// The accounts whose check is due, each with the limited panes it can be made on.
-fn due<'a>(checked: &mut HashMap<String, u64>, panes: &'a [BlockedPane], now_ms: u64) -> Vec<(&'a str, Vec<&'a BlockedPane>)> {
+fn due<'a>(checked: &mut Checked, panes: &'a [BlockedPane], now_ms: u64) -> Vec<(&'a str, Vec<&'a BlockedPane>)> {
     let mut accounts: BTreeMap<&str, Vec<&BlockedPane>> = BTreeMap::new();
     for pane in panes.iter().filter(|p| p.state == AgentState::Limited) {
         accounts.entry(pane.account_id.as_str()).or_default().push(pane);
@@ -38,11 +45,17 @@ fn due<'a>(checked: &mut HashMap<String, u64>, panes: &'a [BlockedPane], now_ms:
     accounts
         .into_iter()
         .filter_map(|(account, mut panes)| {
-            let since = *checked.entry(account.to_string()).or_insert(now_ms);
+            let (since, made) = *checked.entry(account.to_string()).or_insert((now_ms, 0));
             panes.retain(|p| !due_soon(p, now_ms));
-            (now_ms.saturating_sub(since) >= EVERY_MS && !panes.is_empty()).then_some((account, panes))
+            (now_ms.saturating_sub(since) >= wait_ms(made) && !panes.is_empty()).then_some((account, panes))
         })
         .collect()
+}
+
+/// A check was started on `account`: the next one waits longer.
+fn note_check(checked: &mut Checked, account: &str, now_ms: u64) {
+    let made = checked.get(account).map_or(0, |(_, made)| *made);
+    checked.insert(account.to_string(), (now_ms, made + 1));
 }
 
 /// Run at each refresh of the episodes, with the panes blocked now. BLOCKING.
@@ -54,7 +67,7 @@ pub(super) fn run(state: &AppState, panes: &[BlockedPane]) {
         let started = panes.iter().any(|pane| crate::server::limit_probe::check_lifted(&state.mstore, &pane.block_id, now_ms));
         if started {
             tracing::info!(account_id = %account, "limit check: started one to see whether the limit was lifted early");
-            checked.insert(account.to_string(), now_ms);
+            note_check(&mut checked, account, now_ms);
         }
     }
 }
@@ -84,7 +97,7 @@ mod tests {
         pane(block, account, AgentState::Limited, WEEK_AHEAD, "seven_day")
     }
 
-    fn accounts_due(checked: &mut HashMap<String, u64>, panes: &[BlockedPane], now_ms: u64) -> Vec<(String, Vec<String>)> {
+    fn accounts_due(checked: &mut Checked, panes: &[BlockedPane], now_ms: u64) -> Vec<(String, Vec<String>)> {
         due(checked, panes, now_ms)
             .into_iter()
             .map(|(account, panes)| (account.to_string(), panes.iter().map(|p| p.block_id.clone()).collect()))
@@ -103,12 +116,21 @@ mod tests {
     }
 
     #[test]
-    fn an_account_that_ran_again_waits_from_the_start_when_it_is_limited_again() {
+    fn checks_space_out_to_every_two_hours_and_start_over_once_the_account_has_run() {
         let mut checked = HashMap::new();
         let panes = [weekly("p1", "a")];
         accounts_due(&mut checked, &panes, NOW);
-        assert!(accounts_due(&mut checked, &[], NOW + 1).is_empty());
-        assert!(accounts_due(&mut checked, &panes, NOW + EVERY_MS).is_empty());
+        let mut last = NOW;
+        for wait in [EVERY_MS, 2 * EVERY_MS, 4 * EVERY_MS, 4 * EVERY_MS] {
+            assert!(accounts_due(&mut checked, &panes, last + wait - 1).is_empty(), "not before {wait}");
+            last += wait;
+            assert_eq!(accounts_due(&mut checked, &panes, last).len(), 1, "after {wait}");
+            note_check(&mut checked, "a", last);
+        }
+        // No pane is limited: the account has run again, and the next limit waits from the start.
+        assert!(accounts_due(&mut checked, &[], last + 1).is_empty());
+        accounts_due(&mut checked, &panes, last + 2);
+        assert_eq!(accounts_due(&mut checked, &panes, last + 2 + EVERY_MS).len(), 1);
     }
 
     #[test]
