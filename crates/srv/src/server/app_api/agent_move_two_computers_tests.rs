@@ -111,8 +111,10 @@ struct Two {
     mover: AgentDefinition,
 }
 
+/// The first computer is called after the agent: every open question of one computer counts as the same asker's, and tests that share a
+/// process share the list of them.
 async fn two(name: &str) -> Two {
-    let (desk, annex) = (computer("desk").await, computer("annex").await);
+    let (desk, annex) = (computer(&format!("desk-{}", name.to_lowercase())).await, computer("annex").await);
     let mover = agent(&desk.state, name);
     let there = agent(&annex.state, &format!("{name}-host"));
     annex.state.mstore.agent_lan_key_ensure(&there.slug).unwrap();
@@ -248,9 +250,9 @@ async fn the_question_there_names_the_agent_and_who_asked() {
     let mut moving = two.moves(false);
     let request = two.annex.asked("Named-there", &mut moving).await;
     assert_eq!(request.facts["agent"], "Named-there");
-    assert_eq!(request.facts["from"], "desk");
+    assert_eq!(request.facts["from"], "desk-named-there");
     assert_eq!(request.facts["asked_by"], "a person at the source computer (person)");
-    assert_eq!(request.requester_slug, "desk", "the question is that computer's, not an agent's or a person's");
+    assert_eq!(request.requester_slug, "desk-named-there", "the question is that computer's, not an agent's or a person's");
     two.annex.allows(request).await;
     two.arrived(moving).await;
 
@@ -263,7 +265,7 @@ async fn the_question_there_names_the_agent_and_who_asked() {
     assert_eq!(offered.source_agent.as_deref(), Some("you"), "{offered:?}");
     let there = about(&two.annex, "Named-there");
     for what in ["agent.move.received", "agent.move.registered"] {
-        assert_eq!(named(&there, what).source_agent.as_deref(), Some("a person at desk"), "{what}");
+        assert_eq!(named(&there, what).source_agent.as_deref(), Some("a person at desk-named-there"), "{what}");
     }
     let step = named(&there, "remote.agent.move.offer (lan-verified)");
     assert!(step.reason.as_deref().unwrap_or("").contains("Named-there, asked by the person at the computer it comes from"), "{step:?}");
