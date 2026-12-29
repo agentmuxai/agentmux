@@ -13,13 +13,12 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
-import { reasonText } from "@/app/util/error-code";
-import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
+import { answeredInTime } from "@/app/util/press-answer";
 import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
 import { formatWhen } from "./vault-format";
-import { answerUse, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
+import { answerUse, denyLostLine, holdUse, vaultUseAccounts, vaultUses, type UseDecision } from "./vault-store";
 // The question's styles, loaded with it: a card in an agent's pane is drawn
 // whether or not a Vault pane was opened.
 import "@/app/view/warden-shared/warden-manager-chrome.scss";
@@ -291,11 +290,6 @@ function holdOnActivity(u: UseRequest): () => void {
     };
 }
 
-/** What a Deny that did not get through leaves on screen: the countdown goes on, so it says to press again. */
-function denyLostLine(e: unknown): string {
-    return isNoAnswer(e) ? t("vaultDeny.noAnswer") : t("vaultDeny.failed", { reason: reasonText(e) });
-}
-
 /** The person's answer to `u` as it is being given: the decision, and the value
  *  they type when no entry holds it yet (spec §6.5). `done` runs once it is
  *  answered, here or elsewhere (another window, or the agent gave up). */
@@ -331,7 +325,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(decision === "deny" ? denyLostLine(e) : message);
+            setError(decision === "deny" ? denyLostLine(e, u.goes_ahead) : message);
             setBusy(false);
         }
     };

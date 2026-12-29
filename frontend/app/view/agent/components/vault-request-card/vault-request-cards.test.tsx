@@ -147,6 +147,22 @@ describe("an agent's Vault requests as cards in its pane", () => {
         }
     });
 
+    it("does not say a use that waits for a yes may go ahead when its Deny has no answer", async () => {
+        uses = [use({ kind: "ssn", entry_label: "Alex", what: "Social Security number", goes_ahead: false, command: "", origin: "https://irs.gov", field: "SSN" })];
+        await refreshVault();
+        render(() => <PaneRequestDock blockId={PANE} />);
+        const deny = await screen.findByRole("button", { name: "Deny" });
+        vault.mockImplementationOnce(() => new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+            fireEvent.click(deny);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(screen.getByText("No answer to Deny yet. Press it again.")).toBeTruthy();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("says a Deny that failed at once did not go through, and to press again", async () => {
         uses = [use()];
         await refreshVault();

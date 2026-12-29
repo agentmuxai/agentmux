@@ -13,14 +13,12 @@ import { createSignal, Show, type JSX } from "solid-js";
 
 import { Button } from "@/app/element/ui";
 import { openVaultAt } from "@/app/view/vault/open-vault";
-import { denyAsks, sameAgent, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
+import { denyAsks, denyLostLine, sameAgent, vaultRequests, vaultUses } from "@/app/view/vault/vault-store";
 import { CLIP, clock } from "@/app/view/vault/vault-clip";
 import { Clipped, secondsLeft } from "@/app/view/vault/vault-use-question";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { Slotted } from "./slotted";
 import "./vault-request-card.scss";
-import { reasonText } from "@/app/util/error-code";
-import { isNoAnswer } from "@/app/util/press-answer";
 import { t } from "@/app/i18n/i18n";
 
 function Countdown(props: { use: UseRequest }): JSX.Element {
@@ -43,7 +41,7 @@ export function VaultRowAsks(props: { agent?: string }): JSX.Element {
         setLost(undefined);
         const ids = [...uses(), ...asks()].map((r) => r.id);
         const failure = await denyAsks(uses(), asks());
-        if (failure) setLost({ line: isNoAnswer(failure) ? t("vaultDeny.noAnswer") : t("vaultDeny.failed", { reason: reasonText(failure) }), ids });
+        if (failure) setLost({ line: denyLostLine(failure.reason, failure.mayGoAhead), ids });
     };
     const notDenied = () => ([...uses(), ...asks()].some((r) => lost()?.ids.includes(r.id)) ? lost()!.line : undefined);
     return (

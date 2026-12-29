@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { UseRequest } from "@/types/rpc/UseRequest";
 
-const h = vi.hoisted(() => ({ denied: 0, refusal: "" }));
+const h = vi.hoisted(() => ({ denied: 0, refusal: "", waits: false, asked: false }));
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
 vi.mock("@/app/view/vault/open-vault", () => ({ openVault: vi.fn(async () => {}), openVaultAt: vi.fn(async () => {}) }));
 
@@ -21,9 +21,16 @@ const use = {
     deadline_ms: now + 30_000, expires_ms: now + 120_000, goes_ahead: true, set_by: "", set_ms: 0, set_what: "",
 } as UseRequest;
 const vault = async (op: string): Promise<unknown> => {
-    if (op === "list") return { entries: [], problem: null, requests: [], uses: [use], accounts: {}, backend: "keychain" };
+    if (op === "list") {
+        const ask = { id: "req-1", agent: "Builder", block_id: "", pane: "", label: "Stripe key", kind: "api-key", reason: "", origin: "" };
+        const uses = [{ ...use, goes_ahead: !h.waits }];
+        return { entries: [], problem: null, requests: h.asked ? [ask] : [], uses, accounts: {}, backend: "keychain" };
+    }
+    // An ask for a new entry whose decline never ends, beside a use whose Deny arrives.
+    if (op === "decline_request") return new Promise(() => {});
     if (op === "answer_use") {
         h.denied++;
+        if (h.asked) return {};
         // A server that hangs: the call never ends.
         if (!h.refusal) return new Promise(() => {});
         throw new Error(h.refusal);
@@ -37,6 +44,8 @@ import { VaultRowAsks } from "./vault-row-asks";
 
 beforeEach(() => {
     h.denied = 0;
+    h.waits = false;
+    h.asked = false;
 });
 afterEach(cleanup);
 
@@ -72,6 +81,24 @@ it("a Deny with no answer says the use may still go ahead, and can be pressed ag
         fireEvent.click(screen.getByRole("button", { name: "Deny" }));
         await vi.advanceTimersByTimeAsync(0);
         expect(h.denied).toBe(2);
+    } finally {
+        vi.useRealTimers();
+    }
+});
+
+it.each([
+    ["a use that waits for a yes", "waits", "Deny"],
+    ["an ask for a new entry, its use denied", "asked", "Deny all"],
+] as const)("says nothing may go ahead when the unanswered Deny is for %s", async (_what, which, button) => {
+    h.refusal = "";
+    h[which] = true;
+    await refreshVault();
+    render(() => <VaultRowAsks agent="Builder" />);
+    vi.useFakeTimers();
+    try {
+        fireEvent.click(screen.getByRole("button", { name: button }));
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(screen.getByRole("alert").textContent).toBe("No answer to Deny yet. Press it again.");
     } finally {
         vi.useRealTimers();
     }

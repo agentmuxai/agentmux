@@ -6208,6 +6208,7 @@
     "vaultRowAsks.deny": "Deny",
     "vaultRowAsks.answer": "Answer",
     "vaultDeny.noAnswer": "No answer to Deny yet, so it may still go ahead. Press it again.",
+    "vaultDeny.noAnswerYet": "No answer to Deny yet. Press it again.",
     "vaultDeny.failedTitle": "Deny didn't go through",
     "vaultDeny.failed": "Deny didn't go through. Press it again. ({{reason}})",
     "vaultDeny.again": "Press Deny again. ({{reason}})",
