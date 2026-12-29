@@ -18,7 +18,9 @@
 //! agent is out of quota, signed out or not running. A held message is not a failed run.
 //!
 //! Output: `{ "delivered": bool, "held": bool, "to": "<agent>", "id": "<message id>" }`, with
-//! `held_reason` when held and `tier` when it was forwarded. A message nothing took fails the block.
+//! `held_reason` when held and `tier` when it was forwarded. A message the cloud relay only queued is
+//! `delivered: false, queued: true` with `expires_in_s`. A message nothing took fails the block, and so
+//! does one queued for a name no agent of the account has signed in with.
 
 use serde_json::{json, Value};
 
@@ -101,10 +103,24 @@ pub(crate) fn with_scheduled_run_line(body: String, scope: &ExecutionScope) -> S
     )
 }
 
-/// What `reactive::deliver` answered, as the block's output. Delivered (here or forwarded) and held
-/// both end well, since a held message arrives when the agent can take it; anything else fails the block.
+/// What `reactive::deliver` answered, as the block's output. Delivered (here or forwarded), held and queued on
+/// the cloud relay all end well, since such a message may still arrive; anything else fails the block.
 pub(crate) fn outcome(answer: &Value, to: &str, id: &str) -> Result<Value, String> {
     if answer.get("success").and_then(Value::as_bool) == Some(true) {
+        // The relay's `success` means only that it has the message (`relay_watch::queued_answer`, which alone
+        // names the LAN peers): it drops it if nothing picks it up in time.
+        if answer.get("lan_peers").is_some() {
+            if answer.get("target_in_account").and_then(Value::as_bool) == Some(false) {
+                return Err(format!(
+                    "message to {to} wasn't delivered: no agent of that name has signed in from your account (check the name; the cloud relay holds it only briefly)"
+                ));
+            }
+            let mut out = json!({ "delivered": false, "held": false, "queued": true, "to": to, "id": id });
+            if let Some(ttl) = answer.get("delivery_ttl_seconds").and_then(Value::as_i64) {
+                out["expires_in_s"] = json!(ttl);
+            }
+            return Ok(out);
+        }
         let mut out = json!({ "delivered": true, "held": false, "to": to, "id": id });
         if let Some(block_id) = answer.get("block_id").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             out["block_id"] = json!(block_id);
@@ -266,6 +282,17 @@ mod tests {
         assert_eq!(held, json!({ "delivered": false, "held": true, "held_reason": "limited", "to": "loap", "id": "m3" }));
         let held_plain = outcome(&json!({ "success": false, "held": true }), "loap", "m4").unwrap();
         assert_eq!(held_plain["held_reason"], json!("not_running"));
+    }
+
+    #[test]
+    fn a_message_only_the_cloud_relay_has_is_queued_not_delivered() {
+        use crate::muxbus::relay_watch::queued_answer;
+        for known in [Some(true), None] {
+            let out = outcome(&queued_answer("inj-1".into(), known, vec![], Some(1800), 0), "klon", "m7").unwrap();
+            assert_eq!(out, json!({ "delivered": false, "held": false, "queued": true, "expires_in_s": 1800, "to": "klon", "id": "m7" }));
+        }
+        let err = outcome(&queued_answer("inj-2".into(), Some(false), vec![], Some(1800), 0), "agnty", "m8").unwrap_err();
+        assert!(err.starts_with("message to agnty wasn't delivered: no agent of that name"), "{err}");
     }
 
     #[test]
