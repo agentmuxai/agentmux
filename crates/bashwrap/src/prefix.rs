@@ -45,6 +45,9 @@ pub struct CallRecord {
     #[serde(default)]
     pub run_in_background: bool,
     pub created_ms: u64,
+    /// How long the agent waits for the call (`bash_timeout::waited_for`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waited_for_ms: Option<u64>,
     /// What the model said the call does: Tower labels the process that ran
     /// it with this (`report_call`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -406,9 +409,12 @@ pub async fn run(script: String) -> Result<i32> {
         );
     }
     let background = args.declared_background;
-    let result = crate::bash_wrap::run_command(args, script).await;
+    crate::hold::agent_waits_for(record.waited_for_ms, background || args.agent_unknown);
+    let result = crate::bash_wrap::run_call(args, script).await;
     // After the output, where the model reads it: a job started with `&` ended with the call.
-    print!("{}", crate::background_hint::for_call(&command, background));
+    if crate::hold::jobs_end_with_the_call() {
+        print!("{}", crate::background_hint::for_call(&command, background));
+    }
     if let Some(task) = report {
         // Bounded past the publish's own timeout; main exits right after.
         let _ = tokio::time::timeout(Duration::from_secs(6), task).await;
@@ -559,6 +565,7 @@ pub fn new_record(tool_use_id: &str, command: &str, run_in_background: bool) -> 
         command: command.to_string(),
         run_in_background,
         created_ms: now_ms(),
+        waited_for_ms: None,
         description: None,
         agent_id: None,
         agent_ambiguous: false,

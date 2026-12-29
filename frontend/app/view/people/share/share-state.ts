@@ -6,6 +6,7 @@
 
 import { batch, createEffect, createSignal, on, onCleanup, type Accessor } from "solid-js";
 import { t } from "@/app/i18n/i18n";
+import { onReconnectRefresh } from "@/app/store/domain-store";
 import { personName, type Person } from "../people-model";
 import { getShareApi, type ShareTarget } from "./share-api";
 
@@ -121,9 +122,9 @@ export function createShareState(target: Accessor<ShareTarget>): ShareState {
             { defer: true },
         ),
     );
-    const stop = getShareApi().subscribe(() => void reload());
+    const stops = [getShareApi().subscribe(() => void reload()), onReconnectRefresh(() => void reload())];
     onCleanup(() => {
-        stop();
+        for (const stop of stops) stop();
         stale++;
     });
 

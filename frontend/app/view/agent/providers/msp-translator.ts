@@ -3,7 +3,7 @@
 
 import type { SessionStats, StreamEvent } from "../../../agent-model/types";
 import { ToolCorrelator, wrapOutput } from "./tool-correlation";
-import { announced, deviceOrigin, isInjected, originFields, type OutputTranslator } from "./translator";
+import { deviceOrigin, isInjected, originFields, type OutputTranslator } from "./translator";
 
 /**
  * Translator for Muse Code's own protocol, MSP (`muse serve`): JSON-RPC 2.0
@@ -99,7 +99,7 @@ export class MspTranslator implements OutputTranslator {
                 const live = !this.opts.replay;
                 const fromDevice = live ? deviceOrigin(record) : undefined;
                 if (live && !fromDevice && !isInjected(record)) break;
-                const who = originFields(live ? announced(record) : record, true);
+                const who = originFields(record, true);
                 // srv matched `text` to what it delivered, never `displayText`: a sender stands over `text` only.
                 const message = who.origin ? stringOr(item.text) : stringOr(item.displayText) || stringOr(item.text);
                 if (message) {

@@ -2,7 +2,7 @@
 
 **Date:** 2026-05-14
 **Author:** AgentA
-**Status:** historical — C-1's states shipped (`frontend/app/store/launch-flow-state/auth-state.ts`). C-2..C-6 were overtaken by the direct-account login flow; the `auth.savebundle` RPC was never built. Verified against code 2026-10-14 ([triage](../analysis/REPORT_REDUCER_STACK_TRIAGE_2026_10_13.md)).
+**Status:** historical — C-1's states shipped (`frontend/app/store/launch-flow-state/auth-state.ts`). C-2..C-6 were overtaken by the direct-account login flow; the `auth.savebundle` RPC was never built. Verified against code 2026-10-14 (triage).
 
 > **2026-10-14:** the 2-phase save (`authenticated` → `saving` → `ready`, `SaveBundleClicked`/`BundleSaved`/`BundleSaveFailed`) was removed from `frontend/app/store/launch-flow-state/auth-state.ts`. The `auth.savebundle` RPC was never built and srv's `AuthSessionStatus` has no `authenticated` status, so nothing could reach those states. The backend saves the login itself and reports `success`, which goes straight to `ready`. Read the stories and tables below that mention them as unbuilt design.
 
@@ -453,4 +453,4 @@ From the user's exact ask, plus the standard spec criteria:
 - Resume notes: [`OAUTH_RESUME_AFTER_REBOOT_2026_05_14.md`](OAUTH_RESUME_AFTER_REBOOT_2026_05_14.md) — what's uncommitted on disk
 - Reducer roadmap: master reducer-stack status doc (slice #11 = workflow-run-state; new slice #12 candidate for this work, or we extend the existing PR B-1 slice in place)
 - Existing reducer: `frontend/app/view/agent/auth/auth-state.ts` (PR B-1, merged via #849)
-- Existing controller: [`frontend/app/view/agent/auth/auth-flow-controller.ts`](../../frontend/app/view/agent/auth/auth-flow-controller.ts) (PR B-2, in #850)
+- Existing controller: `frontend/app/view/agent/auth/auth-flow-controller.ts` (PR B-2, in #850)

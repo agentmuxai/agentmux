@@ -47,12 +47,12 @@ afterEach(() => {
 
 function others(states: Record<string, RemoteAgentState>): SwarmOtherInstances {
     return {
-        hostname: "narko",
+        hostname: "niche",
         channel: "stable",
         hosts: [
             {
-                host_id: "lan:area54#1",
-                display_name: "Area54",
+                host_id: "lan:atrium#1",
+                display_name: "Atrium",
                 tier: "lan",
                 channels: [
                     {

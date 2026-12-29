@@ -5,8 +5,9 @@
 // popover's "Pair a mobile device"), when it paired and was last seen, whether it may
 // send messages to agents as you (off until turned on here; agentmux-mobile's
 // SPEC_SEND_FROM_THE_PHONE_2026_10_13 §4), and Revoke, which stops its token
-// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow other
-// computers to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). Below it,
+// working and closes what it is watching. Another computer pairs the same way, as a computer, while "Allow computers
+// paired by link to watch agents here" is on; its grant is Can drive (devices-section-parts.tsx). "Block every
+// computer" refuses them all, and the computers ticked in the network panel. Below it,
 // MuxBus sign-in (muxbus-sign-in.tsx) and Cloud presence (cloud-presence.tsx).
 // agentmux-mobile's SPEC_AGENT_STATUS_AND_LIVE_PANE_FEED_2026_10_07 §4.1.
 
@@ -30,7 +31,6 @@ import { PairedDevices } from "./devices-section-parts";
 import { HIDDEN_AGENTS_SETTING, HiddenAgents } from "./hidden-agents";
 import { JEKT_CARD_SETTING, JektInstallCard } from "./jekt-install-card";
 import { MUXBUS_SIGN_IN_SETTING, MuxBusSignIn } from "./muxbus-sign-in";
-import { ContactLobby, LOBBY_SETTING } from "./contact-lobby";
 import { PINNED_SENDERS_SETTING, PinnedSenders } from "./pinned-senders";
 import { PAIRED_MACHINES_SETTING, PairedMachines } from "./paired-machines";
 import { WatchedComputersList } from "./watched-computers";
@@ -67,7 +67,15 @@ export const DEVICES_SETTINGS = {
         descriptionKey: "settings.devices.allowComputers.description",
         section: "devices",
         groupKey: "settings.devices.group.pairedDevices",
-        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "viewer", "viewer:allowcomputers"],
+        keywords: ["computer", "remote", "remote pane", "watch", "drive", "pair", "link", "viewer", "viewer:allowcomputers"],
+    }),
+    blockComputers: settingEntry({
+        id: "devices.block_computers",
+        labelKey: "settings.devices.blockComputers.label",
+        descriptionKey: "settings.devices.blockComputers.description",
+        section: "devices",
+        groupKey: "settings.devices.group.pairedDevices",
+        keywords: ["computer", "block", "stop", "watch", "drive", "viewer", "viewer:blockcomputers"],
     }),
     shareTerminals: settingEntry({
         id: "devices.share_terminals",
@@ -90,7 +98,6 @@ export const DEVICES_SETTINGS = {
     cloudPresence: CLOUD_PRESENCE_SETTING,
     cloudGateway: CLOUD_GATEWAY_SETTING,
     pinnedSenders: PINNED_SENDERS_SETTING,
-    lobby: LOBBY_SETTING,
     jektCard: JEKT_CARD_SETTING,
     pairedMachines: PAIRED_MACHINES_SETTING,
     publishPresence: settingEntry({
@@ -154,6 +161,25 @@ function TokenlessJektsRow(): JSX.Element {
                     checked={settingsAtom()?.["jekt:tokenless_sends"] !== false}
                     // On is the absent key, not true: on by default (the tmux tool's use is why it exists).
                     onChange={(v) => set("jekt:tokenless_sends", v ? null : false)}
+                />
+            }
+        />
+    );
+}
+
+/** Refuses every other computer, however it was let in, and keeps what was ticked and paired. */
+function BlockComputersRow(): JSX.Element {
+    return (
+        <SettingRow
+            settingKey="viewer:blockcomputers"
+            id={DEVICES_SETTINGS.blockComputers.id}
+            label={DEVICES_SETTINGS.blockComputers.label}
+            description={DEVICES_SETTINGS.blockComputers.description}
+            control={
+                <ToggleControl
+                    checked={!!settingsAtom()?.["viewer:blockcomputers"]}
+                    // Off is the absent key, not false: off by default.
+                    onChange={(v) => set("viewer:blockcomputers", v ? true : null)}
                 />
             }
         />
@@ -245,6 +271,7 @@ function ReachableDevices(): JSX.Element {
                     />
                 }
             />
+            <BlockComputersRow />
             <SectionHeader label={DEVICES_SETTINGS.watchedComputers.label} />
             <WatchedComputersList id={DEVICES_SETTINGS.watchedComputers.id} description={DEVICES_SETTINGS.watchedComputers.description} />
             <SettingRow
@@ -270,8 +297,6 @@ function ReachableDevices(): JSX.Element {
             <SectionHeader label={DEVICES_SETTINGS.cloudPresence.label} />
             <CloudPresence />
             <PairedMachinesBlock />
-            <SectionHeader label={DEVICES_SETTINGS.lobby.label} />
-            <ContactLobby />
             <SectionHeader label={DEVICES_SETTINGS.pinnedSenders.label} />
             <PinnedSenders />
             <SectionHeader label={DEVICES_SETTINGS.jektCard.label} />

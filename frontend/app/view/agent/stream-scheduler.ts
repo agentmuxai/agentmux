@@ -11,7 +11,7 @@
  * streaming, that frame's work (script plus the rendering step that lays all
  * of them out) is what a keystroke waits behind. Measured: the layout cost is
  * roughly constant per pane per flush and lives in the rendering step, not in
- * script (docs/analysis/ANALYSIS_AGENT_PANE_FULL_CONVERSATION_BASELINE_2026_09_23.md
+ * script (ANALYSIS_AGENT_PANE_FULL_CONVERSATION_BASELINE_2026_09_23
  * and the Phase 1 A/B), so a script-time budget cannot see it. What bounds it
  * is how many panes flush in one frame.
  *

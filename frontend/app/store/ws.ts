@@ -80,6 +80,16 @@ function addWSCloseHandler(handler: () => void) {
     closeHandlers.push(handler);
 }
 
+const callsLostHandlers: ((unsent: ReadonlySet<string>) => void)[] = [];
+
+/**
+ * `handler` runs after the close handlers when an open connection closes: srv's answers to what went out on it will not
+ * come. `unsent` holds the ids of the calls still queued here, which go out on the next connection.
+ */
+function addWSCallsLostHandler(handler: (unsent: ReadonlySet<string>) => void) {
+    callsLostHandlers.push(handler);
+}
+
 type WSEventCallback = (arg0: WSEventType) => void;
 
 type WSAuthOpts = {
@@ -212,6 +222,7 @@ class WSControl {
         this.baseHostPort = newBaseHostPort;
         this.reconnectTimes = 0;
         this.noReconnect = false;
+        const closing = this.open;
         if (this.wsConn) {
             // Detach the onclose handler before closing — the socket may already be
             // CLOSED (dead sidecar, gave up reconnecting) so calling .close() won't
@@ -223,6 +234,7 @@ class WSControl {
         }
         this.open = false;
         this.opening = false;
+        if (closing) this.connectionClosed();
         void this.connectWithTicket("changeEndpoint");
     }
 
@@ -344,9 +356,16 @@ class WSControl {
         if (this.open || this.opening) {
             this.open = false;
             this.opening = false;
-            for (const handler of closeHandlers) handler();
+            this.connectionClosed();
             this.reconnect();
         }
+    }
+
+    private connectionClosed() {
+        for (const handler of closeHandlers) handler();
+        const unsent = new Set<string>();
+        for (const msg of this.msgQueue) if (msg?.wscommand === "rpc" && msg.message?.reqid) unsent.add(msg.message.reqid);
+        for (const handler of callsLostHandlers) handler(unsent);
     }
 
     onopen(e: Event) {
@@ -561,6 +580,7 @@ function sendWSCommand(cmd: WSCommandType) {
 
 export {
     WSControl,
+    addWSCallsLostHandler,
     addWSCloseHandler,
     addWSReconnectHandler,
     addWSSubscriptionHandler,

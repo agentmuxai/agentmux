@@ -534,6 +534,9 @@ mod tests {
 
     #[test]
     fn a_record_written_after_init_is_found_when_the_status_is_asked() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let saved: Vec<(&str, Option<std::ffi::OsString>)> = ["AGENTMUX_STATE_DIR", "AGENTMUX_HOME_OVERRIDE", "AGENTMUX_SHARED_DIR", ENV_VAR]
@@ -568,6 +571,9 @@ mod tests {
 
     #[test]
     fn the_bound_mismatch_names_the_recorded_gateways_scope_and_skips_an_unparsable_record() {
+        if crate::test_support::ran_in_own_process() {
+            return;
+        }
         let _env = crate::test_support::ISOLATED_AUTH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let set_bound = |bound: &str| {
             *MISMATCH.write().unwrap_or_else(|e| e.into_inner()) = Some(super::super::gateway_binding::Mismatch { bound: bound.to_string(), active: "staging".to_string() });

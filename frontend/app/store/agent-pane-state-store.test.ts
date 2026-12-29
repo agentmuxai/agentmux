@@ -3,7 +3,7 @@
 
 /**
  * Regression coverage for the cascade-dispose lifecycle vulnerability
- * documented in docs/analysis/LIFECYCLE_DISPATCH_LEAK_2026_05_15.md.
+ * documented in LIFECYCLE_DISPATCH_LEAK_2026_05_15.
  *
  * The scenario: a projection setter's reactive subscriber synchronously
  * unmounts the pane (calls `unregisterPane`) inside the dispatch's
@@ -36,7 +36,7 @@ import {
 /**
  * A reactive reader of one `AgentPaneView` field that unmounts the pane the
  * first time that field changes — the "subscriber disposes pane mid-dispatch"
- * cascade from LIFECYCLE_DISPATCH_LEAK_2026_05_15.md, expressed against the
+ * cascade from LIFECYCLE_DISPATCH_LEAK_2026_05_15, expressed against the
  * store-owned view (A6 of issue #1549) instead of a hand-passed setter.
  * Returns the root disposer.
  */
@@ -123,7 +123,7 @@ describe("agent-pane-state-store (cascade contracts)", () => {
 
         it("no-ops after a setter cascade-disposes the slot — no throw", () => {
             // This is the production scenario from
-            // LIFECYCLE_DISPATCH_LEAK_2026_05_15.md: a documentAtom
+            // LIFECYCLE_DISPATCH_LEAK_2026_05_15: a documentAtom
             // subscriber unmounted the pane during a StreamFlush; the
             // next call (in useAgentStream.flushPendingNodes) is
             // StreamFlushObserved against agent-pane-state. With the

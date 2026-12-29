@@ -318,7 +318,7 @@ async fn a_stop_or_restart_committed_after_a_direct_decision_refuses_the_write()
 
         commit(&mut c.inner.lock().unwrap());
 
-        assert!(c.deliver_direct(&human, was_active).is_err(), "{why}");
+        assert!(c.deliver_direct(&human, &RecordOrigin::new(MessageOrigin::user()), was_active).is_err(), "{why}");
         assert!(rx.try_recv().is_err(), "nothing written into the dying process: {why}");
         assert!(!c.health_monitor.is_active_turn(), "the reserved turn is handed back: {why}");
     }
@@ -467,7 +467,7 @@ fn stop_process_records_the_current_generation_even_with_no_live_kill_tx() {
 // A persistent controller has no PTY, but the agent pane's usePtyWidth hook
 // sends a termsize resize on every running turn. It must be accepted as a
 // no-op, not rejected — otherwise the pane logs a spurious "resize to N cols
-// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md.
+// failed" warning. See AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.
 #[test]
 fn termsize_resize_is_accepted_noop() {
     let c = controller();
@@ -3354,7 +3354,10 @@ async fn a_delivered_message_is_tracked_into_an_unconfirmed_resume_retry_batch()
     match &inner.resume {
         persistent_resume::ResumeState::AwaitingOutcome { retry, .. } => {
             assert_eq!(retry.messages.len(), 1, "the written message must be in the retry batch");
-            assert_eq!(retry.messages[0].json, written);
+            // The line as it was sent, without the id its write was given: a second write is another one.
+            let mut written: serde_json::Value = serde_json::from_str(&written).unwrap();
+            assert!(written.as_object_mut().unwrap().remove("uuid").is_some());
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&retry.messages[0].json).unwrap(), written);
         }
         other => panic!("expected AwaitingOutcome, got {other:?}"),
     }

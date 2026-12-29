@@ -7,7 +7,7 @@ use crate::state::State;
 
 pub mod heal;
 pub mod intent;
-pub(crate) use heal::heal_loaded_layout;
+pub(crate) use heal::{heal_loaded_layout, place_unplaced_blocks};
 pub(super) use intent::handle_layout_apply_intent;
 #[allow(unused_imports)]
 pub(crate) use intent::RECENT_INTENTS;

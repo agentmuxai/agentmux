@@ -7,7 +7,7 @@
 //! Until now that was a WARN line per failed append: on one machine a single
 //! agent's zone logged 218,133 of them over thirteen days while nothing told the
 //! user and every line kept being sent to the damaged pages
-//! (docs/analysis/RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19.md §6). Now
+//! (RCA_UPGRADE_0_59_30_TO_0_59_34_ISSUES_2026_10_19 §6). Now
 //! the first corrupt error on a zone, from an append, a tail read or an index
 //! rebuild:
 //!
@@ -128,13 +128,38 @@ pub fn note_corrupt_text(zone: &str, op: &str, text: &str) -> bool {
     true
 }
 
-/// The regular check of the shared store (`PRAGMA quick_check`) found `problem`: the first time, the person is told and a repair
-/// is asked for. The check logs every time.
+/// The regular check of the shared store (`PRAGMA quick_check`) found `problem`: a repair is asked for and the person is told.
+/// After a repair that failed none is asked for until a week later ([`request_repair`]), so each check that finds the damage
+/// asks again, and the person is told again once one is. The check logs every time.
 pub fn note_check(problem: &str) {
-    if DAMAGED.mark(CHECK_ZONE) {
-        tracing::error!(problem = %problem, "shared transcript store: its check found damage; a repair is asked for");
-        announce(CHECK_ZONE, "quick_check");
+    DAMAGED.mark(CHECK_ZONE);
+    let news = check_news(&mut CHECK_ASKED.lock().unwrap_or_else(|e| e.into_inner()), || request_repair(CHECK_ZONE, "quick_check"));
+    if let Some(asked) = news {
+        tracing::error!(problem = %problem, repair = ?asked, "shared transcript store: its check found damage");
+        tell_person(CHECK_ZONE, "quick_check", asked);
     }
+}
+
+/// Whether a repair is asked for, or why not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    Yes,
+    /// The last repair failed and was given up lately.
+    GivenUp,
+    /// The request couldn't be saved: the next find of the damage asks again.
+    Unsaved,
+}
+
+/// What the regular check's last asking for a repair came to in this process; none before it found damage.
+static CHECK_ASKED: Mutex<Option<Asked>> = Mutex::new(None);
+
+/// What `ask` said, when that is news to `last`. Once a repair is asked for, nothing is asked again.
+fn check_news(last: &mut Option<Asked>, ask: impl FnOnce() -> Asked) -> Option<Asked> {
+    if *last == Some(Asked::Yes) {
+        return None;
+    }
+    let asked = ask();
+    (last.replace(asked) != Some(asked)).then_some(asked)
 }
 
 /// The shared transcript store, unless `zone` of it was found corrupt in this process: a
@@ -234,6 +259,8 @@ fn agent_of(zone: &str) -> Option<&str> {
 /// Whose data `zone` holds, for a sentence.
 pub(super) fn owner_of(zone: &str) -> String {
     match kind_of(zone) {
+        // Only the id of the agent's bundle. (`:provider` does hold conversation, imported from the provider's own files.)
+        Kind::History(_) if zone.ends_with(":bundle") => "other saved data".to_string(),
         Kind::History(id) => format!("the saved history of agent {}", short(id)),
         Kind::Memory(id) => format!("the memory record of agent {}", short(id)),
         _ if zone.starts_with("global-memory") => "the saved history of Global Memory".to_string(),
@@ -333,13 +360,18 @@ fn first_to_tell(tag: &str) -> bool {
     true
 }
 
-/// What the agent is told, once.
-pub fn agent_note() -> String {
-    "[AgentMux] The saved copy of your conversation history in the shared transcript database is damaged (the database reported corruption). \
-     AgentMux has stopped writing it there and keeps new messages in its own copy, so nothing new is lost; your own session context is not affected. \
-     Until it is repaired, reading your history back may give only the messages since then, and some earlier ones may not come back. \
-     You need not do anything. AgentMux rebuilds the shared database the next time it starts with no other AgentMux running: if the user asks, tell them to quit every AgentMux window and start it again, and not to delete the shared transcripts folder."
-        .to_string()
+/// What the agent is told, once. A repair that is not asked for is not promised to it.
+fn agent_note(asked: Asked) -> String {
+    let user = match asked {
+        Asked::Yes => "AgentMux rebuilds the shared database the next time it starts with no other AgentMux running: if the user asks, tell them to quit every AgentMux window and start it again, and not to delete the shared transcripts folder.",
+        Asked::GivenUp | Asked::Unsaved => "If the user asks, tell them not to delete the shared transcripts folder.",
+    };
+    format!(
+        "[AgentMux] The saved copy of your conversation history in the shared transcript database is damaged (the database reported corruption). \
+         AgentMux has stopped writing it there and keeps new messages in its own copy, so nothing new is lost; your own session context is not affected. \
+         Until it is repaired, reading your history back may give only the messages since then, and some earlier ones may not come back. \
+         You need not do anything. {user}"
+    )
 }
 
 /// What the person is told in place of the coming repair, when the last one failed.
@@ -348,24 +380,41 @@ fn no_repair_soon(incident: &mut agentmux_common::incidents::Incident) {
     incident.did.push("The last repair of this database failed, so AgentMux doesn't try again at every start: it does a week after that one, or as soon as an agent's own history turns out to be damaged. Do not delete or move anything in shared/agents/transcripts.".to_string());
 }
 
-/// Writes the incident to `incidents.jsonl` in `dir` unless an unacknowledged one
-/// for the same agent is already there (a restart finds the same damage again).
+/// The unacknowledged incidents in `dir` for the same agent (or store) as `zone`.
+fn open_incidents(dir: &Path, zone: &str) -> Vec<agentmux_common::incidents::Incident> {
+    let mut all = agentmux_common::incidents::read(&dir.join(agentmux_common::incidents::FILE_NAME), 200);
+    all.retain(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none() && i.evidence.as_deref().is_some_and(|e| e.ends_with(&zone_tag(zone))));
+    all
+}
+
+/// Whether the incident tells the person to start AgentMux again for the repair.
+fn asks_for_a_restart(incident: &agentmux_common::incidents::Incident) -> bool {
+    incident.did.iter().any(|line| line.contains("quit every AgentMux window"))
+}
+
+/// Writes the incident to `incidents.jsonl` in `dir` unless an unacknowledged one for the same agent is already there that says
+/// the same of the repair (a restart finds the same damage again). One that says otherwise is closed: the person would follow
+/// what no longer holds.
 pub fn write_incident(dir: &Path, zone: &str, incident: agentmux_common::incidents::Incident) -> Option<agentmux_common::incidents::Incident> {
     let path = dir.join(agentmux_common::incidents::FILE_NAME);
-    let seen = agentmux_common::incidents::read(&path, 200)
-        .iter()
-        .any(|i| i.kind == INCIDENT_KIND && i.acknowledged_at_ms.is_none() && i.evidence.as_deref().is_some_and(|e| e.ends_with(&zone_tag(zone))));
-    if seen {
+    let open = open_incidents(dir, zone);
+    if open.iter().any(|i| asks_for_a_restart(i) == asks_for_a_restart(&incident)) {
         return None;
     }
+    // The new one first: if it can't be written, the old one stays.
     if let Err(e) = agentmux_common::incidents::append(&path, &incident) {
         tracing::warn!(error = %e, zone = %zone, "shared transcript store: couldn't record the damage as an incident");
         return None;
     }
+    for old in &open {
+        if let Err(e) = agentmux_common::incidents::append_ack(&path, &old.id, incident.at_ms) {
+            tracing::warn!(error = %e, id = %old.id, "shared transcript store: couldn't close the earlier notice of the damage");
+        }
+    }
     Some(incident)
 }
 
-/// Shows `incident` in every open window now. One not published here (already open from an
+/// Shows `incident` in every open window now, or takes it away there when it is acknowledged. One not published here (already open from an
 /// earlier start, or no window yet) is shown from the file when a window starts.
 fn publish(incident: &agentmux_common::incidents::Incident) {
     if let Some(broker) = BROKER.get() {
@@ -378,52 +427,95 @@ fn publish_to(broker: &crate::backend::mps::Broker, incident: &agentmux_common::
 }
 
 /// Ask for the shared store to be rebuilt at the next start that finds no other srv running
-/// (`filestore::repair`). Not from a unit test: it would write beside the real store. False when it is not asked for, because
-/// the last repair was given up lately.
-fn request_repair(zone: &str, op: &str) -> bool {
+/// (`filestore::repair`). Not from a unit test: it would write beside the real store.
+fn request_repair(zone: &str, op: &str) -> Asked {
     #[cfg(not(any(test, feature = "test-support")))]
     if let Some(dir) = crate::registry::resolve_shared_transcripts_dir() {
-        use crate::backend::storage::filestore::repair;
-        let (db, now_ms) = (dir.join("filestore.db"), agentmux_common::time::now_ms_u64());
-        let asked = match zone {
-            CHECK_ZONE => repair::request_by_check(&db, now_ms),
-            FRAMES_ZONE => repair::request(&db, op, None, now_ms).map(|()| true),
-            _ => repair::request(&db, op, Some(zone), now_ms).map(|()| true),
-        };
-        match asked {
-            Ok(true) => {}
-            Ok(false) => {
-                tracing::warn!("shared transcript store: the last repair failed; the regular check asks for another a week after it");
-                return false;
-            }
-            Err(e) => tracing::warn!(error = %e, "shared transcript store: couldn't ask for a repair"),
-        }
+        return ask_in(&dir, zone, op, agentmux_common::time::now_ms_u64());
     }
     #[cfg(any(test, feature = "test-support"))]
     let _ = (zone, op);
-    true
+    Asked::Yes
+}
+
+/// [`request_repair`] of the store in `dir`.
+#[cfg_attr(all(feature = "test-support", not(test)), allow(dead_code))]
+fn ask_in(dir: &Path, zone: &str, op: &str, now_ms: u64) -> Asked {
+    use crate::backend::storage::filestore::repair;
+    let db = dir.join("filestore.db");
+    let asked = match zone {
+        CHECK_ZONE => repair::request_by_check(&db, now_ms),
+        FRAMES_ZONE => repair::request(&db, op, None, now_ms).map(|()| true),
+        _ => repair::request(&db, op, Some(zone), now_ms).map(|()| true),
+    };
+    match asked {
+        Ok(true) => Asked::Yes,
+        Ok(false) => {
+            tracing::warn!("shared transcript store: the last repair failed; the regular check asks for another a week after it");
+            Asked::GivenUp
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "shared transcript store: couldn't ask for a repair");
+            Asked::Unsaved
+        }
+    }
+}
+
+/// What the person is told in place of the coming repair, when it couldn't be asked for.
+fn repair_unsaved(incident: &mut agentmux_common::incidents::Incident) {
+    incident.did.retain(|line| line != REPAIR);
+    incident.did.push("AgentMux couldn't save the request for a repair, so restarting doesn't repair it yet. It asks again when it next finds the damage. Do not delete or move anything in shared/agents/transcripts.".to_string());
+}
+
+/// `told` again, saying that no repair is coming soon, for one that asks for a restart.
+pub(super) fn without_a_repair(told: &agentmux_common::incidents::Incident) -> Option<agentmux_common::incidents::Incident> {
+    if !asks_for_a_restart(told) {
+        return None;
+    }
+    let mut again = agentmux_common::incidents::Incident::new(INCIDENT_KIND, told.what.clone(), "srv");
+    (again.cause, again.did, again.lost, again.evidence) = (told.cause.clone(), told.did.clone(), told.lost.clone(), told.evidence.clone());
+    no_repair_soon(&mut again);
+    Some(again)
+}
+
+/// The notice of damage to `zone`, saying what came of asking for a repair.
+fn incident_when(zone: &str, op: &str, asked: Asked) -> agentmux_common::incidents::Incident {
+    let mut incident = incident_for(zone, op);
+    match asked {
+        Asked::Yes => {}
+        Asked::GivenUp => no_repair_soon(&mut incident),
+        Asked::Unsaved => repair_unsaved(&mut incident),
+    }
+    incident
+}
+
+/// Tells the person of the damage; `asked` is what came of asking for a repair.
+fn tell_person(zone: &str, op: &str, asked: Asked) {
+    let incident = incident_when(zone, op, asked);
+    let Some(dir) = std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) else {
+        tracing::warn!(zone = %zone, "shared transcript store: no data folder to record the damage in");
+        return;
+    };
+    let open = open_incidents(Path::new(&dir), zone);
+    if let Some(incident) = write_incident(Path::new(&dir), zone, incident) {
+        for mut old in open {
+            old.acknowledged_at_ms = Some(incident.at_ms);
+            publish(&old);
+        }
+        publish(&incident);
+    }
 }
 
 fn announce(zone: &str, op: &str) {
-    let mut incident = incident_for(zone, op);
-    if !request_repair(zone, op) {
-        no_repair_soon(&mut incident);
-    }
-    match std::env::var_os("AGENTMUX_DATA_DIR").filter(|d| !d.is_empty()) {
-        Some(dir) => {
-            if let Some(incident) = write_incident(Path::new(&dir), zone, incident) {
-                publish(&incident);
-            }
-        }
-        None => tracing::warn!(zone = %zone, "shared transcript store: no data folder to record the damage in"),
-    }
+    let asked = request_repair(zone, op);
+    tell_person(zone, op, asked);
     // Only the agent's saved history is news to the agent; a memory record is not.
     let Kind::History(id) = kind_of(zone) else { return };
     let id = id.to_string();
     if !first_to_tell(&zone_tag(zone)) {
         return;
     }
-    let text = agent_note();
+    let text = agent_note(asked);
     let tell = move || {
         let handler = crate::backend::reactive::get_global_handler();
         // It asks nothing of the agent, so it waits for its next turn.
@@ -597,9 +689,47 @@ mod tests {
         let did = later.did.join(" ");
         assert!(did.contains("a week after") && !did.contains("quit every AgentMux window"), "no repair is promised: {did}");
 
+        // Once no repair is coming, the open notice that asks for a restart gives way to one that doesn't, and back.
+        let path = dir.path().join(agentmux_common::incidents::FILE_NAME);
+        let open = || -> Vec<bool> { open_incidents(dir.path(), CHECK_ZONE).iter().map(asks_for_a_restart).collect() };
+        assert_eq!(open(), [true]);
+        assert!(write_incident(dir.path(), CHECK_ZONE, later.clone()).is_some());
+        assert_eq!(open(), [false], "the earlier one is closed");
+        assert!(write_incident(dir.path(), CHECK_ZONE, later).is_none(), "told once");
+        assert!(write_incident(dir.path(), CHECK_ZONE, incident_for(CHECK_ZONE, "quick_check")).is_some());
+        assert_eq!((open(), agentmux_common::incidents::read(&path, 50).len()), (vec![true], 4), "the agent's own notice is left alone");
+
         note_check("row 1 missing from index");
         note_check("row 1 missing from index");
         assert!(is_damaged(CHECK_ZONE) && !is_damaged("agent:check-incident-2:current"));
+    }
+
+    #[test]
+    fn each_check_asks_again_for_a_repair_until_one_is_asked_for() {
+        let (mut last, mut asks) = (None, 0);
+        let mut check = |answer: Asked| {
+            check_news(&mut last, || {
+                asks += 1;
+                answer
+            })
+        };
+        assert_eq!(check(Asked::GivenUp), Some(Asked::GivenUp), "the first check that finds damage tells");
+        assert_eq!(check(Asked::GivenUp), None, "asked again, and nothing new to say");
+        assert_eq!(check(Asked::Yes), Some(Asked::Yes), "the week is over: told again");
+        assert_eq!(check(Asked::Yes), None);
+        assert_eq!(asks, 3, "a repair that is asked for is not asked for again");
+    }
+
+    #[test]
+    fn a_repair_that_cannot_be_asked_for_is_not_promised_and_is_asked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let zone = "agent:unsaved-1:current";
+        let asked = ask_in(&dir.path().join("no-such-folder"), zone, "append", 1);
+        let mut last = None;
+        assert_eq!(check_news(&mut last, || asked), Some(asked), "the person is still told of the damage");
+        assert_eq!(check_news(&mut last, || ask_in(dir.path(), zone, "append", 2)), Some(Asked::Yes), "and it is asked for again");
+        let did = incident_when(zone, "append", asked).did.join(" ");
+        assert!(did.contains("couldn't save the request") && !did.contains("quit every AgentMux window"), "no repair is promised: {did}");
     }
 
     #[test]
@@ -620,9 +750,18 @@ mod tests {
 
     #[test]
     fn the_agent_note_is_a_system_note_that_says_what_to_do() {
-        let t = agent_note();
+        let t = agent_note(Asked::Yes);
         assert!(t.starts_with("[AgentMux] "));
         assert!(t.contains("own copy") && t.contains("quit every AgentMux window") && t.contains("not to delete"));
+    }
+
+    #[test]
+    fn the_agent_is_not_promised_a_repair_that_is_not_asked_for() {
+        for asked in [Asked::GivenUp, Asked::Unsaved] {
+            let t = agent_note(asked);
+            assert!(t.starts_with("[AgentMux] ") && t.contains("not to delete"), "{t}");
+            assert!(!t.contains("rebuilds") && !t.contains("quit every AgentMux window"), "{asked:?}: {t}");
+        }
     }
 
     #[test]

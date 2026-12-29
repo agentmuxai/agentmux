@@ -63,6 +63,8 @@ export interface PendingMessage {
     system?: boolean;
     /** The same message again (a Retry): the conversation already holds it, so acceptance adds no second node. */
     resend?: boolean;
+    /** The note of an answer or a decline: the tool use id of its question. */
+    answerFor?: string;
     /**
      * True when this message was queued while a turn was already in-flight
      * (Submitting | Streaming | Interrupting). False for messages that

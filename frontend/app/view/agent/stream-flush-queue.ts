@@ -179,16 +179,42 @@ export interface StreamFlushQueue {
 }
 
 /**
- * A flush of start-up rows (a container coming up, a CLI install) for a pane with no turn waiting on
- * them. They are not the model working: a container agent's container is started before its first
- * message, and the pane must not read "Working…" (and queue what the user types) for that. With a turn
- * submitted or streaming they still count, so a long image pull is not taken for a hung turn.
+ * A flush of start-up rows (a container coming up, a CLI install) or inline error rows (such as a
+ * refused start written to the log after `TurnStartFailed` settled the pane) for a pane with no
+ * turn waiting on them. Neither is proof that the model is working, so they must not promote an
+ * idle or settled pane back to `Streaming` ("Working…"). With a turn submitted or streaming they
+ * still count, so a long image pull is not taken for a hung turn.
  */
 function idleNoticeOnly(model: AgentPaneModel, added: DocumentNode[], updated: DocumentNode[], other: number): boolean {
     const phase = model.state?.turnPhase?.kind;
     if (phase == null || phase === "Submitting" || phase === "Streaming" || phase === "Interrupting") return false;
     const nodes = [...added, ...updated];
-    return other === 0 && nodes.length > 0 && nodes.every((n) => n.type === "cli_notice");
+    return other === 0 && nodes.length > 0 && nodes.every((n) => n.type === "cli_notice" || n.type === "agent_error");
+}
+
+/**
+ * Whether a command's output counts as the turn going on. It does for a turn that is under way, and never starts one: the
+ * last lines of a command whose turn was stopped come after the stop, and what a background command prints comes at any
+ * time. A turn that is under way is known without it, by the call's own row and by what srv reports.
+ */
+function outputCounts(model: AgentPaneModel): boolean {
+    const phase = model.state?.turnPhase?.kind;
+    return phase == null || phase === "Streaming" || phase === "Interrupting";
+}
+
+/**
+ * Whether a flush implies turn activity: a new node, an update, or the agent opening a shell in the first place does; a
+ * command's output only in a turn that is under way.
+ *
+ * Shell CHUNKS and EXITS are left out deliberately, and the caller doesn't pass them: they are a background process writing
+ * to (or closing) its own dock row, which says nothing about whether the model is working. Without this split, output from a
+ * long-lived background shell refreshed the turn idle clock on every flush and pinned the pane in Streaming for as long as
+ * that process lived. The module comment above already noted that an all-empty flush never dispatches; the gap was that a
+ * shell-output-only flush is empty AS FAR AS THE TURN IS CONCERNED and still did.
+ */
+function isTurnRelevant(model: AgentPaneModel, added: DocumentNode[], updated: DocumentNode[], chunks: number, shellsOpened: number): boolean {
+    const others = (outputCounts(model) ? chunks : 0) + shellsOpened;
+    return (added.length > 0 || updated.length > 0 || others > 0) && !idleNoticeOnly(model, added, updated, others);
 }
 
 /**
@@ -271,24 +297,7 @@ export function createStreamFlushQueue(model: AgentPaneModel, rate?: () => Flush
                 type: "StreamFlushObserved",
                 addedCount: batchNew.length,
                 at: Date.now(),
-                // Shell CHUNKS and EXITS are excluded deliberately: they are a
-                // background process writing to (or closing) its own dock row,
-                // which says nothing about whether the model is working. Every
-                // other queue does imply turn activity — a new node, an update,
-                // a tool chunk, or the agent opening a shell in the first place.
-                //
-                // Without this split, output from a long-lived background shell
-                // refreshed the turn idle clock on every flush and pinned the
-                // pane in Streaming for as long as that process lived. The
-                // module comment above already noted that an all-empty flush
-                // never dispatches; the gap was that a shell-output-only flush
-                // is empty AS FAR AS THE TURN IS CONCERNED and still did.
-                turnRelevant:
-                    (batchNew.length > 0
-                        || batchUpdates.length > 0
-                        || batchChunks.length > 0
-                        || batchShellCreates.length > 0)
-                    && !idleNoticeOnly(model, batchNew, batchUpdates, batchChunks.length + batchShellCreates.length),
+                turnRelevant: isTurnRelevant(model, batchNew, batchUpdates, batchChunks.length, batchShellCreates.length),
             });
         });
     }

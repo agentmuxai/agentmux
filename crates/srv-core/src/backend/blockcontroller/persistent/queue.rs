@@ -145,9 +145,9 @@ impl PersistentSubprocessController {
     /// batch (codex P1 on PR #3513: eager resume can reach `DeliverDirect`
     /// with its `--resume` unconfirmed and no seed tracked), reading the
     /// generation in this same acquisition (reagentx P1 on PR #2373).
-    pub(super) fn deliver_direct(&self, json_str: &str, was_active: bool) -> Result<(), String> {
+    pub(super) fn deliver_direct(&self, json_str: &str, record: &RecordOrigin, was_active: bool) -> Result<(), String> {
         let mut inner = self.inner.lock().unwrap();
-        if let Err(e) = Self::try_write_stdin_locked(&mut inner, json_str) {
+        if let Err(e) = Self::try_write_stdin_locked(&mut inner, json_str, Some((record, None))) {
             if !was_active {
                 self.health_monitor.set_active_turn(false);
             }
@@ -158,23 +158,46 @@ impl PersistentSubprocessController {
         Ok(())
     }
 
-    /// [`crate::backend::blockcontroller::Controller::take_waiting_typed`] for this controller's two queues.
+    /// [`crate::backend::blockcontroller::Controller::take_waiting_typed`] for this controller's two queues, behind what a process
+    /// that is gone was given and never began with.
     pub(super) fn take_typed(&self) -> Vec<String> {
         use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words_of_line};
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;
         let mut words = Vec::new();
-        take_from(&mut inner.deferred_deliveries, &mut words, |d| typed_words_of_line(&d.line, &d.record.notes));
+        if inner.current_pid.is_none() {
+            inner.sent.take_unread(&mut words, |u| typed_words_of_line(&u.line, &u.record.notes, Some(&u.record.origin)));
+        }
+        take_from(&mut inner.deferred_deliveries, &mut words, |d| typed_words_of_line(&d.line, &d.record.notes, Some(&d.record.origin)));
         take_from(&mut inner.pending_send_messages, &mut words, |m| {
-            typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default())
+            typed_words_of_line(&m.json_str, m.record.as_ref().map(|r| r.notes.as_slice()).unwrap_or_default(), m.record.as_ref().map(|r| &r.origin))
         });
         words
     }
 
-    /// Drop what another person under one of `person_ids` sent that the process has not been written yet.
+    /// [`crate::backend::blockcontroller::Controller::take_waiting_others`] for the same.
+    pub(super) fn take_others(&self) -> Vec<crate::backend::blockcontroller::waiting_others::WaitingOther> {
+        use crate::backend::blockcontroller::{waiting_others::WaitingOther, waiting_typed::{take_from, text_of_line}};
+        let mut inner = self.inner.lock().unwrap();
+        let inner = &mut *inner;
+        let mut taken = Vec::new();
+        if inner.current_pid.is_none() {
+            inner.sent.take_unread(&mut taken, |u| Some(WaitingOther { expires_at_ms: u.expires_at_ms, ..WaitingOther::of(&text_of_line(&u.line)?, Some(&u.record), true)? }));
+        }
+        take_from(&mut inner.deferred_deliveries, &mut taken, |d| {
+            let other = WaitingOther::of(&text_of_line(&d.line)?, Some(&d.record), false)?;
+            Some(WaitingOther { notes: d.notes.clone(), expires_at_ms: d.expires_at_ms, ..other })
+        });
+        take_from(&mut inner.pending_send_messages, &mut taken, |m| WaitingOther::of(&text_of_line(&m.json_str)?, m.record.as_ref(), m.already_persisted));
+        taken
+    }
+
+    /// Drop what another person under one of `person_ids` sent that the process has not been written yet. What it was written
+    /// and has not begun with (not counted) can't be taken from it, and is not given again when it ends first.
     pub fn drop_queued_from(&self, person_ids: &[String]) -> usize {
         let mut inner = self.inner.lock().unwrap();
         let inner = &mut *inner;
+        inner.sent.forget(|r| r.from_other_person_in(person_ids));
         let before = inner.deferred_deliveries.len() + inner.pending_send_messages.len();
         inner.deferred_deliveries.retain(|d| {
             let theirs = d.record.from_other_person_in(person_ids);
@@ -305,6 +328,16 @@ impl PersistentSubprocessController {
         self.drain_queue_with_claim(retry_config, allow_fallback_respawn, QueueDrainClaim::SpawnClaim);
     }
 
+    /// The drain's send of one message, kept until the CLI began with it when it says who it is from. The line back if the process is gone.
+    async fn send_from_queue(inner: &Mutex<PersistentInner>, tx: &mpsc::Sender<String>, line: &str, record: Option<&RecordOrigin>) -> Result<(), String> {
+        let line = {
+            let mut inner = inner.lock().unwrap();
+            inner.drain_send_in_flight = true;
+            record.map_or_else(|| line.to_string(), |record| inner.sent.keep(line, record, None))
+        };
+        tx.send(line).await.map_err(|e| e.0)
+    }
+
     /// The queue-drain loop itself, parameterized by which exclusivity
     /// claim it runs under ([`QueueDrainClaim`]) — the post-spawn drain
     /// (`SpawnClaim`) and issue #2367's retry-batch flush (`RetryFlush`)
@@ -418,8 +451,7 @@ impl PersistentSubprocessController {
                 // exit-handling can `.take()` the confirmed retry batch
                 // in the gap between a successful send and this task
                 // getting back around to recording it there).
-                inner_arc.lock().unwrap().drain_send_in_flight = true;
-                if let Err(e) = tx.send(json_str).await {
+                if let Err(line) = Self::send_from_queue(&inner_arc, &tx, &json_str, record.as_ref()).await {
                     tracing::warn!(
                         block_id = %block_id,
                         "failed to deliver a queued message — receiver dropped, process likely exited"
@@ -430,7 +462,8 @@ impl PersistentSubprocessController {
                     // up. Same claim-retention rule as above.
                     let mut inner = inner_arc.lock().unwrap();
                     inner.drain_send_in_flight = false;
-                    inner.pending_send_messages.push_front(QueuedMessage { seq, json_str: e.0, already_persisted, record });
+                    inner.sent.not_sent(&line);
+                    inner.pending_send_messages.push_front(QueuedMessage { seq, json_str, already_persisted, record });
                     let stalled = !inner.pending_send_messages.is_empty();
                     if !(stalled && allow_fallback_respawn) {
                         claim.release(&mut inner);
@@ -791,7 +824,7 @@ impl PersistentSubprocessController {
                 // never-delivered message" bug the immediately prior
                 // commit fixed for `BecomeSpawner`. Matches
                 // `send_user_message`'s existing (correct) ordering.
-                self.deliver_direct(&json_str, was_active)?;
+                self.deliver_direct(&json_str, &stored_record, was_active)?;
                 self.persist_message_to_blockfile(&json_str, &stored_record);
                 self.emit_message_accepted(config.message_id.as_deref());
                 Ok(())

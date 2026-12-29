@@ -43,8 +43,8 @@ impl PrMergeRequest {
     }
 }
 
-/// What a machine without `gh-agent` tells a container that asks for a merge.
-const NO_GH_AGENT: &str = "merging from a container needs gh-agent on this machine (npm i -g @a5af/gh-agent); ask your leader, or have the pull request merged from the host";
+/// What a machine with no tool to merge with tells a container that asks for a merge.
+const NO_MERGE_TOOL: &str = "this computer has no tool that can merge for a container agent: merge the pull request from the host";
 
 /// `POST /api/v1/github/pr-merge`
 pub(crate) async fn handle_pr_merge(State(state): State<AppState>, caller: Option<Extension<Caller>>, Json(req): Json<PrMergeRequest>) -> Response {
@@ -59,7 +59,7 @@ pub(crate) async fn handle_pr_merge(State(state): State<AppState>, caller: Optio
         _ => return refuse(StatusCode::INTERNAL_SERVER_ERROR, "couldn't read the agent".to_string()),
     };
     if gh_agent_token::installed().is_none() {
-        return refuse(StatusCode::SERVICE_UNAVAILABLE, NO_GH_AGENT.to_string());
+        return refuse(StatusCode::SERVICE_UNAVAILABLE, NO_MERGE_TOOL.to_string());
     }
     let merge = req.into_merge();
     if let Err(why) = gh_agent_token::merge_request_ok(&merge) {
@@ -95,6 +95,12 @@ mod tests {
         let _guard = fake::PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let old = fake::install(dir.path(), stdout, code);
+        let (status, answer) = post_merge(body).await;
+        std::env::set_var("PATH", old);
+        (status, answer, fake::calls(dir.path()))
+    }
+
+    async fn post_merge(body: &str) -> (StatusCode, serde_json::Value) {
         let state = crate::server::tests::test_state();
         let token = crate::server::tests::token_for(&state, "aria");
         let app = crate::server::build_router(state);
@@ -109,8 +115,20 @@ mod tests {
         let resp = app.oneshot(req).await.unwrap();
         let status = resp.status();
         let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap_or_default())
+    }
+
+    #[tokio::test]
+    async fn a_machine_with_no_merge_tool_says_to_merge_from_the_host() {
+        let _guard = fake::PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let old = std::env::var_os("PATH").unwrap_or_default();
+        let names = ["gh-agent", "gh-agent.cmd", "gh-agent.exe", "gh-agent.bat"];
+        let without = std::env::split_paths(&old).filter(|dir| !names.iter().any(|name| dir.join(name).exists()));
+        std::env::set_var("PATH", std::env::join_paths(without).unwrap());
+        let (status, answer) = post_merge(r#"{"owner":"octo","repo":"hello","number":7}"#).await;
         std::env::set_var("PATH", old);
-        (status, serde_json::from_slice(&bytes).unwrap_or_default(), fake::calls(dir.path()))
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+        assert_eq!(answer["error"], "this computer has no tool that can merge for a container agent: merge the pull request from the host");
     }
 
     #[tokio::test]

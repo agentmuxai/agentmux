@@ -347,8 +347,8 @@ describe("AgentComposerStrip — interactive elements flush against the row edge
 
 /**
  * The sign-in chip names the account: its email, shortened to 22 characters
- * (identity-model's shortenEmail), full address in the tooltip. The green dot
- * stays; without a recorded email it keeps saying "Logged in".
+ * (composer-forms' middleTruncate), full address in the tooltip. The green dot
+ * stays; without a recorded email it says the account is there and its email unknown.
  */
 describe("AgentComposerStrip — sign-in chip shows the account email", () => {
     const chip = (container: HTMLElement) => container.querySelector(".agent-composer-strip-auth")!;
@@ -371,10 +371,37 @@ describe("AgentComposerStrip — sign-in chip shows the account email", () => {
         expect(chip(container)).toHaveTextContent("alice@example.com");
     });
 
-    it("keeps 'Logged in' when no email is known", () => {
-        const { container } = render(() => <AgentComposerStrip {...baseProps} authStatus="authenticated" />);
-        expect(chip(container)).toHaveTextContent("Logged in");
+    it("says the email is unknown when none is recorded and the provider is not known", () => {
+        const { container } = render(() => <AgentComposerStrip {...{ ...baseProps, providerId: undefined }} authStatus="authenticated" />);
+        expect(chip(container)).toHaveTextContent("Account (email unknown)");
+        expect(chip(container)).not.toHaveTextContent("Logged in");
         expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in to this agent's provider");
+    });
+
+    const key = { source: "cloud_key" as const, email: "sa@proj-a.iam.example.com", project: "proj-a" };
+
+    it("shows the key's address for a run on a Google Cloud key, not the linked account's", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip {...baseProps} providerId="agy" authStatus="authenticated" authEmail="linked@example.com" runIdentity={key} />
+        ));
+        expect(chip(container)).not.toHaveTextContent("linked@");
+        expect(chip(container).getAttribute("data-hover-tip")).toBe("Signed in as sa@proj-a.iam.example.com (Google Cloud key, project proj-a)");
+    });
+
+    it("never stands a linked account's address in for a run whose address is unknown", () => {
+        const { container } = render(() => (
+            <AgentComposerStrip
+                {...baseProps}
+                providerId="agy"
+                authStatus="authenticated"
+                authEmail="linked@example.com"
+                runIdentity={{ source: "cloud_sign_in", project: "proj-a" }}
+            />
+        ));
+        expect(chip(container)).toHaveTextContent("Antigravity account (email unknown)");
+        expect(chip(container).getAttribute("data-hover-tip")).toBe(
+            "Runs on a Google Cloud sign-in, project proj-a. AgentMux could not read which address it is for."
+        );
     });
 
     it("says 'Muse account (email unknown)' and why, for a provider whose address AgentMux reads but did not get", () => {
@@ -455,7 +482,7 @@ describe("AgentComposerStrip — sign-in chip switches account", () => {
                 onSwitchAccount={() => {}}
             />
         ));
-        expect(link(container)).toHaveTextContent("Logged in");
+        expect(link(container)).toHaveTextContent("Claude account (email unknown)");
     });
 
     it("a container agent's chip shows its account and switches it although the sign-in is checked later", async () => {
@@ -740,7 +767,7 @@ describe("AgentComposerStrip — jump to the last message", () => {
         ));
         const jump = shown.container.querySelector("button.agent-jump-last-message") as HTMLButtonElement;
         const eye = shown.container.querySelector("[data-agent-view-chip]")!;
-        expect(jump.disabled).toBe(true);
+        expect(jump.getAttribute("aria-disabled")).toBe("true");
         expect(jump.getAttribute("aria-label")).toBe("No earlier message");
         expect(jump.compareDocumentPosition(eye) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(eye.isConnected).toBe(true);

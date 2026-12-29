@@ -4,7 +4,7 @@
 /**
  * window-resize.ts — the "window is being resized" signal that lets hidden
  * window tabs skip layout during a resize, and the idle drain that lets them
- * catch up afterwards (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md).
+ * catch up afterwards (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06).
  */
 
 import { createSignal } from "solid-js";

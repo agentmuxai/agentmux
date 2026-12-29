@@ -62,7 +62,8 @@ impl AcpController {
 
         let host_env = self.spawn_env(meta);
         let agent_name = crate::backend::obj::meta_get_string(meta, "agentName", "");
-        let (env, home_config) = self.container_env(&host_env, &provider, &agent_name);
+        let compact_at = crate::backend::compact_point::point_for_meta(self.mstore.as_deref(), meta).at;
+        let (env, home_config) = self.container_env(&host_env, &provider, &agent_name, compact_at);
         let mut mount_spec = ContainerMountSpec::for_agent(&host_env, cwd, &crate::backend::mcp_config_file::agent_of(meta));
         // A harness other than Claude Code has no Claude login or memory to bring in.
         mount_spec.claude_config_host_dir = None;
@@ -110,7 +111,13 @@ impl AcpController {
     /// The environment the harness is given in the container: this pane's own, as a container agent gets it (the token in the
     /// place of the instance key, host-only names left out), with what is the container's own for the harness, and the config
     /// file the harness's endpoint is written into.
-    fn container_env(&self, host_env: &HashMap<String, String>, provider: &str, agent_name: &str) -> (HashMap<String, String>, Vec<HomeConfig>) {
+    fn container_env(
+        &self,
+        host_env: &HashMap<String, String>,
+        provider: &str,
+        agent_name: &str,
+        compact_at: u64,
+    ) -> (HashMap<String, String>, Vec<HomeConfig>) {
         let mut host = host_env.clone();
         let adapter = RuntimeKind::Container.adapter();
         if let Ok(local) = std::env::var("AGENTMUX_LOCAL_URL") {
@@ -125,7 +132,7 @@ impl AcpController {
             }
             "pi" => pi_container_env(&mut env),
             "grok" => grok_container_env(&mut env),
-            "dsh" => dsh_container_env(&mut env, crate::backend::dsh_key::vault_key(self.identity_store.as_deref(), agent_name)),
+            "dsh" => dsh_container_env(&mut env, crate::backend::dsh_key::vault_key(self.identity_store.as_deref(), agent_name), compact_at),
             _ => Vec::new(),
         };
         (env, home_config)
@@ -185,6 +192,9 @@ impl AcpController {
             Self::set_status(&mut inner, STATUS_DONE);
         }
         let turn_was_active = self.health_monitor.is_active_turn();
+        if turn_was_active {
+            self.health_monitor.note_turn_failed();
+        }
         self.health_monitor.set_active_turn(false);
         // The start's own rows (the image, the install) say where it stopped; this says why, as an error the person reads.
         error_in_pane(&self.block_id, self.broker.as_ref(), self.filestore.as_ref(), &self.mstore, error, turn_was_active);
@@ -400,7 +410,7 @@ pub(super) fn grok_container_env(env: &mut HashMap<String, String>) -> Vec<HomeC
 /// credential file of that home as the harness starts (`dsh_key::merge`) and read again by the harness while it runs. The file
 /// lives in the agent's volume only: never a host mount, and the key is in no environment variable, definition or transcript.
 /// `key` is `None` when the Vault holds none, and nothing is written.
-pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>) -> Vec<HomeConfig> {
+pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<zeroize::Zeroizing<String>>, compact_at: u64) -> Vec<HomeConfig> {
     env.insert("DSH_HOME".to_string(), acp_start::provider_home("dsh"));
     // DeepSeek strips every variable with `KEY` in its name from the shells it runs, which would leave the container's git settings
     // (`GIT_CONFIG_KEY_0` ...) half there: they go in `GIT_CONFIG_PARAMETERS` instead, as for a host launch (`acp_prelaunch::prepare_env`).
@@ -408,7 +418,6 @@ pub(super) fn dsh_container_env(env: &mut HashMap<String, String>, key: Option<z
     crate::backend::publish_guard::git_config_as_parameters(env, |_| None);
     // The patch that turns the session-log upload to DeepSeek off, which the host's launch writes before the harness starts and a
     // container's never reaches.
-    let compact_at = crate::backend::providers::compact_at_setting();
     vec![
         acp_start::dsh_credentials(key),
         HomeConfig { file: "cordis.patch.yml".to_string(), edit: Box::new(move |existing, _| super::super::acp_prelaunch::dsh_container_patch(existing, compact_at)) },

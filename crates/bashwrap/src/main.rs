@@ -65,10 +65,15 @@ use clap::{Parser, Subcommand};
 
 mod askpass;
 mod background_hint;
+#[cfg(any(windows, test))]
+mod child_env;
 mod container_verbs;
 mod bash_path;
 mod bash_wrap;
+#[cfg(any(unix, test))]
+mod cli_watch;
 mod gate;
+mod hold;
 mod cwd_state;
 mod exec_args;
 mod aws;
@@ -103,7 +108,19 @@ enum Command {
     /// Run a bash command inside an owned PTY, stream its stdout/stderr
     /// to the AgentMux sidecar's MPS broker, and print the aggregated
     /// output on this process's stdout for Claude to capture.
-    Exec(bash_wrap::Args),
+    Exec {
+        #[command(flatten)]
+        args: bash_wrap::Args,
+        /// How long the agent waits for the call, in milliseconds; the CLI then moves it to the background. Left out when
+        /// that isn't known.
+        #[arg(long)]
+        waited_for_ms: Option<u64>,
+    },
+    /// Windows, started by this program itself: owns the terminal of one command, and keeps it open while something the
+    /// command started is still running (hold.rs).
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Hold,
     /// Read a PreToolUse JSON payload on stdin (from Claude Code) and
     /// emit a hook response that rewrites the command to invoke `exec`.
     Hook,
@@ -189,6 +206,8 @@ fn main() -> Result<()> {
     }
     agentmux_common::tls_provider::install_ring_provider(); // reqwest 0.13 builds no client without it
     init_tracing();
+    #[cfg(unix)]
+    cli_watch::keep_roots_file();
     // Before any bash is started, by the prefix or exec path alike (shim_functions.rs).
     shim_functions::export();
     // And the no-credential-prompt values (wish#84): every command an agent runs goes through this
@@ -213,6 +232,10 @@ fn main() -> Result<()> {
     }
 
     let cli = Cli::parse();
+    #[cfg(windows)]
+    if let Command::Hold = &cli.command {
+        hold::own();
+    }
     // The git ones are synchronous, and git hooks run them on every ref update and index write of
     // an agent's git, so they start without an async runtime.
     match &cli.command {
@@ -228,7 +251,10 @@ fn main() -> Result<()> {
     }
     let rt = tokio::runtime::Runtime::new()?;
     match cli.command {
-        Command::Exec(args) => {
+        Command::Exec { args, waited_for_ms } => {
+            // Looks for the agent on a thread of the runtime's.
+            let _in_the_runtime = rt.enter();
+            hold::agent_waits_for(waited_for_ms, args.declared_background || args.agent_unknown);
             // Propagate the inner command's exit code as our own
             // process exit. Without this the wrapper always exited 0
             // and Claude's native Bash tool saw success for every
@@ -242,12 +268,38 @@ fn main() -> Result<()> {
         Command::Precompact(args) => rt.block_on(precompact::run(args)),
         Command::Sessionstart(args) => rt.block_on(sessionstart::run(args)),
         // Handled above.
+        #[cfg(windows)]
+        Command::Hold => Ok(()),
         Command::GitCredential { .. } | Command::AwsCredentials { .. } | Command::GithubToken { .. } | Command::GithubOwnerTag { .. } | Command::GithubContainer { .. } | Command::GithubTextGuard { .. } | Command::GitHook { .. } | Command::GitEnv { .. } => Ok(()),
     }
 }
 
 /// Names the log file, for a test that starts this program: it must not write into the person's home.
 const LOG_FILE_OVERRIDE_ENV: &str = "AGENTMUX_BASHWRAP_LOG_FILE";
+
+/// How large the log may get before the next command starts a new one.
+const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+
+/// Past [`LOG_LIMIT`] the log becomes `bashwrap-debug.log.1`, in place of the one before, and the clean-up of old logs
+/// (`agentmux_common::log_retention`) takes that name. A command still writing goes on in the file it has open. Of commands that
+/// start at once one moves the log, under a lock it doesn't wait for, so none moves the new one over the old. Best effort: a
+/// log that can't be moved never stops a command.
+fn move_aside_when_large(log: &std::path::Path) {
+    let is_large = || std::fs::metadata(log).is_ok_and(|m| m.len() > LOG_LIMIT);
+    let beside = |ending: &str| {
+        let mut name = log.as_os_str().to_owned();
+        name.push(ending);
+        std::path::PathBuf::from(name)
+    };
+    if !is_large() {
+        return;
+    }
+    // Not named `.log.`: the clean-up of old logs would take it.
+    let Ok(turn) = std::fs::File::create(log.with_extension("lock")) else { return };
+    if turn.try_lock().is_ok() && is_large() {
+        let _ = std::fs::rename(log, beside(".1"));
+    }
+}
 
 /// Initialize tracing to write to `~/.agentmux/logs/bashwrap-debug.log`
 /// at INFO by default. Writing to a file instead of stderr means:
@@ -269,6 +321,7 @@ fn init_tracing() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
+        move_aside_when_large(&path);
         if let Ok(file) = std::fs::OpenOptions::new()
             .append(true)
             .create(true)

@@ -95,8 +95,10 @@ pub(super) struct Read {
 }
 
 /// Run one container turn to its end.
-pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwLockReadGuard<()>) {
-    let _update_guard = update_guard;
+///
+/// `runs` is held to the end: a CLI that ignores the stop is still there when the turn reads as done (`wait_exec_gone`).
+pub(super) async fn run_turn(mut turn: Turn, update_guard: tokio::sync::OwnedRwLockReadGuard<()>, runs: crate::backend::blockcontroller::one_live_pane::Process) {
+    let _held = (update_guard, runs);
 
     let mut kill_rx = turn.begin();
     // Whose key a turn on an API key is for, before readying the container: that can recreate it, which ends the spawn's token.
@@ -313,8 +315,13 @@ impl Turn {
         let packet = persistent::resume_retry::continuation_packet_for(self.mstore.as_deref(), self.filestore.as_deref(), None, &self.block_id);
         let continued = packet.is_some();
         if let Some(packet) = packet {
-            self.turn_message = crate::backend::continuity::prefix_user_message(&self.turn_message, &packet)
-                .unwrap_or_else(|| format!("{packet}\n\n{}", self.turn_message));
+            // A command goes alone: behind the record it would be read as words. The record waits for the next message.
+            let command = crate::backend::message_origin::is_cli_command(&self.turn_message);
+            self.inner_arc.lock().unwrap().owed_history = command.then(|| packet.clone());
+            if !command {
+                self.turn_message = crate::backend::continuity::prefix_user_message(&self.turn_message, &packet)
+                    .unwrap_or_else(|| format!("{packet}\n\n{}", self.turn_message));
+            }
         }
         if let Some(broker) = &self.broker {
             let zone = crate::backend::transcript::append::resolve_global_output_zone(&self.mstore, &self.block_id);
@@ -449,11 +456,14 @@ impl Turn {
         self.drop_reply_of_another_model(&cmd);
         let (cm, container_name, turn_id, turn_message) = (&self.cm, &self.container_name, &self.turn_id, &self.turn_message);
         let (container_env, user_record) = (&self.container_env, &self.user_record);
+        // History a command went without goes with this message; the transcript keeps the message as sent.
+        let owed = self.inner_arc.lock().unwrap().owed_history.clone().filter(|_| !crate::backend::message_origin::is_cli_command(turn_message));
+        let with_owed = owed.as_ref().map(|packet| format!("{packet}\n\n{turn_message}"));
         if startup_failed {
             Err(None)
         } else {
             match cm
-                .upload_turn_prompt(container_name, turn_id, turn_message)
+                .upload_turn_prompt(container_name, turn_id, with_owed.as_deref().unwrap_or(turn_message))
                 .await
             {
                 Ok(prompt_path) => {
@@ -467,6 +477,9 @@ impl Turn {
                             // The exec started with the prompt as its stdin:
                             // now the transcript may say so (Codex review).
                             user_record.write(turn_message);
+                            if owed.is_some() {
+                                self.inner_arc.lock().unwrap().owed_history = None;
+                            }
                             Ok(session)
                         }
                         Err(e) => {
@@ -665,12 +678,15 @@ impl Turn {
     /// background (an upgrade waits for no such turn; a restart ends the command). A finished background task's notice
     /// followed by a fresh `system/init` is a pass the CLI starts by itself, and the agent reads busy for it again.
     fn note_pass_frame(&self, line: &str, read: &mut Read) {
-        if !(line.contains("\"result\"") || line.contains("task_notification") || line.contains("\"init\"")) {
+        let pass = line.contains("\"result\"") || line.contains("task_notification") || line.contains("\"init\"");
+        if !(pass || crate::backend::subagent_watcher::live_end::may_change_helpers(line)) {
             return;
         }
         let Ok(frame) = serde_json::from_str::<serde_json::Value>(line.trim()) else { return };
         let kind = frame.get("type").and_then(|v| v.as_str());
         let subtype = frame.get("subtype").and_then(|v| v.as_str());
+        // Its helpers' starts and ends, from whichever line says so, as for an agent on the host.
+        crate::backend::subagent_watcher::live_end::note_stream_line(&self.block_id, &frame);
         let flipped = match (kind, subtype) {
             // A result that carries a failure (an error result, or an in-band auth or limit error before it) is left to
             // `finish`, which classifies it: ending the pass here would record the turn as completed first.

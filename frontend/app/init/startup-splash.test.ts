@@ -111,4 +111,18 @@ describe("startup splash fade", () => {
             delete (HTMLImageElement.prototype as { decode?: unknown }).decode;
         }
     });
+
+    it("a press anywhere on the torn-off picture asks to move the window", async () => {
+        const { showTearOffSnapshot } = await import("./startup-splash");
+        const el = mountSplash();
+        const onPress = vi.fn();
+        showTearOffSnapshot("AAAA", undefined, onPress);
+        const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+        el.querySelector("img")!.dispatchEvent(press);
+        expect(onPress).toHaveBeenCalledOnce();
+        // No native drag of the image itself.
+        expect(press.defaultPrevented).toBe(true);
+        el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 2 }));
+        expect(onPress).toHaveBeenCalledOnce();
+    });
 });

@@ -44,6 +44,12 @@ test-authfile = []
 # Cargo.toml. Default OFF so unpatched checkouts compile — native left-click
 # window drag is a no-op without the patch.
 patched-libcef = []
+# Browser watch and eval against the real browser engine (src/look_check, examples/look_check.rs): a check CI runs, in no build.
+look-check = []
+
+[[example]]
+name = "look_check"
+required-features = ["look-check"]
 
 [package.metadata.cef.bundle]
 resources_path = "resources"

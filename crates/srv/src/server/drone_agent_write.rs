@@ -164,10 +164,11 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
     if !drone.triggers().iter().any(|t| t.enabled) {
         return Ok(());
     }
-    let stored: Vec<DroneTrigger> = match drone.id.is_empty() {
-        true => Vec::new(),
-        false => state.id_store.drone_get(&drone.id).map_err(|e| format!("drone: {e}"))?.map(|d| d.triggers().to_vec()).unwrap_or_default(),
+    let stored_drone = match drone.id.is_empty() {
+        true => None,
+        false => state.id_store.drone_get(&drone.id).map_err(|e| format!("drone: {e}"))?,
     };
+    let stored: Vec<DroneTrigger> = stored_drone.as_ref().map(|d| d.triggers().to_vec()).unwrap_or_default();
     if let Some(why) = crate::server::drone_agent::why_spends(state, drone) {
         return Err(format!(
             "FORBIDDEN: a drone an agent made doesn't run yet ({why}); remove the Agent or spawn step, or leave the trigger paused (pause one that is already on first: an update keeps it on)"
@@ -193,6 +194,14 @@ fn check_enabled_triggers(state: &AppState, who: (&str, &str), drone: &mut Drone
             let mut def = t.to_job_definition(&drone_id);
             if def.owner.trim().is_empty() {
                 def.owner = t.created_by_uid.clone();
+            }
+            // A step that messages or starts an agent whose runs report no cost needs the person, as a job would.
+            let was_on = stored_drone
+                .as_ref()
+                .filter(|_| stored.iter().any(|p| p.id == t.id && p.enabled && p.kind != "manual"))
+                .map(|d| &d.graph);
+            if let Some(why) = crate::server::job_caps::no_cost_refusal(state, &def, &drone.graph, was_on) {
+                return Err(format!("FORBIDDEN: {why}. Or leave the trigger off (pause one that is already on first: an update keeps it on)"));
             }
             // Caps the stored trigger already has are kept; a save by an agent raises none.
             let before = stored.iter().find(|p| p.id == t.id).map(|p| p.to_job_definition(&drone_id));

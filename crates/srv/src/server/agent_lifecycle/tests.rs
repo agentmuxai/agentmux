@@ -320,7 +320,7 @@ fn the_note_to_a_leader_names_the_agent_why_and_what_it_was_doing() {
     assert!(!stop_note("Loap", "QTest", "why", Some("   ")).contains("working on"));
 }
 
-/// The operator's case on narko (commit 86-89% against 85%): an idle agent was stopped for a start that
+/// The operator's case on niche (commit 86-89% against 85%): an idle agent was stopped for a start that
 /// still did not happen. With the shortfall past what one stop frees, nobody is stopped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_stop_that_cannot_free_enough_is_not_made() {

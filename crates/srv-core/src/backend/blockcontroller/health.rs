@@ -477,6 +477,9 @@ struct TurnActivityTrackerInner {
     ledger: Option<TurnLedger>,
     /// AgentMux itself is stopping the process: the lines its exit logs say so.
     stopped_by_agentmux: bool,
+    /// The process went away after, or in, the last turn, and not as a one-shot turn's own end. What the next process
+    /// runs is a new turn, also for a message held during the last one: it began before a stop that came in between.
+    process_gone: bool,
     /// Input was written while the current pass ran: the CLI may answer it
     /// in a pass of its own straight after this one (J2).
     input_during_pass: bool,
@@ -536,6 +539,7 @@ impl TurnActivityTrackerInner {
     /// A pass starts (idle→active): join the current turn or open a new one
     /// (turn-model spec §4.3).
     fn begin_pass(&mut self, start: PassStart, trigger: Option<TurnTrigger>, now: u64) {
+        crate::backend::message_digest::turn_started(); // what waits in a digest joins this turn
         self.pass_started_ms = now;
         self.input_during_pass = false;
         self.cli_wake_pending = false;
@@ -563,7 +567,7 @@ impl TurnActivityTrackerInner {
         };
         if let Some(ledger) = self.ledger.as_mut() {
             let settling = ledger.settling_at(now);
-            let recently_ended = ledger.ended_at(now).is_some_and(|e| now.saturating_sub(e) <= HELD_FLUSH_JOIN_MS);
+            let recently_ended = !self.process_gone && ledger.ended_at(now).is_some_and(|e| now.saturating_sub(e) <= HELD_FLUSH_JOIN_MS);
             let joins = match start {
                 // A fresh message the user typed after the agent stopped is a
                 // new turn, even inside the settle window (D3); only the
@@ -592,6 +596,7 @@ impl TurnActivityTrackerInner {
             }
             ledger.close_if_lapsed(now);
         }
+        self.process_gone = false;
         let previous = self.ledger.as_ref().map_or(0, |l| l.turn_id);
         self.ledger = Some(TurnLedger {
             turn_id: now.max(previous + 1),
@@ -699,6 +704,7 @@ impl TurnActivityTracker {
                 next_turn: None,
                 ledger: None,
                 stopped_by_agentmux: false,
+                process_gone: false,
                 input_during_pass: false,
                 cli_wake_pending: false,
                 continuation_expected: false,
@@ -971,6 +977,25 @@ impl TurnActivityTracker {
         }
     }
 
+    /// The turn that is about to be published as ended failed ([`crate::backend::turn_failed`]). Said before the end is.
+    pub fn note_turn_failed(&self) {
+        crate::backend::turn_failed::note(&self.block_id);
+    }
+
+    /// srv is about to end the pane's process. A turn that is running then did not finish, though the process kill that
+    /// follows publishes it like one that did.
+    pub fn note_turn_cut_off(&self) {
+        if self.is_active_turn() {
+            self.note_turn_failed();
+        }
+    }
+
+    /// Ends the turn of a process that is being replaced, as one that did not finish.
+    pub fn cut_off_turn(&self) {
+        self.note_turn_cut_off();
+        self.set_active_turn(false);
+    }
+
     /// Why the last turn ended, if one has ended and no later one has started.
     pub fn last_end(&self) -> Option<TurnEnd> {
         self.inner.lock().unwrap().ledger.as_ref().and_then(|l| l.end)
@@ -1002,6 +1027,7 @@ impl TurnActivityTracker {
         }
         inner.active_turn = false;
         inner.exit_code = Some(exit_code);
+        inner.process_gone = !completed;
         inner.provenance = None;
         inner.next_turn = None;
         inner.input_during_pass = false;

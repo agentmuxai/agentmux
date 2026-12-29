@@ -552,6 +552,62 @@ describe("agent-pane-state reducer", () => {
                 wasPresent: false,
             });
         });
+
+        it("PendingMessageQueued preserves system and resend flags", () => {
+            const s1 = update(mk(), {
+                type: "PendingMessageQueued",
+                enqueuedWhileBusy: false,
+                id: "sys",
+                text: "sys note",
+                at: 100,
+                system: true,
+            }).state;
+            expect(s1.pending[0].system).toBe(true);
+            expect(s1.pending[0].resend).toBeUndefined();
+
+            const s2 = update(s1, {
+                type: "PendingMessageQueued",
+                enqueuedWhileBusy: false,
+                id: "re",
+                text: "retry",
+                at: 110,
+                resend: true,
+            }).state;
+            expect(s2.pending[1].resend).toBe(true);
+            expect(s2.pending[1].system).toBeUndefined();
+        });
+
+        it("PendingMessageAccepted leaves ahead at 0 when ahead is already 0", () => {
+            let s = update(mk(), { type: "PendingMessageQueued", enqueuedWhileBusy: true, id: "m1", text: "1", at: 100 }).state;
+            s = update(s, { type: "PendingMessageQueued", enqueuedWhileBusy: true, id: "m2", text: "2", at: 100 }).state;
+            s = update(s, { type: "PendingMessageWaiting", id: "m1", ahead: 0 }).state;
+            s = update(s, { type: "PendingMessageWaiting", id: "m2", ahead: 0 }).state;
+            const r = update(s, { type: "PendingMessageAccepted", id: "m1" });
+            expect(r.state.pending[0].id).toBe("m2");
+            expect(r.state.pending[0].waiting?.ahead).toBe(0);
+        });
+
+        it("PendingMessageRejected handles known and unknown IDs", () => {
+            const s0 = update(mk(), { type: "PendingMessageQueued", enqueuedWhileBusy: false, id: "known", text: "hi", at: 100 }).state;
+
+            // Unknown ID
+            const rUnknown = update(s0, { type: "PendingMessageRejected", id: "unknown" });
+            expect(rUnknown.state).toBe(s0);
+            expect(rUnknown.events).toEqual([{ type: "pending-rejected", id: "unknown", wasPresent: false }]);
+
+            // Known ID
+            const rKnown = update(s0, { type: "PendingMessageRejected", id: "known" });
+            expect(rKnown.state.pending).toHaveLength(0);
+            expect(rKnown.events).toEqual([{ type: "pending-rejected", id: "known", wasPresent: true }]);
+        });
+
+        it("ProviderWaiting before any event (lastEventMs null) is a no-op", () => {
+            const fresh = mk();
+            expect(fresh.lastEventMs).toBeNull();
+            const r = update(fresh, { type: "ProviderWaiting", reason: "rate_limited", retryAfterMs: 5000, at: 1000 });
+            expect(r.state).toBe(fresh);
+            expect(r.events).toEqual([]);
+        });
     });
 
     describe("Purity", () => {

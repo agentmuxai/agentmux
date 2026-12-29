@@ -96,6 +96,7 @@ fn calls() -> Vec<Call> {
         c(Browser, "BrowserForward", json!({}), "forward", false),
         c(Browser, "BrowserReload", json!({}), "reload", false),
         c(Browser, "BrowserEval", json!({ "script": "1" }), "eval", true),
+        c(Browser, "BrowserWatch", json!({}), "watch", true),
         c(Browser, "BrowserFocusElement", json!({ "selector": "#a" }), "focus_element", false),
         c(Browser, "BrowserFocusInfo", json!({}), "focus_info", true),
         c(Browser, "BrowserShow", json!({ "pane": "b1" }), "Browser show", false),

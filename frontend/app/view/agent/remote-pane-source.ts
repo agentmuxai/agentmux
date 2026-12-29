@@ -20,6 +20,7 @@ import { createSignal, type Accessor } from "solid-js";
 import { onMuxEvent } from "@/app/store/mps";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { getBlockMetaKeyAtom } from "@/app/store/block-atom-cache";
+import { t } from "@/app/i18n/i18n";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { RemoteTarget } from "@/app/store/remote-pane-guard";
@@ -45,6 +46,9 @@ export interface RemotePaneRpc extends RemoteDriveRpc {
     older(target: RemoteTarget): Promise<RemotePaneLines>;
     close(blockId: string): Promise<void>;
     computers(): Promise<RemoteComputersResult>;
+    /** The other computer's name as this pane last knew it, kept with its block: empty when it never did. */
+    rememberedName(blockId: string): string;
+    rememberName(blockId: string, name: string): Promise<void>;
     /** The pane's block has no provider yet (it was opened without one): give it the one the feed named, and its format. */
     adoptProvider(blockId: string, provider: string): Promise<void>;
     onChange(target: RemoteTarget, fn: (change: RemotePaneChange) => void): () => void;
@@ -62,6 +66,10 @@ const srvRpc: RemotePaneRpc = {
     older: (t) => RpcApi.RemotePaneOlderCommand(TabRpcClient, { computer: t.computer, agent: t.agent }, { timeout: 30_000 }),
     close: (blockId) => RpcApi.RemotePaneCloseCommand(TabRpcClient, { block_id: blockId }),
     computers: () => RpcApi.RemotePaneComputersCommand(TabRpcClient),
+    rememberedName: (blockId) => getBlockMetaKeyAtom(blockId, "remote:computer_name")() ?? "",
+    rememberName: async (blockId, name) => {
+        await setBlockMeta(blockId, { "remote:computer_name": name });
+    },
     adoptProvider: async (blockId, provider) => {
         if (getBlockMetaKeyAtom(blockId, "agentProvider")()) return;
         await setBlockMeta(blockId, remoteProviderMeta(provider));
@@ -92,7 +100,7 @@ export interface RemotePaneSource {
     readonly subject: { subscribe(fn: (event: TranscriptFileEvent) => void): { unsubscribe(): void } };
     /** How the feed stands now (connecting until `open` answers), for the pane's banner. */
     readonly connection: Accessor<RemotePaneConnection>;
-    /** The other computer's name as it was paired, or its id until that is known. */
+    /** The other computer's name as it was paired, never its id: also after this computer stopped keeping it. */
     readonly hostname: Accessor<string>;
     /** Watching or driving: the person's own click turns driving on (remote-pane-drive.ts). */
     readonly drive: RemoteDrive;
@@ -134,16 +142,19 @@ async function readOlderPage(rpc: RemotePaneRpc, target: RemoteTarget, gen: stri
 }
 
 /** What the pane's banner shows: how the feed stands and the other computer's name. */
-function createBannerState(target: RemoteTarget, rpc: RemotePaneRpc) {
+function createBannerState(blockId: string, target: RemoteTarget, rpc: RemotePaneRpc) {
     const [connection, setConnection] = createSignal<RemotePaneConnection>({ state: "connecting" });
-    const [hostname, setHostname] = createSignal(target.computer);
+    const remembered = rpc.rememberedName(blockId);
+    const [hostname, setHostname] = createSignal(remembered || t("remoteBanner.unknownHost"));
     // A change heard while `open` was answered is newer than its answer.
     let heard = false;
     void rpc
         .computers()
         .then((res) => {
             const found = res.computers.find((c) => c.id === target.computer);
-            if (found?.hostname) setHostname(found.hostname);
+            if (!found?.hostname) return;
+            setHostname(found.hostname);
+            if (found.hostname !== remembered) return rpc.rememberName(blockId, found.hostname);
         })
         .catch(() => {});
     return {
@@ -180,7 +191,7 @@ function createStartOvers() {
 export function createRemotePaneSource(blockId: string, target: RemoteTarget, rpc: RemotePaneRpc = srvRpc): RemotePaneSource {
     const stream = `r:${target.computer}:${target.agent}`;
     const listeners = new Set<(change: RemotePaneChange) => void>();
-    const banner = createBannerState(target, rpc);
+    const banner = createBannerState(blockId, target, rpc);
     const drive = createRemoteDrive(target, rpc);
     const startOvers = createStartOvers();
     // Changes are heard from the start, so a snapshot that lands while `open` is answered is not missed.

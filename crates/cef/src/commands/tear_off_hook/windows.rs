@@ -9,6 +9,8 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 #[cfg(target_os = "windows")]
+use super::handover::HANDOVER;
+#[cfg(target_os = "windows")]
 use crate::state::AppState;
 
 
@@ -177,14 +179,15 @@ pub fn start_tear_off_tracking(
 /// No dragged/destination window exists — the tab is still mounted in
 /// its source workspace. Button-up over another AgentMux window emits
 /// `tabdrag:merge-direct` to it; all other outcomes emit nothing.
+/// True once the hook is in.
 #[cfg(target_os = "windows")]
-pub fn start_tab_drag_tracking(
+pub(super) fn install_tab_drag_hook(
     state: Arc<AppState>,
     source_label: String,
     tab_id: String,
     source_ws_id: String,
     is_last_tab: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     start_hook_session(HookContextSeed {
         state,
         mode: HookMode::TabDrag { is_last_tab },
@@ -196,6 +199,7 @@ pub fn start_tab_drag_tracking(
         original_tab_index: 0,
         was_pinned: false,
     })
+    .map(|()| true)
 }
 
 
@@ -444,6 +448,9 @@ unsafe extern "system" fn low_level_keyboard_proc(
                     // mouse button, which a slow host or a quick release
                     // turns into a tear-off.
                     if matches!(ctx.mode, HookMode::TabDrag { .. } | HookMode::EscapeWatch | HookMode::PaneDrag) {
+                        if matches!(ctx.mode, HookMode::TabDrag { .. }) {
+                            HANDOVER.released(&ctx.tab_id, false);
+                        }
                         crate::events::emit_event_to_window(
                             &ctx.state,
                             &ctx.source_label,
@@ -613,6 +620,32 @@ fn handle_mouse_move(cursor_x: i32, cursor_y: i32) {
     });
 }
 
+/// TabDrag mode (cross-window tab remount): the ONLY outcome this session owns is a release over another window (the
+/// source window is never a candidate): emit `tabdrag:merge-direct` and let that window strip-hit-test and move the
+/// tab. It answers whether it does (handover.rs), and the source tears the tab off only when it doesn't. Release over
+/// the source window (in-window reorder) or over nothing (a tear-off) is the source's alone.
+#[cfg(target_os = "windows")]
+fn finish_tab_drag(ctx: &HookContext, target: Option<String>, is_last_tab: bool, cursor_x: i32, cursor_y: i32) {
+    let drag = HANDOVER.released(&ctx.tab_id, target.is_some());
+    let Some(target_label) = target else {
+        return;
+    };
+    crate::events::emit_event_to_window(
+        &ctx.state,
+        &target_label,
+        "tabdrag:merge-direct",
+        &serde_json::json!({
+            "tabId": ctx.tab_id,
+            "fromWsId": ctx.source_ws_id,
+            "sourceWindowLabel": ctx.source_label,
+            "isLastTab": is_last_tab,
+            "drag": drag,
+            "cursorX": cursor_x,
+            "cursorY": cursor_y,
+        }),
+    );
+}
+
 #[cfg(target_os = "windows")]
 fn handle_button_up(cursor_x: i32, cursor_y: i32) {
     HOOK_CTX.with(|cell| {
@@ -649,31 +682,8 @@ fn handle_button_up(cursor_x: i32, cursor_y: i32) {
             "[dnd:tearoff] mouseup — finalize"
         );
 
-        // TabDrag mode (cross-window tab remount): the ONLY outcome
-        // this session owns is a release over another window — emit
-        // `tabdrag:merge-direct` and let that window strip-hit-test and
-        // move the tab. Release over the source window (in-window
-        // reorder) or over nothing (HTML5 cross-drag / standalone
-        // paths) is owned by the existing pipelines; emitting nothing
-        // here keeps them un-double-processed.
         if let HookMode::TabDrag { is_last_tab } = ctx.mode {
-            if let Some(target_label) = &candidate {
-                if target_label != &ctx.source_label {
-                    crate::events::emit_event_to_window(
-                        &ctx.state,
-                        target_label,
-                        "tabdrag:merge-direct",
-                        &serde_json::json!({
-                            "tabId": ctx.tab_id,
-                            "fromWsId": ctx.source_ws_id,
-                            "sourceWindowLabel": ctx.source_label,
-                            "isLastTab": is_last_tab,
-                            "cursorX": cursor_x,
-                            "cursorY": cursor_y,
-                        }),
-                    );
-                }
-            }
+            finish_tab_drag(ctx, candidate, is_last_tab, cursor_x, cursor_y);
             return;
         }
 

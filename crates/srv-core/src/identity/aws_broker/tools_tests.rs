@@ -78,7 +78,8 @@ fn a_tool_the_host_lacks_says_so_in_one_sentence_and_the_other_still_runs() {
     let out = tempfile::tempdir().unwrap();
     let dir = render_into(out.path(), &[secrets]).unwrap();
     let stub = std::fs::read_to_string(dir.join("bin/deploy")).unwrap();
-    assert!(stub.contains("this container has the AWS CLI only") && stub.contains("npm i -g @a5af/deploy-cli") && stub.contains("exit 127"), "{stub}");
+    let said = "echo \"deploy is not installed on the computer this container runs on, so this container has the AWS CLI only.\" >&2";
+    assert_eq!(stub, format!("#!/bin/sh\n{said}\nexit 127\n"));
     assert!(std::fs::read_to_string(dir.join("bin/secrets")).unwrap().contains("exec node"));
     // With nothing installed both are stubs, and no package folder is made.
     let empty = tempfile::tempdir().unwrap();

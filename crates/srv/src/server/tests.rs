@@ -17,11 +17,13 @@ mod listener_itest;
 mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
+mod two_people_send_tests;
 pub(crate) mod two_srv;
 mod two_srv_attachment_tests;
 mod two_srv_audit_tests;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
+mod two_srv_list_tests;
 mod two_srv_history_tests;
 mod two_srv_identity_tests;
 mod two_srv_pending_tests;
@@ -169,6 +171,7 @@ pub(crate) fn test_state() -> AppState {
         identity_store: mstore.clone(),
         work_store: mstore.clone(),
         cron_store: None,
+        jobs_are_the_hosts: false,
         filestore,
         global_transcript_store: None,
         event_bus: event_bus.clone(),
@@ -1304,7 +1307,7 @@ async fn ui_browser_navigate_surfaces_the_host_side_shared_target_rejection() {
 async fn ui_browser_eval_returns_host_result() {
     let state = test_state();
     let port = spawn_fake_browser_api(
-        r#"{"ok":true,"data":{"result":"hello","type":"string","exception":null}}"#,
+        r#"{"ok":true,"data":{"text":"hello","type":"string","cut":false,"frames":[]}}"#,
         "tok-abc",
     )
     .await;
@@ -1312,7 +1315,11 @@ async fn ui_browser_eval_returns_host_result() {
         port,
         token: "tok-abc".to_string(),
     });
-    let (_agent_id, auth) = signed_ui_auth(&state, "b1");
+    let (agent_id, auth) = signed_ui_auth(&state, "b1");
+    let mut pane = crate::backend::obj::Block { oid: agent_id.replacen("test-agent", "b1", 1), ..Default::default() };
+    pane.meta.insert("view".into(), serde_json::json!("browser"));
+    pane.meta.insert("browser:identity".into(), serde_json::json!("incognito:3f0c1a2b"));
+    state.mstore.insert(&mut pane).unwrap();
     let mut body = auth;
     body["script"] = serde_json::json!("document.title");
     let app = build_router(state);
@@ -1330,7 +1337,7 @@ async fn ui_browser_eval_returns_host_result() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["data"]["result"], "hello");
+    assert_eq!(json["data"]["text"], "hello");
 }
 
 #[tokio::test]
@@ -5269,7 +5276,7 @@ async fn askpass_answers_only_a_live_secret_and_only_through_the_user() {
     let secret = askpass::grant(askpass::AskpassGrant {
         agent_block_id: "askpass-no-such-block".into(),
         agent: "korp".into(),
-        connection: "area54".into(),
+        connection: "atrium".into(),
         user_pane: false,
     });
     let (status, json) = post_json(

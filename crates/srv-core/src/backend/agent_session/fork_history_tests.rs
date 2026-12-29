@@ -598,3 +598,82 @@ fn a_line_a_container_wrote_with_a_made_up_host_stamp_shows_as_the_containers_in
     assert!(!lines[0].contains("\"agent\":\"vet-parent-def\""), "nothing of the made-up stamp is passed on");
     assert_eq!(runtime(&lines[1]).as_deref(), Some("host"), "the fork's own line, stamped by srv, is the host's");
 }
+
+#[test]
+fn a_fork_waits_for_the_unlock_while_the_history_key_is_out_of_reach() {
+    use crate::identity::linux_keyring::fake;
+    let gfs = FileStore::open_in_memory().unwrap();
+    let data = parent_with(&gfs, "sess-b");
+    let (parent, fork) = (agent_current_zone(PARENT), agent_current_zone(FORK));
+
+    fake::set_locked(true);
+    let last = copy_parent_history(&gfs, PARENT, FORK, "sess-b", "session_id", WriterRuntime::Host);
+    let older = copy_older_session_history(&gfs, PARENT, FORK, "sess-b", "session_id", &parent, data.len() as i64, WriterRuntime::Host);
+    fake::set_locked(false);
+
+    for refused in [last, older] {
+        assert!(refused.is_err_and(|why| why.contains("Unlock it first")));
+    }
+    for file in [OUTPUT_FILE, TSIDX_FILE, SNAPSHOT_FILE, FORK_MARK_FILE] {
+        assert!(gfs.stat(&fork, file).unwrap().is_none(), "nothing is written: {file}");
+    }
+    assert!(matches!(copy_parent_history(&gfs, PARENT, FORK, "sess-b", "session_id", WriterRuntime::Host), Ok(ForkHistory::Copied { .. })));
+}
+
+#[test]
+fn the_pass_over_older_forks_leaves_a_sealed_mark_alone_while_the_history_key_is_out_of_reach() {
+    use crate::identity::linux_keyring::fake;
+    let gfs = FileStore::open_in_memory().unwrap();
+    parent_with(&gfs, "sess-b");
+    copy_parent_history(&gfs, PARENT, FORK, "sess-b", "session_id", WriterRuntime::Container).unwrap();
+    let zone = agent_current_zone(FORK);
+    let sealed = gfs.read_file(&zone, FORK_MARK_FILE).unwrap().expect("a mark");
+    // The fork has gone on since, and the pass would now say its parent ran on the host.
+    gfs.append_lines(&zone, OUTPUT_FILE, b"{\"type\":\"user\"}\n").unwrap();
+
+    fake::set_locked(true);
+    let wrote_locked = seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host);
+    fake::set_locked(false);
+
+    assert!(!wrote_locked);
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap(), Some(sealed.clone()), "as it was");
+    assert!(!seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host), "after the unlock it is still sealed");
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap(), Some(sealed));
+}
+
+#[test]
+fn the_pass_over_older_forks_writes_nothing_while_the_history_key_is_out_of_reach() {
+    use crate::identity::linux_keyring::fake;
+    let gfs = FileStore::open_in_memory().unwrap();
+    let data = parent_with(&gfs, "sess-b");
+    let zone = agent_current_zone(FORK);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::new(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &data).unwrap();
+    // A mark from before marks were signed.
+    let older: &[u8] = br#"{"from":"parent-def"}"#;
+    write_zone_file(&gfs, &zone, FORK_MARK_FILE, older).unwrap();
+
+    fake::set_locked(true);
+    let wrote_locked = seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host);
+    fake::set_locked(false);
+
+    assert!(!wrote_locked);
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap().as_deref(), Some(older), "as it was");
+    assert!(seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host), "signed after the unlock");
+    assert!(fork_history_cover(&gfs, &zone).is_some());
+}
+
+#[test]
+fn the_pass_over_older_forks_leaves_a_mark_signed_with_another_key_alone() {
+    let gfs = FileStore::open_in_memory().unwrap();
+    let data = parent_with(&gfs, "sess-b");
+    let zone = agent_current_zone(FORK);
+    gfs.make_file(&zone, OUTPUT_FILE, FileMeta::new(), FileOpts::default()).unwrap();
+    gfs.write_file(&zone, OUTPUT_FILE, &data).unwrap();
+    let other: &[u8] = br#"{"from":"parent-def","runtime":"container","upto":7,"sig":"00ff"}"#;
+    write_zone_file(&gfs, &zone, FORK_MARK_FILE, other).unwrap();
+
+    assert!(!seal_existing_fork(&gfs, FORK, PARENT, WriterRuntime::Host));
+    assert_eq!(gfs.read_file(&zone, FORK_MARK_FILE).unwrap().as_deref(), Some(other), "as it was");
+    assert!(fork_history_cover(&gfs, &zone).is_none(), "and it proves nothing");
+}

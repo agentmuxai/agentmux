@@ -96,7 +96,7 @@ pub(crate) fn global_memory_write_inner(
         before_write(&bundle.id)?;
     }
     state.id_store
-        .bundle_upsert_with_version(&bundle, agent_id, written_by_uid, source, source_detail)
+        .bundle_upsert_with_version_based(&bundle, agent_id, written_by_uid, source, source_detail, None)
         .map_err(|e| format!("globalmemory.write: {e}"))?;
 
     // New entries sort LAST, matching Memory → Global's own "+ New section"
@@ -216,9 +216,11 @@ pub(crate) fn removed_global_entries(store: &Store) -> Result<Vec<crate::backend
     for b in bundles {
         // The query selected on the newest version being a removal, so there is one.
         let Some(v) = store.bundle_version_latest(&b.id).map_err(|e| format!("removed Global Memory entries: {e}"))? else { continue };
+        // The name it had: a deleted entry's row holds another, which leaves its own free.
+        let held = store.bundle_version_get(&v.id).map_err(|e| format!("removed Global Memory entries: {e}"))?;
         out.push(crate::backend::rpc_types::GlobalMemoryRemovedEntry {
             id: b.id,
-            name: b.name,
+            name: held.map_or(b.name, |full| full.name),
             version_id: v.id,
             removed_at: v.created_at,
             removed_by: v.written_by,
@@ -562,6 +564,18 @@ pub(crate) fn bundle_version_diff(
     diff
 }
 
+/// Why a save over `id` is refused, in words for the person: the entry was deleted while they edited it. Only a restore, or a
+/// newer write from another machine, brings a deleted entry back; saved over, it would come back without anyone asking for it.
+pub(crate) fn deleted_since(store: &Store, id: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
+    Ok(store.bundle_is_deleted(id)?.then(|| crate::backend::storage::error::StoreError::Deleted.to_string()))
+}
+
+/// Why `id` can't have `name` back, in words for the person: names are unique, and another entry has it by now.
+pub(crate) fn name_taken(store: &Store, id: &str, name: &str) -> Result<Option<String>, crate::backend::storage::error::StoreError> {
+    let holder = store.bundle_get_by_name(name)?.filter(|b| b.id != id);
+    Ok(holder.map(|_| format!("Another entry or instruction set is named \"{name}\". Rename it, then try again.")))
+}
+
 /// Restores a Global Memory entry's live `name`/`instructions` to a prior
 /// recorded version — same "revert never rewrites history, it records a new
 /// version" semantics as `memory_revert_impl` (`source: "revert"`, chained
@@ -593,6 +607,9 @@ pub(crate) fn global_memory_revert_impl(
 
     // A removed entry comes back as Global Memory, last in the order.
     let restoring = !bundle.is_global;
+    if let Some(taken) = name_taken(&state.id_store, id, &target.name).map_err(|e| format!("globalmemory.revert: {e}"))? {
+        return Err(ApiError::conflict(taken));
+    }
     bundle.is_global = true;
     bundle.name = target.name.clone();
     bundle.instructions = target.instructions.clone();

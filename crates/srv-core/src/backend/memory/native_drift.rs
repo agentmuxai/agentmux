@@ -911,34 +911,7 @@ mod tests {
 mod ownership_tests {
     use super::*;
     use crate::backend::memory::native_files::memory_dir_for_agent_by_id;
-    use std::sync::Mutex;
-
-    #[derive(Clone, Default)]
-    struct Capture(Arc<Mutex<Vec<u8>>>);
-    impl std::io::Write for Capture {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
-        type Writer = Capture;
-        fn make_writer(&'a self) -> Capture {
-            self.clone()
-        }
-    }
-
-    /// Runs `f` and returns everything it logged, at every level.
-    fn logged(f: impl FnOnce()) -> String {
-        let out = Capture::default();
-        let subscriber = tracing_subscriber::fmt().with_writer(out.clone()).with_max_level(tracing::Level::TRACE).finish();
-        tracing::subscriber::with_default(subscriber, f);
-        let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
-        text
-    }
+    use crate::test_support::captured_log;
 
     /// One roster agent with a memory file already on disk and in the shared store's history, as the
     /// channel that runs it left them.
@@ -1005,7 +978,7 @@ mod ownership_tests {
         let (broker, client) = crate::test_support::broker_recording("agent:memory:changed:roster-b");
         let owned: OwnedAgents = Arc::new(HashSet::new);
         let pool = FsWatchPool::new();
-        let text = logged(|| {
+        let text = captured_log(|| {
             let targets = owned_targets(&mstore, &owned);
             assert!(targets.is_empty(), "no agent runs here, so no folder is looked at");
             let mut watch = DeletionWatch::default();
@@ -1063,7 +1036,7 @@ mod ownership_tests {
         let history = || id_store.agent_native_memory_version_list("was-mine", "notes.md").unwrap().len();
 
         let stopped: OwnedAgents = Arc::new(HashSet::new);
-        let text = logged(|| handle_fs_event(&event, &dir_to_agent, &stopped, &id_store, &broker));
+        let text = captured_log(|| handle_fs_event(&event, &dir_to_agent, &stopped, &id_store, &broker));
         assert_eq!(history(), 1, "nothing is recorded for it");
         assert!(client.received_events().is_empty() && text.is_empty(), "nothing is announced or logged: {text}");
 
@@ -1086,7 +1059,7 @@ mod ownership_tests {
         let owned: OwnedAgents = Arc::new(|| HashSet::from(["mine".to_string()]));
         let (broker, client) = crate::test_support::broker_recording("agent:memory:changed:mine");
         let mut watch = DeletionWatch::default();
-        let text = logged(|| {
+        let text = captured_log(|| {
             reconciliation_sweep_once(&owned_targets(&mstore, &owned), &id_store, &broker, &mut watch);
             reconciliation_sweep_once(&owned_targets(&mstore, &owned), &id_store, &broker, &mut watch);
         });
@@ -1095,7 +1068,7 @@ mod ownership_tests {
 
         // A file this process has seen and that is then removed is reported, once.
         std::fs::remove_file(dir.join("kept.md")).unwrap();
-        let text = logged(|| {
+        let text = captured_log(|| {
             for _ in 0..3 {
                 reconciliation_sweep_once(&owned_targets(&mstore, &owned), &id_store, &broker, &mut watch);
             }

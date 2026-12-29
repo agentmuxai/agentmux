@@ -673,11 +673,9 @@ pub fn find_candidates<'a>(nodes: &'a [Value], q: &ElementQuery) -> Vec<&'a Valu
     nodes.iter().filter(|n| n.get("nodeId").and_then(Value::as_str).is_some_and(|id| ids.contains(id))).collect()
 }
 
-/// The element a `scope` given by role and name narrows a snapshot to: the
-/// first match, as `find` would list it.
-pub fn first_match(nodes: &[Value], q: &ElementQuery) -> Option<i64> {
-    find_candidates(nodes, q).into_iter().find_map(|n| n.get("backendDOMNodeId").and_then(|v| v.as_i64()))
-}
+#[path = "snapshot_scope.rs"]
+mod scope;
+pub use scope::first_match;
 
 /// `find`'s answer: the matching lines, the references on them, and how
 /// many matched in all.

@@ -164,6 +164,10 @@ async fn a_process_with_nothing_that_shows_who_started_it_is_unknown() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn an_agents_environment_is_told_where_its_tree_is_a_control_group() {
+    // It moves the whole program into a control group of its own.
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
     crate::backend::process_tracker::cgroup_linux::init().await;
     let (state, registry) = (test_state(), AgentProcessRegistry::new(None));
     add_block(&state, "cp-pane-8", "tab:t", Some("lazo"));

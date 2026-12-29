@@ -34,6 +34,11 @@ pub(in crate::server) async fn handle_reactive_register(
     if let Some(refusal) = crate::server::pane_binding::register_refusal(&state, caller.as_deref(), &req.block_id, uid.as_deref(), &sent_name, &req.agent_id).await {
         return refusal;
     }
+    // Not an agent of this computer: registered, it would be announced to the others as one of its own, and a
+    // message for that name would be sent to the view.
+    if shows_another_computers_agent(&state, &req.block_id) {
+        return Json(json!({ "success": true, "registered": false })).into_response();
+    }
     if let Some(refusal) = live_in_another_instance(&state, &req, uid.as_deref()).await {
         return refusal;
     }
@@ -56,6 +61,12 @@ pub(in crate::server) async fn handle_reactive_register(
         )
             .into_response(),
     }
+}
+
+/// Whether the pane `block_id` is a view of an agent that runs on another computer (a remote pane).
+fn shows_another_computers_agent(state: &AppState, block_id: &str) -> bool {
+    let block = state.mstore.get::<crate::backend::obj::Block>(block_id).ok().flatten();
+    block.is_some_and(|block| !crate::backend::obj::meta_get_string(&block.meta, "remote:computer", "").is_empty())
 }
 
 /// Identity M2 (spec §4.4.1 row 3): a presence signal keyed by block. The sent name, as its
@@ -93,7 +104,8 @@ async fn live_in_another_instance(state: &AppState, req: &RegisterRequest, uid: 
         agent_id = %req.agent_id,
         block_id = %req.block_id,
         uid,
-        "reactive register refused: agent is live in another AgentMux instance on this host"
+        why = %refusal,
+        "reactive register refused: the agent may not run here now"
     );
     Some((StatusCode::CONFLICT, Json(json!({ "success": false, "error": refusal }))).into_response())
 }
@@ -151,7 +163,8 @@ fn watch_subagents(state: &AppState, req: &RegisterRequest) {
     // SPEC_SUBAGENT_WATCHER_IDENTITY_BOUND_CONFIG_DIR_2026_08_22.md).
     let bound_dir = bound_dir_now();
     crate::identity::foreign_dir::heal_block_config_dir_env(&state.mstore, block.as_ref(), bound_dir.as_deref());
-    let Some(config_dir) = subagent_watcher::resolve_claude_config_dir(meta(), &req.agent_id, bound_dir) else { return };
+    let run_dir = |bound| subagent_watcher::resolve_run_config_dir(&state.mstore, &req.block_id, meta(), &req.agent_id, bound);
+    let Some(config_dir) = run_dir(bound_dir) else { return };
     state.subagent_watcher.watch_agent(&req.agent_id, &req.block_id, config_dir.clone());
 
     // Re-resolve now that the watch is installed (#2980): an `agent_identity_link`
@@ -161,7 +174,7 @@ fn watch_subagents(state: &AppState, req: &RegisterRequest) {
     // is a no-op when nothing changed. Here, not in `watch_agent`, because this is the
     // one site that derives `config_dir` from identity binding (baking it into
     // `watch_agent` broke its other callers).
-    if let Some(fresh_dir) = subagent_watcher::resolve_claude_config_dir(meta(), &req.agent_id, bound_dir_now()) {
+    if let Some(fresh_dir) = run_dir(bound_dir_now()) {
         state.subagent_watcher.recheck_config_dir(&req.agent_id, fresh_dir);
     }
 

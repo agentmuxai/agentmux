@@ -726,12 +726,12 @@ mod tests {
 
     #[test]
     fn the_queued_answer_carries_the_hint_fields_and_the_declared_window() {
-        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Area54/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
+        let v = queued_answer("inj-w-1".into(), Some(false), vec!["Atrium/stable (Microsoft Store, no agents)".into()], Some(1800), 7);
         assert_eq!(v["success"], true);
         assert_eq!(v["request_id"], "inj-w-1");
         assert_eq!(v["target_in_account"], false);
         assert_eq!(v["delivery_ttl_seconds"], 1800);
-        assert_eq!(v["lan_peers"][0], "Area54/stable (Microsoft Store, no agents)");
+        assert_eq!(v["lan_peers"][0], "Atrium/stable (Microsoft Store, no agents)");
         // An older relay that doesn't say leaves the field out; the peers list is always there.
         let v = queued_answer("inj-w-2".into(), None, vec![], None, 7);
         assert!(v.get("target_in_account").is_none());

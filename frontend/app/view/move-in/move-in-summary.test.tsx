@@ -20,7 +20,7 @@ import { MoveInSummary, summarizeMemory, type SummaryMemoryJob, type SummaryProp
 
 function props(over: Partial<SummaryProps> = {}): SummaryProps {
     return {
-        domains: [{ id: "d-1", name: "Site", sessions: 3, isPrivate: false }],
+        domains: [{ id: "d-1", name: "Site", sessions: 3, isPrivate: false, isSkipped: false }],
         agents: [
             { proposedId: "a-1", definitionId: "def-1", name: "Webby", domainName: "Site", sessions: 2, tabId: "tab-1" },
         ],
@@ -97,6 +97,23 @@ describe("MoveInSummary", () => {
     it("says a held pass is held, not refused", () => {
         render(() => <MoveInSummary {...props({ memory: { ran: 0, refused: 0, held: 1, waiting: 1, costUsd: null } })} />);
         expect(screen.getByText("0 memory passes ran · 0 refused · 1 held · 1 waiting")).toBeTruthy();
+    });
+
+    it("marks a private domain and a skipped one, so a held pass's row can be matched to it", () => {
+        render(() => (
+            <MoveInSummary
+                {...props({
+                    domains: [
+                        { id: "d-1", name: "Site", sessions: 3, isPrivate: true, isSkipped: false },
+                        { id: "d-2", name: "Garden", sessions: 2, isPrivate: false, isSkipped: true },
+                    ],
+                })}
+            />
+        ));
+        const row = (name: string) => screen.getByText(name, { selector: ".move-in-summary__strong" }).closest("li")!;
+        expect(row("Site").textContent).toContain("Private");
+        expect(row("Site").textContent).not.toContain("Skipped");
+        expect(row("Garden").textContent).toContain("Skipped");
     });
 
     it("shows the domains, agents, memory passes and cost, and the three next actions act", () => {

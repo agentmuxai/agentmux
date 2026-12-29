@@ -23,7 +23,7 @@
  *
  * Whether the pane is visible doesn't matter: a question in a background pane
  * tab or window tab is answered on time, so a pending question never stalls
- * work (docs/analysis/RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17.md).
+ * work (RCA_QUESTION_TIMEOUT_DOES_NOT_FIRE_IN_HIDDEN_PANES_2026_10_17).
  *
  * docs/specs/SPEC_SWARM_QUESTION_STATE_AND_QUESTION_TIMEOUT_ACTIVITY_2026_10_02.md §2, §4.
  */

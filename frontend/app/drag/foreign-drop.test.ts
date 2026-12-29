@@ -76,6 +76,27 @@ describe("acceptWindowTabsFromOtherWindows", () => {
         expect(claim).toHaveBeenCalledWith("main");
     });
 
+    // Chromium asks with `dragenter` alone when the pointer comes onto another element, and a release right then goes by
+    // that answer: on the border between two tabs it is the last thing the page was asked.
+    it("accepts it on the move from one tab to the next as well, and only on the strip", () => {
+        dispose = acceptWindowTabsFromOtherWindows("main", target);
+        const enter = dragEvent("dragenter");
+        window.dispatchEvent(enter);
+        expect(enter.defaultPrevented).toBe(true);
+        expect(enter.dataTransfer.dropEffect).toBe("move");
+
+        onStrip = false;
+        const off = dragEvent("dragenter");
+        window.dispatchEvent(off);
+        expect(off.defaultPrevented).toBe(false);
+
+        onStrip = true;
+        dispose();
+        const after = dragEvent("dragenter");
+        window.dispatchEvent(after);
+        expect(after.defaultPrevented).toBe(false);
+    });
+
     // As in Chrome, only the tab strip merges: anywhere else the tab tears off.
     it("doesn't accept a drop off the tab strip", () => {
         onStrip = false;

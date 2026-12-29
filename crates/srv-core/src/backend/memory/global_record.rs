@@ -336,7 +336,8 @@ fn missing_from(fs: &FileStore, store: &Store, zone: &str) -> Result<(String, Ve
         if h.sha256.is_none() || h.is_system {
             continue;
         }
-        if live(store.bundle_get(&id))?.is_some_and(|b| b.is_global) {
+        // One deleted here is not offered: an import is no restore.
+        if live(store.bundle_get(&id))?.is_some_and(|b| b.is_global) || live(store.bundle_is_deleted(&id))? {
             continue;
         }
         out.push((id, h.clone()));

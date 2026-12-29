@@ -16,7 +16,7 @@ type Case = { text: string; expect: string[] };
 const POSITIVES: Case[] = [
     { text: "I asked Opaz to send the #58373 audit table as an attachment.", expect: ["agent:Opaz", "task:#58373"] },
     { text: "Camper's deep-links spec is #48247's dependency; Posa has the Windows side.", expect: ["agent:Camper", "task:#48247", "agent:Posa"] },
-    { text: "PR 7940 fixes #48175, waiting on Clare@starpower.", expect: ["pull:PR 7940", "task:#48175", "agent:Clare@starpower"] },
+    { text: "PR 7940 fixes #48175, waiting on Clare@stockroom.", expect: ["pull:PR 7940", "task:#48175", "agent:Clare@stockroom"] },
     { text: "Done: https://example.com/docs/page. Next is task 47448.", expect: ["address:https://example.com/docs/page", "task:task 47448"] },
     { text: "Reported to AgentY and Naki-2 (see agentmux://task/48175).", expect: ["agent:AgentY", "agent:Naki-2", "task:agentmux://task/48175"] },
     { text: "Merged PR #7940, and agentmuxai/agentmux-cloud#33 is next.", expect: ["pull:PR #7940", "pull:agentmuxai/agentmux-cloud#33"] },

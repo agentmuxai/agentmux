@@ -43,6 +43,8 @@ pub(super) struct EchoTrust<'a> {
     pub reagent_verified: Option<bool>,
     pub lan_verified: Option<bool>,
     pub channel_verified: Option<bool>,
+    /// The paired person whose agent the message went to, when it is another person's.
+    pub person: Option<&'a crate::backend::reactive::types::LanPerson>,
 }
 
 impl<'a> EchoTrust<'a> {
@@ -55,6 +57,7 @@ impl<'a> EchoTrust<'a> {
             reagent_verified: req.reagent_verified,
             lan_verified: req.lan_verified,
             channel_verified: req.channel_verified,
+            person: None,
         }
     }
 }
@@ -120,6 +123,7 @@ pub(super) fn echo_jekt_to_sender_with_files(
         reagent_verified,
         lan_verified,
         channel_verified,
+        person,
     } = trust;
     let Some(src) = source_agent.filter(|s| !s.is_empty()) else {
         return;
@@ -140,6 +144,7 @@ pub(super) fn echo_jekt_to_sender_with_files(
         effective_tier: effective_tier.unwrap_or("coord"),
         delivery_tier,
         sig_verified,
+        person,
         // reagentx P1 on PR #2623: these used to be hardcoded `None, None`
         // ("sender-echo is inherently host-tier, so WAN/LAN verification is
         // meaningless here") — true for TRUST/SIG rendering alone, but as of
@@ -204,6 +209,7 @@ mod tests {
             reagent_verified: None,
             lan_verified: None,
             channel_verified: None,
+            person: None,
         };
 
         echo_jekt_to_sender(&state, Some("echo-sender"), "echo-target", "hello", "m-1", Some("coord"), Some(false), trust, "normal");

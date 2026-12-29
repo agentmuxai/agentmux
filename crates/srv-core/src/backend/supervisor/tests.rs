@@ -1149,7 +1149,7 @@ fn the_prompt_names_waiting_and_shows_the_tasks_only_when_there_are_some() {
     let plain = build_prompt(SupervisorMode::Steady, "[assistant] hi", 0, 5);
     assert!(plain.contains("blocked, waiting"));
     assert!(!plain.contains("kanban_tasks"));
-    let turn = judge::Turn { mode: SupervisorMode::Steady, digest: "[assistant] hi", continuations: 0, limit: 5, tasks: "- #1 Fix it", stuck: "" };
+    let turn = judge::Turn { mode: SupervisorMode::Steady, digest: "[assistant] hi", continuations: 0, limit: 5, tasks: "- #1 Fix it", stuck: "", aims: Default::default() };
     let with = judge::build_prompt_for(&turn);
     assert!(with.contains("<kanban_tasks>\n- #1 Fix it\n</kanban_tasks>"), "{with}");
     assert!(with.find("<kanban_tasks>").unwrap() < with.find("<agent_conversation>").unwrap());
@@ -1269,7 +1269,7 @@ fn the_stuck_settings_default_to_the_specs_thresholds_and_zero_turns_the_monitor
 
 #[test]
 fn a_stuck_turn_is_shown_to_the_judge_under_its_own_label() {
-    let turn = judge::Turn { mode: SupervisorMode::Drive, digest: "[assistant] building", continuations: 0, limit: 15, tasks: "", stuck: "no output for 22 min" };
+    let turn = judge::Turn { mode: SupervisorMode::Drive, digest: "[assistant] building", continuations: 0, limit: 15, tasks: "", stuck: "no output for 22 min", aims: Default::default() };
     let prompt = judge::build_prompt_for(&turn);
     assert!(prompt.contains("<what_is_wrong>\nno output for 22 min\n</what_is_wrong>"), "{prompt}");
     assert!(prompt.contains("not a finished turn") && prompt.contains("Say waiting when"));

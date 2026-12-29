@@ -44,7 +44,7 @@ pub struct CommandAgentStopApiData {
     pub block_id: String,
     #[ts(optional)]
     pub signal: Option<String>,
-    /// Also stop the agent's `run_in_background` tasks? Absent: the user's
+    /// Also stop everything the agent left running? Absent: the user's
     /// `agent:stopkeepsbackground` setting (default keep).
     #[serde(default)]
     #[ts(optional)]
@@ -841,6 +841,11 @@ pub struct CommandSetAgentContentData {
     pub agent_id: String,
     pub content_type: String,
     pub content: String,
+    /// A default the app gives on its own, not someone's choice: added to the agent's shared definition only where it
+    /// has none of this type, with nothing else in it touched. The answer holds the content in force.
+    #[serde(default)]
+    #[ts(optional)]
+    pub only_if_missing: Option<bool>,
 }
 
 /// Input for undoagentendpoint
@@ -1085,6 +1090,12 @@ pub struct CommandForkAgentDefinitionData {
     #[serde(default)]
     #[ts(optional)]
     pub provider: Option<String>,
+    /// Set when the fork is to carry its source's conversation, so its history is copied into it afterwards
+    /// (`copyforkhistory`). That copy needs the history key: while a locked keyring keeps it, the fork is refused
+    /// before anything is made.
+    #[serde(default)]
+    #[ts(optional)]
+    pub carries_history: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ts_rs::TS)]

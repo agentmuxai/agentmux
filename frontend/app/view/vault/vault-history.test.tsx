@@ -21,7 +21,7 @@ const row = (over: Partial<VaultActivity>): VaultActivity => ({
     seq: 1,
     version: 1,
     actor_kind: "person",
-    host: "narko",
+    host: "niche",
     reason: "",
     refs: [],
     is_use: false,

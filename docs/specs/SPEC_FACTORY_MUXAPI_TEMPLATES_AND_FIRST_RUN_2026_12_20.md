@@ -94,7 +94,7 @@ checks the factory's own gates on top.
 ### 1.4 Watch: `watch` and `unwatch`
 
 An agent registers interest once instead of polling: `watch` (`board`, `on`: any of `over_limit`, `age_limit`,
-`gate_failed`, `gate_waiting_over` with an optional `minutes`, `wake`: bool). srv emits mux events
+`gate_failed`, `gate_waiting_over` with an optional `minutes`, `task_failed`, `wake`: bool). srv emits mux events
 (`factory:limit`, `factory:gate`; added to the events catalogue and `scripts/gen-mux-events.mjs`) when a stage
 crosses a limit or a gate record turns `failed`. Delivery to the watcher is an `[AgentMux]` note, coalesced:
 

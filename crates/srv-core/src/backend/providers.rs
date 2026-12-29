@@ -850,6 +850,11 @@ pub fn live_setting_str(key: &str) -> Option<String> {
     (!value.is_empty()).then_some(value)
 }
 
+/// A numeric setting now.
+pub fn live_setting_u64(key: &str) -> Option<u64> {
+    CONFIG.get()?.extra_u64(key)
+}
+
 /// `cli:usepath`: the ids of the providers whose CLI is the person's own copy on
 /// PATH, not AgentMux's (SPEC_ISOLATED_INSTALL_FOR_NON_NPM_CLIS_2026_11_05.md §3).
 pub const SETTING_USE_PATH: &str = "cli:usepath";

@@ -16,7 +16,7 @@ fn receipt_request(req: &InjectionRequest, line: String) -> Option<InjectionRequ
         crate::backend::reactive::types::LanOrigin::Install(id) => id.as_str(),
         _ => "",
     };
-    Some(jekt_receipts::request_to(&req.target_agent, sender, install, line))
+    Some(jekt_receipts::request_to(req.target_for_sender(), sender, install, line))
 }
 
 /// Whether `req` was delivered here and its signed envelope asked for a receipt: the receipt it is owed.
@@ -114,5 +114,20 @@ mod tests {
         let mut unsourced = arrived("lan", true, "hello");
         unsourced.source_agent = None;
         assert!(receipt_request(&unsourced, "line".into()).is_none());
+    }
+
+    #[test]
+    fn another_persons_receipt_names_my_agent_as_they_wrote_it_never_by_its_id() {
+        let other = crate::backend::reactive::types::LanPerson {
+            id: "loc:person".into(),
+            name: "Bea".into(),
+            handle: "bea".into(),
+            relation: crate::backend::message_origin::OriginRelation::Other,
+            paired: true,
+        };
+        let id = uuid::Uuid::new_v4().to_string();
+        let req = InjectionRequest { target_agent: id, marker_target: Some("jack-target".into()), lan_person: Some(other), ..arrived("lan", true, "hello") };
+        assert_eq!(receipt_request(&req, "line".into()).unwrap().source_agent.as_deref(), Some("jack-target"));
+        assert_eq!(jekt_receipts::Owed::of(&req).unwrap().from, "jack-target");
     }
 }

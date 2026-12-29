@@ -961,6 +961,87 @@ describe("agent-pane-state reducer", () => {
             // Pinned so a sneaky bump can't slip in unreviewed.
             expect(SUBMIT_TIMEOUT_MS).toBe(30_000);
         });
+
+        it("TurnEnd with failed: true ends in Done.errored while a normal TurnEnd ends in Done.completed", () => {
+            const s0 = ready(100);
+            const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
+            const failed = update(s1, { type: "TurnEnd", stats: {}, failed: true }, 200);
+            expect(failed.state.turnPhase).toEqual({ kind: "Done", outcome: "errored", finishedAt: 200 });
+            expect(failed.events).toContainEqual(expect.objectContaining({ type: "turn-ended", outcome: "errored" }));
+
+            const ok = update(s1, { type: "TurnEnd", stats: {} }, 200);
+            expect(ok.state.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 200 });
+        });
+
+        it("busy retry sequence: inactive status, error flush, retrying marker settles Idle, resend, answer ends in Done.completed", () => {
+            const s0 = ready(100);
+            const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
+            const running = update(s1, { type: "StreamSubscribe", at: 115 }).state;
+            expect(running.turnPhase.kind).toBe("Streaming");
+            // Real srv order: on_prompt_resolved publishes turn_active: false before append_line writes the error line.
+            const afterInactive = update(running, { type: "ReconcileTurnActive", active: false, at: 120 }).state;
+            expect(afterInactive.turnPhase).toEqual({ kind: "Idle" });
+            // The error line then flushes and re-promotes Idle -> Streaming.
+            const afterErrFlush = update(afterInactive, { type: "StreamFlushObserved", addedCount: 1, at: 125 }).state;
+            expect(afterErrFlush.turnPhase.kind).toBe("Streaming");
+            // srv's `retrying` marker (`attempt_end` with settleIdle) flushes and settles back to Idle (not Failed, not Working).
+            const waiting = update(afterErrFlush, { type: "ReconcileTurnActive", active: false, at: 130 }).state;
+            expect(waiting.turnPhase).toEqual({ kind: "Idle" });
+            expect(waiting.sessionStats).toBeNull();
+            // srv resends after the wait: turn becomes active again (working).
+            const resending = update(waiting, { type: "ReconcileTurnActive", active: true, at: 200 }).state;
+            expect(resending.turnPhase.kind).toBe("Streaming");
+            // Resent prompt answers and ends normally.
+            const answered = update(resending, { type: "StreamFlushObserved", addedCount: 1, at: 250 }).state;
+            const done = update(answered, { type: "TurnEnd", stats: {} }, 300).state;
+            expect(done.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 300 });
+            expect(done.sessionStats).toEqual({});
+        });
+
+        it("queued next prompt after an old turn error: stays working during the new turn and ends in Done.completed", () => {
+            const mkLedger = (turnId: number, active: boolean) => ({
+                turnId,
+                seq: 1,
+                origin: null,
+                trigger: null,
+                absorbed: [],
+                startedAtMs: 100,
+                passes: 1,
+                active,
+                inputs: 1,
+                countedPasses: 0,
+                outputTokens: 0,
+                costUsd: 0,
+                steps: 0,
+                durationApiMs: 0,
+                lastPassEndedAtMs: null,
+                settleUntilMs: null,
+                endedAtMs: null,
+                end: null,
+            });
+            const s0 = ready(100);
+            const s1 = update(s0, { type: "TurnStart", at: 110 }).state;
+            const t1 = update(s1, { type: "TurnObserved", ledger: mkLedger(1, true) }, 115).state;
+            // Old turn errored while a queued prompt flushed immediately: srv starts turn 2, writes the old error text
+            // without TURN_ENDED_BY_ERROR, and publishes no AgentFailed for turn 1.
+            const t2 = update(t1, { type: "TurnObserved", ledger: mkLedger(2, true) }, 120).state;
+            const errText = update(t2, { type: "StreamFlushObserved", addedCount: 1, at: 125 }).state;
+            expect(errText.turnPhase.kind).toBe("Streaming");
+            expect(isWorking(errText)).toBe(true);
+            // New turn streams its answer and finishes cleanly.
+            const reply = update(errText, { type: "StreamFlushObserved", addedCount: 1, at: 150 }).state;
+            expect(reply.turnPhase.kind).toBe("Streaming");
+            const done = update(reply, { type: "TurnEnd", stats: {} }, 200).state;
+            expect(done.turnPhase).toEqual({ kind: "Done", outcome: "completed", finishedAt: 200 });
+
+            // By contrast, a late failed TurnEnd arriving after turn 2 is already active would trap the new turn in
+            // Done.errored (new output does not revive errored), which is why srv suppresses TURN_ENDED_BY_ERROR when
+            // the queued next prompt is already in flight.
+            const lateEnd = update(t2, { type: "TurnEnd", stats: null, failed: true }, 125).state;
+            expect(lateEnd.turnPhase).toEqual({ kind: "Done", outcome: "errored", finishedAt: 125 });
+            const stuckOnOutput = update(lateEnd, { type: "StreamFlushObserved", addedCount: 1, at: 150 }).state;
+            expect(stuckOnOutput.turnPhase).toEqual({ kind: "Done", outcome: "errored", finishedAt: 125 });
+        });
     });
 
     // ─────────────────────────────────────────────────────────────────
@@ -974,7 +1055,7 @@ describe("agent-pane-state reducer", () => {
     // to live here was dead code — the reducer emitted
     // `schedule-stream-watchdog` but no dispatcher ever consumed it, so
     // `StreamStalled` never fired in production. It was removed; see
-    // docs/analysis/ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.md.
+    // ANALYSIS_DEAD_STREAM_STALLED_WATCHDOG_2026_06_18.
     // ─────────────────────────────────────────────────────────────────
     describe("Stream resume after reconnect (re-enter Streaming)", () => {
 

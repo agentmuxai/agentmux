@@ -1035,7 +1035,7 @@ unsafe extern "system" fn win_event_callback(
     // Phase B.9.1 diagnostic, now trace-level: it fires for every
     // position change of every window in the process, on the CEF UI
     // thread, and at INFO it formatted a log line for each frame of a
-    // window drag (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md §3.4).
+    // window drag (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06 §3.4).
     tracing::trace!(
         target: "wrr",
         "[wrr] callback event=0x{:x} hwnd={:#x}",

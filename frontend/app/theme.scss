@@ -131,6 +131,14 @@
     --markdown-fixed-font-size: 12px;
     --error-color: rgb(229, 77, 46);
     --warning-color: rgb(224, 185, 86);
+    // The mark on the message a jump goes to: the same yellow in every theme, so not --warning-color, which each
+    // theme recolours. No theme overrides it. Light pages alone outline the yellow: the edge is a dark line on each
+    // side of it, and the outline is the width of the outer one. A pane with a backdrop sets both from its own page
+    // (backdrop/scope.ts).
+    --jump-mark-color: rgb(224, 185, 86);
+    --jump-mark-edge-pale: rgba(0, 0, 0, 0.55);
+    --jump-mark-edge: transparent;
+    --jump-mark-outline: 0px;
     --success-color: rgb(78, 154, 6);
     // Fourth semantic tone — used by the Swarm pane's Cron bucket
     // (SPEC_SWARM_LONG_RUNNING_PROCESS_ROWS_2026_07_20 Phase 2) to stay
@@ -190,7 +198,7 @@
 
     --tab-green: rgb(88, 193, 66);
 
-    // ─── Phantom-token fixes (ANALYSIS_THEME_SYSTEM_LIGHT_THEME_AND_DEPTH_GAPS_2026_07_07.md §2b) ───
+    // ─── Phantom-token fixes (ANALYSIS_THEME_SYSTEM_LIGHT_THEME_AND_DEPTH_GAPS_2026_07_07 §2b) ───
     // Each of these was referenced at its call site as `var(--token,
     // #fallback)` but never actually DEFINED anywhere — every consumer was
     // silently pinned to its own local fallback literal forever. That was
@@ -931,6 +939,9 @@ select optgroup {
     --model-gemini-edge: color-mix(in srgb, var(--model-gemini) 40%, var(--main-text-color));
     --model-other-edge: color-mix(in srgb, var(--model-other) 40%, var(--main-text-color));
     color-scheme: light;
+    // The jump mark's yellow is faint on a light page: a dark line on each side of it, the hue unchanged.
+    --jump-mark-edge: var(--jump-mark-edge-pale);
+    --jump-mark-outline: 1px;
     // A light page takes a lighter shadow, as VS Code's widget shadow does.
     --menu-shadow: 0 8px 24px rgba(0, 0, 0, 0.25), 0 1px 3px rgba(0, 0, 0, 0.18);
     // The attention magenta, deep enough to read on a light page (5.5:1

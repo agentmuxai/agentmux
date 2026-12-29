@@ -45,6 +45,55 @@
     visibility: hidden;
 }
 
+// The field where an address is typed for the agent's account (account-address-panel.tsx), above the strip's rows.
+.agent-composer-strip-address {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    padding-bottom: var(--space-1);
+
+    // The box sits beside its heading with an error under the box, however wide the pane: the heading, the box and the
+    // info mark are three columns of the Field, and the box is as wide as an address needs, not as the pane.
+    > .ui-field {
+        flex: 1 1 200px;
+        min-width: 0;
+        display: grid;
+        grid-template-columns: auto minmax(0, 36ch) auto;
+        // An `auto` column would otherwise stretch and take the box back to the far side.
+        justify-content: start;
+        column-gap: var(--space-3);
+
+        > .ui-field-compact-anchor,
+        .ui-field-compact-row {
+            display: grid;
+            grid-column: 1 / -1;
+            grid-template-columns: subgrid;
+            align-items: center;
+        }
+
+        .ui-field-compact-row > .ui-field-control {
+            align-items: stretch;
+        }
+
+        .ui-input {
+            width: 100%;
+            min-width: 0;
+        }
+
+        > .ui-field-error {
+            grid-column: 2 / -1;
+        }
+    }
+
+    // The buttons stay level with the box when an error makes the Field taller.
+    > :not(.ui-field) {
+        align-self: flex-start;
+        min-height: var(--ui-height);
+        margin-top: var(--space-1);
+    }
+}
+
 // Hidden copies of each slot that has a compact form, in both forms, measured to pick the forms
 // (composer-forms-probes.tsx). Inert, out of the accessibility tree and out of layout.
 .agent-composer-strip-probes {
@@ -330,8 +379,9 @@
     }
 }
 
-// The jump to the person's last message, directly left of the View eye. It is in the strip at every pane width.
-.agent-composer-strip .agent-jump-last-message {
+// The jump to the person's last message, directly left of the View eye, and to the next one, left of that. They are in the
+// strip at every pane width.
+.agent-composer-strip :is(.agent-jump-last-message, .agent-jump-next-message) {
     flex: 0 0 auto;
 }
 

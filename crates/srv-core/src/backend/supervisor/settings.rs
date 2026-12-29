@@ -22,6 +22,10 @@ pub const KEY_DRIVE_MINUTES: &str = "supervisor:drive:minutes";
 pub const KEY_NO_PROGRESS: &str = "supervisor:noprogress";
 /// `supervisor:quiet`: minutes an agent has been quiet after a turn before it is judged (0 judges at the turn's end).
 pub const KEY_QUIET: &str = "supervisor:quiet";
+/// `supervisor:initiatives:quiet`: minutes an agent with an initiative is idle before it is looked at (0: no idle looks);
+/// `:busy`: minutes without a look after which a busy one's next turn end gets one (0: none).
+pub const KEY_INITIATIVE_QUIET: &str = "supervisor:initiatives:quiet";
+pub const KEY_INITIATIVE_BUSY: &str = "supervisor:initiatives:busy";
 /// `supervisor:cooldown`: the least seconds between a turn's end and its judgement, doubled after each continuation.
 pub const KEY_COOLDOWN: &str = "supervisor:cooldown";
 /// `supervisor:hourly`: continuations across all panes in a rolling hour.
@@ -51,7 +55,7 @@ pub const KEY_NOTIFY_FAILED: &str = "supervisor:notify:failed";
 pub const KEY_NOTIFY_DONE: &str = "supervisor:notify:done";
 
 /// Every key the Supervisor reads, for callers that watch for a change.
-pub const KEYS: [&str; 24] = [
+pub const KEYS: [&str; 26] = [
     KEY_ENABLED,
     KEY_STEADY_CONTINUATIONS,
     KEY_STEADY_MINUTES,
@@ -69,6 +73,8 @@ pub const KEYS: [&str; 24] = [
     KEY_JUDGE_LOCAL,
     KEY_JUDGE_OTHERS,
     KEY_AUTOWORKERS,
+    KEY_INITIATIVE_QUIET,
+    KEY_INITIATIVE_BUSY,
     KEY_STUCK_MINUTES,
     KEY_STUCK_TOOL_MINUTES,
     KEY_STUCK_OVERLONG_MINUTES,
@@ -88,6 +94,8 @@ const DEFAULT_DRIVE_MINUTES: u32 = 120;
 const DEFAULT_NO_PROGRESS: u32 = 2;
 const DEFAULT_QUIET: u32 = 10;
 const DEFAULT_COOLDOWN: u32 = 30;
+const DEFAULT_INITIATIVE_QUIET: u32 = 60;
+const DEFAULT_INITIATIVE_BUSY: u32 = 180;
 const DEFAULT_HOURLY: u32 = 60;
 const DEFAULT_DAILY: u32 = 2000;
 const DEFAULT_DAILY_AGENT: u32 = 200;
@@ -136,6 +144,9 @@ pub struct SupervisorSettings {
     pub daily_agent: u32,
     /// A worker or specialist holding a Kanban task is in Steady while it holds it (when nobody set its mode).
     pub autoworkers: bool,
+    /// Minutes idle before an agent with an initiative is looked at, and without a look before a busy one is (0: never).
+    pub initiative_quiet_minutes: u32,
+    pub initiative_busy_minutes: u32,
     /// Minutes of silence that flag a running turn (0: no monitor), the same with a tool still running, and the least a turn
     /// runs to be overlong.
     pub stuck_minutes: u32,
@@ -175,6 +186,8 @@ impl Default for SupervisorSettings {
             daily: DEFAULT_DAILY,
             daily_agent: DEFAULT_DAILY_AGENT,
             autoworkers: DEFAULT_AUTOWORKERS,
+            initiative_quiet_minutes: DEFAULT_INITIATIVE_QUIET,
+            initiative_busy_minutes: DEFAULT_INITIATIVE_BUSY,
             stuck_minutes: DEFAULT_STUCK_MINUTES,
             stuck_tool_minutes: DEFAULT_STUCK_TOOL_MINUTES,
             stuck_overlong_minutes: DEFAULT_STUCK_OVERLONG_MINUTES,
@@ -229,6 +242,8 @@ impl SupervisorSettings {
             daily: number(config, KEY_DAILY, DEFAULT_DAILY, DAILY_RANGE),
             daily_agent: number(config, KEY_DAILY_AGENT, DEFAULT_DAILY_AGENT, DAILY_RANGE),
             autoworkers: config.extra_bool(KEY_AUTOWORKERS).unwrap_or(DEFAULT_AUTOWORKERS),
+            initiative_quiet_minutes: number(config, KEY_INITIATIVE_QUIET, DEFAULT_INITIATIVE_QUIET, MINUTES_RANGE),
+            initiative_busy_minutes: number(config, KEY_INITIATIVE_BUSY, DEFAULT_INITIATIVE_BUSY, MINUTES_RANGE),
             stuck_minutes: number(config, KEY_STUCK_MINUTES, DEFAULT_STUCK_MINUTES, STUCK_RANGE),
             stuck_tool_minutes: number(config, KEY_STUCK_TOOL_MINUTES, DEFAULT_STUCK_TOOL_MINUTES, STUCK_LONG_RANGE),
             stuck_overlong_minutes: number(config, KEY_STUCK_OVERLONG_MINUTES, DEFAULT_STUCK_OVERLONG_MINUTES, STUCK_LONG_RANGE),

@@ -29,12 +29,14 @@ struct Link<'a> {
     /// Answers a pull with more records than were asked for.
     pad_pull: bool,
     keys_asked: usize,
+    /// Answers a key ask with this many epochs, as a peer does after many removals.
+    many_keys: u32,
     /// Answers `hello` as a version from before the member list's rules had a number.
     older: bool,
 }
 
 fn link<'a>(asker: &Node, host: &'a mut Node) -> Link<'a> {
-    Link { asker: asker.id.clone(), host, down: false, pad_pull: false, keys_asked: 0, older: false }
+    Link { asker: asker.id.clone(), host, down: false, pad_pull: false, keys_asked: 0, many_keys: 0, older: false }
 }
 
 fn refused(e: OpError) -> CallError {
@@ -57,7 +59,12 @@ impl PeerCalls for Link<'_> {
     }
     fn keys(&mut self, req: &KeysReq) -> Result<KeysAns, CallError> {
         self.keys_asked += 1;
-        ops::keys(&self.host.ctx(), &self.asker, req).map_err(refused)
+        let mut ans = ops::keys(&self.host.ctx(), &self.asker, req).map_err(refused)?;
+        if self.many_keys > 0 {
+            ans.keys = (0..self.many_keys).map(|epoch| (epoch, "sealed-key".to_string())).collect();
+            ans.sigs = vec![String::new(); ans.keys.len()];
+        }
+        Ok(ans)
     }
     fn pull(&mut self, req: &PullReq) -> Result<PullAns, CallError> {
         let mut ans = ops::pull(&self.host.ctx(), &self.asker, req).map_err(refused)?;
@@ -144,6 +151,48 @@ fn a_backlog_longer_than_one_batch_comes_over_in_one_round() {
     assert_eq!(r.ended, Ended::Synced);
     assert_eq!(r.pulled, ops::MAX_BATCH_RECORDS * 2 + 50);
     assert_eq!(a.vector(C), b.vector(C));
+}
+
+/// Loses the computer's lock after `left` steps.
+struct Losing<'a> {
+    node: Mine<'a>,
+    left: usize,
+}
+
+impl Session for Losing<'_> {
+    fn with<R>(&mut self, f: impl FnOnce(&mut Ctx) -> R) -> Result<R, String> {
+        match self.left.checked_sub(1) {
+            Some(left) => self.left = left,
+            None => (self.node.0).active = false,
+        }
+        self.node.with(f)
+    }
+}
+
+#[test]
+fn a_round_that_loses_the_lock_takes_no_further_step() {
+    let (mut a, mut b, _) = three("kanban");
+    a.write(C, "task.1", "x");
+    let mut l = link(&b, &mut a);
+    let r = sync_collection(&mut Losing { node: Mine(&mut b), left: 1 }, &mut l, C, &NewestWins);
+    assert_eq!(r.ended, Ended::NotActive);
+    assert!(b.vector(C).is_empty(), "nothing was taken after the lock was gone");
+}
+
+#[test]
+fn a_member_that_holds_many_key_epochs_may_still_ask_for_keys() {
+    let (mut a, b, _) = three("kanban");
+    let ask = |n: u32| KeysReq { collection: C.into(), have: (0..n).collect() };
+    assert!(ops::keys(&a.ctx(), &b.id, &ask(200)).is_ok());
+    assert_eq!(ops::keys(&a.ctx(), &b.id, &ask(ops::MAX_KEY_EPOCHS as u32 + 1)).err(), Some(OpError::TooBig));
+}
+
+#[test]
+fn a_machine_that_lacks_many_key_epochs_takes_the_answer() {
+    let (mut a, mut b, _) = three("kanban");
+    let mut l = link(&b, &mut a);
+    l.many_keys = 70;
+    assert_eq!(sync_collection(&mut Mine(&mut b), &mut l, C, &NewestWins).ended, Ended::Synced);
 }
 
 #[test]

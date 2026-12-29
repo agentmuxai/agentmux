@@ -29,14 +29,14 @@ fn host(label: &str) -> (tempfile::TempDir, Arc<WanIdentityStore>) {
 
 /// The certificate `wan`'s install gives the key `public`, as an agent's host would answer with.
 fn cert(wan: &WanIdentityStore, agent: &str, public: &[u8; 32], issued_at: i64) -> WanKeyRecord {
-    let instance = wan.instance_ensure("starpower").unwrap();
+    let instance = wan.instance_ensure("stockroom").unwrap();
     WanKeyRecord::certify(&instance.private_key, agent, CERT_CHANNEL, public, &instance.host_hint, issued_at).unwrap()
 }
 
 /// This machine pinned `sender`'s install for some agent already (a WAN message came from it).
 fn trust(state: &AppState, receiver: &Arc<WanIdentityStore>, sender: &WanIdentityStore) {
     state.mstore.set_wan_identity(receiver.clone());
-    let instance = sender.instance_ensure("starpower").unwrap();
+    let instance = sender.instance_ensure("stockroom").unwrap();
     receiver.agent_instance_pin_get_or_set("clare", "stable", &instance.instance_id, &instance.host_hint, now()).unwrap();
 }
 
@@ -58,7 +58,7 @@ fn show(state: &AppState, agent: &str, public: &[u8; 32], private: &[u8; 32], ce
 
 /// The pin of `agent` was vouched for by `host`'s install (as a first pin or a verified message would record).
 fn bind(state: &AppState, agent: &str, public: &[u8; 32], host: &WanIdentityStore) {
-    let instance = host.instance_ensure("starpower").unwrap();
+    let instance = host.instance_ensure("stockroom").unwrap();
     let install = PinInstall { instance_id: instance.instance_id, host_hint: instance.host_hint };
     assert!(state.mstore.lan_pin_bind(agent, &BASE64.encode(public), &install, now()).unwrap());
 }
@@ -73,7 +73,7 @@ fn audited_for(agent: &str) -> Vec<serde_json::Value> {
 
 #[test]
 fn a_certificate_is_checked_for_its_chain_agent_channel_key_age_and_the_pin() {
-    let (_dir, wan) = host("starpower");
+    let (_dir, wan) = host("stockroom");
     let (key, _) = generate_lan_keypair([1u8; 32]);
     let (other, _) = generate_lan_keypair([2u8; 32]);
     let t = now();
@@ -90,7 +90,7 @@ fn a_certificate_is_checked_for_its_chain_agent_channel_key_age_and_the_pin() {
     broken.cert_sig = cert(&wan, "maop", &other, t).cert_sig; // another key's signature
     assert_eq!(check_cert(&broken, "maop", &key, t - 5, t), Err("the certificate does not verify"));
 
-    let instance = wan.instance_ensure("starpower").unwrap();
+    let instance = wan.instance_ensure("stockroom").unwrap();
     let wrong_channel = WanKeyRecord::certify(&instance.private_key, "maop", "stable", &key, &instance.host_hint, t).unwrap();
     assert_eq!(check_cert(&wrong_channel, "maop", &key, t - 5, t), Err("the certificate is not for a LAN key"));
 }
@@ -128,7 +128,7 @@ async fn the_memory_of_unvouched_keys_does_not_grow_past_its_cap() {
 async fn a_certificate_by_an_install_nobody_here_trusts_is_refused() {
     let state = test_state();
     let (_dir, theirs) = host("attacker");
-    let (_rdir, receiver) = host("narko");
+    let (_rdir, receiver) = host("niche");
     state.mstore.set_wan_identity(receiver); // knows no install but its own
     let (old, _) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
@@ -142,8 +142,8 @@ async fn a_certificate_by_an_install_nobody_here_trusts_is_refused() {
 #[tokio::test]
 async fn a_rotation_vouched_by_a_pinned_install_moves_the_pin_and_writes_the_audit_line() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old, _) = generate_lan_keypair([1u8; 32]);
     let (new, new_private) = generate_lan_keypair([2u8; 32]);
@@ -177,8 +177,8 @@ async fn a_rotation_vouched_by_a_pinned_install_moves_the_pin_and_writes_the_aud
 #[tokio::test]
 async fn a_copy_of_an_older_certificate_cannot_move_a_pin_back_to_a_retired_key() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old, _) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
@@ -199,8 +199,8 @@ async fn a_copy_of_an_older_certificate_cannot_move_a_pin_back_to_a_retired_key(
 #[tokio::test]
 async fn with_the_hosts_clock_ahead_an_older_certificate_still_cannot_move_the_pin_back() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old, _) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
@@ -242,14 +242,14 @@ async fn a_pin_moves_only_if_it_is_still_the_one_that_was_checked() {
 #[tokio::test]
 async fn an_install_known_here_to_be_revoked_vouches_for_nothing_even_while_it_is_still_pinned() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old, _) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
     pin(&state, "maop-rv", &old);
     bind(&state, "maop-rv", &old, &sender);
-    let installed = sender.instance_ensure("starpower").unwrap();
+    let installed = sender.instance_ensure("stockroom").unwrap();
     // A WAN message from it had shown the revocation: the record stands, the pin was never removed.
     receiver.known_instance_observe(&installed.instance_id, &installed.host_hint, now()).unwrap();
     receiver.known_instance_record_revocation_check(&installed.instance_id, true, now()).unwrap();
@@ -263,7 +263,7 @@ async fn an_install_known_here_to_be_revoked_vouches_for_nothing_even_while_it_i
 
 #[test]
 fn a_revocation_learned_from_the_directory_is_kept_even_for_an_install_with_no_record_yet() {
-    let (_dir, wan) = host("narko");
+    let (_dir, wan) = host("niche");
     assert!(wan.known_instance_get("inst-never-seen").unwrap().is_none());
     remember_revoked(&wan, "inst-never-seen", now());
     let known = wan.known_instance_get("inst-never-seen").unwrap().expect("a record was made");
@@ -273,7 +273,7 @@ fn a_revocation_learned_from_the_directory_is_kept_even_for_an_install_with_no_r
 #[tokio::test]
 async fn an_install_certifies_the_key_it_hosts_and_a_receiver_accepts_the_certificate() {
     let state = test_state();
-    let (_dir, wan) = host("starpower");
+    let (_dir, wan) = host("stockroom");
     state.mstore.set_wan_identity(wan);
     let (public, _) = generate_lan_keypair([3u8; 32]);
     let issued = issue_cert(&state, "Maop-I", &BASE64.encode(public)).expect("an install with a WAN identity vouches");
@@ -302,8 +302,8 @@ async fn verified(state: &AppState, agent: &str, signer: &[u8; 32]) -> Injection
 #[tokio::test]
 async fn a_jekt_from_a_vouched_new_key_verifies_and_one_from_an_impostor_does_not() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old_public, _) = generate_lan_keypair([1u8; 32]);
     let (new_public, new_private) = generate_lan_keypair([2u8; 32]);
@@ -377,7 +377,7 @@ async fn a_first_key_nobody_vouched_for_is_never_pinned_and_its_jekt_stays_unpro
 async fn a_certificate_by_an_install_nobody_here_trusts_does_not_make_a_first_pin() {
     let state = test_state();
     let (_edir, other_host) = host("other-host");
-    let (_rdir, receiver) = host("narko");
+    let (_rdir, receiver) = host("niche");
     state.mstore.set_wan_identity(receiver);
     let (public, private) = generate_lan_keypair([6u8; 32]);
     let own = cert(&other_host, "maop-f2", &public, now());
@@ -391,8 +391,8 @@ async fn a_certificate_by_an_install_nobody_here_trusts_does_not_make_a_first_pi
 #[tokio::test]
 async fn a_first_contact_vouched_by_a_trusted_install_pins_the_key_and_verifies() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (public, private) = generate_lan_keypair([7u8; 32]);
     let vouch = cert(&sender, "maop-f3", &public, now());
@@ -410,8 +410,8 @@ async fn a_first_contact_vouched_by_a_trusted_install_pins_the_key_and_verifies(
 #[tokio::test]
 async fn when_a_second_host_answers_first_the_name_stays_unproven_and_is_never_verified_as_that_host() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (real_public, real_private) = generate_lan_keypair([1u8; 32]);
     let (other_public, other_private) = generate_lan_keypair([9u8; 32]);
@@ -449,8 +449,8 @@ async fn a_name_that_is_already_pinned_keeps_its_pin_as_it_was() {
 #[tokio::test]
 async fn a_first_pin_is_bound_to_the_install_that_vouched_and_kept_from_the_certificates_time() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (public, private) = generate_lan_keypair([7u8; 32]);
     let (other, _) = generate_lan_keypair([8u8; 32]);
@@ -471,12 +471,12 @@ async fn a_first_pin_is_bound_to_the_install_that_vouched_and_kept_from_the_cert
 #[tokio::test]
 async fn a_second_trusted_install_of_the_account_cannot_move_a_pin_another_install_vouched_for() {
     let state = test_state();
-    let (_adir, first) = host("starpower");
-    let (_bdir, second) = host("charlie");
-    let (_rdir, receiver) = host("narko");
+    let (_adir, first) = host("stockroom");
+    let (_bdir, second) = host("chamber");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &first);
     // Both installs are trusted here; the pin was vouched for by the first.
-    let other = second.instance_ensure("charlie").unwrap();
+    let other = second.instance_ensure("chamber").unwrap();
     receiver.agent_instance_pin_get_or_set("lark", "stable", &other.instance_id, &other.host_hint, now()).unwrap();
     let (old, _) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
@@ -498,8 +498,8 @@ async fn a_second_trusted_install_of_the_account_cannot_move_a_pin_another_insta
 #[tokio::test]
 async fn a_pin_bound_to_no_install_does_not_move_on_its_own_until_a_verified_message_binds_it() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old, old_private) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
@@ -522,7 +522,7 @@ async fn a_pin_bound_to_no_install_does_not_move_on_its_own_until_a_verified_mes
 async fn a_verified_message_binds_a_pin_only_to_an_install_this_machine_trusts() {
     let state = test_state();
     let (_edir, stranger) = host("stranger");
-    let (_rdir, receiver) = host("narko");
+    let (_rdir, receiver) = host("niche");
     state.mstore.set_wan_identity(receiver);
     let (key, private) = generate_lan_keypair([1u8; 32]);
     pin(&state, "maop-h3", &key);
@@ -535,8 +535,8 @@ async fn a_verified_message_binds_a_pin_only_to_an_install_this_machine_trusts()
 #[tokio::test]
 async fn a_message_signed_with_a_retired_key_is_refused_as_retired_with_the_reason() {
     let state = test_state();
-    let (_sdir, sender) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &sender);
     let (old, old_private) = generate_lan_keypair([1u8; 32]);
     let (new, _) = generate_lan_keypair([2u8; 32]);
@@ -563,11 +563,11 @@ async fn a_message_signed_with_a_retired_key_is_refused_as_retired_with_the_reas
 #[tokio::test]
 async fn another_trusted_install_that_wraps_the_pinned_key_in_its_own_certificate_binds_nothing() {
     let state = test_state();
-    let (_adir, first) = host("starpower");
-    let (_bdir, second) = host("charlie");
-    let (_rdir, receiver) = host("narko");
+    let (_adir, first) = host("stockroom");
+    let (_bdir, second) = host("chamber");
+    let (_rdir, receiver) = host("niche");
     trust(&state, &receiver, &first);
-    let other = second.instance_ensure("charlie").unwrap();
+    let other = second.instance_ensure("chamber").unwrap();
     receiver.agent_instance_pin_get_or_set("lark", "stable", &other.instance_id, &other.host_hint, now()).unwrap();
     let (key, private) = generate_lan_keypair([1u8; 32]);
     let (_, impostor_private) = generate_lan_keypair([9u8; 32]);
@@ -594,7 +594,7 @@ async fn another_trusted_install_that_wraps_the_pinned_key_in_its_own_certificat
 #[tokio::test]
 async fn a_host_signs_for_its_agent_that_its_install_hosts_it() {
     let state = test_state();
-    let (_dir, wan) = host("starpower");
+    let (_dir, wan) = host("stockroom");
     state.mstore.set_wan_identity(wan);
     let pair = state.mstore.agent_lan_key_ensure("maop-sg").unwrap();
     let mut answer = serde_json::Map::new();
@@ -614,7 +614,7 @@ async fn a_host_signs_for_its_agent_that_its_install_hosts_it() {
 #[tokio::test]
 async fn the_machines_sender_key_is_certified_by_this_install_and_no_other_name_is() {
     let state = test_state();
-    let (_dir, wan) = host("starpower");
+    let (_dir, wan) = host("stockroom");
     state.mstore.set_wan_identity(wan);
     let own = crate::backend::lan::swarm_broadcast::this_sender_id(&state.hostname);
     let own_pair = state.mstore.agent_lan_key_ensure(&own).unwrap();
@@ -636,16 +636,16 @@ async fn the_machines_sender_key_is_certified_by_this_install_and_no_other_name_
 #[tokio::test]
 async fn a_machine_sender_is_approved_only_while_its_install_is_trusted_here() {
     let state = test_state();
-    let (_sdir, sender_wan) = host("starpower");
-    let (_rdir, receiver) = host("narko");
+    let (_sdir, sender_wan) = host("stockroom");
+    let (_rdir, receiver) = host("niche");
     state.mstore.set_wan_identity(receiver.clone());
-    let sender = "swarm-starpower-00000001";
+    let sender = "swarm-stockroom-00000001";
     let (public, _) = generate_lan_keypair([7u8; 32]);
     pin(&state, sender, &public);
     let vouched = cert(&sender_wan, sender, &public, now());
     state.lan_discovery.seed_lan_pubkey_with_cert_for_test(sender, public.to_vec(), Some(vouched));
     assert!(!crate::server::quiet_remote::install_approved(&state, sender).await, "an install this machine has never seen is new, not approved");
-    let installed = sender_wan.instance_ensure("starpower").unwrap();
+    let installed = sender_wan.instance_ensure("stockroom").unwrap();
     // A pin made now is not enough (the gate has already run); pairing it as one of my own machines is.
     receiver.lan_pairing_put(&crate::backend::storage::wan_identity::pairings::Pairing { install_id: installed.instance_id.clone(), public_key: String::new(), host_hint: installed.host_hint.clone(), person_id: "loc:test".into(), person_name: "Test".into(), nickname: "test".into(), relation: crate::backend::storage::wan_identity::pairings::Relation::Own, made: crate::backend::storage::wan_identity::pairings::Made::Hand, paired_at: now(), last_seen_at: now(), seal: String::new() }).unwrap();
     assert!(crate::server::quiet_remote::install_approved(&state, sender).await, "an install paired here is trusted");
@@ -676,15 +676,15 @@ fn key_bytes(b64: &str) -> [u8; 32] {
 #[tokio::test]
 async fn after_the_one_time_re_issue_a_peer_pinned_to_the_old_key_follows_by_itself() {
     let (b, a) = (test_state(), test_state());
-    let (_bdir, b_wan) = host("starpower");
+    let (_bdir, b_wan) = host("stockroom");
     b.mstore.set_wan_identity(b_wan.clone());
-    let (_adir, a_wan) = host("narko");
+    let (_adir, a_wan) = host("niche");
     trust(&a, &a_wan, &b_wan);
 
     let old = b.mstore.agent_lan_key_ensure("maop-r").unwrap();
     let old_public = key_bytes(&old.public_key);
     pin(&a, "maop-r", &old_public);
-    let instance = b_wan.instance_ensure("starpower").unwrap();
+    let instance = b_wan.instance_ensure("stockroom").unwrap();
     let install = PinInstall { instance_id: instance.instance_id, host_hint: instance.host_hint };
     assert!(a.mstore.lan_pin_bind("maop-r", &old.public_key, &install, now() - 60).unwrap(), "A pinned it a minute ago, from B's install");
 
@@ -712,9 +712,9 @@ async fn after_the_one_time_re_issue_a_peer_pinned_to_the_old_key_follows_by_its
 #[tokio::test]
 async fn a_peer_whose_pin_is_not_bound_to_the_hosting_install_keeps_flagging_after_the_re_issue_and_says_why() {
     let (b, a) = (test_state(), test_state());
-    let (_bdir, b_wan) = host("starpower");
+    let (_bdir, b_wan) = host("stockroom");
     b.mstore.set_wan_identity(b_wan.clone());
-    let (_adir, a_wan) = host("narko");
+    let (_adir, a_wan) = host("niche");
     trust(&a, &a_wan, &b_wan);
 
     let old = b.mstore.agent_lan_key_ensure("maop-u").unwrap();
@@ -736,13 +736,13 @@ async fn a_peer_whose_pin_is_not_bound_to_the_hosting_install_keeps_flagging_aft
 /// `receiver` trusts `sender`'s install, as it would after a message from an agent of it (`agent` names which).
 fn trust_as(state: &AppState, receiver: &Arc<WanIdentityStore>, sender: &WanIdentityStore, agent: &str) {
     state.mstore.set_wan_identity(receiver.clone());
-    let instance = sender.instance_ensure("starpower").unwrap();
+    let instance = sender.instance_ensure("stockroom").unwrap();
     receiver.agent_instance_pin_get_or_set(agent, "stable", &instance.instance_id, &instance.host_hint, now()).unwrap();
 }
 
 /// The source install says the name moved to the destination's install and key.
 fn statement(src: &WanIdentityStore, dst: &WanIdentityStore, name: &str, old: &[u8; 32], new: &[u8; 32], issued: i64) -> crate::backend::agent_move::handover::HandoverCertificate {
-    let (s, d) = (src.instance_ensure("starpower").unwrap(), dst.instance_ensure("starpower").unwrap());
+    let (s, d) = (src.instance_ensure("stockroom").unwrap(), dst.instance_ensure("stockroom").unwrap());
     crate::backend::agent_move::handover::HandoverCertificate::sign(&s.private_key, name, "uid-moved", &fingerprint(&BASE64.encode(old)), &BASE64.encode(new), (&s.instance_id, &d.instance_id), "move-1", issued).unwrap()
 }
 
@@ -760,7 +760,7 @@ async fn a_name_that_its_install_said_moved_takes_the_destinations_key_without_a
     bind(&state, "moved-worker", &old, &src);
     let t = now() + 5;
     let said = statement(&src, &dst, "moved-worker", &old, &new, t);
-    let src_id = src.instance_ensure("starpower").unwrap().instance_id;
+    let src_id = src.instance_ensure("stockroom").unwrap().instance_id;
     crate::server::reactive::lan_handover::accept(&state, &src_id, &said, t).await.unwrap();
 
     // The new key shows up with the destination's own certificate and the agent's statement.
@@ -786,7 +786,7 @@ async fn a_statement_taken_earlier_does_not_move_a_pin_the_person_changed_since(
     bind(&state, "changed-worker", &old, &src);
     let t = now() + 5;
     let said = statement(&src, &dst, "changed-worker", &old, &new, t);
-    let src_id = src.instance_ensure("starpower").unwrap().instance_id;
+    let src_id = src.instance_ensure("stockroom").unwrap().instance_id;
     crate::server::reactive::lan_handover::accept(&state, &src_id, &said, t).await.unwrap();
     // The person accepts another key for the name after the statement was taken.
     state.mstore.lan_peer_pubkey_pin_replace("changed-worker", &BASE64.encode(chosen)).unwrap();
@@ -810,7 +810,7 @@ async fn a_statement_from_a_source_revoked_since_is_not_used_and_is_dropped() {
     bind(&state, "revoked-worker", &old, &src);
     let t = now() + 5;
     let said = statement(&src, &dst, "revoked-worker", &old, &new, t);
-    let installed = src.instance_ensure("starpower").unwrap();
+    let installed = src.instance_ensure("stockroom").unwrap();
     crate::server::reactive::lan_handover::accept(&state, &installed.instance_id, &said, t).await.unwrap();
     // The source is recorded as revoked after its statement was taken.
     receiver.known_instance_observe(&installed.instance_id, &installed.host_hint, now()).unwrap();
@@ -836,9 +836,9 @@ async fn a_source_that_cannot_be_checked_for_now_keeps_its_statement_for_when_it
     bind(&state, "unreachable-worker", &old, &src);
     let t = now() + 5;
     let said = statement(&src, &dst, "unreachable-worker", &old, &new, t);
-    let installed = src.instance_ensure("starpower").unwrap();
+    let installed = src.instance_ensure("stockroom").unwrap();
     crate::server::reactive::lan_handover::accept(&state, &installed.instance_id, &said, t).await.unwrap();
-    let dest = dst.instance_ensure("starpower").unwrap();
+    let dest = dst.instance_ensure("stockroom").unwrap();
     let key = BASE64.encode(new);
     // The source is not trusted here for now (it was unpaired, and this computer is not signed in to ask the directory):
     // that is not the same as revoked.
@@ -867,7 +867,7 @@ async fn without_the_sources_statement_or_for_another_key_or_install_the_destina
     pin(&state, "guarded-worker", &old);
     bind(&state, "guarded-worker", &old, &src);
     let t = now() + 5;
-    let src_id = src.instance_ensure("starpower").unwrap().instance_id;
+    let src_id = src.instance_ensure("stockroom").unwrap().instance_id;
 
     // A trusted install shows a new key, and the source has said nothing: the pin stays.
     let dest_cert = cert(&dst, "guarded-worker", &new, t);
@@ -902,7 +902,7 @@ async fn a_statement_is_taken_only_from_the_install_the_pin_is_bound_to_for_the_
     pin(&state, "taken-worker", &old);
     bind(&state, "taken-worker", &old, &src);
     let t = now() + 5;
-    let ids = |w: &WanIdentityStore| w.instance_ensure("starpower").unwrap().instance_id;
+    let ids = |w: &WanIdentityStore| w.instance_ensure("stockroom").unwrap().instance_id;
     let accept = |from: String, said| {
         let state = state.clone();
         async move { crate::server::reactive::lan_handover::accept(&state, &from, &said, t).await }

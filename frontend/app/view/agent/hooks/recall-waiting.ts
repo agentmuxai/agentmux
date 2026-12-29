@@ -33,7 +33,7 @@ function latestWaiting(pending: readonly PendingMessage[]): PendingMessage | und
 
 export interface WaitingRecall {
     blockId: string;
-    systemMessages: Set<string>;
+    systemMessages: Pick<Set<string>, "has" | "delete">;
     attachmentsByMessage: Map<string, AttachmentRef[]>;
     /** Removes the pending row. */
     reject: (id: string) => void;

@@ -14,6 +14,7 @@ import { createRoot } from "solid-js";
 const hub = vi.hoisted(() => ({
     agentInput: vi.fn(),
     drafts: new Map<string, string>(),
+    draftFiles: new Map<string, unknown[]>(),
     settings: {} as Record<string, unknown>,
     restoreRefs: vi.fn(),
 }));
@@ -26,9 +27,12 @@ vi.mock("../attachments/attachment-draft", async (original) => ({
 vi.mock("@/app/store/rpc-api", () => ({
     RpcApi: {
         AgentInputCommand: (_client: unknown, data: unknown) => hub.agentInput(data),
-        AgentInputDraftCommand: async (_client: unknown, data: { agent_id: string; text?: string }) => {
+        AgentInputDraftCommand: async (_client: unknown, data: { agent_id: string; text?: string; add_files?: unknown[]; take_files?: boolean }) => {
             if (data.text !== undefined) hub.drafts.set(data.agent_id, data.text);
-            return { text: hub.drafts.get(data.agent_id) ?? null };
+            let files = hub.draftFiles.get(data.agent_id) ?? [];
+            if (data.add_files) hub.draftFiles.set(data.agent_id, (files = [...files, ...data.add_files]));
+            if (data.take_files) hub.draftFiles.delete(data.agent_id);
+            return { text: hub.drafts.get(data.agent_id) ?? null, files: data.add_files || data.take_files ? files : undefined };
         },
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
     },
@@ -40,11 +44,14 @@ vi.mock("@/store/config-signals", async (original) => ({
 }));
 
 import { useAgentCommands } from "./useAgentCommands";
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
+import { followSend } from "../offline/held-sends";
 import { settleHeldForClose } from "./held-on-leaving";
+import { restoreDraftOnMount } from "../components/composer-actions";
 import { raiseFailure } from "../failure/failure-writer";
 import { getComposerDraft, resetReloadPersistenceForTests, setComposerDraft } from "../reload-persistence";
 import { registerPane, unregisterPane, type AgentPaneModel } from "@/app/store/agent-pane-registration";
-import { snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
+import { addEventListener, snapshot as paneSnapshot, __resetAllSlots as resetPaneStateSlots } from "@/app/store/agent-pane-state-store";
 import { __resetAllSlots as resetDocSlots } from "@/app/store/agent-document-store";
 
 const BLOCK_ID = "block-leaving";
@@ -53,6 +60,7 @@ let meta: Record<string, unknown> | undefined;
 beforeEach(() => {
     hub.agentInput.mockReset().mockResolvedValue(undefined);
     hub.drafts.clear();
+    hub.draftFiles.clear();
     hub.restoreRefs.mockReset().mockResolvedValue(undefined);
     hub.settings = {};
     meta = { agentId: "agent-one" };
@@ -164,6 +172,42 @@ describe("a pane that goes away while its agent keeps running", () => {
     });
 });
 
+describe("a pane that goes away while the connection to srv closes under what it sends", () => {
+    const lose = () => hub.agentInput.mockReset().mockRejectedValue(new Error(CONNECTION_LOST));
+    const eventsOf = async (run: () => Promise<void>) => {
+        const events: Array<{ type: string; id?: string }> = [];
+        const stop = addEventListener((_block, e) => events.push(e as { type: string; id?: string }));
+        await run();
+        stop();
+        return (id: string) => events.filter((e) => e.id === id).map((e) => e.type);
+    };
+    const ids = () => (paneSnapshot(BLOCK_ID)?.pending ?? []).map((m) => m.id);
+
+    it("is unknown and not refused for the one that was cut off, so nothing sends it again by itself", async () => {
+        const { gone } = await holding("first", "second");
+        const [first, second] = ids();
+        lose();
+        const of = await eventsOf(async () => {
+            gone();
+            await settled();
+        });
+        expect(sent()).toEqual(["first"]);
+        expect(of(first)).toContain("pending-expired");
+        expect(of(first)).not.toContain("pending-rejected");
+        expect(of(second)).toContain("pending-rejected");
+        expect(boxOf("agent-one")).toBe("first\n\nsecond");
+    });
+
+    it("leaves the words with whoever follows the send", async () => {
+        const { gone } = await holding("typed offline");
+        followSend(ids()[0]);
+        lose();
+        gone();
+        await settled();
+        expect(boxOf("agent-one")).toBe("");
+    });
+});
+
 describe("a pane rebuilt on the same block, with text half typed in its box", () => {
     it("shows the returned message after that text, which its box reads before the agent's", async () => {
         hub.agentInput.mockRejectedValue(new Error("no controller for block"));
@@ -187,6 +231,67 @@ describe("a pane whose agent ends with it", () => {
 
         expect(sent()).toEqual([]);
         expect(boxOf("agent-one")).toBe("first\n\nsecond");
+    });
+});
+
+const picture = [{ id: "b".repeat(64), name: "shot.png" }];
+
+/** A composer opening on the agent, with something already in its box, and what goes into its tray. */
+async function composerOpensOn(agentId: string, attached: { id: string; name: string }[] = []) {
+    const textarea = document.body.appendChild(document.createElement("textarea"));
+    textarea.value = "typed since";
+    const tray = { refs: () => attached, restoreRefs: vi.fn(async (_refs: unknown[]) => {}) };
+    restoreDraftOnMount({ textarea: () => textarea, historyAgent: agentId, attachmentDraft: tray } as any);
+    await settled();
+    textarea.remove();
+    return tray.restoreRefs;
+}
+
+describe("the files of a message that goes to the agent's message box", () => {
+    beforeEach(() => {
+        hub.settings = { "agents:always_available": false };
+    });
+
+    it("go with it, and come into the tray of the composer that next opens on the agent, once", async () => {
+        const { commands, gone } = await holding();
+        await commands.sendMessage("see the picture", true, null, picture);
+
+        gone();
+        await settled();
+
+        expect(boxOf("agent-one")).toBe("see the picture");
+        expect((await composerOpensOn("agent-one")).mock.calls).toEqual([[picture]]);
+        expect((await composerOpensOn("agent-one")).mock.calls).toEqual([]);
+    });
+
+    it("are not attached a second time by a tray that has them", async () => {
+        hub.draftFiles.set("agent-one", [...picture]);
+        expect((await composerOpensOn("agent-one", picture)).mock.calls).toEqual([[[]]]);
+    });
+
+    it("stay with the draft when the composer is gone before srv answers", async () => {
+        hub.draftFiles.set("agent-one", [...picture]);
+        const textarea = document.createElement("textarea"); // never in the page
+        textarea.value = "typed since";
+        const tray = { refs: () => [], restoreRefs: vi.fn() };
+        restoreDraftOnMount({ textarea: () => textarea, historyAgent: "agent-one", attachmentDraft: tray } as any);
+        await settled();
+
+        expect(tray.restoreRefs).not.toHaveBeenCalled();
+        expect(hub.draftFiles.get("agent-one")).toEqual(picture);
+    });
+
+    it("come back out of it when the window stays after all", async () => {
+        const { commands, gone } = await holding();
+        await commands.sendMessage("see the picture", true, null, picture);
+
+        const putBack = await settleHeldForClose(false);
+        expect(hub.draftFiles.get("agent-one")).toEqual(picture);
+        await putBack();
+
+        expect(hub.restoreRefs.mock.calls).toEqual([[picture]]);
+        expect(hub.draftFiles.get("agent-one")).toBeUndefined();
+        gone();
     });
 });
 

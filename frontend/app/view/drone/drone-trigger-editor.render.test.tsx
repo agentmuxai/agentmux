@@ -5,11 +5,14 @@
 // stored trigger's fields the editor does not show carried through untouched, and what stops a
 // form being kept said in words.
 
-import { describe, expect, it } from "vitest";
+import { cleanup, render } from "@solidjs/testing-library";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/app/view/agent/use-agent-list", () => ({ useAgentList: () => [() => [], () => null] }));
 
 import type { DroneTrigger } from "@/types/rpc/DroneTrigger";
-import { formFromTrigger, triggerFromForm } from "./drone-trigger-editor";
-import { droneContent } from "./drone-model";
+import { formFromTrigger, TriggerEditor, triggerFromForm } from "./drone-trigger-editor";
+import { droneContent, type DroneViewModel } from "./drone-model";
 import { manualTriggerConstrained } from "./drone-trigger-kind";
 
 const stored = (over: Partial<DroneTrigger> = {}): DroneTrigger => ({
@@ -293,5 +296,37 @@ describe("droneContent with triggers", () => {
         const unsaved = def([stored({ id: "new:1" })]);
         const asSent = def([stored({ id: "" })]);
         expect(droneContent(unsaved)).toBe(droneContent(asSent));
+    });
+});
+
+describe("the trigger editor's boxes", () => {
+    afterEach(cleanup);
+
+    const event = (source: string, filter: Record<string, unknown> = {}) => stored({ kind: "event", source, filter });
+    const forms: [string, DroneTrigger, number][] = [
+        ["on a schedule", stored(), 12],
+        ["every", stored({ kind: "every", seconds: 600 }), 11],
+        ["once", stored({ kind: "once", at: 1_900_000_000_000 }), 11],
+        ["by hand", stored({ kind: "manual" }), 10],
+        ["app event", event("app_event"), 12],
+        ["file change", event("file_watch", { path: "src/**", glob: "*.ts" }), 14],
+        ["webhook", event("webhook_local", { secret_sha256: "a".repeat(64) }), 13],
+        ["poll jobs", event("poll", { query: "jobs", job: "nightly", every_minutes: 10 }), 14],
+        ["poll api", event("poll", { query: "api", url: "https://example.com/x", every_minutes: 10 }), 14],
+        ["expect", event("expect", { job: "nightly", within_minutes: 90, every_minutes: 60 }), 15],
+    ];
+
+    it.each(forms)("say what they are when filled: %s", (_name, trigger, boxes) => {
+        const model = { draftAtom: () => ({ name: "D", graph: { nodes: [], edges: [] } }), triggersAtom: () => [], upsertTrigger: () => {}, watchTriggerForm: () => () => {} } as unknown as DroneViewModel;
+        const { container } = render(() => <TriggerEditor model={model} trigger={trigger} onClose={() => {}} />);
+        const inputs = [...container.querySelectorAll("input")];
+        expect(inputs).toHaveLength(boxes);
+        for (const input of inputs) {
+            const label = container.querySelector(`label[for="${input.id}"]`)!;
+            expect(label.textContent).toBeTruthy();
+            expect(label.classList.contains("ui-field-label--sr"), label.textContent!).toBe(false);
+            // Ghost text is an example value, never a second copy of the heading.
+            expect(input.placeholder).not.toBe(label.textContent);
+        }
     });
 });

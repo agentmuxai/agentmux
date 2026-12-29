@@ -3,7 +3,7 @@
 
 /**
  * Pins A9 of the architecture-refactor program (issue #1549,
- * `docs/analysis/TRACKING_ARCHITECTURE_REFACTOR_A1_A15_2026_06_18.md`):
+ * `TRACKING_ARCHITECTURE_REFACTOR_A1_A15_2026_06_18`):
  * `agent-view.tsx` must dispatch against the agent-pane stores ONLY through
  * its `AgentPaneModel` handle, never via the module-level `dispatch` /
  * `dispatchIfRegistered` exports.

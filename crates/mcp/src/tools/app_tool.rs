@@ -524,6 +524,9 @@ fn describe_status(st: &Value) -> String {
                     out.push_str(" It is downloaded and ready to restart into.");
                     out.push_str(&not_confirmed_words(d));
                 }
+                "waiting" if d["waiting_on"].as_array().is_some_and(|on| on.iter().any(|w| s(w, "why") == "unsaved_files")) => {
+                    out.push_str(" A restart into it is waiting for the person to save Editor files with unsaved changes.");
+                }
                 "waiting" => out.push_str(" A restart into it is waiting for agents to finish their turn."),
                 "restarting" => out.push_str(" AgentMux is restarting into it now."),
                 // A remote answer carries no error text (srv allow-lists what leaves a machine).
@@ -646,6 +649,15 @@ mod tests {
         assert!(text.contains("action \"upgrade\""), "{text}");
         assert!(!text.contains("not confirmed"), "nothing unconfirmed to say: {text}");
 
+        // What a restart waits for: agents, or the person's unsaved files.
+        for (why, words) in [("turn", "waiting for agents to finish"), ("unsaved_files", "waiting for the person to save Editor files")] {
+            let mut waiting = st.clone();
+            waiting["download"]["state"] = json!("waiting");
+            // As a remote answer sends it: the word alone (srv `download_summary`).
+            waiting["download"]["waiting_on"] = json!([{ "why": why }]);
+            assert!(describe_status(&waiting).contains(words), "{why}");
+        }
+
         // A restart that was asked for and not confirmed says when and why, from a word and a time (a remote answer's).
         for (why, words) in [("timed_out", "nobody answered"), ("no", "answered No"), ("too_late", "had lapsed"), ("unanswered", "didn't restart AgentMux in time"), ("declined", "was declined")] {
             let mut unconfirmed = st.clone();
@@ -682,7 +694,7 @@ mod tests {
             "complete": false,
             "note": "Older version folders are removed by a person."
         });
-        let text = describe_disk("area54", &report);
+        let text = describe_disk("atrium", &report);
         assert!(text.contains("data volume: 10.0 GB free of 100.0 GB"), "{text}");
         assert!(!text.contains("agents volume"), "{text}");
         assert!(text.contains("korp/agentmux: 30.0 GB+ (incremental 5.0 GB)"), "{text}");
@@ -744,8 +756,8 @@ mod tests {
         let filtered = json!({ "which": "host", "lines": 2, "matched": 7, "searched": 30000, "searched_bytes": 4194304, "whole_file": false, "text": "a\nb" });
         let asked = json!({ "level": "warn", "contains": "store" });
         assert_eq!(
-            describe_logs("Area54's", &asked, &filtered),
-            "Area54's host log (level warn or above, containing \"store\"), 7 of 30000 lines in the last 4.0 MB of the file matched; 2 returned:\na\nb"
+            describe_logs("Atrium's", &asked, &filtered),
+            "Atrium's host log (level warn or above, containing \"store\"), 7 of 30000 lines in the last 4.0 MB of the file matched; 2 returned:\na\nb"
         );
         let plain = json!({ "which": "srv", "lines": 1, "matched": 1, "searched": 1, "searched_bytes": 90, "whole_file": true, "shortened": true, "text": "x" });
         assert_eq!(

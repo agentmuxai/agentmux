@@ -144,6 +144,10 @@ interface UseHistoryPagination {
     historyTotal: Accessor<number>;
     loadingOlder: Accessor<boolean>;
     loadOlder: () => Promise<void>;
+    /** The first read has not ended yet: nothing is known of what is earlier. */
+    opening: Accessor<boolean>;
+    /** The first read ended without the history. */
+    openFailed: Accessor<boolean>;
     /**
      * True when this pane mounted against a v2 snapshot whose `sourceBlockId`
      * names a DIFFERENT block, AND no `definitionId` was available to resolve
@@ -184,10 +188,11 @@ export const HISTORY_RETRY_MS = [1_000, 3_000, 8_000] as const;
 /**
  * Whether a failed history read is worth trying again: srv says "retry" while it
  * can't serve the read yet (an index being rebuilt, a transcript repaired after
- * store damage), and a timed-out request may simply have been slow.
+ * store damage), a timed-out request may simply have been slow, and one whose
+ * connection closed is read again on the next.
  */
 export function isRetriableHistoryError(reason: string): boolean {
-    return /\bretry\b|unavailable right now|timed? ?out/i.test(reason);
+    return /\bretry\b|unavailable right now|timed? ?out|^EC-LOST/i.test(reason);
 }
 
 const whenIdle = (): Promise<void> =>
@@ -260,6 +265,8 @@ export function useHistoryPagination(opts: UseHistoryPaginationOptions): UseHist
         historyTotal: s.historyTotal,
         loadingOlder: s.loadingOlder,
         loadOlder: () => loadOlder(opts, s),
+        opening: s.opening,
+        openFailed: s.openFailed,
         snapshotIsForeignBlock: s.snapshotIsForeignBlock,
     };
 }
@@ -271,6 +278,10 @@ interface HistoryState {
     setHistoryTotal: Setter<number>;
     loadingOlder: Accessor<boolean>;
     setLoadingOlder: Setter<boolean>;
+    opening: Accessor<boolean>;
+    setOpening: Setter<boolean>;
+    openFailed: Accessor<boolean>;
+    setOpenFailed: Setter<boolean>;
     snapshotIsForeignBlock: Accessor<boolean>;
     setSnapshotIsForeignBlock: Setter<boolean>;
     /** Older pages (a scroll-up's, and the background fill's) read and prepend one at a time, so each starts where the last one ended. */
@@ -293,6 +304,8 @@ function createHistoryState(): HistoryState {
     const [historyOffset, setHistoryOffset] = createSignal(0);
     const [historyTotal, setHistoryTotal] = createSignal(0);
     const [loadingOlder, setLoadingOlder] = createSignal(false);
+    const [opening, setOpening] = createSignal(true);
+    const [openFailed, setOpenFailed] = createSignal(false);
     const [snapshotIsForeignBlock, setSnapshotIsForeignBlock] = createSignal(false);
     return {
         historyOffset,
@@ -301,6 +314,10 @@ function createHistoryState(): HistoryState {
         setHistoryTotal,
         loadingOlder,
         setLoadingOlder,
+        opening,
+        setOpening,
+        openFailed,
+        setOpenFailed,
         snapshotIsForeignBlock,
         setSnapshotIsForeignBlock,
         pageChain: Promise.resolve(),
@@ -529,7 +546,8 @@ function startInitialLoad(opts: UseHistoryPaginationOptions, s: HistoryState): v
     opts.model.dispatchPane({ type: "InitStart" });
     markAgentOpen(opts.blockId, "history_start");
     if (opts.remote) onCleanup(followStartOvers(s, opts.remote));
-    void (opts.remote ? openRemoteHistory(opts, s, opts.remote) : openHistory(opts, s));
+    const opened = opts.remote ? openRemoteHistory(opts, s, opts.remote) : openHistory(opts, s);
+    void opened.finally(() => s.setOpening(false));
 }
 
 /** The feed moved to another transcript: scrolling up reads from where the pane's copy of that one starts. */
@@ -567,7 +585,7 @@ async function openRemoteHistory(opts: UseHistoryPaginationOptions, s: HistorySt
         opts.model.dispatchPane({ type: "InitReady", at: Date.now() });
         opts.onHistoryReady?.();
     } catch (err: any) {
-        if (s.mounted) failHistoryLoad(opts, err?.message ?? String(err));
+        if (s.mounted) failHistoryLoad(opts, s, err?.message ?? String(err));
     }
 }
 
@@ -1112,14 +1130,15 @@ async function loadUsualHistory(opts: UseHistoryPaginationOptions, s: HistorySta
                 if (!s.mounted) return;
                 continue;
             }
-            failHistoryLoad(opts, reason);
+            failHistoryLoad(opts, s, reason);
             return;
         }
     }
 }
 
 /** Give up on the history: the pane opens empty and can still send. */
-function failHistoryLoad(opts: UseHistoryPaginationOptions, reason: string): void {
+function failHistoryLoad(opts: UseHistoryPaginationOptions, s: HistoryState, reason: string): void {
+    s.setOpenFailed(true);
     // Non-fatal — fresh session or backend not ready yet.
     // Surface the failure to the reducer so it can gate
     // turn-start and the UI can render an error state, then

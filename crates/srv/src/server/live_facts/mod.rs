@@ -84,6 +84,14 @@ pub struct ContextFacts {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub auto_compact_at: Option<u64>,
+    /// For an agent AgentMux compacts itself (an ACP harness): the point set for it, in tokens (0: the harness's own),
+    /// and who named it, `agent`, `harness` or `default`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub compact_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compact_at_from: Option<String>,
     pub compacting: bool,
     #[ts(type = "number")]
     pub compactions: u64,
@@ -333,6 +341,12 @@ fn asked_by_pane<'a>(provider: &str, meta_model: Option<&'a str>) -> Option<&'a 
     meta_model.filter(|m| provider != "dsh" && (claude || !matches!(*m, "sonnet" | "opus" | "haiku")))
 }
 
+/// The model last picked in the Runtime menu for agent `uid`, if one was.
+fn picked_model(ctx: &Ctx, uid: &str) -> Option<String> {
+    let remembered = ctx.state.mstore.agent_last_runtime_get(uid).ok()?;
+    serde_json::from_str::<Value>(&remembered).ok()?.get("model")?.as_str().map(str::to_string)
+}
+
 /// The model and effort: the one group every row carries (short, as `model_label` and `model_source`).
 pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     let def = ctx.defs.iter().find(|d| d.id == a.uid);
@@ -357,7 +371,11 @@ pub fn model_of(ctx: &Ctx, a: &Agent, block: Option<&Block>) -> ModelFacts {
     });
     let claude = crate::backend::providers::resolve_provider_alias(provider) == "claude";
     let meta_model = match meta.filter(|_| claude).and_then(crate::backend::agent_runtime::own_server) {
-        Some(server) => model::asked_of_own_server(&server, definition_model.as_deref(), meta_model, event.as_mut()),
+        Some(server) => {
+            // Only srv's record of a pick tells a picked model from the default a launch puts in the pane.
+            let picked = server.model.is_none().then(|| picked_model(ctx, a.uid)).flatten();
+            model::asked_of_own_server(&server, definition_model.as_deref(), picked.as_deref(), meta_model, event.as_mut())
+        }
         None => meta_model.map(str::to_string),
     };
     model::resolve(&model::Inputs {
@@ -407,11 +425,14 @@ fn context_of(ctx: &Ctx, a: &Agent, turn_active: bool) -> Option<ContextFacts> {
         (Some(t), Some(w)) if w > 0 => Some((t as f64 / w as f64 * 1000.0).round() / 10.0),
         _ => None,
     };
+    let point = crate::backend::compact_point::takes(a.provider).then(|| crate::backend::compact_point::point(Some(&ctx.state.mstore), Some(a.uid), a.provider));
     Some(ContextFacts {
         tokens: r.tokens,
         window: r.window,
         percent,
         auto_compact_at: r.auto_compact_at,
+        compact_at: point.map(|p| p.at),
+        compact_at_from: point.map(|p| p.from.as_str().to_string()),
         compacting: r.compacting,
         compactions: r.compactions,
         observed_ms: r.observed_ms,

@@ -23,7 +23,7 @@ export type FleetAction = "broadcast" | "stop" | "supervise";
 export interface FleetTargetInfo {
     key: string;
     name: string;
-    /** The section's title ("narko · dev-fix-lan"); null for this instance. */
+    /** The section's title ("niche · dev-fix-lan"); null for this instance. */
     where: string | null;
     /** How it was found ("this machine", "LAN", "cloud"); null for this instance. */
     badge: string | null;
@@ -137,7 +137,7 @@ export function localTarget(key: string, name = key): FleetTargetInfo {
     return { key, name, where: null, badge: null, platform: null, remote: false, otherMachine: false, stale: false, actionable: true, messageable: true };
 }
 
-/** "Loap · narko · dev-fix-lan", or just "Loap" for this instance's own. Falls
+/** "Loap · niche · dev-fix-lan", or just "Loap" for this instance's own. Falls
  *  back to the key for something no longer listed. */
 export function targetLabel(key: string, known: Map<string, FleetTargetInfo>): string {
     const t = known.get(key);

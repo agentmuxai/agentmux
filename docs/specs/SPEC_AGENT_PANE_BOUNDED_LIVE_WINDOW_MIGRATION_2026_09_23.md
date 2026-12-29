@@ -8,7 +8,7 @@ above everything else. Engineering cost and time are not constraints. Nothing
 in this plan is optional for cost reasons; every "measure first" step below is
 there because a decision depends on data, not to save work.
 **Related:**
-[`docs/analysis/ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md`](../analysis/ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md) (§6 is the starting point),
+`ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md` (§6 is the starting point),
 [`docs/specs/SPEC_AGENT_PANE_VIRTUALIZATION_REDESIGN.md`](SPEC_AGENT_PANE_VIRTUALIZATION_REDESIGN.md) (introduced the 50-node streaming buffer this spec replaces),
 [`docs/specs/SPEC_REPLACECHILD_CRASH_FULL_ANALYSIS_AND_FIX_2026-06-06.md`](SPEC_REPLACECHILD_CRASH_FULL_ANALYSIS_AND_FIX_2026-06-06.md) (the crash class every tail change must respect),
 [`docs/specs/SPEC_INPUT_RESPONSIVENESS_TERMINAL_AND_AGENT_2026_05_29.md`](SPEC_INPUT_RESPONSIVENESS_TERMINAL_AND_AGENT_2026_05_29.md) (the input-path rules §6.5 implements for streaming),
@@ -310,6 +310,11 @@ The streaming buffer holds **the in-flight turn**: every node from the last
 markdown, `running`/`awaiting_answer`/`pending_approval` tool, open shell).
 A hard ceiling (count **and** bytes, e.g. 40 nodes / 512 KB, set from the
 Phase 0 curve) migrates the oldest *finished* nodes of a very long turn early.
+
+**A node in progress holds the tail back at most twice the ceiling.** A tool
+whose result never came (a turn cut off) stays `running` for good, and without
+this limit keeps every later row mounted. Further back than that it is an
+ordinary row of the virtualized head, which renders its current node.
 
 **One node bigger than the ceiling** (Codex review, second round): the ceiling
 only moves finished nodes, so a single growing markdown message or tool output
@@ -1201,7 +1206,7 @@ prerequisites shrink to what already shipped:
   still keeping at least one.
 - **A turn** starts at a `user_message` node (parser-produced or optimistic);
   nodes before the first one form a leading turn. Same rule as
-  `turnScopedFrontier` ([`frontend/app/view/agent/virtualization/streaming-buffer.ts`](../../frontend/app/view/agent/virtualization/streaming-buffer.ts),
+  `turnScopedFrontier` (`frontend/app/view/agent/virtualization/streaming-buffer.ts`,
   Phase 3b, §6.2). A turn is **finished** when it is not the
   last turn and none of its nodes is in progress (`isNodeInProgress`, same file).
 - **Kill switch:** `agent:livefeed` (default true). Off restores today's

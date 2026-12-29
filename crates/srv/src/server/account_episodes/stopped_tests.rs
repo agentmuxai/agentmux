@@ -32,7 +32,7 @@ async fn a_failover_relinks_a_stopped_agent_and_leaves_it_stopped() {
     accounts_and_agent(&state, "valid");
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Ag", "a", Some(failure("usage_limit", Some(in_an_hour()), Some("seven_day"))), false).await;
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     failover::run(&state, &scan(&state, now()));
 
@@ -48,7 +48,7 @@ async fn an_expired_login_relinks_a_stopped_agent_and_leaves_it_stopped() {
     accounts_and_agent(&state, "needs_reauth");
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     login_expiry::run(&state, &scan(&state, now()));
 
@@ -65,7 +65,7 @@ async fn an_automatic_move_restarts_the_panes_that_run_and_not_the_stopped_ones(
     let tab = new_tab(&state).await;
     let stopped = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
     let running = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
-    set_desired(&state.mstore, &stopped, DESIRED_STOPPED);
+    set_desired(&state, &stopped, DESIRED_STOPPED);
 
     login_expiry::run(&state, &scan(&state, now()));
 
@@ -82,7 +82,7 @@ async fn a_move_a_person_asks_for_starts_a_stopped_agent() {
     accounts_and_agent(&state, "valid");
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     let req = IdentityAccountMoveAgentsReq { from: "a".into(), to: "b".into(), block_ids: vec![block.clone()] };
     moves::move_agents(&state, &req).unwrap();
@@ -99,7 +99,7 @@ async fn a_sign_in_does_not_start_a_stopped_agent_to_tell_it() {
     let state = test_state();
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     assert_eq!(resume::tell(&block, "Signed in again at 09:05."), resume::Told::Held);
 
@@ -123,13 +123,35 @@ async fn a_sign_in_does_not_start_an_agent_stopped_before_a_restart() {
     cleanup(&[&block]);
 }
 
+/// The same through `run()`: an agent recorded as stopped before a restart is not started by a sign-in.
+#[tokio::test]
+async fn a_sign_in_does_not_start_an_agent_stopped_before_a_restart_through_run() {
+    let state = test_state();
+    let _guard = resume::with_test_store(state.mstore.clone());
+    let tab = new_tab(&state).await;
+    let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
+    crate::server::prep::set_block_meta(&state, &[block.as_str()], &[("agent:desired", json!("stopped"))]);
+
+    let f = resume::Failed {
+        block_id: block.clone(),
+        failed_at_ms: Some(1_700_000_000_000),
+        reason: resume::FailedReason::LoginExpired,
+    };
+    let told = resume::run(vec![f], 1_700_000_100_000).await;
+    assert_eq!(told, vec![(block.clone(), resume::Told::Held)]);
+
+    let (message, _held) = held_notes::attach(&block, "hello");
+    assert!(message.contains("Signed in again at "), "{message}");
+    cleanup(&[&block]);
+}
+
 /// A change to the agent's model or key restarts its panes; a stopped one takes the change when it is next started.
 #[tokio::test]
 async fn a_change_that_restarts_an_agents_panes_leaves_a_stopped_one_stopped() {
     let state = test_state();
     let tab = new_tab(&state).await;
     let block = pane(&state, &tab, "ag", "Ag", "a", None, false).await;
-    set_desired(&state.mstore, &block, DESIRED_STOPPED);
+    set_desired(&state, &block, DESIRED_STOPPED);
 
     assert_eq!(restart_panes_of(&state, "ag"), (0, 1, Vec::new()));
 

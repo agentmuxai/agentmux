@@ -47,7 +47,9 @@ pub(crate) async fn resume_preflight(
         &identity_store,
         &cmd.block_id,
     );
-    let mut input = preflight_input_from_meta(&block.meta, bound_config_dir);
+    // An agent with its own model server runs in its private dir, whatever account is bound.
+    let own_dir = crate::backend::spawn_env::endpoint::private_config_dir_of_block(&mstore, &cmd.block_id, &block.meta);
+    let mut input = preflight_input_from_meta(&block.meta, own_dir.or(bound_config_dir));
     let session_id_field = obj::meta_get_string(&block.meta, "agent:session_id_field", "session_id");
     let block_id = cmd.block_id.clone();
 
@@ -579,6 +581,12 @@ pub(crate) async fn next_prompt_suggestion(state: &AppState, cmd: CommandNextPro
         slot.abandon(ambient::outcome::Outcome::EmptyDigest);
         return Ok(empty_suggestion_result());
     };
+    // A nudge or a short approval does not say what the work is. Skip the call:
+    // the prompt also says to skip, and this check does not depend on the model.
+    if !ambient::suggestion::shows_the_work(&requests.last) {
+        slot.abandon(ambient::outcome::Outcome::Gated);
+        return Ok(empty_suggestion_result());
+    }
     // The pane's running goal line, the session title: it moves on when the person moves to a new
     // request. A stored value that is not a real title is not used.
     let stored_goal = obj::meta_get_string(&block.meta, ambient::title::META_TITLE, "");

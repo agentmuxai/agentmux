@@ -25,9 +25,11 @@ import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import type { Accessor } from "solid-js";
 import type { PendingMessage } from "../../../agent-model/state";
 import type { UserMessageNode } from "../../../agent-model/types";
-import { noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
+import { giveBackUnconfirmed, takeReturned } from "../failure/unconfirmed-send";
+import { noteSrvHas, noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { STARTUP_HEADING_RE } from "../stream-parser";
 import type { StreamFlushQueue } from "../stream-flush-queue";
+import { askSrvAfterReconnect } from "./ask-after-reconnect";
 
 /** How long a delivered held message may wait for its acceptance event before the pane settles it itself. */
 export const SETTLE_WITHOUT_EVENT_MS = 15_000;
@@ -154,7 +156,9 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     const acceptedUnsub = onMuxEvent(
         WpsEvent.AgentMessageAccepted,
         (data) => {
-            if (data.message_id) accept(data.message_id);
+            if (!data.message_id) return;
+            noteSrvHas(data.message_id);
+            accept(data.message_id);
         },
         MOS.makeORef("block", opts.blockId),
     );
@@ -163,6 +167,39 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
     settleDeliveredWithoutEvent(opts.blockId, getPending, accept);
 
     followSrvQueue(opts.blockId, opts.model, getPending);
+
+    askAfterReconnect(opts, getPending, accept);
+}
+
+/** What srv published of the pane's messages while the connection was down is asked for (ask-after-reconnect.ts). */
+function askAfterReconnect(
+    opts: UsePendingMessageAcceptanceOptions,
+    getPending: Accessor<PendingMessage[]>,
+    accept: (messageId: string, startTurn: boolean) => void,
+): void {
+    const unlist = (id: string) => {
+        // Not `Rejected`, after which what sends by itself would send it again: it is in a box or a draft now.
+        opts.model.dispatchPane({ type: "PendingMessageExpired", id, connectionLost: true });
+        opts.onPendingLeft?.();
+    };
+    askSrvAfterReconnect({
+        blockId: opts.blockId,
+        pending: getPending,
+        // As the settle fallback: the turn may be over by now.
+        accepted: (id) => accept(id, false),
+        waiting: (id, ahead) => opts.model.dispatchPane({ type: "PendingMessageWaiting", id, ahead }),
+        returned: (message) => {
+            unlist(message.id);
+            takeReturned(opts.blockId, message);
+        },
+        moved: unlist,
+        unconfirmed: (message) => {
+            // Not `Rejected`, which says that it did not go: whatever sends by itself would send it again.
+            opts.model.dispatchPane({ type: "PendingMessageExpired", id: message.id, connectionLost: true });
+            opts.onPendingLeft?.();
+            giveBackUnconfirmed(opts, message);
+        },
+    });
 }
 
 /**
@@ -173,6 +210,7 @@ export function usePendingMessageAcceptance(opts: UsePendingMessageAcceptanceOpt
 function followSrvQueue(blockId: string, model: AgentPaneModel, getPending: Accessor<PendingMessage[]>): void {
     const queuedUnsub = onMuxEvent(WpsEvent.AgentMessageQueued, (data) => {
         if (!data.message_id) return;
+        noteSrvHas(data.message_id);
         if (!getPending().some((m) => m.id === data.message_id)) return noteSrvHolds(blockId, data.message_id);
         model.dispatchPane({ type: "PendingMessageWaiting", id: data.message_id, ahead: data.ahead });
     }, MOS.makeORef("block", blockId));

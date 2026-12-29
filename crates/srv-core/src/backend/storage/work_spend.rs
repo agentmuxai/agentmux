@@ -330,7 +330,11 @@ fn note_closed(conn: &rusqlite::Connection, tasks: &[super::work_board::BoardTas
 /// when the task is reopened or moved after it (the tally at release is the card's figure, and the spend that comes
 /// later is [`AFTER_RELEASE`]; a reopened task is the person's decision, not a new tally).
 fn is_released(t: &super::work_board::BoardTask) -> bool {
-    t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty())
+    // Until a task is finished, another repository's release is not a release of its work.
+    use super::work_queue::work_state as s;
+    let finished = matches!(t.item.state.as_str(), s::DONE | s::CANCELLED);
+    let elsewhere = !finished && super::work_prs::linked_elsewhere(&t.card.repo, &t.card.pr_url);
+    !elsewhere && t.card.pr.as_ref().is_some_and(|p| !p.released_in.is_empty())
 }
 
 /// The stage a task is in now, as the board's `columnOf` puts it, for a task whose holder is working (so never
@@ -359,7 +363,6 @@ fn placed(t: &super::work_board::BoardTask) -> &'static str {
         let after = &t.card.after;
         after.iter().any(|a| research(&a.kind)) && after.iter().all(|a| a.state == s::DONE || a.state == s::CANCELLED) && after.iter().any(|a| research(&a.kind) && a.state == s::DONE)
     };
-    let merged = t.card.pr.as_ref().is_some_and(|p| p.merged_at.is_some());
     if is_released(t) {
         return AFTER_RELEASE;
     }
@@ -368,10 +371,7 @@ fn placed(t: &super::work_board::BoardTask) -> &'static str {
         s::REVIEW => "review",
         s::DONE | s::CANCELLED => "merged",
         s::BLOCKED | s::FAILED => "needs",
-        s::CLAIMED if merged => "merged",
-        s::CLAIMED if !t.card.pr_url.is_empty() => "review",
-        s::CLAIMED if research(&t.item.kind) => "research",
-        s::CLAIMED => "progress",
+        s::CLAIMED => super::work_prs::pr_stage(t).unwrap_or(if research(&t.item.kind) { "research" } else { "progress" }),
         _ => "backlog",
     }
 }

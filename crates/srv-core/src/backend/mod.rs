@@ -17,6 +17,7 @@ pub mod agent_availability;
 pub mod agent_status;
 pub mod agent_state;
 pub mod attachments;
+pub mod agent_backdrop;
 pub mod agent_color;
 pub mod palette;
 pub mod account_availability;
@@ -26,6 +27,7 @@ pub mod agent_env;
 pub mod agy_signin;
 pub mod gemini_signin;
 pub mod agy_vertex;
+pub mod run_identity;
 pub mod endpoint_notice;
 pub mod agent_runtime_state;
 pub mod install_events;
@@ -208,7 +210,10 @@ pub mod history_registry;
 pub mod history_usage;
 pub mod session_backfill;
 pub mod claude_layout;
+pub(crate) mod cleanup_hold;
 pub mod container_task_probe;
+/// Where AgentMux compacts an agent on an ACP harness.
+pub mod compact_point;
 pub mod context_reading;
 pub mod dsh_balance;
 pub mod dsh_key;
@@ -226,6 +231,7 @@ pub mod audit_activity;
 pub mod session_total;
 pub mod audit_live;
 pub mod audit_query;
+pub mod learned_skills;
 pub mod memory;
 pub mod agent_bundle_sidecar;
 pub mod continuity_state;
@@ -290,6 +296,7 @@ pub mod upgrade_request;
 pub mod storage;
 pub mod subagent_watcher;
 pub mod supervisor;
+pub mod turn_failed;
 pub mod user_stop;
 pub mod viewer;
 pub mod text_encoding;
@@ -380,6 +387,8 @@ pub mod quota_mode;
 pub mod bulletin;
 /// Holding a routine message for an agent whose session has gone cold (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md).
 pub mod cold_hold;
+/// The message digest: statuses that need no answer wait for a warm, idle agent and go together.
+pub mod message_digest;
 /// Google connectors: Calendar, Drive and Gmail for agents, called by srv.
 pub mod google;
 /// A model route out of credits (HTTP 402): every agent on it is stopped, and each lead is told once.

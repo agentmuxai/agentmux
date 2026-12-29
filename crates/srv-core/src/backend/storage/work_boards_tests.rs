@@ -318,7 +318,7 @@ fn a_task_moves_with_a_new_number_and_a_trail_on_both_sides() {
     file(&s, "m1", "");
     file(&s, "m2", "");
     file(&s, "w1", &work.id);
-    let moved = s.work_task_move("#2", "work", "Naki-2", false, 50).unwrap();
+    let moved = s.work_task_move("#2", "work", "mover", false, 50).unwrap();
     assert_eq!((moved.from_ref.as_str(), moved.to_ref.as_str(), moved.num), ("#2", "work#2", 2));
     let new = s.work_board_get("work#2").unwrap().unwrap();
     assert_eq!(new.item.title, "task m2");
@@ -327,10 +327,49 @@ fn a_task_moves_with_a_new_number_and_a_trail_on_both_sides() {
     assert_eq!(old.item.state, "done");
     assert_eq!(old.item.result, "Moved to work#2");
     let trail = |id: &str| s.work_events(id, 10).unwrap().into_iter().filter(|e| e.kind == "moved").map(|e| e.body).collect::<Vec<_>>();
-    assert_eq!(trail(&new.item.id), vec!["moved from #2 by Naki-2".to_string()]);
-    assert_eq!(trail("m2"), vec!["moved to work#2 by Naki-2".to_string()]);
+    assert_eq!(trail(&new.item.id), vec!["moved from #2 by mover".to_string()]);
+    assert_eq!(trail("m2"), vec!["moved to work#2 by mover".to_string()]);
     assert!(s.work_task_move("work#2", "work", "x", false, 51).is_err(), "already there");
     assert!(s.work_task_move("m2", "main", "x", false, 51).is_err(), "a finished task does not move");
+}
+
+#[test]
+fn a_moved_task_takes_its_history_pull_requests_and_tokens_with_it() {
+    let (s, _d) = store();
+    s.work_board_create(&edit("Work"), "t", 1).unwrap();
+    file(&s, "a", "");
+    let recorded = [
+        ("db_work_prs", "INSERT INTO db_work_prs (work_id, merged_at) VALUES ('a', 1200)"),
+        ("db_work_card_prs", "INSERT INTO db_work_card_prs (work_id, repo, number) VALUES ('a', 'o/r', 7)"),
+        (
+            "db_work_spend",
+            "INSERT INTO db_work_spend (work_id, stage, agent, host, provider, model, cause, basis, first_at, last_at)
+             VALUES ('a', 's', 'n', 'h', 'p', 'm', 'c', 'b', 1, 1)",
+        ),
+        ("db_work_rounds", "INSERT INTO db_work_rounds (work_id, kind, key, at) VALUES ('a', 'k', '1', 1)"),
+        ("db_work_weight", "INSERT INTO db_work_weight (work_id, tool) VALUES ('a', 'Bash')"),
+        ("db_work_waste", "INSERT INTO db_work_waste (work_id, name, n) VALUES ('a', 'w', 1)"),
+        ("db_work_closed", "INSERT INTO db_work_closed (work_id, how, at) VALUES ('a', 'failed', 1)"),
+    ];
+    {
+        let conn = s.conn().lock().unwrap();
+        conn.execute(
+            "INSERT INTO db_work_events (work_id, at, actor, actor_kind, kind, body) VALUES ('a', 1100, 'n', 'agent', 'handed_back', 'not mine')",
+            [],
+        )
+        .unwrap();
+        for (_, insert) in &recorded {
+            conn.execute(insert, []).unwrap();
+        }
+    }
+    let moved = s.work_task_move("#1", "work", "mover", false, 50).unwrap();
+    for (table, _) in &recorded {
+        let on: String = s.conn().lock().unwrap().query_row(&format!("SELECT work_id FROM {table}"), [], |r| r.get(0)).unwrap();
+        assert_eq!(on, moved.id, "{table}");
+    }
+    let kinds = |id: &str| s.work_events(id, 10).unwrap().into_iter().map(|e| e.kind).collect::<Vec<_>>();
+    assert!(kinds(&moved.id).contains(&"handed_back".to_string()), "{:?}", kinds(&moved.id));
+    assert_eq!(kinds("a"), ["moved"], "the closed card keeps only where it went");
 }
 
 #[test]

@@ -9,7 +9,7 @@
  * every tab out on every frame of a drag starved the renderer — 30 frames
  * instead of ~96 with 16 terminals across five tabs, and the newly exposed
  * area showed the page background until the frame arrived
- * (docs/analysis/ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06.md).
+ * (ANALYSIS_WINDOW_RESIZE_REPAINT_LAG_2026_10_06).
  *
  * The browser's `resize` event drives it: it fires once per frame for a drag,
  * a maximize, a snap or a programmatic resize alike, and before that frame's

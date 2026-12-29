@@ -32,7 +32,7 @@ pub(super) static CLAUDE: ProviderConfig = ProviderConfig {
         // Moves per-machine sections (cwd, env info, memory paths, git status)
         // out of the system prompt into the first user message, so the system
         // prompt stays byte-identical across agents/machines and the 1hr
-        // prompt cache (docs/analysis/TOKEN_TAX_ANALYSIS_2026_06_19.md) isn't
+        // prompt cache (TOKEN_TAX_ANALYSIS_2026_06_19) isn't
         // invalidated by per-instance dynamic content. No-op if the default
         // system prompt is overridden — not guaranteed here, since
         // `agent.provider_flags` (app_api/agent_open.rs) is a free-form

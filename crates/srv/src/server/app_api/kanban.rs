@@ -289,7 +289,8 @@ fn boards_only_answer(work: &Store, boards: &[Board], default_board: Option<Stri
     })
 }
 
-/// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover.
+/// The Needs-you counts only: regular needs by board plus the unavailable-holder groups an episode can cover, and the
+/// ids of the tasks counted in either.
 fn counts_only_answer(
     work: &Store,
     regs: &[AgentRegistration],
@@ -298,8 +299,9 @@ fn counts_only_answer(
     limit: usize,
     cutoff: i64,
     now: i64,
-) -> Result<Value, String> {
+) -> Result<(Value, Vec<String>), String> {
     let rows = work.work_board_need_rows(cutoff, limit, now).map_err(|e| e.to_string())?;
+    let mut counted: Vec<String> = Vec::new();
     let live_boards: std::collections::HashMap<&str, &str> =
         boards.iter().filter(|b| !b.archived).map(|b| (b.id.as_str(), b.slug.as_str())).collect();
     let mut regular: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
@@ -321,10 +323,11 @@ fn counts_only_answer(
                 Some((_, None | Some(AgentState::Waiting | AgentState::Stopped | AgentState::Error))) => {
                     *regular.entry(slug.to_string()).or_default() += 1;
                 }
-                Some((_, _)) => {}
+                Some((_, _)) => continue,
             },
-            _ => {}
+            _ => continue,
         }
+        counted.push(row.id);
     }
     let unavailable: Vec<Value> = groups
         .into_iter()
@@ -336,7 +339,32 @@ fn counts_only_answer(
             })
         })
         .collect();
-    Ok(json!({ "counts": { "needs_by_board": regular, "unavailable": unavailable }, "now": now }))
+    Ok((json!({ "counts": { "needs_by_board": regular, "unavailable": unavailable }, "now": now }), counted))
+}
+
+/// The counted tasks as the list sends them, so a window reads why each needs the person by the board's own rule.
+fn need_tasks_json(
+    work: &Store,
+    mstore: &Store,
+    identity: &Store,
+    regs: &[AgentRegistration],
+    states: &[Option<AgentState>],
+    ids: &[String],
+) -> Result<Vec<Value>, String> {
+    let mut tasks = Vec::with_capacity(ids.len());
+    for id in ids {
+        // A task removed since it was counted is left out; the change that removed it brings the next read.
+        tasks.extend(work.work_board_get(id).map_err(|e| e.to_string())?);
+    }
+    let unavailable = list_unavailable(mstore, Some(identity), regs, states);
+    let names = names_of(
+        mstore,
+        regs.iter()
+            .filter_map(|r| r.uid.as_deref())
+            .chain(tasks.iter().flat_map(|t| [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()])),
+    );
+    let colors = vec![None; regs.len()];
+    Ok(list_tasks_json(&tasks, false, regs, states, &colors, &unavailable, &names, &Accepts::new()))
 }
 
 /// The unavailable reason for each live agent that is out of quota or signed out.
@@ -439,6 +467,8 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
     // the whole board.
     let boards_only = data.get("boards_only").and_then(Value::as_bool).unwrap_or(false);
     let counts_only = data.get("counts_only").and_then(Value::as_bool).unwrap_or(false);
+    // With `counts_only`: the counted tasks too, for the status bar's open tasks panel.
+    let needs_tasks = data.get("needs_tasks").and_then(Value::as_bool).unwrap_or(false);
     let index_only = data.get("index_only").and_then(Value::as_bool).unwrap_or(false);
     // The board is in the work store; an agent's accounts (below) are in the identity store.
     let (work, identity) = (state.work_store.clone(), state.identity_store.clone());
@@ -454,7 +484,11 @@ async fn list(state: &AppState, data: &Value) -> Result<Value, String> {
         if counts_only {
             let limit = LIST_LIMIT * boards.len().clamp(1, 8);
             let cutoff = now - FINISHED_WINDOW_MS;
-            return counts_only_answer(&work, &regs, &states, &boards, limit, cutoff, now);
+            let (mut answer, counted) = counts_only_answer(&work, &regs, &states, &boards, limit, cutoff, now)?;
+            if needs_tasks {
+                answer["tasks"] = need_tasks_json(&work, &mstore, &identity, &regs, &states, &counted)?.into();
+            }
+            return Ok(answer);
         }
         let scope = match board_key.as_deref() {
             Some(k) if k.eq_ignore_ascii_case("all") => None,
@@ -556,6 +590,10 @@ async fn task(state: &AppState, data: &Value) -> Result<Value, String> {
     let accepts = state.work_store.work_recent_accepts(now_ms() - crate::backend::kanban_delegate::REOPEN_WINDOW_MS).unwrap_or_default();
     let names = names_of(&state.mstore, [t.item.target_agent_uid.as_str(), t.item.claimed_by_uid.as_str()].into_iter());
     let mut out = json!({ "task": task_json(&t, None, None, &accepts, &names), "events": events, "media": media_json(&t.item.id, &state.work_store) });
+    let gate_marks = super::factory_gates::marks_of_task(&state.work_store, &t, now_ms());
+    if !gate_marks.is_empty() {
+        out["gate_marks"] = Value::Array(gate_marks);
+    }
     // Where the task's tokens went (the card's `tokens` stays the figure): the drawer's tabs and "worth a look" list.
     if let Ok(Some(detail)) = state.work_store.work_tokens_detail(&t.item.id) {
         out["tokens_detail"] = detail.for_card();
@@ -682,7 +720,8 @@ pub(crate) fn agent_named(regs: &[AgentRegistration], name: &str) -> Option<Agen
 }
 
 /// The name and uid a task is for, from what was typed: a registered agent, else an agent the
-/// identity store knows by uid (stopped now), else the bare name.
+/// identity store knows by uid or by slug (stopped now, either letter case when only one has it),
+/// else the bare name.
 fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (String, String) {
     let typed = typed.trim();
     if typed.is_empty() {
@@ -691,9 +730,70 @@ fn target_of(state: &AppState, regs: &[AgentRegistration], typed: &str) -> (Stri
     if let Some(r) = agent_named(regs, typed) {
         return (r.agent_id.clone(), r.uid.clone().unwrap_or_default());
     }
-    match state.mstore.agent_names_by_id(typed) {
-        Ok(Some(row)) => (row.slug, typed.to_string()),
-        _ => (typed.to_string(), String::new()),
+    if let Some(found) = by_id(state, typed) {
+        return found;
+    }
+    stored_by_slug(state, typed).unwrap_or_else(|| (typed.to_string(), String::new()))
+}
+
+/// The slug and id when `typed` is already an agent's id. A local row wins. Otherwise the
+/// shared definition registry, which holds an agent this computer's table does not.
+fn by_id(state: &AppState, typed: &str) -> Option<(String, String)> {
+    slug_of(state, typed).map(|slug| (slug, typed.to_string()))
+}
+
+/// The slug and id of the one stored agent `typed` names, when it is not already an id.
+/// An exact slug wins. A different letter case counts only when one stored agent has it.
+/// None or more than one keeps the bare name. A store error does the same, and does not fail the move.
+/// A display name is not a slug, and the named-agent registry is not consulted.
+fn stored_by_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
+    exact_slug(state, typed).or_else(|| folded_slug(state, typed))
+}
+
+/// The stored agent whose slug is `typed`, letter for letter. A template or a hidden row is not.
+fn exact_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
+    let id = match state.mstore.instance_get_by_slug(typed) {
+        Ok(Some(instance)) if !instance.id.is_empty() => instance.id,
+        _ => return None,
+    };
+    if !assignable(state, &id) {
+        return None;
+    }
+    slug_of(state, &id).map(|slug| (slug, id))
+}
+
+/// The slug `id` is stored under. A local row, else the shared definition registry.
+fn slug_of(state: &AppState, id: &str) -> Option<String> {
+    match state.mstore.agent_names_by_id(id) {
+        Ok(Some(row)) => return Some(row.slug),
+        Ok(None) => {}
+        Err(_) => return None,
+    }
+    match state.mstore.agent_def_get(id) {
+        Ok(Some(def)) if !def.slug.is_empty() => Some(def.slug),
+        _ => None,
+    }
+}
+
+/// The one real agent whose slug matches `typed` with case aside. A template or a hidden row
+/// does not count. None or more than one keeps the bare name.
+fn folded_slug(state: &AppState, typed: &str) -> Option<(String, String)> {
+    let Ok(ids) = state.mstore.agent_ids_for_slug_folded(typed) else {
+        return None;
+    };
+    let mut ids: Vec<String> = ids.into_iter().filter(|id| assignable(state, id)).collect();
+    if ids.len() != 1 {
+        return None;
+    }
+    let id = ids.remove(0);
+    slug_of(state, &id).map(|slug| (slug, id))
+}
+
+/// A row a task may be given to. A template or a hidden row is not.
+fn assignable(state: &AppState, id: &str) -> bool {
+    match state.mstore.agent_def_get(id) {
+        Ok(Some(def)) => def.is_seeded == 0 && def.user_hidden == 0,
+        _ => false,
     }
 }
 
@@ -711,7 +811,7 @@ pub(super) async fn tell(state: &AppState, reg: &AgentRegistration, from: &Actor
         return super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::user()).await;
     }
     let text = crate::backend::reactive::sanitize::kanban_agent_message(&from.name, &text);
-    super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::from_sender(&from.name)).await
+    super::fleet::deliver_broadcast_turn(&deps, reg.block_id.clone(), text, MessageOrigin::from_agent(&from.name)).await
 }
 
 /// Text another agent wrote, quoted line by line so it reads as theirs.
@@ -894,8 +994,8 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
         },
         "media_remove" => act.media_remove()?,
         "ui_change" => act.ui_change()?,
-        "pr_link" => act.pr_link()?,
-        "pr_unlink" => act.pr_unlink()?,
+        "pr_link" => act.pr_link().await?,
+        "pr_unlink" => act.pr_unlink().await?,
         "pr_unmatched" => act.pr_unmatched()?,
         "pr_dismiss" => act.pr_dismiss()?,
         other => return Err(format!("kanban.act: unknown action {other:?}")),
@@ -906,6 +1006,7 @@ pub(crate) async fn act_as(state: &AppState, data: Value, actor: &Actor) -> Resu
 
 #[path = "kanban_act.rs"]
 mod act_steps;
+pub(super) use act_steps::start_message;
 #[cfg(test)]
 #[path = "kanban_act_tests.rs"]
 mod act_tests;

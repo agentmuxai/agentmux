@@ -25,12 +25,13 @@ struct Fake {
     plan: UpdatePlan,
     staged: Result<String, String>,
     left: Result<(), String>,
+    refusal: Option<String>,
     did: RefCell<Vec<String>>,
 }
 
 impl Fake {
     fn new(plan: UpdatePlan) -> Fake {
-        Fake { plan, staged: Ok("0.60.56".into()), left: Ok(()), did: RefCell::default() }
+        Fake { plan, staged: Ok("0.60.56".into()), left: Ok(()), refusal: None, did: RefCell::default() }
     }
 }
 
@@ -48,6 +49,10 @@ impl Machine for Fake {
         progress("unpacking", 50_000_000, 50_000_000);
         progress("ready", 50_000_000, 50_000_000);
         self.staged.clone()
+    }
+
+    fn refusal(&self) -> Option<String> {
+        self.refusal.clone()
     }
 
     fn leave_plan(&self, to: &str, rollback: bool) -> Result<(), String> {
@@ -234,4 +239,21 @@ async fn a_service_is_staged_and_ends_with_its_own_exit_code_and_line() {
     assert_eq!(run(&machine, &mut screen, &yes()).await, OFFLINE_STAGED_SERVICE_EXIT);
     assert!(screen.said_has("service line") && !screen.said_has("No server is running"));
     assert!(machine.0.did.borrow().iter().any(|d| d == "stage"));
+}
+
+#[tokio::test]
+async fn a_run_that_is_not_shown_to_be_the_persons_only_looks() {
+    let machine = Fake { refusal: Some("not the person's".into()), ..Fake::new(available()) };
+    for options in [yes(), Options { rollback: true, ..yes() }] {
+        let mut screen = Screen::person("y");
+        assert_eq!(run(&machine, &mut screen, &options).await, 1);
+        assert_eq!(screen.said, ["agentmux update: not the person's"]);
+        assert!(screen.asked.is_empty() && machine.did.borrow().is_empty(), "nothing is asked, downloaded or left");
+    }
+    for rollback in [false, true] {
+        let mut screen = Screen::default();
+        assert_eq!(run(&machine, &mut screen, &Options { check: true, rollback, ..Options::default() }).await, 0);
+        assert!(!screen.said_has("not the person's"), "looking is open to every run");
+    }
+    assert!(machine.did.borrow().iter().all(|did| did.starts_with("plan ask=")));
 }

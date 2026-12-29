@@ -157,6 +157,7 @@ import { onLinkAuxClick, onLinkClick } from "./link-open";
 import { classifyHref } from "./link-target";
 import { PlaceLink } from "./PlaceLink";
 import { deadReason, isPlain, requestFileCheck } from "@/app/links/file-check-store";
+import { followHarnessOf, linkHarness } from "@/app/links/agent-harness";
 import { linkIconClass } from "@/app/links/link-icon";
 import { getSettingsKeyAtom } from "../store/global";
 import { rehypeLinkifyWith } from "./rehype-linkify";
@@ -275,11 +276,13 @@ const Link = ({
     // A link `rehypeEntities` made carries its class and what a click does (its accessible name, and the hover).
     const p = props as any;
     const name: string | undefined = p["aria-label"] ?? p.ariaLabel;
+    if (icons) followHarnessOf(p.href);
     return (
         <a
             href={p.href}
             class={[p.class ?? p.className, icons && linkIconClass(p.href)].filter(Boolean).join(" ") || undefined}
             classList={{ "entity-link--dead": Boolean(dead()), "entity-link--plain": plain() }}
+            data-harness={icons ? linkHarness(p.href) : undefined}
             aria-label={plain() ? undefined : (dead() ?? name)}
             {...tip(plain() ? undefined : (dead() ?? name))}
             onClick={onClick}
@@ -417,7 +420,7 @@ interface MarkdownState {
      * tail — the DOM half of incremental rendering. Before this, the frozen
      * hast was reused but `toJsxRuntime` rebuilt the WHOLE element tree per
      * commit and swapped it, re-creating every paragraph/heading/code block/
-     * table of the message ~11×/s (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §6.1).
+     * table of the message ~11×/s (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §6.1).
      *
      * Each segment is rendered under its own `createRoot`, not inside the
      * render memo: a memo disposes every computation it owned when it re-runs,
@@ -497,7 +500,7 @@ function createMarkdownState(props: MarkdownProps, visibility: Accessor<PaneTabV
     // point of being theater — the position this repo already took in
     // Discussion #1161, and the reason these are counters instead. Counts are
     // deterministic, machine-independent, and fail for a comprehensible
-    // reason. See docs/analysis/ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md
+    // reason. See ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22
     // and markdown-render-work.test.tsx, which asserts on them.
     //
     // Cost when nobody is looking: three integer adds per render.
@@ -583,7 +586,7 @@ function createRenderFlags(props: MarkdownProps): Pick<MarkdownState, "highlight
     // never changed — live counters read `processorBuilds == commits` under
     // real streaming while the static-prop test stayed green. A memo compares
     // the resolved boolean, so only a real flip propagates.
-    // (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23.md §6.)
+    // (ANALYSIS_AGENT_PANE_FLUSH_REMOUNT_CHURN_2026_09_23 §6.)
     const highlightOn = createMemo<boolean>(() => props.highlight ?? true);
     const streamingOn = createMemo<boolean>(() => props.streaming ?? false);
     return { highlightOn, streamingOn };
@@ -897,7 +900,7 @@ function createRenderedMarkdown(s: MarkdownState): Accessor<RenderedMarkdown> {
     // The unified processor used to be constructed INSIDE the render memo, so
     // the entire plugin chain was rebuilt on every streaming commit — ~11x a
     // second per streaming pane, measured at roughly 4ms of the per-commit
-    // cost (docs/analysis/ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22.md
+    // cost (ANALYSIS_AGENT_PANE_TYPING_UNDER_LOAD_2026_09_22
     // §6.5). It depends only on `highlight` and the slug prefix, never on the
     // text, so it is memoized on those and reused. This matters more, not
     // less, once per-commit parse cost comes down: at ~1ms of parse, a 4ms

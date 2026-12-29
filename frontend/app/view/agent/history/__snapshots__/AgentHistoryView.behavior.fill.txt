@@ -7,7 +7,6 @@ count({"filename":"output"}, timeout 5000)
 range({"offset":6050,"limit":3000}, timeout 30000)
 > wheel up at the top
 range({"offset":3050,"limit":3000}, timeout 15000)
-scrollTop = 0
 > wheel down, wheel up away from the top
 > a short page after a jump fills with older pages
 count({"filename":"output"}, timeout 15000)
