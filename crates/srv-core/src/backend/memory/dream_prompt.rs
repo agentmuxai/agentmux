@@ -377,6 +377,22 @@ fn readable(files: &[MemoryFile]) -> (Vec<&MemoryFile>, Vec<String>) {
     (read, left)
 }
 
+/// The offers a pass may carry, and what it says of the others. One that looks like it holds a secret is not sent and stays
+/// open: what a model keeps of an offer is written into this agent's memory.
+fn sendable<'a>(offers: &[Offered<'a>]) -> (Vec<Offered<'a>>, Vec<String>) {
+    let mut send = Vec::new();
+    let mut left = Vec::new();
+    for o in offers {
+        let text = source_text(o);
+        if [text.as_str(), o.why, o.source_note, o.source_name].iter().any(|t| redact_secrets_at_word_starts(t) != *t) {
+            left.push(format!("offer omitted: {} (it looks like it holds a secret)", o.id));
+        } else {
+            send.push(*o);
+        }
+    }
+    (send, left)
+}
+
 /// Conversation text with its secrets blanked. It is never written back, so it is scrubbed rather than left out.
 fn scrubbed(sessions: &[Source]) -> Vec<Source> {
     sessions.iter().map(|s| Source { text: redact_secrets_at_word_starts(&s.text), ..s.clone() }).collect()
@@ -395,7 +411,8 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
     if files.is_empty() && sessions.iter().all(|s| s.text.trim().is_empty()) {
         return Err(Refused::Nothing);
     }
-    let offered: Vec<String> = input.offers.iter().map(source_text).collect();
+    let (offers, offers_left) = sendable(input.offers);
+    let offered: Vec<String> = offers.iter().map(source_text).collect();
     let texts: Vec<&str> = files
         .iter()
         .map(|f| f.text.as_str())
@@ -415,7 +432,8 @@ pub fn build(input: &Input, caps: &Caps) -> Result<Built, Refused> {
 
     // The offers come before the rest: they are few and short (an offer is at most 2,000 characters), and what is decided about
     // one is the reason the pass runs. An offer that does not fit is named and stays open for a later pass.
-    let carried_offers = carry_offers(input.offers, &mark, &mut budget, &tk, &mut caps_hit);
+    caps_hit.extend(offers_left);
+    let carried_offers = carry_offers(&offers, &mark, &mut budget, &tk, &mut caps_hit);
     let (targets, targets_text) = carry_targets(input.targets, &mark, &mut budget, &tk, &mut caps_hit);
     if targets.is_empty() && !input.targets.is_empty() {
         // No TARGETS block was carried, so the model must not be told to look for one or to give notes to it. Build the head

@@ -1175,3 +1175,34 @@ async fn neither_the_proposer_nor_the_checker_nor_an_assistant_is_sent_a_note_wi
     assert_eq!(sent.len(), 2);
     assert!(sent.iter().all(|p| !p.contains(&token)));
 }
+
+#[tokio::test]
+async fn a_removal_that_stands_on_a_note_left_out_for_a_secret_is_refused_before_any_check() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs.push(MemoryFile { name: "keys.md".into(), hash: "h9".into(), text: format!("The build uses {token}.\n") });
+    let ops = json!([{ "op": "remove", "file": "tests__conflict_ab12.md", "reason": "covered by keys.md",
+        "evidence": [{ "source": "keys.md", "quote": "The build uses the token." }] }]);
+    let checker = second(true, |_p: String| async { panic!("there is nothing to check") });
+    let end = run_with(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(ops)) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Nothing { dropped: 1 });
+}
+
+#[tokio::test]
+async fn an_index_left_out_for_a_secret_is_not_written_to_and_the_pass_still_works() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut fs = files();
+    fs[0].text = format!("- [Tests](tests.md)\nThe token is {token}.\n");
+    fs.push(MemoryFile { name: "landing.md".into(), hash: "h3".into(), text: "Ships on ship.\n".into() });
+    let end = run(&s, &pass("d1", &fs, &[], &[]), NOW, |_| async { Ok(answer(remove_conflict_copy())) }).await.unwrap();
+    assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+    assert!(s.dream_ops("d1").unwrap().iter().all(|o| o.filename != "MEMORY.md"));
+    let d = s.dream_get("d1").unwrap().unwrap();
+    assert!(d.caps_hit.contains("file omitted: MEMORY.md (it looks like it holds a secret)"), "{}", d.caps_hit);
+}

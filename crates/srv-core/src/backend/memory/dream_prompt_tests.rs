@@ -360,3 +360,14 @@ fn a_note_that_looks_like_it_holds_a_secret_is_left_out_whole_and_named() {
     assert_eq!(b.included.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["tests.md"], "an ordinary word is no secret");
     assert!(b.caps_hit.iter().any(|c| c == "file omitted: keys.md (it looks like it holds a secret)"), "{:?}", b.caps_hit);
 }
+
+#[test]
+fn a_secret_is_found_however_it_stands_in_a_note() {
+    let token = format!("ghp_{}", "a1B2".repeat(9));
+    for held in ["KEY={t}", "key:{t}", "\"{t}\"", "`{t}`", "{t} opens it", "https://{t}@github.com/o/r.git"] {
+        let note = format!("# Keys\n{}\n", held.replace("{t}", &token));
+        let files = [file("keys.md", "h0", &note), file("tests.md", "h1", "Never run two builds.\n")];
+        let b = build(&input(&files, &[], &[]), &Caps::default()).unwrap();
+        assert!(!b.prompt.contains(&token), "{held}");
+    }
+}
