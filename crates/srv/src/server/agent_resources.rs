@@ -220,6 +220,11 @@ pub fn live_background_pids(tasks: &[BackgroundTaskEntry]) -> Vec<u32> {
 /// spawned, a group it leads) and escalates; this one is for a recorded pid that may be another process by now, and
 /// finds the descendants by parent links when no group names them.
 pub fn kill_tree_if_same_process(pid: u32, started_at_ms: u64) -> usize {
+    kill_tree_sparing(pid, started_at_ms, &|_| false)
+}
+
+/// [`kill_tree_if_same_process`], but a process `spare` names is not signalled, nor is anything it started.
+pub fn kill_tree_sparing(pid: u32, started_at_ms: u64, spare: &dyn Fn(u32) -> bool) -> usize {
     let mut sys = sysinfo::System::new();
     sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, true, sysinfo::ProcessRefreshKind::nothing());
     let root = sysinfo::Pid::from_u32(pid);
@@ -229,7 +234,7 @@ pub fn kill_tree_if_same_process(pid: u32, started_at_ms: u64) -> usize {
     }
     let procs: Vec<ProcLink> = sys.processes().iter().map(|(id, p)| (id.as_u32(), p.parent().map(|pp| pp.as_u32()), p.start_time())).collect();
     // Parents come before their children in the tree: kill deepest first.
-    tree_of(pid, &procs)
+    tree_sparing(pid, &procs, spare)
         .iter()
         .rev()
         .filter(|id| {
@@ -250,6 +255,14 @@ type ProcLink = (u32, Option<u32>, u64);
 /// Such stale links can also form a loop, so no process is taken twice. A start time that is not
 /// known rules nothing out.
 fn tree_of(root: u32, procs: &[ProcLink]) -> Vec<u32> {
+    tree_sparing(root, procs, &|_| false)
+}
+
+/// [`tree_of`] without the processes `spare` names and whatever is under them.
+fn tree_sparing(root: u32, procs: &[ProcLink], spare: &dyn Fn(u32) -> bool) -> Vec<u32> {
+    if spare(root) {
+        return Vec::new();
+    }
     let started: std::collections::HashMap<u32, u64> = procs.iter().map(|(pid, _, start)| (*pid, *start)).collect();
     let mut tree = vec![root];
     let mut i = 0;
@@ -258,7 +271,7 @@ fn tree_of(root: u32, procs: &[ProcLink]) -> Vec<u32> {
         let parent_start = started.get(&parent).copied().unwrap_or(0);
         let children: Vec<u32> = procs
             .iter()
-            .filter(|(pid, names, start)| *names == Some(parent) && (*start == 0 || *start >= parent_start) && !tree.contains(pid))
+            .filter(|(pid, names, start)| *names == Some(parent) && (*start == 0 || *start >= parent_start) && !tree.contains(pid) && !spare(*pid))
             .map(|(pid, _, _)| *pid)
             .collect();
         tree.extend(children);
@@ -329,6 +342,15 @@ mod tests {
         );
         let no_pid = BackgroundTaskEntry { pid: None, ..task(started, started) };
         assert!(live_background_pids(&[no_pid]).is_empty());
+    }
+
+    #[test]
+    fn a_tree_kill_leaves_what_was_left_running_and_what_it_started() {
+        // 1: a shell slow to end; 2: its console program; 3: an editor it started; 4: what the editor started.
+        let procs = [(1, None, 10), (2, Some(1), 11), (3, Some(1), 11), (4, Some(3), 12)];
+        let left = |pid: u32| pid == 3;
+        assert_eq!(tree_sparing(1, &procs, &left), vec![1, 2]);
+        assert!(tree_sparing(3, &procs, &left).is_empty());
     }
 
     #[test]
