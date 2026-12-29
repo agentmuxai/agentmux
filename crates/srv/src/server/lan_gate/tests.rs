@@ -1180,6 +1180,14 @@ async fn a_locked_keyring_leaves_what_the_directory_listed_lately_and_says_why_t
 }
 
 #[test]
+fn the_refusal_another_computer_is_sent_names_no_keyring() {
+    let sent = super::classify::SIGN_IN_UNREADABLE.to_lowercase();
+    for word in ["keyring", "locked", "unlock"] {
+        assert!(!sent.contains(word), "it says \"{word}\": {sent}");
+    }
+}
+
+#[test]
 fn only_a_sign_in_that_cannot_be_read_and_was_not_refused_leaves_the_directory_unasked() {
     use super::classify::without_a_token;
     assert_eq!(without_a_token(false, true), Dir::Unknown);

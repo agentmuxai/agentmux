@@ -42,9 +42,10 @@ static LOOKUPS_OUT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4
 /// after 10 s, so a longer wait only ends in a lost message (task #2512).
 const DIRECTORY_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Why an install is refused while this machine can't read its own sign-in. It says so instead of asking for a new
-/// pairing, which would not help.
-pub(crate) const SIGN_IN_UNREADABLE: &str = "this computer can't read its AgentMux Cloud sign-in just now (its keyring is locked or not answering), so it can't check the account: unlock the keyring here; pairing again won't help";
+/// Why an install is refused while this machine can't read its own sign-in. The refused computer is sent it, and it
+/// may be one nobody here knows: it says who has to act and that a new pairing would not help, and nothing about why
+/// the sign-in can't be read. App health and the status on this machine say that.
+pub(crate) const SIGN_IN_UNREADABLE: &str = "the computer that refused this can't check the account just now: pairing again won't help, someone has to look at the sign-in on that computer";
 
 /// What the directory's answer is with no token to ask it with. A sign-in that can't be READ says nothing about the
 /// account: the directory could not be asked, and what it listed lately still stands. A sign-in the server refused, or
