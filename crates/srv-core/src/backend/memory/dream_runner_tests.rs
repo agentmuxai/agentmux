@@ -1137,3 +1137,15 @@ fn a_proposer_that_has_not_earned_autonomy_leaves_an_autonomous_pass_for_a_perso
     let plain = second(true, ());
     assert!(plain.autonomous(), "a pass whose caller knew before the call is as it was");
 }
+
+#[tokio::test]
+async fn an_index_line_srv_writes_is_applied_without_asking_the_checker() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut files = files();
+    files.push(MemoryFile { name: "landing.md".into(), hash: "h3".into(), text: "Ships on ship.\n".into() });
+    let checker = second(true, |_| async { Err::<ModelAnswer, _>(CallFailed::from("the checker was asked".to_string())) });
+    let end = run_with(&s, &pass("d1", &files, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }, Some(checker)).await.unwrap();
+    assert_eq!(end, End::Checked { approved: 1, refused: 0, dropped: 0 });
+}

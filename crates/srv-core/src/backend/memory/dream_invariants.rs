@@ -84,10 +84,48 @@ pub fn lost_entries(files: &[MemoryFile], omitted: &[String], ops: &[DreamOp]) -
     lost
 }
 
+/// What a note says when it is itself finished with: words about the note, so that one that only sounds done is judged as
+/// any other.
+const SAYS_DONE: [&str; 15] = [
+    "this note can be deleted",
+    "this note can be removed",
+    "this file can be deleted",
+    "this file can be removed",
+    "this memory can be deleted",
+    "delete this note",
+    "delete this file",
+    "remove this note",
+    "safe to delete this note",
+    "safe to remove this note",
+    "done and can be deleted",
+    "done and can be removed",
+    "done, can be deleted",
+    "done; can be deleted",
+    "status: done",
+];
+
+/// A line that denies the end or puts it off says no such thing.
+const NOT_YET: [&str; 9] = [" not ", "cannot", "n't", "never", "once ", "when ", "after ", " if ", "until "];
+
+/// The lines in which a note says of itself that it is finished with.
+pub fn says_done(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| {
+            let low = format!(" {} ", line.to_lowercase().replace("**", ""));
+            SAYS_DONE.iter().any(|p| low.contains(p)) && !NOT_YET.iter().any(|w| low.contains(w))
+        })
+        .collect()
+}
+
 /// Whether a rewrite or merge writes under `MIN_KEPT_PERCENT` of the bytes it replaces. A line of a merged file that an earlier
 /// source already has is not counted again.
 pub fn shrinks(o: &DreamOp) -> bool {
     if o.op != op::REWRITE && o.op != op::MERGE {
+        return false;
+    }
+    // A note that says it is finished with may be cut down: the checker, or the person, judges what stays.
+    if o.op == op::REWRITE && !says_done(&o.base_text).is_empty() {
         return false;
     }
     // A merge of index files is srv's own union by link target: it keeps every entry by construction and is shorter than

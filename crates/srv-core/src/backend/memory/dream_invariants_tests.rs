@@ -207,3 +207,18 @@ fn a_merge_that_loses_what_only_one_source_says_is_still_refused() {
     let merge = op_of("d1-op0", op::MERGE, "tests.md", &[&copy], Some(&note), shared);
     assert!(shrinks(&merge), "the copy's own lines count, each time it says them");
 }
+
+#[test]
+fn a_note_says_it_is_done_only_in_words_about_itself() {
+    assert_eq!(says_done("# Plan\nShipped. This note can be deleted.\n"), ["Shipped. This note can be deleted."]);
+    assert_eq!(says_done("**Status:** done\n"), ["**Status:** done"]);
+    for only_sounds_done in [
+        "The migration is done. Always run the gates.\n",
+        "Old build outputs can be deleted.\n",
+        "This note can be deleted once the release is out.\n",
+        "Never delete this file.\n",
+        "Done means: the checks are green.\n",
+    ] {
+        assert!(says_done(only_sounds_done).is_empty(), "{only_sounds_done}");
+    }
+}
