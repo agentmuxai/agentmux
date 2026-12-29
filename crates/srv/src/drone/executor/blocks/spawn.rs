@@ -30,9 +30,9 @@ use crate::drone::data_flow::ExecutionScope;
 use crate::drone::executor::blocks::message::{drone_request, outcome, quoted_for_delivery, send};
 use crate::drone::types::FlowNode;
 
-/// The bytes left for `worker_brief`'s lines about who the worker reports to: its words and the leader's name twice,
-/// which is at most 64 characters.
-const AROUND_BRIEF_BYTES: usize = 1_000;
+/// The bytes left for `worker_brief`'s lines about who the worker reports to: its words (about 250) and the leader's name
+/// three times, which is at most 64 characters of up to four bytes each.
+const AROUND_BRIEF_BYTES: usize = 1_200;
 
 /// What the block starts.
 #[derive(Debug, PartialEq)]
