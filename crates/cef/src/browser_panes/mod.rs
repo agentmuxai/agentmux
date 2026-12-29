@@ -62,6 +62,7 @@ pub(crate) mod media_grants;
 pub(crate) mod media_prompt;
 pub(crate) mod overlay_holes;
 mod navigation;
+pub(crate) mod unmade;
 #[cfg(not(target_os = "macos"))]
 pub(crate) mod views_clip;
 mod zoom;
@@ -324,6 +325,7 @@ impl BrowserPaneManager {
 /// task has run (a focus, a resize, a close) is answered as the task will build it.
 fn post_creation(state: &Arc<AppState>, block_id: &str, label: String, url: &str, rect: Rect, window_label: &str) {
     crate::pane_backend::note_pane_created(state, &label, window_label);
+    unmade::waiting(&label);
     crate::browser_pane::open_timing::begin_open(block_id);
     let mut task = CreateBrowserPaneTask::new(
         state.clone(),

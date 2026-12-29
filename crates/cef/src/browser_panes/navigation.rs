@@ -33,6 +33,9 @@ impl BrowserPaneManager {
         // to call notify_move_or_resize_started (a CEF-side hint, unrelated
         // to which HWND owns the actual on-screen rect).
         let views = crate::pane_backend::pane_is_views(state, block_id);
+        if let Some(label) = state.live_browser_pane_label(block_id) {
+            super::unmade::note(&label, &rect);
+        }
         #[cfg(target_os = "windows")]
         if let Some(browser) = self.live_browser(state, block_id).filter(|_| !views) {
             let resized = state
