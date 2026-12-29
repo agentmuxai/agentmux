@@ -374,6 +374,8 @@ pub struct AgentProcessRegistry {
     /// Where what closed terminals left running is written for the launcher (`agentmux_common::left_running`). Held
     /// while the file is rewritten.
     left_list: Mutex<Option<std::path::PathBuf>>,
+    /// What closed terminals left running on purpose: no teardown is to end it.
+    left: Mutex<Vec<agentmux_procstats::ProcKey>>,
 }
 
 /// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
@@ -410,6 +412,7 @@ impl AgentProcessRegistry {
             config: Mutex::new(None),
             limit_hook: Mutex::new(None),
             left_list: Mutex::new(None),
+            left: Mutex::new(Vec::new()),
         }
     }
 
@@ -601,8 +604,13 @@ impl AgentProcessRegistry {
     }
 
     fn note_left(&self, pids: &[u32]) {
-        let left = |key: agentmux_procstats::ProcKey| agentmux_common::left_running::Left { pid: key.pid, started: key.start_key };
-        let new: Vec<_> = pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)).map(left).collect();
+        let keys: Vec<_> = pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)).collect();
+        {
+            let mut left = self.left.lock();
+            left.retain(|key| agentmux_procstats::is_running(*key));
+            left.extend_from_slice(&keys);
+        }
+        let new: Vec<_> = keys.iter().map(|key| agentmux_common::left_running::Left { pid: key.pid, started: key.start_key }).collect();
         let list = self.left_list.lock();
         let Some(path) = list.as_ref().filter(|_| !new.is_empty()) else { return };
         let running = |l: agentmux_common::left_running::Left| {
@@ -611,6 +619,11 @@ impl AgentProcessRegistry {
         if let Err(e) = agentmux_common::left_running::add(path, &new, running) {
             tracing::warn!(err = %e, "[process-tracker] what was left running ends at a quit: its list can't be written");
         }
+    }
+
+    /// Whether a closed terminal left `pid` running.
+    pub fn was_left_running(&self, pid: u32) -> bool {
+        self.left.lock().iter().any(|key| key.pid == pid && agentmux_procstats::is_running(*key))
     }
 
     /// The blocks that are terminals the person opened.

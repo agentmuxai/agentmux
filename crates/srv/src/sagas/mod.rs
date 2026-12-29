@@ -71,6 +71,8 @@ mod late_blocks_tests;
 mod stop_record_tests;
 #[cfg(test)]
 mod run_saga_tests;
+#[cfg(all(test, windows))]
+mod persons_terminal_close_tests;
 pub mod promote_block_to_tab;
 pub mod recovery;
 pub mod pending_shutdown;
