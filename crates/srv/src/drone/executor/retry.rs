@@ -92,12 +92,38 @@ pub(super) fn again(retry: Option<Retry>, kind: BlockKind, result: &Result<Value
     }
 }
 
+/// `result` as the step ends with it. An API call that changes things and was answered outside 2xx failed: the site
+/// refused it or broke, and a run that reads "done" would say the change was made. A read's answer stays data, whatever
+/// its status, so a check can read it. Applied after the retries, which look at the answer.
+pub(super) fn refused_write(node: &FlowNode, kind: BlockKind, result: Result<Value, String>) -> Result<Value, String> {
+    if !writes(node, kind) {
+        return result;
+    }
+    let output = result?;
+    let Some(status) = output.get("status").and_then(Value::as_u64).filter(|s| !(200..300).contains(s)) else {
+        return Ok(output);
+    };
+    let method = node.data.get("method").and_then(Value::as_str).unwrap_or_default().to_ascii_uppercase();
+    let body = match output.get("body") {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    };
+    let said: String = body.chars().take(300).collect();
+    Err(format!("{method} was refused with status {status}: {said}"))
+}
+
+/// Whether `node` is an API call that changes things on the other side.
+fn writes(node: &FlowNode, kind: BlockKind) -> bool {
+    let method = node.data.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
+    kind == BlockKind::Api && !matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS")
+}
+
 /// Whether running `node` again after `result` could do its work a second time. An API call that changes things is sent
 /// again only when it never reached the other side, or that side said it was not taking requests (429): a reply that was
 /// lost, or a 5xx, may come from work already done.
 pub(super) fn repeats_work(node: &FlowNode, kind: BlockKind, result: &Result<Value, String>) -> bool {
-    let method = node.data.get("method").and_then(Value::as_str).unwrap_or("GET").to_ascii_uppercase();
-    if kind != BlockKind::Api || matches!(method.as_str(), "GET" | "HEAD" | "OPTIONS") {
+    if !writes(node, kind) {
         return false;
     }
     match result {
@@ -115,6 +141,20 @@ mod tests {
 
     fn node(retry: Value) -> FlowNode {
         FlowNode { id: "a".to_string(), position: NodePosition::default(), data: json!({ "kind": "api", "retry": retry }), node_type: None }
+    }
+
+    #[test]
+    fn a_write_answered_outside_2xx_fails_and_a_read_stays_data() {
+        let step = |method: &str| FlowNode { id: "a".to_string(), position: NodePosition::default(), data: json!({ "kind": "api", "method": method }), node_type: None };
+        let answered = |status: u64| Ok::<Value, String>(json!({ "status": status, "body": { "message": "not mergeable" } }));
+        for status in [301, 403, 405, 409, 429, 500] {
+            let e = refused_write(&step("put"), BlockKind::Api, answered(status)).unwrap_err();
+            assert!(e.starts_with(&format!("PUT was refused with status {status}: ")) && e.contains("not mergeable"), "{e}");
+        }
+        assert!(refused_write(&step("POST"), BlockKind::Api, answered(201)).is_ok());
+        assert!(refused_write(&step("GET"), BlockKind::Api, answered(404)).is_ok(), "a read's status is for a check to read");
+        assert!(refused_write(&step("GET"), BlockKind::Api, answered(503)).is_ok());
+        assert_eq!(refused_write(&step("PUT"), BlockKind::Api, Err("request failed: down".to_string())), Err("request failed: down".to_string()));
     }
 
     #[test]
