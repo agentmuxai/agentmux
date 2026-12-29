@@ -837,9 +837,11 @@ mod offers {
         let p = Pass { offers: &os, today: "2026-12-16", ..pass("d1", &fs, &[], &[]) };
         let keep = json!([{ "offer": id, "decision": "keep", "file": "cache-cleanup.md", "reason": "about our cache" }]);
         let end = run(&s, &p, NOW, |_| async { Ok(says(keep)) }).await.unwrap();
-        assert_eq!(end, End::Ready { ops: 1, dropped: 0 });
+        assert_eq!(end, End::Ready { ops: 2, dropped: 0 });
         let ops = s.dream_ops("d1").unwrap();
         assert_eq!((ops[0].op.as_str(), ops[0].filename.as_str()), ("add", "cache-cleanup.md"));
+        // The kept note is new and nothing indexed it, so srv writes its line.
+        assert!(ops[1].filename == "MEMORY.md" && ops[1].new_text.contains("](cache-cleanup.md)"), "{}", ops[1].new_text);
         assert!(ops[0].new_text.contains("Reported by Builder on 2026-12-16 (offer "), "{}", ops[0].new_text);
         assert!(ops[0].new_text.contains("Clean the cache with the sweep script each week."));
         let tied = s.offer_of_op("d1", &ops[0].id).unwrap().unwrap();
