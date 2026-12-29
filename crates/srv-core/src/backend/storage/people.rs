@@ -318,6 +318,18 @@ impl Store {
         Ok(rows)
     }
 
+    /// Whether People keeps anything under `person_id`: an entry, an id merged into another, or a share.
+    pub fn people_knows(&self, person_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn.lock().unwrap();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM db_people_person WHERE person_id = ?1)
+                 OR EXISTS(SELECT 1 FROM db_people_merged WHERE from_id = ?1)
+                 OR EXISTS(SELECT 1 FROM db_people_share WHERE person_id = ?1)",
+            params![person_id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// The entry `person_id` is listed under now: itself, or the one it was merged into. `person_id` when neither is listed.
     pub fn people_entry_of(&self, person_id: &str) -> Result<String, StoreError> {
         let conn = self.conn.lock().unwrap();

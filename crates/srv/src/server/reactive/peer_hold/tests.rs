@@ -629,3 +629,13 @@ fn a_try_that_got_no_answer_is_remembered_whatever_is_said_later() {
     let odd = remembered("", false, Some("to tell|x"));
     assert!(!odd.starts_with(TO_TELL) && words_of(&odd) == "to tell|x", "{odd}");
 }
+
+/// A peer that could not take the message now said nothing about it: the message is kept and sent again, and does not count towards the
+/// refusals that end the hold.
+#[test]
+fn a_busy_peer_does_not_use_up_the_hold() {
+    assert_eq!(after_refusal(&serde_json::json!({ "success": false, "refused": true, "refused_reason": "busy" })), Sent::Later);
+    assert_eq!(after_refusal(&serde_json::json!({ "success": false, "refused": true, "refused_reason": "not_paired" })), Sent::Refused);
+    assert_eq!(after_refusal(&serde_json::json!({ "success": false, "error": "no" })), Sent::Refused);
+    assert_eq!(after_refusal(&serde_json::json!({ "success": false, "held": true })), Sent::Gone);
+}
