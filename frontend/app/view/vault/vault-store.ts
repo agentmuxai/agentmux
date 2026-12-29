@@ -30,6 +30,7 @@ import type { VaultVersionInfo } from "@/types/rpc/VaultVersionInfo";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import type { VaultRequest } from "@/types/rpc/VaultRequest";
 import { errorText } from "./vault-action";
+import { sayActionFailed } from "@/app/notification/action-failed";
 
 export interface KeptSecret {
     label: string;
@@ -897,16 +898,27 @@ export const sameAgent = (a: string, b: string) => a.toLowerCase() === b.toLower
 export const pendingFrom = (agent: string) =>
     vaultUses().filter((u) => sameAgent(u.agent, agent)).length + vaultRequests().filter((r) => sameAgent(r.agent, agent)).length;
 
-/** Denies every use `agent` waits on and declines every entry it asked for
- *  (docs/specs/SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md §7). One
- *  already answered elsewhere is skipped. */
-export async function denyAllFrom(agent: string): Promise<void> {
-    const uses = vaultUses().filter((u) => sameAgent(u.agent, agent));
-    const requests = vaultRequests().filter((r) => sameAgent(r.agent, agent));
-    await Promise.all([
-        ...uses.map((u) => answerUse(u.id, "deny").catch(() => {})),
-        ...requests.map((r) => declineRequest(r.id).catch(() => {})),
+/** Denies these uses and declines these asks for new entries. Silence is a yes for a use with a countdown, so one that
+ *  did not arrive is reported: resolves to why, or nothing when all did. One already answered elsewhere is not one. */
+export async function denyAsks(uses: readonly { id: string }[], requests: readonly { id: string }[]): Promise<string | undefined> {
+    const outcomes = await Promise.allSettled([
+        ...uses.map((u) => answerUse(u.id, "deny")),
+        ...requests.map((r) => declineRequest(r.id)),
     ]);
+    const lost = outcomes.find(
+        (o): o is PromiseRejectedResult => o.status === "rejected" && !/no longer waiting/i.test(errorText(o.reason))
+    );
+    return lost && errorText(lost.reason);
+}
+
+/** Denies every use `agent` waits on and declines every entry it asked for
+ *  (docs/specs/SPEC_VAULT_REQUESTS_AS_CARDS_IN_THE_AGENT_PANE_2026_11_01.md §7). */
+export async function denyAllFrom(agent: string): Promise<void> {
+    const why = await denyAsks(
+        vaultUses().filter((u) => sameAgent(u.agent, agent)),
+        vaultRequests().filter((r) => sameAgent(r.agent, agent))
+    );
+    if (why) sayActionFailed(t("vaultDeny.failedTitle"), t("vaultDeny.again", { reason: why }));
 }
 /** An entry's history, newest first. */
 export const loadHistory = (id: string) => call<{ history: VaultActivity[] }>("history", { id, limit: 500 }).then((r) => r.history);

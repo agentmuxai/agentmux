@@ -173,3 +173,8 @@
     flex: 1 1 auto;
     min-width: 0;
 }
+
+.vault-row-asks-failed {
+    flex-basis: 100%;
+    color: var(--error-color);
+}

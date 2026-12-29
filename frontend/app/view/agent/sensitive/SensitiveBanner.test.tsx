@@ -358,4 +358,13 @@ describe("SensitiveBanner (SPEC_SUPER_AGENT §5)", () => {
         unmount();
         expect(handlers.has("sensitive:pending")).toBe(false);
     });
+
+    it("a veto that did not get through says so on its row", async () => {
+        decide.mockRejectedValue(new Error("the backend went away"));
+        render(() => <SensitiveBanner />);
+        handlers.get("sensitive:pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Don't upgrade"));
+        await flush();
+        expect(screen.getByText(/“Don't upgrade” didn't go through\. Press it again\. \(the backend went away\)/)).toBeTruthy();
+    });
 });

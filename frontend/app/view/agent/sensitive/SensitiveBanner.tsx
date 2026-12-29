@@ -52,8 +52,12 @@ export const SensitiveBanner = (): JSX.Element => {
     onCleanup(release);
     const { notes, release: releaseNotes } = useSensitiveNotes();
     onCleanup(releaseNotes);
-    // Which rows there are, and which have buttons: srv repeating what is shown moves nothing.
-    const rows = createMemo(() => JSON.stringify([open().map((c) => [c.request_id, c.recording]), notes().map((n) => n.request_id)]));
+    // By request: the line that says a press did not get through.
+    const [lost, setLost] = createSignal<Readonly<Record<string, string>>>({});
+    // Which rows there are, which have buttons and which say a press was lost: srv repeating what is shown moves nothing.
+    const rows = createMemo(() =>
+        JSON.stringify([open().map((c) => [c.request_id, c.recording, !!lost()[c.request_id]]), notes().map((n) => n.request_id)])
+    );
     let movedAt = 0;
     createComputed(on(rows, () => (movedAt = performance.now())));
     const [now, setNow] = createSignal(Date.now());
@@ -62,15 +66,20 @@ export const SensitiveBanner = (): JSX.Element => {
     const timer = setInterval(() => setNow(Date.now()), 250);
     onCleanup(() => clearInterval(timer));
 
-    const decide = (requestId: string, decision: "veto" | "approve_now") => {
+    const decide = (requestId: string, decision: "veto" | "approve_now", label: string) => {
         if (deciding().includes(requestId)) return;
         setDeciding((ids) => [...ids, requestId]);
+        setLost(({ [requestId]: _gone, ...rest }) => rest);
         RpcApi.SensitiveDecideCommand(TabRpcClient, { request_id: requestId, decision })
             .then((res) => {
                 // `too_late`: it has begun or ended. After a veto srv's events say when it is recorded, here as in every pane.
                 if (res?.outcome === "too_late") dropCountdown(requestId);
             })
-            .catch((e) => console.error("[sensitive] decision failed:", e))
+            .catch((e) => {
+                console.error("[sensitive] decision failed:", e);
+                const reason = e instanceof Error ? e.message : String(e);
+                setLost((all) => ({ ...all, [requestId]: t("countdown.didNotGoThrough", { action: label, reason }) }));
+            })
             .finally(() => setDeciding((ids) => ids.filter((id) => id !== requestId)));
     };
 
@@ -82,7 +91,7 @@ export const SensitiveBanner = (): JSX.Element => {
                         operatorOnly
                         sigil="⏻"
                         accent="error"
-                        title={countdownText(c, secondsLeft(c, now()))}
+                        title={[countdownText(c, secondsLeft(c, now())), lost()[c.request_id]].filter(Boolean).join(" ")}
                         wrap
                         actions={c.recording ? [] : [
                             {
@@ -90,14 +99,14 @@ export const SensitiveBanner = (): JSX.Element => {
                                 title: t("sensitiveBanner.stopTitle"),
                                 primary: true,
                                 disabled: deciding().includes(c.request_id),
-                                onClick: () => decide(c.request_id, "veto"),
+                                onClick: () => decide(c.request_id, "veto", c.cancel_label),
                             },
                             {
                                 label: c.now_label,
                                 title: t("sensitiveBanner.nowTitle"),
                                 disabled: deciding().includes(c.request_id),
                                 onClick: () => {
-                                    if (performance.now() - movedAt >= SETTLE_MS) decide(c.request_id, "approve_now");
+                                    if (performance.now() - movedAt >= SETTLE_MS) decide(c.request_id, "approve_now", c.now_label);
                                 },
                             },
                         ]}

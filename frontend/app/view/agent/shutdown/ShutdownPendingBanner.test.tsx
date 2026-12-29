@@ -143,4 +143,17 @@ describe("ShutdownPendingBanner (SPEC_AGENT_SELF_QUIT §6.5)", () => {
         await flush();
         expect(screen.getByText("Close now")).toBeTruthy();
     });
+
+    it("a Keep running that did not get through says so while the countdown goes on", async () => {
+        keepCommand.mockRejectedValue(new Error("the backend went away"));
+        mount();
+        handlers.get("agent:shutdown-pending")!(pending("r1"));
+        fireEvent.click(screen.getByText("Keep running"));
+        await flush();
+        expect(screen.getByText(/Closing in 1[45] s\. “Keep running” didn't go through\. Press it again\. \(the backend went away\)/)).toBeTruthy();
+        // The next press takes the line down while it is out.
+        keepCommand.mockReturnValue(new Promise(() => {}));
+        fireEvent.click(screen.getByText("Keep running"));
+        expect(screen.queryByText(/didn't go through/)).toBeNull();
+    });
 });
