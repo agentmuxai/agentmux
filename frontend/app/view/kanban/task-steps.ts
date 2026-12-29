@@ -1,0 +1,83 @@
+// Copyright 2026, AgentMux Corp.
+// SPDX-License-Identifier: Apache-2.0
+//
+// A task's time, from the steps srv saved for it (`work_steps.rs`): parts of a bar, the colour of each step and how long
+// each lasted. Pure: the Kanban's task details, the Factory's timeline and their tests share it. It draws what happened
+// and what runs, never a guess at what comes.
+
+import type { ColumnId } from "./kanban-columns";
+import { STAGE_PALETTE, stageOfSource, type KanbanStage, type StageColour } from "./kanban-stages";
+import type { KanbanTaskStep } from "./kanban-types";
+
+export interface TaskSegment {
+    stage: KanbanStage;
+    from: number;
+    to: number;
+    who: string;
+    /** It waited for a person. */
+    waiting: boolean;
+}
+
+/** The parts of a task's bar, oldest first: each row lasts until the next, and the last until `now` unless it ended the
+ *  task. Parts that touch and say the same are one. */
+export function segmentsOf(steps: readonly KanbanTaskStep[], stages: readonly KanbanStage[], now: number): TaskSegment[] {
+    const out: TaskSegment[] = [];
+    steps.forEach((row, i) => {
+        if (row.ended) return;
+        const to = steps[i + 1]?.at ?? now;
+        if (to <= row.at) return;
+        const stage = stageOfSource(stages, row.step as ColumnId);
+        const last = out.at(-1);
+        if (last && last.to === row.at && last.stage.id === stage.id && last.waiting === row.waiting && last.who === row.who) {
+            last.to = to;
+            return;
+        }
+        out.push({ stage, from: row.at, to, who: row.who, waiting: row.waiting });
+    });
+    return out;
+}
+
+/** The parts that fall inside `from`..`to`, cut to it. */
+export function within(segments: readonly TaskSegment[], from: number, to: number): TaskSegment[] {
+    return segments.filter((s) => s.to > from && s.from < to).map((s) => ({ ...s, from: Math.max(s.from, from), to: Math.min(s.to, to) }));
+}
+
+/** When the task ended, or null while it hasn't. */
+export function endedAt(steps: readonly KanbanTaskStep[]): number | null {
+    const last = steps.at(-1);
+    return last?.ended ? last.at : null;
+}
+
+/** The sources a bar shows in the step's own colour. Waiting is striped, and Merged and Released end the bar. */
+const COLOURED_SOURCES: readonly ColumnId[] = ["backlog", "research", "specd", "progress", "review"];
+
+/**
+ * A colour for each step name among these boards, its own where no earlier name took it, so two steps of different
+ * factories don't look alike. The colour of waiting is never handed out. With more names than colours, a later name keeps
+ * its board's colour: its emoji and name still tell it apart. Give the same boards whatever is filtered, so a step keeps
+ * its colour.
+ */
+export function stepColours(boards: readonly (readonly KanbanStage[])[]): Map<string, StageColour> {
+    const pool = STAGE_PALETTE.map((p) => p.id).filter((c) => c !== "attention");
+    const taken = new Set<StageColour>();
+    const colours = new Map<string, StageColour>();
+    for (const stages of boards) {
+        for (const stage of stages) {
+            if (colours.has(stage.name) || !stage.takes.some((s) => COLOURED_SOURCES.includes(s))) continue;
+            const free = stage.colour !== "attention" && !taken.has(stage.colour) ? stage.colour : pool.find((c) => !taken.has(c));
+            colours.set(stage.name, free ?? stage.colour);
+            taken.add(free ?? stage.colour);
+        }
+    }
+    return colours;
+}
+
+/** How long, in the two largest units that say something: "12m", "2h 5m", "3d 4h". */
+export function duration(ms: number): string {
+    const minutes = Math.max(0, Math.round(ms / 60_000));
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    if (days > 0) return hours % 24 === 0 ? `${days}d` : `${days}d ${hours % 24}h`;
+    if (hours > 0) return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
+    return `${minutes}m`;
+}
