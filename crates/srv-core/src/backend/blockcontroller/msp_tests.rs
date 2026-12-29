@@ -1154,3 +1154,39 @@ async fn a_note_counts_as_delivered_only_once_muse_has_the_words() {
         assert!(seen.load(Ordering::SeqCst), "waits={waits}: written");
     }
 }
+
+/// Two messages that waited for the session, of which one carries a note: they go as one turn with no single source, and
+/// the note has gone all the same.
+#[tokio::test]
+async fn a_note_in_one_of_two_waiting_messages_counts_as_delivered_when_muse_has_them() {
+    use crate::backend::message_origin::MessageOrigin;
+    use crate::backend::reactive::held_notes;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let block = "blk-msp-note-two";
+    let c = MspController::new(block.into(), Some(Arc::new(mps::Broker::new())), None, None, None);
+    let (tx, _stdin) = mpsc::channel(8);
+    let mut session = MspSession::new();
+    let init = session.begin("C:/a".into(), Map::new(), None);
+    {
+        let mut inner = c.inner.lock().unwrap();
+        inner.stdin_tx = Some(tx);
+        inner.session = session;
+    }
+    held_notes::hold(block, "note", "[AgentMux] a bulletin");
+    let seen = Arc::new(AtomicBool::new(false));
+    let flag = seen.clone();
+    held_notes::when_delivered(block, "note", "[AgentMux] a bulletin", move || flag.store(true, Ordering::SeqCst));
+    let (message, attached) = held_notes::attach(block, "first");
+    let record = RecordOrigin { origin: MessageOrigin::user(), notes: attached.note_texts(), resend: false, unshown: false };
+    c.send_message(message, None, Some(&record)).unwrap();
+    attached.queued();
+    c.send_message("second".into(), None, Some(&RecordOrigin::new(MessageOrigin::user()))).unwrap();
+    {
+        let mut inner = c.inner.lock().unwrap();
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": id_of(&init), "result": init_result()}));
+        let start = id_of(&fx.send[1]);
+        let fx = inner.session.on_message(&json!({"jsonrpc": "2.0", "id": start, "result": {"session": {"sessionId": "s1"}}}));
+        write_to_host(block, &mut inner, &fx);
+    }
+    assert!(seen.load(Ordering::SeqCst), "written");
+}
