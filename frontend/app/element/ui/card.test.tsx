@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Card } from "./Card";
 import { CardGrid, columnsFor, rowEnd } from "./CardGrid";
+import * as detailReveal from "./detail-reveal";
 import { StatusDot } from "./StatusDot";
 
 afterEach(cleanup);
@@ -284,6 +285,41 @@ describe("CardGrid", () => {
             />
         ));
         expect(container.querySelector(".ui-card-detail")!.getAttribute("role")).toBeNull();
+        spy.mockRestore();
+    });
+
+    it("does nothing more when a new list gives the same open and asked keys", async () => {
+        const spy = widthOf(406);
+        const [list, setList] = createSignal([...items]);
+        // Both keys are read through the list, as a view that looks its open card up in it does.
+        const found = (key: string) => (list().includes(key) ? key : null);
+        const detail = vi.spyOn(detailReveal, "revealDetail");
+        const question = vi.spyOn(detailReveal, "revealQuestion");
+        render(() => (
+            <CardGrid
+                items={list()}
+                keyOf={(i) => i}
+                selectedKey={found("a")}
+                askKey={found("e")}
+                focusDetails
+                renderCard={(i) => <Card title={i} aria-label={i} />}
+                renderDetail={(i) => <div>details of {i}</div>}
+                renderAsk={(i) => <button>Delete {i}?</button>}
+            />
+        ));
+        const frames = () => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+        await frames();
+        const card = screen.getByRole("button", { name: "c" });
+        card.focus();
+        detail.mockClear();
+        question.mockClear();
+        setList([...items]);
+        await frames();
+        expect(document.activeElement).toBe(card);
+        expect(detail).not.toHaveBeenCalled();
+        expect(question).not.toHaveBeenCalled();
+        detail.mockRestore();
+        question.mockRestore();
         spy.mockRestore();
     });
 

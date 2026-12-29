@@ -96,6 +96,16 @@ export function caretInEditableOutsidePanes(): boolean {
 }
 
 /**
+ * True when the person's caret is in a text-entry control that is not inside `el`: they are typing somewhere else (a
+ * pane's hidden focus anchor is not typing). For a view that would move focus into `el`.
+ */
+export function caretInTextEntryOutside(el: Element): boolean {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || active.classList.contains("dummy-focus") || el.contains(active)) return false;
+    return isTextEntry(active);
+}
+
+/**
  * For a document/window-level listener acting on behalf of pane `blockId`:
  * does event `e` belong to that pane? True when `e` originated inside it, or —
  * when its target is outside every pane (e.g. `body`, nothing focused) — when
