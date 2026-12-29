@@ -106,6 +106,8 @@ interface ScrubOptions {
      * on PR #1104 (HistoryLoaded.loadOlder pagination case).
      */
     hasContentAfter?: boolean;
+    /** The nodes already in the document below `nodes`, where the agent may have gone on from a question. */
+    after?: DocumentNode[];
     /**
      * Restrict the sweep to running `tool` nodes — the turn-end
      * scrub scope. Thinking markdown, shells, and awaiting_answer
@@ -184,18 +186,15 @@ function cancelRunningTool(pass: ScrubPass, i: number, n: ToolNode): void {
     });
 }
 
-/** Rows that reach the pane while the agent waits on a question: messages to it, and AgentMux's and the CLI's notes. */
-const NOT_THE_AGENT_GOING_ON: ReadonlySet<DocumentNode["type"]> = new Set<DocumentNode["type"]>([
-    "user_message", "agent_message", "jekt_message", "system_note", "cli_notice", "context_delivery",
-    "memory_reinjection", "resume_preflight", "ambient_narration", "day_divider", "history_link",
-]);
+/** Text rows AgentMux itself puts in the pane, by how their ids start: a process's stderr, a stop, a status or sign-in line. */
+const AGENTMUX_TEXT_ID = /^(stderr-|interrupted-|system_notification_)/;
 
-/** Whether the agent itself went on after `nodes[i]`, which a question it asked only allows once it is answered. */
-function agentWentOn(nodes: DocumentNode[], i: number): boolean {
-    for (let j = i + 1; j < nodes.length; j++) {
-        if (!NOT_THE_AGENT_GOING_ON.has(nodes[j].type)) return true;
-    }
-    return false;
+/** Whether the main agent's own text or thinking stands after `nodes[i]`, which a question it asked only allows once it is
+ *  answered. No other row says so: a call made beside the question, or a subagent's, runs while the question waits. */
+function agentWentOn(nodes: DocumentNode[], i: number, after: DocumentNode[] = []): boolean {
+    const own = (n: DocumentNode) => n.type === "markdown" && !AGENTMUX_TEXT_ID.test(n.id);
+    for (let j = i + 1; j < nodes.length; j++) if (own(nodes[j])) return true;
+    return after.some(own);
 }
 
 /** An AskUserQuestion the agent went on from was answered: resolve it and clear `question`. */
@@ -234,8 +233,8 @@ function stopRunningShell(pass: ScrubPass, i: number, n: ShellNode): void {
  *     and clear
  *     `question`, so the question panel does NOT re-surface on reload (the
  *     bug this fixes — SPEC_ASK_USER_QUESTION_2026_06_15 §13/Phase 3). One
- *     with only messages and notes after it is left alone: it's still
- *     answerable.
+ *     with only tool rows, messages and notes after it is left alone: it's
+ *     still answerable.
  *
  * `pending_approval` tools are left alone: they represent a user
  * decision still in flight, not an interrupted stream. The user
@@ -276,12 +275,12 @@ function scrubOrphanedInProgress(nodes: DocumentNode[], at: number, opts?: Scrub
             if (opts?.only == null || opts.only.includes(n.id)) cancelRunningTool(pass, i, n);
             continue;
         }
-        // AskUserQuestion the agent went on from (or in an older page, with
-        // the conversation after it) was answered → resolve to success and
-        // clear `question` so the panel doesn't re-surface on reload. One with
-        // only messages and notes after it is left alone: it may still be
+        // AskUserQuestion the agent went on from (in this page, or below it
+        // in the document) was answered → resolve to success and clear
+        // `question` so the panel doesn't re-surface on reload. One with only
+        // tool rows, messages and notes after it is left alone: it may still be
         // answerable — the agent is waiting, or a one-shot agent just asked.
-        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && (hasContentAfter || agentWentOn(nodes, i))) {
+        if (!toolsOnly && n.type === "tool" && n.status === "awaiting_answer" && agentWentOn(nodes, i, opts?.after)) {
             resolveAnsweredQuestion(pass, i, n);
             continue;
         }
@@ -435,6 +434,7 @@ function onHistoryLoaded(
     // Spec: SPEC_ORPHAN_THINKING_NODES_2026_05_27.md.
     const scrubResult = scrubOrphanedInProgress(fresh, nowMs, {
         hasContentAfter: before.nodes.length > 0,
+        after: state.nodes,
     });
     const scrubbed = scrubResult ? scrubResult.nodes : fresh;
     // Planned against the whole document, as a pass would: a background

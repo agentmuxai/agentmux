@@ -457,6 +457,46 @@ describe("an open question that messages and notes came after", () => {
     });
 });
 
+describe("an open question that other tool rows came after", () => {
+    // Calls made with the question in one message, or a subagent's, go on while it waits.
+    const others = [tool("t-beside", { status: "success" }), tool("t-running"), shell("dev", { status: "exited-ok" })];
+    const agentMuxLines = [md("stderr-1-abcd"), md("interrupted-5"), md("system_notification_7_abc123")];
+
+    const expectOpen = (r: ReducerResult, id = "q1") => {
+        const q = r.state.nodes.find((n) => n.id === id) as ToolNode;
+        expect(q.status).toBe("awaiting_answer");
+        expect(q.question).toBeDefined();
+    };
+
+    it("stays open at a tab switch or a reload", () => {
+        expectOpen(update(seed([]), { type: "HistoryRestored", fromSnapshot: true, nodes: [question("q1"), ...others] }));
+        expectOpen(update(seed([]), { type: "HistoryLoaded", nodes: [question("q1"), ...others] }));
+    });
+
+    it("stays open when it is on an older page and only tool rows are below it", () => {
+        expectOpen(update(seed(others), { type: "HistoryLoaded", nodes: [question("q1")] }));
+    });
+
+    it("stays open when AgentMux's own lines came after it", () => {
+        expectOpen(scrub([question("q1"), ...others, ...agentMuxLines]));
+    });
+
+    it("is answered once the agent's text or thinking follows the tool rows", () => {
+        for (const own of [md("reply"), thinking("thought")]) {
+            const r = scrub([question("q1"), ...others, own]);
+            expect((r.state.nodes[0] as ToolNode).status).toBe("success");
+        }
+    });
+
+    it("is answered by its own result, whatever stands after it", () => {
+        const q = question("q1", { params: { questions: [] } });
+        const result = tool("q1", { status: "success", params: {}, tool: "Other", toolName: "Unknown" });
+        const r = update(seed([...others, result]), { type: "HistoryLoaded", nodes: [q] });
+
+        expect(r.state.nodes.find((n) => n.id === "q1")).toMatchObject({ status: "success" });
+    });
+});
+
 describe("a result that lands after the pane was mounted again mid-call", () => {
     it("keeps the call's command: the new pane's parser never saw the call, so its row has none", () => {
         const restored = update(seed([]), { type: "HistoryRestored", fromSnapshot: true, nodes: [tool("t1")] });
