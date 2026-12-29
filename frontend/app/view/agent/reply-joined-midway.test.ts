@@ -150,6 +150,23 @@ describe("a reply joined part way", () => {
         expect(rows(first, delta("Let me "), delta("look."), other)).toEqual(["Let me run it.Let me look."]);
     });
 
+    // A block's fragments carry its place in the message.
+    const piece = (index: number, value: string) => ({
+        type: "stream_event", event: { type: "content_block_delta", index, delta: { type: "text_delta", text: value } },
+    });
+
+    it("draws a later block of the same message whose words the earlier one already holds", () => {
+        const first = line("m1", "tool_use", text("Hello world. "));
+        const second = line("m1", "end_turn", text("Hello"));
+        expect(rows(begin("m1"), piece(0, "Hello"), first, piece(1, "Hello"), second)).toEqual(["Hello world. Hello"]);
+    });
+
+    it("does not draw two blocks again from fragments that arrive after both their lines", () => {
+        const first = line("m1", "tool_use", text("One. "));
+        const second = line("m1", "end_turn", text("Two."));
+        expect(rows(first, second, begin("m1"), piece(0, "One. "), piece(2, "Two."))).toEqual(["One. Two."]);
+    });
+
     it("does not guess when a line holds several text blocks", () => {
         expect(rows(delta("one "), delta("two"), complete(text("one "), text("two")))).toEqual(["one two"]);
         // Joined inside the second block: its own tail stays as it arrived rather than taking the first block's words.

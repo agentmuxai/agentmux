@@ -175,6 +175,8 @@ export interface StreamFlushQueue {
      * Streaming via StreamFlushObserved at t+6ms, then nothing). Safe to
      * call with an RAF still armed: the eventual RAF callback finds empty
      * queues and no-ops, so no empty StreamFlushObserved is ever dispatched.
+     * One thing can stay behind: tool output, while the row holder (`holdLinesFor`)
+     * is busy. It is written once the holder is idle.
      */
     flushNow(): void;
     /** `rows` holds records still to be placed. A call's output and a shell are written after them (`RowHolder`). */

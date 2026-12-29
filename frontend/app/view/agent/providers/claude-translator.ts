@@ -451,7 +451,7 @@ export class ClaudeTranslator implements OutputTranslator {
         const whole: unknown = block[kind];
         const drawn = kind === "text" ? this.textFragments : this.thinkingFragments;
         if (!this.isOfAnotherMessage(kind, line.id) && this.isShort(content, kind, whole, drawn)) {
-            this.drawnWords.drawn(line.id, kind, whole);
+            this.drawnWords.drawn(line.id, kind, whole, true);
             return [{ type: kind, content: whole, replaces: drawn.join("") }];
         }
         const makesWay = line.older && drawn.length > 0;
@@ -859,7 +859,9 @@ export class ClaudeTranslator implements OutputTranslator {
         if (!delta) return [];
         const piece: unknown = delta.type === "text_delta" ? delta.text : delta.type === "thinking_delta" ? delta.thinking : null;
         // Drawn already from the complete line, which was read before this arrived.
-        if (typeof piece === "string" && piece && this.drawnWords.repeats(delta.type === "text_delta" ? "text" : "thinking", piece)) return [];
+        const kind = delta.type === "text_delta" ? "text" : "thinking";
+        const index: number | null = typeof event.index === "number" ? event.index : null;
+        if (typeof piece === "string" && piece && this.drawnWords.repeats(kind, piece, index)) return [];
 
         if (delta.type === "text_delta") {
             this.textPending = true;
