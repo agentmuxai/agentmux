@@ -84,8 +84,18 @@ impl PersistentSubprocessController {
     /// Stop that landed between the boundary and this call already cleared it
     /// and took the kill channel, and must stay in force (codex P1 on #3990).
     pub(super) fn stop_for_config_restart(&self) {
-        let request = KillRequest::Graceful(std::time::Instant::now() + super::super::SHUTDOWN_GRACE);
-        Self::request_stop_inner(&self.inner, request, false, true);
+        // What it has not begun with goes to the replacement. With such a turn it is ended at once, as its input closing would
+        // let it begin, and what it says of that turn from now does not count: decided in the stop's own acquisition.
+        let (kill_tx, unbegun) = {
+            let mut inner = self.inner.lock().unwrap();
+            let (kill_tx, _) = Self::stop_locked(&mut inner, false, true);
+            let unbegun = kill_tx.is_some() && inner.sent.end_for_unbegun();
+            (kill_tx, unbegun)
+        };
+        if let Some(tx) = kill_tx {
+            let request = if unbegun { KillRequest::Force } else { KillRequest::Graceful(std::time::Instant::now() + super::super::SHUTDOWN_GRACE) };
+            let _ = tx.send(request);
+        }
     }
 
     /// `Agents fresh` (SPEC_AGENT_SELF_COMPACTION_2026_10_23.md §3.3): end
@@ -185,13 +195,30 @@ impl PersistentSubprocessController {
         if !config_restart {
             inner.config_restart_generation = None;
             inner.stop_watch.note_stop();
+            // Also with no kill to send: the process's exit ends the queue up to here (`record_exit`).
+            inner.stop_watch.last_before_stop = inner.next_message_seq;
+            // With no process and none starting there is no exit to come.
+            if inner.current_pid.is_none() && !(inner.spawning_in_progress && inner.stop_watch.next_start_claimed()) {
+                inner.pending_send_messages.clear();
+            }
         }
         let drained = if drain_deferred {
             inner.deferred_deliveries.drain(..).collect()
         } else {
             Vec::new()
         };
-        (inner.kill_tx.take(), drained)
+        let kill_tx = if config_restart { inner.kill_tx.take() } else { Self::take_kill_locked(inner) };
+        (kill_tx, drained)
+    }
+
+    /// To end the process for good: what is queued by now goes with it (`end_queue_with_process`), and what it had not
+    /// begun with is not given again (a takeover or a lost lease as much as a stop).
+    pub(super) fn take_kill_locked(inner: &mut PersistentInner) -> Option<tokio::sync::oneshot::Sender<KillRequest>> {
+        inner.stop_watch.note_stop();
+        if inner.kill_tx.is_some() {
+            inner.stop_watch.last_before_stop = inner.next_message_seq;
+        }
+        inner.kill_tx.take()
     }
 
     pub fn session_id(&self) -> Option<String> {
@@ -584,7 +611,7 @@ impl PersistentSubprocessController {
             }
             // A deferred runtime-config restart must not respawn the agent this hands away.
             inner.config_restart_generation = None;
-            inner.kill_tx.take()
+            Self::take_kill_locked(&mut inner)
         };
         tracing::info!(block_id = %self.block_id, "agent_admission.takeover: handing this agent to another instance");
         match kill {

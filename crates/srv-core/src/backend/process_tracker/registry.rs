@@ -371,6 +371,8 @@ pub struct AgentProcessRegistry {
     config: Mutex<Option<Arc<crate::backend::wconfig::ConfigState>>>,
     /// Told when an agent's processes reach their memory limit (see [`MemoryLimitHook`]).
     limit_hook: Mutex<Option<MemoryLimitHook>>,
+    /// What closed terminals left running on purpose: no teardown is to end it.
+    left: Mutex<Vec<agentmux_procstats::ProcKey>>,
 }
 
 /// Called with `(block_id, peak_bytes, limit_bytes)` when an agent block's tree reaches its memory
@@ -383,6 +385,8 @@ struct RegistryEntry {
     started: Vec<agentmux_procstats::ProcKey>,
     /// An agent's block (its tree is the agent's), not a terminal a person types in.
     agent: bool,
+    /// A terminal the person opened: its programs with windows outlive it.
+    persons: bool,
     /// Last-known PID set from the most recent poll. Used to diff
     /// against the current set so we only emit events for
     /// additions/removals — not on every poll tick.
@@ -403,6 +407,7 @@ impl RegistryEntry {
             tracker,
             started: Vec::new(),
             agent,
+            persons: false,
             last_pids: HashSet::new(),
             ancestry: super::ancestry::Ancestry::default(),
             roots: HashSet::new(),
@@ -418,6 +423,7 @@ impl AgentProcessRegistry {
             broker,
             config: Mutex::new(None),
             limit_hook: Mutex::new(None),
+            left: Mutex::new(Vec::new()),
         }
     }
 
@@ -595,14 +601,37 @@ impl AgentProcessRegistry {
         self.inner.lock().get(block_id).is_some_and(|e| e.agent)
     }
 
+    /// `block_id` is a terminal the person opened, not an agent's pane or one an agent opened: closing it leaves the
+    /// programs with windows started from it running ([`remove`](Self::remove)).
+    pub fn mark_persons_terminal(&self, block_id: &str) {
+        self.ensure_tracker(block_id);
+        if let Some(entry) = self.inner.lock().get_mut(block_id) {
+            entry.persons = true;
+        }
+    }
+
+    fn note_left(&self, pids: &[u32]) {
+        let mut left = self.left.lock();
+        left.retain(|key| agentmux_procstats::is_running(*key));
+        left.extend(pids.iter().filter_map(|pid| agentmux_procstats::key_of(*pid)));
+    }
+
+    /// Whether a closed terminal left `pid` running.
+    pub fn was_left_running(&self, pid: u32) -> bool {
+        self.left.lock().iter().any(|key| key.pid == pid && agentmux_procstats::is_running(*key))
+    }
+
     /// Drop a block's tracker — call when the pane closes. The tracker's
     /// Drop impl kills the whole process tree (`KILL_ON_JOB_CLOSE` on
-    /// Windows, `cgroup.kill` on Linux; nothing on the stub).
+    /// Windows, `cgroup.kill` on Linux; nothing on the stub). From a terminal
+    /// the person opened, the programs with windows are left running.
     pub fn remove(&self, block_id: &str) {
-        let mut map = self.inner.lock();
-        if map.remove(block_id).is_some() {
-            tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
+        // Taken out first: what follows reads processes, which needs no lock on the registry.
+        let Some(entry) = self.inner.lock().remove(block_id) else { return };
+        if entry.persons && !entry.agent {
+            self.note_left(&entry.tracker.leave_programs_with_windows());
         }
+        tracing::info!(block_id = %block_id, "[process-tracker] dropped tracker on pane close");
     }
 
     /// `(tracked block count, summed last-known PID count across all
