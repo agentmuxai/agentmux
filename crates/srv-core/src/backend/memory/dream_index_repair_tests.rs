@@ -98,3 +98,33 @@ fn text_joined_onto_the_last_line_is_not_a_line_of_srvs() {
     let joined = rewrite_index(&files, &format!("{}{B_LINE}\n", files[0].text.trim_end()));
     assert!(!only_adds_srv_lines(&joined, &files));
 }
+
+fn add(name: &str, text: &str) -> DreamOp {
+    let mut o = rewrite_index(&files(), text);
+    o.op = op::ADD.into();
+    o.filename = name.into();
+    o.base_hash = String::new();
+    o.base_text = String::new();
+    o
+}
+
+#[test]
+fn a_note_the_pass_adds_and_does_not_index_gets_a_line_too() {
+    let files = files();
+    let ops = repaired(&files, vec![add("c.md", "---\nname: C note\ndescription: what c holds\n---\nC.\n")]);
+    assert_eq!(ops.len(), 2);
+    assert!(ops[1].new_text.contains("- [C note](c.md) \u{2014} what c holds"), "{}", ops[1].new_text);
+    assert!(only_adds_srv_lines(&ops[1], &with_new(&files, &ops)));
+    let there = after(&files, &ops);
+    assert!(names_what_is_there(&ops[1], &there));
+    assert!(!names_what_is_there(&ops[1], &after(&files, &ops[1..])), "its note was not added");
+}
+
+#[test]
+fn a_note_the_pass_adds_and_indexes_keeps_the_passes_line() {
+    let files = vec![file("MEMORY.md", "# Memory\n- [A](a.md) \u{2014} a\n"), file("a.md", "A.\n")];
+    let index = rewrite_index(&files, "# Memory\n- [A](a.md) \u{2014} a\n- [C](c.md) \u{2014} words of the model\n");
+    let ops = repaired(&files, vec![add("c.md", "C.\n"), index]);
+    assert_eq!(ops.len(), 2);
+    assert!(ops[1].new_text.contains("words of the model"), "{}", ops[1].new_text);
+}

@@ -7,7 +7,7 @@
 //!
 //! It calls no model, reads no file and writes nothing.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value;
 
@@ -45,15 +45,32 @@ pub fn only_adds_srv_lines(o: &DreamOp, files: &[MemoryFile]) -> bool {
     added.lines().filter(|l| !l.trim().is_empty()).all(|l| own.contains(l))
 }
 
-/// The notes no index names that are still there after `ops`, each with its line. A conflict copy gets none: it is there to
-/// be merged.
-fn missing<'a>(files: &'a [MemoryFile], ops: &[DreamOp]) -> Vec<(&'a str, String)> {
+/// The notes a pass read, and the ones its operations write that were not there.
+pub fn with_new(files: &[MemoryFile], ops: &[DreamOp]) -> Vec<MemoryFile> {
+    let mut all = files.to_vec();
+    let new = after(files, ops).into_iter().filter(|(name, _)| !files.iter().any(|f| f.name == *name));
+    all.extend(new.map(|(name, text)| MemoryFile { name, hash: String::new(), text }));
+    all
+}
+
+/// Whether every note that the lines `o` adds point to is among `there`.
+pub fn names_what_is_there(o: &DreamOp, there: &BTreeMap<String, String>) -> bool {
+    let before: HashSet<&str> = o.base_text.lines().collect();
+    o.new_text.lines().filter(|l| !before.contains(l)).flat_map(links).all(|to| there.contains_key(&to))
+}
+
+/// The notes no index names that are there after `ops`, each with its line: one the pass read that no index named, or one
+/// the pass writes and its own index does not name. A conflict copy gets none: it is there to be merged.
+fn missing(files: &[MemoryFile], ops: &[DreamOp]) -> Vec<(String, String)> {
     let indexed: HashSet<String> = files.iter().filter(|f| is_index(&f.name)).flat_map(|f| named(&f.text)).collect();
     let later = after(files, ops);
-    files
-        .iter()
+    let named_later: HashSet<String> = later.iter().filter(|(name, _)| is_index(name)).flat_map(|(_, text)| named(text)).collect();
+    let was_read = |name: &str| files.iter().any(|f| f.name == name);
+    with_new(files, ops)
+        .into_iter()
         .filter(|f| !is_index(&f.name) && !is_conflict_copy(&f.name) && !indexed.contains(&f.name) && later.contains_key(&f.name))
-        .filter_map(|f| line_of(f).map(|line| (f.name.as_str(), line)))
+        .filter(|f| was_read(&f.name) || !named_later.contains(&f.name))
+        .filter_map(|f| line_of(&f).map(|line| (f.name, line)))
         .collect()
 }
 
@@ -78,10 +95,10 @@ fn without_pointers(o: &DreamOp, ours: &HashSet<&str>) -> String {
 }
 
 /// `text` with as many of `lines` added as fit in `max_bytes`, leaving out the notes it names already.
-fn add_while_fits(text: &str, lines: &[(&str, String)], max_bytes: usize) -> String {
+fn add_while_fits(text: &str, lines: &[(String, String)], max_bytes: usize) -> String {
     let have: HashSet<String> = named(text).into_iter().collect();
     let mut out = text.to_string();
-    for (_, line) in lines.iter().filter(|(name, _)| !have.contains(*name)) {
+    for (_, line) in lines.iter().filter(|(name, _)| !have.contains(name)) {
         let next = with_lines(&out, std::slice::from_ref(line));
         if next.len() > max_bytes {
             break;
@@ -111,7 +128,7 @@ pub fn apply(outcome: &mut Outcome, files: &[MemoryFile], protected: &[String], 
     if lines.is_empty() {
         return;
     }
-    let ours: HashSet<&str> = lines.iter().map(|(name, _)| *name).collect();
+    let ours: HashSet<&str> = lines.iter().map(|(name, _)| name.as_str()).collect();
     let id = next_index(outcome);
     outcome.ops.retain_mut(|o| {
         if !is_index(&o.filename) || o.op == op::REMOVE {

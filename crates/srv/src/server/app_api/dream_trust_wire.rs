@@ -74,7 +74,8 @@ pub(crate) fn checker_lab(store: &Store, route: &str, model: &str) -> bool {
 fn ruled_on(c: &OpCheck) -> bool {
     match c.outcome.as_str() {
         verdict::APPROVED => !c.srv_wrote(),
-        verdict::REFUSED => c.by == verdict::BY_RULE || (c.by == verdict::BY_CHECKER && !c.why.starts_with(verdict::CHECK_FAILED)),
+        // A rule's refusal of a line srv wrote itself carries no checker's model, and is not the proposer's doing.
+        verdict::REFUSED => (c.by == verdict::BY_RULE && !c.checker_model.is_empty()) || (c.by == verdict::BY_CHECKER && !c.why.starts_with(verdict::CHECK_FAILED)),
         _ => false,
     }
 }
@@ -83,8 +84,10 @@ fn ruled_on(c: &OpCheck) -> bool {
 /// of the proposer.
 pub(crate) fn only_srv_wrote(store: &Store, dream_id: &str, op_id: Option<&str>) -> bool {
     let checks = store.dream_checks(dream_id).unwrap_or_default();
-    let mut asked = checks.iter().filter(|c| op_id.is_none_or(|id| c.op_id == id)).peekable();
-    asked.peek().is_some() && asked.all(OpCheck::srv_wrote)
+    let ops = store.dream_ops(dream_id).unwrap_or_default();
+    // Every operation asked about carries srv's own approval: one with no row (no second check ran) is the model's.
+    let mut asked = ops.iter().filter(|o| op_id.is_none_or(|id| o.id == id)).peekable();
+    asked.peek().is_some() && asked.all(|o| checks.iter().any(|c| c.op_id == o.id && c.srv_wrote()))
 }
 
 /// What the checks of a finished pass say of the model that proposed it: `None` when the checker ruled on no operation (an outage or

@@ -357,6 +357,7 @@ where
                     return end_with_nothing(store, pass.dream_id, outcome.dropped.len(), clock);
                 }
                 store.dream_ops_insert(pass.dream_id, &outcome.ops).map_err(|e| e.to_string())?;
+                mark_srv_ops(store, pass.dream_id, &built.included, &outcome.ops)?;
                 finish(store, pass.dream_id, state::READY, "", clock.stamp())?;
                 Ok(End::Ready { ops: outcome.ops.len(), dropped: outcome.dropped.len() })
             }
@@ -407,7 +408,8 @@ fn check_would_pass_the_cap(
 ) -> bool {
     let (Some(price), Some(spent)) = (price, spent_usd) else { return false };
     let (mut clean, _) = dream_check::split_flagged(outcome.ops.clone());
-    clean.retain(|o| !dream_index_repair::only_adds_srv_lines(o, &built.included));
+    let notes = dream_index_repair::with_new(&built.included, &outcome.ops);
+    clean.retain(|o| !dream_index_repair::only_adds_srv_lines(o, &notes));
     if clean.is_empty() {
         return false;
     }
@@ -606,6 +608,34 @@ fn end_with_nothing(store: &Store, id: &str, dropped: usize, clock: Clock) -> Re
     Ok(End::Nothing { dropped })
 }
 
+/// With no second check there are no verdicts, so srv's own operations are marked as its own here: undoing one says
+/// nothing of the proposer.
+fn mark_srv_ops(store: &Store, id: &str, read: &[MemoryFile], ops: &[DreamOp]) -> Result<(), String> {
+    let notes = dream_index_repair::with_new(read, ops);
+    let own: Vec<OpCheck> = ops.iter().filter(|o| dream_index_repair::only_adds_srv_lines(o, &notes)).map(|o| OpCheck::approved(&o.id, "[]", "")).collect();
+    if own.is_empty() {
+        return Ok(());
+    }
+    store.dream_checks_insert(id, &own).map_err(|e| e.to_string())
+}
+
+/// What is said of srv's own lines once the rest is ruled on: approved, unless one names a note the pass will not add
+/// because its operation was refused. Added to `checks`; returns the number approved.
+fn srv_checks(own: &[DreamOp], all: &[DreamOp], read: &[MemoryFile], checks: &mut Vec<OpCheck>) -> usize {
+    let applies: Vec<DreamOp> = all.iter().filter(|o| !checks.iter().any(|c| c.op_id == o.id && c.outcome == verdict::REFUSED)).cloned().collect();
+    let there = dream_invariants::after(read, &applies);
+    let mut approved = 0;
+    for o in own {
+        if dream_index_repair::names_what_is_there(o, &there) {
+            approved += 1;
+            checks.push(OpCheck::approved(&o.id, "[]", ""));
+        } else {
+            checks.push(OpCheck::refused(&o.id, verdict::BY_RULE, "it names a note the pass did not add", "[]", ""));
+        }
+    }
+    approved
+}
+
 /// The proposal is valid: record its operations, have them checked and record what each check said. The dream is `running`
 /// when this starts and never `running` when it returns.
 async fn check_and_record<G, GFut>(
@@ -640,7 +670,8 @@ where
         .map(|r| if autonomous { OpCheck::refused(&r.op_id, verdict::BY_FLAG, &r.why, "[]", "") } else { OpCheck::unchecked(&r.op_id, &r.why) })
         .collect();
     // Lines srv wrote itself are not a model's to be checked.
-    let (own, clean): (Vec<_>, Vec<_>) = clean.into_iter().partition(|o| dream_index_repair::only_adds_srv_lines(o, &built.included));
+    let notes = dream_index_repair::with_new(&built.included, &all);
+    let (own, clean): (Vec<_>, Vec<_>) = clean.into_iter().partition(|o| dream_index_repair::only_adds_srv_lines(o, &notes));
     let mut approved = 0;
     // `Some(why)`: the checker could not be read, so none of the clean operations was checked.
     let mut unreadable: Option<String> = None;
@@ -683,8 +714,7 @@ where
             checks.push(if autonomous { OpCheck::refused(&o.id, verdict::BY_CHECKER, why, "[]", &checker.model) } else { OpCheck::unchecked(&o.id, why) });
         }
     } else {
-        approved += own.len();
-        checks.extend(own.iter().map(|o| OpCheck::approved(&o.id, "[]", "")));
+        approved += srv_checks(&own, &all, &built.included, &mut checks);
     }
     // The record keeps the operations in the order they were proposed.
     checks.sort_by_key(|c| all.iter().position(|o| o.id == c.op_id).unwrap_or(usize::MAX));

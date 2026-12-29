@@ -1206,3 +1206,30 @@ async fn an_index_left_out_for_a_secret_is_not_written_to_and_the_pass_still_wor
     let d = s.dream_get("d1").unwrap().unwrap();
     assert!(d.caps_hit.contains("file omitted: MEMORY.md (it looks like it holds a secret)"), "{}", d.caps_hit);
 }
+
+#[tokio::test]
+async fn the_line_of_a_note_the_checker_refused_to_add_is_not_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let ops = json!([{ "op": "add", "file": "gates.md", "new_text": "Run the gates before a push.\n", "reason": "said in a session",
+        "evidence": [{ "source": "tests.md", "quote": "Run cargo tests one at a time." }] }]);
+    let checker = second(true, |_p: String| async { Ok(said(verdicts(&[("gates.md", "reject")]))) });
+    let end = run_with(&s, &pass("d1", &files(), &[], &[]), NOW, |_| async { Ok(answer(ops)) }, Some(checker)).await.unwrap();
+    assert!(matches!(end, End::Refused(_)), "{end:?}");
+    let checks = s.dream_checks("d1").unwrap();
+    assert_eq!((checks[1].outcome.as_str(), checks[1].why.as_str()), ("refused", "it names a note the pass did not add"));
+}
+
+#[tokio::test]
+async fn with_no_second_check_a_line_srv_wrote_is_marked_as_srvs() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = store(&dir);
+    queue(&s, "d1");
+    let mut files = files();
+    files.push(MemoryFile { name: "landing.md".into(), hash: "h3".into(), text: "Ships on ship.\n".into() });
+    run(&s, &pass("d1", &files, &[], &[]), NOW, |_| async { Ok(answer(json!([]))) }).await.unwrap();
+    let checks = s.dream_checks("d1").unwrap();
+    assert_eq!(checks.len(), 1);
+    assert!(checks[0].srv_wrote());
+}
