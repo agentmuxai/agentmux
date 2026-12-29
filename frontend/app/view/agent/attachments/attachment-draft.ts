@@ -23,6 +23,7 @@
 
 import { createSignal, type Accessor } from "solid-js";
 import { authHeaders } from "@/app/store/auth-headers";
+import { isConnectionLost } from "@/app/store/connection-lost";
 import { MOS, pushNotification } from "@/app/store/global";
 import { WpsEvent } from "@/app/store/mps-events";
 import { onMuxEvent } from "@/app/store/mps";
@@ -66,6 +67,8 @@ export interface DraftAttachment {
     /** Set for entries from `attachments.ingest`, to match its events. */
     batchId?: string;
     index?: number;
+    /** Set while srv is asked what a file that goes back into the tray is. */
+    restoring?: AttachmentRef;
 }
 
 export interface RemovedAttachment {
@@ -337,14 +340,16 @@ export class AttachmentDraft {
         const position = list.findIndex((i) => i.key === key);
         if (position < 0) return null;
         const item = list[position];
+        this.restoring = this.restoring.filter((r) => r !== item.restoring);
         this.pendingUploads = this.pendingUploads.filter((p) => p.key !== key);
         this.uploads.get(key)?.abort();
         this.setItems((prev) => prev.filter((i) => i.key !== key));
         return { item, position };
     }
 
-    /** Undo a removal. Only a finished (ready or failed) item comes back as it was. */
+    /** Undo a removal. A finished (ready or failed) item comes back as it was, one that was on its way is asked for again. */
     restore(removed: RemovedAttachment[]): void {
+        void this.restoreRefs(removed.flatMap((r) => r.item.restoring ?? []));
         const back = removed.filter((r) => r.item.status !== "processing").sort((a, b) => a.position - b.position);
         if (back.length === 0) return;
         this.setItems((prev) => {
@@ -391,6 +396,7 @@ export class AttachmentDraft {
 
     /** Stop everything still copying, uploading or processing. */
     cancel(): void {
+        this.restoring = [];
         for (const batchId of this.openBatches) {
             void RpcApi.AttachmentsCancelCommand(TabRpcClient, { batch_id: batchId }).catch(() => {});
         }
@@ -416,26 +422,48 @@ export class AttachmentDraft {
         if (Array.isArray(mine)) void this.restoreRefs(mine);
     }
 
-    /** Put a recalled (un-queued) message's attachments back in the tray. */
+    /**
+     * Put attachments back in the tray: a recalled or unsent message's, or those kept over a reload. They show at once, as
+     * being processed, so that a send waits for them: what goes beside them in the box does not have to.
+     */
     async restoreRefs(refs: AttachmentRef[]): Promise<void> {
-        if (refs.length === 0) return;
+        // Each file once: one already there, or on its way, is not added again.
+        const has = new Set(this.items().map((i) => i.info?.id ?? i.restoring?.id));
+        const add = refs.filter((r) => !has.has(r.id) && has.add(r.id));
+        if (add.length === 0) return;
         const asked = this.handOvers;
-        this.restoring = [...this.restoring, ...refs];
-        this.store();
-        const res = await RpcApi.AttachmentsInfoCommand(TabRpcClient, { ids: refs.map((r) => r.id) }).catch(() => null);
-        // Another agent took the pane meanwhile: `handOver` has set these aside for the one they belong to.
-        if (asked !== this.handOvers) return;
-        this.restoring = this.restoring.filter((r) => !refs.includes(r));
-        const byId = new Map<string, AttachmentInfo>((res?.items ?? []).map((i) => [i.id, i] as const));
+        this.restoring = [...this.restoring, ...add];
         this.setItems((prev) => [
             ...prev,
-            ...refs.map((r): DraftAttachment => {
-                const info = byId.get(r.id);
-                return info
-                    ? { key: nextKey(), name: r.name, bytes: info.bytes, status: "ready", stage: "processing", doneBytes: info.bytes, info: { ...info, name: r.name } }
-                    : { key: nextKey(), name: r.name, bytes: 0, status: "error", stage: "processing", doneBytes: 0, error: "No longer available." };
-            }),
+            ...add.map((r): DraftAttachment => ({ key: nextKey(), name: r.name, bytes: 0, status: "processing", stage: "processing", doneBytes: 0, restoring: r })),
         ]);
+        const res = await this.lookUp(add);
+        // Another agent took the pane meanwhile: `handOver` has set these aside for the one they belong to.
+        if (asked !== this.handOvers) return;
+        this.restoring = this.restoring.filter((r) => !add.includes(r));
+        const byId = new Map<string, AttachmentInfo>((res?.items ?? []).map((i) => [i.id, i] as const));
+        this.setItems((prev) =>
+            prev.map((item): DraftAttachment => {
+                const r = item.restoring;
+                if (!r || !add.includes(r)) return item;
+                const info = byId.get(r.id);
+                const back = { key: item.key, name: r.name, stage: "processing" as const };
+                return info
+                    ? { ...back, bytes: info.bytes, status: "ready", doneBytes: info.bytes, info: { ...info, name: r.name } }
+                    : { ...back, bytes: 0, status: "error", doneBytes: 0, error: "No longer available." };
+            })
+        );
+    }
+
+    /** What srv has of `refs`; null when it can't say. A question the connection took is asked again: it waits for the next. */
+    private async lookUp(refs: AttachmentRef[]) {
+        for (;;) {
+            try {
+                return await RpcApi.AttachmentsInfoCommand(TabRpcClient, { ids: refs.map((r) => r.id) });
+            } catch (e) {
+                if (!isConnectionLost(e)) return null;
+            }
+        }
     }
 
     /**
@@ -561,7 +589,7 @@ const drafts = new Map<string, AttachmentDraft>();
 // An upload in progress is an XHR in this page: a reload would cancel it. One that is still "in progress" after
 // hours with no input in the window is stuck, and must not hold the window for good.
 registerRecycleBlocker(
-    () => ([...drafts.values()].some((d) => d.processingCount() > 0 || d.ingestInFlight()) ? "a file is still uploading" : null),
+    () => ([...drafts.values()].some((d) => d.items().some((i) => i.status === "processing" && !i.restoring) || d.ingestInFlight()) ? "a file is still uploading" : null),
     IN_FLIGHT_BLOCKER
 );
 
