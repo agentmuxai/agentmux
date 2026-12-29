@@ -901,12 +901,7 @@ impl Store {
             params![item.id, new_id],
         )?;
         let to_ref = target.task_ref(num);
-        // A job's incident reads its task's state and writes to its history, so it follows the task. Its short number
-        // only names a task of the default board.
-        tx.execute(
-            "UPDATE db_job_incidents SET work_id = ?2, task_num = ?3 WHERE work_id = ?1",
-            params![item.id, new_id, (to_ref == format!("#{num}")).then_some(num)],
-        )?;
+        move_job_incidents(&tx, &item.id, &new_id, (to_ref == format!("#{num}")).then_some(num))?;
         let (opened, closed) = (format!("moved from {from_ref} by {actor}"), format!("moved to {to_ref} by {actor}"));
         for (work_id, kind, from, to, body) in [
             (&new_id, "moved", "", moved_item.state.as_str(), opened.as_str()),
@@ -973,6 +968,13 @@ fn edges_of(conn: &Connection, work_id: &str) -> Result<Vec<String>, StoreError>
         Ok(if default { format!("#{num}") } else { format!("{slug}#{num}") })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// A job's incident reads its task's state and writes to its history, so it follows a moved task to `new_id`.
+/// `num` is the task's short number, which only names a task of the default board.
+fn move_job_incidents(conn: &Connection, old_id: &str, new_id: &str, num: Option<i64>) -> Result<(), StoreError> {
+    conn.execute("UPDATE db_job_incidents SET work_id = ?2, task_num = ?3 WHERE work_id = ?1", params![old_id, new_id, num])?;
+    Ok(())
 }
 
 /// Remove a task and everything kept for it.
