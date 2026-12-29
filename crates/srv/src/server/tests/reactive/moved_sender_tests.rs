@@ -151,6 +151,14 @@ async fn deleting_an_agent_that_never_moved_changes_nothing() {
     assert_eq!(rig.by_lan("m-removed").await, (Some(true), Some(false)));
 }
 
+#[tokio::test]
+async fn an_unsigned_lan_message_in_the_name_of_a_deleted_agent_fails_the_host_check_alone() {
+    let rig = lived_here("mvd-unsigned");
+    deleted_elsewhere(&rig);
+    let req = InjectionRequest { lan_sig: None, jekt_sig: None, ..rig.request("m-unsigned") };
+    assert_eq!(rig.admitted(ReactiveAuthVia::LanKey, req).await, (None, Some(false)));
+}
+
 /// Deleted from another channel on this computer: this channel keeps its row, and the mark is on the kept record.
 fn deleted_in_another_channel(rig: &Rig) {
     rig.state.mstore.agent_retired_keep_again(&rig.uid).unwrap();

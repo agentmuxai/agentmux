@@ -462,6 +462,38 @@ impl Handler {
         }
     }
 
+    /// Deliver one of srv's own `[AgentMux]` system notes to `target_agent`
+    /// now, which starts a turn if none is running; an informational note
+    /// waits for the next one instead (`held_notes`). Not a jekt: no marker
+    /// block, tier or trust label, because nothing but srv wrote the text,
+    /// and no jekt or forwarded text can carry the marker
+    /// (`sanitize::neutralize_markers`).
+    /// Routed like a jekt: the controller's structured channel, else
+    /// keystrokes. Audited as `system_note` from `agentmux`.
+    pub fn deliver_system_note(&mut self, target_agent: &str, text: &str) -> Result<(), String> {
+        self.system_note(target_agent, text).map(|_| ())
+    }
+
+    /// [`Self::deliver_system_note`], saying whether the note is written to the agent now (`true`) or its process holds it,
+    /// in memory, for when it can take it (`false`).
+    fn system_note(&mut self, target_agent: &str, text: &str) -> Result<bool, String> {
+        let block_id = self.note_target(target_agent)?;
+        let result = self.send_to_block(&block_id, text);
+        let request_id = uuid::Uuid::new_v4().to_string();
+        self.log_audit(
+            Some("agentmux"),
+            target_agent,
+            &block_id,
+            text,
+            result.is_ok(),
+            result.as_ref().err().map(String::as_str),
+            &request_id,
+            Some("system_note"),
+            None,
+        );
+        result
+    }
+
     fn audit_note(&mut self, target_agent: &str, block_id: &str, text: &str, outcome: &str) {
         let request_id = uuid::Uuid::new_v4().to_string();
         self.log_audit(Some("agentmux"), target_agent, block_id, text, true, None, &request_id, Some(outcome), None);
@@ -518,6 +550,11 @@ impl ReactiveHandler {
     pub fn audit_system_note(&self, target_agent: &str, block_id: &str, text: &str, joined: bool) {
         let outcome = if joined { "system_note" } else { "system_note_held" };
         self.inner.lock().audit_note(target_agent, block_id, text, outcome);
+    }
+
+    /// [`Self::deliver_system_note`], saying whether it was written to the agent (`true`) or only queued for it (`false`).
+    pub fn tell_system_note(&self, target_agent: &str, text: &str) -> Result<bool, String> {
+        self.inner.lock().system_note(target_agent, &super::sanitize::with_system_note_marker(text))
     }
 
     /// Whether a note is held for `target_agent` under `key`.

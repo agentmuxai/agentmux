@@ -595,3 +595,37 @@ async fn a_message_passed_on_after_the_hold_ran_out_is_not_called_expired() {
     settle(&state, &row, Sent::Gone).await;
     assert_eq!(state.mstore.jekt_peer_message("tester", "req-passed").unwrap().map(|m| m.1).as_deref(), Some("passed on"));
 }
+
+#[test]
+fn only_a_refusal_no_retry_changes_is_final() {
+    use crate::backend::agent_availability::WaitReason;
+    use crate::server::jekt_hold::with_refusal;
+    let plain = serde_json::json!({ "success": false, "error": "too many messages at once" });
+    for waits in [
+        with_refusal(plain.clone(), WaitReason::NeedsLogin, None),
+        with_refusal(plain.clone(), WaitReason::UsageLimit, Some(1)),
+        serde_json::json!({ "success": false, "refused_reason": "not_running_here" }),
+        plain,
+    ] {
+        assert!(!is_final(&waits), "{waits}");
+    }
+    for ends in [
+        serde_json::json!({ "success": false, "reason": "not_paired" }),
+        serde_json::json!({ "success": false, "refused_reason": "not_paired" }),
+        serde_json::json!({ "success": false, "refused_reason": "cannot_run", "retry_when": "never" }),
+    ] {
+        assert!(is_final(&ends), "{ends}");
+    }
+}
+
+#[test]
+fn a_try_that_got_no_answer_is_remembered_whatever_is_said_later() {
+    let may = remembered("", true, None);
+    let later = remembered(&may, false, Some("bo needs to sign in"));
+    assert!(later.starts_with(person_send::MAY_HAVE_ARRIVED) && later.ends_with("bo needs to sign in"), "{later}");
+    assert_eq!(words_of(&later), "bo needs to sign in");
+    assert_eq!(remembered(&later, false, None), later);
+    // Words that look like a row's own state are only words.
+    let odd = remembered("", false, Some("to tell|x"));
+    assert!(!odd.starts_with(TO_TELL) && words_of(&odd) == "to tell|x", "{odd}");
+}

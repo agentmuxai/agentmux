@@ -31,6 +31,11 @@ pub(super) const PROBE_EVERY_MS: u64 = 15 * 60 * 1000;
 pub(super) const PROBE_NOTE: &str =
     "[AgentMux] A message for you is waiting while your account was out of quota. Reply with the single word: ok";
 
+/// What an agent is asked by the check AgentMux starts by itself (`account_episodes::early_lift`). The turn is kept
+/// to one word, so the account's other agents are cleared as soon as it ends; the carry-on note follows it.
+const LIFT_NOTE: &str = "[AgentMux] Checking whether your account's usage limit was lifted early. Reply with the \
+    single word: ok";
+
 /// How long after it started a probe's turn is taken to still be running.
 const PROBE_WINDOW_MS: u64 = 10 * 60 * 1000;
 
@@ -136,6 +141,26 @@ pub(super) enum Check {
 /// not wait for the 15-minute slot a message between agents does, but one turn runs at a time and a
 /// new one starts no sooner than a minute after the last. The message itself never rides the turn.
 pub(super) fn check_now(block_id: &str, now_ms: u64) -> Check {
+    start_turn(block_id, PROBE_NOTE, now_ms)
+}
+
+/// The check AgentMux starts by itself on `block_id`, if it is a pane a check can change. `true` when one started
+/// or already runs.
+pub(super) fn check_lifted(mstore: &Store, block_id: &str, now_ms: u64) -> bool {
+    let unavailable = crate::backend::agent_state::unavailable_of_block(mstore, None, block_id, now_ms);
+    if !unavailable.is_some_and(|u| super::person_hold::is_kept_for_check(&u)) {
+        return false;
+    }
+    // Marked before the turn starts, so its end and its failure are known for a check's.
+    crate::backend::limit_evidence::check_started(block_id, mstore);
+    let started = !matches!(start_turn(block_id, LIFT_NOTE, now_ms), Check::NotStarted(_));
+    if !started {
+        crate::backend::limit_evidence::check_over(block_id);
+    }
+    started
+}
+
+fn start_turn(block_id: &str, note: &str, now_ms: u64) -> Check {
     let handler = crate::backend::reactive::get_global_handler();
     let Some(target) = handler
         .list_agents()
@@ -148,7 +173,7 @@ pub(super) fn check_now(block_id: &str, now_ms: u64) -> Check {
     if !take_person_check(block_id, now_ms) {
         return Check::Running;
     }
-    match handler.deliver_system_note(&target, PROBE_NOTE) {
+    match handler.deliver_system_note(&target, note) {
         Ok(()) => Check::Started,
         Err(e) => {
             PROBING.lock().unwrap_or_else(|e| e.into_inner()).remove(block_id);
@@ -311,6 +336,23 @@ mod tests {
             );
         }
         store.insert(&mut b).unwrap();
+    }
+
+    #[test]
+    fn the_check_agentmux_starts_by_itself_needs_a_limited_pane_with_its_agent() {
+        let store = Store::open_in_memory().unwrap();
+        let now = agentmux_common::time::now_ms_u64();
+        limited_block(&store, "lift-test-limited", now, true);
+        limited_block(&store, "lift-test-healthy", now, false);
+        assert!(!check_lifted(&store, "lift-test-healthy", now), "not out of quota");
+        crate::backend::agent_state::test_support::register_stub(
+            "lift-test-limited",
+            crate::backend::blockcontroller::BLOCK_CONTROLLER_PERSISTENT,
+            crate::backend::blockcontroller::STATUS_RUNNING,
+            false,
+        );
+        assert!(!check_lifted(&store, "lift-test-limited", now), "no agent is registered on it");
+        crate::backend::blockcontroller::delete_controller("lift-test-limited");
     }
 
     #[test]

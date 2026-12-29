@@ -24,7 +24,7 @@ import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import type { Reachability } from "@/types/rpc/Reachability";
 import type { ServiceStatus } from "@/types/rpc/ServiceStatus";
 import type { DocumentNode } from "../../../agent-model/types";
-import { sendsHeld } from "./held-sends";
+import { followSend, sendsHeld } from "./held-sends";
 
 /** One held message. */
 export interface HeldInput {
@@ -122,7 +122,9 @@ export function confirmedSend(
             const unsub = listen((e) => {
                 if (e.type === "pending-queued" && id === null) {
                     id = e.id ?? null;
-                    if (id !== null) onSent?.(id);
+                    if (id === null) return;
+                    followSend(id);
+                    onSent?.(id);
                 } else if (id !== null && e.id === id) {
                     if (e.type === "pending-accepted") settle(true);
                     else if (e.type === "pending-rejected") settle(false);

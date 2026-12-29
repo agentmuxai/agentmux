@@ -189,6 +189,7 @@ impl<'a> Tiers<'a> {
                             reagent_verified: req.reagent_verified,
                             lan_verified: req.lan_verified,
                             channel_verified: req.channel_verified,
+                            person: None,
                         },
                     },
                 )
@@ -293,6 +294,7 @@ impl<'a> Tiers<'a> {
                             reagent_verified: req.reagent_verified,
                             lan_verified: req.lan_verified,
                             channel_verified: req.channel_verified,
+                            person: None,
                         },
                     },
                 )
@@ -565,9 +567,10 @@ async fn forward_to_lan_peer(state: &AppState, req: &InjectionRequest, sent: &In
         reagent_verified: None,
         lan_verified: req.lan_verified,
         channel_verified: req.channel_verified,
+        person: None,
     };
     let at = ForwardPeer { url: peer.0, auth_key: peer.1, kind: "lan-peer", channel: None, trust };
-    forward_inject_reporting(state, req, sent, at, reach).await
+    forward_inject_reporting(state, req, sent, at, reach, None).await
 }
 
 /// A receipt srv made for a message that came over the LAN from `req.route_install`: sent to that install and nowhere else. Never to

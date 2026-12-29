@@ -99,7 +99,9 @@ fn facts(caller: &RemoteCaller, summary: &OfferSummary, route: &RouteCall, harne
 pub(super) async fn ask(state: &AppState, caller: &RemoteCaller, who: &Counterpart, summary: &OfferSummary, route: &RouteCall, harness: &HarnessCall) -> Result<(), RemoteRefusal> {
     let owner = format!("{REMOTE_OWNER_PREFIX}{}", caller.actor());
     let reason = format!("move the agent {} to this computer", summary.agent_name);
-    let filed = crate::server::sensitive_handlers::file_request(state, &owner, &caller.actor(), "agent_move_in", &facts(caller, summary, route, harness), &reason)
+    // A move that its computer signs for is asked under that computer's name; who asked there is a fact of its own (`asked_by`).
+    let named = if crate::backend::lan::swarm_broadcast::is_sender_id(&caller.slug) { caller.machine.clone() } else { caller.actor() };
+    let filed = crate::server::sensitive_handlers::file_request(state, &owner, &named, "agent_move_in", &facts(caller, summary, route, harness), &reason)
         .await
         .map_err(RemoteRefusal::failed)?;
     let id = filed.get("id").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();

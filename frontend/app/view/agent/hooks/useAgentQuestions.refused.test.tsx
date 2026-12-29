@@ -90,7 +90,7 @@ function mount(model: AgentPaneModel): Hooks & { unmount: () => void } {
         const questions = useAgentQuestions({
             blockId: BLOCK_ID,
             getDocument: () => model.document(),
-            sendNote: (note) => commands.sendWithState(note, [], true),
+            sendNote: (note, answerFor) => commands.sendWithState(note, [], true, false, answerFor),
             turnLive: () => true,
             turnStopped: () => false,
             log: () => {},
@@ -268,6 +268,110 @@ describe("an answer whose follow-up srv refuses", () => {
         await commands.flushHeldMessages();
         await settle();
         expectFilledIn();
+    });
+});
+
+describe("two questions queued, whose answers read the same", () => {
+    const one = (id: string): ToolNode => ({
+        ...question(),
+        id,
+        question: {
+            type: "ask_user_question",
+            tool_use_id: id,
+            questions: [{ question: "Go on?", header: "Go", multiSelect: false, options: [{ label: "Keep" }, { label: "Move" }] }],
+            live: true,
+        },
+    });
+    const pick = async (label: RegExp) => {
+        fireEvent.click(box(label));
+        submit();
+        await settle();
+    };
+
+    // Both are answered during a turn, so both notes are held until it is flushed.
+    const answerBoth = async () => {
+        model = registerPane(BLOCK_ID, { agentId: "agent-1" });
+        model.dispatchPane({ type: "InitReady", at: Date.now() }, "system");
+        model.dispatchPane({ type: "StreamSubscribe", at: Date.now() }, "system");
+        model.dispatchDoc({ type: "HistoryRestored", fromSnapshot: true, nodes: [one("q1"), one("q2")] });
+        const hooks = mount(model);
+        model.dispatchPane({ type: "TurnStart", at: Date.now(), content: "work" }, "user");
+        await pick(/Keep/);
+        await pick(/Keep/);
+        await hooks.commands.flushHeldMessages();
+        await settle();
+        return hooks;
+    };
+    const statuses = () => model.document().map((n) => (n as ToolNode).status);
+    const refuse = async () => {
+        raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now() });
+        throw new Error("refused at the gate");
+    };
+
+    it("brings back the one whose note was refused, not the other", async () => {
+        hub.agentInput.mockImplementationOnce(refuse);
+        await answerBoth();
+
+        expect(statuses()).toEqual(["awaiting_answer", "success"]);
+    });
+
+    it("keeps both when both are refused, and a Retry sends and settles both", async () => {
+        hub.agentInput.mockImplementationOnce(refuse).mockImplementationOnce(refuse);
+        const { commands } = await answerBoth();
+        expect(statuses()).toEqual(["awaiting_answer", "awaiting_answer"]);
+
+        void sendRefused(BLOCK_ID, commands.sendWithState);
+        await settle();
+        await commands.flushHeldMessages();
+        await settle();
+
+        expect(sent()).toHaveLength(4);
+        expect(statuses()).toEqual(["success", "success"]);
+    });
+});
+
+describe("a decline whose follow-up srv refuses", () => {
+    const decline = async () => {
+        fireEvent.click(screen.getByRole("button", { name: /^Cancel/ }));
+        await settle();
+    };
+    beforeEach(() => {
+        hub.agentCancel.mockRejectedValue(new Error(NOT_HELD));
+    });
+
+    it("brings the question back", async () => {
+        hub.agentInput.mockRejectedValueOnce(new Error("not signed in"));
+        openPane();
+        await decline();
+
+        expect(sent()).toEqual(["[AgentMux] The user declined to answer this question."]);
+        expect(node().status).toBe("awaiting_answer");
+        expect(getComposerDraft(BLOCK_ID) ?? "").toBe("");
+    });
+
+    it("reads as declined again once the row's Retry sends it", async () => {
+        hub.agentInput.mockImplementationOnce(async () => {
+            raiseFailure(model, { source: "live", failure: LIMIT, at: Date.now() });
+            throw new Error("refused at the gate");
+        });
+        const { commands } = openPane();
+        await decline();
+        void sendRefused(BLOCK_ID, commands.sendWithState);
+        await settle();
+
+        expect(sent()).toHaveLength(2);
+        expect(node().status).toBe("denied");
+    });
+
+    it("is not sent later once the person answers after all", async () => {
+        hub.agentInput.mockRejectedValueOnce(new Error("not signed in"));
+        const { commands } = openPane();
+        await decline();
+        await answer();
+
+        expect(node().status).toBe("success");
+        expect(sent()).toHaveLength(2);
+        expect(sendRefused(BLOCK_ID, commands.sendWithState)).toBeUndefined();
     });
 });
 

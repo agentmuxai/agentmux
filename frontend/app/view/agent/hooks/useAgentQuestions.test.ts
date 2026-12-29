@@ -259,7 +259,7 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a", expect.any(String));
         // Optimistic "answered" state is kept — the panel must not flicker
         // back to awaiting_answer just because the control-protocol path
         // failed; the follow-up message is the real delivery now.
@@ -287,7 +287,7 @@ describe("useAgentQuestions — handleAnswer fallback", () => {
         await Promise.resolve();
         await Promise.resolve();
 
-        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a", expect.any(String));
         expect(updatedNodeFromDispatch()?.status).toBe("success");
         dispose();
     });
@@ -363,7 +363,8 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         await settle();
 
         expect(sendNote).toHaveBeenCalledWith(
-            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`
+            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`,
+            expect.any(String),
         );
         dispose();
     });
@@ -376,7 +377,7 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         handleAnswer({ ...timedOut, answer_text: "Pick one: a\r\nPick two: b\u2028c", autoFilledCount: 0 });
         await settle();
 
-        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a; Pick two: b; c");
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a; Pick two: b; c", expect.any(String));
         dispose();
     });
 
@@ -394,7 +395,8 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         await settle();
 
         expect(sendNote).toHaveBeenCalledWith(
-            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`
+            `[AgentMux] Nobody answered your question in ${formatDurationShort(30_000)}, so a default was used: Pick one: a`,
+            expect.any(String),
         );
         dispose();
     });
@@ -436,7 +438,7 @@ describe("useAgentQuestions — what goes to the agent when the question itself 
         handleAnswer({ ...timedOut, autoFilledCount: 0 });
         await settle();
 
-        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a");
+        expect(sendNote).toHaveBeenCalledWith("[AgentMux] The person picked from the options you offered: Pick one: a", expect.any(String));
         dispose();
     });
 
@@ -538,7 +540,7 @@ describe("useAgentQuestions — handleCancel fallback", () => {
         // See CANCEL_FALLBACK_MESSAGE's own comment: no shared constant
         // crosses the Rust/TypeScript boundary, so both literals are
         // hand-copied and must be updated together.
-        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The user declined to answer this question.");
+        expect(sendMessage).toHaveBeenCalledWith("[AgentMux] The user declined to answer this question.", expect.any(String));
         // Optimistic "denied" state is kept, same reasoning as handleAnswer's
         // equivalent case: the panel must not flicker back to
         // awaiting_answer just because the control-protocol path failed.

@@ -1885,13 +1885,6 @@ impl LanDiscoveryController {
         };
         self.event_bus.broadcast_event(&EventBus::typed_ws_event::<crate::backend::mps_events::LanInstancesHealth>(&health, String::new()));
     }
-
-    /// Read the current peer list. Returns empty when the daemon is not
-    /// running (discovery disabled or start failed).
-    pub fn get_instances(&self) -> Vec<LanInstance> {
-        // Through `get_all_instances`, so a test's seeded peers are read here too.
-        one_per_instance(self.get_all_instances())
-    }
 }
 
 #[cfg(test)]

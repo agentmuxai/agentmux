@@ -290,7 +290,7 @@ async fn send_over_lan(state: &AppState, row: &HeldJekt, url: &str, auth_key: &s
         auth_key,
         kind: "lan-peer-held",
         channel: None,
-        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None },
+        trust: EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: None, channel_verified: None, person: None },
     };
     match forward_inject_to_peer(state, &req, &signed, peer).await {
         ForwardOutcome::Delivered(_) => Sent::Delivered,
@@ -503,12 +503,18 @@ async fn send_held(state: &AppState) {
         }
         let mstore = state.mstore.clone();
         let rows_key = key.clone();
-        let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_for_target(&rows_key, ROWS_PER_AGENT))
+        // For another person's agent all are read, so that rows only waiting to tell their sender hide none behind them.
+        let limit = if key.starts_with(person_send::KEY_PREFIX) { 1000 } else { ROWS_PER_AGENT };
+        let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_for_target(&rows_key, limit))
             .await
             .ok()
             .and_then(Result::ok)
             .unwrap_or_default();
         let Some(first) = rows.first() else { continue };
+        if key.starts_with(person_send::KEY_PREFIX) {
+            replay_person(state, &key, &rows).await;
+            continue;
+        }
         let name = key.trim_start_matches(PEER_KEY_PREFIX);
         // Asked for as the sender wrote it, as the live path does.
         let lan = state.lan_discovery.find_agent(&first.target_agent, &state.local_http_client).await;
@@ -527,6 +533,191 @@ async fn send_held(state: &AppState) {
                 break;
             }
         }
+    }
+}
+
+/// The messages held for one agent of another person (`person_send`). What allowed each is checked again now: one that
+/// may no longer go is given up, its sender is told why, and nothing of it is sent. A held message ends delivered,
+/// refused for good, or out of time, and is never removed undelivered without a word to its sender.
+async fn replay_person(state: &AppState, key: &str, rows: &[HeldJekt]) {
+    let Some((person_id, agent)) = key.strip_prefix(person_send::KEY_PREFIX).and_then(|rest| rest.rsplit_once('|')) else { return };
+    // The senders to be told come first: a notice does not wait behind a message that waits.
+    let now_ms = agentmux_common::time::now_ms();
+    let ended = |row: &HeldJekt| row.last_error.starts_with(TO_TELL) || spent(row, now_ms);
+    for row in rows.iter().filter(|row| ended(row)) {
+        end_held(state, row, now_ms).await;
+    }
+    let mut sent = 0;
+    for row in rows.iter().filter(|row| !ended(row)) {
+        let now_ms = agentmux_common::time::now_ms();
+        if spent(row, now_ms) {
+            end_held(state, row, now_ms).await;
+            continue;
+        }
+        let pairing = match person_send::standing(state, person_id, agent, &row.audit_source_uid, &row.source_agent) {
+            // It stays for a pass that can read what allowed it.
+            None => break,
+            Some(Ok(pairing)) => pairing,
+            Some(Err(why)) => {
+                give_up(state, row, &why).await;
+                continue;
+            }
+        };
+        if sent == ROWS_PER_AGENT {
+            break;
+        }
+        let Some(entry) = person_send::entry_to_send(state, &pairing.install_id) else { break };
+        sent += 1;
+        let mut req = request_for(row);
+        req.forward_hops = 1;
+        let mut out = req.clone();
+        out.target_agent = agent.to_string();
+        out.message = late_message(row, now_ms);
+        let computer = format!("{}'s computer", person_send::one_safe_line(&pairing.person_name));
+        let (outcome, reach) = person_send::to_entry(state, &row.audit_source_uid, &req, &out, &entry, "lan-peer-held", Some(&computer)).await;
+        match outcome {
+            ForwardOutcome::Delivered(_) => settle(state, row, Sent::Gone).await,
+            ForwardOutcome::Refused(body) if body.get("held").and_then(|v| v.as_bool()) == Some(true) => settle(state, row, Sent::Gone).await,
+            ForwardOutcome::Refused(body) if is_final(&body) => give_up(state, row, their_words(&body)).await,
+            // Their computer can't take it now: it waits out its time, and what was said is kept for the end of it.
+            ForwardOutcome::Refused(body) => {
+                note_try(state, row, false, Some(their_words(&body))).await;
+                break;
+            }
+            ForwardOutcome::Stale | ForwardOutcome::NoAnswer | ForwardOutcome::Inconclusive => {
+                if reach == Reach::MayHaveIt {
+                    note_try(state, row, true, None).await;
+                }
+                break;
+            }
+        }
+    }
+}
+
+/// Ends the messages for other people's agents whose time ran out. Run before the sweep that drops expired rows, which
+/// would tell their senders nothing.
+pub(crate) async fn drop_spent_for_people(state: &AppState, now_ms: i64) {
+    let mstore = state.mstore.clone();
+    let rows = tokio::task::spawn_blocking(move || {
+        mstore
+            .jekt_held_targets()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|key| key.starts_with(person_send::KEY_PREFIX))
+            .flat_map(|key| mstore.jekt_held_for_target(&key, 1000).unwrap_or_default())
+            .filter(|row| spent(row, now_ms))
+            .collect::<Vec<HeldJekt>>()
+    })
+    .await
+    .unwrap_or_default();
+    for row in &rows {
+        end_held(state, row, now_ms).await;
+    }
+}
+
+/// What a row that is only waiting to tell its sender starts its last error with; the note follows.
+const TO_TELL: &str = "to tell|";
+
+/// Whether their computer's refusal is one no later try changes: not paired or not shared, or an agent that can never run.
+fn is_final(body: &serde_json::Value) -> bool {
+    body["reason"] == "not_paired" || body["refused_reason"] == "not_paired" || body["retry_when"] == "never"
+}
+
+fn their_words(body: &serde_json::Value) -> &str {
+    body["error"].as_str().unwrap_or("their computer refused it")
+}
+
+/// What the words that last answered a try stand behind, so that no words are read as one of a row's two states.
+const ANSWERED: &str = "answered|";
+
+/// The words that last answered a try of a held row, none as an empty string.
+fn words_of(last_error: &str) -> &str {
+    let rest = last_error.strip_prefix(person_send::MAY_HAVE_ARRIVED).unwrap_or(last_error);
+    rest.strip_prefix(ANSWERED).unwrap_or("")
+}
+
+/// What a held row remembers of its tries: the last words that answered one, and whether any may have reached them.
+fn remembered(before: &str, may_have: bool, said: Option<&str>) -> String {
+    let head = if may_have || before.starts_with(person_send::MAY_HAVE_ARRIVED) { person_send::MAY_HAVE_ARRIVED } else { "" };
+    match said.unwrap_or_else(|| words_of(before)) {
+        "" => head.to_string(),
+        words => format!("{head}{ANSWERED}{words}"),
+    }
+}
+
+async fn note_try(state: &AppState, row: &HeldJekt, may_have: bool, said: Option<&str>) {
+    let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
+    let note = remembered(&row.last_error, may_have, said);
+    let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_note_error(&id, &note)).await;
+}
+
+/// What the sender of a held message that is given up for `why` is told.
+fn last_word(row: &HeldJekt, why: &str) -> String {
+    let fate = if row.last_error.starts_with(person_send::MAY_HAVE_ARRIVED) {
+        "may have arrived, as an earlier try got no answer; it is not sent again"
+    } else {
+        "was not sent"
+    };
+    // `why` can hold a person's or an agent's name as another computer gave it.
+    let said = format!("Your message to {} (id {}) {fate}: {why}.", row.target_agent, row.request_id);
+    format!("[AgentMux] {}", person_send::one_safe_line(&said))
+}
+
+/// Why a held message's time ran out, with what last answered a try of it.
+fn why_it_ran_out(row: &HeldJekt, now_ms: i64) -> String {
+    let time = if row.sender_expires_at_ms.is_some_and(|deadline| deadline <= now_ms) { "the deadline you gave it passed" } else { "24 hours passed" };
+    let said = words_of(&row.last_error);
+    if said.is_empty() {
+        format!("{time} and their computer did not take it")
+    } else {
+        format!("{time}; the last answer was: {said}")
+    }
+}
+
+/// The end of a held message whose time is up, or that was given up before its sender could be told.
+async fn end_held(state: &AppState, row: &HeldJekt, now_ms: i64) {
+    let (note, last) = match row.last_error.strip_prefix(TO_TELL) {
+        Some(note) => (note.to_string(), spent(row, now_ms)),
+        None => (last_word(row, &why_it_ran_out(row, now_ms)), false),
+    };
+    tell_and_remove(state, row, &note, last).await;
+}
+
+async fn give_up(state: &AppState, row: &HeldJekt, why: &str) {
+    tell_and_remove(state, row, &last_word(row, why), false).await;
+}
+
+/// The notices handed to a sender's process that it has not taken yet (it is starting, or it takes one message at a time
+/// and is in a turn). The process holds them in memory, so this is memory too: after a restart such a notice is sent again.
+fn handed_over() -> std::sync::MutexGuard<'static, std::collections::HashSet<String>> {
+    static HANDED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+    HANDED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Tells the sender `note` and then removes the row. Until the sender has been told the row stays, for one day, and is not
+/// sent; `last` says that day is over.
+async fn tell_and_remove(state: &AppState, row: &HeldJekt, note: &str, last: bool) {
+    // Claimed before it is told, so that two passes do not both tell it.
+    let mine = handed_over().insert(row.request_id.clone());
+    if mine {
+        match state.reactive_handler.tell_system_note(&row.source_agent, note) {
+            Ok(true) => return settle(state, row, Sent::Gone).await,
+            Ok(false) => {}
+            Err(_) => {
+                handed_over().remove(&row.request_id);
+            }
+        }
+    }
+    if last {
+        tracing::info!(agent = %row.source_agent, "a held message to another person was dropped, and its sender is not known to have been told");
+        return settle(state, row, Sent::Gone).await;
+    }
+    // Kept once, for a day: a row already waiting for its sender is not pushed on again.
+    if !row.last_error.starts_with(TO_TELL) {
+        let (mstore, id) = (state.mstore.clone(), row.request_id.clone());
+        let until = agentmux_common::time::now_ms() + agentmux_common::jekt_windows::HELD_TTL_MS;
+        let kept = format!("{TO_TELL}{note}");
+        let _ = tokio::task::spawn_blocking(move || mstore.jekt_held_keep_to_tell(&id, until, &kept)).await;
     }
 }
 

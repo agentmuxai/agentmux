@@ -13,9 +13,10 @@ import * as MOS from "@/app/store/mos";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
-import { historyAgentId, keepDraftFiles, takeDraftFiles } from "../agent-input-history";
+import { flushAgentDraft, historyAgentId, keepDraftFiles, takeDraftFiles } from "../agent-input-history";
 import { joinDraft, restoreToComposer } from "../composer-restore";
 import { forgetRefusedSend, refusedSendOf } from "../failure/refused-send";
+import { getComposerDraft, setComposerDraft } from "../reload-persistence";
 
 /** srv keeps no draft longer than this (`INPUT_HISTORY_MAX_TEXT`, bytes). */
 const DRAFT_MAX_BYTES = 64 * 1024;
@@ -55,7 +56,7 @@ export function takeHeldMessages(blockId: string): UnsentMessage[] {
 }
 
 export function takeUnsentForShutdown(blockId: string): Unsent {
-    const agentId = historyAgentId(MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta);
+    const agentId = draftAgentOf(blockId);
     const refused = refusedSendOf(blockId);
     if (refused) forgetRefusedSend(blockId);
     // AgentMux's own document is not the person's to send again as theirs.
@@ -80,6 +81,33 @@ export async function saveUnsent({ agentId, messages }: Unsent): Promise<Returne
         returned_files: all.length > 0 && !(kept && files.length === all.length),
         kept_files: kept,
     };
+}
+
+function paneAgent(blockId: string): unknown {
+    return MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta?.["agentId"];
+}
+
+/** The agent in the pane of `blockId` that has a draft. */
+export function draftAgentOf(blockId: string): string | null {
+    return historyAgentId(MOS.getMuxObjectAtom<Block>(MOS.makeORef("block", blockId))()?.meta);
+}
+
+/**
+ * The person's `message`, never sent, once its agent is out of the pane of `blockId` (Back to My Agents): it goes into
+ * that agent's draft. With no draft to put it in, or when srv does not take it, it stays in the pane's own box.
+ */
+export async function keepForLeftAgent(blockId: string, agentId: string | null, message: UnsentMessage): Promise<void> {
+    if (agentId) await flushAgentDraft(agentId);
+    const saved = await saveUnsent({ agentId, messages: [message] });
+    const words = saved.unsaved_typed > 0 ? message.text : "";
+    const files = saved.returned_files ? message.attachments : undefined;
+    if (words || files) return putBackUnsent(blockId, { agentId, messages: [{ text: words, attachments: files }] });
+    // Another agent may have the pane by now: what is in its box is that one's.
+    const now = paneAgent(blockId);
+    if (now && (agentId === null || historyAgentId({ agentId: now }) !== agentId)) return;
+    // The pane's own draft is read before the agent's: words still typed there would hide this one.
+    const typed = getComposerDraft(blockId);
+    if (typed) setComposerDraft(blockId, joinDraft(typed, message.text));
 }
 
 /** The messages whose words are now in the agent's draft; nothing when the draft could not be written. */
@@ -115,7 +143,7 @@ export async function putBackUnsent(blockId: string, { messages }: Unsent): Prom
     if (files.size > 0) {
         // Loaded here: the tray brings the app's global store with it, which nothing else in this module needs.
         const { getAttachmentDraft } = await import("../attachments/attachment-draft");
-        await getAttachmentDraft(blockId).restoreRefs([...files.values()]);
+        void getAttachmentDraft(blockId).restoreRefs([...files.values()]);
     }
     for (const { text } of messages) restoreToComposer(blockId, text);
 }
