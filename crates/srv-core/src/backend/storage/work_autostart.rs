@@ -112,6 +112,14 @@ impl Store {
         Ok(())
     }
 
+    /// Drop the row only while its mark is still `sending` ("" for none): another AgentMux may have taken the start
+    /// since the rows were read.
+    pub fn autostart_drop_as(&self, work_id: &str, sending: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("DELETE FROM db_work_autostart WHERE work_id = ?1 AND sending = ?2", params![work_id, sending])?;
+        Ok(())
+    }
+
     /// `owner`'s start was taken back because the message did not arrive: wait for another try. A start another has
     /// marked since is left as it is.
     pub fn autostart_retry(&self, work_id: &str, why: &str, owner: &str, tried_at: i64) -> Result<(), StoreError> {

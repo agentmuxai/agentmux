@@ -186,6 +186,17 @@ fn another_agentmux_on_the_board_leaves_a_start_in_flight_and_the_reason_alone()
 }
 
 #[test]
+fn a_start_another_program_takes_after_the_rows_were_read_keeps_its_row() {
+    let (s, _dir) = factory();
+    file(&s, "one", 0);
+    let read_before = s.autostart_pending().unwrap();
+    assert!(s.autostart_take("one", "headless", "mark", NOW).unwrap());
+    s.work_start_for("one", "pip", "uid-pip", NOW, 60_000).unwrap().unwrap();
+    look(&s, &program("desktop", NOW), read_before, vec![builder()], None, NOW);
+    assert_eq!(s.autostart_pending().unwrap().len(), 1);
+}
+
+#[test]
 fn a_program_is_the_same_one_after_an_upgrade() {
     let of = |version: &str| program_of(Path::new(&format!("/home/a/.agentmux/channels/stable/versions/{version}/data")));
     assert_eq!(of("0.60.1"), of("0.60.2"));

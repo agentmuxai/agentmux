@@ -94,7 +94,7 @@ calls. Retiring a factory still archives its board, reversibly.
 A task filed on, or moved to, a factory's board is given to one of the factory's agents. There is no Start button and nobody is messaged by hand.
 
 - **What waits for it** is a row of its own, written only when the task is added to a board that is a factory then. So no task already on a board starts when this comes to the app, or when a board becomes a factory, and other boards are as they were.
-- **Once.** A claim by anyone ends the wait, so a task is started once, across restarts and edits. A task handed back is not started again. The start's own claim keeps the row until the message has arrived.
+- **Once.** A claim by anyone ends the wait, so a task is started once, across restarts and edits. A task handed back, or whose Start failed to reach its agent, is not started again by itself. The start's own claim keeps the row until the message has arrived.
 - **Who.** An agent holding the seat of the step the task goes to, chosen as `Factory assign_next` chooses: idle, holding nothing, able to see the board, the task's aim and group respected. When the factory lists agents in that seat, only those. A closed agent is not opened.
 - **Limits** are the board's: a held stage, an enforced limit, a gate, an account out of quota or signed out, and quota mode: while it is tight, only what a claim with no id would take. The task's row says in words why it has not started.
 - **Not yet:** a task on hold, after another task, or with a later start time.

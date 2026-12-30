@@ -133,7 +133,7 @@ fn look(store: &Store, me: &Watcher, pending: Vec<Pending>, mut agents: Vec<Seat
                 }
             }
             // Claimed since, finished, cancelled, moved, gone, or a board that is no factory any more.
-            (_, _, Ok(_)) => drop(store.autostart_drop(&waiting.work_id)),
+            (_, _, Ok(_)) => drop(store.autostart_drop_as(&waiting.work_id, "")),
             // A read that failed says nothing: look again next time.
             (_, _, Err(_)) => {}
         }
@@ -178,7 +178,7 @@ fn finish(store: &Store, me: &Watcher, waiting: Pending, task: Option<&BoardTask
                 let _ = store.autostart_release(&waiting.work_id, &waiting.sending, attempts);
             }
         }
-        _ => drop(store.autostart_drop(&waiting.work_id)),
+        _ => drop(store.autostart_drop_as(&waiting.work_id, &waiting.sending)),
     }
 }
 

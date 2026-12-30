@@ -1105,7 +1105,8 @@ impl Store {
         now_ms: i64,
     ) -> Result<bool, StoreError> {
         let conn = self.conn().lock().unwrap();
-        Ok(conn.execute(
+        let tx = conn.unchecked_transaction()?;
+        let undone = tx.execute(
             &format!(
                 "UPDATE db_work_queue
                     SET state = ?4, attempts = attempts - 1, claimed_by = '', claimed_by_uid = '',
@@ -1114,7 +1115,14 @@ impl Store {
                 c = work_state::CLAIMED
             ),
             params![work_id, agent, attempt, state, target_agent, target_uid, now_ms],
-        )? > 0)
+        )? > 0;
+        if undone {
+            // The attempt is given back, so only this says the task is no longer one that waits to be started. A
+            // factory's own start has its mark on the row, and keeps it to try again.
+            tx.execute("DELETE FROM db_work_autostart WHERE work_id = ?1 AND sending = ''", params![work_id])?;
+        }
+        tx.commit()?;
+        Ok(undone)
     }
 
     /// Put back the group aim [`Store::work_start_for`] cleared, after

@@ -77,3 +77,18 @@ fn only_a_task_added_to_a_factory_waits_to_be_started_and_a_hand_back_ends_that(
     s.work_queue_hand_back("added", "agent-a", "uid-a", claimed.attempts, "not mine", NOW).unwrap();
     assert!(waiting(&s).is_empty());
 }
+
+#[test]
+fn a_start_that_was_undone_ends_the_wait_unless_it_is_the_factorys_own() {
+    let (s, _dir) = store();
+    make_factory(&s);
+    file(&s, "by-hand");
+    file(&s, "by-the-factory");
+    assert!(s.autostart_take("by-the-factory", "desktop", "mark", NOW).unwrap());
+    for id in ["by-hand", "by-the-factory"] {
+        let claimed = s.work_start_for(id, "agent-a", "uid-a", NOW, 60_000).unwrap().unwrap();
+        // The message did not arrive: the claim is taken back and its attempt with it.
+        assert!(s.work_unstart(id, "agent-a", claimed.attempts, "open", "", "", NOW).unwrap());
+    }
+    assert_eq!(waiting(&s), ["by-the-factory"]);
+}
