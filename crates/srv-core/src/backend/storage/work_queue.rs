@@ -590,7 +590,8 @@ impl Store {
         Ok(matched)
     }
 
-    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open, else back to
+    /// Reclaim every item whose lease expired: to Review with its holder while a pull request of it is open; to `held`
+    /// when a pull request of it merged and nobody has answered that merge, whatever claims are left; else back to
     /// `open`, or once `attempts >= max_attempts` to `held` when it has a pull request or its holder's progress (a person
     /// decides what is left, and the card says why), else to `failed`.
     ///
