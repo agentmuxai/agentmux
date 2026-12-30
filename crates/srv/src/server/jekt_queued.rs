@@ -188,6 +188,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_refused_message_is_free_at_once_and_says_it_is_the_same_one() {
+        let state = crate::server::tests::test_state();
+        let request = InjectionRequest {
+            target_agent: "busy".into(),
+            message: "hello".into(),
+            source_agent: Some("tester".into()),
+            delivery_tier: Some("host".into()),
+            request_id: Some("req-again".into()),
+            audit_source_uid: "uid-tester".into(),
+            ..Default::default()
+        };
+        let (copy, ticket) = QueuedCopy::new();
+        copy.queued();
+        keep(&state, &request, "req-again", "uid-again", ticket);
+        copy.again(false);
+        settle(&state).await;
+        let row = state.mstore.jekt_held_unread_get("uid-again", "req-again").unwrap().expect("kept");
+        assert_eq!(row.attempts, 0, "a refusal is not a failed try");
+        let given = crate::backend::reactive::held_request::request_from_held(&row);
+        assert!(given.message.starts_with("(Sent again:") && given.message.ends_with("hello"), "{}", given.message);
+        assert!(state.mstore.jekt_held_claim_for_replay("req-again", agentmux_common::time::now_ms()).unwrap());
+    }
+
+    #[tokio::test]
     async fn a_message_past_its_time_in_a_queue_is_neither_run_nor_swept_until_the_queue_gives_it_up() {
         let state = crate::server::tests::test_state();
         let request = InjectionRequest {
