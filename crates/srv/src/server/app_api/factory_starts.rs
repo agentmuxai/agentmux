@@ -5,7 +5,8 @@
 //!
 //! The tasks still waiting for that are the rows of `work_autostart.rs`. A few times a minute each is given to a free
 //! agent of the next step's seat, by the same choices, limits and message as `Factory assign_next`. When it can't
-//! start, the row says why. A claim by anyone ends the wait, so a task is started once.
+//! start, the row says why. A claim by anyone ends the wait, so a task is started once. The start's own claim keeps
+//! the row until the message has arrived: if AgentMux ends in between, the message is sent again, with the same claim.
 
 use std::time::Duration;
 
@@ -13,14 +14,15 @@ use agentmux_common::time::now_ms;
 use serde_json::json;
 
 use super::factory_operate::{
-    choose, deliver, gather, refuse_gate, refuse_held, refuse_limit, refuse_ready, route, stage_id, start_on, Choose, SeatCandidate, Started, MOVES,
+    again, choose, deliver, gather, in_flight, refuse_gate, refuse_held, refuse_limit, refuse_ready, route, stage_id, start_on, Choose, SeatCandidate,
+    Started, MOVES,
 };
 use super::AppState;
 use crate::backend::storage::store::Store;
 use crate::backend::storage::work_autostart::Pending;
 use crate::backend::storage::work_board::BoardTask;
 use crate::backend::storage::work_boards::Board;
-use crate::backend::storage::work_queue::work_state;
+use crate::backend::storage::work_queue::{passes_floor, work_state};
 use crate::backend::storage::work_spend::factory_stage_of;
 
 const TICK: Duration = Duration::from_secs(10);
@@ -57,27 +59,46 @@ async fn pass(state: &AppState) {
     };
     let agents = gather(state);
     let store = state.work_store.clone();
-    let Ok(looked) = tokio::task::spawn_blocking(move || look(&store, pending, agents, now_ms())).await else { return };
+    let floor = crate::backend::quota_mode::claim_floor(&state.config_watcher.get_full_config().settings.extra);
+    let Ok(looked) = tokio::task::spawn_blocking(move || look(&store, pending, agents, floor, now_ms())).await else { return };
     if looked.changed {
         crate::server::work_queue::publish_changed(state);
     }
     for (waiting, started) in looked.starts {
-        if let Err(why) = deliver(state, ("", BY), started).await {
-            if let Err(e) = state.work_store.autostart_retry(&waiting.work_id, &waiting.board, &sentence(&why), now_ms()) {
-                tracing::warn!(error = %e, "factory: a start was not kept for another try");
-            }
+        let kept = match deliver(state, ("", BY), started).await {
+            Ok(_) => state.work_store.autostart_drop(&waiting.work_id),
+            Err(why) => state.work_store.autostart_retry(&waiting.work_id, &waiting.board, &sentence(&why), now_ms()),
+        };
+        if let Err(e) = kept {
+            tracing::warn!(error = %e, "factory: what became of a start was not written");
         }
     }
 }
 
 /// Claim what can start now, and write why for what can't.
-fn look(store: &Store, pending: Vec<Pending>, mut agents: Vec<SeatCandidate>, now: i64) -> Look {
+fn look(store: &Store, pending: Vec<Pending>, mut agents: Vec<SeatCandidate>, floor: Option<i64>, now: i64) -> Look {
     let _one_at_a_time = MOVES.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let mut out = Look::default();
     let mut ready: Vec<(Pending, BoardTask, Board)> = Vec::new();
+    // A read that failed says nothing: only a board that is really gone may drop its tasks' rows.
+    let Ok(boards) = store.work_boards_list(true, now) else { return out };
     for waiting in pending {
         let Ok(task) = store.work_board_get(&waiting.work_id) else { continue };
-        let board = store.work_board_resolve(Some(&waiting.board), now).ok();
+        if !waiting.sending.is_empty() {
+            match task.as_ref().map(|t| (t.item.state.as_str(), again(&waiting.sending, t))) {
+                Some((_, Some((started, agent)))) => {
+                    // Its agent may not be open yet just after a start: wait for it, but not for ever.
+                    if agents.iter().any(|a| a.id == agent) || now - waiting.tried_at >= RETRY_MS {
+                        out.starts.push((waiting, started));
+                    }
+                }
+                // The claim is gone without a message: wait to be started like any other, from the next look.
+                Some((work_state::OPEN | work_state::HELD, None)) => drop(store.autostart_sending(&waiting.work_id, "", 0)),
+                _ => drop(store.autostart_drop(&waiting.work_id)),
+            }
+            continue;
+        }
+        let board = boards.iter().find(|b| b.id == waiting.board).cloned();
         let factory = store.factory_record_get(&waiting.board).map(|r| r.is_some());
         match (task, board, factory) {
             // An archived board is read-only: its tasks wait.
@@ -103,6 +124,11 @@ fn look(store: &Store, pending: Vec<Pending>, mut agents: Vec<SeatCandidate>, no
         b.1.item.priority.cmp(&a.1.item.priority).then(rank(&a.1).total_cmp(&rank(&b.1))).then(a.1.item.id.cmp(&b.1.item.id))
     });
     for (waiting, task, board) in ready {
+        // Quota mode holds back what a claim with no id would not take.
+        if floor.is_some_and(|floor| !passes_floor(&task.item, floor)) {
+            out.changed |= store.autostart_why(&waiting.work_id, "Quota mode is tight").unwrap_or(false);
+            continue;
+        }
         match begin(store, &task, &board, &agents, now) {
             Ok((started, agent)) => {
                 // Taken now: the next task of this pass goes to someone else.
@@ -138,7 +164,10 @@ fn begin(store: &Store, task: &BoardTask, board: &Board, agents: &[SeatCandidate
     let agent = choose(task, board, &seat, own.as_deref().unwrap_or(agents)).map_err(|why| words(why, &seat))?;
     let answer = json!({ "started": true, "task": task.card.task_ref, "agent": agent.id, "from": from, "to": next.to, "by": BY });
     let id = agent.id.clone();
-    let started = start_on(store, task, &next, agent, ("factory_assign", &id), ("", BY), answer, now)?;
+    store.autostart_sending(&task.item.id, &in_flight(task, &next, agent), now).map_err(|e| e.to_string())?;
+    let started = start_on(store, task, &next, agent, ("factory_assign", &id), ("", BY), answer, now).inspect_err(|_| {
+        let _ = store.autostart_sending(&task.item.id, "", 0);
+    })?;
     Ok((started, id))
 }
 

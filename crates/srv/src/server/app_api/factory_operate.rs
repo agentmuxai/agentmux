@@ -74,7 +74,7 @@ pub(super) struct Started {
 }
 
 /// The claim a start made, so a note that does not arrive can be taken back.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct Undo {
     id: String,
     agent: String,
@@ -507,18 +507,37 @@ pub(super) fn start_on(store: &Store, task: &BoardTask, route: &Route, agent: &S
         record_task(store, &task.item.id, who.1, kind, &was, &row.state, &body, now)?;
     }
     answer["holder"] = json!(agent.id);
-    let undo = Undo {
+    let undo = undo_of(task, route, agent, row.attempts);
+    Ok(Started { answer, undo: Some(undo), changed: true, unlocked: None })
+}
+
+fn undo_of(task: &BoardTask, route: &Route, agent: &SeatCandidate, attempt: i64) -> Undo {
+    Undo {
         id: task.item.id.clone(),
         agent: agent.id.clone(),
         uid: agent.uid.clone(),
-        attempt: row.attempts,
-        was,
+        attempt,
+        was: task.item.state.clone(),
         was_agent: task.item.target_agent.clone(),
         was_uid: task.item.target_agent_uid.clone(),
         was_group: task.item.target_group.clone(),
         was_kind: route.kind.map(|_| task.item.kind.clone()),
-    };
-    Ok(Started { answer, undo: Some(undo), changed: true, unlocked: None })
+    }
+}
+
+/// The start about to be made of `task` on `agent`, as text to keep until its message has arrived.
+pub(super) fn in_flight(task: &BoardTask, route: &Route, agent: &SeatCandidate) -> String {
+    serde_json::to_string(&undo_of(task, route, agent, task.item.attempts + 1)).unwrap_or_default()
+}
+
+/// The start `kept` describes and its agent, to send the message again. `None` when the task is no longer held that way.
+pub(super) fn again(kept: &str, task: &BoardTask) -> Option<(Started, String)> {
+    let undo: Undo = serde_json::from_str(kept).ok()?;
+    let held = task.item.state == work_state::CLAIMED && task.item.claimed_by == undo.agent && task.item.attempts == undo.attempt;
+    held.then(|| {
+        let agent = undo.agent.clone();
+        (Started { answer: json!({ "ok": true }), undo: Some(undo), changed: true, unlocked: None }, agent)
+    })
 }
 
 /// The history line a hold is read from, beside the factory line. A start names its agent as `on {agent}`.

@@ -533,12 +533,13 @@ const STEPS: &[Step] = &[
                  work_id  TEXT PRIMARY KEY,
                  board    TEXT NOT NULL,
                  why      TEXT NOT NULL DEFAULT '',
-                 tried_at INTEGER NOT NULL DEFAULT 0
+                 tried_at INTEGER NOT NULL DEFAULT 0,
+                 sending  TEXT NOT NULL DEFAULT ''
              );
              CREATE TRIGGER IF NOT EXISTS db_work_autostart_claimed AFTER UPDATE OF state ON db_work_queue
                  WHEN NEW.state = 'claimed'
              BEGIN
-                 DELETE FROM db_work_autostart WHERE work_id = NEW.id;
+                 DELETE FROM db_work_autostart WHERE work_id = NEW.id AND sending = '';
              END;",
         )],
     },

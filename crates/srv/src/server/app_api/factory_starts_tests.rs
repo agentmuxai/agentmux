@@ -63,7 +63,18 @@ fn builder() -> SeatCandidate {
 }
 
 fn run(s: &Store, agents: Vec<SeatCandidate>) -> Look {
-    look(s, s.autostart_pending().unwrap(), agents, NOW)
+    look(s, s.autostart_pending().unwrap(), agents, None, NOW)
+}
+
+fn ids(looked: &Look) -> Vec<&str> {
+    looked.starts.iter().map(|(p, _)| p.work_id.as_str()).collect()
+}
+
+/// What `pass` does once the messages of a look have arrived.
+fn delivered(s: &Store, looked: &Look) {
+    for (p, _) in &looked.starts {
+        s.autostart_drop(&p.work_id).unwrap();
+    }
 }
 
 #[test]
@@ -73,13 +84,15 @@ fn a_free_agent_of_the_seat_gets_one_task_once_and_the_next_one_says_why_it_wait
     file(&s, "first", 1);
 
     let looked = run(&s, vec![builder()]);
-    assert_eq!(looked.starts.iter().map(|(p, _)| p.work_id.as_str()).collect::<Vec<_>>(), ["first"]);
+    assert_eq!(ids(&looked), ["first"]);
+    delivered(&s, &looked);
     assert_eq!(s.work_board_get("first").unwrap().unwrap().item.claimed_by, "pip");
     assert_eq!(s.autostart_whys().unwrap().get("later").map(String::as_str), Some("Every builder agent is busy"));
 
     // As after a restart: what was started is not started again.
     let again = run(&s, vec![builder()]);
-    assert_eq!(again.starts.iter().map(|(p, _)| p.work_id.as_str()).collect::<Vec<_>>(), ["later"]);
+    assert_eq!(ids(&again), ["later"]);
+    delivered(&s, &again);
     assert!(run(&s, vec![builder()]).starts.is_empty());
 }
 
@@ -89,4 +102,43 @@ fn with_no_agent_in_the_seat_the_task_waits_and_says_so() {
     file(&s, "lonely", 0);
     assert!(run(&s, Vec::new()).starts.is_empty());
     assert_eq!(s.autostart_whys().unwrap().get("lonely").map(String::as_str), Some("No open agent holds the builder seat"));
+}
+
+#[test]
+fn a_start_whose_message_never_arrived_is_sent_again_with_the_same_claim() {
+    let (s, _dir) = factory();
+    file(&s, "cut-off", 0);
+    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
+
+    // AgentMux ended before the message went: the agent holds the task and was never told.
+    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
+    let task = s.work_board_get("cut-off").unwrap().unwrap();
+    assert_eq!((task.item.claimed_by.as_str(), task.item.attempts), ("pip", 1));
+
+    let looked = run(&s, vec![builder()]);
+    delivered(&s, &looked);
+    assert!(run(&s, vec![builder()]).starts.is_empty());
+}
+
+#[test]
+fn a_board_that_could_not_be_read_keeps_its_tasks_waiting() {
+    let (s, dir) = factory();
+    file(&s, "kept", 0);
+    let other = rusqlite::Connection::open(dir.path().join("identity-store.db")).unwrap();
+    other.execute_batch("ALTER TABLE db_boards RENAME TO db_boards_away").unwrap();
+
+    run(&s, vec![builder()]);
+    assert_eq!(s.autostart_pending().unwrap().len(), 1);
+}
+
+#[test]
+fn a_tight_quota_holds_back_what_an_unnamed_claim_would_not_take() {
+    let (s, _dir) = factory();
+    file(&s, "routine", 0);
+    file(&s, "pressing", 1);
+    let free = |id: &str| SeatCandidate { id: id.into(), uid: format!("uid-{id}"), ..builder() };
+
+    let looked = look(&s, s.autostart_pending().unwrap(), vec![free("pip"), free("bo")], Some(1), NOW);
+    assert_eq!(ids(&looked), ["pressing"]);
+    assert_eq!(s.autostart_whys().unwrap().get("routine").map(String::as_str), Some("Quota mode is tight"));
 }

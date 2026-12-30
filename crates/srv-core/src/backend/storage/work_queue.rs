@@ -205,6 +205,11 @@ fn floor_exempt(floor: i64) -> String {
     format!("(target_agent_uid <> '' OR target_agent <> '' OR target_group <> '' OR priority >= {floor})")
 }
 
+/// [`floor_exempt`] for a task already read.
+pub fn passes_floor(item: &WorkItem, floor: i64) -> bool {
+    !item.target_agent_uid.is_empty() || !item.target_agent.is_empty() || !item.target_group.is_empty() || item.priority >= floor
+}
+
 impl Store {
     /// Insert a new `open` item, or `held` when `item.state` says so (Kanban:
     /// a task filed on hold is never claimable, not even for a moment). `id`
