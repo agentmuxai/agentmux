@@ -457,6 +457,17 @@ describe("links and the filter", () => {
         expect(rpc.MuxBusLoginCommand).not.toHaveBeenCalled();
     });
 
+    // The notice opens Connectors itself, so the card can be shown before the sign-in's status is read.
+    it("keeps the card open when the status is read after the link", async () => {
+        let read = (_: unknown) => {};
+        const status = new Promise((resolve) => (read = resolve));
+        rpc.MuxBusStatusCommand.mockReturnValue(status);
+        followLink();
+        await new Promise((r) => setTimeout(r, 100));
+        read({ ...SIGNED_IN, signInEndsAt: Math.floor(Date.now() / 1000) + 24 * 3600 });
+        await screen.findByRole("button", { name: "Sign in again" });
+    });
+
     it.each(["AgentMux", "Cloud", "messages", "GitHub", "assistants", EMAIL])("is found by %s", async (word) => {
         render(() => <ConnectorsList />);
         await waitFor(() => expect(line()).toContain(EMAIL));
