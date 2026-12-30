@@ -47,10 +47,14 @@
  *       every changed file is documentation or one of BUILD_NEVER_READS: the
  *       Rust sources and their manifests. A file the list does not name runs it.
  *
+ *   R14 The machine-checked proofs run when a file they are about changes
+ *       (PROOF_INPUTS), in a PR and in the merge queue, and block through
+ *       `CI required`. A list that can't be read runs them (R2).
+ *
  * Usage:
  *   ci-classify-changes.mjs            # newline-separated paths on stdin
  *   ci-classify-changes.mjs a.md b.rs  # or as arguments (comment-hygiene: allow)
- *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust=, frontend= and cef=
+ *   ci-classify-changes.mjs --queue    # a merge queue entry: paths on stdin, prints rust=, frontend=, cef= and proofs=
  *   ... | ci-classify-changes.mjs      # or a JSON array of {filename, patch}
  *                                      # (the PR files API), which R7 needs
  *
@@ -63,6 +67,7 @@
  *   cef=true|false           run the agentmux-cef PR checks: tests on Linux and compile check on Windows (R10)
  *   look=true|false          run Browser watch and eval against the real browser engine (R13)
  *   deps=true|false          run the known-vulnerability check (R11)
+ *   proofs=true|false        run the machine-checked proofs (R14)
  *   version_only=true|false  the PR only moves the release version (R7)
  *
  *   R11 The known-vulnerability check (ci-pr.yml's `advisories`) runs on a PR only when a changed file is a
@@ -231,6 +236,26 @@ const LOOK_INPUTS = [
 ];
 
 /**
+ * R14. The code the Kani proofs are about (.github/workflows/kani-proofs.yml), and the check itself. Kept by hand: a new proof
+ * adds its own file and every file whose functions it runs. scripts/check-kani-run.test.mjs holds the part of that rule a test
+ * can see: every file with a proof, and the file it is named after, is here, and every file here exists.
+ */
+export const PROOF_INPUTS = [
+    "crates/srv-core/src/backend/reactive/trust_proofs.rs",
+    "crates/srv-core/src/backend/reactive/deliver_steps.rs",
+    "crates/srv-core/src/backend/reactive/sanitize.rs",
+    "crates/srv-core/src/backend/reactive/types.rs",
+    "crates/srv-core/src/backend/reactive/leader_confirm.rs",
+    "crates/srv-core/src/backend/reactive/leader_confirm_proofs.rs",
+    "crates/srv-core/src/backend/message_origin.rs",
+    "crates/srv-core/src/backend/memory/dream_select_proofs.rs",
+    "crates/srv-core/src/backend/memory/dream_select.rs",
+    "crates/srv-core/src/privacy.rs",
+    "scripts/check-kani-run.mjs",
+    ".github/workflows/kani-proofs.yml",
+];
+
+/**
  * R11. What the known-vulnerability check reads: the Rust and npm lock files and manifests, the ignore lists, the
  * check's own scripts, and the workflow that runs it. A change to one of them runs the check on a PR.
  */
@@ -379,6 +404,11 @@ export function isLookInput(rawPath) {
     return LOOK_INPUTS.some((re) => re.test(p));
 }
 
+/** R14: a file the proofs are about. */
+export function isProofInput(rawPath) {
+    return PROOF_INPUTS.includes(normalize(rawPath));
+}
+
 /** R11: a file the known-vulnerability check reads. */
 export function isDependencyInput(rawPath) {
     const p = normalize(rawPath);
@@ -417,6 +447,7 @@ export function classifyChanges(files) {
             cef: true,
             look: true,
             deps: true,
+            proofs: true,
             reason: "no files resolved — running everything (R2)",
         };
     }
@@ -431,6 +462,8 @@ export function classifyChanges(files) {
     const look = malformed || paths.some(isLookInput);
     // R2 for the known-vulnerability check too; otherwise only a change to what it reads runs it (R11).
     const deps = malformed || paths.some(isDependencyInput);
+    // R2 for the proofs too; otherwise only a change to what they are about runs them (R14).
+    const proofs = malformed || paths.some(isProofInput);
 
     const nonDocs = paths.filter((p) => !isDocsOnlyPath(p));
     if (nonDocs.length === 0) {
@@ -443,6 +476,7 @@ export function classifyChanges(files) {
             cef,
             look,
             deps,
+            proofs,
             reason: `all ${paths.length} changed file(s) are documentation`,
         };
     }
@@ -458,6 +492,7 @@ export function classifyChanges(files) {
             cef,
             look,
             deps,
+            proofs,
             reason: `all ${nonDocs.length} non-doc file(s) are frontend files or script READMEs no Rust crate reads, e.g. ${nonDocs[0]} (R8)`,
         };
     }
@@ -473,6 +508,7 @@ export function classifyChanges(files) {
         cef,
         look,
         deps,
+        proofs,
         // Naming a concrete file makes a wrong decision debuggable from the log
         // alone, without re-deriving the whole list.
         reason: `${nonDocs.length} non-doc file(s), e.g. ${nonDocs[0]}; frontend build: ${built !== undefined ? `yes, e.g. ${built}` : "no, only Rust files (R9)"}`,
@@ -480,8 +516,8 @@ export function classifyChanges(files) {
 }
 
 /**
- * The merge queue's decision for one entry: whether the Rust job, the frontend legs (vitest and the build) and the
- * Windows agentmux-cef compile check run.
+ * The merge queue's decision for one entry: whether the Rust job, the frontend legs (vitest and the build), the
+ * Windows agentmux-cef compile check and the proofs run.
  * `files` are the paths the entry changes against its own base (the entry ahead of it in the queue, or main), a
  * rename listed under both names. Everything else the queue runs stays as ci-pr.yml's `merge_group` branch sets it.
  * It is the same decision as a PR's (classifyChanges), with R2 made stricter: a list that is empty, or has an entry
@@ -490,11 +526,11 @@ export function classifyChanges(files) {
 export function classifyQueueEntry(files) {
     const list = Array.isArray(files) ? files : [];
     if (list.length === 0 || list.some((f) => typeof f !== "string" || normalize(f) === "")) {
-        return { rust: true, frontend: true, cef: true, reason: "no usable file list for this queue entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)" };
+        return { rust: true, frontend: true, cef: true, proofs: true, reason: "no usable file list for this queue entry, so the Rust, frontend and agentmux-cef Windows checks and the proofs run (R2)" };
     }
     const r = classifyChanges(list);
     const textOnly = list.every(isTextOnlyPath);
-    return { rust: r.rust, frontend: !textOnly, cef: r.cef, reason: `queue entry: ${textOnly ? `all ${list.length} changed file(s) are text` : r.reason}` };
+    return { rust: r.rust, frontend: !textOnly, cef: r.cef, proofs: r.proofs, reason: `queue entry: ${textOnly ? `all ${list.length} changed file(s) are text` : r.reason}` };
 }
 
 /**
@@ -527,6 +563,7 @@ export function classifyPullFiles(entries) {
             look: false,
             // The release moves only the version lines of the lock files: no dependency changes.
             deps: false,
+            proofs: false,
             version_only: true,
             reason: `version-only change, ${version.from} -> ${version.to} (R7)`,
         };
@@ -547,11 +584,12 @@ async function readStdin() {
 if (isMain(import.meta.url)) {
     const fromArgs = process.argv.slice(2);
     if (fromArgs[0] === "--queue") {
-        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=`, `frontend=` and `cef=`.
+        // The merge queue: newline-separated paths on stdin (git diff --name-only). Prints `rust=`, `frontend=`, `cef=` and `proofs=`.
         const queue = classifyQueueEntry((await readStdin()).split("\n").filter((l) => l.trim() !== ""));
         console.log(`rust=${queue.rust}`);
         console.log(`frontend=${queue.frontend}`);
         console.log(`cef=${queue.cef}`);
+        console.log(`proofs=${queue.proofs}`);
         console.error(`ci-classify-changes: ${queue.reason}`);
         process.exit(0);
     }
@@ -578,6 +616,7 @@ if (isMain(import.meta.url)) {
     console.log(`cef=${result.cef}`);
     console.log(`look=${result.look}`);
     console.log(`deps=${result.deps}`);
+    console.log(`proofs=${result.proofs}`);
     console.log(`version_only=${result.version_only}`);
     console.error(`ci-classify-changes: ${result.reason}`);
 }
