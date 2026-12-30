@@ -7,12 +7,19 @@ import { setPaneTabMoveGuard } from "@/app/element/pane-tab-move-guard";
 import { registerCommandGuard } from "@/app/keybindings/app-api";
 import { getObjectValue, makeORef } from "@/app/store/mos";
 import { revealBlock } from "@/app/util/reveal-block";
+import { showReleasedPane } from "@/layout/lib/tearOffPreview";
 import { confirmClosingUnsaved, losesWithView, unsavedBlocks } from "./editor-unsaved";
 
 export const revealForQuestion = (blockId: string): Promise<unknown> => revealBlock(blockId, { localOnly: true, quiet: true });
 
+const revealForMove = (blockId: string): Promise<unknown> => {
+    // A drag released to tear the pane off has hidden it already.
+    showReleasedPane();
+    return revealForQuestion(blockId);
+};
+
 /** Before a move to another window or a replaced pane, which lose what is not saved: false when the text is kept. */
-export const askBeforeMoving = (blockIds: readonly string[]): Promise<boolean> => confirmClosingUnsaved(blockIds, revealForQuestion);
+export const askBeforeMoving = (blockIds: readonly string[]): Promise<boolean> => confirmClosingUnsaved(blockIds, revealForMove);
 
 // A tab dragged to another pane is built again there. An Editor's text goes with it; text kept only in a view does not.
 setPaneTabMoveGuard((blockIds) => {
