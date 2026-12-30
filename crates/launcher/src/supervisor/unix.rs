@@ -665,9 +665,9 @@ pub(crate) async fn run_unix(
                         }
                         if let Some(why) = srv_stopped_during_wait {
                             if let Err(e) = respawn_srv(launcher_exe_dir, &paths, &startup_sink, why, &mut srv).await {
-                                log(&format!("FATAL: srv respawn failed: {e} — terminating launcher"));
-                                gave_up = Some("couldn't keep its backend running");
-                                break 1;
+                                let code;
+                                (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &paths.common.instance_dir, &socket_path, &mut gave_up);
+                                break code;
                             }
                         }
                         crate::incidents::record(&crate::incidents::host_restarted_low_memory());
@@ -772,9 +772,9 @@ pub(crate) async fn run_unix(
                     }
                 }
                 if let Err(e) = respawn_srv(launcher_exe_dir, &paths, &startup_sink, why, &mut srv).await {
-                    log(&format!("FATAL: srv respawn failed: {e} — terminating launcher"));
-                    gave_up = Some("couldn't keep its backend running");
-                    break 1;
+                    let code;
+                    (code, relaunch) = srv_not_respawned(&e, launcher_exe_dir, &paths.common.instance_dir, &socket_path, &mut gave_up);
+                    break code;
                 }
                 // The running host holds connections to the dead srv. End it (SIGTERM so CEF flushes
                 // its profile, SIGKILL if it hasn't stopped in time); the host arm starts the next
@@ -882,6 +882,43 @@ fn offer_go_back(version: &str, launcher_exe_dir: &std::path::Path, data_dir: &s
 #[cfg(not(target_os = "linux"))]
 fn offer_go_back(_version: &str, _launcher_exe_dir: &std::path::Path, _data_dir: &std::path::Path, _why: &str) -> srv_spawner::GoBack {
     srv_spawner::GoBack::NotOffered
+}
+
+/// srv couldn't be started again (`why`): the code the launcher ends with, and what it starts after. Under a package a
+/// system update replaced, that is the installed AgentMux; otherwise the launcher gives up.
+fn srv_not_respawned(
+    why: &srv_spawner::SrvSpawnError,
+    exe_dir: &std::path::Path,
+    instance_dir: &std::path::Path,
+    socket_path: &str,
+    gave_up: &mut Option<&'static str>,
+) -> (i32, Option<(crate::upgrade_restart::Staged, std::time::Instant)>) {
+    if let Some(installed) = installed_instead(exe_dir, instance_dir, socket_path) {
+        return (0, Some((installed, std::time::Instant::now())));
+    }
+    log(&format!("FATAL: srv respawn failed: {why} — terminating launcher"));
+    *gave_up = Some("couldn't keep its backend running");
+    (1, None)
+}
+
+/// What to start when srv couldn't be started again because a system update replaced the package under the running app:
+/// the installed AgentMux. `None` for any other failure.
+fn installed_instead(exe_dir: &std::path::Path, instance_dir: &std::path::Path, socket_path: &str) -> Option<crate::upgrade_restart::Staged> {
+    #[cfg(target_os = "linux")]
+    {
+        use crate::upgrade_package::{replaced_by, INSTALL_BIN, START_COMMAND};
+        let version = replaced_by(exe_dir, std::path::Path::new(INSTALL_BIN))?;
+        log(&format!("a system update installed AgentMux {version} over this one: restarting into it"));
+        crate::incidents::leave_for_next(instance_dir, &crate::incidents::restarted_after_system_update(&version));
+        // The version that starts takes the single-instance socket.
+        let _ = std::fs::remove_file(socket_path);
+        Some(crate::upgrade_restart::Staged::Launcher(START_COMMAND.into()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (exe_dir, instance_dir, socket_path);
+        None
+    }
 }
 
 /// The new version did not start, because of `why`. A portable or an AppImage starts again itself, and its window says why;
