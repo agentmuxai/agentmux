@@ -125,6 +125,9 @@ pub mod reason {
     pub const LATE: &str = "late";
     pub const TARGET_MISSING: &str = "target_missing";
     pub const TARGET_STOPPED: &str = "target_stopped";
+    /// The run's message is held for its agent, which can't take it now; the run stays `pending` until it lands or is
+    /// dropped (`jobs::held`).
+    pub const HELD: &str = "held";
     /// A newer pending fire replaced this one.
     pub const SUPERSEDED: &str = "superseded";
     /// The job's next fire time passed before its agent came back.
@@ -693,16 +696,24 @@ impl Store {
     }
 
     /// End a job's waiting pending fires (other than `except`) with `why`
-    /// (`superseded`, `expired`). Returns their ids.
+    /// (`superseded`, `expired`, `paused`). Returns their ids. A run whose message is held is one of them only for a
+    /// pause, which takes the message back (never a Run now's); otherwise that message still goes, and its run ends with it.
     pub fn job_runs_end_pending(&self, job_id: &str, except: &str, why: &str, now_ms: i64) -> Result<Vec<String>, StoreError> {
         let conn = self.conn().lock().unwrap();
         let mut stmt = conn.prepare(
             "UPDATE db_job_runs SET reason = ?3, ended_at_ms = ?4
-              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND ended_at_ms IS NULL
+              WHERE job_id = ?1 AND id <> ?2 AND state = 'pending' AND (reason <> ?5 OR (?3 = ?6 AND trigger_kind <> 'manual')) AND ended_at_ms IS NULL
               RETURNING id",
         )?;
-        let rows = stmt.query_map(params![job_id, except, why, now_ms], |r| r.get(0))?;
+        let rows = stmt.query_map(params![job_id, except, why, now_ms, reason::HELD, reason::PAUSED], |r| r.get(0))?;
         Ok(rows.collect::<Result<Vec<String>, _>>()?)
+    }
+
+    /// Whether a run of `job_id` waits with its message held for the agent.
+    pub fn job_run_held_waiting(&self, job_id: &str) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT 1 FROM db_job_runs WHERE job_id = ?1 AND state = 'pending' AND reason = ?2 AND ended_at_ms IS NULL")?;
+        Ok(stmt.exists(params![job_id, reason::HELD])?)
     }
 
     /// End one waiting pending fire with `why`.

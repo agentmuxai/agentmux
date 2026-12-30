@@ -90,6 +90,14 @@ describe("a run's details", () => {
         expect(text).not.toContain("Waiting for the agent");
     });
 
+    it("say a message held and then delivered was delivered, not that its step failed", () => {
+        shown.steps = { block_states: { act: { status: "error", error: "message to x wasn't delivered: held (not_running)" } } };
+        const text = detailOf({ result: "done", ended_at_ms: 2_000, links: { sent_from_hold: true } });
+        expect(text).toContain("Held for the agent, then delivered.");
+        expect(text).not.toContain("wasn't delivered");
+        expect(text).not.toContain("error");
+    });
+
     it("say a held message was not delivered, and a delivered one is done", () => {
         const held = { delivered: false, held: true, held_reason: "not_running", to: "x", id: "m1" };
         const sent = { delivered: true, held: false, to: "y", id: "m2" };
