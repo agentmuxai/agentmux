@@ -46,6 +46,7 @@ pub mod credential;
 pub mod image;
 mod image_tools;
 mod agent_caps;
+mod kept;
 mod podman_caps;
 pub mod gateway_fwd;
 pub mod key_route;
@@ -510,9 +511,11 @@ impl ContainerManager {
                     // The image first: if it can't be had (no network), the agent keeps the container it has.
                     self.pull_with_fallback(image, observe).await?;
                     observe(StartEvent::Rebuilding);
-                    let _ = self.stop(container_name, 10).await;
-                    self.remove(container_name, true).await?;
-                    None
+                    match self.keep_aside(container_name).await {
+                        Some(_) => None,
+                        // Nothing is removed: it is started as it is, and replaced at a later start.
+                        None => self.find_container(container_name).await?,
+                    }
                 }
                 None => Some(status),
             },

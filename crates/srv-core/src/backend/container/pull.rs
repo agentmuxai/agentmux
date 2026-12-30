@@ -131,8 +131,8 @@ pub enum StartEvent<'a> {
     Pulling { image: &'a str, progress: Option<PullProgress> },
     /// The image is here and the container is being created and started.
     Starting,
-    /// The container there was no longer matches what the agent asks for and is about to be removed and made
-    /// again: what was installed or running inside it goes.
+    /// The container there was no longer matches what the agent asks for and is about to be made again: what was
+    /// running inside it stops, and what was installed in it stays in the old one, which is kept (`kept`).
     Rebuilding,
 }
 

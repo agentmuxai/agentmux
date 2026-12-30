@@ -160,8 +160,8 @@ pub(crate) async fn update_if_idle(
     if !is_older(&running, CURRENT) || !cm.has_image_locally(&current_image_for(&resolve_container_image(configured_image))).await {
         return false;
     }
-    if let Err(e) = cm.update_container(container_name).await {
-        tracing::warn!(container = container_name, error = %e.user_message(), "could not move an idle container to the current agent image");
+    // Nobody asked for this one: the old container is kept.
+    if cm.keep_aside(container_name).await.is_none() {
         return false;
     }
     told().retain(|k| !k.starts_with(&format!("{container_name}@")));
