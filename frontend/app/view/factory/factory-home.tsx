@@ -1,9 +1,10 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// PROTOTYPE: the Factory pane's opening view, laid out as the Drone's (drone-landing.tsx): "My factories" as cards, then the
+// The Factory pane's opening view, laid out as the Drone's (drone-landing.tsx): "My factories" as cards, then the
 // templates (Blank is one of them).
 
+import { Rich } from "@/app/i18n/rich";
 import { createMemo, createSignal, Show, type JSX } from "solid-js";
 
 import { FilterInput, SectionHeader, Select } from "@/app/element/ui";
@@ -44,7 +45,7 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
             icon={template.id === "blank" ? undefined : <TemplateArt id={template.id} class="factory-home__art" />}
             title={template.name}
             subtitle={template.purpose}
-            meta={[<span>{template.stages.length} steps</span>, <span>{template.gate_count} checks</span>]}
+            meta={[<span>{t("factory.home.steps", { count: template.stages.length })}</span>, <span>{t("factory.home.checks", { count: template.gate_count })}</span>]}
             selected={looking() === template.id}
             onSelect={() => setLooking(looking() === template.id ? null : template.id)}
         />
@@ -53,7 +54,7 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
     return (
         <div class="factory-home drone-landing">
             <div class="drone-landing-bar">
-                <FilterInput value={query()} onInput={setQuery} placeholder="Filter factories" />
+                <FilterInput value={query()} onInput={setQuery} placeholder={t("factory.home.filter")} />
                 <Select
                     value={sort()}
                     onChange={setSort}
@@ -65,22 +66,22 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
                 />
             </div>
             <p class="drone-landing-ask">
-                Ask any of your agents to <strong>make a factory</strong>, and it appears here.
+                <Rich k="factory.home.ask" />
             </p>
-            <section class="drone-landing-section" aria-label="My factories">
-                <SectionHeader variant="group" title="My factories" />
+            <section class="drone-landing-section" aria-label={t("factory.home.mine")}>
+                <SectionHeader variant="group" title={t("factory.home.mine")} />
                 <Show when={props.factories.length > 0} fallback={<p class="factory-home__hint">{t("factory.what")}</p>}>
                     <CardGrid
                         items={mine()}
                         keyOf={(b) => b.slug}
                         minCardWidth={240}
-                        ariaLabel="My factories"
+                        ariaLabel={t("factory.home.mine")}
                         renderCard={(board) => <Card title={board.name} subtitle={stepsOf(board)} onSelect={() => props.onOpen(board.slug)} />}
                     />
                 </Show>
             </section>
-            <section class="drone-landing-section" aria-label="Templates">
-                <SectionHeader variant="group" title="Templates" />
+            <section class="drone-landing-section" aria-label={t("factory.home.templates")}>
+                <SectionHeader variant="group" title={t("factory.home.templates")} />
                 <Show when={failed()}>
                     <p class="factory-home__hint">{t("factory.templatesFailed")}</p>
                 </Show>
@@ -88,7 +89,7 @@ export function FactoryHome(props: { factories: KanbanBoardInfo[]; onOpen: (slug
                     items={offered()}
                     keyOf={(x) => x.id}
                     minCardWidth={240}
-                    ariaLabel="Templates"
+                    ariaLabel={t("factory.home.templates")}
                     selectedKey={looking()}
                     onClose={() => setLooking(null)}
                     renderDetail={(template) => <FactoryTemplateLook template={template} onMade={props.onMade} onBack={() => setLooking(null)} />}

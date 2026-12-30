@@ -5,6 +5,7 @@
 // schedule form and its own save (there is no second scheduler): a drone with one Task step on this board. Nothing is made
 // or switched on until Save.
 
+import { t } from "@/app/i18n/i18n";
 import { createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 
@@ -51,7 +52,7 @@ function AddForm(props: { board: KanbanBoardInfo; onDone: () => void }) {
         const task = title().trim();
         const name = `${props.board.name}: ${task}`;
         const built = triggerFromForm(form, null, name);
-        const problems = task ? built.errors : ["Say what the task is.", ...built.errors];
+        const problems = task ? built.errors : [t("factory.when.sayTask"), ...built.errors];
         setErrors(problems);
         if (problems.length > 0) return;
         setBusy(true);
@@ -59,7 +60,7 @@ function AddForm(props: { board: KanbanBoardInfo; onDone: () => void }) {
             await RpcApi.UpsertDroneCommand(TabRpcClient, {
                 id: "",
                 name,
-                description: `Adds a task to the ${props.board.name} factory.`,
+                description: t("factory.when.adds", { name: props.board.name }),
                 graph: {
                     nodes: [
                         {
@@ -86,10 +87,10 @@ function AddForm(props: { board: KanbanBoardInfo; onDone: () => void }) {
 
     return (
         <div class="factory-when__form">
-            <Field label="Task to add" layout="compact">
-                <TextInput value={title()} onInput={(e) => setTitle(e.currentTarget.value)} placeholder="Check for new bug reports" />
+            <Field label={t("factory.when.task")} layout="compact">
+                <TextInput value={title()} onInput={(e) => setTitle(e.currentTarget.value)} placeholder={t("factory.when.taskExample")} />
             </Field>
-            <Field label="What it should say (optional)" layout="compact">
+            <Field label={t("factory.when.body")} layout="compact">
                 <TextArea value={body()} onInput={(e) => setBody(e.currentTarget.value)} rows={2} />
             </Field>
             <WhenFields form={form} set={setForm} off={false} />
@@ -98,13 +99,13 @@ function AddForm(props: { board: KanbanBoardInfo; onDone: () => void }) {
                     <For each={errors()}>{(e) => <li>{e}</li>}</For>
                 </ul>
             </Show>
-            <p class="factory-editor__hint">Nothing runs until you save.</p>
+            <p class="factory-editor__hint">{t("factory.when.nothingYet")}</p>
             <div class="factory-when__actions">
                 <Button tone="accent" busy={busy()} onClick={() => void save()}>
-                    Save and turn on
+                    {t("factory.when.save")}
                 </Button>
                 <Button tone="quiet" onClick={() => props.onDone()}>
-                    Cancel
+                    {t("factory.when.cancel")}
                 </Button>
             </div>
         </div>
@@ -134,13 +135,13 @@ export function WhenToRun(props: { board: KanbanBoardInfo }) {
     const open = (id: string) => void openDestination({ view: "drone", place: "graph", values: { drone: id } }, { source: { kind: "person", via: "click" } });
 
     return (
-        <section class="factory-when" aria-label="When to run">
+        <section class="factory-when" aria-label={t("factory.when.label")}>
             <p class="factory-editor__hint">
-                A factory is always there. These add work to it on their own; you can also press Run, or add a task on its board.
+                {t("factory.when.intro")}
             </p>
             <Show when={failed()}>
                 <p class="factory-editor__hint" role="alert">
-                    Couldn't read what is connected.
+                    {t("factory.when.failed")}
                 </p>
             </Show>
             <ul class="factory-rows">
@@ -154,29 +155,29 @@ export function WhenToRun(props: { board: KanbanBoardInfo }) {
                                         <span class="factory-when__trigger">
                                             <i class={makeIconClass(triggerKindIcon(trigger.kind, trigger.source), false)} aria-hidden="true" />
                                             {startWords(trigger)}
-                                            <Pill tone={isTriggerOff(trigger) ? "neutral" : "ok"}>{isTriggerOff(trigger) ? "Off" : "On"}</Pill>
+                                            <Pill tone={isTriggerOff(trigger) ? "neutral" : "ok"}>{isTriggerOff(trigger) ? t("factory.when.off") : t("factory.when.on")}</Pill>
                                         </span>
                                     )}
                                 </For>
                                 <Show when={(drone.triggers ?? []).length === 0}>
-                                    <span class="factory-when__trigger">Only when you run it in Drone.</span>
+                                    <span class="factory-when__trigger">{t("factory.when.byHand")}</span>
                                 </Show>
                             </span>
                             <Button density="compact" tone="quiet" onClick={() => open(drone.id)}>
-                                Open in Drone
+                                {t("factory.when.open")}
                             </Button>
                         </li>
                     )}
                 </For>
             </ul>
             <Show when={drones() !== null && connected().length === 0 && !adding()}>
-                <p class="factory-editor__hint">Nothing adds work to this factory on its own yet.</p>
+                <p class="factory-editor__hint">{t("factory.when.none")}</p>
             </Show>
             <Show
                 when={adding()}
                 fallback={
                     <Button density="compact" icon="plus" onClick={() => setAdding(true)}>
-                        Add when to run
+                        {t("factory.when.add")}
                     </Button>
                 }
             >

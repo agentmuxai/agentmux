@@ -139,9 +139,9 @@ export function FactoryRunPanel(props: {
         <ConfirmPanel
             operatorOnly
             class="factory-run"
-            title={nobody() ? `No agent is free to run “${props.boardName}”` : t("factory.run.title", { name: props.boardName })}
+            title={nobody() ? t("factory.run.nobodyTitle", { name: props.boardName }) : t("factory.run.title", { name: props.boardName })}
             headless={nobody()}
-            confirmLabel={nobody() ? "Create an agent" : t("factory.run.button")}
+            confirmLabel={nobody() ? t("factory.run.create") : t("factory.run.button")}
             cancelLabel={t("factory.run.cancel")}
             onConfirm={() => (nobody() ? create() : run())}
             onCancel={props.onClose}
@@ -153,8 +153,8 @@ export function FactoryRunPanel(props: {
                         {!nobody()
                             ? t("factory.run.noneFree")
                             : creating()
-                              ? "Set the agent up in the new pane. When it is ready and waiting, this turns into the Run question."
-                              : "Create one, or wait for a busy one to finish."}
+                              ? t("factory.run.creating")
+                              : t("factory.run.createOrWait")}
                     </p>
                 }
             >

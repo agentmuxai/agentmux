@@ -539,7 +539,7 @@ function FactorySections(props: { section: FactorySection; onSelect: (next: Fact
                 items={FACTORY_SECTIONS.items.map((s) => ({ id: s.id as FactorySection, label: s.label, icon: s.icon }))}
                 value={props.section}
                 onChange={props.onSelect}
-                ariaLabel="Factory sections"
+                ariaLabel={t("factory.page.sections")}
                 panelClass="drone-tab-panel"
             >
                 <div class="drone-section-pane" classList={{ "is-hidden": props.section !== "work" }}>
@@ -599,7 +599,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
         setLedgerTick,
     });
 
-    // PROTOTYPE: the pane opens on the cards, and on one factory when it was opened for it.
+    // The pane opens on the cards, and on one factory when it was opened for it.
     const [home, setHome] = createSignal(typeof saved !== "string");
     createEffect(() => {
         if (typeof ctx.meta()?.["factory:board"] === "string") setHome(false);
@@ -618,7 +618,7 @@ export function create(ctx: PaneTabHostContext): PaneTabInstance {
     const made = (next: string, summary: string) => {
         markFactoryUsed(next);
         onFactoryCreated(next, summary);
-        say("Factory created.");
+        say(t("factory.page.created"));
         setHome(false);
     };
     // Only the factory asked for is shown: one that is gone leaves the cards, not some other factory.
