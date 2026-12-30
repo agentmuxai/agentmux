@@ -761,6 +761,32 @@ describe("AgentPicker — two-tier layout (Phase 1)", () => {
         );
     });
 
+    it("a fork held for a shared folder still says in the pane why the history wasn't copied, after Go ahead", async () => {
+        const forkedDef = baseDef({ id: "forked-def", slug: "x-2", name: "X #2", parent_id: "user-maks" });
+        vi.mocked(RpcApi.ForkAgentDefinitionCommand).mockResolvedValue(forkedDef);
+        vi.mocked(RpcApi.CopyForkHistoryCommand).mockRejectedValueOnce(new Error("KEYRING_LOCKED: The keyring is locked. Unlock it first, then fork."));
+
+        const model = makeMockModel() as ReturnType<typeof makeMockModel> & { sharedFolder?: unknown };
+        model.launchAgentDefinition.mockImplementationOnce(async (agent: AgentDefinition, overrides: unknown) => {
+            model.sharedFolder = {
+                hostName: agent.name,
+                overlaps: [{ host_id: agent.id, host_name: agent.name, container_id: "c1", container_name: "Aria", folder: "/w" }],
+                launch: { agent, overrides },
+            };
+            return false;
+        });
+        model.launchAgentDefinition.mockResolvedValue(true);
+        render(() => <AgentPicker model={model as any} />);
+        fireEvent.click(await screen.findByTestId("fork-trigger"));
+        fireEvent.click(await screen.findByRole("button", { name: /go ahead/i }));
+
+        await waitFor(() => expect(model.launchAgentDefinition).toHaveBeenCalledTimes(2));
+        expect(RpcApi.SetMetaCommand).toHaveBeenCalledWith(expect.anything(), {
+            oref: `block:${model.blockId}`,
+            meta: { "quickfork:historyNotCopied": { agentId: "forked-def", reason: "The keyring is locked. Unlock it first, then fork." } },
+        });
+    });
+
     // reagent's review of PR #2725 — a row whose agent hasn't emitted a
     // CLI session id yet must not request a session fork at all (nothing
     // to fork from); omitting both fields lets launchAgentDefinition fall
