@@ -11,7 +11,8 @@
 //! same spawn gate: the controller's spawn takes the account's warm-up slot and the sign-in check, so
 //! panes on one account are started one after the other, not at once. A block whose account is signed out
 //! or out of quota is left alone (its turn would only fail), as is one the user stopped
-//! (`agent:desired` = stopped) and one a terminal view starts. One out of quota is started when its limit is over
+//! (`agent:desired` = stopped) and one a terminal view starts. One left for its account is remembered and
+//! started later: when the sign-in works again (`restart_resume::sign_in_returned`) or the limit is over
 //! (`restart_resume::start_after_limit`).
 
 use std::collections::HashSet;
