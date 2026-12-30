@@ -127,14 +127,18 @@ fn a_gate_counted_from_the_start_names_the_first_task_that_waits_at_it() {
     add_done(&s, "t1");
     let board = s.work_board_resolve(None, NOW).unwrap().id;
     let graph = crate::backend::factory::builtin::get("software-tried").unwrap().graph_json();
-    let record = json!({ "graph": graph });
+    let record = json!({ "graph": graph.clone() });
     s.factory_record_put(&FactoryRecord { board_id: board, template: "software-tried".into(), template_version: 1, record, rev: 1, created_by: "agent-a".into(), created_at: NOW, updated_at: NOW }).unwrap();
+    // One already found broken waits for the person's answer: it is not named for another try.
+    add_done(&s, "t2");
+    let marked = |_: &Board| -> Value { graph.clone() };
+    gate_mark(&s, &marked, ("uid-a", "agent-a"), &json!({ "task": "t2", "gate": "tried", "state": "failed" }), NOW).unwrap();
     watching(&s, "tester", 5);
     let (sink, mut waits) = (Recorder::default(), Waits::default());
 
     check(&s, &sink, &mut waits, NOW + 6 * MIN);
 
-    // No mark has ever been made on this board, and the look check beside it stays a rule only.
+    // Nothing has passed the gate on this board, and the look check beside it stays a rule only.
     let sent = sink.take();
     assert!(sent.len() == 1 && sent[0].contains("\"Tried\"") && sent[0].contains("Waiting: #1."), "{sent:?}");
 }

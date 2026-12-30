@@ -39,6 +39,7 @@ The flow, using only the calls above:
 4. **Broken:** it marks Tried failed and asks on the try task: what it did, what happened, the pictures, the pull
    request, and the choice: **undo, fix forward, or keep**. The try then waits under "Needs a person".
 5. On **undo** it files the revert as a task for a builder, which goes through review and checks like any change.
+6. Whatever the answer, it then marks Tried passed with the choice as the note, and completes the try.
 
 A change that merges while an undo question is open and touches the same thing is named in that question (added to
 it if it was already asked), so an undo doesn't take the later change with it by surprise.
@@ -53,7 +54,8 @@ instructions to the tester, and a staging sign-in comes from the Vault.
    they are changed there, or in one factory's plan, without touching code.
 2. A gate can be **counted from the start** (`from_start`). Without it, a gate that agents mark is counted only after
    someone has marked it once on the board, so the first merged change would never be announced.
-3. The note for such a gate names the tasks that wait (at most 20): finished work is in no other list an agent reads.
+3. The note for such a gate names the tasks that wait (at most 20, then how many more): finished work is in no other
+   list an agent reads. A change already marked failed is not named again while the person decides.
 4. Every finished task reaches Merged, with or without a pull request, so the tester marks the ones with nothing to
    try, its own try tasks among them.
 
