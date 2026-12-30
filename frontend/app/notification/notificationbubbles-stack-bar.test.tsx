@@ -136,3 +136,15 @@ describe("Dismiss all", () => {
         expect(ensureSelectionFocused).not.toHaveBeenCalled();
     });
 });
+
+describe("a pointer press on the stack", () => {
+    it("is cancelled on a card's words and in the gaps, so the caret stays in the terminal", () => {
+        setNotifications(toasts(1));
+        render(() => <NotificationBubbles />);
+        for (const selector of [".notification-title", ".notification-bubbles-body"]) {
+            const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+            document.querySelector(selector)!.dispatchEvent(press);
+            expect(press.defaultPrevented, selector).toBe(true);
+        }
+    });
+});
