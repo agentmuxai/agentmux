@@ -685,6 +685,8 @@ async fn admit(
     }
     // What the sending agent asked of the message (kind, reply, times) is settled, and refused when the Jekt v2 draft does not allow it.
     if let Some(refused) = super::jekt_terms::settle_terms(auth_via, req) { return Err(refused); }
+    // Who sent it is noted for its delivery, and a message is not acted on when its sender has been shut out since.
+    if let Some(refused) = Box::pin(super::jekt_standing::gate(state, auth_via, req)).await { return Err(refused); }
     // The person's words it quotes and the chain it acts on reach a receiver on this machine, as they reach one on another.
     // Both sign the receiver's name: an agent here is named by its id first.
     super::jekt_terms::address_by_id(&state.mstore, &state.reactive_handler, auth_via, req);

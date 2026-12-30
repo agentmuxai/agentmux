@@ -44,6 +44,7 @@ impl PersistentSubprocessController {
     /// watchdog) gets it without having to remember to.
     pub(super) fn try_write_stdin_locked(
         inner: &mut PersistentInner,
+        block_id: &str,
         line: &str,
         whose: Option<(&RecordOrigin, Option<i64>)>,
     ) -> Result<(), String> {
@@ -86,6 +87,7 @@ impl PersistentSubprocessController {
             }
             format!("stdin send failed: {e}")
         })?;
+        crate::backend::reactive::start_wait::end(block_id);
         if let Some((record, _)) = whose {
             record.origin.copy.written();
         }
@@ -303,7 +305,7 @@ impl PersistentSubprocessController {
             let can_join = self.health_monitor.is_active_turn()
                 && inner.deferred_deliveries.is_empty()
                 && !self.deferred_must_wait_locked(&inner);
-            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &line, None).is_ok();
+            let joined = can_join && Self::try_write_stdin_locked(&mut inner, &self.block_id, &line, None).is_ok();
             if joined {
                 // Under `inner` still, so the turn can't end before this is known.
                 self.health_monitor.note_written_into_pass();
@@ -418,7 +420,7 @@ impl PersistentSubprocessController {
         let now_ms = agentmux_common::time::now_ms();
         let mut written = Vec::new();
         while let Some(head) = inner.deferred_deliveries.front().cloned() {
-            if head.expires_at_ms.is_some_and(|expires| expires <= now_ms) {
+            if head.expires_at_ms.is_some_and(|expires| expires <= now_ms) || head.record.origin.copy.is_over() {
                 inner.deferred_deliveries.pop_front();
                 // The message is gone, but the `[AgentMux]` notes it carried
                 // are held again for the next one, under their own keys (#3894).
@@ -429,7 +431,7 @@ impl PersistentSubprocessController {
                 );
                 continue;
             }
-            if let Err(e) = Self::try_write_stdin_locked(inner, &head.line, Some((&head.record, head.expires_at_ms))) {
+            if let Err(e) = Self::try_write_stdin_locked(inner, block_id, &head.line, Some((&head.record, head.expires_at_ms))) {
                 tracing::warn!(
                     block_id = %block_id,
                     error = %e,

@@ -231,6 +231,24 @@ fn a_computer_that_could_not_check_who_asks_is_asked_again_soon_and_its_last_ans
     }
 }
 
+#[test]
+fn a_computer_that_never_can_check_who_asks_is_left_alone_like_one_that_refused_until_it_says_something_else() {
+    let mut now = Instant::now();
+    let mut one = Known::default();
+    for _ in 0..SOON_AGAIN {
+        one.heard(Said::Unchecked, now, now);
+        now += AFTER_SILENCE;
+        assert!(one.due(now));
+    }
+    one.heard(Said::Unchecked, now, now);
+    assert!(!one.due(now + AFTER_REFUSAL - Duration::from_secs(1)));
+    now += AFTER_REFUSAL;
+    assert!(one.due(now));
+    one.heard(Said::Silent, now, now);
+    one.heard(Said::Unchecked, now, now);
+    assert!(one.due(now + AFTER_SILENCE), "it may have just started again");
+}
+
 #[tokio::test]
 async fn a_computer_this_one_does_not_trust_is_never_asked() {
     let state = test_state();

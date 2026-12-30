@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
@@ -11,13 +12,18 @@ import { registerUnsavedEditor, UnsavedQuestion } from "@/app/view/editor/editor
 const h = vi.hoisted(() => ({
     record: null as unknown as () => { meta: Record<string, unknown> } | null,
     answers: [] as { ask: number; answer: string }[],
+    /** A write to the pane's record, as the closing window and the pane make them. */
+    write: (_meta: Record<string, any>) => {},
+    floating: [] as { label: string; windowId: string }[],
 }));
 
 vi.mock("@/app/store/services", () => ({
     ObjectService: {
         UpdateObjectMeta: async (_oref: string, meta: Record<string, any>) => {
-            h.answers.push(meta["window:closeanswer"]);
+            if ("window:closeanswer" in meta) h.answers.push(meta["window:closeanswer"]);
+            h.write(meta);
         },
+        GetObject: async () => h.record(),
     },
 }));
 vi.mock("@/app/store/mos", () => ({ makeORef: (type: string, id: string) => `${type}:${id}` }));
@@ -25,11 +31,12 @@ vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({ revealForQuestion: a
 vi.mock("@/store/global", () => ({
     atoms: { muxWindow: () => h.record() },
     getApi: () => ({}),
-    openFloatingPaneEntriesAtom: () => [],
+    openFloatingPaneEntriesAtom: () => h.floating,
     pushNotification: () => {},
 }));
 
-import { answerCloseAsks } from "./floating-unsaved";
+import { resetUnsavedTextForTests, unsavedTextOf, UnsavedTextKeeper } from "@/app/view/editor/editor-unsaved-text";
+import { answerCloseAsks, forgetFloatingUnsaved } from "./floating-unsaved";
 
 let ask: (at: number) => void;
 let stop: () => void;
@@ -39,6 +46,8 @@ beforeEach(() => {
     h.answers = [];
     const [record, setRecord] = createSignal<{ meta: Record<string, unknown> }>({ meta: {} });
     h.record = record;
+    h.write = (meta) => void setRecord((now) => ({ meta: { ...now.meta, ...meta } }));
+    h.floating = [];
     ask = (at) => void setRecord({ meta: { "window:closeask": at } });
 });
 
@@ -66,6 +75,23 @@ describe("a floating pane asked about its unsaved text", () => {
         expect(h.answers).toEqual([{ ask: at, answer: "asking" }]);
         question.answer(discard);
         await vi.waitFor(() => expect(h.answers.at(-1)).toEqual({ ask: at, answer: said }));
+    });
+
+    it("forgets the discarded text once the closing window is going, and keeps it if that window stays", async () => {
+        new UnsavedTextKeeper("ed-1", () => [{ path: "/repo/notes.md", text: "a secret", hash: "" }]).flush();
+        const kept = () => unsavedTextOf("ed-1").map((text) => text.text);
+        stop = answerCloseAsks("f1");
+        h.floating = [{ label: "floating-1", windowId: "f1" }];
+        await new Promise((r) => setTimeout(r, 2));
+
+        const storeAgain = await forgetFloatingUnsaved(async () => 1);
+        window.dispatchEvent(new Event("pagehide"));
+        expect(h.answers.at(-1)?.answer).toBe("forgotten");
+        expect(kept()).toEqual([]);
+
+        await storeAgain();
+        expect(kept()).toEqual(["a secret"]);
+        resetUnsavedTextForTests();
     });
 
     it("lets an ask from before the page was up pass", async () => {

@@ -398,8 +398,10 @@ async fn try_now(w: &StoppedWorker) {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 }
 
-/// One replay pass, a minute after the last note about the worker, so that only what is held back on purpose is missing.
+/// One replay pass, five minutes on: past the wait after a failed try and a minute past the last note about the worker,
+/// so that only what is held back on purpose is missing.
 async fn try_again(w: &StoppedWorker) {
+    crate::backend::reactive::start_wait::end_for_agent(&w.worker);
     crate::backend::worker_notes::forget_note_gap(&w.worker);
     try_now(w).await;
 }

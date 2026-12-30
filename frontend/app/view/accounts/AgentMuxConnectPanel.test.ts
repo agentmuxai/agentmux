@@ -437,14 +437,14 @@ describe("signInToAgentMuxCloud on a Headless server page", () => {
         delete (window as unknown as { api?: unknown }).api;
     });
 
-    it("opens Connectors, which has a field for the code, and starts no sign-in of its own", async () => {
+    it("opens the AgentMux card in Connectors, which has the code field, and starts no sign-in of its own", async () => {
         (window as unknown as { api?: unknown }).api = { signOutThisBrowser: async () => {} };
         const openConnectors = vi.fn(async () => {});
         vi.doMock("@/app/store/section-panes", () => ({ openConnectors }));
         vi.resetModules();
         const { signInToAgentMuxCloud } = await import("./AgentMuxConnectPanel");
         await signInToAgentMuxCloud();
-        expect(openConnectors).toHaveBeenCalledWith("accounts");
+        expect(openConnectors).toHaveBeenCalledWith("accounts", "agentmux");
         expect(rpc.MuxBusLoginBeginCommand).not.toHaveBeenCalled();
     });
 });

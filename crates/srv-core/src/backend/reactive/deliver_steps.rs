@@ -495,7 +495,7 @@ impl Handler {
             match deliver(&d.block_id, final_msg, d.req.files_delivery.as_ref().map_or(&[][..], |f| &f.inline), &origin, d.req.expires_at_ms) {
                 Ok(outcome @ (SenderDelivery::Delivered | SenderDelivery::Deferred)) => {
                     let deferred = outcome == SenderDelivery::Deferred;
-                    if deferred && ticket.is_queued() {
+                    if ticket.is_queued() {
                         if let (Some(keep), Some(uid)) = (&self.copy_keeper, self.block_to_uid.get(&d.block_id)) {
                             keep(d.req, &d.request_id, uid, ticket);
                         }

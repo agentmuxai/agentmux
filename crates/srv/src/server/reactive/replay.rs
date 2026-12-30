@@ -549,7 +549,7 @@ impl Patience {
         let msgid = req.request_id.as_deref().unwrap_or_default();
         if matches!(why, Wait::Store(_)) {
             let store = seen().store.clone();
-            super::record_watch::unreadable(store);
+            super::record_watch::unreadable(store, req);
         }
         let over = self.since.elapsed() >= LONGEST_WAIT;
         if over || !self.said {

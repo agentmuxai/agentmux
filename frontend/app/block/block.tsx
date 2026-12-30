@@ -35,7 +35,7 @@ import { counterInc } from "@/store/global";
 import { getBlockComponentModel, registerBlockComponentModel, unregisterBlockComponentModel } from "@/store/block-component-registry";
 import { getMuxObjectAtom, makeORef, useMuxObjectValue } from "@/store/mos";
 import { focusBlockAfterShown, giveBlockFocus } from "@/app/store/focusManager";
-import { focusedBlockId } from "@/util/focusutil";
+import { focusedBlockId, userCaretInBlock } from "@/util/focusutil";
 import { isBlank, useAtomValueSafe } from "@/util/util";
 import clsx from "clsx";
 import type { JSX } from "solid-js";
@@ -297,6 +297,14 @@ function BlockPreview({ nodeModel, viewModel }: FullBlockProps): JSX.Element {
     );
 }
 
+/** Ask the host to give this window's own page the keyboard. Costs nothing when the page has it. Also asked by a click
+ *  where the caret already is, which fires no focus event: the window can be without the keyboard all the same (one
+ *  opened behind another by an upgrade), so the caret blinks and what is typed goes nowhere. */
+function askForKeys(): void {
+    const windowLabel = new URLSearchParams(window.location.search).get("windowLabel") ?? "main";
+    getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+}
+
 /** A hidden input the pane's focus can rest on when its view has nothing to focus. */
 function FocusAnchor(props: { blockId: string }): JSX.Element {
     return (
@@ -364,9 +372,7 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
         // reclaims focus to `label=main` (the first non-pane browser
         // in state.browsers) — clicking an input in window 2 would
         // steal focus back to window 1.
-        const params = new URLSearchParams(window.location.search);
-        const windowLabel = params.get("windowLabel") ?? "main";
-        getApi().reclaimWindowFocus(windowLabel).catch(() => {});
+        askForKeys();
     };
 
     // Same routine every pane-selection path uses — see giveBlockFocus().
@@ -399,6 +405,8 @@ function BlockFull({ nodeModel, viewModel, covered, bodyOpen }: FullBlockProps &
         const focusWithin = focusedBlockId() == nodeModel.blockId;
         if (!focusWithin) {
             setFocusTarget();
+        } else if (userCaretInBlock(nodeModel.blockId)) {
+            askForKeys();
         }
         if (!isFocused()) {
             nodeModel.focusNode();

@@ -61,6 +61,30 @@ fn answer_in(store: &Store, source: &str, target: &str, msg: &str, digest: &str,
     Ok(answer)
 }
 
+/// A proven message came here after its deadline: how it stands. What is on record, when another copy of it was taken here, whichever
+/// way that one came: the id is the sender's and the same on each, the rest of the envelope need not be. Else it has ended now, as
+/// expired, and that is kept. `Err` when the record can't be read.
+pub fn came_late(owed: &Owed, now: i64) -> Result<(State, Option<Refusal>), StoreError> {
+    STORE.get().map_or(Ok((State::Expired, None)), |store| came_late_in(store, owed, now))
+}
+
+fn came_late_in(store: &Store, owed: &Owed, now: i64) -> Result<(State, Option<Refusal>), StoreError> {
+    let _together = records();
+    let (source, target) = (owed.to.as_str(), owed.from.as_str());
+    if let Some(kept) = store.jekt_dedup_get(source, target, &owed.msg, now)? {
+        return Ok((kept.state, kept.reason.as_deref().and_then(Refusal::from_code)));
+    }
+    if let Err(e) = store.jekt_dedup_put(source, target, &owed.msg, &new_record(owed, State::Expired, now), now) {
+        crate::backend::delivered_record::write_failed();
+        tracing::warn!(error = %e, "could not keep the dedup record of a jekt");
+    }
+    Ok((State::Expired, None))
+}
+
+fn new_record(owed: &Owed, state: State, now: i64) -> DedupRecord {
+    DedupRecord::new(state, &owed.digest, &owed.env, owed.expires, now, agentmux_common::jekt_windows::REPLAY_MEMORY_SECS)
+}
+
 /// The message `owed` is about reached `state` (taken for its agent, delivered, expired): keep it. The record is made on the first
 /// state and changed after; a row from before the digest was kept is not recorded.
 pub fn note(owed: &Owed, state: State, reason: Option<Refusal>, now: i64) {
@@ -86,7 +110,7 @@ fn note_in(store: &Store, owed: &Owed, state: State, reason: Option<Refusal>, no
             return;
         }
     };
-    let mut record = kept.unwrap_or_else(|| DedupRecord::new(state, &owed.digest, &owed.env, owed.expires, now, agentmux_common::jekt_windows::REPLAY_MEMORY_SECS));
+    let mut record = kept.unwrap_or_else(|| new_record(owed, state, now));
     if record.state.is_terminal() && !state.is_terminal() {
         return; // `accepted` after the end changes nothing
     }

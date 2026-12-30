@@ -6,7 +6,7 @@ use super::*;
 const NOW: i64 = 1_796_000_000;
 
 fn delivered(msg: &str, at: i64) -> Delivered {
-    Delivered { msg: msg.to_string(), from: "alice".to_string(), digest: jekt_core::chain::text_digest("please look"), trust: "lan-verified".to_string(), quote: None, quote_status: None, chain: None, chain_status: None, conflict: false, at }
+    Delivered { msg: msg.to_string(), from: "alice".to_string(), digest: jekt_core::chain::text_digest("please look"), trust: "lan-verified".to_string(), quote: None, quote_status: None, chain: None, chain_status: None, conflict: false, at, proof: None }
 }
 
 #[test]
@@ -97,4 +97,33 @@ fn a_delivered_message_can_still_be_acted_on_after_a_restart() {
     // A row counts only as it was written: under another agent's name it does not open.
     after.conn_for_test().execute("UPDATE agent_delivered SET agent = 'delivered-r2'", []).unwrap();
     assert!(find_in(Some(&after), Some(&key), "delivered-r2", id, NOW).unwrap_err().contains("did not deliver"));
+}
+
+#[test]
+fn without_the_vault_key_another_message_under_a_kept_id_names_neither() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = WanIdentityStore::open(&dir.path().join("wan.db")).unwrap();
+    let (name, id) = ("delivered-r3", "msg-00000010");
+    note_in(Some(&store), Some(&seal::test_key()), &[name], delivered(id, NOW - 60));
+    // A new run that can't read the key, so can't compare: the row it removes may have been of another message.
+    record_lock().remove(name);
+    let mut other = delivered(id, NOW - 30);
+    other.from = "mallory".to_string();
+    note_in(Some(&store), None, &[name], other);
+    assert!(find_in(Some(&store), None, name, id, NOW).unwrap_err().contains("more than one"));
+}
+
+#[test]
+fn the_write_itself_finds_another_message_under_the_id() {
+    // Two processes of one channel, neither having read what the other wrote.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wan.db");
+    let (first, second) = (WanIdentityStore::open(&path).unwrap(), WanIdentityStore::open(&path).unwrap());
+    let key = seal::test_key();
+    let (name, id) = ("delivered-r4", "msg-00000011");
+    first.delivered_keep(&key, name, &mut delivered(id, NOW - 60), MAX_AGE_SECS, PER_AGENT).unwrap();
+    let mut other = delivered(id, NOW - 30);
+    other.from = "mallory".to_string();
+    second.delivered_keep(&key, name, &mut other, MAX_AGE_SECS, PER_AGENT).unwrap();
+    assert!(other.conflict && first.delivered_get(&key, name, id).unwrap().unwrap().conflict);
 }

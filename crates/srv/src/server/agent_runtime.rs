@@ -477,6 +477,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
             let block_id = agent_attach::start_agent_from(&state, &cmd.agent_id, cmd.block_id.as_deref())
                 .await
                 .map_err(|e| format!("agent.start: {e}"))?;
+            crate::backend::reactive::start_wait::end(&block_id);
             Ok::<AgentStartResult, String>(AgentStartResult { agent_id: cmd.agent_id, block_id })
         }
     });

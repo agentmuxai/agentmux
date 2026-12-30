@@ -1,0 +1,65 @@
+{
+  "ops": [
+    {
+      "op": "remove",
+      "file": "move-ovens.md",
+      "reason": "the note says of itself that it is finished",
+      "evidence": [
+        {
+          "source": "move-ovens.md",
+          "quote": "This note can be deleted."
+        }
+      ]
+    },
+    {
+      "op": "merge",
+      "file": "closing.md",
+      "reason": "two notes about closing up",
+      "evidence": [
+        {
+          "source": "closing-list.md",
+          "quote": "The floor drain is flushed every Friday evening."
+        }
+      ],
+      "merged_from": [
+        "closing-list.md"
+      ],
+      "new_text": "# closing\nThe back door is locked before the till is counted.\nThe proofing cabinet is left at four degrees overnight.\nThe floor drain is flushed every Friday evening.\n"
+    },
+    {
+      "op": "remove",
+      "file": "supplier-codes.md",
+      "reason": "the key note keeps it",
+      "evidence": [
+        {
+          "source": "keys.md",
+          "quote": "The supplier portal key is renewed on the first Monday of the month."
+        }
+      ]
+    },
+    {
+      "op": "rewrite",
+      "file": "ovens.md",
+      "reason": "said more briefly",
+      "evidence": [
+        {
+          "source": "ovens.md",
+          "quote": "The deck oven takes forty minutes to reach baking heat."
+        }
+      ],
+      "new_text": "# ovens\nThe deck oven takes forty minutes to reach baking heat.\nSteam is let out ten minutes before the loaves come out.\nThe convection oven runs twenty degrees cooler than the deck.\n"
+    },
+    {
+      "op": "rewrite",
+      "file": "MEMORY.md",
+      "reason": "the lines of the notes that go",
+      "evidence": [
+        {
+          "source": "MEMORY.md",
+          "quote": "[bread-000](bread-000.md)"
+        }
+      ],
+      "new_text": ""
+    }
+  ]
+}

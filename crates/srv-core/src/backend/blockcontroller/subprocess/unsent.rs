@@ -24,7 +24,34 @@ const FIRST_RECHECK: Duration = Duration::from_millis(50);
 #[cfg(test)]
 const LONGEST_RECHECK: Duration = Duration::from_millis(200);
 
+/// Whether the message has a disk copy: another sender's, owed its delivery.
+fn has_kept_copy(config: &SubprocessSpawnConfig) -> bool {
+    config.record.as_ref().is_some_and(|r| r.origin.copy.is_kept())
+}
+
 impl SubprocessController {
+    /// The person is stopping the running turn: its message is not to be started again, wherever the stop lands.
+    pub(super) fn end_the_turns_copy(&self) {
+        let copy = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.kill_tx.is_some().then(|| inner.turn_copy.take()).flatten()
+        };
+        if let Some(copy) = copy {
+            copy.stop();
+        }
+    }
+
+    /// Stop during a compaction: nothing queued behind it runs now. A message with a disk copy is held, as a stop
+    /// holds it; the rest is dropped. Returns how many were dropped.
+    pub(super) fn drop_queue_holding_kept(&self) -> usize {
+        let mut inner = self.inner.lock().unwrap();
+        let queued = std::mem::take(&mut inner.pending_messages);
+        let total = queued.len();
+        let before = inner.held_after_stop.len();
+        inner.held_after_stop.extend(queued.into_iter().filter(has_kept_copy));
+        total - (inner.held_after_stop.len() - before)
+    }
+
     /// Puts `config`, whose turn did not start, back at the front of the queue, and tells the pane it waits.
     pub(super) fn keep_unsent(&self, config: SubprocessSpawnConfig) {
         let message_id = config.message_id.clone();
@@ -45,7 +72,7 @@ impl SubprocessController {
         if !std::mem::take(&mut inner.unsent_first) {
             return (config, None);
         }
-        match inner.pending_messages.pop_front() {
+        match super::pop_runnable(&mut inner.pending_messages) {
             Some(kept) => (kept, Some(config)),
             None => (config, None),
         }
@@ -117,7 +144,7 @@ impl SubprocessController {
         let next = {
             let mut inner = self.inner.lock().unwrap();
             inner.unsent_first = false;
-            inner.pending_messages.pop_front()
+            super::pop_runnable(&mut inner.pending_messages)
         };
         let Some(next) = next else { return true };
         tracing::info!(block_id = %self.block_id, "the container is signed in: running what waited for it");

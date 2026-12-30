@@ -582,7 +582,7 @@ export async function signInToAgentMuxCloud(): Promise<void> {
     // A browser signed in to a Headless server pastes a code back, so the sign-in runs where there is a field for it.
     if (signsInThroughThePage()) {
         const { openConnectors } = await import("@/app/store/section-panes");
-        await openConnectors("accounts");
+        await openConnectors("accounts", "agentmux");
         return;
     }
     const click = ++latestClick;

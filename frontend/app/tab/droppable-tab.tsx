@@ -29,6 +29,7 @@ import {
     dragActivatedTabIds,
 } from "./tabbar-dnd";
 import { getCurrentDragPayload, setCurrentDragPayload } from "@/app/drag/CrossWindowDragMonitor";
+import { movingTabs } from "@/app/element/pane-tab-move-guard";
 import { getLayoutModelForTabById, moveBlocksToTab } from "@/layout/index";
 import { stackMovePlan } from "@/layout/lib/stackMembers";
 import { getApi } from "@/store/global";
@@ -337,7 +338,7 @@ export function DroppableTab(props: DroppableTabProps): JSX.Element {
                 const payload = getCurrentDragPayload();
                 setCurrentDragPayload(null);
                 const move = payload?.kind === "tile" ? tileMove(payload) : pillMove(source.data);
-                if (move && move.sourceTabId !== props.tabId) moveBlocksToTab({ ...move, targetTabId: props.tabId });
+                if (move && move.sourceTabId !== props.tabId) movingTabs(move.blockIds, () => moveBlocksToTab({ ...move, targetTabId: props.tabId }));
             },
         });
 

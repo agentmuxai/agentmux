@@ -26,6 +26,20 @@ pub(crate) const CHUNK_WAIT: Duration = Duration::from_secs(10 * 60);
 /// would reach the assistant with its end missing.
 pub(crate) const MAX_PROMPT: usize = 36_000;
 
+/// Whether a prompt is longer than an assistant can be shown.
+pub(crate) fn too_long(prompt: &str) -> bool {
+    prompt.len() > MAX_PROMPT
+}
+
+/// Refuses a prompt that is too long, so the walk goes on to the next runner. Asked before a pass is put on an assistant's board
+/// or waits for its claim: either can take a day, and the answer is the same after it.
+pub(crate) fn fits(prompt: &str) -> Result<(), String> {
+    if too_long(prompt) {
+        return Err(format!("the pass's text is longer than an assistant can be shown ({MAX_PROMPT} bytes)"));
+    }
+    Ok(())
+}
+
 /// Who the call is for: the dream task on the connection's board, and the connection that holds it.
 pub(crate) struct AssistantCall<'a> {
     /// The task's work id.
@@ -42,9 +56,7 @@ pub(crate) async fn ask_assistant(call: &AssistantCall<'_>, prompt: String) -> R
 }
 
 pub(crate) async fn ask_on(ex: &Exchange, call: &AssistantCall<'_>, prompt: String, wait: Duration) -> Result<ModelAnswer, CallFailed> {
-    if prompt.len() > MAX_PROMPT {
-        return Err(CallFailed::from(format!("the pass's text is longer than an assistant can be shown ({MAX_PROMPT} bytes)")));
-    }
+    fits(&prompt)?;
     match ex.ask(call.task, prompt, wait).await {
         Asked::Proposal(text) => Ok(ModelAnswer {
             text,
