@@ -285,22 +285,25 @@ async fn run_fleet_broadcast(arguments: &Value, cx: &ToolCtx<'_>) -> Result<Stri
                     succeeded.push(target);
                 }
                 Ok(Sent::Held(reason)) => held.push(json!({ "id": target, "held": reason })),
-                Ok(Sent::Queued(request_id, ttl, held_copy)) => {
-                    let mut entry = json!({ "id": target, "request_id": request_id });
-                    if held_copy {
-                        entry["held_copy"] = json!(true);
-                    }
-                    if let Some(secs) = ttl.filter(|s| *s > 0) {
-                        entry["delivery_ttl_seconds"] = json!(secs);
-                    }
-                    queued.push(entry);
-                }
+                Ok(Sent::Queued(request_id, ttl, held_copy)) => queued.push(queued_entry(target, request_id, ttl, held_copy)),
                 Err(error) => failed.push(json!({ "id": target, "error": error })),
             }
         }
     }
 
     Ok(broadcast_report(succeeded, failed, held, queued, &sent_names, files_short))
+}
+
+/// What a broadcast says of one target whose message is only queued at the cloud relay.
+fn queued_entry(target: String, request_id: String, ttl: Option<i64>, held_copy: bool) -> Value {
+    let mut entry = json!({ "id": target, "request_id": request_id });
+    if held_copy {
+        entry["held_copy"] = json!(true);
+    }
+    if let Some(secs) = ttl.filter(|s| *s > 0) {
+        entry["delivery_ttl_seconds"] = json!(secs);
+    }
+    entry
 }
 
 /// The targets and message a broadcast was given, refused when either is missing.
