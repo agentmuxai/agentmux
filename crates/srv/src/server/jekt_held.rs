@@ -426,6 +426,11 @@ fn target_order(uid: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
     ORDERS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entry(uid.to_string()).or_default().clone()
 }
 
+tokio::task_local! {
+    /// Set while a row goes ahead of a message being sent now ([`older_go_first`]).
+    static AHEAD: ();
+}
+
 /// Before a message that does not wait: what is held for its agent and may go now goes first, oldest first. What can't go
 /// yet stays, and so does a row that has failed a try (a send never uses up its tries): the new message waits for neither.
 pub(super) async fn older_go_first(state: &AppState, req: &InjectionRequest) {
@@ -448,12 +453,12 @@ pub(super) async fn older_go_first(state: &AppState, req: &InjectionRequest) {
     let mut gate = replay_gate(state, &uid, agentmux_common::time::now_ms(), warm, crate::backend::quota_mode::is_tight(&extra));
     gate.digest_open = false; // another sender's digest keeps to its own time
     let mstore = state.mstore.clone();
-    // No more than a pass takes: each delivery uses one of the handler's few a second, and the message being sent needs one.
+    // No more than a pass takes, as the message being sent waits for them.
     let rows = tokio::task::spawn_blocking(move || mstore.jekt_held_ready_for(&uid, REPLAY_PER_PASS, &gate)).await.ok().and_then(Result::ok);
     let files_pending = crate::backend::old_versions_service::attachments_pending();
     // Not the message being sent, should a copy of it be held.
     for row in rows.unwrap_or_default().into_iter().filter(|row| req.request_id.as_deref() != Some(row.request_id.as_str())) {
-        if row.attempts > 0 || matches!(replay_row(state, row, files_pending).await, ReplayOutcome::Deferred | ReplayOutcome::Failed | ReplayOutcome::Dropped) {
+        if row.attempts > 0 || matches!(AHEAD.scope((), replay_row(state, row, files_pending)).await, ReplayOutcome::Deferred | ReplayOutcome::Failed | ReplayOutcome::Dropped) {
             break;
         }
     }
@@ -527,7 +532,10 @@ pub(super) async fn replay_in_order(state: &AppState, row: HeldJekt) -> ReplayOu
     super::jekt_files::prepare(&mut req).await;
     let charged = req.clone();
     // Named, so that once the lead has been told why a try failed, the next ones say nothing.
-    let resp = crate::backend::worker_failure_note::as_held_try(&row.request_id, || state.reactive_handler.inject_held(req));
+    let resp = crate::backend::worker_failure_note::as_held_try(&row.request_id, || match AHEAD.try_with(|_| ()) {
+        Ok(()) => state.reactive_handler.inject_held_ahead(req),
+        Err(_) => state.reactive_handler.inject_held(req),
+    });
     super::jekt_files::settle(&charged, resp.success);
     let mstore = state.mstore.clone();
     let id = row.request_id.clone();
