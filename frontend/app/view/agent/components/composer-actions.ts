@@ -276,9 +276,13 @@ export function restoreDraftOnMount(c: ComposerCtx): void {
         // What was typed or sent while the answer was out is written now.
         if (ta.value !== own) saveAgentDraft(agent, ta.value);
         if (!stored) return;
-        // Beside text of this window's own, only what stands behind that text in the stored draft is new.
+        // Beside text of this window's own, only what stands behind that text in the stored draft is new. What this
+        // window has set aside may stand in front of it, put there when the composer last went: that is not new either.
         const kept = own.trimEnd();
-        const added = !kept ? stored.text : stored.text.startsWith(`${kept}\n\n`) ? stored.text.slice(kept.length + 2) : "";
+        const aside = c.hist.draft.trimEnd();
+        const rest = aside && stored.text.startsWith(`${aside}\n\n`) ? stored.text.slice(aside.length + 2) : stored.text;
+        const behind = (text: string) => (text === kept ? "" : text.startsWith(`${kept}\n\n`) ? text.slice(kept.length + 2) : null);
+        const added = !kept ? rest : (behind(stored.text) ?? behind(rest) ?? "");
         // What this window has set aside is not new: it comes back by Esc or a send.
         if (!added || added === c.hist.draft || holdsWords(ta.value, added)) return;
         if (!ta.value && !kept) restore(added);

@@ -9,9 +9,9 @@
 
 import { onPaneLeft, whenPaneGone } from "@/app/util/pane-gone-delay";
 import { paneStillInWindow } from "@/app/util/pane-in-window";
-import { draftFits, flushAgentDraft, saveAgentDraft } from "./agent-input-history";
+import { draftFits, flushAgentDraft, putDraftFirst } from "./agent-input-history";
 import { getAttachmentDraft } from "./attachments/attachment-draft";
-import { holdsWords, joinDraft } from "./composer-restore";
+import { joinDraft } from "./composer-restore";
 import { getComposerDraft, getStashedDraft, readSession, setComposerDraft, setStashedDraft, writeSession } from "./reload-persistence";
 
 const OWNER_KEY = "agentmux:composer-owner:";
@@ -32,18 +32,17 @@ export function claimComposer(blockId: string, agentId: string): void {
 
 /**
  * While a recalled message is being edited, the agent's draft holds the edit, and what was being typed before is set
- * aside in this window only. A pane that moves takes just the draft, so both go into it, what was typed first. False
- * when the two are too long for one draft: the window's copies are then the only ones.
+ * aside in this window only. A pane that moves takes just the draft, so what was set aside is put in front of it, and
+ * what srv or another pane added to the draft stays. False when the two are too long for one draft, or srv did not take
+ * it: the window's copies are then the only ones.
  */
-function keepSetAside(blockId: string, agentId: string): boolean {
+function keepSetAside(blockId: string, agentId: string): Promise<boolean> {
+    // Read now: by the time srv answers, the window's copies may be another agent's.
     const aside = getStashedDraft(blockId);
-    if (!aside) return true;
+    if (!aside) return Promise.resolve(true);
     const shown = getComposerDraft(blockId) ?? "";
-    if (holdsWords(shown, aside)) return true;
-    const both = shown.trim() ? joinDraft(aside, shown) : aside;
-    if (!draftFits(both)) return false;
-    saveAgentDraft(agentId, both);
-    return true;
+    if (!draftFits(shown.trim() ? joinDraft(aside, shown) : aside)) return Promise.resolve(false);
+    return putDraftFirst(agentId, aside);
 }
 
 /** For a composer that went: forget this window's copy of its pane's text, once srv has it. */
@@ -59,7 +58,7 @@ onPaneLeft((blockId) => forgetters.get(blockId)?.());
  */
 export function forgetDraftIfPaneLeaves(blockId: string, agentId: string): void {
     const asideKept = keepSetAside(blockId, agentId);
-    const stored = flushAgentDraft(agentId).then((saved) => saved && asideKept);
+    const stored = Promise.all([flushAgentDraft(agentId), asideKept]).then(([saved, aside]) => saved && aside);
     const forget = () => {
         setComposerDraft(blockId, "");
         setStashedDraft(blockId, "");

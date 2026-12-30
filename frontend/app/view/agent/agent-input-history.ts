@@ -23,6 +23,7 @@ import { onMuxEvent } from "@/app/store/mps";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { isBangCommand } from "./bang-command";
+import { holdsWords, joinDraft } from "./composer-restore";
 import { PROVIDERS } from "./providers";
 
 /** Entries read from srv at a time. */
@@ -301,6 +302,7 @@ function flushDraft(agentId: string): Promise<boolean> | undefined {
 export async function flushAgentDraft(agentId: string): Promise<boolean> {
     // `/shutdown` runs from inside the send that then empties the box: let that write be queued first.
     await Promise.resolve();
+    await draftTurns.get(agentId);
     const written = (await flushDraft(agentId)) ?? true;
     return written && !tooLongDrafts.has(agentId);
 }
@@ -322,6 +324,40 @@ export function saveAgentDraft(agentId: string, text: string): void {
     draftTimers.set(agentId, setTimeout(() => flushDraft(agentId), DRAFT_WRITE_DELAY_MS));
 }
 
+/** The last read-then-write of each agent's stored draft, settled or not. */
+const draftTurns = new Map<string, Promise<unknown>>();
+
+/**
+ * Run a read-then-write of the agent's stored draft after any other this window has going: two at once would each write
+ * without what the other added.
+ */
+export function inDraftTurn<T>(agentId: string, work: () => Promise<T>): Promise<T> {
+    const turn = (draftTurns.get(agentId) ?? Promise.resolve()).then(work);
+    draftTurns.set(
+        agentId,
+        turn.catch(() => {})
+    );
+    return turn;
+}
+
+/**
+ * Put `words` in front of the agent's stored draft, which keeps what srv or another pane has put in it. False when srv
+ * does not have them there.
+ */
+export function putDraftFirst(agentId: string, words: string): Promise<boolean> {
+    const first = words.trimEnd();
+    return inDraftTurn(agentId, async () => {
+        // A keystroke's write still waiting goes first.
+        await flushDraft(agentId);
+        const held = (await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId })).text ?? "";
+        if (!first || holdsWords(held, first)) return true;
+        const text = held.trim() ? joinDraft(first, held) : first;
+        if (!draftFits(text)) return false;
+        await RpcApi.AgentInputDraftCommand(TabRpcClient, { agent_id: agentId, text });
+        return true;
+    }).catch(() => false);
+}
+
 if (typeof window !== "undefined") {
     window.addEventListener("pagehide", () => {
         for (const id of [...draftPending.keys()]) flushDraft(id);
@@ -336,5 +372,6 @@ export function resetAgentInputHistoryForTests(): void {
     draftTimers.clear();
     draftPending.clear();
     draftWrites.clear();
+    draftTurns.clear();
     tooLongDrafts.clear();
 }
