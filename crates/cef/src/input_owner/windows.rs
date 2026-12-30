@@ -93,6 +93,35 @@ wrap_task! {
     }
 }
 
+/// `hwnd` may be in front without its machine knowing: Windows reports it came to the foreground
+/// (`EVENT_SYSTEM_FOREGROUND`), it was shown, or a key reached it (`watch`). A window activated in the background
+/// gets no second `WM_ACTIVATE` or `WM_ACTIVATEAPP` when it comes forward, and one activated while still hidden is
+/// ignored then. Posted: the callers are inside a message or event handler.
+pub fn window_in_front(hwnd: *mut std::ffi::c_void) {
+    let Some(state) = STATE.get() else { return };
+    let mut task = InFrontTask::new(state.clone(), hwnd as isize);
+    post_task(ThreadId::UI, Some(&mut task));
+}
+
+wrap_task! {
+    struct InFrontTask {
+        state: Arc<AppState>,
+        hwnd: isize,
+    }
+    impl Task {
+        fn execute(&self) {
+            let hwnd = self.hwnd as *mut std::ffi::c_void;
+            let Some(window) = self.state.label_for_hwnd(hwnd as _) else { return };
+            if crate::pane_backend::window_is_views(&self.state, &window) {
+                return;
+            }
+            if is_foreground(self.hwnd) && unsafe { crate::client::wndproc::seen_by_the_user(hwnd) } {
+                dispatch(&self.state, &window, Event::InFront);
+            }
+        }
+    }
+}
+
 /// A click in pane `block`'s page (`WM_LBUTTONDOWN` in its windows).
 pub fn pane_pointer_down(state: &Arc<AppState>, block: &str) {
     crate::browser_api::last_input::note(block);
@@ -236,6 +265,7 @@ pub fn window_shown(hwnd: *mut std::ffi::c_void) {
     if let Some(window) = window.filter(|w| !crate::pane_backend::window_is_views(state, w)) {
         dispatch(state, &window, Event::WindowShown);
     }
+    window_in_front(hwnd);
 }
 
 // ── Effects ──────────────────────────────────────────────────────────────

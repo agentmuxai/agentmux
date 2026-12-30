@@ -193,6 +193,12 @@ unsafe fn activation_call(
     (call, seen)
 }
 
+/// Whether the user can see `hwnd` as theirs without having just clicked it (`counts_as_seen`).
+#[cfg(target_os = "windows")]
+pub(crate) unsafe fn seen_by_the_user(hwnd: *mut std::ffi::c_void) -> bool {
+    counts_as_seen(user_can_see(hwnd), is_unasked(hwnd), false)
+}
+
 /// Top-level windows minimized now, so a later restore can be told from a resize.
 #[cfg(target_os = "windows")]
 static MINIMIZED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<usize>>> =

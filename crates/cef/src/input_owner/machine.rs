@@ -64,6 +64,9 @@ pub enum Event {
     FocusGained(Surface),
     Activated,
     Deactivated,
+    /// The window is seen in front (Windows' foreground event, or a key reaching it). It activates a window not
+    /// counted active: one activated in the background can come forward with no activation message.
+    InFront,
     WindowShown,
     PaneLive(PaneId),
     PaneShown(PaneId),
@@ -299,7 +302,8 @@ impl WindowInput {
                 self.apply_selection()
             }
             Event::FocusGained(s) => self.focus_gained(s, now_ms),
-            Event::Activated => {
+            Event::InFront if self.active => vec![],
+            Event::Activated | Event::InFront => {
                 self.active = true;
                 let target = self.usable(&self.want.clone());
                 let mut effects = vec![Effect::RaisePanes];
@@ -474,6 +478,7 @@ impl fmt::Display for Event {
             Event::FocusGained(s) => write!(f, "focus-gained({s})"),
             Event::Activated => write!(f, "activated"),
             Event::Deactivated => write!(f, "deactivated"),
+            Event::InFront => write!(f, "in-front"),
             Event::WindowShown => write!(f, "window-shown"),
             Event::PaneLive(b) => write!(f, "pane-live(pane:{})", short(b)),
             Event::PaneShown(b) => write!(f, "pane-shown(pane:{})", short(b)),

@@ -1154,6 +1154,7 @@ unsafe extern "system" fn win_event_callback(
                 return;
             }
             launcher_ipc::report_hwnd_foreground_changed(raw_hwnd);
+            crate::input_owner::windows::window_in_front(hwnd);
         }
         EVENT_SYSTEM_MINIMIZESTART => {
             let class = read_class_name(hwnd);
