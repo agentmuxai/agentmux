@@ -92,11 +92,14 @@ async function forkFromRow(def: AgentDefinition, row: RecentSessionRow, branchLa
     });
 }
 
-/** Copies the row's history into its fork, when it has one. Answers as `copyForkHistory` does. */
-async function copyRowHistory(forkedDef: AgentDefinition, row: RecentSessionRow): Promise<string | null> {
-    if (!row.session_id) return null;
+/**
+ * Copies the row's history into its fork, when it has one, and writes on the pane why not. That is done before the
+ * launch, which may be held for the person (`shared-folder-ask.ts`): the note shows once the pane holds the fork.
+ */
+async function copyRowHistory(blockId: string, forkedDef: AgentDefinition, row: RecentSessionRow): Promise<void> {
+    if (!row.session_id) return;
     const providerId = getProvider(await resolveEffectiveLaunchProvider(forkedDef))?.id ?? "";
-    return copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId);
+    await noteForkPane(blockId, forkedDef.id, await copyForkHistory(forkedDef.id, row.definition_id, row.session_id, providerId));
 }
 
 /**
@@ -271,8 +274,8 @@ export function createPickerLaunch(
             refreshOpenDefinitions();
             // A fork is an exact copy: its pane opens with the parent's
             // history, when it continues the parent's conversation.
-            const notCopied = await copyRowHistory(forkedDef, row);
-            const launched = await props.model.launchAgentDefinition(forkedDef, {
+            await copyRowHistory(props.model.blockId, forkedDef, row);
+            await props.model.launchAgentDefinition(forkedDef, {
                 instanceName: branchLabel,
                 agentType: (forkedDef.agent_type as "host" | "container") || "host",
                 environment: isContainerAgentType(forkedDef.agent_type) ? "docker" : "local",
@@ -304,7 +307,6 @@ export function createPickerLaunch(
                 ...(row.session_id ? { continueSessionId: row.session_id, forkSession: true } : {}),
             });
             takeLaunchError();
-            if (launched) await noteForkPane(props.model.blockId, forkedDef.id, notCopied);
         } finally {
             setLaunching(null);
         }
