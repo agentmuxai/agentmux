@@ -23,6 +23,19 @@ export function muxbusNeedsSignInAgain(s: MuxBusSessionFields | null | undefined
     return !!s?.needsReauth;
 }
 
+/** How long before the sign-in ends it is "about to end": the notice appears, and Connectors offers to sign in again. */
+const ENDING_AHEAD_MS = 3 * 24 * 60 * 60 * 1000;
+
+/** Still signed in, and only for a few days more. One that already ended has its own "sign in" state. */
+export function muxbusSignInEndingSoon(
+    s: { connected: boolean; needsReauth?: boolean; signInEndsAt?: number } | null | undefined,
+    now: number
+): boolean {
+    if (!s?.connected || s.needsReauth || !s.signInEndsAt) return false;
+    const left = s.signInEndsAt * 1000 - now;
+    return left > 0 && left <= ENDING_AHEAD_MS;
+}
+
 /** Signed in, unexpired, and not a sign-in the cloud has left behind. */
 export function isMuxBusSessionOk(s: MuxBusSessionFields | null | undefined): boolean {
     return !!s && s.connected && s.valid && !s.needsReauth;

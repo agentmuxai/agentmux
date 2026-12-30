@@ -4,30 +4,17 @@ name: Kani proofs
 # Machine-checked proofs (Kani) for how a Jekt's trust, tier and stop are decided (crates/srv-core/src/backend/reactive/trust_proofs.rs),
 # for who may confirm a message that waits on the person (crates/srv-core/src/backend/reactive/leader_confirm_proofs.rs)
 # and for the privacy floor of the dream runner selection (crates/srv-core/src/backend/memory/dream_select_proofs.rs).
-# Opt-in: it runs by hand (Actions > Kani proofs > Run workflow), on a pull request that touches the code the proofs read, and
-# once a week on main (which also saves the build cache the pull request runs restore).
-# The list of files below is kept by hand: a new proof adds its own file and every file whose functions it runs
-# (scripts/check-kani-run.test.mjs holds the part of that rule a test can see).
-# Not a required check. Linux only: Kani does not run on Windows.
+# ci-pr.yml calls it (the `proofs` job) for a pull request or a merge queue entry that changes a file the proofs are about, and a
+# failed proof fails `CI required`, so it can't merge. The list of those files is PROOF_INPUTS in scripts/ci-classify-changes.mjs.
+# There is no `pull_request` trigger here: with one, the proofs would run twice, and a workflow with a path filter can't be required.
+# It also runs by hand (Actions > Kani proofs > Run workflow), and once a week on main, which saves the build cache the other runs
+# restore. Linux only: Kani does not run on Windows.
 
 on:
   workflow_dispatch:
   schedule:
     - cron: "17 5 * * 1"
-  pull_request:
-    paths:
-      - "crates/srv-core/src/backend/reactive/trust_proofs.rs"
-      - "crates/srv-core/src/backend/reactive/deliver_steps.rs"
-      - "crates/srv-core/src/backend/reactive/sanitize.rs"
-      - "crates/srv-core/src/backend/reactive/types.rs"
-      - "crates/srv-core/src/backend/reactive/leader_confirm.rs"
-      - "crates/srv-core/src/backend/reactive/leader_confirm_proofs.rs"
-      - "crates/srv-core/src/backend/message_origin.rs"
-      - "crates/srv-core/src/backend/memory/dream_select_proofs.rs"
-      - "crates/srv-core/src/backend/memory/dream_select.rs"
-      - "crates/srv-core/src/privacy.rs"
-      - "scripts/check-kani-run.mjs"
-      - ".github/workflows/kani-proofs.yml"
+  workflow_call:
 
 concurrency:
   group: kani-proofs-${{ github.ref }}
@@ -43,7 +30,9 @@ jobs:
   kani:
     name: cargo kani (agentmux-srv-core)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # In the merge queue a runner that stopped answering would hold every entry behind it: a healthy run takes 11 to 22 minutes,
+    # the proofs 10 to 17 of them (13 runs, 2026-12-22 to 29).
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -74,12 +63,14 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.event_name != 'pull_request' }}
+          # Called for a pull request or a queue entry, it restores only: no other run could read a cache saved there.
+          save-if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
       - name: Install Kani
         run: |
           cargo install --locked kani-verifier --version "$KANI_VERSION"
           cargo kani setup
       - name: Check the proofs
+        timeout-minutes: 35
         shell: bash
         run: cargo kani -Z stubbing -p agentmux-srv-core | tee "$RUNNER_TEMP/kani.log"
       # Kani passes when a proof module is no longer compiled in, and when a `kani::cover!` can't be reached (the proof may then

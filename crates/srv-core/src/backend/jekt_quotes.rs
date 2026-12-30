@@ -146,13 +146,19 @@ fn find_in(disk: Disk<'_>, agent: &str, quote_of: &str, now: i64) -> Result<Hear
 /// The signed quote of the message `quote_of` names, for the envelope `msg` going to the agent `to` (draft 8.3 steps 2 and 3).
 /// `instance_seed` is the install's instance key. The agent supplied only the number: the words come from this machine's record.
 pub fn attest(agent: &str, quote_of: &str, msg: &str, to: &str, now: i64, instance_seed: &[u8]) -> Result<Value, String> {
+    attest_as(agent, quote_of, msg, to, now, instance_seed, None)
+}
+
+/// [`attest`], naming the person by `known_as`: the id the receiving computer knows this one by, when that is not the one noted
+/// with the words.
+fn attest_as(agent: &str, quote_of: &str, msg: &str, to: &str, now: i64, instance_seed: &[u8], known_as: Option<&str>) -> Result<Value, String> {
     let heard = find(agent, quote_of, now)?;
     let text = heard.text.as_deref().ok_or_else(|| "that message is too long to quote (16 KiB at most)".to_string())?;
     let seed: [u8; 32] = instance_seed.try_into().map_err(|_| "this machine has no instance key to sign a quote with".to_string())?;
     let key = ed25519_dalek::SigningKey::from_bytes(&seed);
     let mut nonce = [0u8; NONCE_BYTES];
     nonce.copy_from_slice(&uuid::Uuid::new_v4().as_bytes()[..NONCE_BYTES]);
-    let source = QuoteSource { person: &heard.person, agent, at: heard.at, text, nonce: &nonce, msg, to, now };
+    let source = QuoteSource { person: known_as.unwrap_or(&heard.person), agent, at: heard.at, text, nonce: &nonce, msg, to, now };
     let signed = quote::sign(&source, &key).map_err(|e| match e {
         QuoteError::BadText => "that message cannot be quoted (it has a control character)".to_string(),
         other => format!("that message cannot be quoted ({other})"),
@@ -163,8 +169,13 @@ pub fn attest(agent: &str, quote_of: &str, msg: &str, to: &str, now: i64, instan
 /// The quote to carry on the envelope `msg` for `to`, when the agent asked for one (`quote_of`). A quote that cannot be made now
 /// (the record or the key changed since the send was accepted) is left off and logged: the message goes without it.
 pub fn for_send(source: &str, quote_of: Option<&str>, msg: &str, to: &str, now: i64, instance_seed: Option<&[u8]>) -> Option<Value> {
+    for_send_as(source, quote_of, msg, to, now, instance_seed, None)
+}
+
+/// [`for_send`] to a computer that knows this one by `known_as`.
+pub fn for_send_as(source: &str, quote_of: Option<&str>, msg: &str, to: &str, now: i64, instance_seed: Option<&[u8]>, known_as: Option<&str>) -> Option<Value> {
     let quote_of = quote_of?;
-    match attest(source, quote_of, msg, to, now, instance_seed.unwrap_or_default()) {
+    match attest_as(source, quote_of, msg, to, now, instance_seed.unwrap_or_default(), known_as) {
         Ok(quote) => Some(quote),
         Err(why) => {
             tracing::warn!(source = %source, target = %to, "a quote was asked for and left off: {why}");

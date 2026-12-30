@@ -41,7 +41,7 @@ describe("code scanning scope", () => {
             "crates/srv-core/src/backend/storage/filestore/tests_deltas.rs",
             "crates/mcp/src/tests/terminal_tests.rs",
             "frontend/app/view/agent/memory-reinjection.test.ts",
-            "scripts/perf/type-into-pane.mjs",
+            "scripts/perf/minimize-click-lab.mjs",
             "scripts/ui-screenshots/lib/session.mjs",
             "scripts/verify-shortcuts-l3-linux.mjs",
             "scripts/linux-upgrade-harness/mirror/mirror.py",

@@ -242,6 +242,19 @@ pub fn stop_now(block_id: &str, graceful: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Somebody is stopping the agent in `block_id`: the message of the turn in flight is not started again.
+pub fn end_turn_for_stop(block_id: &str) {
+    if let Some(ctrl) = blockcontroller::get_controller(block_id) {
+        ctrl.end_turn_for_stop();
+    }
+}
+
+/// [`stop_now`] for a stop somebody asked for ([`end_turn_for_stop`]).
+pub fn stop_asked_now(block_id: &str, graceful: bool) -> Result<(), String> {
+    end_turn_for_stop(block_id);
+    stop_now(block_id, graceful)
+}
+
 /// Stop (`agent.stop`, `FleetBulkStop`, a deferred `Stop` action):
 /// [`Policy::stop`]. `stop_background` is the caller's answer to "also stop
 /// its background tasks?"; `None` takes the user's setting
@@ -312,7 +325,8 @@ async fn end_run(
 fn stop_cli(state: &AppState, block_id: &str, graceful: bool, by_agentmux: Option<&str>) -> Result<(), String> {
     use crate::server::app_api::agent_attach::{begin_stop, undo_stop};
     let before = begin_stop(state, block_id, by_agentmux);
-    stop_now(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))
+    let how = if by_agentmux.is_none() { stop_asked_now } else { stop_now };
+    how(block_id, graceful).inspect_err(|_| undo_stop(state, block_id, before))
 }
 
 fn stop_keeps_background(state: &AppState) -> bool {

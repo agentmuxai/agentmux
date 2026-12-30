@@ -18,6 +18,8 @@ import { createEffect, createSignal, on, onCleanup, onMount, Show, type JSX } fr
 import { settingsAtom } from "@/app/store/global";
 import { accountSignInOffered } from "@/app/store/server-caps";
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
+import { openConnectors } from "@/app/store/section-panes";
+import { signsInThroughThePage } from "@/app/view/accounts/muxbus-page-sign-in";
 import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { gatewayNotice, isOffProduction, OTHER_GATEWAY_STATE } from "@/app/view/accounts/muxbus-gateway";
 import { connectivity, connectivityCoversMuxbus } from "@/store/connectivity";
@@ -80,6 +82,8 @@ export function MuxBusIndicator(): JSX.Element {
             return;
         }
         if (!item()?.signIn || muxbus.loading()) return;
+        // A browser signed in to a Headless server pastes a code back, so the sign-in runs where there is a field for it.
+        if (signsInThroughThePage()) return void openConnectors("accounts", "agentmux");
         void muxbus.connect();
     };
 

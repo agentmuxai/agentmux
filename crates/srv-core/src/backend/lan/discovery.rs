@@ -935,7 +935,7 @@ impl LanDiscovery {
         let mut retrying = false;
         super::reachable::opening_at(ip.into(), "the UDP discovery responder");
         let socket = loop {
-            match UdpSocket::bind((ip, port)).await {
+            match crate::backend::sockets::bind_udp((ip, port)) {
                 Ok(s) => break s,
                 Err(e) => {
                     // Logged once, not per attempt: a second channel on this

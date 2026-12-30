@@ -84,8 +84,9 @@ pub(super) fn random_key() -> Result<Key, String> {
 fn refuse_new_key(sealed_data: bool) -> Option<String> {
     sealed_data.then(|| {
         format!(
-            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build)",
-            secret_store::backend_name()
+            "the Vault key is missing from the {}, and agent data sealed with it exists: a new key is not made, because it could not open that data. Restore the Vault key from the keychain (on a headless host, from the backup of the same build){}",
+            secret_store::backend_name(),
+            super::key_holder::where_it_is()
         )
     })
 }
@@ -114,8 +115,9 @@ pub fn key(create: bool) -> Result<Key, String> {
         }
         None => {
             return Err(format!(
-                "the Vault key is missing from the {}: the Vault's entries can't be opened",
-                secret_store::backend_name()
+                "the Vault key is missing from the {}: the Vault's entries can't be opened{}",
+                secret_store::backend_name(),
+                super::key_holder::where_it_is()
             ))
         }
     };

@@ -131,6 +131,11 @@ permissions:
 # person's Windows each one makes the firewall ask. Nobody sits at these machines, so they run all of them.
 env:
   AGENTMUX_TEST_NETWORK: "1"
+  # The programs that ship (the server package's and the desktop app's, without the CEF host, which `cef-windows`
+  # compiles). The `shipped` job and the Windows check job compile them as they ship.
+  SHIPPED_PACKAGES: >-
+    -p agentmux-srv -p agentmux-launcher -p agentmux-mcp -p agentmux-bashwrap -p agentmux-tray -p agentmux-remote
+    -p agentmux-keysvc
 
 jobs:
   # Decide which of the jobs below this PR's changed files actually require.
@@ -166,6 +171,8 @@ jobs:
       look: ${{ steps.classify.outputs.look }}
       # The known-vulnerability check (the `advisories` job): a lock file, a manifest or the check itself changed (R11).
       deps: ${{ steps.classify.outputs.deps }}
+      # The machine-checked proofs (the `proofs` job): a file they are about changed (R14).
+      proofs: ${{ steps.classify.outputs.proofs }}
       version_only: ${{ steps.classify.outputs.version_only }}
       # Set only in a merge queue (below); every other run uses the defaults
       # each job's matrix falls back to.
@@ -237,12 +244,12 @@ jobs:
         # dependents skipped — i.e. green — which is the exact outcome this
         # whole design exists to prevent.
         run: |
-          # $2 is whether the agentmux-cef crate's checks and the `browser-look` job run too: yes unless a caller says no (a push to
-          # main, where the nightly owns that crate's builds and tests).
+          # $2 is whether the agentmux-cef crate's checks, the `browser-look` job and the proofs run too: yes unless a caller says no (a push
+          # to main, where the nightly owns that crate's builds and tests, and the proofs have run on the pull request and in the queue).
           # $3 is whether the known-vulnerability check runs: yes unless a caller says no (a push to main, where the
           # nightly owns it).
           run_everything() {
-            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\ndeps=%s\n' "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
+            printf 'rust=true\nfrontend=true\nfrontend_build=true\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=%s\nproofs=%s\ndeps=%s\n' "${2:-true}" "${2:-true}" "${2:-true}" "${3:-true}" >> "$GITHUB_OUTPUT"
             echo "::notice::running all checks — $1"
           }
 
@@ -258,15 +265,16 @@ jobs:
           # documentation and frontend files no Rust crate reads has the Rust result of its base, so the Rust
           # job is skipped for it; an entry of text nothing reads (README, changesets, specs, reports) has nothing for vitest or
           # the build to read either, so those are skipped too (CI required counts a skipped job as passed); only an entry that changes what agentmux-cef is built from runs the Windows
-          # compile check. The files are the entry's own diff, base_sha to head_sha: GitHub builds each group on
+          # compile check, and only one that changes a file the proofs are about (R14) runs the proofs. The files are the entry's own diff, base_sha to head_sha: GitHub builds each group on
           # the one ahead of it (the branch name carries that base), so each entry is compared with the one
           # before it, not with main. Anything short of a clean answer (no sha, a failed fetch or diff, an empty
-          # list, a classifier error) leaves rust=true, frontend=true and cef=true (R2), and outputs are written once,
+          # list, a classifier error) leaves rust=true, frontend=true, cef=true and proofs=true (R2), and outputs are written once,
           # after the decision.
           if [ "${{ github.event_name }}" = "merge_group" ]; then
             QUEUE_RUST=true
             QUEUE_FRONTEND=true
             QUEUE_CEF=true
+            QUEUE_PROOFS=true
             FETCHED=false
             if [ -n "$MG_BASE_SHA" ] && [ -n "$MG_HEAD_SHA" ]; then
               for attempt in 1 2 3; do
@@ -284,12 +292,13 @@ jobs:
               if grep -qx 'rust=false' <<< "$VERDICT"; then QUEUE_RUST=false; fi
               if grep -qx 'frontend=false' <<< "$VERDICT"; then QUEUE_FRONTEND=false; fi
               if grep -qx 'cef=false' <<< "$VERDICT"; then QUEUE_CEF=false; fi
+              if grep -qx 'proofs=false' <<< "$VERDICT"; then QUEUE_PROOFS=false; fi
             else
-              echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2)"
+              echo "::notice::merge queue: no usable file list for this entry, so the Rust, frontend and agentmux-cef Windows checks run (R2), and the proofs"
             fi
-            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nlook=false\ndeps=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" >> "$GITHUB_OUTPUT"
+            printf 'rust=%s\nfrontend=%s\nfrontend_build=%s\ndocs_only=false\ndocs_index=true\nversion_only=false\ncef=%s\nproofs=%s\nlook=false\ndeps=false\nqueue=true\n' "$QUEUE_RUST" "$QUEUE_FRONTEND" "$QUEUE_FRONTEND" "$QUEUE_CEF" "$QUEUE_PROOFS" >> "$GITHUB_OUTPUT"
             printf 'rust_os=["ubuntu-latest"]\ndocs_index_os=["ubuntu-latest"]\n' >> "$GITHUB_OUTPUT"
-            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF)"
+            echo "::notice::merge queue: fast gates and the tests that read the tree (rust job: $QUEUE_RUST; frontend: $QUEUE_FRONTEND; agentmux-cef Windows check: $QUEUE_CEF; proofs: $QUEUE_PROOFS)"
             exit 0
           fi
 
@@ -707,9 +716,10 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_PROFILE_TEST_DEBUG: line-tables-only
-    # 25, as the same job of a release has (release-core.yml). It had 15, twice its median of 7.6 minutes, but
-    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check.
-    timeout-minutes: 25
+    # The same job of a release has 25 (release-core.yml). It had 15, twice its median of 7.6 minutes, but
+    # one run in twenty takes over 12 and runs were ended by the limit, which fails a required check. 35 here:
+    # this one also compiles the shipped programs, with no cache for their release profile.
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -801,6 +811,12 @@ jobs:
       # tests it runs (the `rust` job's nextest step), and checks the other crates there.
       - name: cargo check --tests (CEF-free crates)
         run: cargo check --tests -p agentmux-common -p agentmux-srv-core -p agentmux-srv -p agentmux-local-proof -p agentmux-tray -p agentmux-launcher -p agentmux-lan-firewall -p agentmux-keysvc -p agentmux-bashwrap -p agentmux-mcp -p agentmux-remote -p agentmux-procstats -p agentmux-tmux-testkit
+
+      # The `shipped` job's check (see there) for the code only Windows compiles. A step here because this job
+      # already ends long before the Windows test jobs do.
+      - name: cargo check, the programs as they ship (no --tests)
+        shell: bash
+        run: cargo check --release $SHIPPED_PACKAGES
 
   # The Rust tests (the libraries', every program's and the integration tests), each built once by its leg of the `rust`
   # job and run here in four parts. nextest numbers the tests in one fixed order, so the four are disjoint and together
@@ -940,6 +956,58 @@ jobs:
           save-if: false
       - name: cargo test --doc (CEF-free crates)
         run: cargo test --doc -p agentmux-common -p agentmux-remote -p agentmux-procstats -p agentmux-srv-core
+
+  # The shipped programs compile as they ship. Every other Rust job builds test targets (`--tests`, or the test
+  # binaries), where dev-dependencies turn on test-only features of the crates they depend on: shipped code that
+  # calls a test-only function compiles in all of them and fails only in a real build. So no `--tests`, no
+  # `--all-targets` and no `--features` here. `--release`, because some code exists only without debug assertions.
+  # Also in the merge queue: two changes that are each fine can break it together.
+  shipped:
+    name: shipped programs compile (ubuntu-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before retrying checkout
+        if: steps.checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Retry checkout
+        uses: actions/checkout@v4
+        id: retry_checkout
+        if: steps.checkout.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 3
+      - name: Wait before the final checkout attempt
+        if: steps.retry_checkout.outcome == 'failure'
+        shell: bash
+        run: sleep 60
+      - name: Final checkout attempt
+        uses: actions/checkout@v4
+        if: steps.retry_checkout.outcome == 'failure'
+        timeout-minutes: 3
+      - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          components: clippy, rustfmt
+      - name: Install build deps
+        timeout-minutes: 20
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/google-chrome*
+          bash scripts/ci-apt.sh update
+          bash scripts/ci-apt.sh install -y libwayland-dev libxkbcommon-dev libdbus-1-dev pkg-config libxcb1-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Only the downloaded crates of the `rust` job's cache help here. Saving a release-profile cache too would
+          # take room the repository's cache limit does not have.
+          shared-key: rust
+          save-if: false
+      - name: cargo check, the programs as they ship (no --tests)
+        run: cargo check --release $SHIPPED_PACKAGES
 
   # macOS compile check, non-blocking for now (PLAN_MACOS_COMPILE_GATE_2026_10_09.md
   # phase 1): `cargo check --tests` on the same CEF-free crates as the `rust`
@@ -1549,6 +1617,16 @@ jobs:
           components: clippy, rustfmt
       - name: Run the PAM check as a throwaway user
         run: bash scripts/vault-pam-check.sh
+
+  # The machine-checked proofs (the classifier's R14): how a message's trust, tier and stop are decided, who may confirm a waiting
+  # one, and the privacy floor of the dream runners. A pull request or a merge queue entry that changes a file they are about runs
+  # them, and a proof that fails blocks through `CI required`. For any other change the job is skipped, which counts as passed there.
+  proofs:
+    name: proofs
+    needs: changes
+    # `!= 'false'` and `!cancelled()` for the reasons given on `rust`: a failed or skipped `changes` job runs them.
+    if: ${{ !cancelled() && needs.changes.outputs.proofs != 'false' }}
+    uses: ./.github/workflows/kani-proofs.yml
 
   docs:
     name: doc status + grep gates
@@ -2347,7 +2425,7 @@ jobs:
   # evaluateRequiredJobs already treats `failure` as fatal.
   ci-required:
     name: CI required
-    needs: [changes, docs, docs-index, rust, rust-windows-check, rust-linux-tests, rust-doctests, frontend, demo, advisories, cef-windows, browser-look]
+    needs: [changes, docs, docs-index, rust, rust-windows-check, shipped, rust-linux-tests, rust-doctests, frontend, demo, advisories, cef-windows, browser-look, proofs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 15

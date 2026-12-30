@@ -104,7 +104,6 @@ describe("every workflow job on windows-latest has a timeout-minutes", () => {
                 "release-core.yml:check-signed-windows",
                 "release-core.yml:winget",
                 "release-core.yml:ms-store",
-                "typing-stress.yml:stress",
                 "windows-service-check.yml:service",
             ]),
         );

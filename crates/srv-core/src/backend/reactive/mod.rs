@@ -33,6 +33,7 @@ pub mod sender;
 pub mod sensitive_audit;
 pub mod system_turn;
 pub mod sent_audit;
+pub mod start_wait;
 pub mod transcript_request;
 pub mod types;
 #[cfg(test)]
@@ -131,6 +132,7 @@ pub fn is_transient_delivery_error(error: &str) -> bool {
 /// (`SPEC_UPGRADE_FOR_USERS_AND_AGENTS_2026_10_15.md` §5.2). No I/O here:
 /// safe under the handler lock (the note is sent from a task of its own).
 pub fn registered(block_id: &str) {
+    start_wait::end(block_id);
     held_jekt_wake().notify_one();
     held_input_wake().notify_one();
     crate::backend::jobs::pending_wake().notify_one();

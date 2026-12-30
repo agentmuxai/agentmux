@@ -26,6 +26,8 @@ pub const HOST_COMMANDS: &str = "container agents can't run commands on the host
                              or ask a native agent or your leader.";
 /// The app's own plumbing: approvals and state the user's windows report.
 pub const APP_ONLY: &str = "this route is for the AgentMux app itself, not for agents.";
+/// The tasks of the agents on the person's other computers, as the Atlas map draws them.
+pub const PEER_TASKS: &str = "this is for the app's own windows, not for agents. An agent reads another computer's board with Tasks list and host.";
 /// Driving the operating system.
 pub const DESKTOP: &str = "desktop control can launch programs on the host, so container agents can't use it. \
                        Ask a native agent or your leader.";
@@ -117,6 +119,8 @@ pub const EXCEPTIONS: &[(Match, Audience)] = &[
     // The status-bar chip of an attach (Debug tool): the window reads it and presses Stop; an agent has `Debug status` and `detach`.
     (Match::Exact("/api/v1/debug-attach/state"), Audience::AppOnly(APP_ONLY)),
     (Match::Exact("/api/v1/debug-attach/stop"), Audience::AppOnly(APP_ONLY)),
+    // The Atlas map's read of the person's other computers, asked in the name of one of this computer's agents
+    (Match::Exact("/api/v1/peer-tasks"), Audience::AppOnly(PEER_TASKS)),
     (Match::Exact("/agentmux/service/notice"), Audience::AppOnly(APP_ONLY)),
     // A widget's call from its pane host, with the widget's session: only the window opens one
     (Match::Exact("/agentmux/widget/call"), Audience::AppOnly(APP_ONLY)),

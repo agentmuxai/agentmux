@@ -50,6 +50,7 @@ pub fn note_run_account(mstore: &Store, identity_store: &Store, block_id: &str) 
         Err(e) => tracing::warn!(block_id, error = %e, "agent.spawn: couldn't note the account a pane runs on"),
         Ok(_) if clears_failure => {
             tracing::info!(block_id, "agent.spawn: a run on another account dropped the last account's limit");
+            crate::backend::reactive::start_wait::end(block_id);
             crate::backend::reactive::held_jekt_wake().notify_one();
         }
         Ok(_) => {}
@@ -91,6 +92,7 @@ pub fn note_run_route(mstore: &Store, block_id: &str, own: &HashMap<String, Stri
         Err(e) => tracing::warn!(block_id, error = %e, "agent.spawn: couldn't note the route a pane runs on"),
         Ok(_) if clears_failure => {
             tracing::info!(block_id, "agent.spawn: a run on another sign-in route dropped the last route's limit");
+            crate::backend::reactive::start_wait::end(block_id);
             crate::backend::reactive::held_jekt_wake().notify_one();
         }
         Ok(_) => {}

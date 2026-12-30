@@ -10,6 +10,8 @@
  * (`paneRequests`), and the tone and notification come from srv's attention event.
  */
 
+import { createSignal } from "solid-js";
+
 import { t } from "@/app/i18n/i18n";
 import { startAgentGrants } from "@/app/store/agent-grants";
 import { onMuxEvent } from "@/app/store/mps";
@@ -23,7 +25,8 @@ import { AgentNoticeCard, AgentNoticeLine, isCredentialNotice, type NoticeChoice
 /** How long a one-line notice stays. */
 export const LINE_SHOWN_MS = 12_000;
 
-const shown = new Map<string, { handle: PaneRequestHandle; timer?: ReturnType<typeof setTimeout> }>();
+/** `moved` gives a card with a countdown a new deadline. */
+const shown = new Map<string, { handle: PaneRequestHandle; timer?: ReturnType<typeof setTimeout>; moved?: (deadlineMs: number) => void }>();
 
 function decide(n: NoticeView, choice: NoticeChoice): Promise<void> {
     return RpcApi.AgentNoticeDecideCommand(TabRpcClient, { request_id: n.id, choice }).then(() => {});
@@ -38,7 +41,13 @@ function drop(id: string): void {
 }
 
 function show(n: NoticeView): void {
-    if (!n.block_id || shown.has(n.id)) return;
+    if (!n.block_id) return;
+    // The same notice again: srv counts a new countdown for it.
+    const already = shown.get(n.id);
+    if (already) {
+        if (n.status === "pending") already.moved?.(n.deadline_ms);
+        return;
+    }
     if (n.status === "line") {
         const handle = paneRequests.push(n.block_id, {
             source: "agent-notice-line",
@@ -65,19 +74,20 @@ function show(n: NoticeView): void {
         shown.set(n.id, { handle, timer: isCredentialNotice(n.kind) ? undefined : setTimeout(() => drop(n.id), LINE_SHOWN_MS) });
         return;
     }
+    const [deadline, setDeadline] = createSignal(n.deadline_ms);
     const handle = paneRequests.push(n.block_id, {
         source: "agent-notice",
         // Start now and Always allow answer an agent's start of another agent.
         operatorOnly: true,
         Component: AgentNoticeCard,
-        props: { notice: n, decide: (choice: NoticeChoice) => decide(n, choice) },
+        props: { notice: n, deadline, decide: (choice: NoticeChoice) => decide(n, choice) },
         deadlineMs: n.deadline_ms,
         summary: n.headline,
         waits: false,
         // The pane was closed with the countdown running: nothing is left to start it for.
         onGone: () => void decide(n, "veto").catch(() => {}),
     });
-    shown.set(n.id, { handle });
+    shown.set(n.id, { handle, moved: setDeadline });
 }
 
 let started = false;

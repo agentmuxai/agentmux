@@ -92,11 +92,21 @@ pub(crate) struct WanVerdict {
 
 /// The record of delivered signatures can't be read: whether this is a replay is not known.
 pub(crate) const SEEN_UNREADABLE: &str = "wan_seen_unreadable";
+/// The record of retired keys can't be read: whether the key it is signed with still counts is not known.
+pub(crate) const REVOCATION_UNREADABLE: &str = "wan_revocation_unavailable";
+/// This install's own identity can't be read, which every check starts from.
+pub(crate) const NO_OWN_INSTANCE: &str = "wan_no_local_instance";
 
 impl WanVerdict {
-    /// Whether nothing can be said of the message until a later pull: it is neither delivered nor dropped, and its claim goes back.
+    /// Whether nothing can be said of the message because a record on this machine can't be read: it is neither delivered nor dropped,
+    /// and its claim goes back, for as long as `cloud_subscriber::delivery::undecided` lets it wait.
     pub(crate) fn must_wait(&self) -> bool {
-        self.reason == Some(SEEN_UNREADABLE)
+        matches!(self.reason, Some(SEEN_UNREADABLE | REVOCATION_UNREADABLE | NO_OWN_INSTANCE))
+    }
+
+    /// Whether the check got past every one of those records.
+    pub(crate) fn records_were_read(&self) -> bool {
+        self.verified == Some(true) || matches!(self.reason, Some("wan_sig_replay" | "wan_instance_pin_mismatch" | "wan_pin_unavailable"))
     }
 
     fn none(reason: &'static str) -> Self {
@@ -521,7 +531,7 @@ async fn seen_before(wan: &WanIdentityStore, instance: &str, agent: &str, msg_id
         match wan.seen_sig_contains(instance, agent, msg_id) {
             Ok(seen) => return Ok(seen),
             Err(e) => {
-                tracing::warn!(msg_id, error = %e, "wan verify: the record of delivered signatures can't be read");
+                tracing::debug!(msg_id, error = %e, "wan verify: the record of delivered signatures can't be read");
                 let Some(wait) = waits.next() else { return Err(e.to_string()) };
                 tokio::time::sleep(*wait).await;
             }
@@ -582,7 +592,7 @@ pub(crate) async fn verify(
     match key_is_revoked(wan, source_host, source_agent, source_channel, key_fp) {
         Ok(false) => {}
         Ok(true) => return WanVerdict::failed("wan_key_revoked"),
-        Err(cause) => return WanVerdict::unchecked("wan_revocation_unavailable", cause),
+        Err(cause) => return WanVerdict::unchecked(REVOCATION_UNREADABLE, cause),
     }
 
     let record = match wan.peer_record_get(source_host, source_agent, source_channel, key_fp) {
@@ -696,6 +706,7 @@ pub(crate) fn record_delivered(wan: &WanIdentityStore, verdict: &WanVerdict, row
         return;
     }
     if let Err(e) = wan.seen_sig_record(&instance.id, agent, msg_id, ts.saturating_add(agentmux_common::jekt_windows::WAN_SIG_MAX_AGE_SECS), now) {
+        crate::backend::delivered_record::write_failed();
         tracing::warn!(error = %e, "wan verify: could not record a delivered signature — a replay of it would verify");
     }
 }

@@ -207,11 +207,12 @@ async fn give(state: &AppState, deps: &AgentTurnDeps, uid: &str, block_id: &str,
     given_up
 }
 
-/// A given message's copy on disk is done with (`reactive::queued_copy`). Only the persistent controller says when it
-/// writes, so a message it has is left to say so itself.
+/// A given message's copy on disk is done with when nothing will say that it wrote it: a terminal agent takes it as
+/// keystrokes. Every other kind says so itself (`reactive::queued_copy`).
 fn done_unless_it_reports(block_id: &str, message: &WaitingOther) {
-    use crate::backend::blockcontroller::{get_controller, persistent::PersistentSubprocessController};
-    if !get_controller(block_id).is_some_and(|c| c.as_any().is::<PersistentSubprocessController>()) {
+    use crate::backend::blockcontroller::{get_controller, BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_APP_SERVER, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS};
+    const REPORT: [&str; 5] = [BLOCK_CONTROLLER_ACP, BLOCK_CONTROLLER_APP_SERVER, BLOCK_CONTROLLER_MSP, BLOCK_CONTROLLER_PERSISTENT, BLOCK_CONTROLLER_SUBPROCESS];
+    if !get_controller(block_id).is_some_and(|c| REPORT.contains(&c.controller_type())) {
         message.origin.copy.written();
     }
 }

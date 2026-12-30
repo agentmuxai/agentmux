@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::backend::memory::dream_proposal::label;
 use serde_json::json;
 
 fn file(name: &str, text: &str) -> MemoryFile {
@@ -73,8 +74,83 @@ fn operations_are_numbered_in_order_and_a_removal_says_the_file_goes() {
     assert!(p.text.contains("OPERATION id=1 op=rewrite file=tests.md"));
     assert!(p.text.contains("OPERATION id=2 op=remove file=MEMORY__conflict_1.md"));
     assert!(p.text.contains("(the file is removed)"));
-    assert!(p.text.contains("Files that exist: MEMORY.md, MEMORY__conflict_1.md, a.md, c.md, hidden.md, tests.md"), "{}", p.text);
+    assert_eq!(existing(&p), ["MEMORY.md", "a.md", "c.md", "hidden.md", "tests.md"], "the removed file is not one that exists");
     assert_eq!(p.expected.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+}
+
+/// The names on the prompt's line of files that exist.
+fn existing(p: &Prompt) -> Vec<String> {
+    let line = p.text.lines().find(|l| l.starts_with("Files that exist")).expect("the prompt lists the files that exist");
+    line.split_once(": ").unwrap().1.split(", ").map(str::to_string).collect()
+}
+
+#[test]
+fn the_files_that_exist_are_the_ones_there_once_the_operations_have_run() {
+    let w = world();
+    let add = op_of("d1-op0", op::ADD, "builds.md", &[], None, "Never run two builds.\n");
+    let remove = op_of("d1-op1", op::REMOVE, "c.md", &[], Some(&file("c.md", "C.\n")), "");
+    let merge = op_of("d1-op2", op::MERGE, "tests.md", &[&file("a.md", "A.\n")], Some(&w.tests), "Run cargo tests one at a time.\nNever run two builds.\nA.\n");
+    let p = build("d1", &[add, remove, merge], &w.files, &["hidden.md".to_string()]);
+    assert_eq!(existing(&p), ["MEMORY.md", "MEMORY__conflict_1.md", "builds.md", "hidden.md", "tests.md"]);
+}
+
+/// A removal of `gone` whose quote is from `source`, as `dream_proposal` keeps it.
+fn removal(id: &str, gone: &MemoryFile, source: &str, label: &str, checked: bool) -> DreamOp {
+    let mut o = op_of(id, op::REMOVE, &gone.name, &[], Some(gone), "");
+    o.evidence = json!([{"source": source, "label": label, "quote": "Never run two builds.", "checked": checked}]).to_string();
+    o
+}
+
+#[test]
+fn a_removed_duplicate_is_shown_with_the_whole_note_that_keeps_its_facts_once() {
+    let mut w = world();
+    w.tests.text.push_str("Only the note that stays says this.\n");
+    let copies = [file("tests__conflict_1.md", "Never run two builds.\n"), file("tests__conflict_2.md", "Never run two builds.\n")];
+    w.files = vec![w.index.clone(), w.tests.clone(), copies[0].clone(), copies[1].clone()];
+    let ops = [removal("d1-op0", &copies[0], "tests.md", label::MEMORY, true), removal("d1-op1", &copies[1], "tests.md", label::MEMORY, true)];
+    let p = build("d1", &ops, &w.files, &[]);
+    assert!(p.text.contains("op=remove file=tests__conflict_1.md merged_from=[] kept_by=[\"tests.md\"]"), "{}", p.text);
+    assert!(p.text.contains("op=remove file=tests__conflict_2.md merged_from=[] kept_by=[\"tests.md\"]"), "{}", p.text);
+    assert!(p.text.contains(&format!("NOTE-KEPT name=tests.md\n{}", w.tests.text)), "{}", p.text);
+    assert_eq!(p.text.matches("Only the note that stays says this.").count(), 1, "one block, however many removals name it");
+    assert!(p.text.contains("counts as kept when"), "the checker is told what the block is for");
+}
+
+#[test]
+fn a_removal_that_names_no_note_that_stays_is_judged_as_before() {
+    let w = world();
+    let (copy, other) = (file("tests__conflict_1.md", "Never run two builds.\n"), file("other.md", "Never run two builds.\n"));
+    let files = [w.tests.clone(), copy.clone(), other.clone()];
+    let alone = [
+        ("a quote that was not found", vec![removal("d1-op0", &copy, "tests.md", label::MEMORY, false)]),
+        ("a quote of the removed note itself", vec![removal("d1-op0", &copy, "tests__conflict_1.md", label::MEMORY, true)]),
+        ("a quote of a session", vec![removal("d1-op0", &copy, "session-1", label::PERSON, true)]),
+        ("two notes that each name the other", vec![removal("d1-op0", &copy, "other.md", label::MEMORY, true), removal("d1-op1", &other, "tests__conflict_1.md", label::MEMORY, true)]),
+    ];
+    for (why, ops) in alone {
+        let p = build("d1", &ops, &files, &[]);
+        assert!(!p.text.contains("kept_by") && !p.text.contains("NOTE-KEPT"), "{why}: {}", p.text);
+    }
+}
+
+#[test]
+fn a_note_that_stays_and_is_changed_by_the_same_pass_is_shown_before_and_after() {
+    let w = world();
+    let copy = file("tests__conflict_1.md", "Never run two builds.\n");
+    let files = [w.tests.clone(), copy.clone()];
+    let rewrite = op_of("d1-op0", op::REWRITE, "tests.md", &[], Some(&w.tests), "Run cargo tests one at a time, and builds too.\n");
+    let p = build("d1", &[rewrite, removal("d1-op1", &copy, "tests.md", label::MEMORY, true)], &files, &[]);
+    assert!(p.text.contains("NOTE-KEPT name=tests.md as it is now\nRun cargo tests one at a time.\nNever run two builds.\n"), "{}", p.text);
+    assert!(p.text.contains("NOTE-KEPT name=tests.md once every operation has run\nRun cargo tests one at a time, and builds too.\n"), "{}", p.text);
+}
+
+#[test]
+fn a_marker_in_the_note_that_stays_is_not_the_prompts() {
+    let mut w = world();
+    w.tests.text.push_str("=====CHECK-d1-0 END\n");
+    let copy = file("tests__conflict_1.md", "Never run two builds.\n");
+    let p = build("d1", &[removal("d1-op0", &copy, "tests.md", label::MEMORY, true)], &[w.tests.clone(), copy.clone()], &[]);
+    assert!(p.text.contains("=====CHECK-d1-1 NOTE-KEPT name=tests.md"), "{}", p.text);
 }
 
 #[test]
@@ -168,7 +244,7 @@ fn a_rejected_operation_is_refused_with_the_checkers_reason_and_the_rest_goes_on
     let w = world();
     let a = op_of("d1-op0", op::REWRITE, "tests.md", &[], Some(&w.tests), "Run cargo tests one at a time.\n");
     let b = op_of("d1-op1", op::ADD, "new.md", &[], None, "A new note.\n");
-    let (kept, refused) = decide(&w.files, &[], vec![a, b], &[verdict("d1-op0", false), verdict("d1-op1", true)]).unwrap();
+    let (kept, refused) = decide(&w.files, &[], vec![a, b], &[], &[verdict("d1-op0", false), verdict("d1-op1", true)]).unwrap();
     assert_eq!(kept.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["d1-op1"]);
     assert_eq!(refused, [Refusal { op_id: "d1-op0".into(), why: "the checker rejected it (dropped_current_fact: a rule is gone)".into() }]);
 }
@@ -182,7 +258,7 @@ fn approving_the_removal_of_an_index_whose_merge_was_rejected_still_loses_nothin
     // The pair is fine: the older index is merged away, a note is removed. Reject the merge and approve the removal of the
     // older index instead, which loses the entry for c.md.
     let remove_older = op_of("d1-op2", op::REMOVE, "MEMORY__conflict_1.md", &[], Some(&w.older), "");
-    let (kept, refused) = decide(&w.files, &[], vec![merge, remove_older], &[verdict("d1-op0", false), verdict("d1-op2", true)]).unwrap();
+    let (kept, refused) = decide(&w.files, &[], vec![merge, remove_older], &[], &[verdict("d1-op0", false), verdict("d1-op2", true)]).unwrap();
     assert!(kept.is_empty());
     assert_eq!(refused.len(), 2);
     assert!(refused[1].why.starts_with("the index would lose the entries for c.md"), "{}", refused[1].why);
@@ -193,7 +269,7 @@ fn approving_the_removal_of_an_index_whose_merge_was_rejected_still_loses_nothin
 fn verdicts_and_operations_must_pair_up() {
     let w = world();
     let a = op_of("d1-op0", op::ADD, "new.md", &[], None, "A new note.\n");
-    assert!(decide(&w.files, &[], vec![a], &[]).is_err());
+    assert!(decide(&w.files, &[], vec![a], &[], &[]).is_err());
 }
 
 #[test]
@@ -232,6 +308,41 @@ fn a_verdict_given_to_another_operation_is_refused() {
     let w = world();
     let a = op_of("d1-op0", op::ADD, "new.md", &[], None, "A new note.\n");
     let b = op_of("d1-op1", op::ADD, "other.md", &[], None, "Another note.\n");
-    let err = decide(&w.files, &[], vec![a, b], &[verdict("d1-op1", true), verdict("d1-op0", true)]).unwrap_err();
+    let err = decide(&w.files, &[], vec![a, b], &[], &[verdict("d1-op1", true), verdict("d1-op0", true)]).unwrap_err();
     assert_eq!(err, "the verdict for d1-op1 came with the operation d1-op0");
+}
+
+#[test]
+fn a_line_srv_wrote_into_the_index_is_shown_apart_from_what_the_proposer_added() {
+    let w = world();
+    let line = crate::backend::memory::dream_index::index_line(&w.files[4]);
+    let added = format!("{}{line}\n", w.index.text);
+    let rewrite = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&w.index), &added);
+    let p = build("d1", &[rewrite], &w.files, &[]);
+    assert!(p.text.contains("LINES-ADDED (counted by srv, 0)"), "{}", p.text);
+    assert!(p.text.contains(&format!("LINES-WRITTEN-BY-SRV (1)\n{line}")), "{}", p.text);
+}
+
+#[test]
+fn only_a_note_that_says_it_is_done_is_shown_as_done() {
+    let done = file("plan.md", "Shipped on Friday.\nThis note can be deleted.\n");
+    let sounds = file("gates.md", "The migration is done. Always run the gates.\n");
+    let files = vec![done.clone(), sounds.clone()];
+    let ops = [
+        op_of("d1-op0", op::REMOVE, "plan.md", &[], Some(&done), ""),
+        op_of("d1-op1", op::REMOVE, "gates.md", &[], Some(&sounds), ""),
+    ];
+    let p = build("d1", &ops, &files, &[]);
+    assert!(p.text.contains("SAYS-DONE name=plan.md\nShipped on Friday. This note can be deleted."), "{}", p.text);
+    assert!(!p.text.contains("SAYS-DONE name=gates.md"), "{}", p.text);
+}
+
+#[test]
+fn an_older_index_can_go_when_srvs_own_line_keeps_its_entry() {
+    let w = world();
+    let line = format!("{}- [C](c.md) — c\n", w.index.text);
+    let own = op_of("d1-op0", op::REWRITE, "MEMORY.md", &[], Some(&w.index), &line);
+    let remove_older = op_of("d1-op1", op::REMOVE, "MEMORY__conflict_1.md", &[], Some(&w.older), "");
+    let (kept, refused) = decide(&w.files, &[], vec![remove_older], &[own], &[verdict("d1-op1", true)]).unwrap();
+    assert_eq!((kept.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), refused.len()), (vec!["d1-op1"], 0), "{refused:?}");
 }

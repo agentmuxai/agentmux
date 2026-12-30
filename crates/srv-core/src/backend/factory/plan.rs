@@ -431,6 +431,9 @@ pub fn validate(plan: &Plan) -> Vec<String> {
     why
 }
 
+/// A seat's instructions go into the rules of the agent in it, which are kept short.
+pub const MAX_INSTRUCTIONS: usize = 4_000;
+
 /// The plan's workers (seats): how many, how each is named, none twice. Returns the seat names.
 fn check_workers<'a>(plan: &'a Plan, why: &mut Vec<String>) -> HashSet<&'a str> {
     if plan.workers.len() > MAX_WORKERS {
@@ -446,6 +449,9 @@ fn check_workers<'a>(plan: &'a Plan, why: &mut Vec<String>) -> HashSet<&'a str> 
         }
         if w.harness.chars().count() > 40 || w.suggested_model.chars().count() > 80 {
             why.push(at("its harness is at most 40 characters and its suggested model at most 80".to_string()));
+        }
+        if w.instructions.chars().count() > MAX_INSTRUCTIONS {
+            why.push(at(format!("its instructions are at most {MAX_INSTRUCTIONS} characters")));
         }
     }
     seats

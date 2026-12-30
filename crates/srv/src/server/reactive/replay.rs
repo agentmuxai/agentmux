@@ -371,9 +371,7 @@ impl Seen {
         if let Some(store) = &self.store {
             let kept = [Some((&claim.key, until)), claim.long.as_ref().map(|long| (long, now + DELIVERED_MEMORY_SECS)), proven.as_ref().map(|p| (p, now + DELIVERED_MEMORY_SECS))];
             for (key, until) in kept.into_iter().flatten() {
-                if let Err(e) = store.jekt_seen_record(&key.0, &key.1, &key.2, until, now) {
-                    tracing::warn!(error = %e, "could not keep the delivered jekt in the store");
-                }
+                keep_in(store, key, until, now);
             }
         }
     }
@@ -406,9 +404,7 @@ impl Seen {
             self.entries.insert(key.clone(), Entry::new(until, true));
         }
         if let Some(store) = &self.store {
-            if let Err(e) = store.jekt_seen_record(&key.0, &key.1, &key.2, until, now) {
-                tracing::warn!(error = %e, "could not keep the delivered jekt in the store");
-            }
+            keep_in(store, &key, until, now);
         }
     }
 
@@ -433,15 +429,25 @@ impl Seen {
     }
 }
 
+/// Keeps the delivered message `key` in `store` until `until`. One that can't be kept is counted for `App health`.
+fn keep_in(store: &Store, key: &Key, until: i64, now: i64) {
+    if let Err(e) = store.jekt_seen_record(&key.0, &key.1, &key.2, until, now) {
+        crate::backend::delivered_record::write_failed();
+        tracing::warn!(error = %e, "could not keep the delivered jekt in the store");
+    }
+}
+
 /// This process's memory. A panic in another delivery leaves it as it was, and it is still what was delivered.
 fn seen() -> MutexGuard<'static, Seen> {
     static SEEN: OnceLock<Mutex<Seen>> = OnceLock::new();
     SEEN.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Keep the delivered signed messages in `store`, so one delivered before a restart is not delivered again after it.
-pub(crate) fn attach_store(store: Arc<Store>) {
+/// Keep the delivered signed messages in `store`, so one delivered before a restart is not delivered again after it. The person hears
+/// over `broker` when it stays unreadable.
+pub(crate) fn attach_store(store: Arc<Store>, broker: &Arc<crate::backend::mps::Broker>) {
     seen().store = Some(store);
+    super::record_watch::attach_broker(broker);
 }
 
 /// The cloud relay delivered, or held for its agent, the message `msg` from `source` to `target`: kept as a delivered one, so a copy of
@@ -541,6 +547,10 @@ impl Patience {
     /// as long as it may.
     pub(super) async fn again(&mut self, req: &InjectionRequest, why: &Wait) -> Result<(), serde_json::Value> {
         let msgid = req.request_id.as_deref().unwrap_or_default();
+        if matches!(why, Wait::Store(_)) {
+            let store = seen().store.clone();
+            super::record_watch::unreadable(store, req);
+        }
         let over = self.since.elapsed() >= LONGEST_WAIT;
         if over || !self.said {
             self.said = true;

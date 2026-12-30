@@ -83,6 +83,8 @@ fn the_senders_deadline_from_the_relay_rides_into_the_request() {
         let req = wan_request(&pulled(serde_json::json!({ "expires_at": raw })), "agent2");
         assert_eq!(req.expires_at_ms, None, "{raw}");
     }
+    let at_the_limit = pulled(serde_json::json!({ "created_at": "2026-10-08T14:00:00Z", "expires_at": "2026-10-08T14:30:00Z" }));
+    assert_eq!(wan_request(&at_the_limit, "agent2").expires_at_ms, None, "the relay's own limit: no sender gave it");
 }
 
 #[test]
@@ -574,23 +576,86 @@ async fn an_envelope_refused_transiently_gives_its_claim_back_to_pending() {
     assert!(typed.lock().unwrap().is_empty(), "nothing was delivered");
 }
 
+/// Past its sender's deadline a message is not delivered; a minute before it, it is, and so is one at the relay's own limit (half an
+/// hour), which no sender gave it. By the relay's clock: the claim time here is weeks from this computer's.
+#[tokio::test]
+async fn a_message_past_its_senders_deadline_is_not_delivered() {
+    let cases = [
+        ("2026-11-06T21:50:00Z", "2026-11-06T21:59:59Z", false),
+        ("2026-11-06T21:50:00Z", STAMP, false),
+        ("2026-11-06T21:50:00Z", "2026-11-06T22:01:00Z", true),
+        ("2026-11-06T21:30:00Z", "2026-11-06T22:00:00.004Z", true),
+    ];
+    for (created_at, expires_at, delivered) in cases {
+        let agent = agent_name();
+        let (handler, typed) = live_pane(&agent);
+        let (base, asked) = relay(vec![won(&["inj-1"]), released()]).await;
+        let pulled = rows(serde_json::json!([{ "id": "inj-1", "source_agent": "camper", "message": "hello", "created_at": created_at, "expires_at": expires_at }]));
+        assert!(matches!(claim(&base, &agent, handler, pulled, true).await, AgentSyncOutcome::Ok));
+        assert_eq!(!typed.lock().unwrap().is_empty(), delivered, "{expires_at}");
+        assert_eq!(body_of(&asked, "POST /reactive/release").len(), usize::from(!delivered), "the relay ends it: {expires_at}");
+    }
+}
+
+#[test]
+fn the_deadline_counts_the_time_spent_here_since_the_claim() {
+    let at = crate::muxbus::delivery_status::notes::parse_created_at(STAMP).unwrap() + 60_000;
+    let after = |secs| steps::past_deadline(Some(at), STAMP, std::time::Duration::from_secs(secs));
+    assert_eq!((after(59), after(60)), (false, true));
+    assert!(!steps::past_deadline(None, STAMP, std::time::Duration::from_secs(9_999)), "no deadline");
+}
+
 /// Whether it was delivered before can't be read: the message goes back to the relay, and is not delivered on a guess.
 #[tokio::test]
 async fn a_message_that_cannot_be_checked_now_gives_its_claim_back() {
-    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
-    let (base, asked) = relay(vec![released()]).await;
+    use crate::muxbus::wan_verify::{WanVerdict, NO_OWN_INSTANCE, REVOCATION_UNREADABLE, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released(), released(), released()]).await;
     let mstore = Store::open_in_memory().unwrap();
     let inj = pulled(serde_json::json!({ "id": "inj-1" }));
-    let back = |checked: steps::Checked| {
+    let back = |mut checked: steps::Checked| {
         let (base, inj, mstore) = (&base, &inj, &mstore);
-        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &checked, mstore).await }
+        async move { given_back_undecided(base, &reqwest::Client::new(), "agent-token", "agenty", inj, STAMP, &mut checked, mstore).await }
     };
     assert!(!back(steps::Checked::with_verdict(WanVerdict::default())).await, "nothing to wait for");
     assert!(!back(steps::Checked::with_verdict(WanVerdict::unchecked("wan_key_unavailable", "503"))).await, "delivered unproven, as before");
     assert!(lines(&asked).is_empty());
-    assert!(back(steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"))).await);
-    assert_eq!(lines(&asked), ["POST /reactive/release"]);
+    for reason in [SEEN_UNREADABLE, REVOCATION_UNREADABLE, NO_OWN_INSTANCE] {
+        assert!(back(steps::Checked::with_verdict(WanVerdict::unchecked(reason, "disk I/O error"))).await, "{reason}");
+    }
+    assert_eq!(lines(&asked), ["POST /reactive/release"; 3]);
     assert_eq!(body_of(&asked, "POST /reactive/release")[0]["injection_id"], "inj-1");
+}
+
+/// The relay is about to drop it: it is delivered, as a message nobody proved, and it says it may be a second copy.
+#[tokio::test]
+async fn a_message_that_can_wait_no_longer_is_delivered_unproven_as_a_possible_second_copy() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let mstore = Arc::new(Store::open_in_memory().unwrap());
+    let inj = pulled(serde_json::json!({ "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(!given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert!(lines(&asked).is_empty(), "nothing is given back");
+    let req = steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap();
+    assert_eq!(req.message, format!("{}hello", super::undecided::MAY_BE_A_COPY));
+    assert_eq!((req.wan_verified, req.wan_instance.is_none(), req.wan_reason.as_deref()), (None, true, Some(SEEN_UNREADABLE)));
+
+    // A message that could be checked says nothing of the kind.
+    let checked = steps::Checked::with_verdict(WanVerdict::default());
+    assert_eq!(steps::opened_request(&inj, "agenty", "agenty", &checked, &mstore).unwrap().message, "hello");
+}
+
+/// Unproven, a receipt counts for nothing: it goes back to the relay when another message would be delivered.
+#[tokio::test]
+async fn a_receipt_that_cannot_be_checked_goes_back_however_long_it_lasts() {
+    use crate::muxbus::wan_verify::{WanVerdict, SEEN_UNREADABLE};
+    let (base, asked) = relay(vec![released()]).await;
+    let mstore = Store::open_in_memory().unwrap();
+    let receipt = format!("{}{{}}", crate::backend::jekt_receipts::PREFIX);
+    let inj = pulled(serde_json::json!({ "message": receipt, "expires_at": STAMP }));
+    let mut checked = steps::Checked::with_verdict(WanVerdict::unchecked(SEEN_UNREADABLE, "disk I/O error"));
+    assert!(given_back_undecided(&base, &reqwest::Client::new(), "agent-token", "agenty", &inj, STAMP, &mut checked, &mstore).await);
+    assert_eq!(lines(&asked), ["POST /reactive/release"]);
 }
 
 #[tokio::test]

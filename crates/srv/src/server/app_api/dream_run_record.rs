@@ -180,7 +180,7 @@ pub(crate) fn set_checker_verdict(store: &Store, dream_id: &str) {
         Ok(checks) => checks,
         Err(e) => return tracing::warn!(dream = %dream_id, "dream run record: {e}"),
     };
-    let count = |v: &str| checks.iter().filter(|c| c.outcome == v).count();
+    let count = |v: &str| checks.iter().filter(|c| c.outcome == v && !c.srv_wrote()).count();
     let json = serde_json::json!({
         "agreed": count(check_verdict::APPROVED),
         "refused": count(check_verdict::REFUSED),

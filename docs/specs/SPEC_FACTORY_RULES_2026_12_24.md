@@ -138,6 +138,21 @@ an agent whose startup file is not written again (a provider other than Claude) 
 Not verified: whether each harness reads its startup file again by itself after compacting. The re-send does not depend
 on it, but a harness that reports no compaction relies on it.
 
+### A factory seat's instructions
+
+A factory's plan can say what the agent in a seat is told to do. Those instructions are part of that agent's rules,
+before the line that names its seat, so they reach it by every row of the table above. `Factory staff` lists the agent
+in the factory's record, and the text is read from that record each time: a changed plan changes it, and it is gone once
+the agent's seat no longer says the factory seat, the staffing is undone or the factory is retired. An agent that already
+held the seat is listed too when it is staffed, which takes the right to set its seat, as does undoing that listing. A
+seat given by hand names no factory, so it brings no instructions until the agent is staffed. A limited recipient is not given them, as it is not
+given its area: both are text other people wrote. A seat's instructions are at most 4,000 characters. Since they go into
+the rules of the agent in the seat, changing them (or undoing a change to them) takes the right to set that agent's seat,
+as seating it did; seeing the board is not enough. The rules name the factory by its board's slug, not its name.
+
+When an agent loses a job's instructions while its conversation goes on, the note also says it no longer has that job.
+Rules that only leave it out don't: an agent that has already answered with the job may go on giving it.
+
 ### Only what is true where the agent runs
 
 The text in section 3 holds nothing about an operating system, and should stay so. Where a line is needed for one system

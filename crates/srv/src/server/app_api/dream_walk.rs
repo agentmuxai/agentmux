@@ -25,12 +25,13 @@ use super::dream_run_record as rec;
 use super::{dream_scope, AppState};
 use crate::backend::memory::dream_groups::{parse_groups, place, Place, SETTING_GROUPS};
 use crate::backend::memory::dream_harness::adapter_for;
-use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer};
+use crate::backend::memory::dream_runner::{CallFailed, ModelAnswer, Short};
 use crate::backend::memory::dream_runners::{Credential, Kind, RunnerConfig};
 use crate::backend::memory::dream_prompt::tokens as prompt_tokens;
 use crate::backend::memory::dream_select::{plan, reason, Need, Order, PassKind, Quota, Role, Runner};
 use crate::backend::storage::dream_runs::{credential, role, RunFilter};
 use crate::backend::storage::dreams::{memory_kind, trigger, Dream};
+use crate::server::assistant::dream_ask::{fits, too_long};
 use crate::server::model_oneshot::family_of;
 use agentmux_srv_core::privacy::{privacy_of, Privacy, Subject};
 
@@ -56,6 +57,8 @@ pub(crate) struct Ctx {
     /// The task each assistant runner of the group made for this pass on its own connection's board, by connection id, once it
     /// has: later rounds of the pass use the same one.
     assistant: tokio::sync::Mutex<HashMap<String, String>>,
+    /// The pass's shorter prompt, for an assistant that can't be shown the whole of its own one.
+    short: Option<Arc<Short>>,
     /// The server the pass runs in, so a walk that goes away without finishing can still close its assistant tasks. `None` in tests.
     state: Option<AppState>,
     /// The dreamed agent's own account, which a harness runner on the agent's own credential runs on.
@@ -123,6 +126,23 @@ impl Ctx {
         self.own = own;
         self
     }
+
+    /// Whether a connected assistant is one of the proposers.
+    pub(crate) fn asks_assistant(&self) -> bool {
+        self.proposers.iter().any(|r| r.kind == Kind::Assistant)
+    }
+
+    pub(crate) fn with_short(mut self, short: Option<Arc<Short>>) -> Self {
+        self.short = short;
+        self
+    }
+
+    /// The shorter prompt, when the proposer `cfg` is an assistant and `prompt` is more than it can be shown. Every other
+    /// runner is sent the pass's own prompt.
+    fn short_for(&self, cfg: &RunnerConfig, prompt: &str) -> Option<&Short> {
+        let short = self.short.as_deref()?;
+        (cfg.kind == Kind::Assistant && too_long(prompt)).then_some(short)
+    }
 }
 
 /// The walk of `dream`, or `None` when the pass keeps its own runner: the agent's group lists no proposer, the agent is in
@@ -148,6 +168,7 @@ pub(crate) fn context(state: &AppState, settings: &Settings, dream: &Dream, extr
         trusted: Arc::new(AtomicBool::new(false)),
         held: Mutex::new(Vec::new()),
         assistant: tokio::sync::Mutex::new(HashMap::new()),
+        short: None,
         state: Some(state.clone()),
         own: super::dream_harness_call::OwnAccount::unset(),
         extra: extra.clone(),
@@ -358,7 +379,9 @@ async fn try_runners(
             replace_last(state, ctx, &mut last, CallFailed { reason: HARNESS_NOT_WALKED.to_string(), spent: None, skip: true });
             continue;
         }
-        if over_input_cap(cfg, &prompt) {
+        let short = if checking { None } else { ctx.short_for(cfg, &prompt) };
+        let shown = short.map_or(prompt.as_str(), Short::prompt);
+        if over_input_cap(cfg, shown) {
             record_skipped(state, ctx, which, attempt, cfg, reason::INPUT_CAP);
             replace_last(state, ctx, &mut last, CallFailed { reason: reason::INPUT_CAP.to_string(), spent: None, skip: true });
             continue;
@@ -372,13 +395,16 @@ async fn try_runners(
         let started = agentmux_common::time::now_ms();
         let call = RouteCall { route: &cfg.route, model: &cfg.model, key_label: key_label(cfg), agent: &ctx.agent_id };
         let result = match cfg.kind {
-            Kind::Assistant => assistant_call(state, ctx, cfg, prompt.clone()).await,
+            Kind::Assistant => assistant_call(state, ctx, cfg, shown.to_string()).await,
             Kind::Harness => super::dream_harness_call::call(cfg, &ctx.own, &prompt).await,
             _ => ask_route(state, &call, prompt.clone()).await,
         };
         rec::record(&state.id_store, &ctx.dream_id, attempt, &record_runner(&ctx.extra, which, cfg), started, agentmux_common::time::now_ms(), &result);
         match result {
             Ok(answer) => {
+                if let Some(short) = short {
+                    short.answered();
+                }
                 if let Some(mut earlier) = last.take() {
                     count_spent(state, ctx, &mut earlier);
                 }
@@ -405,6 +431,7 @@ async fn assistant_call(state: &AppState, ctx: &Ctx, cfg: &RunnerConfig, prompt:
         return Err(skip("assistant_personal_notes_only"));
     }
     let entry = crate::server::assistant::dream_pass::offer(&cfg.connection).map_err(skip)?;
+    fits(&prompt)?;
     // From here the pass is in an assistant's hands, which the sweep of dead passes leaves alone until it ends.
     crate::server::assistant::dream_inflight::note_pass(&ctx.dream_id);
     let work_id = crate::server::assistant::dream_pass::task_in(state, &ctx.assistant, &entry).await?;
@@ -449,6 +476,7 @@ fn verdict_words(state: &AppState, dream_id: &str) -> String {
     checks
         .iter()
         .enumerate()
+        .filter(|(_, c)| !c.srv_wrote())
         .map(|(n, c)| if c.by.is_empty() { format!("operation {}: {}", n + 1, c.outcome) } else { format!("operation {}: {} ({})", n + 1, c.outcome, c.by) })
         .collect::<Vec<_>>()
         .join("\n")

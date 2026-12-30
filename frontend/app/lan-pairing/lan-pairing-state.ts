@@ -32,6 +32,10 @@ export interface PairSession {
     tries_left: number;
     my_relation: Relation | null;
     their_relation: Relation | null;
+    /** Both computers go by one person id, so they can't be two persons to each other. */
+    shared_id?: boolean;
+    /** With `shared_id`: why this computer can't take a new id now, or null when it can. */
+    new_id_blocked?: { reason: "signed_in" | "unread" } | { reason: "own"; names: string[] } | null;
     failed: string | null;
     /** Epoch seconds. */
     expires_at: number;

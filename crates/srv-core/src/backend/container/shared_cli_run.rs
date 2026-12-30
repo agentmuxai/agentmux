@@ -70,7 +70,7 @@ impl ContainerManager {
         }
         let fail = |detail: String| ContainerError::CliInstall { command: cli.command.clone(), detail };
 
-        let image = if self.has_image_locally(image).await { image.to_string() } else { self.pull_with_fallback(image, &|_| {}).await? };
+        let image = self.helper_image(image).await?;
         if self.shared_cli_complete(&image, cli).await? {
             mark_ready(&volume);
             self.remove_old_shared_volumes(cli).await;
@@ -124,9 +124,27 @@ impl ContainerManager {
     }
 
     /// Known complete, and still there: another AgentMux on the same Docker may have removed it as an older one, and a
-    /// container that mounts a name that is gone gets a new, empty volume.
+    /// container that mounts a name that is gone gets a new, empty volume, which has no label.
     async fn still_ready(&self, volume: &str) -> bool {
-        is_ready(volume) && self.inner.docker.inspect_volume(volume).await.is_ok()
+        is_ready(volume) && self.inner.docker.inspect_volume(volume).await.is_ok_and(|v| v.labels.contains_key(VOLUME_LABEL))
+    }
+
+    /// Whether the volume under this CLI's name is such an empty stand-in: it is there with no label and no install.
+    pub(super) async fn shared_cli_lost(&self, cli: &SharedCli, image: &str) -> Result<bool, ContainerError> {
+        match self.inner.docker.inspect_volume(&cli.volume_name()).await {
+            Ok(volume) if !volume.labels.contains_key(VOLUME_LABEL) => {}
+            _ => return Ok(false),
+        }
+        let image = self.helper_image(image).await?;
+        Ok(!self.shared_cli_complete(&image, cli).await?)
+    }
+
+    /// The image a helper runs from, pulled when this machine does not have it.
+    async fn helper_image(&self, image: &str) -> Result<String, ContainerError> {
+        if self.has_image_locally(image).await {
+            return Ok(image.to_string());
+        }
+        self.pull_with_fallback(image, &|_| {}).await
     }
 
     /// Removes this provider's volumes for other versions and architectures. Docker refuses one a container still uses,
@@ -285,7 +303,26 @@ async fn collect(
 
 #[cfg(test)]
 mod tests {
+    use super::mark_ready;
     use crate::backend::blockcontroller::subprocess::fake_docker::FakeDocker;
+
+    /// A container that mounts a removed volume's name gets a new, empty one with no label: a copy this process knew of is
+    /// not taken as still there.
+    #[tokio::test]
+    async fn a_volume_made_again_without_the_label_is_not_ready() {
+        let fake = FakeDocker::start().await;
+        let (kept, remade) = ("agentmux-test-kept", "agentmux-test-remade");
+        {
+            let mut state = fake.state.lock().unwrap();
+            state.volumes.extend([kept.to_string(), remade.to_string()]);
+            state.labelled.push(kept.to_string());
+        }
+        mark_ready(kept);
+        mark_ready(remade);
+        let manager = fake.manager();
+        assert!(manager.still_ready(kept).await);
+        assert!(!manager.still_ready(remade).await);
+    }
 
     /// A Docker restart during a first install leaves the helper stopped and still holding the half-made volume.
     #[tokio::test]

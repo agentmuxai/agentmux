@@ -42,6 +42,11 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
         // Two machines of one person have one id: the smaller of the two, on both sides. A machine that is signed in keeps the id its account makes.
         let adopted = crate::backend::lan::pairing::person::adopted(&me.person_id, &peer.person_id);
         if me.person_id.starts_with("loc:") {
+            if adopted != me.person_id {
+                // Remembered before the switch, so that a stop between the two loses nothing.
+                wan.lan_person_before_keep(&me.person_id).map_err(|e| format!("this computer's own person ID could not be kept: {e}"))?;
+                wan.lan_person_taken_note(&adopted).map_err(|e| format!("whose the shared person ID is could not be kept: {e}"))?;
+            }
             let _ = wan.lan_person_set(&adopted, &me.name);
         }
         adopted
@@ -108,6 +113,41 @@ fn id_of_their_computer(state: &AppState, wan: &WanIdentityStore, me: &Me, peer:
     Ok(crate::backend::lan::pairing::person::new_local_person_id())
 }
 
+/// When the last computer of this person's own is unpaired, this one goes back to the id it had before it took a shared one. A computer
+/// paired as another person's goes on being told the id it knows (`known_as`).
+fn back_to_own_id(wan: &WanIdentityStore, ended: &Pairing) {
+    if ended.relation != Relation::Own {
+        return;
+    }
+    let Ok(Some((current, name))) = wan.lan_person_get() else { return };
+    let held = wan.lan_person_held().unwrap_or_default();
+    // Paired before this was remembered: that computer's record says what this one was then. Kept now, as the pairing is going and
+    // another may be the last to end.
+    if let Some(then) = crate::backend::lan_seal::known_to_peer_as(ended).filter(|then| then.starts_with("loc:") && *then > current && held.contains(then)) {
+        if let Err(e) = wan.lan_person_before_keep(&then) {
+            tracing::warn!(error = %e, "lan pairing: this computer's earlier person ID could not be kept");
+        }
+    }
+    if wan.lan_pairings_list().map_or(true, |all| all.iter().any(|p| p.relation == Relation::Own)) {
+        return;
+    }
+    let before = match wan.lan_person_before() {
+        Ok(before) => before,
+        Err(e) => {
+            tracing::warn!(error = %e, "lan pairing: this computer's earlier person ID could not be read");
+            return;
+        }
+    };
+    if let Some(before) = before.filter(|b| b.starts_with("loc:") && *b != current && held.contains(b)) {
+        // The one left behind was the other computer's.
+        if let Err(e) = wan.lan_person_taken_note(&current).and_then(|()| wan.lan_person_set(&before, &name)) {
+            tracing::warn!(error = %e, "lan pairing: this computer's earlier person ID could not be taken back");
+            return;
+        }
+    }
+    let _ = wan.lan_person_before_clear();
+}
+
 /// End a pairing here: the record goes (and the agents that install shared with this machine), a revoked entry stays, what this machine shared with
 /// that person is withdrawn, and the person leaves People when no other pairing of theirs remains. `by` is `me` or `peer`. Returns the pairing that ended.
 pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairing> {
@@ -120,6 +160,7 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     let (who, why) = if by == "me" { ("operator", "unpaired here") } else { ("peer", "the other computer unpaired") };
     crate::server::lan_computers::end_list(state, install_id, who, why);
     wan.lan_pairing_end(install_id, now, by).ok()?;
+    back_to_own_id(&wan, &pairing);
     if let Some(handle) = handle {
         crate::server::lan_gate::address::note_unpaired(state, &handle);
     }

@@ -8,6 +8,7 @@ pub mod chat;
 pub mod open_here_mark;
 pub mod agent_route;
 pub mod session_snapshot;
+pub mod sockets;
 pub mod agent_grants;
 pub mod json_keep;
 pub mod agent_line;
@@ -73,6 +74,7 @@ pub mod record_flags;
 pub mod record_notice;
 pub mod panic_watch;
 pub mod disk_notice;
+pub mod delivered_record;
 pub mod disk_encryption;
 pub mod old_versions;
 pub mod old_versions_service;
@@ -366,6 +368,7 @@ pub mod drone_wait;
 pub mod ack_policy;
 pub mod exchange_limit;
 pub mod jekt_seal;
+pub mod jekt_sender;
 pub mod jekt_card;
 pub mod jekt_chain;
 pub mod jekt_chain_open;
@@ -386,6 +389,8 @@ pub mod lan_seal;
 pub mod quota_mode;
 /// How a bulletin reads to its receiver (SPEC_CHEAPER_FLEET_MESSAGING_2026_10_30.md).
 pub mod bulletin;
+/// Countdowns that go ahead on silence: the margin after 0:00, and a new one when srv stood still.
+pub mod countdown;
 /// Holding a routine message for an agent whose session has gone cold (SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md).
 pub mod cold_hold;
 /// The message digest: statuses that need no answer wait for a warm, idle agent and go together.
