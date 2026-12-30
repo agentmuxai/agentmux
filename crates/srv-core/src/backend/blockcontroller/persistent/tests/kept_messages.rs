@@ -15,6 +15,7 @@ use crate::backend::obj::Block;
 ///   Code does. "end2": so with two, after the third. "end-tool": and calls a tool. "end-begun": it says that it began before
 ///   its turn ends. "hold2": as "hold", after the third.
 /// - "hold": its turn ends 100 ms after the second message, and it says nothing of that one.
+/// - "slow": says that it began with the second message 1 s after it.
 ///
 /// An interrupt ends the running command: it logs "interrupt" and begins with what waits, as Claude Code does.
 /// It leaves 800 ms after its stdin is closed.
@@ -52,6 +53,7 @@ rl.on("line", (line) => {
   if (uuids.length !== (first === "end2" || first === "hold2" ? 3 : 2)) return;
   if (first === "begin") life(m.uuid, "started");
   if (first === "die" || first === "begin") setTimeout(() => process.exit(3), 200);
+  if (first === "slow") setTimeout(() => life(uuids[1], "started"), 1000);
   if (first.startsWith("hold")) setTimeout(() => out({ type: "result", subtype: "success", is_error: false, result: "ok", session_id: "s1" }), 100);
   if (first.startsWith("end")) setTimeout(() => {
     const line = (o) => JSON.stringify(o) + "\n";
@@ -687,5 +689,32 @@ async fn a_disk_copy_stays_until_the_model_acts_and_goes_back_when_the_process_e
     assert_eq!(ticket.end(), None, "written and taken up is not yet delivered");
     p.c.stop_process(false).unwrap();
     until("the copy to end", || ticket.end().is_some()).await;
-    assert_eq!(ticket.end(), Some(QueuedEnd::Again { counted: true }));
+    assert_eq!(ticket.end(), Some(QueuedEnd::Again { counted: false }), "a stop that was asked for is no failed try");
+}
+
+/// Begun with only as its process is ended for a new model: the next process gets it, once, and its copy ends there.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_copy_begun_with_as_the_process_is_ended_is_given_once_more_by_the_next() {
+    use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd};
+    let p = Pane::new();
+    p.given(&["slow"]).await;
+    let (copy, ticket) = QueuedCopy::new();
+    let mut origin = MessageOrigin::from_sender("an-agent");
+    origin.copy = copy;
+    p.c.send_user_message_with_images_from("second".to_string(), None, Vec::new(), RecordOrigin::new(origin), None, Vec::new()).unwrap();
+    until("the CLI to read it", || p.heard() == ["slow", "second"]).await;
+    // The end is decided before the CLI says that it began, and the process goes after.
+    assert!(p.c.inner.lock().unwrap().sent.end_for_unbegun());
+    tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+    {
+        let mut inner = p.c.inner.lock().unwrap();
+        inner.restart_pending = true;
+        inner.config_restart_generation = Some(inner.spawn_generation);
+    }
+    p.c.stop_for_config_restart();
+    p.gone().await;
+    assert_eq!(ticket.end(), None, "not taken up for its copy either");
+    assert_eq!(p.heard_after("answer", 4).await, ["slow", "second", "second", "answer"]);
+    until("the copy to end", || ticket.end().is_some()).await;
+    assert_eq!(ticket.end(), Some(QueuedEnd::Written));
 }

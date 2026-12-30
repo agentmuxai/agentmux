@@ -161,7 +161,7 @@ impl CliNativeReader {
         }
         self.compacting = frame::compaction(v).unwrap_or(self.compacting);
         if !self.compacting && frame::model_output(v) {
-            self.sent.worked(frame::calls_a_tool(v));
+            self.sent.worked();
         }
         for call in frame::send_calls(v) {
             self.sends.insert(call.tool_use_id.clone(), call);

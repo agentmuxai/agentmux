@@ -76,6 +76,8 @@ struct Sent {
     ending: bool,
     /// The process was ended for a restart srv asked for: see [`SentPrompts::ended_for_restart`].
     restarted: bool,
+    /// The process was asked to end: see [`SentPrompts::end_asked`].
+    asked: bool,
 }
 
 impl Sent {
@@ -85,15 +87,24 @@ impl Sent {
 
     /// The CLI has taken up the turn `uuid`.
     fn begun(&mut self, uuid: &str) {
+        if self.ending {
+            if let Some(u) = self.unread.iter_mut().find(|u| u.uuid == uuid) {
+                // Not taken up for its copy either: the next process gets it, unless a tool is called first.
+                u.late = true;
+                return;
+            }
+        } else {
+            self.unread.retain(|u| u.uuid != uuid);
+        }
+        self.take_up(uuid);
+    }
+
+    /// The CLI is at the turn `uuid`: its copy ends with what the turn does.
+    fn take_up(&mut self, uuid: &str) {
         self.owed.iter_mut().filter(|o| o.uuid == uuid).for_each(|o| {
             o.begun = true;
             o.copy.turn_began();
         });
-        if self.ending {
-            self.unread.iter_mut().filter(|u| u.uuid == uuid).for_each(|u| u.late = true);
-        } else {
-            self.unread.retain(|u| u.uuid != uuid);
-        }
     }
 
     /// Ends with `how`, and forgets, each copy whose turn the CLI has taken up. A CLI that does not say when it does has
@@ -186,13 +197,9 @@ impl SentPrompts {
         });
     }
 
-    /// The model has said or done something (`tool`: called a tool): what was taken up has been acted on.
-    pub fn worked(&self, tool: bool) {
-        let mut g = self.sent();
-        // Ending with turns still to begin with, only a tool call counts, as for what is given again.
-        if !g.ending || tool {
-            g.end_taken(QueuedCopy::written);
-        }
+    /// The model has said or done something: what was taken up has been acted on.
+    pub fn worked(&self) {
+        self.sent().end_taken(QueuedCopy::written);
     }
 
     /// The turn ended. `refused`: before doing anything, for the sign-in, the account or the API being unreachable.
@@ -205,9 +212,18 @@ impl SentPrompts {
         self.sent().end_taken(QueuedCopy::written);
     }
 
-    /// The process is gone. What it had taken up and not acted on is given again.
+    /// The process is being ended because somebody, or AgentMux, asked: that is no failed try of what it has.
+    pub fn end_asked(&self) {
+        self.sent().asked = true;
+    }
+
+    /// The process is gone. What it had taken up and not acted on is given again, as a failed try if it ended by itself.
+    /// What it never took up can run out of time again while it waits for the next one.
     pub fn process_gone(&self) {
-        self.sent().end_taken(|copy| copy.again(true));
+        let mut g = self.sent();
+        let counted = !(g.asked || g.restarted);
+        g.end_taken(|copy| copy.again(counted));
+        g.owed.iter().for_each(|o| o.copy.taken_back());
     }
 
     /// The CLI threw the turn `uuid` away. Never taken up, its message goes back to the hold.
@@ -226,7 +242,10 @@ impl SentPrompts {
 
     /// The CLI has called a tool. A turn it took up after its end was decided has then done something: it does not run again.
     pub fn acted(&self) {
-        self.sent().unread.retain(|u| !u.late);
+        let mut g = self.sent();
+        let late: Vec<String> = g.unread.iter().filter(|u| u.late).map(|u| u.uuid.clone()).collect();
+        g.unread.retain(|u| !u.late);
+        late.iter().for_each(|uuid| g.take_up(uuid));
     }
 
     /// The CLI says that it has answered the turn `uuid`, or that it threw it away.
@@ -434,11 +453,28 @@ mod tests {
             ticket.end()
         };
         assert_eq!(after(true, &|_| {}), None, "taken up, nothing done yet");
-        assert_eq!(after(true, &|s| s.worked(false)), Some(QueuedEnd::Written));
+        assert_eq!(after(true, &|s| s.worked()), Some(QueuedEnd::Written));
         assert_eq!(after(true, &|s| s.turn_ended(false)), Some(QueuedEnd::Written));
         assert_eq!(after(true, &|s| s.turn_ended(true)), Some(QueuedEnd::Again { counted: false }));
         assert_eq!(after(true, &|s| s.process_gone()), Some(QueuedEnd::Again { counted: true }));
         assert_eq!(after(true, &|s| s.stopped()), Some(QueuedEnd::Written));
+        let asked = |s: &SentPrompts| {
+            s.end_asked();
+            s.process_gone();
+        };
+        assert_eq!(after(true, &asked), Some(QueuedEnd::Again { counted: false }));
+
+        // Never taken up when its process went: its time runs out again.
+        let sent = SentPrompts::default();
+        sent.wrote();
+        let (_, ticket) = written(&sent);
+        sent.started("another");
+        ticket.set_deadline(1);
+        ticket.expire(2);
+        assert_eq!(ticket.end(), None, "the CLI has it");
+        sent.process_gone();
+        ticket.expire(2);
+        assert_eq!(ticket.end(), Some(QueuedEnd::Lost));
         assert_eq!(after(false, &|s| s.turn_ended(true)), None, "not the turn that was refused");
         assert_eq!(after(false, &|s| s.stopped()), None);
     }

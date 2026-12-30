@@ -446,7 +446,7 @@ impl PersistentSubprocessController {
                 let next = {
                     let mut inner = inner_arc.lock().unwrap();
                     match inner.stdin_tx.clone() {
-                        Some(tx) => inner.pending_send_messages.pop_front().map(|m| (m, tx)),
+                        Some(tx) => inner.next_queued().map(|m| (m, tx)),
                         None => None,
                     }
                 };

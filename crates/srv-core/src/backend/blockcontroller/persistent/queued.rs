@@ -123,6 +123,12 @@ impl PersistentInner {
         self.deferred_deliveries.back().inspect(|newest| newest.record.origin.copy.queued()).is_some()
     }
 
+    /// The first queued message that still counts: one given up, or past its time, while it waited is the hold's from here.
+    pub(super) fn next_queued(&mut self) -> Option<QueuedMessage> {
+        let over = |m: &QueuedMessage| m.record.as_ref().is_some_and(|r| r.origin.copy.is_over());
+        std::iter::from_fn(|| self.pending_send_messages.pop_front()).find(|m| !over(m))
+    }
+
     /// Before a new process takes the place of one: what that one was given and never began with goes in front of the queue, as it
     /// was sent before what waits there. Not after a stop, which ends it. Not again what is queued already: the same message (a
     /// resume that failed is tried again with all it had), or the person's Retry of it.

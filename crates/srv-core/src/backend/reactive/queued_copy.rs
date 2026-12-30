@@ -191,6 +191,13 @@ impl QueuedCopy {
         }
     }
 
+    /// The program that had it is gone without taking it up: its time runs out again while it waits.
+    pub fn taken_back(&self) {
+        if let Some(marker) = &self.0 {
+            lock(&marker.0).handed_over = false;
+        }
+    }
+
     pub fn again(&self, counted: bool) {
         if let Some(marker) = &self.0 {
             finish(&marker.0, QueuedEnd::Again { counted });
