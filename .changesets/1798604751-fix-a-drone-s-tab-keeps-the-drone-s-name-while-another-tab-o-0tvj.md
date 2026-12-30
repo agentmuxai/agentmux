@@ -2,4 +2,4 @@
 type: patch
 ---
 
-fix: a drone's tab keeps the drone's name while another tab of the pane is in front
+fix: a drone with unsaved changes keeps its name on its tab while another tab of the pane is in front

@@ -87,17 +87,15 @@ interface PaneTabMemory {
     favicons: Map<string, string>;
     /** Tabs whose remembered name is a real one (seen live, or read from the meta), not a stand-in. */
     real: Set<string>;
-    /** What the registry named each tab from its meta when the view last named it itself. */
-    fromMeta: Map<string, string | undefined>;
 }
 
 export function createPaneTabMemory(): PaneTabMemory {
-    return { names: new Map(), favicons: new Map(), real: new Set(), fromMeta: new Map() };
+    return { names: new Map(), favicons: new Map(), real: new Set() };
 }
 
 export function prunePaneTabMemory(memory: PaneTabMemory, liveIds: Iterable<string>): void {
     const live = new Set(liveIds);
-    for (const map of [memory.names, memory.favicons, memory.fromMeta]) {
+    for (const map of [memory.names, memory.favicons]) {
         for (const id of map.keys()) {
             if (!live.has(id)) map.delete(id);
         }
@@ -160,28 +158,22 @@ export function describePaneTab(
         memory.favicons.set(ctx.blockId, persistedFavicon);
     }
 
-    const registryTitle = getPaneTab(ctx.view)?.title?.(ctx.meta) || undefined;
     const liveName = readLive<string>(ctx.liveViewModel?.viewName);
     if (typeof liveName === "string" && liveName.length > 0) {
         const isPlaceholder = readLive<boolean>(ctx.liveViewModel?.viewNameIsPlaceholder) === true;
         if (!isPlaceholder || !memory.names.has(ctx.blockId)) memory.names.set(ctx.blockId, liveName);
-        if (!isPlaceholder) {
-            memory.real.add(ctx.blockId);
-            memory.fromMeta.set(ctx.blockId, registryTitle);
-        }
+        if (!isPlaceholder) memory.real.add(ctx.blockId);
     }
     const liveFavicon = readLive<string>(ctx.liveViewModel?.viewFaviconUrl);
     if (typeof liveFavicon === "string" && liveFavicon.length > 0) memory.favicons.set(ctx.blockId, liveFavicon);
 
     const ownLabel = (ctx.meta?.["frame:title"] as string | undefined) || labelOverride || d?.label?.(ctx);
-    // What the view's registry entry names the tab from the meta alone. It comes after a name the mounted view
-    // reports itself, which refines it, and before a remembered name only if it has changed since the view gave
-    // that one (a section changed while the tab was behind another): else the remembered name is the finer of the
-    // two (an open drone's, where the meta can only say "Drones").
+    // What the view's registry entry names the tab from the meta alone. It comes before a remembered name, which
+    // can be older than the meta (a section changed while the tab was behind another), and after a name the
+    // mounted view reports itself, which refines it.
     const liveReal =
         typeof liveName === "string" && liveName.length > 0 && readLive<boolean>(ctx.liveViewModel?.viewNameIsPlaceholder) !== true;
-    const remembered = memory.fromMeta.has(ctx.blockId) && memory.fromMeta.get(ctx.blockId) === registryTitle;
-    const metaTitle = ownLabel || liveReal || remembered ? undefined : registryTitle;
+    const metaTitle = ownLabel || liveReal ? undefined : getPaneTab(ctx.view)?.title?.(ctx.meta) || undefined;
     const label = ownLabel || metaTitle || memory.names.get(ctx.blockId) || widget?.label || blockViewToName(ctx.view);
 
     const frameIcon = ctx.meta?.["frame:icon"] as string | undefined;

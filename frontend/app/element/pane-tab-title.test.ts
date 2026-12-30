@@ -13,7 +13,6 @@ vi.mock("@/app/store/global", () => ({ atoms: { fullConfigAtom: () => ({ widgets
 
 import { registerPaneTab } from "@/app/store/pane-tab-registry";
 import { connectorsPaneTab } from "@/app/view/connectors/connectors";
-import { dronePaneTab } from "@/app/view/drone/drone";
 import { filesPaneTab } from "@/app/view/files/files";
 import { identityPaneTab } from "@/app/view/identity/identity-pane";
 import { memoryPaneTab } from "@/app/view/memory/memory";
@@ -23,7 +22,7 @@ import { towerPaneTab } from "@/app/view/tower/tower";
 import { vaultPaneTab } from "@/app/view/vault/vault";
 import { createPaneTabMemory, describePaneTab } from "./pane-tab-model";
 
-for (const tab of [settingsPaneTab, vaultPaneTab, connectorsPaneTab, memoryPaneTab, swarmPaneTab, filesPaneTab, identityPaneTab, towerPaneTab, dronePaneTab]) {
+for (const tab of [settingsPaneTab, vaultPaneTab, connectorsPaneTab, memoryPaneTab, swarmPaneTab, filesPaneTab, identityPaneTab, towerPaneTab]) {
     registerPaneTab(tab);
 }
 
@@ -81,23 +80,5 @@ describe("a restored tab that has not mounted", () => {
     it("still shows the view's own label for a view with no title of its own", () => {
         expect(settingsPaneTab.title?.({})).toBe("Appearance");
         expect(describePaneTab(restored("nothing-registered", {})).label).not.toBe("");
-    });
-});
-
-describe("a tab that another tab has gone in front of", () => {
-    it("keeps the name its view gave it, until the meta it is named from changes", () => {
-        const memory = createPaneTabMemory();
-        const drone = (meta: Record<string, unknown>, live: string | null = null) =>
-            describePaneTab(
-                restored("drone", meta, { liveViewModel: live ? { viewName: () => live } : null }),
-                undefined,
-                memory
-            ).label;
-
-        // A drone open on the builder: the meta can only say "Drones".
-        expect(drone({}, "Nightly triage")).toBe("Nightly triage");
-        expect(drone({})).toBe("Nightly triage");
-        // Sent to another section while behind: the name from before it is the older one now.
-        expect(drone({ "drone:section": "runs" })).toBe("Runs");
     });
 });
