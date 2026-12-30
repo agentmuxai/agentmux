@@ -73,11 +73,9 @@ pub(crate) async fn bind_startup_listeners_from(
         };
     }
     let any = (Ipv4Addr::LOCALHOST, 0);
-    let web = TcpListener::bind(any)
-        .await
+    let web = crate::backend::sockets::bind_tcp(any)
         .unwrap_or_else(|e| panic!("failed to bind web listener on 127.0.0.1:0: {e}"));
-    let ws = TcpListener::bind(any)
-        .await
+    let ws = crate::backend::sockets::bind_tcp(any)
         .unwrap_or_else(|e| panic!("failed to bind ws listener on 127.0.0.1:0: {e}"));
     StartupListeners {
         web,
@@ -95,7 +93,7 @@ async fn first_two_free(
     let mut bound = Vec::with_capacity(2);
     for port in candidates {
         // A port another instance (or anything else) holds simply fails: skip it.
-        if let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+        if let Ok(listener) = crate::backend::sockets::bind_tcp((Ipv4Addr::LOCALHOST, port)) {
             bound.push(listener);
             if bound.len() == 2 {
                 let ws = bound.pop()?;
