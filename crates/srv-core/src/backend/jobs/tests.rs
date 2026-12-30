@@ -590,6 +590,24 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     let event = |id: &str| crate::backend::cron::JobEvent { id: id.to_string(), source: "app".to_string(), input: serde_json::Value::Null };
     assert!(rig.sched.fire_event(&on_event, event("e1")).await.run_id.is_some());
     assert!(rig.sched.fire_event(&on_event, event("e2")).await.run_id.is_none(), "one copy waits");
+
+    // Two delayed events, both taken before either was held: still one copy.
+    let mut delayed = on_event.clone();
+    delayed.id = "j-held-delayed".to_string();
+    delayed.trigger_event = serde_json::json!({ "delay": 1 });
+    rig.store.cron_create(&delayed).unwrap();
+    let mut runs = Vec::new();
+    for id in ["d1", "d2"] {
+        let run = rig.sched.fire_event(&delayed, event(id)).await.run_id.unwrap();
+        rig.store.job_run_add_links(&run, &serde_json::json!({ "due_at_ms": 0 })).unwrap();
+        runs.push(run);
+    }
+    rig.sched.run_policy_pass().await;
+    rig.sched.run_policy_pass().await;
+    let of = |id: &str| rig.store.job_run_get(id).unwrap().unwrap();
+    let got: Vec<_> = runs.iter().map(|id| (of(id).state, of(id).reason)).collect();
+    let one_waits = [(state::PENDING.to_string(), reason::HELD.to_string()), (state::SKIPPED.to_string(), reason::OVERLAP.to_string())];
+    assert_eq!(got, one_waits);
 }
 
 /// A `drone` job's pending fire goes back through the job's action, never the row's own target and prompt, and one

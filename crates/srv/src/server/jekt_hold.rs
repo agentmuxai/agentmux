@@ -532,8 +532,8 @@ async fn hold_with_reason(
     if let Some(refused) = super::jekt_terms::refuse_hold_of_action(req) { return Some(refused); }
     let target_uid = outcome.target_uid.clone();
     let mstore = state.mstore.clone();
-    // A job's run is known by its message's id, and a job keeps one copy of its own: it is never merged by its words.
-    let own_copy = req.drone_run.as_ref().is_some_and(|run| !run.job_run_id.is_empty());
+    // A one-message job's run is known by its message's id, and the job keeps one copy of its own.
+    let own_copy = is_one_step_message(state, req);
     let (outcome, duplicate_of) = tokio::task::spawn_blocking(move || keep_once(&mstore, reason, &outcome, own_copy)).await.ok()?;
     let target = &req.target_agent;
     match outcome {

@@ -14,6 +14,7 @@ import { makeIconClass } from "@/util/util";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { serverCapIs } from "@/app/store/server-caps";
+import type { DroneBlockState } from "@/types/rpc/DroneBlockState";
 import type { NextRunEntry } from "@/types/rpc/NextRunEntry";
 import type { RunRow } from "@/types/rpc/RunRow";
 import type { DroneViewModel } from "./drone-model";
@@ -209,6 +210,11 @@ function waitsForAgent(row: RunRow): boolean {
     return row.result === "pending" && row.ended_at_ms == null && (row.reason === "target_stopped" || row.reason === "held");
 }
 
+/** Its message went from the hold after the Drone run had ended, so that run's Message step still says it was held. */
+function sentFromHold(row: RunRow): boolean {
+    return (row.links as { sent_from_hold?: unknown } | undefined)?.sent_from_hold === true;
+}
+
 /** A Message step that ended with its message kept for later (srv: executor/blocks/message.rs): nothing was delivered. */
 function heldMessage(output: unknown): boolean {
     const out = output as { delivered?: unknown; held?: unknown } | null | undefined;
@@ -224,6 +230,34 @@ function tookText(row: RunRow): string {
 /** The drone run the person can answer: one that stopped mid-step and has not ended; else null. */
 function answerable(row: RunRow): string | null {
     return row.result === "needs_attention" && row.ended_at_ms == null ? row.drone_run_id : null;
+}
+
+/** One step of the run, with what its status means for a run whose message was kept for later. */
+function RunStep(props: { blockId: string; step: DroneBlockState; row: RunRow }): JSX.Element {
+    // The try that found no agent isn't a failed step while the run still waits.
+    const unsent = () => props.step.status === "error" && waitsForAgent(props.row);
+    const held = () => props.step.status === "done" && heldMessage(props.step.output);
+    const sentLater = () => props.step.status === "error" && sentFromHold(props.row);
+    const status = () => {
+        if (sentLater()) return "done";
+        return unsent() || held() ? "waiting" : props.step.status;
+    };
+    const text = () => {
+        if (sentLater()) return t("drone.runs.sentFromHold");
+        if (unsent()) return t("drone.runs.notSentYet");
+        if (held()) return t("drone.runs.heldForAgent");
+        return props.step.error || stepText(props.step.output);
+    };
+    return (
+        <div class="drone-runs-step">
+            <span class="drone-runs-step-id">{props.blockId}</span>
+            <Pill tone={RESULT_TONES[STEP_RESULTS[status()] ?? "running"] ?? "neutral"}>
+                <OutcomeGlyph result={status()} animateKey={`step:${props.row.id}:${props.blockId}:${status()}`} />
+                {held() ? t("drone.runs.stepHeld") : status()}
+            </Pill>
+            <span class="drone-runs-step-text">{text()}</span>
+        </div>
+    );
 }
 
 /** What is known about the run, and what to do when it waits for an answer. */
@@ -325,29 +359,7 @@ function RunDetail(props: { runs: DroneRunsModel; openDrone: (row: RunRow) => Pr
             <Show when={steps().length > 0}>
                 <div class="drone-runs-steps">
                     <span class="drone-runs-detail-label">{t("drone.runs.steps")}</span>
-                    <For each={steps()}>
-                        {([blockId, st]) => {
-                            // The try that found no agent isn't a failed step while the run still waits.
-                            const unsent = () => st.status === "error" && waitsForAgent(row());
-                            const held = () => st.status === "done" && heldMessage(st.output);
-                            const status = () => (unsent() || held() ? "waiting" : st.status);
-                            const text = () => {
-                                if (unsent()) return t("drone.runs.notSentYet");
-                                if (held()) return t("drone.runs.heldForAgent");
-                                return st.error || stepText(st.output);
-                            };
-                            return (
-                                <div class="drone-runs-step">
-                                    <span class="drone-runs-step-id">{blockId}</span>
-                                    <Pill tone={RESULT_TONES[STEP_RESULTS[status()] ?? "running"] ?? "neutral"}>
-                                        <OutcomeGlyph result={status()} animateKey={`step:${row().id}:${blockId}:${status()}`} />
-                                        {held() ? t("drone.runs.stepHeld") : status()}
-                                    </Pill>
-                                    <span class="drone-runs-step-text">{text()}</span>
-                                </div>
-                            );
-                        }}
-                    </For>
+                    <For each={steps()}>{([blockId, st]) => <RunStep blockId={blockId} step={st} row={row()} />}</For>
                 </div>
             </Show>
         </section>

@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use agentmux_common::time::{now_ms, now_secs};
 
 use super::RunLedger;
+use crate::backend::storage::StoreError;
 
 /// Set in a run's links when its message went from the hold: its Drone run only held it, and says nothing of how it went.
 pub const SENT_FROM_HOLD: &str = "sent_from_hold";
@@ -22,14 +23,30 @@ use crate::backend::storage::job_runs::{reason, state, JobRun};
 /// How long before a landing is heard of its turn may have opened: delivery starts the turn.
 const TURN_MAY_PRECEDE_MS: i64 = 2_000;
 
-/// One run's wait is ended once: the replay and the sweep can both learn of one message.
-static ENDING: Mutex<()> = Mutex::new(());
+/// Runs start and end their wait one at a time: a job keeps one waiting copy, and each wait is ended once.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 impl RunLedger {
     /// Run `run_id`, when it waits for its held message.
     fn held_run(&self, run_id: &str) -> Option<JobRun> {
         let run = self.store.job_run_get(run_id).ok().flatten()?;
         (run.state == state::PENDING && run.reason == reason::HELD && run.ended_at_ms.is_none()).then_some(run)
+    }
+
+    /// Record that run `run_id`'s message was held. A job keeps one copy waiting: while another of its runs waits,
+    /// this one's message is taken back and the run is skipped (`overlap`), unless a person asked for it or it has
+    /// landed already. Runs admitted before the first of them was held meet the rule here.
+    pub(super) fn record_held(&self, run_id: &str, now: i64) -> Result<(), StoreError> {
+        let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(run) = self.store.job_run_get(run_id)? else { return Ok(()) };
+        let extra = run.trigger != super::TRIGGER_MANUAL && self.store.job_run_held_waiting(&run.job_id)? && self.held_ended(&run) != Some(true);
+        if !extra {
+            return self.store.job_run_set_undelivered(run_id, state::PENDING, reason::HELD, now).map(drop);
+        }
+        if let Some(Err(e)) = self.mstore.as_ref().map(|m| m.jekt_held_delete_unread(run_id)) {
+            tracing::warn!(run_id, error = %e, "jobs: couldn't take back a second held copy");
+        }
+        self.store.job_run_skip(run_id, reason::OVERLAP, 1, now).map(drop)
     }
 
     /// What became of the message `run` waits for. `None` while it is still held, or when that can't be read;
@@ -61,7 +78,7 @@ impl RunLedger {
     /// run is running from now; or `None`, the message was dropped. Answers the run as it waited, to the one caller
     /// that ended it.
     pub fn end_held(&self, run_id: &str, landed_on: Option<&str>) -> Option<JobRun> {
-        let _one_at_a_time = ENDING.lock().unwrap_or_else(|e| e.into_inner());
+        let _one_at_a_time = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let run = self.held_run(run_id)?;
         match landed_on {
             Some(block_id) => {
