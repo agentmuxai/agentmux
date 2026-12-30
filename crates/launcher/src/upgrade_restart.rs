@@ -978,7 +978,6 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
     }
 
     #[cfg(target_os = "linux")]
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_version_the_system_already_installed_only_needs_a_restart() {
         use agentmux_common::srv_binary::{versioned_name, VERSION};
@@ -990,6 +989,7 @@ echo \"PROBE=$AGENTMUX_QTEST_PROBE\" >> '{0}'
         assert!(!system_has("999.0.1", bin, bin), "newer: the package still has to be installed");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_package_is_only_installed_over_the_package_install() {
         let root = tempfile::tempdir().unwrap();
