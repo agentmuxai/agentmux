@@ -70,6 +70,40 @@ async fn an_agent_is_seated_under_the_caller_and_undo_puts_its_seat_back() {
     assert!(rec.record["seats_set"].as_array().unwrap().is_empty());
 }
 
+/// The factory rules `agent` would be given, with the factories of this state.
+fn told(state: &AppState, agent: &AgentDefinition) -> String {
+    let asked = [(agent.id.as_str(), true)];
+    let blocks = crate::backend::factory_rules::blocks_with(&state.mstore, Some(&state.work_store), &asked);
+    blocks.and_then(|mut b| b.remove(&agent.id)).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_seated_agent_is_told_its_seats_job_until_the_seat_or_the_factory_goes() {
+    let (state, _dir) = seated_state();
+    let (me, built, held) = (leader(&state, "Job-lead"), agent(&state, "Job-built"), agent(&state, "Job-held"));
+    let slug = factory(&state, &me);
+    let seat = |q: &str| crate::registry::AgentSeat { role: "worker".into(), qualifier: Some(q.into()), ..Default::default() };
+    let (building, reviewing) = ("You build what the approved spec says", "You review each pull request");
+
+    staff(&state, (&me.id, &me.slug), req(&slug, "builder", &built.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    let rules = told(&state, &built);
+    assert!(rules.contains(building), "{rules}");
+    assert!(crate::backend::factory_rules::section_of(&rules).is_some_and(|s| s == rules), "the seat line stays last: {rules}");
+    state.mstore.agent_seat_set(&built.id, Some(&seat("docs"))).unwrap();
+    assert!(!told(&state, &built).contains(building), "unseated");
+
+    // Seated by hand: nothing names a factory until staffing lists the agent.
+    state.mstore.agent_seat_set(&held.id, Some(&seat("reviewer"))).unwrap();
+    assert!(!told(&state, &held).contains(reviewing));
+    let out = staff(&state, (&me.id, &me.slug), req(&slug, "reviewer", &held.slug)).await.unwrap_or_else(|e| panic!("{}", e.text()));
+    assert_eq!((out["already"].clone(), out["change_set"].is_string()), (json!(true), true), "{out}");
+    assert!(told(&state, &held).contains(reviewing));
+
+    retire(&state, &Actor::agent(&me.slug).with_uid(&me.id), &slug).unwrap_or_else(|e| panic!("{}", e.text()));
+    assert!(!told(&state, &held).contains(reviewing), "the factory is retired");
+    assert_eq!(state.mstore.agent_seat_get(&held.id).unwrap().qualifier.as_deref(), Some("reviewer"), "its own seat stays");
+}
+
 #[tokio::test]
 async fn what_an_agent_already_owns_is_kept_and_a_full_seat_is_refused() {
     let (state, _dir) = seated_state();
