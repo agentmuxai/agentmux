@@ -27,6 +27,9 @@ vi.mock("@/app/store/rpc-api", () => ({
     },
 }));
 vi.mock("@/app/store/rpc-util", () => ({ TabRpcClient: {} }));
+// For the test that renders the whole settings pane: its first section and the build flag need the app around them.
+vi.mock("./appearance-section", async (orig) => ({ ...(await orig<object>()), AppearanceSection: () => <div /> }));
+vi.mock("@/app/store/misc-utils", async (orig) => ({ ...(await orig<object>()), isDev: () => false }));
 vi.mock("@/app/store/mps", () => ({
     onMuxEvent: (_e: unknown, f: () => void) => {
         h.onQueue = f;
@@ -38,6 +41,9 @@ import { resetBoardFollowing } from "@/app/view/kanban/kanban-follow";
 import { KanbanSection } from "./kanban-section";
 import { recycleBlockers } from "@/app/store/recycle-blockers";
 import { resetStageDrafts } from "./kanban-section-state";
+import { unsavedBlocks } from "@/app/view/editor/editor-unsaved";
+import { SettingsView } from "../settings-view";
+import { SettingsViewModel } from "../settings-model";
 
 function info(slug: string, over: Record<string, unknown> = {}) {
     return {
@@ -371,5 +377,22 @@ describe("Settings → Kanban", () => {
         render(() => <KanbanSection model={{ kanbanBoard: () => "old" } as never} />);
         await screen.findByText("This board is archived, so its stages can't be changed.");
         expect((screen.getAllByLabelText("Stage name")[0] as HTMLInputElement).disabled).toBe(true);
+    });
+});
+
+describe("unapplied stage changes", () => {
+    it("are unsaved text of a settings pane, whichever section it shows", async () => {
+        await shown();
+        fireEvent.input(screen.getAllByLabelText("Stage name")[0], { target: { value: "Waiting" } });
+        cleanup();
+        render(() => (
+            <div data-blockid="pane-settings">
+                <SettingsView model={new SettingsViewModel()} />
+            </div>
+        ));
+        await Promise.resolve();
+        expect(unsavedBlocks()).toEqual(["pane-settings"]);
+        resetStageDrafts();
+        expect(unsavedBlocks()).toEqual([]);
     });
 });

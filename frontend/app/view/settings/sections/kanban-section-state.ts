@@ -75,8 +75,11 @@ interface Draft {
  *  section loses nothing. */
 const [drafts, setDrafts] = createSignal<ReadonlyMap<string, Draft>>(new Map());
 
+/** A board's draft differs from what it was started from. Reactive. */
+export const hasStageChanges = (): boolean => [...drafts().values()].some((d) => !sameStages(d.stages, d.from));
+
 // A draft lives only in the page: the idle reload waits while one differs from what it was started from.
-registerRecycleBlocker(() => ([...drafts().values()].some((d) => !sameStages(d.stages, d.from)) ? "a board's stages have unapplied changes" : null));
+registerRecycleBlocker(() => (hasStageChanges() ? "a board's stages have unapplied changes" : null));
 
 function keepDraft(board: string, draft: Draft | null): void {
     setDrafts((all) => {

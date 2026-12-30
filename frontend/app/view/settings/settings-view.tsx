@@ -23,7 +23,9 @@ import { RecordingSection } from "./sections/recording-section";
 import { DevicesSection } from "./sections/devices-section";
 import { WidgetsSection } from "./sections/widgets-section";
 import { AgentsSection } from "./sections/agents-section";
+import { holdUnsaved } from "@/app/view/editor/unsaved-holders";
 import { KanbanSection } from "./sections/kanban-section";
+import { hasStageChanges } from "./sections/kanban-section-state";
 import { SupervisorSection } from "./sections/supervisor-section";
 import { AdvancedSection } from "./sections/advanced-section";
 import "./settings.scss";
@@ -146,6 +148,8 @@ function revealLinkedSetting(model: SettingsViewModel): void {
 export function SettingsView(props: { model: SettingsViewModel }): JSX.Element {
     const section = () => props.model.activeSection();
     let container!: HTMLDivElement;
+    // Unapplied Kanban stages outlive their section, and only this window has them: the pane asks, whichever it shows.
+    const hold = holdUnsaved(() => (hasStageChanges() ? t("unsaved.stages") : null));
     let lastPressAt = Number.NEGATIVE_INFINITY;
     // A section picked with the mouse hands the caret back to the search, its
     // text selected, so the next keystrokes search. Arrow keys in the tab list
@@ -179,7 +183,10 @@ export function SettingsView(props: { model: SettingsViewModel }): JSX.Element {
 
     return (
         <div
-            ref={container}
+            ref={(el) => {
+                container = el;
+                hold(el);
+            }}
             class="settings-view-container"
             style={{ zoom: props.model.zoom() }}
             onPointerDown={() => {

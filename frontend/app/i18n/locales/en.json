@@ -5718,6 +5718,8 @@
     "unsaved.skill": "this skill",
     "unsaved.mcp": "this MCP server",
     "unsaved.answer": "your answer",
+    "unsaved.note": "your note",
+    "unsaved.stages": "the stage settings",
     "editor.closeRefused.message": "An agent asked to close this pane. It stays open because of unsaved changes in {{names}}.",
     "editor.quitHeld.title": "AgentMux is still running",
     "editor.quitHeld.message": "Changes here are unsaved, and the question about quitting could not be shown. Save or close them, then quit again.",
