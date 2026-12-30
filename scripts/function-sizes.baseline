@@ -80,7 +80,7 @@
 114 crates/cef/src/ui_tasks/window.rs::MainFocusReclaimTask::Task::execute
 106 crates/cef/src/ui_tasks/window.rs::begin_drain_and_cascade
 142 crates/cef/src/wrr/win_event.rs::QuitWatchdogRecheckTask::Task::execute
-284 crates/cef/src/wrr/win_event.rs::win_event_callback
+278 crates/cef/src/wrr/win_event.rs::win_event_callback
 101 crates/launcher/build.rs::main
 148 crates/launcher/src/diag.rs::print_srv_summary
 110 crates/launcher/src/diag.rs::print_summary
