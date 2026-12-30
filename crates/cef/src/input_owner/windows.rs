@@ -104,7 +104,7 @@ const FRONT_LOOK_MS: i64 = 100;
 /// `hwnd` is in front, or may get there, with nothing to say so: a window activated in the background gets no second
 /// `WM_ACTIVATE` or `WM_ACTIVATEAPP` when it comes forward, and one activated while still hidden is ignored then. So
 /// the window is looked at now and every `FRONT_LOOK_MS` after, until it is in front, when its machine is told, or
-/// its machine is active, or it is gone. Posted: the callers are inside a message or event handler.
+/// there is nothing left to look for (`look_for_front`). Posted: the callers are inside a message or event handler.
 pub fn wait_for_front(hwnd: *mut std::ffi::c_void) {
     let Some(state) = STATE.get() else { return };
     if AWAITING_FRONT.lock().insert(hwnd as isize) {
@@ -130,7 +130,9 @@ wrap_task! {
     }
 }
 
-/// One look: tells the machine of `hwnd` if it is in front. Returns whether to look again.
+/// One look: tells the machine of `hwnd` if it is in front. Returns whether to look again: not once the window is
+/// gone or counted active, and not once another window of the app is in front. `hwnd` is then no longer the thread's
+/// active window, so it gets an activation message when it comes forward.
 fn look_for_front(state: &Arc<AppState>, hwnd: isize) -> bool {
     let raw = hwnd as *mut std::ffi::c_void;
     if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::IsWindow(raw as _) } == 0 {
@@ -144,7 +146,16 @@ fn look_for_front(state: &Arc<AppState>, hwnd: isize) -> bool {
         dispatch(state, &window, Event::InFront);
         return false;
     }
-    true
+    !another_of_ours_is_in_front(hwnd)
+}
+
+/// Whether the foreground window belongs to this process and is not `hwnd`.
+fn another_of_ours_is_in_front(hwnd: isize) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GA_ROOT};
+    let fg = unsafe { GetForegroundWindow() };
+    !fg.is_null()
+        && unsafe { GetAncestor(fg, GA_ROOT) } as isize != hwnd
+        && unsafe { crate::client::wndproc::is_own_window(fg) }
 }
 
 /// A click in pane `block`'s page (`WM_LBUTTONDOWN` in its windows).

@@ -299,7 +299,7 @@ fn a_window_that_came_forward_unannounced_takes_the_keyboard_back_from_a_loading
     let fx = w.step(Event::InFront, 5000);
     assert!(w.active);
     assert_eq!(focus_effects(&fx), vec![&Effect::FocusApp]);
-    // Told again (the foreground event and the next key both report it), it asks for nothing.
+    // Told again (a show and a key can both lead here), it asks for nothing.
     check(&mut w, Surface::App, 5050);
     assert!(w.step(Event::InFront, 5100).is_empty());
 }

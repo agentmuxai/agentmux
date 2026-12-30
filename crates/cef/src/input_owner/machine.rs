@@ -64,8 +64,9 @@ pub enum Event {
     FocusGained(Surface),
     Activated,
     Deactivated,
-    /// The window is seen in front (Windows' foreground event, or a key reaching it). It activates a window not
-    /// counted active: one activated in the background can come forward with no activation message.
+    /// The window the adapter was waiting for is in front (after a background activation, a show, or a key reaching
+    /// it). It activates a window not counted active: one activated in the background can come forward with no
+    /// activation message.
     InFront,
     WindowShown,
     PaneLive(PaneId),

@@ -129,7 +129,7 @@ unsafe fn user_can_see(hwnd: *mut std::ffi::c_void) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-unsafe fn is_own_window(hwnd: *mut std::ffi::c_void) -> bool {
+pub(crate) unsafe fn is_own_window(hwnd: *mut std::ffi::c_void) -> bool {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
     let mut pid = 0u32;
