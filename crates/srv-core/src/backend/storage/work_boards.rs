@@ -887,7 +887,7 @@ impl Store {
         )?;
         // What was recorded on the task goes with it: its pull requests, its token tally and whether that is final, and its history, a hand-back
         // among it, which would also be pruned with the closed card. Before the "moved" lines, so that card keeps its own.
-        for table in ["db_work_media", "db_work_events", "db_work_prs", "db_work_card_prs", "db_work_spend", "db_work_rounds", "db_work_weight", "db_work_waste", "db_work_closed"] {
+        for table in ["db_work_media", "db_work_events", "db_work_prs", "db_work_card_prs", "db_work_spend", "db_work_rounds", "db_work_weight", "db_work_waste", "db_work_closed", "db_work_steps"] {
             tx.execute(&format!("UPDATE {table} SET work_id = ?2 WHERE work_id = ?1"), params![item.id, new_id])?;
         }
         tx.execute(
@@ -982,6 +982,7 @@ fn purge_task(conn: &Connection, work_id: &str) -> Result<(), StoreError> {
     for sql in [
         "DELETE FROM db_work_deps WHERE work_id = ?1 OR after_id = ?1",
         "DELETE FROM db_work_events WHERE work_id = ?1",
+        "DELETE FROM db_work_steps WHERE work_id = ?1",
         "DELETE FROM db_work_prs WHERE work_id = ?1",
         "DELETE FROM db_work_docs WHERE work_id = ?1",
         "DELETE FROM db_work_media WHERE work_id = ?1",

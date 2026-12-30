@@ -14,6 +14,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 
 import type { KanbanStage } from "../kanban/kanban-stages";
+import { stageEmoji } from "./factory-emoji";
 import { factoryFlowItems, factoryModel, factoryPlanGraph, type FactoryGate, type FactoryNode, type FactoryPlanGate } from "./factory-graph";
 
 import "./factory-flow.scss";
@@ -26,6 +27,8 @@ export interface FactoryFlowStep {
     /** The stage's or the gate's own id. */
     id: string;
     name: string;
+    /** A stage's picture; a stop has none. */
+    emoji?: string;
 }
 
 export interface FactoryPreview {
@@ -42,7 +45,11 @@ export function factoryGateName(gate: FactoryGate): string {
 /** The line: each stage of `chain` followed by its gates. Spec approval is counted by the app, and what it counts is the person's word. */
 export function factorySteps(chain: readonly FactoryNode[], gates: readonly FactoryGate[]): FactoryFlowStep[] {
     return factoryFlowItems(chain, gates).map((item): FactoryFlowStep => {
-        if (item.kind === "node") return { kind: "stage", key: item.key, id: item.id, name: chain.find((n) => n.id === item.id)?.stage.name ?? item.id };
+        if (item.kind === "node") {
+            const stage = chain.find((n) => n.id === item.id)?.stage;
+            const name = stage?.name ?? item.id;
+            return { kind: "stage", key: item.key, id: item.id, name, emoji: stageEmoji(stage?.id ?? item.id, name) };
+        }
         const gate = gates.find((g) => g.id === item.id)!;
         return { kind: gate.who === "person" || gate.id === "spec-approval" ? "person" : "check", key: item.key, id: item.id, name: factoryGateName(gate) };
     });
@@ -70,7 +77,22 @@ export function FactoryFlowLine(props: { steps: readonly FactoryFlowStep[]; draw
     return (
         <ol class="factory-flow__line" aria-label={t("factory.flow.label")}>
             <For each={props.steps}>
-                {(step) => <li class={`factory-flow__step factory-flow__step--${step.kind}`}>{props.draw ? props.draw(step) : factoryStepWords(step)}</li>}
+                {(step) => (
+                    <li class={`factory-flow__step factory-flow__step--${step.kind}`}>
+                        {props.draw ? (
+                            props.draw(step)
+                        ) : (
+                            <>
+                                <Show when={step.emoji}>
+                                    <span class="factory-flow__emoji" aria-hidden="true">
+                                        {step.emoji}
+                                    </span>
+                                </Show>
+                                <span>{factoryStepWords(step)}</span>
+                            </>
+                        )}
+                    </li>
+                )}
             </For>
         </ol>
     );
@@ -86,7 +108,7 @@ export function FactoryTemplateFlow(props: { id: string; stages: readonly { id: 
             .then((res) => setPreview(factoryPreview(res.template)))
             .catch(() => setFailed(true));
     });
-    const steps = (): FactoryFlowStep[] => preview()?.steps ?? props.stages.map((s) => ({ kind: "stage" as const, key: `node:${s.id}`, id: s.id, name: s.name }));
+    const steps = (): FactoryFlowStep[] => preview()?.steps ?? props.stages.map((s) => ({ kind: "stage" as const, key: `node:${s.id}`, id: s.id, name: s.name, emoji: stageEmoji(s.id, s.name) }));
     return (
         <div class="factory-flow">
             <FactoryFlowLine steps={steps()} />

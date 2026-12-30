@@ -481,7 +481,14 @@ fn reverse_one(state: &AppState, actor: &Actor, board: &Board, rec: &FactoryReco
 /// A factory's plan, which `factory.create` takes back as `plan`.
 pub(crate) fn export(state: &AppState, actor: &Actor, key: &str) -> Result<Value, Refused> {
     let (board, rec) = factory_of(state, actor, key)?;
-    let plan = Plan::from_board(&board.name, &set_of(&board), &rec);
+    let mut plan = Plan::from_board(&board.name, &set_of(&board), &rec);
+    // The seat and limits enforced, which a `wip` call changes without writing the record.
+    for stage in &mut plan.stages {
+        let Some(op) = state.work_store.factory_stage_get(&board.id, &stage.id).map_err(|e| Refused::new(e.to_string()))? else { continue };
+        let live = op.rules();
+        stage.seat = Some(live.seat).filter(|seat| !seat.is_empty());
+        (stage.wip, stage.age_limit_s, stage.enforce) = (live.wip, live.age_limit_s, live.enforce);
+    }
     Ok(json!({ "plan": plan, "board": { "id": board.id, "slug": board.slug, "name": board.name }, "rev": rec.rev }))
 }
 

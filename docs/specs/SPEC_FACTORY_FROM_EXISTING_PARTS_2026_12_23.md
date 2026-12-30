@@ -1,0 +1,92 @@
+# Spec: a Factory built from the Kanban and the Drone, that works like the Drone
+
+**Status:** active. Approved 2026-12-30; the pane already offers factories only, links to each board and asks before it runs (PR #11507 and earlier). §1 to §4 ship with this spec; §5 is decided and not built.
+Companion specs: `SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md` (pane and graph) and
+`SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` (templates, ledger, gates as data). Where they disagree with this
+one about how a person uses the pane, this one wins.
+
+## 0. Requirement
+
+1. Every factory has a Kanban board of its own: an ordinary board like any other. The factory links to it.
+2. The Factory pane holds no Kanban: nothing in it moves, holds or edits a task.
+3. The Factory **works like the Drone**: a person who knows one pane knows the other.
+4. The pane has two tabs, as the Drone has: **Factories** and **Work**.
+
+A factory is built from parts that already exist, the Kanban for tasks and the Drone for graphs and runs. When a factory
+needs something a part lacks, it is added to that part. A piece of work is a task on the factory's board and nothing else:
+there is no "factory run", no run table and no second copy of any work. The one thing saved for the pane is when each task
+was in which step (§4), which no existing record holds.
+
+## 1. Factories
+
+The pane opens on the cards: **My factories** (filter, and sort by last used or name), then **Templates** with a picture
+each, and Blank. A template shows its flow and asks before anything is made. With no factory, two sentences say what one is.
+
+One factory's page has a bar (All factories, the name, **Run**, **Save**, the board link) and three tabs:
+
+| Tab | Shows | Changes |
+|---|---|---|
+| Steps | The line of steps and checks, each step with the seat that works it | Click a step: who works on it, and the most tasks at once. Click a check: who lets work past it (you, an agent, or counted automatically where the Kanban can count it), which agent, and whether to ask again when the work changes |
+| When to run | The drones that add work to the board, with their triggers on or off | "Add when to run" makes a drone whose trigger files a task on the board. Nothing runs until it is saved |
+| History | The factory's ledger | Undo |
+
+The steps and checks are read with `factory.export` and saved with `factory.change`, as one change set that History can
+undo. A board that was not made as a factory has nothing to change and says so. Steps are named and ordered in the board's
+stage editor, so there is one editor for them.
+
+**Run** asks one free agent to make an agent for each empty seat and to start the waiting work. It asks before it sends,
+because it can start several agents. With no agent free it offers to open one.
+
+## 2. Work
+
+A row is one task on a factory's board, from filing to done. The tab reads it; it keeps nothing and changes nothing. It is
+not called "Runs": a factory is always running, and what moves through it is work.
+
+Filters: factory, asked by (you, agents, automatic), result, and a time range (24 hours, 7 days, 30 days, all). A row
+opens to its gates and its time in each step, with "Open task" and "Open factory". Drone's **Runs** stays what it is, one
+execution of a graph.
+
+## 3. Timeline
+
+The Work tab switches between **List** and **Timeline**. Timeline is one row for each task that has started: time across, a
+part for each step in that step's colour, stripes where it waited for a person, and a line for now. It draws what happened
+and what runs, never what comes. Tasks not started yet are counted under it and listed only in List. The same bar, with
+each part written out, is in a task's details on the Kanban and on the Work tab.
+
+Each step name among the factories has its own colour, up to eleven, with the steps that have run first; the colour of
+waiting is never used for a step. Past eleven they repeat, and the legend's names and the emoji in the bar tell them apart.
+
+## 4. The saved steps
+
+A card's step is worked out when it is read, and the task's history does not name it and is trimmed 30 days after the task
+ends. So each change of step, holder or "waits for a person" is saved as one row for the task, on every board:
+
+- written by the Kanban's 30-second loop for the tasks that changed, and by a read before it answers;
+- a task from before this is rebuilt from what its history still holds, a few hundred a loop, and marked as rebuilt;
+- kept until the task is deleted;
+- returned by `kanban.task`, and by `kanban.list` when asked for `steps` (then also finished tasks back to `finished_since`).
+
+**Not recorded**, and the pane says so: an agent waiting inside its own pane (a permission prompt, a sign-in), which shows as
+work. A step entered and left between two looks of the loop is recovered from the task's history. A rebuilt history cannot say when a task became
+specified.
+
+## 5. Decided, not built
+
+- **Adding a task to a factory's board starts work on it.** There is no Start button on a task. Today a filed task does not
+  wake an idle agent, so until this is built the work waits for an agent to claim it, or for Run.
+- **Kanban:** a task's gate marks in its drawer, and a stage's limit and hold on the board.
+- **Drone:** a link to the runs of one drone, and a run's task opening on its board.
+- **Factory MuxAPI:** `list` (so the pane stops asking each board's ledger which are factories) and `work` for agents, with
+  what §2 and §4 list.
+
+## 6. Existing factories and agents
+
+Nothing migrates. A factory stays a record on its board, existing ones work as they are, and the Factory MuxAPI keeps its
+calls. Retiring a factory still archives its board, reversibly.
+
+## 7. Non-goals
+
+- A Kanban of the Factory's own, or a second record of any work.
+- Moving a task between stages by itself.
+- A free-form factory canvas, or making a factory and a drone one object.
+- Migrating, deleting or hiding any existing task or board.

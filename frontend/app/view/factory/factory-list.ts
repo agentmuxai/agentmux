@@ -46,8 +46,8 @@ export interface Factories {
 
 /**
  * The factories and the one shown. Read when the pane opens, each time it comes back in front, when a board not among them is
- * asked for, and after a change made here; never while the pane is not in front. Nothing is read on the work queue's events:
- * the board list is large and the queue moves all the time, so a factory made elsewhere shows at the next of those moments.
+ * asked for, and after a change made here; never while the pane is not in front. This reads nothing on the work queue's events (the
+ * board list is large and the queue moves all the time); the pane asks for a throttled re-read on them while its cards show.
  */
 export function useFactories(saved: string | null, visible: () => boolean): Factories {
     const [list, setList] = createSignal<KanbanBoardInfo[] | null>(null);
