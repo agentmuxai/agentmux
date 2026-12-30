@@ -150,8 +150,9 @@ given its area: both are text other people wrote. A seat's instructions are at m
 the rules of the agent in the seat, changing them (or undoing a change to them) takes the right to set that agent's seat,
 as seating it did; seeing the board is not enough. The rules name the factory by its board's slug, not its name.
 
-When an agent loses a job's instructions while its conversation goes on, the note also says it no longer has that job.
-Rules that only leave it out don't: an agent that has already answered with the job may go on giving it.
+When an agent loses a job's instructions or its role while its conversation goes on, the note also says it no longer has
+that job, or is no longer that. Rules that only leave them out don't: an agent that has already answered with one may go
+on giving it. A renamed board is the same board: its slug changes in the rules, and no job is said to have ended.
 
 ### Only what is true where the agent runs
 
