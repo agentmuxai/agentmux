@@ -205,7 +205,8 @@ impl ContainerManager {
     }
 
     /// Removes `container` when the volume at its CLI folder is an empty stand-in (`shared_cli_lost`), so that both are
-    /// made again. Answers whether it did.
+    /// made again. Answers whether it did. Removed, not kept aside (`keep_aside`): a kept container would go on holding
+    /// the stand-in, and no harness has run from it.
     async fn discard_lost_cli(&self, container: &str, cli: &SharedCli, image: &str) -> Result<bool, String> {
         if self.cli_volume_of(container).await != Some(cli.volume_name()) {
             return Ok(false);
