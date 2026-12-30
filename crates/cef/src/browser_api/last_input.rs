@@ -37,9 +37,20 @@ fn note_at(map: &mut HashMap<String, Instant>, block_id: &str, now: Instant) {
     map.insert(block_id.to_string(), now);
 }
 
-/// When the person last used the pane's page; `None` when they have not since the host started.
-pub fn at(block_id: &str) -> Option<Instant> {
-    LAST_INPUT.lock().get(block_id).copied()
+/// When the person last drove each pane from its toolbar or menus. Kept apart from `LAST_INPUT`: the retake rule
+/// asks about the page only.
+static LAST_TOOLBAR: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+
+/// The person drove pane `block_id` from its address bar, buttons, menu or a mouse's side button.
+pub fn note_toolbar(block_id: &str) {
+    note_at(&mut LAST_TOOLBAR.lock(), block_id, Instant::now());
+}
+
+/// When the person last used the pane at all, its page or its toolbar; `None` when they have not since the host
+/// started.
+pub fn used_at(block_id: &str) -> Option<Instant> {
+    let page = LAST_INPUT.lock().get(block_id).copied();
+    page.max(LAST_TOOLBAR.lock().get(block_id).copied())
 }
 
 /// Seconds since the person last used the pane's page; `None` when they have not since the host started.

@@ -55,7 +55,7 @@ pub(crate) fn set_workdirs(any: HashMap<String, String>, after_agent: HashMap<St
 const AGENT_STARTED_WITHIN: Duration = Duration::from_secs(30);
 
 /// Whether a download that starts `now` follows the agent's own action: the agent acted lately, and the person
-/// has not used the page since.
+/// has not used the page or its toolbar since.
 fn follows_agent(agent: Option<Instant>, person: Option<Instant>, now: Instant) -> bool {
     agent.is_some_and(|a| now.saturating_duration_since(a) <= AGENT_STARTED_WITHIN && person.is_none_or(|p| p < a))
 }
@@ -266,7 +266,7 @@ fn workdir_of(state: &Arc<crate::state::AppState>, browser: Option<&Browser>, pa
     }
     let dir = dirs.after_agent.get(pane)?;
     let agent = browser.and_then(|b| crate::browser_pane::agent_input::last_act(b.identifier()));
-    let person = crate::browser_api::last_input::at(pane);
+    let person = crate::browser_api::last_input::used_at(pane);
     follows_agent(agent, person, Instant::now()).then(|| PathBuf::from(dir))
 }
 
@@ -383,6 +383,16 @@ mod tests {
         assert!(!follows_agent(Some(at(10)), Some(at(12)), at(13)), "the person's own click after the agent's");
         assert!(!follows_agent(None, Some(at(5)), at(6)), "no agent action at all");
         assert!(!follows_agent(Some(at(10)), None, at(10) + AGENT_STARTED_WITHIN + Duration::from_secs(1)), "long after");
+    }
+
+    #[test]
+    fn the_persons_toolbar_use_after_the_agents_action_keeps_the_dialog() {
+        use crate::browser_api::last_input;
+        let pane = uuid::Uuid::new_v4().to_string();
+        let agent = Instant::now();
+        last_input::note_toolbar(&pane);
+        assert!(!follows_agent(Some(agent), last_input::used_at(&pane), Instant::now()));
+        assert_eq!(last_input::idle_secs(&pane), None, "the retake rule still asks about the page only");
     }
 
     #[test]
