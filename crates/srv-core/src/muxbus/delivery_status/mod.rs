@@ -477,6 +477,7 @@ mod tests {
     /// read: noticing the unlock reads it again.
     #[test]
     fn an_unlock_reads_the_vault_key_again() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         start_unlocked();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};
@@ -514,6 +515,7 @@ mod tests {
 
     #[test]
     fn an_unlock_reads_again_what_was_left_out_for_want_of_the_vault_key() {
+        if crate::test_support::ran_in_own_process() { return; } // it forgets the Vault key, which every test here shares
         start_unlocked();
         use crate::backend::vault::seal;
         use crate::identity::linux_keyring::{fake, refuse_while_locked};

@@ -13,7 +13,8 @@ import { t } from "@/app/i18n/i18n";
 import { Rich } from "@/app/i18n/rich";
 import type { UseRequest } from "@/types/rpc/UseRequest";
 import { errorText } from "./vault-action";
-import { answeredInTime } from "@/app/util/press-answer";
+import { reasonText } from "@/app/util/error-code";
+import { answeredInTime, isNoAnswer } from "@/app/util/press-answer";
 import { CLIP, clip, clipMiddle, clock, hostShown, siteOf } from "./vault-clip";
 import { ImportLogin } from "./vault-import-login";
 import { CardTyped } from "./vault-use-card";
@@ -314,6 +315,12 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
     createEffect(() => {
         if (!vaultUses().some((x) => x.id === u.id)) done();
     });
+    // The "Save?" card's button reads "Don't save", so a lost press is named that. Nothing is saved by waiting.
+    const lostLine = (e: unknown) => {
+        if (!u.agent_typed) return denyLostLine(e, liveUse(u).goes_ahead);
+        const action = t("vault.use.typed.dontSave");
+        return isNoAnswer(e) ? t("countdown.noAnswer", { action }) : t("countdown.didNotGoThrough", { action, reason: reasonText(e) });
+    };
     const decide = async (decision: UseDecision) => {
         setBusy(true);
         setError(null);
@@ -332,7 +339,7 @@ export function createUseAnswer(u: UseRequest, done: () => void) {
                 done();
                 return;
             }
-            setError(decision === "deny" ? denyLostLine(e, liveUse(u).goes_ahead) : message);
+            setError(decision === "deny" ? lostLine(e) : message);
             setBusy(false);
         }
     };

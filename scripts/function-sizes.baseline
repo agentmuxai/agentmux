@@ -254,7 +254,7 @@
 141 frontend/app/view/agent/components/MyAgentsList.tsx::MyAgentsList
 128 frontend/app/view/agent/components/SeatRosterImport.tsx::SeatRosterImport
 108 frontend/app/view/agent/components/SlashCommandPicker.tsx::SlashCommandPicker
-203 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
+201 frontend/app/view/agent/components/agent-picker-launch.ts::createPickerLaunch
 120 frontend/app/view/agent/components/agent-picker-templates.ts::createTemplates
 249 frontend/app/view/agent/components/my-agents-list-data.ts::useMyAgentsData
 326 frontend/app/view/agent/components/shell-highlight/tokenize.ts::Scanner::scanListInner
@@ -273,7 +273,7 @@
 173 frontend/app/view/agent/hooks/useSubagentBackfillGate.ts::useSubagentBackfillGate
 185 frontend/app/view/agent/offline/offline-input.ts::createOfflineInput
 222 frontend/app/view/agent/parseHistoryLines.ts::HistoryParser::feed
-166 frontend/app/view/agent/quick-fork.ts::quickForkAgent
+164 frontend/app/view/agent/quick-fork.ts::quickForkAgent
 112 frontend/app/view/agent/shutdown/ShutdownPendingBanner.tsx::ShutdownPendingBanner
 114 frontend/app/view/agent/stream-parser.ts::ClaudeCodeStreamParser::eventToNode
 215 frontend/app/view/agent/useAgentStream.ts::useAgentStream

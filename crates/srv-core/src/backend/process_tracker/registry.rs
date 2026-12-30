@@ -1428,6 +1428,29 @@ mod tests {
         let _ = second.wait();
     }
 
+    /// `kill_tree` actually ends the job's processes: the child is gone well before its own
+    /// 30-second `ping` would end it, so a `kill_tree` that did nothing fails here.
+    #[test]
+    #[cfg(windows)]
+    fn kill_tree_ends_the_process_it_was_given() {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED};
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "ping -n 30 127.0.0.1 > nul"])
+            .creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED)
+            .spawn()
+            .expect("failed to spawn a disposable test child");
+        let tracker = super::super::windows::JobObjectTracker::new("test-kill-ends").unwrap();
+        tracker.assign_process(child.id()).unwrap();
+        agentmux_common::win32::resume_main_thread(child.id()).expect("resume child");
+        tracker.kill_tree();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < until, "the child was still running 10 s after kill_tree");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// The poller holds the registry weakly: once the last `Arc` is gone, its
     /// next tick ends the task instead of polling a registry nobody owns.
     #[tokio::test]

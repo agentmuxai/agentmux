@@ -17,42 +17,40 @@ fn req(source: Option<&str>, delivery_tier: Option<&str>) -> InjectionRequest {
     }
 }
 
+/// Whether tier 4 went on to look for a sign-in, the first thing it does with a message it may relay. With none, as here, every
+/// message ends in `None`, so the answer alone doesn't say that a guard stopped it.
+fn looks_for_a_sign_in(source: Option<&str>, delivery_tier: Option<&str>) -> bool {
+    let relayed = async { assert!(try_cloud_relay(&test_state(), &req(source, delivery_tier), "").await.is_none()) };
+    crate::test_support::captured_log(|| tokio::runtime::Runtime::new().unwrap().block_on(relayed)).contains("not logged in to muxbus")
+}
+
 /// **The loop guard.** A message that arrived over the cloud must never be
 /// pushed back to it: an agent unknown to every subscribed instance would
 /// otherwise bounce between the relay and each sidecar forever, re-queueing
 /// on every hop. `forward_hops` cannot catch this — the cloud delivers each
 /// message as a fresh inbound request with the count reset — so tier 4
 /// carries its own guard, and this is the test that pins it.
-#[tokio::test]
-async fn a_message_that_arrived_over_wan_is_never_re_relayed() {
-    let state = test_state();
-    let out = try_cloud_relay(&state, &req(Some("agent2"), Some("wan")), "").await;
-    assert!(out.is_none(), "a wan-delivered message must not re-enter tier 4");
+#[test]
+fn a_message_that_arrived_over_wan_is_never_re_relayed() {
+    assert!(!looks_for_a_sign_in(Some("agent2"), Some("wan")), "a wan-delivered message must not re-enter tier 4");
 }
 
 /// The cloud route derives the sender from `X-Agent-ID` and 400s without
 /// it, so a caller with no source agent (cron, an external bridge) has no
 /// tier 4 at all — better to skip than to burn a round trip on a request
 /// that cannot succeed.
-#[tokio::test]
-async fn a_caller_with_no_source_agent_has_no_tier_4() {
-    let state = test_state();
-    assert!(try_cloud_relay(&state, &req(None, Some("host")), "").await.is_none());
-    assert!(
-        try_cloud_relay(&state, &req(Some(""), Some("host")), "")
-            .await
-            .is_none(),
-        "an empty source_agent is as unusable as a missing one"
-    );
+#[test]
+fn a_caller_with_no_source_agent_has_no_tier_4() {
+    assert!(!looks_for_a_sign_in(None, Some("host")));
+    assert!(!looks_for_a_sign_in(Some(""), Some("host")), "an empty source_agent is as unusable as a missing one");
 }
 
 /// Host- and LAN-tier messages are eligible; with no muxbus credential
 /// present this still ends in `None`, but via token resolution rather than
 /// an early guard — i.e. these are not accidentally excluded.
-#[tokio::test]
-async fn host_and_lan_messages_are_eligible_but_need_a_credential() {
-    let state = test_state();
-    assert!(try_cloud_relay(&state, &req(Some("agent2"), Some("host")), "").await.is_none());
-    assert!(try_cloud_relay(&state, &req(Some("agent2"), Some("lan")), "").await.is_none());
-    assert!(try_cloud_relay(&state, &req(Some("agent2"), None), "").await.is_none());
+#[test]
+fn host_and_lan_messages_are_eligible_but_need_a_credential() {
+    for tier in [Some("host"), Some("lan"), None] {
+        assert!(looks_for_a_sign_in(Some("agent2"), tier), "{tier:?}");
+    }
 }
