@@ -133,6 +133,26 @@ describe("StreamFlushQueue.flushNow", () => {
         });
     });
 
+    // The sender's copy of a held message arrives when it is delivered, long after its turn: the pane showed "Working…"
+    // with no turn running, and the next typed message stayed queued.
+    it("a row AgentMux writes on its own never starts Working; a message to this agent does", () => {
+        const startsWork = (node: object, phase: string) => {
+            const { model, dispatched } = makeModel();
+            model.state = { turnPhase: { kind: phase } };
+            const q = createStreamFlushQueue(model);
+            q.pushNewNode({ id: "n1", ...node } as DocumentNode);
+            q.flushNow();
+            return dispatched.find((d) => d.command.type === "StreamFlushObserved")!.command.turnRelevant;
+        };
+
+        for (const phase of ["Idle", "Disconnected", "Done"]) {
+            expect(startsWork({ type: "jekt_message", direction: "outgoing" }, phase), `sent copy, ${phase}`).toBe(false);
+            expect(startsWork({ type: "session_outcome", outcome: "fresh" }, phase), `resume line, ${phase}`).toBe(false);
+            expect(startsWork({ type: "context_delivery" }, phase), `memory card, ${phase}`).toBe(false);
+            expect(startsWork({ type: "jekt_message", direction: "incoming" }, phase), `jekt received, ${phase}`).toBe(true);
+        }
+    });
+
     it("lists the new nodes queued until they are flushed", () => {
         const { model } = makeModel();
         const q = createStreamFlushQueue(model);
