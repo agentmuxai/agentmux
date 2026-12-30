@@ -73,6 +73,18 @@ async fn a_note_and_a_disk_copy_count_as_written_only_once_the_app_server_has_th
 
 #[test]
 fn the_persons_stop_ends_the_message_of_the_turn_and_not_one_waiting_behind_it() {
+    stop_ends_only_the_turns_message(|c| c.send_input(BlockInputUnion::signal("SIGINT"), None).unwrap());
+}
+
+#[test]
+fn stopping_the_agent_ends_the_message_of_the_turn_and_not_one_waiting_behind_it() {
+    stop_ends_only_the_turns_message(|c| {
+        c.end_turn_for_stop();
+        c.stop(true, STATUS_DONE).unwrap();
+    });
+}
+
+fn stop_ends_only_the_turns_message(stop: impl Fn(&AppServerController)) {
     use crate::backend::reactive::queued_copy::{CopyTicket, QueuedCopy, QueuedEnd, Undelivered};
     let controller = AppServerController::new("blk-app-server-stop".to_string(), None, None, None, None);
     let message = |text: &str| -> (QueuedMessage, CopyTicket) {
@@ -86,7 +98,7 @@ fn the_persons_stop_ends_the_message_of_the_turn_and_not_one_waiting_behind_it()
     controller.turn_takes(&running);
     controller.turn_takes(&refused);
     controller.turn_left(&refused);
-    controller.send_input(BlockInputUnion::signal("SIGINT"), None).unwrap();
+    stop(&controller);
     drop((running, refused));
     assert_eq!(stopped.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)));
     assert_eq!(waits.end(), Some(QueuedEnd::TryFailed), "not the stopped turn's");

@@ -354,6 +354,10 @@ pub trait Controller: Send + Sync {
     /// `graceful` waits for process to exit; `new_status` is the target state.
     fn stop(&self, graceful: bool, new_status: &str) -> Result<(), String>;
 
+    /// Somebody is stopping the agent: what the turn in flight was started with is not to be started again. Called before
+    /// [`Self::stop`]. Not for a stop AgentMux makes by itself, a replace or a close.
+    fn end_turn_for_stop(&self) {}
+
     /// Stop this controller because it's being REPLACED by a new one for
     /// the same block (session restart / resync's `needs_replace` path),
     /// NOT because the block itself is being closed. Must terminate this

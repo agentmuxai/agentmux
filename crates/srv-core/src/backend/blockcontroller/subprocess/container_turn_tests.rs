@@ -348,6 +348,23 @@ async fn a_held_message_queued_behind_a_turn_says_written_only_when_its_own_turn
 
 #[tokio::test]
 async fn a_message_whose_turn_the_person_stopped_before_its_cli_ran_is_never_run() {
+    stopped_before_its_cli_ran(|ctrl| {
+        ctrl.send_input(crate::backend::blockcontroller::BlockInputUnion::signal("SIGINT"), None).expect("the stop is accepted");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_message_whose_agent_was_stopped_before_its_cli_ran_is_never_run() {
+    stopped_before_its_cli_ran(|ctrl| {
+        ctrl.end_turn_for_stop();
+        ctrl.stop(false, crate::backend::blockcontroller::STATUS_DONE).expect("the stop is accepted");
+    })
+    .await;
+}
+
+/// `stop` ends a container turn that is still being prepared for another sender's message.
+async fn stopped_before_its_cli_ran(stop: impl Fn(&SubprocessController)) {
     use crate::backend::message_origin::{MessageOrigin, RecordOrigin};
     use crate::backend::reactive::queued_copy::{QueuedCopy, QueuedEnd, Undelivered};
     let fake = FakeDocker::start().await;
@@ -363,7 +380,7 @@ async fn a_message_whose_turn_the_person_stopped_before_its_cli_ran_is_never_run
     ctrl.spawn_container_turn(cm.clone(), name.clone(), cli(), kept).unwrap();
     wait_for("the turn to begin", || ctrl.inner.lock().unwrap().kill_tx.is_some()).await;
 
-    ctrl.send_input(crate::backend::blockcontroller::BlockInputUnion::signal("SIGINT"), None).expect("the stop is accepted");
+    stop(&ctrl);
     assert_eq!(ticket.end(), Some(QueuedEnd::Undelivered(Undelivered::Stopped)), "said before the kill");
     wait_done(&ctrl).await;
 

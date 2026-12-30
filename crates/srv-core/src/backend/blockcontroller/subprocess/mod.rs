@@ -689,6 +689,10 @@ impl Controller for SubprocessController {
         Ok(())
     }
 
+    fn end_turn_for_stop(&self) {
+        self.end_the_turns_copy();
+    }
+
     /// A replace is not a user's stop: what was queued behind the turn goes to the replacement to run, not into
     /// `held_after_stop` (replace.rs).
     fn stop_for_replace(&self, new_status: &str) -> Result<(), String> {

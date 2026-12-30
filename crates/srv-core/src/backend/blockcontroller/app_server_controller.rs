@@ -659,6 +659,10 @@ impl Controller for AppServerController {
         Ok(())
     }
 
+    fn end_turn_for_stop(&self) {
+        self.end_the_turns_copies();
+    }
+
     fn take_waiting_typed(&self) -> Vec<String> {
         use crate::backend::blockcontroller::waiting_typed::{take_from, typed_words};
         let mut words = Vec::new();
