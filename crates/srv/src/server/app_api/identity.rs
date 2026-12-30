@@ -404,6 +404,8 @@ fn announce_account(state: &AppState, agent_id: &str, account_id: &str, valid: b
         // Saving a new key value on an account lifts the refused sign-in of the panes on that account,
         // without telling them they are signed in until a check or turn proves it.
         crate::server::account_episodes::clear_signed_out(&state.mstore, &state.identity_store, &state.event_bus, account_id);
+        // An agent start-up left stopped for the refused sign-in has no process to try the new key with.
+        crate::server::restart_resume::sign_in_returned(state);
     }
 
     // The subagent watcher can have resolved this agent's config dir before this binding landed and keep
@@ -799,6 +801,56 @@ mod handler_tests {
         let state = state_with_agent("idagent");
         let result = identity_self_unlink(&state, &caller("idagent"), IdentitySelfUnlinkReq { agent_id: "idagent".into(), provider: "claude".into() }).unwrap();
         assert!(!result.unlinked);
+    }
+}
+
+#[cfg(test)]
+mod announce_tests {
+    use super::*;
+    use crate::backend::agent_state::RUN_ACCOUNT_META_KEY;
+    use crate::backend::blockcontroller;
+    use crate::backend::storage::identities::SecretRef;
+    use crate::sagas::park_agents_tests::{seed_agent_block, seed_workspace};
+    use crate::server::tests::test_state;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_key_saved_without_a_check_starts_an_agent_left_signed_out_at_start_up() {
+        let state = test_state();
+        let (_ws, tabs) = seed_workspace(&state, 1).await;
+        state
+            .id_store
+            .identity_upsert(&IdentityAccount {
+                id: "key-back".into(),
+                name: "key-back".into(),
+                provider: "claude".into(),
+                kind: "api_key".into(),
+                display_name: String::new(),
+                secret_ref: SecretRef::Env { env_var: "KEY".into() },
+                context: json!({}),
+                status: "unknown".into(),
+                created_at: 0,
+                updated_at: 0,
+            })
+            .unwrap();
+        let block = seed_agent_block(&state, &tabs[0], "ag-new-key").await;
+        let meta = json!({
+            RUN_ACCOUNT_META_KEY: "key-back",
+            "agent:last_failure": { "code": "auth", "title": "Login expired", "detail": "d", "retryable": false },
+        });
+        let meta: crate::backend::obj::MetaMapType = serde_json::from_value(meta).unwrap();
+        crate::server::service::update_object_meta(&state.mstore, &format!("block:{block}"), &meta).unwrap();
+        assert_eq!(crate::server::controller_backstop::run_once(&state).await, 0, "a turn would only fail");
+
+        announce_account(&state, "ag-new-key", "key-back", false);
+
+        for _ in 0..100 {
+            if blockcontroller::get_controller(&block).is_some() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert!(blockcontroller::get_controller(&block).is_some(), "it starts by itself");
+        blockcontroller::delete_controller(&block);
     }
 }
 

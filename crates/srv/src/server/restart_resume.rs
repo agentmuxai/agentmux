@@ -16,8 +16,9 @@
 //! stops at the cap instead of making room (`start_agent_without_eviction`), so a long list does not stop the
 //! agents it just resumed. Left stopped, and started by their first message or by being opened: an agent
 //! with no session to resume (it starts lazily anyway), one the user stopped, one that was idle past its
-//! window, one signed out, and one a terminal view starts. One out of quota is left stopped until its limit
-//! is over, and started then ([`start_after_limit`]).
+//! window, and one a terminal view starts. One whose account is signed out or out of quota is left stopped
+//! and remembered: it is started when that sign-in works again ([`sign_in_returned`]) or the limit is over
+//! ([`start_after_limit`]).
 
 use std::collections::HashSet;
 use std::path::Path;
