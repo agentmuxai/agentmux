@@ -513,6 +513,22 @@ pub(super) fn owed_receipt(req: &InjectionRequest) -> Option<Owed> {
     Owed::of(req)
 }
 
+/// A message came after its deadline: its sender gets the receipt it is owed for how the message stands here, which is `expired`
+/// unless another copy of it was taken. `false` when there is none to send, or how it stands can't be read.
+pub(super) fn tell_late(owed: Option<Owed>) -> bool {
+    let Some(owed) = owed else { return false };
+    match crate::backend::jekt_dedup::came_late(&owed, now_unix_secs()) {
+        Ok((state, reason)) => {
+            owed.transmit(state, reason);
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "cloud_subscriber: a message came late, and whether a copy of it was taken can't be read; its claim goes back");
+            false
+        }
+    }
+}
+
 /// The message was delivered to its agent: send its sender the `delivered` receipt. Quiet when it can't be made; it never fails
 /// the delivery.
 pub(super) fn send_delivered(owed: Option<Owed>) {

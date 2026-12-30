@@ -259,9 +259,9 @@ pub(super) async fn claim_and_deliver(
     AgentSyncOutcome::Ok
 }
 
-/// A claimed message whose sender's deadline has passed is not delivered. Its sender is told with the receipt it asked for; with
-/// none to send, the claim goes back, and the relay ends the message. The pair is the relay's time of the claim, and when it was
-/// answered here. Whether `req` was one.
+/// A claimed message whose sender's deadline has passed is not delivered. Its sender is told ([`steps::tell_late`]); with nothing to
+/// send, the claim goes back, and the relay ends the message. The pair is the relay's time of the claim, and when it was answered
+/// here. Whether `req` was one.
 #[allow(clippy::too_many_arguments)]
 async fn ended_past_deadline(
     hooks: &dyn crate::muxbus::server_hooks::ServerHooks,
@@ -280,9 +280,8 @@ async fn ended_past_deadline(
     tracing::info!(injection_id = %inj.id, agent_id = %agent_id, "cloud_subscriber: the sender's deadline has passed; not delivered");
     note_flow(req, MessageFlowOutcome::Refused);
     hooks.settle_files(req, false);
-    match steps::owed_receipt(req) {
-        Some(owed) => owed.send(crate::backend::jekt_receipts::State::Expired),
-        None => release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await,
+    if !steps::tell_late(steps::owed_receipt(req)) {
+        release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
     }
     true
 }
@@ -381,9 +380,8 @@ async fn prepare(
             // envelope never opened, so there is no opened `due` (msg, hash, digest) to sign over.
             // One that only came too late is genuine: its sender is told so, or the relay ends it.
             let expired = why == jekt_core::Refusal::Expired;
-            if let Some(owed) = expired.then(|| steps::owed_when_expired(inj, agent_id, &checked)).flatten() {
-                owed.send(crate::backend::jekt_receipts::State::Expired);
-            } else if expired || transient_refusal(code) {
+            let told = expired && steps::tell_late(steps::owed_when_expired(inj, agent_id, &checked));
+            if !told && (expired || transient_refusal(code)) {
                 release(base, http, agent_token, agent_id, &inj.id, delivered_at, mstore).await;
             }
             return None;
