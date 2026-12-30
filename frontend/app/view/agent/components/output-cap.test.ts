@@ -11,7 +11,7 @@ import {
     MAX_TOOL_OUTPUT_CHARS,
     MAX_TOOL_OUTPUT_LINES,
 } from "./output-cap";
-import { chunksDoc } from "../preview-text/docs";
+import { chunksDoc, createChunkWindow } from "../preview-text/docs";
 
 function chunk(content: string, kind: string = "stdout") {
     return { kind, content };
@@ -414,5 +414,22 @@ describe("lines that end with a carriage return", () => {
         expect(collapseSpinnerChunks(chunks)).toEqual({ display: chunks, spinnerSlot: null });
         expect(chunksDoc(chunks).lines.map((l) => l.text)).toEqual(["total 8", " 45%", " 46%", "done"]);
         expect(chunksDoc([{ kind: "stdout", content: "99%\r" }]).lines.map((l) => l.text)).toEqual(["99%"]);
+    });
+});
+
+describe("a progress line redrawn while the other stream writes", () => {
+    it("is replaced, though its earlier frame is no longer the one just before", () => {
+        const out = (content: string) => ({ kind: "stdout", content });
+        const err = (content: string) => ({ kind: "stderr", content });
+        const chunks = [out("\r10%"), err("warning one\n"), out("\r20%"), err("warning two\n"), out("\r100%\n")];
+        const collapse = createSpinnerCollapser<(typeof chunks)[number]>();
+        const window = createChunkWindow();
+        for (let i = 1; i <= chunks.length; i++) {
+            const live = collapse(chunks.slice(0, i));
+            expect(live).toEqual(collapseSpinnerChunks(chunks.slice(0, i)));
+            // The count behind "N hidden lines" follows a line that was taken out.
+            expect(window(live.display, () => false).total).toBe(chunksDoc(live.display).lines.length);
+        }
+        expect(chunksDoc(collapse(chunks).display).lines.map((l) => l.text)).toEqual(["warning one", "warning two", "100%"]);
     });
 });
