@@ -539,6 +539,23 @@ async fn a_held_message_is_not_to_be_sent_again_when_its_relay_copy_runs_out() {
     assert_eq!(told["state"], "held", "{told}");
 }
 
+/// A sender may name its message itself, also with the ending a second relay copy gets.
+#[tokio::test]
+async fn a_held_message_whose_own_id_ends_like_a_second_copy_is_found() {
+    use crate::muxbus::relay_watch;
+    let state = test_state();
+    let _wan = may_send_to_test_peers(&state);
+    listed("Pheldsuffix", "gonehost");
+    state.lan_discovery.seed_peers_for_test(vec![polled_just_now("gonehost", &nothing_there())]);
+    relay_watch::seed_for_test("tester", "pheldsuffix", "inj-held-suffix", Some("req-try-again"));
+    let (req, _) = request("Pheldsuffix", "req-try-again");
+    let answer = crate::server::reactive::deliver(&state, ReactiveAuthVia::FullAuthKey, "", req).await;
+    assert_eq!(answer["held"], serde_json::json!(true), "{answer}");
+    relay_watch::end_for_test("inj-held-suffix");
+    let told = crate::server::app_api::message_receipt::answer_for(&state.mstore, "tester", "inj-held-suffix").ok().unwrap();
+    assert_eq!(told["state"], "held", "{told}");
+}
+
 #[test]
 fn the_lan_copy_takes_the_id_of_a_second_relay_copy_still_waiting() {
     let (req, _) = request("Plansecond", "req-lan-second");
@@ -822,4 +839,81 @@ fn a_busy_peer_does_not_use_up_the_hold() {
     assert_eq!(after_refusal(&serde_json::json!({ "success": false, "refused": true, "refused_reason": "not_paired" })), Sent::Refused);
     assert_eq!(after_refusal(&serde_json::json!({ "success": false, "error": "no" })), Sent::Refused);
     assert_eq!(after_refusal(&serde_json::json!({ "success": false, "held": true })), Sent::Gone);
+}
+
+#[tokio::test]
+async fn a_message_only_a_resend_delivered_is_copied_into_its_senders_pane_once() {
+    use crate::backend::jekt_receipts;
+    let state = test_state();
+    let now = agentmux_common::time::now_secs();
+    let msg = "req-resend-copy";
+    jekt_receipts::record(msg, "hash-1", "copysender", "pcopy", None, now);
+    jekt_receipts::put_in_outbox(msg, now + 300, true, 0);
+    let (mut req, resp) = request("Pcopy", msg);
+    req.source_agent = Some("copysender".into());
+    let kept = crate::backend::jekt_outbox::Row {
+        state: jekt_receipts::to_keep(msg).unwrap(),
+        request: serde_json::to_string(&req).unwrap(),
+        caller_uid: String::new(),
+        pin_expires: None,
+        pin_reply_by: None,
+        pin_quote: None,
+        pin_seq: None,
+        pin_chain: None,
+        pin_action: None,
+        told: false,
+        tell: None,
+    };
+    state.mstore.jekt_outbox_put(msg, None, None, &serde_json::to_string(&kept).unwrap(), now).unwrap();
+    still_waiting(&state, &req, &resp, now + 300).await;
+    let block = "copy-sender-block";
+    state.reactive_handler.register_agent("copysender", block, None).unwrap();
+    let pane = || {
+        let stored = state.filestore.read_file(block, crate::backend::agent_session::OUTPUT_FILE).ok().flatten().unwrap_or_default();
+        String::from_utf8_lossy(&stored).matches("are you there?").count()
+    };
+    replay_pass(&state).await;
+    assert_eq!(pane(), 0, "not there yet");
+    // What a resend's answer does: the message is settled, and nothing writes a pane copy for a resend.
+    assert!(jekt_receipts::delivered_here(msg, now));
+    replay_pass(&state).await;
+    replay_pass(&state).await;
+    assert_eq!(pane(), 1);
+}
+
+#[tokio::test]
+async fn a_held_message_whose_relay_copy_arrived_does_not_expire() {
+    use crate::backend::jekt_receipts;
+    let state = test_state();
+    listed("Pgotthere", "farbox");
+    let (req, resp) = request("Pgotthere", "req-got-there");
+    hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    let now = agentmux_common::time::now_secs();
+    jekt_receipts::record("req-got-there", "hash-1", "tester", "pgotthere", None, now);
+    assert!(jekt_receipts::delivered_here("req-got-there", now));
+    crate::server::jekt_held::drop_expired(&state, agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000).await;
+    assert!(state.mstore.jekt_held_for_target("peer:pgotthere", 10).unwrap().is_empty());
+    let ended = state.mstore.jekt_peer_message("tester", "req-got-there").unwrap().map(|m| m.1);
+    assert_eq!(ended.as_deref(), Some("delivered"));
+}
+
+#[tokio::test]
+async fn a_relay_that_does_not_answer_about_one_message_does_not_hold_up_the_sweep() {
+    let state = test_state();
+    listed("Pnoanswer", "farbox");
+    listed("Panswered", "farbox");
+    for (to, id) in [("Pnoanswer", "req-no-answer"), ("Panswered", "req-answered")] {
+        let (req, resp) = request(to, id);
+        hold_for_down_peer(&state, ReactiveAuthVia::FullAuthKey, &req, &resp, "").await.unwrap();
+    }
+    let later = agentmux_common::time::now_ms() + 3 * 24 * 60 * 60 * 1000;
+    let sweep = settle_spent_asking(&state, later, std::time::Duration::from_millis(500), |row| async move {
+        if row.request_id == "req-no-answer" {
+            std::future::pending::<()>().await;
+        }
+        UsedKey::Gone
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(30), sweep).await.expect("the sweep goes on without the answer");
+    assert!(state.mstore.jekt_held_for_target("peer:panswered", 10).unwrap().is_empty());
+    assert_eq!(state.mstore.jekt_held_for_target("peer:pnoanswer", 10).unwrap().len(), 1);
 }

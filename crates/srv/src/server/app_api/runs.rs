@@ -146,7 +146,11 @@ pub(crate) fn ended_pending(run: &JobRun) -> Option<&'static str> {
     if run.state != state::PENDING || run.ended_at_ms.is_none() {
         return None;
     }
-    Some(if run.reason == reason::EXPIRED { "missed" } else { "skipped" })
+    Some(match run.reason.as_str() {
+        reason::EXPIRED => "missed",
+        reason::PASSED_ON => "passed_on",
+        _ => "skipped",
+    })
 }
 
 fn result_of(run: &JobRun, drone_run: Option<&crate::drone::types::DroneRun>) -> String {

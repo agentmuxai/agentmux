@@ -264,23 +264,42 @@ async fn await_arrival(state: &AppState, req: &InjectionRequest, resp: &Injectio
     }
 }
 
-/// What the outbox has settled of the messages whose arrival is awaited.
+/// What the outbox has settled of the messages whose arrival is awaited. One that arrived gets its sender's pane copy here,
+/// whether a resend's answer or a receipt said so: nothing was written when it was first sent, and a resend writes none.
 async fn note_arrivals(state: &AppState) {
     use crate::backend::jekt_receipts::{state_of, State};
     let mstore = state.mstore.clone();
-    let _ = tokio::task::spawn_blocking(move || {
+    let landed = tokio::task::spawn_blocking(move || {
+        let mut landed = Vec::new();
         for id in mstore.jekt_peer_ends_awaited().unwrap_or_default() {
             let arrived = match state_of(&id).map(|kept| kept.state) {
                 Some(State::Delivered) => true,
                 Some(state) if state.is_terminal() => false,
                 _ => continue,
             };
-            if let Err(e) = mstore.jekt_peer_end_awaited_over(&id, arrived, agentmux_common::time::now_ms()) {
-                tracing::warn!(error = %e, "peer jekt: how a message being sent again ended was not kept");
+            match mstore.jekt_peer_end_awaited_over(&id, arrived, agentmux_common::time::now_ms()) {
+                Ok(()) if arrived => landed.push(id),
+                Ok(()) => {}
+                Err(e) => tracing::warn!(error = %e, "peer jekt: how a message being sent again ended was not kept"),
             }
         }
+        landed
     })
-    .await;
+    .await
+    .unwrap_or_default();
+    for id in landed {
+        copy_to_sender(state, &id);
+    }
+}
+
+/// The sender's pane copy of the message `id`, from the words its outbox row keeps.
+fn copy_to_sender(state: &AppState, id: &str) {
+    let row = state.mstore.jekt_outbox_get(id).ok().flatten().and_then(|json| serde_json::from_str::<crate::backend::jekt_outbox::Row>(&json).ok());
+    let Some(req) = row.and_then(|row| serde_json::from_str::<InjectionRequest>(&row.request).ok()) else { return };
+    let trust = EchoTrust { delivery_tier: "lan", sig_verified: None, reagent_verified: None, lan_verified: req.lan_verified, channel_verified: req.channel_verified, person: None };
+    // As for a relay copy: what the receiver made of it is not known here.
+    let priority = req.priority.as_deref().unwrap_or("normal");
+    echo_jekt_to_sender_with_files(state, req.source_agent.as_deref(), &req.target_agent, &req.message, id, None, None, trust, priority, req.files_delivery.as_ref());
 }
 
 /// [`still_being_sent`], for a sender that is about to be told so: it is then told when the message arrives.
@@ -404,7 +423,7 @@ fn spent(row: &HeldJekt, now_ms: i64) -> bool {
 /// asking where its agent is or sending the ones before it. The peer that receives it cannot tell.
 async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String)>) -> Sent {
     if spent(row, agentmux_common::time::now_ms()) {
-        return Sent::Expired;
+        return if relay_copies(row).await == UsedKey::Gone { Sent::Delivered } else { Sent::Expired };
     }
     match lan {
         // A copy may have gone to the relay when this one was held: sending this one after that one arrived gives it twice.
@@ -414,6 +433,50 @@ async fn send_row(state: &AppState, row: &HeldJekt, lan: &Option<(String, String
             UsedKey::Later | UsedKey::SendAnew => send_over_lan(state, row, url, auth_key).await,
         },
         None => send_over_relay(state, row).await,
+    }
+}
+
+/// Longest the sweep waits for the relay to say what arrived: delivery of held messages to local agents waits behind it.
+const SPENT_CHECK_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// A held message of a peer's agent whose time ran out, and whose relay copy arrived, ends `delivered`: run before the sweep,
+/// which would tell its sender `expired`.
+pub(crate) async fn settle_spent_that_arrived(state: &AppState, now_ms: i64) {
+    settle_spent_asking(state, now_ms, SPENT_CHECK_LIMIT, |row| async move { relay_copies(&row).await }).await
+}
+
+/// [`settle_spent_that_arrived`] with the question put by `ask`. All are asked at once, so one with no answer holds back
+/// none of the others; what has no answer within `limit` is left to the sweep.
+async fn settle_spent_asking<F>(state: &AppState, now_ms: i64, limit: std::time::Duration, ask: impl Fn(HeldJekt) -> F)
+where
+    F: std::future::Future<Output = UsedKey> + Send + 'static,
+{
+    let mstore = state.mstore.clone();
+    let rows = tokio::task::spawn_blocking(move || {
+        mstore
+            .jekt_held_targets()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|key| key.starts_with(PEER_KEY_PREFIX) && !key.starts_with(person_send::KEY_PREFIX))
+            .flat_map(|key| mstore.jekt_held_for_target(&key, 1000).unwrap_or_default())
+            .filter(|row| spent(row, now_ms))
+            .collect::<Vec<HeldJekt>>()
+    })
+    .await
+    .unwrap_or_default();
+    let mut asked = tokio::task::JoinSet::new();
+    for row in rows {
+        let answer = ask(row.clone());
+        asked.spawn(async move { (row, answer.await) });
+    }
+    let until = tokio::time::Instant::now() + limit;
+    loop {
+        match tokio::time::timeout_at(until, asked.join_next()).await {
+            Ok(Some(Ok((row, UsedKey::Gone)))) => settle(state, &row, Sent::Delivered).await,
+            Ok(Some(_)) => {}
+            Ok(None) => return,
+            Err(_) => return tracing::warn!("peer jekt: no answer in time on whether messages whose hold ran out had arrived"),
+        }
     }
 }
 

@@ -152,8 +152,8 @@ env PATH="$STUB_BIN:$PATH" IN_QUEUE=true CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP
 if grep -q 'CARGO_BUILD_JOBS=1$' <<< "$(grep -E -- '--profile queue' "$log")"; then ok "the queue lane's last build runs with one job"; else bad "the queue lane's last build runs with one job" "$(cat "$log")"; fi
 if grep -q 'CARGO_BUILD_JOBS=2$' <<< "$(grep -E -- '--no-run .*--bin agentmux-srv:' "$log")"; then ok "the server layer's build before it keeps the attempt's jobs"; else bad "the server layer's build before it keeps the attempt's jobs" "$(cat "$log")"; fi
 rm -f "$log"
-env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt 1 > /dev/null 2>&1
-if ! grep -q 'CARGO_BUILD_JOBS=2' "$log" && grep -q 'CARGO_BUILD_JOBS=1' "$log"; then ok "the retry builds everything with one job"; else bad "the retry builds everything with one job" "$(cat "$log")"; fi
+env PATH="$STUB_BIN:$PATH" IN_QUEUE="" CI_FINAL_JOBS=4 CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/final.trace" bash "$SCRIPT" --attempt 1 > /dev/null 2>&1
+if ! grep -q 'CARGO_BUILD_JOBS=[24]' "$log" && grep -q 'CARGO_BUILD_JOBS=1' "$log"; then ok "the retry builds everything with one job"; else bad "the retry builds everything with one job" "$(cat "$log")"; fi
 
 echo "the build order"
 # cargo builds a dependency with the features of every package named in a call. A build that names fewer packages than
@@ -212,14 +212,16 @@ if grep -q '^cargo check --tests' "$TMP/half-server.log"; then ok "the server le
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=true CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/half-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "an unknown half fails the step" || bad "an unknown half fails the step"
 workflow="$HERE/../.github/workflows/ci-pr.yml"
-if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F 'half: [server, core]' "$workflow"; then ok "the workflow runs both halves"; else bad "the workflow runs both halves"; fi
+if grep -q -F 'CI_QUEUE_HALF: ${{ matrix.half }}' "$workflow" && grep -q -F '["server", "integration", "core"]' "$workflow"; then ok "the workflow runs every leg"; else bad "the workflow runs every leg"; fi
 
-echo "a pull request's two legs"
-# With no half named: cargo's default targets. A half names its own, in every call, and the two share none.
-for half in all server core; do
+echo "a pull request's three legs"
+# With no half named: cargo's default targets. A half names its own, in every call, and the legs share none.
+for half in all server integration core; do
+    runs=3
     case "$half" in
         all) want="" ;;
-        server) want="--bins --test * --examples" ;;
+        server) want="--bins --examples" ;;
+        integration) want="--test *"; runs=2 ;;
         core) want="--lib" ;;
     esac
     log="$TMP/pr-$half.log"
@@ -227,16 +229,22 @@ for half in all server core; do
     env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=$half CI_BINDINGS_CHECK=/dev/null CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
     got=$(grep '^cargo nextest run' "$log" | sed -E 's/^cargo nextest run( --no-run)? --profile ci//; s/ -p [^ ]+//g; s/ -E .*//; s/^ //' | sort -u)
     calls=$(grep -c '^cargo nextest run' "$log")
-    [ "$calls" -eq 3 ] && [ "$got" = "$want" ] && ok "pull request, $half: its targets, in the build and both runs" || bad "pull request, $half: its targets" "$calls calls: $(cat "$log")"
-    # Only the libraries' leg builds the wrapper on its own: the others build it with its integration tests.
-    want=0
-    [ "$half" = core ] && want=1
-    [ "$(grep -c '^cargo build .*--bin agentmux-bashwrap' "$log")" -eq "$want" ] && ok "pull request, $half: $want build of the wrapper" || bad "pull request, $half: the wrapper's build" "$(cat "$log")"
+    [ "$calls" -eq "$runs" ] && [ "$got" = "$want" ] && ok "pull request, $half: its targets, in the build and the runs" || bad "pull request, $half: its targets" "$calls calls: $(cat "$log")"
 done
 env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=both CI_BUILD_LOG="$TMP/pr-bad.log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
 [ $? -eq 2 ] && ok "pull request: an unknown half fails the step" || bad "pull request: an unknown half fails the step"
-# The step that must run on exactly one of the two legs.
-grep -q -F "matrix.half == 'core'" <<< "$(grep -A1 -F -- "- name: cargo test --doc (CEF-free crates)" "$workflow")" && ok "the doctests are on the core leg alone" || bad "the doctests are on the core leg alone"
+# The tests and doctests that run in jobs of their own still stop a merge when they fail.
+needs=$(grep -E '^    needs: \[changes, docs, docs-index' "$workflow")
+grep -q "rust-linux-tests" <<< "$needs" && grep -q "rust-doctests" <<< "$needs" && ok "the test and doctest jobs are required" || bad "the test and doctest jobs are required" "$needs"
+
+log="$TMP/archive.log"
+rm -f "$log"
+env PATH="$ARGS_BIN:$PATH" IN_QUEUE=false CI_QUEUE_HALF=server CI_PHASE=archive CI_ARCHIVE_FILE="$TMP/a.tar.zst" CI_BINDINGS_CHECK=/dev/null CI_BUILD_LOG="$log" CI_TRACE_FILE="$TMP/order.trace" bash "$SCRIPT" --attempt > /dev/null 2>&1
+order=$(grep '^cargo ' "$log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
+case "$order" in
+    "cargo nextest run --profile ci --bins --examples -E test(export_bindings)|cargo nextest archive --bins --examples --archive-file $TMP/a.tar.zst|") ok "the archive phase makes the types and packs the tests, without building or running them again" ;;
+    *) bad "the archive phase makes the types and packs the tests" "$order" ;;
+esac
 
 echo "the generated RPC types (said before the tests, not an hour later)"
 order=$(grep -E '^(cargo nextest run|bindings-check)' "$TMP/order-pr.log" | sed -E 's/ -p [^ ]+//g' | tr '\n' '|')
@@ -307,7 +315,7 @@ phased test "$TMP/two" 'echo tested >> "$CI_BUILD_LOG"'
 grep -q "sample from the build" "$TMP/two/trace" && grep -q "phase. test" "$TMP/two/trace" && ok "and its trace, marked" || bad "and its trace, marked" "$(cat "$TMP/two/trace")"
 phased tests "$TMP/two" 'true'
 status=$?
-grep -q "CI_PHASE is build, test or unset" <<< "$out" && ok "an unknown phase is refused" || bad "an unknown phase is refused" "$status: $out"
+grep -q "CI_PHASE is build, test, archive or unset" <<< "$out" && ok "an unknown phase is refused" || bad "an unknown phase is refused" "$status: $out"
 
 echo "the memory ceiling"
 # A stub sudo: it records its arguments, runs what follows "--" (the build) for systemd-run, and only records for
@@ -402,7 +410,7 @@ limits() {
     sed -nE "s/.*queue == 'true' && \(matrix.half == 'core' && ([0-9]+) \|\| ([0-9]+)\) \|\| ([0-9]+).*/\1 \2 \3/p; s/.*queue == 'true' && ([0-9]+) \|\| ([0-9]+).*/\1 \1 \2/p" | head -n 1
 }
 step_of() { sed -n "/name: $1 (CEF-free crates)\$/,/run: bash scripts\/ci-nextest-run.sh/p" "$WORKFLOW"; }
-read -r cjob sjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.os == 'ubuntu-latest'" "$WORKFLOW" | limits)"
+read -r cjob sjob pjob <<< "$(grep -E "^    timeout-minutes: .*matrix.half == 'core'" "$WORKFLOW" | limits)"
 csum=0 ssum=0 psum=0
 for which in "cargo nextest build" "cargo nextest"; do
     read -r c1 s1 p1 <<< "$(step_of "$which" | grep 'CI_ATTEMPT1_SECONDS:' | limits)"
