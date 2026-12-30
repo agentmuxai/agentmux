@@ -21,7 +21,7 @@
  */
 
 import { Show, type Accessor, type JSX } from "solid-js";
-import { FORK_NO_HISTORY_FALLBACK_META_KEY } from "@/app/view/agent/quick-fork";
+import { FORK_HISTORY_NOT_COPIED_META_KEY, FORK_NO_HISTORY_FALLBACK_META_KEY } from "@/app/view/agent/quick-fork";
 import { t } from "@/app/i18n/i18n";
 
 interface ForkProviderFallbackBannerProps {
@@ -32,22 +32,28 @@ interface ForkProviderFallbackBannerProps {
 export const ForkProviderFallbackBanner = (
     props: ForkProviderFallbackBannerProps,
 ): JSX.Element => {
+    // Why a fork's pane lacks its parent's history, while the pane still shows that fork.
+    const notCopied = () => {
+        const note = props.meta()?.[FORK_HISTORY_NOT_COPIED_META_KEY];
+        return note && note.agentId === props.meta()?.["agentId"] ? note.reason : undefined;
+    };
     return (
-        <Show when={props.meta()?.[FORK_NO_HISTORY_FALLBACK_META_KEY]}>
-            <div
-                class="fork-provider-fallback-banner"
-                role="status"
-                aria-live="polite"
-            >
-                <span class="fork-provider-fallback-banner-icon" aria-hidden="true">
-                    {"⚠"}
-                </span>
-                <span class="fork-provider-fallback-banner-message">
-                    {t("forkFallback.message")}
-                </span>
-            </div>
-        </Show>
+        <>
+            <Show when={props.meta()?.[FORK_NO_HISTORY_FALLBACK_META_KEY]}>
+                <Note message={t("forkFallback.message")} />
+            </Show>
+            <Show when={notCopied()}>{(reason) => <Note message={t("forkHistory.notCopied", { reason: reason() })} />}</Show>
+        </>
     );
 };
+
+const Note = (props: { message: string }): JSX.Element => (
+    <div class="fork-provider-fallback-banner" role="status" aria-live="polite">
+        <span class="fork-provider-fallback-banner-icon" aria-hidden="true">
+            {"⚠"}
+        </span>
+        <span class="fork-provider-fallback-banner-message">{props.message}</span>
+    </div>
+);
 
 ForkProviderFallbackBanner.displayName = "ForkProviderFallbackBanner";

@@ -3383,6 +3383,8 @@
     "hiddenRun.failed": ", {{n}} failed",
     "hiddenRun.hidden": "hidden",
     "forkFallback.message": "This provider doesn't support forking mid-conversation — started a fresh conversation instead of carrying history forward.",
+    "forkHistory.noRecord": "no saved record of that conversation was found.",
+    "forkHistory.notCopied": "The earlier conversation wasn't copied into this pane: {{reason}}",
     "hiddenTemplates.header": "Hidden templates ({{n}})",
     "hiddenTemplates.loading": "Loading…",
     "hiddenTemplates.none": "No hidden templates.",
