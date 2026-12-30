@@ -235,6 +235,20 @@
       "scope": "host"
     },
     {
+      "name": "toolchain files",
+      "paths": [
+        "toolchain.json",
+        "toolchain.lock"
+      ],
+      "why": "Which provider CLI versions exist and which are withdrawn is the same for every version and channel, and what was withdrawn or revoked has to outlive an upgrade. It holds signed public files, no user state (SPEC_TOOLCHAIN_UPDATES_WITHOUT_A_RELEASE_2026_12_21).",
+      "gate": "A build keeps fields it does not know, never writes over a shape it cannot read, and trusts only files signed by keys it lists.",
+      "lock": "toolchain.lock is held while the file is read, changed and written; it is written whole to a temporary file and renamed.",
+      "users": [
+        "crates/srv-core/src/backend/toolchain/fetch.rs"
+      ],
+      "scope": "host"
+    },
+    {
       "name": "local secrets file",
       "paths": [
         "secrets/"
