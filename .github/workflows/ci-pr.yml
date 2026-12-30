@@ -680,9 +680,8 @@ jobs:
         if: matrix.os != 'windows-latest'
         env:
           IN_QUEUE: ${{ needs.changes.outputs.queue }}
-          # Outside the merge queue the server half's tests run on the `rust-linux-tests` runners, so here they are only
-          # packed for them.
-          CI_PHASE: ${{ matrix.half != 'core' && needs.changes.outputs.queue != 'true' && 'archive' || 'test' }}
+          # Outside the merge queue the tests run on the `rust-linux-tests` runners, so here they are only packed for them.
+          CI_PHASE: ${{ needs.changes.outputs.queue != 'true' && 'archive' || 'test' }}
           CI_ARCHIVE_FILE: ${{ runner.temp }}/nextest-linux.tar.zst
           CI_QUEUE_HALF: ${{ matrix.half }}
           CI_ATTEMPT1_SECONDS: ${{ needs.changes.outputs.queue == 'true' && 120 || 1200 }}
@@ -742,7 +741,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         id: upload_nextest_linux_archive
-        if: matrix.os == 'ubuntu-latest' && matrix.half != 'core' && needs.changes.outputs.queue != 'true'
+        if: matrix.os == 'ubuntu-latest' && needs.changes.outputs.queue != 'true'
         continue-on-error: true
         with:
           name: nextest-linux-archive-${{ matrix.half }}
@@ -765,12 +764,12 @@ jobs:
           retention-days: 1
           compression-level: 0
 
-  # The server half's tests (every program's unit tests and the integration tests), each built once by its leg of the
-  # `rust` job and run here in three parts. nextest numbers the tests in one fixed order, so the three are disjoint and
-  # together are all of them. Required, like the leg that builds them. They also run when a leg of `rust` failed, so a failure
+  # The Rust tests (the libraries', every program's and the integration tests), each built once by its leg of the `rust`
+  # job and run here in four parts. nextest numbers the tests in one fixed order, so the four are disjoint and together
+  # are all of them. Required, like the legs that build them. They also run when a leg of `rust` failed, so a failure
   # there does not hide theirs until the next push; a leg that packed nothing leaves no archive, and its shards fail.
   rust-linux-tests:
-    name: nextest (ubuntu-latest, server ${{ matrix.shard }}/3)
+    name: nextest (ubuntu-latest, ${{ matrix.shard }}/4)
     needs: [changes, rust]
     if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && needs.changes.outputs.queue != 'true' && (needs.rust.result == 'success' || needs.rust.result == 'failure') }}
     runs-on: ubuntu-latest
@@ -778,7 +777,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
         id: checkout
@@ -821,6 +820,10 @@ jobs:
         with:
           name: nextest-linux-archive-integration
           path: ${{ runner.temp }}/nextest-integration
+      - uses: actions/download-artifact@v4
+        with:
+          name: nextest-linux-archive-core
+          path: ${{ runner.temp }}/nextest-core
       # A debug build of some dependencies reads their files from the cargo registry source folder it was compiled
       # from, and nothing is compiled here.
       - name: Fetch the crate sources the tests read at run time
@@ -828,13 +831,21 @@ jobs:
       # Unpacked into the checkout: the integration tests spawn the crates' binaries by the absolute path the building
       # runner compiled into them, and this runner's checkout has the same path. They go first, so the programs are there
       # for the programs' own tests too, as they were when one build made both.
-      - name: cargo nextest (integration tests, one third)
+      - name: cargo nextest (integration tests, one quarter)
         timeout-minutes: 15
-        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-integration/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/3
-      - name: cargo nextest (the programs' tests, one third)
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-integration/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
+      - name: cargo nextest (the programs' tests, one quarter)
         if: ${{ !cancelled() }}
         timeout-minutes: 20
-        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-server/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/3
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-server/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
+      # One of these runs the built wrapper (mcp_selftest), which the integration archive brought, and `node`. It skips
+      # when either is missing unless it is told the wrapper was built for it, as its leg is told.
+      - name: cargo nextest (the libraries' tests, one quarter)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          CI_BUILT_BASHWRAP: "1"
+        run: cargo nextest run --profile ci --archive-file "$RUNNER_TEMP/nextest-core/nextest-linux.tar.zst" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --workspace-remap "$GITHUB_WORKSPACE" --partition count:${{ matrix.shard }}/4
 
   # nextest does not run doctests. These four are the CEF-free crates with a library target (the nightly runs the same
   # four). Their own job, beside the test builds instead of after one of them.
