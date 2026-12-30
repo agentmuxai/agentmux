@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+// @vitest-environment jsdom
+
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/notification/usenotification", () => ({ setNotificationAction: vi.fn() }));
@@ -9,7 +11,7 @@ vi.mock("@/app/store/global", () => ({ pushNotification: vi.fn() }));
 vi.mock("@/app/util/reveal-block", () => ({ loadObject: vi.fn(), revealBlock: vi.fn() }));
 
 import { withToastLifetime } from "@/app/notification/toast-live";
-import { handleAgentOpened, type AgentOpenedDeps } from "./agent-opened-notice";
+import { handleAgentOpened, isOnScreen, type AgentOpenedDeps } from "./agent-opened-notice";
 
 const event = { block_id: "b1", tab_id: "t-agent", view: "settings" };
 
@@ -85,5 +87,29 @@ describe("handleAgentOpened", () => {
         const plain = fakes();
         await handleAgentOpened({ ...event, title: "  " }, plain.deps);
         expect(plain.pushed[0].title).toBe("Settings opened");
+    });
+});
+
+describe("isOnScreen", () => {
+    // jsdom lays nothing out and has no checkVisibility: give the pane a box, and answer from the styles above it.
+    function paneUnder(tabStyle: string): boolean {
+        document.body.innerHTML = `<div style="${tabStyle}"><div data-blockid="b1"></div></div>`;
+        const el = document.querySelector<HTMLElement>("[data-blockid]")!;
+        el.getClientRects = () => [{}] as unknown as DOMRectList;
+        Object.defineProperty(el, "offsetParent", { get: () => document.body });
+        el.checkVisibility = (o?: CheckVisibilityOptions) => {
+            for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+                if (o?.checkVisibilityCSS && n.style.visibility === "hidden") return false;
+                if (o?.checkOpacity && n.style.opacity === "0") return false;
+            }
+            return true;
+        };
+        return isOnScreen("b1");
+    }
+
+    it("does not count a pane in a background tab, which stays laid out without being painted", () => {
+        expect(paneUnder("")).toBe(true);
+        expect(paneUnder("opacity: 0")).toBe(false);
+        expect(paneUnder("visibility: hidden")).toBe(false);
     });
 });

@@ -115,7 +115,7 @@ describe("the ledger list", () => {
 describe("a template row's picture", () => {
     const rows = (...ids: string[]) =>
         render(() => <FactoryTemplateOptions templates={ids.map((id) => template({ id, name: id }))} onPick={() => undefined} />).container;
-    const BUILT_IN = ["software", "research", "docs", "support", "personal", "legacy-porting", "blank"];
+    const BUILT_IN = ["software", "software-tried", "research", "docs", "support", "personal", "legacy-porting", "blank"];
 
     it("gives every built-in template its own, decorative and without a tooltip", () => {
         const container = rows(...BUILT_IN);

@@ -1,0 +1,11 @@
+// The open AgentMux tile: what is its own, over tile-parts.scss.
+
+// "Assistants" is its longest row name.
+.agentmux-details .tile-row-name {
+    width: 11ch;
+}
+
+// The sign-in ways and the locked keyring's line stand off the account line and the edge.
+.agentmux-block {
+    padding-top: 8px;
+}

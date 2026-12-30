@@ -15,7 +15,7 @@ import {
     computeMixedPaneHeaderBg,
     showPaneTabMenu,
 } from "@/app/block/blockframe";
-import { getPaneTab, paneTabCapability, resolvePaneTabView } from "@/app/store/pane-tab-registry";
+import { getPaneTab, isKeepAliveView, paneTabCapability, resolvePaneTabView } from "@/app/store/pane-tab-registry";
 import { blockIdentitySlot, isLightThemeActive } from "@/app/block/pane-identity";
 import { tabPaint } from "@/app/theme/paint";
 import { currentTabInk } from "@/app/tab/tab-ink";
@@ -23,6 +23,7 @@ import { paneChromeInk } from "@/app/backdrop/meta";
 import { useBackdropSuppressed } from "@/app/backdrop/usePaneBackdrop";
 import { settledWindowTheme } from "@/app/store/window-appearance";
 import { atoms, MOS, pushNotification } from "@/app/store/global";
+import { getBlockComponentModel, isBlockDormant } from "@/app/store/block-component-registry";
 import { shouldReduceMotion } from "@/app/motion/motion";
 import { readPaneSummary, readPaneSummaryAgeMs } from "@/app/store/swarm-line";
 import { t } from "@/app/i18n/i18n";
@@ -286,6 +287,10 @@ export function createTabInfos(
                 ordinal = (ordinals.get(view ?? "") ?? 0) + 1;
                 ordinals.set(view ?? "", ordinal);
             }
+            // A view that unmounts behind another tab, but is still mounted there (it holds typed text), still names
+            // its tab. One that always stays mounted is named as before.
+            const kept = blockId !== activeId && isBlockDormant(blockId)() && !isKeepAliveView(resolvePaneTabView(view ?? ""));
+            const vm = blockId === activeId ? liveVm : kept ? (getBlockComponentModel(blockId)?.viewModel ?? null) : null;
             infos.set(
                 blockId,
                 describePaneTab(
@@ -296,7 +301,7 @@ export function createTabInfos(
                         ordinal,
                         // Only this block's OWN ViewModel may name it: a live name/favicon read
                         // from another tab's ViewModel would be remembered under this tab.
-                        liveViewModel: blockId === activeId && viewModelIsFor(liveVm, blockId) ? liveVm : null,
+                        liveViewModel: viewModelIsFor(vm, blockId) ? vm : null,
                     },
                     extraLabels.get(blockId),
                     tabMemory

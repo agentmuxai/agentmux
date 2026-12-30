@@ -17,7 +17,8 @@ import { collapseMaximizedNode, setMinimizeMerger } from "@/layout/lib/layoutMin
 import { LANDING_BOUNCE_MS, landedTab } from "@/app/element/pane-tab-landing";
 import { createPaneTabDrops } from "@/app/element/pane-chrome-hooks";
 import { heldQuestion, registerUnsavedHolder } from "@/app/view/editor/editor-unsaved";
-import "@/app/view/editor/editor-unsaved-reveal"; // registers the question a move asks
+import { askBeforeMoving } from "@/app/view/editor/editor-unsaved-reveal"; // also registers the question a move asks
+import { commitTearOff } from "@/layout/lib/tearOffPreview";
 import { mergeIntoNeighbour } from "@/layout/lib/layoutMinimizeMergeApply";
 import {
     addWidgetAsPaneTab,
@@ -2265,6 +2266,24 @@ describe("a tab holding typed text, dragged out of its pane", () => {
         await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
         heldQuestion("b2")!.answer(true);
         await vi.waitFor(() => expect(stackOf("b2")).not.toContain("b1"));
+        stop();
+    });
+});
+
+describe("a tear-off released from a pane with unsaved text", () => {
+    it("shows the pane again as soon as it is asked in: the released tear-off would hide the question", async () => {
+        const model = createLayoutModel();
+        pushBlockOntoStack(model, insertRootBlock(model, "b1"), "b2");
+        splitOutStackMember(model, "b2");
+        commitTearOff(model, getNodeByBlockId(model, "b2")!.id);
+        expect(model.tearOffLayout()).toBeDefined();
+        const stop = registerUnsavedHolder("b2", () => "this drone");
+
+        const asked = askBeforeMoving(["b2"]);
+        expect(model.tearOffLayout()).toBeUndefined();
+        await vi.waitFor(() => expect(heldQuestion("b2")?.names()).toEqual(["this drone"]));
+        heldQuestion("b2")!.answer(false);
+        expect(await asked).toBe(false);
         stop();
     });
 });

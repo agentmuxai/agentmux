@@ -60,14 +60,23 @@ export async function handleAgentOpened(d: PaneAgentOpenedEvent | undefined, dep
     return true;
 }
 
+/** Laid out and painted: a background tab keeps its layout, hidden by `visibility` or by `opacity: 0`. */
+export function isOnScreen(blockId: string): boolean {
+    return [...document.querySelectorAll<HTMLElement>("[data-blockid]")].some(
+        (el) =>
+            el.getAttribute("data-blockid") === blockId &&
+            el.getClientRects().length > 0 &&
+            el.offsetParent !== null &&
+            (typeof el.checkVisibility !== "function" || el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+    );
+}
+
 const liveDeps: AgentOpenedDeps = {
     focused: () => document.hasFocus(),
     isShowing: async (blockId) => {
         // A pane in this tab is drawn a moment after srv announces it.
         await new Promise((r) => setTimeout(r, DRAW_MS));
-        return [...document.querySelectorAll("[data-blockid]")].some(
-            (el) => el.getAttribute("data-blockid") === blockId && el.getClientRects().length > 0 && (el as HTMLElement).offsetParent !== null
-        );
+        return isOnScreen(blockId);
     },
     nameOf: async (blockId) => {
         const meta = (await loadObject<Block>("block", blockId))?.meta ?? {};

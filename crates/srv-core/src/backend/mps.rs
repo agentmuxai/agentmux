@@ -679,6 +679,18 @@ impl Broker {
         }
     }
 
+    /// `forget_event_history` for only the events `gone` picks, so one that took their place meanwhile stays.
+    pub fn forget_events_where(&self, event_type: &str, scope: &str, gone: impl Fn(&MuxEvent) -> bool) {
+        let mut inner = self.inner.lock().unwrap();
+        for list in [scope, ""] {
+            let key = PersistKey { event: event_type.to_string(), scope: list.to_string() };
+            let Some(pe) = inner.persist_map.get_mut(&key) else { continue };
+            pe.events.retain(|k| !(k.event.scopes.iter().any(|s| s == scope) && gone(&k.event)));
+            pe.bytes = pe.events.iter().map(|k| k.bytes).sum();
+            pe.arr_total_adds = pe.events.len();
+        }
+    }
+
     fn persist_event(inner: &mut BrokerInner, event: &MuxEvent) {
         let num_persist = event.persist.min(MAX_PERSIST);
         let kept = Kept { bytes: kept_event_bytes(event), event: std::sync::Arc::new(event.clone()) };
