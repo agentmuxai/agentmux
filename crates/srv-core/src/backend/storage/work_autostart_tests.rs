@@ -64,7 +64,7 @@ fn waiting(s: &Store) -> Vec<String> {
 }
 
 #[test]
-fn only_a_task_added_to_a_factory_waits_to_be_started_and_one_claim_ends_that() {
+fn only_a_task_added_to_a_factory_waits_to_be_started_and_a_hand_back_ends_that() {
     let (s, _dir) = store();
     file(&s, "there-before");
     make_factory(&s);
@@ -73,8 +73,7 @@ fn only_a_task_added_to_a_factory_waits_to_be_started_and_one_claim_ends_that() 
     assert_eq!(waiting(&s), ["added"]);
 
     let claimed = s.work_start_for("added", "agent-a", "uid-a", NOW, 60_000).unwrap().unwrap();
-    assert!(waiting(&s).is_empty());
-    // Handed back, it is not the factory's to start again.
-    s.work_unstart("added", "agent-a", claimed.attempts, "open", "", "", NOW).unwrap();
+    // A hand-back gives the attempt back, so the row has to go with it.
+    s.work_queue_hand_back("added", "agent-a", "uid-a", claimed.attempts, "not mine", NOW).unwrap();
     assert!(waiting(&s).is_empty());
 }

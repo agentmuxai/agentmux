@@ -1,6 +1,8 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::path::Path;
+
 use serde_json::json;
 
 use super::*;
@@ -62,8 +64,16 @@ fn builder() -> SeatCandidate {
     SeatCandidate { id: "pip".into(), uid: "uid-pip".into(), qualifier: "builder".into(), area: String::new(), held: 0, state: "idle".into(), groups: Vec::new() }
 }
 
+fn program(name: &str, since: i64) -> Watcher {
+    Watcher { program: name.into(), since }
+}
+
+fn look_as(s: &Store, me: &Watcher, agents: Vec<SeatCandidate>, now: i64) -> Look {
+    look(s, me, s.autostart_pending().unwrap(), agents, None, now)
+}
+
 fn run(s: &Store, agents: Vec<SeatCandidate>) -> Look {
-    look(s, s.autostart_pending().unwrap(), agents, None, NOW)
+    look_as(s, &program("desktop", NOW), agents, NOW)
 }
 
 fn ids(looked: &Look) -> Vec<&str> {
@@ -138,7 +148,67 @@ fn a_tight_quota_holds_back_what_an_unnamed_claim_would_not_take() {
     file(&s, "pressing", 1);
     let free = |id: &str| SeatCandidate { id: id.into(), uid: format!("uid-{id}"), ..builder() };
 
-    let looked = look(&s, s.autostart_pending().unwrap(), vec![free("pip"), free("bo")], Some(1), NOW);
+    let looked = look(&s, &program("desktop", NOW), s.autostart_pending().unwrap(), vec![free("pip"), free("bo")], Some(1), NOW);
     assert_eq!(ids(&looked), ["pressing"]);
     assert_eq!(s.autostart_whys().unwrap().get("routine").map(String::as_str), Some("Quota mode is tight"));
+}
+
+#[test]
+fn after_a_long_shutdown_the_claim_waits_for_its_agent_to_open() {
+    let (s, _dir) = factory();
+    file(&s, "cut-off", 0);
+    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
+
+    // An hour later AgentMux starts again, and no agent is open yet.
+    let back = NOW + 60 * 60_000;
+    let desktop = program("desktop", back);
+    assert!(look_as(&s, &desktop, Vec::new(), back).starts.is_empty());
+    assert_eq!(ids(&look_as(&s, &desktop, vec![builder()], back + 30_000)), ["cut-off"]);
+    // An agent that never opens does not hold the task for ever.
+    assert_eq!(ids(&look_as(&s, &desktop, Vec::new(), back + RESUME_GRACE_MS)), ["cut-off"]);
+}
+
+#[test]
+fn another_agentmux_on_the_board_leaves_a_start_in_flight_and_the_reason_alone() {
+    let (s, _dir) = factory();
+    file(&s, "first", 1);
+    file(&s, "second", 0);
+    assert_eq!(ids(&run(&s, vec![builder()])), ["first"]);
+    let why = || s.autostart_whys().unwrap().get("second").cloned().unwrap_or_default();
+    assert_eq!(why(), "Every builder agent is busy");
+
+    let other = program("headless", NOW);
+    assert!(look_as(&s, &other, Vec::new(), NOW + 10_000).starts.is_empty());
+    assert_eq!(why(), "Every builder agent is busy");
+    // Nothing from the desktop for long: its reason no longer stands, and its start is still not the other's to send.
+    assert!(look_as(&s, &other, Vec::new(), NOW + RESUME_GRACE_MS).starts.is_empty());
+    assert_eq!(why(), "No open agent holds the builder seat");
+}
+
+#[test]
+fn a_program_is_the_same_one_after_an_upgrade() {
+    let of = |version: &str| program_of(Path::new(&format!("/home/a/.agentmux/channels/stable/versions/{version}/data")));
+    assert_eq!(of("0.60.1"), of("0.60.2"));
+    assert_ne!(of("0.60.1"), program_of(Path::new("/home/a/.agentmux/channels/beta/versions/0.60.1/data")));
+}
+
+#[test]
+fn a_task_someone_claimed_and_let_go_is_not_the_factorys_to_start() {
+    let (s, _dir) = factory();
+    file(&s, "taken", 0);
+    let claimed = s.work_start_for("taken", "bo", "uid-bo", NOW, 60_000).unwrap().unwrap();
+    s.work_queue_release("taken", "bo", "uid-bo", claimed.attempts, "later", NOW).unwrap();
+    assert!(run(&s, vec![builder()]).starts.is_empty());
+    assert!(s.autostart_pending().unwrap().is_empty());
+}
+
+#[test]
+fn a_claim_that_lapsed_before_its_agent_was_told_is_made_again() {
+    let (s, _dir) = factory();
+    file(&s, "cut-off", 0);
+    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
+    s.work_queue_release("cut-off", "pip", "uid-pip", 1, "lapsed", NOW).unwrap();
+
+    assert!(run(&s, vec![builder()]).starts.is_empty());
+    assert_eq!(ids(&run(&s, vec![builder()])), ["cut-off"]);
 }

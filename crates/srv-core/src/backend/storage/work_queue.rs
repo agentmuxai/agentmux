@@ -579,6 +579,8 @@ impl Store {
             params![id, agent_id, attempt, reason, now_ms, caller_uid],
         )?;
         if matched.is_some() {
+            // The attempt is given back, so only this says the task is no longer one that waits to be started.
+            tx.execute("DELETE FROM db_work_autostart WHERE work_id = ?1", params![id])?;
             // The claim is given up, so the open question on the card goes with it.
             tx.execute(
                 "UPDATE db_work_cards SET question = '', updated_at = MAX(updated_at, ?2) WHERE work_id = ?1",

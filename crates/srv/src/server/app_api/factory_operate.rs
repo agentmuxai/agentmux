@@ -530,13 +530,14 @@ pub(super) fn in_flight(task: &BoardTask, route: &Route, agent: &SeatCandidate) 
     serde_json::to_string(&undo_of(task, route, agent, task.item.attempts + 1)).unwrap_or_default()
 }
 
-/// The start `kept` describes and its agent, to send the message again. `None` when the task is no longer held that way.
-pub(super) fn again(kept: &str, task: &BoardTask) -> Option<(Started, String)> {
+/// The start `kept` describes and its agent (uid, or id when it has none), to send the message again. `None` when the
+/// task is no longer held that way.
+pub(super) fn again(kept: &str, task: &BoardTask) -> Option<(Started, String, String)> {
     let undo: Undo = serde_json::from_str(kept).ok()?;
     let held = task.item.state == work_state::CLAIMED && task.item.claimed_by == undo.agent && task.item.attempts == undo.attempt;
     held.then(|| {
-        let agent = undo.agent.clone();
-        (Started { answer: json!({ "ok": true }), undo: Some(undo), changed: true, unlocked: None }, agent)
+        let (uid, agent) = (undo.uid.clone(), undo.agent.clone());
+        (Started { answer: json!({ "ok": true }), undo: Some(undo), changed: true, unlocked: None }, uid, agent)
     })
 }
 

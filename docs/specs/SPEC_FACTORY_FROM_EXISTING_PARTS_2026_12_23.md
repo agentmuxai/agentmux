@@ -1,6 +1,6 @@
 # Spec: a Factory built from the Kanban and the Drone, that works like the Drone
 
-**Status:** active. Approved 2026-12-30; the pane already offers factories only, links to each board and asks before it runs (PR #11507 and earlier). §1 to §4 ship with this spec; §5 is decided and not built; §8 follows in its own change.
+**Status:** active. Approved 2026-12-30; the pane already offers factories only, links to each board and asks before it runs (PR #11507 and earlier). §1 to §4 and §8 are built; §5 is decided and not built.
 Companion specs: `SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md` (pane and graph) and
 `SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` (templates, ledger, gates as data). Where they disagree with this
 one about how a person uses the pane, this one wins.
@@ -94,8 +94,9 @@ calls. Retiring a factory still archives its board, reversibly.
 A task filed on, or moved to, a factory's board is given to one of the factory's agents. There is no Start button and nobody is messaged by hand.
 
 - **What waits for it** is a row of its own, written only when the task is added to a board that is a factory then. So no task already on a board starts when this comes to the app, or when a board becomes a factory, and other boards are as they were.
-- **Once.** A claim by anyone removes the row, so a task is started once, across restarts and edits. A task handed back is not started again. The start's own claim keeps the row until the message has arrived.
+- **Once.** A claim by anyone ends the wait, so a task is started once, across restarts and edits. A task handed back is not started again. The start's own claim keeps the row until the message has arrived.
 - **Who.** An agent holding the seat of the step the task goes to, chosen as `Factory assign_next` chooses: idle, holding nothing, able to see the board, the task's aim and group respected. When the factory lists agents in that seat, only those. A closed agent is not opened.
 - **Limits** are the board's: a held stage, an enforced limit, a gate, an account out of quota or signed out, and quota mode: while it is tight, only what a claim with no id would take. The task's row says in words why it has not started.
 - **Not yet:** a task on hold, after another task, or with a later start time.
-- **Delivery** is the same message a start by `assign_next` sends. If it does not arrive the claim is taken back and tried again five minutes later. If AgentMux ends between the claim and the message, it sends the message after the restart, under the same claim; ending in the instant after it arrived sends it a second time.
+- **Delivery** is the same message a start by `assign_next` sends. If it does not arrive the claim is taken back and tried again five minutes later. If AgentMux ends between the claim and the message, it sends the message once the agent is open again, under the same claim; with no agent ten minutes after the restart, the claim is taken back. Ending in the instant after it arrived sends it a second time.
+- **Several AgentMux programs** on one computer share a board. Only the one that made a start finishes it, and one with no agent in the seat leaves another's reason in place.
