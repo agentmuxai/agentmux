@@ -15,7 +15,10 @@ use crate::state::AppState;
 use super::BrowserPaneManager;
 
 impl BrowserPaneManager {
+    // `navigate`, `go_back`, `go_forward`, `reload` and `start_download` are reached only by the person (the
+    // toolbar, menus, shortcuts, side buttons; an agent drives the page over CDP), so each notes their use.
     pub fn navigate(&self, block_id: &str, url: &str, state: &Arc<AppState>) -> Result<(), String> {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(browser) = self.live_browser(state, block_id) {
             if let Some(frame) = browser.main_frame() {
                 frame.load_url(Some(&CefString::from(url)));
@@ -67,12 +70,15 @@ impl BrowserPaneManager {
     }
 
     pub fn go_back(&self, block_id: &str, state: &Arc<AppState>) {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(b) = self.live_browser(state, block_id) { b.go_back(); }
     }
     pub fn go_forward(&self, block_id: &str, state: &Arc<AppState>) {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(b) = self.live_browser(state, block_id) { b.go_forward(); }
     }
     pub fn reload(&self, block_id: &str, state: &Arc<AppState>) {
+        crate::browser_api::last_input::note_toolbar(block_id);
         if self.load_failed_address(block_id, state) {
             return;
         }
@@ -114,6 +120,7 @@ impl BrowserPaneManager {
         if !crate::client::downloads::download_url_allowed(url) {
             return;
         }
+        crate::browser_api::last_input::note_toolbar(block_id);
         if let Some(b) = self.live_browser(state, block_id) {
             if let Some(host) = b.host() { host.start_download(Some(&CefString::from(url))); }
         }
