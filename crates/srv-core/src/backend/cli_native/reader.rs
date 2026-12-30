@@ -101,6 +101,11 @@ impl<T> BoundedMap<T> {
 }
 
 impl CliNativeReader {
+    /// The turn ended ([`SentPrompts::turn_ended`]).
+    pub fn turn_ended(&self, refused: bool) {
+        self.sent.turn_ended(refused);
+    }
+
     /// Any line of the CLI's output.
     pub fn wrote(&self) {
         self.sent.wrote();
@@ -132,7 +137,8 @@ impl CliNativeReader {
             match state {
                 Lifecycle::Read => self.sent.read(uuid),
                 Lifecycle::Started => self.sent.started(uuid),
-                _ => self.sent.done_with(uuid),
+                Lifecycle::Completed => self.sent.done_with(uuid),
+                Lifecycle::Cancelled => self.sent.cancelled(uuid),
             }
             if state == Lifecycle::Completed {
                 if let Some(read) = self.inbound.remove(uuid) {
@@ -150,6 +156,9 @@ impl CliNativeReader {
         }
         if frame::calls_a_tool(v) {
             self.sent.acted();
+        }
+        if frame::model_output(v) {
+            self.sent.worked(frame::calls_a_tool(v));
         }
         for call in frame::send_calls(v) {
             self.sends.insert(call.tool_use_id.clone(), call);

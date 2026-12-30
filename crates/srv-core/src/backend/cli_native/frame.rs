@@ -126,6 +126,16 @@ pub fn calls_a_tool(v: &Value) -> bool {
     is(v, "assistant") && v.get("parent_tool_use_id").is_none_or(Value::is_null) && blocks.is_some_and(|b| b.iter().any(|b| is(b, "tool_use")))
 }
 
+/// Whether this is something the model said or did in the conversation itself: not the frame the CLI makes up for a failure,
+/// and not a subagent's.
+pub fn model_output(v: &Value) -> bool {
+    v.get("type").and_then(Value::as_str) == Some("assistant")
+        && v.get("parent_tool_use_id").is_none_or(Value::is_null)
+        && v.get("error").is_none_or(Value::is_null)
+        && v.get("isApiErrorMessage").and_then(Value::as_bool) != Some(true)
+        && v.pointer("/message/model").and_then(Value::as_str) != Some("<synthetic>")
+}
+
 /// The `SendMessage` calls in an assistant frame. Only the CLI's own tool, by its
 /// bare name: `mcp__<server>__SendMessage` tools are other tools.
 pub fn send_calls(v: &Value) -> Vec<SendCall> {

@@ -7,6 +7,9 @@
 use crate::backend::reactive::types::{FilesDelivery, InjectionRequest, JektTier};
 use crate::backend::storage::jekt_held::HeldJekt;
 
+/// What a message given again says first, so that the agent does its work once.
+const SENT_AGAIN: &str = "(Sent again: this message reached a turn that ended before you did anything with it. It is the same message, not a new request.)";
+
 /// The request a held row is delivered as: addressed by the target's UID,
 /// with the verdicts it was accepted with — never re-verified (a signature
 /// is valid for five minutes) and never raised — and its original send time.
@@ -19,7 +22,10 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         marker_target: (!row.target_agent.is_empty() && row.target_agent != row.target_uid)
             .then(|| crate::backend::reactive::sanitize::route_name(&row.target_agent))
             .flatten(),
-        message: row.message.clone(),
+        message: match row.hold_reason.as_str() {
+            crate::backend::storage::jekt_held::REASON_AGAIN => format!("{SENT_AGAIN}\n{}", row.message),
+            _ => row.message.clone(),
+        },
         source_agent: non_empty(&row.source_agent),
         request_id: Some(row.request_id.clone()),
         priority: non_empty(&row.priority),

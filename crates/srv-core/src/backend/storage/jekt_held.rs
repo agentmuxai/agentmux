@@ -15,6 +15,9 @@ use agentmux_common::jekt_windows::HELD_TTL_MS;
 use super::error::StoreError;
 use super::store::Store;
 
+/// The hold reason of a message given again, because the turn it reached did nothing with it.
+pub const REASON_AGAIN: &str = "again";
+
 /// Held messages per target UID, and per channel (§2.2).
 pub const HELD_PER_TARGET: i64 = 64;
 pub const HELD_PER_CHANNEL: i64 = 1000;
@@ -654,6 +657,13 @@ impl Store {
         let conn = self.conn().lock().unwrap();
         insert_locked(&conn, held)?;
         claim_queued_locked(&conn, &held.request_id, &held.target_uid, now_ms)
+    }
+
+    /// From now the message says that it is the same one as before ([`REASON_AGAIN`]).
+    pub fn jekt_held_mark_again(&self, request_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("UPDATE db_jekt_held SET hold_reason = ?2 WHERE request_id = ?1", params![request_id, REASON_AGAIN])?;
+        Ok(())
     }
 
     /// Give a claim back (the delivery did not happen), so the row can be replayed or read again.

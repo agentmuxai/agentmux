@@ -18,6 +18,9 @@
 //! "started" does not say that a resumed session has the turn: in the first moments after it, it does not. So once srv has
 //! decided to end the process with turns still to begin with ([`SentPrompts::end_for_unbegun`]), what it says of them no longer
 //! counts, unless it has called a tool since, as then the turn has done something.
+//!
+//! A message with a disk copy (`reactive::queued_copy`) is done with only once the model has done something in the turn that
+//! took it up, or that turn ended. Refused before that, or cut off with its process, it is given again.
 
 use std::collections::{HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -26,6 +29,7 @@ use serde_json::Value;
 
 use crate::backend::blockcontroller::waiting_typed::take_from;
 use crate::backend::message_origin::RecordOrigin;
+use crate::backend::reactive::queued_copy::QueuedCopy;
 
 /// Turns remembered; far more than the CLI can be behind by.
 const REMEMBERED: usize = 1024;
@@ -46,8 +50,17 @@ pub struct Unread {
     late: bool,
 }
 
+/// A turn written whose message has a disk copy still to be ended.
+struct Owed {
+    uuid: String,
+    copy: QueuedCopy,
+    /// The CLI took it up.
+    begun: bool,
+}
+
 #[derive(Default)]
 struct Sent {
+    owed: VecDeque<Owed>,
     /// Written, and not echoed yet.
     uuids: VecDeque<String>,
     unread: VecDeque<Unread>,
@@ -72,11 +85,28 @@ impl Sent {
 
     /// The CLI has taken up the turn `uuid`.
     fn begun(&mut self, uuid: &str) {
+        self.owed.iter_mut().filter(|o| o.uuid == uuid).for_each(|o| {
+            o.begun = true;
+            o.copy.turn_began();
+        });
         if self.ending {
             self.unread.iter_mut().filter(|u| u.uuid == uuid).for_each(|u| u.late = true);
         } else {
             self.unread.retain(|u| u.uuid != uuid);
         }
+    }
+
+    /// Ends with `how`, and forgets, each copy whose turn the CLI has taken up. A CLI that does not say when it does has
+    /// taken up all it was written, once it has written something itself.
+    fn end_taken(&mut self, how: impl Fn(&QueuedCopy)) {
+        let all = !self.tells && self.wrote;
+        self.owed.retain(|o| {
+            let taken = o.begun || all;
+            if taken {
+                how(&o.copy);
+            }
+            !taken
+        });
     }
 }
 
@@ -116,6 +146,10 @@ impl SentPrompts {
         if g.unread.len() >= REMEMBERED {
             g.unread.pop_front();
         }
+        if record.origin.copy.is_kept() {
+            record.origin.copy.handed_over();
+            g.owed.push_back(Owed { uuid: uuid.clone(), copy: record.origin.copy.clone(), begun: false });
+        }
         g.unread.push_back(Unread { uuid, line: line.to_string(), record: record.clone(), expires_at_ms, seq, read: false, late: false });
         tagged
     }
@@ -123,12 +157,15 @@ impl SentPrompts {
     /// `tagged`, which [`Self::keep`] answered, was not sent after all.
     pub fn not_sent(&self, tagged: &str) {
         if let Some((_, uuid)) = with_uuid(tagged) {
-            self.sent().unread.retain(|u| u.uuid != uuid);
+            let mut g = self.sent();
+            g.unread.retain(|u| u.uuid != uuid);
+            g.owed.retain(|o| o.uuid != uuid);
         }
     }
 
     /// The store for the next process: empty, but for what has been given again.
     pub fn successor(&self) -> SentPrompts {
+        self.process_gone();
         let given_again = self.sent().given_again.clone();
         SentPrompts(Arc::new(Mutex::new(Sent { given_again, ..Sent::default() })))
     }
@@ -140,7 +177,43 @@ impl SentPrompts {
 
     /// The turns `theirs` answers for are not to be given again, whatever becomes of the process that has them.
     pub fn forget(&self, theirs: impl Fn(&RecordOrigin) -> bool) {
-        self.sent().unread.retain(|u| !theirs(&u.record));
+        self.sent().unread.retain(|u| {
+            let forgotten = theirs(&u.record);
+            if forgotten {
+                u.record.origin.copy.discarded();
+            }
+            !forgotten
+        });
+    }
+
+    /// The model has said or done something (`tool`: called a tool): what was taken up has been acted on.
+    pub fn worked(&self, tool: bool) {
+        let mut g = self.sent();
+        // Ending with turns still to begin with, only a tool call counts, as for what is given again.
+        if !g.ending || tool {
+            g.end_taken(QueuedCopy::written);
+        }
+    }
+
+    /// The turn ended. `refused`: before doing anything, for the sign-in, the account or the API being unreachable.
+    pub fn turn_ended(&self, refused: bool) {
+        self.sent().end_taken(|copy| if refused { copy.again(false) } else { copy.written() });
+    }
+
+    /// The person pressed Stop: what was taken up is in the conversation, and is not given again.
+    pub fn stopped(&self) {
+        self.sent().end_taken(QueuedCopy::written);
+    }
+
+    /// The process is gone. What it had taken up and not acted on is given again.
+    pub fn process_gone(&self) {
+        self.sent().end_taken(|copy| copy.again(true));
+    }
+
+    /// The CLI threw the turn `uuid` away. Never taken up, its message goes back to the hold.
+    pub fn cancelled(&self, uuid: &str) {
+        self.sent().owed.retain(|o| o.uuid != uuid || o.begun);
+        self.done_with(uuid);
     }
 
     /// The CLI says that it takes the turn `uuid` up.
@@ -161,6 +234,7 @@ impl SentPrompts {
         self.read(uuid);
         let mut g = self.sent();
         g.tells = true;
+        g.owed.iter_mut().filter(|o| o.uuid == uuid).for_each(|o| o.begun = true);
         g.unread.retain(|u| u.uuid != uuid);
     }
 
@@ -332,6 +406,41 @@ mod tests {
         let mut lines = Vec::new();
         sent.take_unread(&mut lines, |u| Some(serde_json::from_str::<Value>(&u.line).unwrap()["message"]["content"].as_str().unwrap().to_string()));
         lines
+    }
+
+    /// A written turn keeps its message's copy until the model acts on it, or the turn ends; refused, or cut off with the
+    /// process, it is given again.
+    #[test]
+    fn a_disk_copy_ends_by_what_became_of_the_turn() {
+        use crate::backend::reactive::queued_copy::{CopyTicket, QueuedEnd};
+        let written = |sent: &SentPrompts| -> (String, CopyTicket) {
+            let (copy, ticket) = QueuedCopy::new();
+            let mut origin = MessageOrigin::from_sender("an-agent");
+            origin.copy = copy;
+            let line = json!({ "type": "user", "message": { "role": "user", "content": "x" } }).to_string();
+            (uuid_of(&sent.keep(&line, &RecordOrigin::new(origin), None, 0)), ticket)
+        };
+        let after = |begun: bool, what: &dyn Fn(&SentPrompts)| {
+            let sent = SentPrompts::default();
+            sent.wrote();
+            let (uuid, ticket) = written(&sent);
+            sent.read(&uuid);
+            if begun {
+                sent.started(&uuid);
+            } else {
+                sent.started("another");
+            }
+            what(&sent);
+            ticket.end()
+        };
+        assert_eq!(after(true, &|_| {}), None, "taken up, nothing done yet");
+        assert_eq!(after(true, &|s| s.worked(false)), Some(QueuedEnd::Written));
+        assert_eq!(after(true, &|s| s.turn_ended(false)), Some(QueuedEnd::Written));
+        assert_eq!(after(true, &|s| s.turn_ended(true)), Some(QueuedEnd::Again { counted: false }));
+        assert_eq!(after(true, &|s| s.process_gone()), Some(QueuedEnd::Again { counted: true }));
+        assert_eq!(after(true, &|s| s.stopped()), Some(QueuedEnd::Written));
+        assert_eq!(after(false, &|s| s.turn_ended(true)), None, "not the turn that was refused");
+        assert_eq!(after(false, &|s| s.stopped()), None);
     }
 
     #[test]

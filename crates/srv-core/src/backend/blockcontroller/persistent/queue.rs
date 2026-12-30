@@ -385,7 +385,6 @@ impl PersistentSubprocessController {
         crate::backend::reactive::start_wait::end(block_id);
         if let Some(record) = record {
             crate::backend::reactive::held_notes::written_with(block_id, &record.notes);
-            record.origin.copy.written();
         }
         Ok(())
     }

@@ -4,7 +4,9 @@
 //! The disk copy of a message that so far waits only in its agent's queue (`reactive::queued_copy`): a row of the hold,
 //! claimed while the queue has it. Written: the row goes and its sender is told it arrived. Dropped unwritten: the claim
 //! is given up and the replay delivers it. Dropped by a turn that began with it: a failed try, counted, and the agent's
-//! held messages wait before the replay tries again (`reactive::start_wait`). AgentMux stopped: the claim runs out and the replay delivers it. A turn a person
+//! held messages wait before the replay tries again (`reactive::start_wait`). A turn refused before doing anything, or a
+//! process gone mid-turn: given again, saying it is the same message (the second as a counted try). AgentMux stopped:
+//! the claim runs out and the replay delivers it. A turn a person
 //! stopped: the row goes and both sides are told. Past its time while it waits: the claim is given up and the hold's own
 //! sweep drops the row; a row a queue holds is not swept (`Store::jekt_held_delete_expired_owed`).
 //!
@@ -15,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use super::AppState;
 use crate::backend::reactive::queued_copy::{CopyTicket, QueuedEnd, Undelivered};
 use crate::backend::reactive::types::InjectionRequest;
+use crate::backend::storage::error::StoreError;
 use crate::backend::storage::store::Store;
 
 /// The hold reason of a row made for a queued message: ready as soon as its claim is given up, and not taken for an
@@ -86,6 +89,17 @@ pub(super) fn is_waiting(mstore: &Store, id: &str) -> bool {
     waiting().iter().any(|w| std::ptr::eq(Arc::as_ptr(&w.mstore), mstore) && w.id == id)
 }
 
+/// A failed try of the row `id`. Its claim is left to run out.
+async fn counted_try(state: &AppState, uid: &str, id: &str, why: &str) -> Result<(), StoreError> {
+    match state.mstore.jekt_held_unread_get(uid, id)? {
+        Some(row) => {
+            super::jekt_held::gave_up_after_a_try(state, &row, why.to_string()).await;
+            Ok(())
+        }
+        None => Ok(()),
+    }
+}
+
 /// Finish the copies of the messages that have left their queues, and keep the claim on the rest.
 pub(super) async fn settle(state: &AppState) {
     let mut ended = Vec::new();
@@ -122,15 +136,11 @@ pub(super) async fn settle(state: &AppState) {
             },
             QueuedEnd::Lost => state.mstore.jekt_held_release_claim(&id),
             // The agent waits from here on, so a turn that fails each time is not started again at once.
-            QueuedEnd::TryFailed => match state.mstore.jekt_held_unread_get(&uid, &id) {
-                Ok(Some(row)) => {
-                    let why = "the turn ended before the message reached the agent".to_string();
-                    match super::jekt_held::gave_up_after_a_try(state, &row, why).await {
-                        true => Ok(()),
-                        false => state.mstore.jekt_held_release_claim(&id),
-                    }
-                }
-                other => other.map(|_| ()),
+            QueuedEnd::TryFailed => counted_try(state, &uid, &id, "the turn ended before the message reached the agent").await,
+            QueuedEnd::Again { counted } => match state.mstore.jekt_held_mark_again(&id) {
+                Ok(()) if counted => counted_try(state, &uid, &id, "the agent's process ended before it acted on the message").await,
+                Ok(()) => state.mstore.jekt_held_release_claim(&id),
+                failed => failed,
             },
             QueuedEnd::Discarded => state.mstore.jekt_held_delete(&id),
             // Whoever gave it up writes the notes; the receipt goes from the row, which only the copy has.
