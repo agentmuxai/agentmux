@@ -62,6 +62,9 @@ async fn close_window(state: &AppState, window_id: String, stays_running: bool) 
         }
     }
     publish_events(state, &close_events);
+    if let Some(ws_id) = &ws_id {
+        unfloat_if_no_floater(store, ws_id);
+    }
     // Step 2: the workspace, if no other window points at it. The reducer keeps state.windows updated.
     if let Some(ws_id) = ws_id {
         let any_other_window = {
@@ -142,6 +145,7 @@ async fn close_unknown_window(
     // remaining reference means the workspace is shared. On a read error keep it: losing user tabs is worse
     // than leaking an empty workspace row.
     if let Some(ws_id) = ws_id {
+        unfloat_if_no_floater(store, &ws_id);
         let any_other_window = store
             .get_all::<Window>()
             .map(|ws| ws.iter().any(|w| w.workspaceid == ws_id))
@@ -187,9 +191,6 @@ struct ClosingWindow {
 async fn close_unshown_workspace(state: &AppState, window_id: &str, ws_id: String, closing: ClosingWindow) {
     let store = &state.mstore;
     let discard = super::session_closed::take_discard(window_id);
-    if closing.floating {
-        unfloat_panes(store, &ws_id);
-    }
     let will_empty_windowids = store
         .get_all::<Client>()
         .ok()
@@ -281,8 +282,6 @@ pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<O
     let Some(window) = store.get::<Window>(window_id).map_err(|e| e.to_string())? else {
         return Ok(None);
     };
-    // Asked before the row goes, which is what says it is a floating one.
-    let floating = super::session_windows::is_floating_window(store, &window);
     let ws_id = window.workspaceid;
     let events = dispatch_to_reducer(
         state,
@@ -301,14 +300,18 @@ pub(crate) async fn detach_window(state: &AppState, window_id: &str) -> Result<O
     }
     publish_events(state, &events);
     let shown = store.get_all::<Window>().map(|ws| ws.iter().any(|w| w.workspaceid == ws_id)).unwrap_or(true);
-    if floating && !shown {
-        unfloat_panes(store, &ws_id);
-    }
+    unfloat_if_no_floater(store, &ws_id);
     Ok((!shown).then_some(ws_id))
 }
 
-/// A floating pane's window that closed leaves its pane kept, and no floating pane: its opener's cap is for those open.
-fn unfloat_panes(store: &crate::backend::storage::store::Store, ws_id: &str) {
+/// After a window of `ws_id` closed: with no floating pane's window showing it, none of its panes is a floating one,
+/// and none counts toward its opener's cap, which is for those open. Asked of the windows left, not of the closed
+/// one: after a crash a floating pane comes back as an ordinary window, and the old floating row is closed behind it.
+fn unfloat_if_no_floater(store: &crate::backend::storage::store::Store, ws_id: &str) {
+    let Ok(windows) = store.get_all::<Window>() else { return };
+    if windows.iter().any(|w| w.workspaceid == ws_id && super::session_windows::is_floating_window(store, w)) {
+        return;
+    }
     for block in store_block_ids(store, ws_id) {
         crate::server::pane_openers::window_closed(&block);
     }
