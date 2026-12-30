@@ -67,10 +67,11 @@ fn read_the_memory(d: &Dream) -> bool {
 /// having read it, so the next pass waits for a note to change.
 const CHECK_RETRIES: usize = 3;
 
-/// The newest pass whose check failed, once there are `CHECK_RETRIES` of them since one that read the memory. `dreams` are
-/// newest first.
-fn given_up(dreams: &[Dream]) -> Option<&Dream> {
-    let failed: Vec<&Dream> = dreams.iter().take_while(|d| !read_the_memory(d)).filter(|d| d.check_failed()).collect();
+/// The newest pass whose check failed, once there are `CHECK_RETRIES` of them since one that read the memory and since the
+/// memory last changed (`changed_ms`): a changed note gets the tries again. `dreams` are newest first.
+fn given_up(dreams: &[Dream], changed_ms: i64) -> Option<&Dream> {
+    let of_this_text = |d: &&Dream| d.check_failed() && d.started_at_ms.unwrap_or(d.created_at_ms) >= changed_ms;
+    let failed: Vec<&Dream> = dreams.iter().take_while(|d| !read_the_memory(d)).filter(of_this_text).collect();
     failed.first().copied().filter(|_| failed.len() >= CHECK_RETRIES)
 }
 
@@ -96,7 +97,7 @@ pub(crate) fn memory_state(state: &AppState, agent_id: &str) -> Result<MemorySta
     let Some(changed) = changed else { return Ok(MemoryState::Empty) };
     let last = state.id_store.dream_last_read(memory_kind::PERSONAL, agent_id, &READ_STATES).map_err(|e| e.to_string())?;
     let recent = state.id_store.dream_list(Some(memory_kind::PERSONAL), Some(agent_id), None, 50).map_err(|e| e.to_string())?;
-    let Some(pass) = given_up(&recent).cloned().or(last) else { return Ok(MemoryState::Changed) };
+    let Some(pass) = given_up(&recent, changed).cloned().or(last) else { return Ok(MemoryState::Changed) };
     let read_at = pass.started_at_ms.or(pass.ended_at_ms).unwrap_or(pass.created_at_ms);
     let changed = changed > read_at || note_taken_away(state, agent_id, &pass, read_at)?;
     Ok(if changed { MemoryState::Changed } else { MemoryState::Unchanged })
@@ -286,7 +287,8 @@ fn last_turn_ms(state: &AppState, agent_id: &str) -> Option<i64> {
 /// as changed; one with no entry a pass may read has not.
 fn global_changed(state: &AppState, passes: &[Dream]) -> Result<bool, String> {
     let entries = state.id_store.bundle_list_global().map_err(|e| e.to_string())?;
-    let read = passes.iter().filter(|d| read_the_memory(d)).chain(given_up(passes));
+    let changed = entries.iter().filter(|b| global_dream::eligible(b)).map(|b| b.updated_at).max().unwrap_or(0);
+    let read = passes.iter().filter(|d| read_the_memory(d)).chain(given_up(passes, changed));
     let last_read = read.filter_map(|d| d.decided_at_ms.max(d.ended_at_ms)).max();
     for entry in entries.iter().filter(|b| global_dream::eligible(b)) {
         let Some(read) = last_read else { return Ok(true) };
