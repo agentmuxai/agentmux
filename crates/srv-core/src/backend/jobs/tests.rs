@@ -610,7 +610,7 @@ async fn a_run_with_a_held_message_blocks_later_slots_until_the_message_ends() {
     assert_eq!(got, one_waits);
 }
 
-/// A message another computer holds went from here: the run ends saying so, is not retried, and is no miss.
+/// A message another computer holds went from here: the run ends saying so, is not retried, and is no miss or failure.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_passed_to_another_computer_is_not_a_miss() {
     let rig = rig();
@@ -619,12 +619,12 @@ async fn a_message_passed_to_another_computer_is_not_a_miss() {
     job.action_kind = "drone".to_string();
     job.policy.retries = 2;
     rig.store.cron_create(&job).unwrap();
-    let passed = || crate::backend::cron::ActionOutcome::MessagePassedOn("held over there".to_string());
-    rig.sched.install_actions(Arc::new(move |_, _| Box::pin(async move { passed() })));
+    rig.sched.install_actions(Arc::new(|_, _| Box::pin(async { crate::backend::cron::ActionOutcome::MessagePassedOn })));
     let now = agentmux_common::time::now_ms();
     let run = rig.sched.fire(&job, Slot::Scheduled(now - now % HOUR)).await.run_id.unwrap();
     let run = rig.store.job_run_get(&run).unwrap().unwrap();
-    assert_eq!((run.summary.as_str(), run.ended_at_ms.is_some()), ("held over there", true));
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), (reason::PASSED_ON, true));
+    assert!(!crate::backend::jobs::verdict::run_failed(&run), "no incident for a message that may still arrive");
     assert!(run.links["retried_by"].is_null(), "a retry would send a second copy");
     let job = rig.store.cron_get("j-passed").unwrap().unwrap();
     assert_eq!((job.missed_count, job.fire_count), (0, 1));

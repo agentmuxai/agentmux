@@ -43,6 +43,7 @@ const RESULT_LABELS: Record<string, () => string> = {
     missed: () => t("drone.runs.resultMissed"),
     pending: () => t("drone.runs.resultPending"),
     lost: () => t("drone.runs.resultLost"),
+    passed_on: () => t("drone.runs.resultPassedOn"),
 };
 
 const RESULT_TONES: Record<string, PillTone> = {
@@ -56,6 +57,7 @@ const RESULT_TONES: Record<string, PillTone> = {
     cancelled: "neutral",
     waiting: "neutral",
     pending: "neutral",
+    passed_on: "neutral",
 };
 
 /** A step's status as a run result, for its pill's tone; any other status reads as running. */

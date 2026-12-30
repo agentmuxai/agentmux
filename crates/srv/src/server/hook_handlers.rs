@@ -94,7 +94,7 @@ pub(crate) async fn handle_hook(
         return refuse(StatusCode::TOO_MANY_REQUESTS, "the trigger isn't starting a run now; send it again later");
     }
     let status = match (&fired.outcome, &fired.waiting, &fired.run_id) {
-        (Some(FireOutcome::Delivered { .. } | FireOutcome::PassedOn { .. }), _, _) => "started",
+        (Some(FireOutcome::Delivered { .. } | FireOutcome::PassedOn), _, _) => "started",
         (_, Some(_), Some(_)) => "waiting",
         _ => "not_started",
     };

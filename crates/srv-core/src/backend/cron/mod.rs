@@ -110,7 +110,7 @@ pub enum FireOutcome {
     /// The message is kept for its agent and goes when the agent can take it (`jobs::held`).
     Held,
     /// The computer the agent is on holds the message: it went from here, and how it ends there isn't heard here.
-    PassedOn { why: String },
+    PassedOn,
     Failed { error: String },
 }
 
@@ -121,14 +121,14 @@ impl FireOutcome {
 
     /// The message went from here, delivered or passed on: it counts as a fire of the job.
     pub(crate) fn sent(&self) -> bool {
-        matches!(self, FireOutcome::Delivered { .. } | FireOutcome::PassedOn { .. })
+        matches!(self, FireOutcome::Delivered { .. } | FireOutcome::PassedOn)
     }
 
     /// The job's `last_miss_reason` for a fire that reached no one; `None` when
     /// the message went from here.
     pub(crate) fn miss_reason(&self) -> Option<String> {
         match self {
-            FireOutcome::Delivered { .. } | FireOutcome::PassedOn { .. } => None,
+            FireOutcome::Delivered { .. } | FireOutcome::PassedOn => None,
             FireOutcome::Missed { reason: MissReason::TargetStopped } => Some("target_stopped".into()),
             FireOutcome::Missed { reason: MissReason::TargetMissing } => Some("target_missing".into()),
             FireOutcome::Held => Some("held".into()),

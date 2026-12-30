@@ -397,8 +397,8 @@ impl RunLedger {
             }
             // Not over: no retry, which would send a second copy.
             FireOutcome::Held => self.record_held(run_id, now),
-            // Nothing more is heard of it here, and no retry, which would send a second copy.
-            FireOutcome::PassedOn { why } => self.store.job_run_finish(run_id, infra::ERROR, None, why, now).map(drop),
+            // No retry, which would send a second copy.
+            FireOutcome::PassedOn => self.close_passed_on(run_id, now),
             FireOutcome::Failed { error } => {
                 let finished = self.store.job_run_finish(run_id, infra::ERROR, None, error, now);
                 self.maybe_retry(run_id);
@@ -434,7 +434,7 @@ impl RunLedger {
             }
             FireOutcome::Missed { .. } => self.wait_again(&run.id, now),
             FireOutcome::Held => self.record_held(&run.id, now),
-            FireOutcome::PassedOn { why } => self.store.job_run_finish(&run.id, infra::ERROR, None, why, now).map(drop),
+            FireOutcome::PassedOn => self.close_passed_on(&run.id, now),
             FireOutcome::Failed { error } if retry_later(error) => self.wait_again(&run.id, now),
             FireOutcome::Failed { error } => self.store.job_run_finish(&run.id, infra::ERROR, None, error, now).map(drop),
         };
@@ -442,6 +442,12 @@ impl RunLedger {
             tracing::warn!(run_id = %run.id, error = %e, "jobs: couldn't record a pending fire's delivery");
         }
         self.changed(&run.job_id);
+    }
+
+    /// End a run whose message another computer holds ([`reason::PASSED_ON`]).
+    fn close_passed_on(&self, run_id: &str, now: i64) -> Result<(), crate::backend::storage::StoreError> {
+        self.store.job_run_set_undelivered(run_id, state::PENDING, reason::PASSED_ON, now)?;
+        self.store.job_run_end_one_pending(run_id, reason::PASSED_ON, now).map(drop)
     }
 
     /// Put a retried pending fire that reached no one back to waiting: a `drone` retry marks its row running when the

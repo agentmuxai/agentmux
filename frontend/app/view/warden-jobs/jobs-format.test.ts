@@ -80,6 +80,7 @@ describe("runBadge", () => {
         );
         expect(runBadge(mkRun({ state: "pending", reason: "expired", failed: true })).label).toBe("missed");
         expect(runBadge(mkRun({ state: "pending", reason: "superseded" })).label).toBe("replaced");
+        expect(runBadge(mkRun({ state: "pending", reason: "passed_on", ended_at_ms: 2 })).label).toBe("passed on");
         expect(runBadge(mkRun({ state: "running" })).tone).toBe("accent");
     });
 });

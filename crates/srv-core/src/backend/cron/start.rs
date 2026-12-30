@@ -31,8 +31,8 @@ pub enum ActionOutcome {
     TargetStopped,
     /// A one-step Message drone's prompt is held for its agent, which can't take it now.
     MessageHeld,
-    /// A one-step Message drone's prompt is held by the computer its agent is on. The text says so.
-    MessagePassedOn(String),
+    /// A one-step Message drone's prompt is held by the computer its agent is on.
+    MessagePassedOn,
     /// The machine or the drone a `run_on` names is not there: the run is skipped, `target_missing`. The text says which.
     TargetMissing(String),
     Failed(String),
@@ -64,7 +64,7 @@ impl CronScheduler {
             ActionOutcome::Drone => return Redelivery::DroneStarted,
             ActionOutcome::TargetStopped => FireOutcome::Missed { reason: MissReason::TargetStopped },
             ActionOutcome::MessageHeld => FireOutcome::Held,
-            ActionOutcome::MessagePassedOn(why) => FireOutcome::PassedOn { why },
+            ActionOutcome::MessagePassedOn => FireOutcome::PassedOn,
             ActionOutcome::TargetMissing(why) => {
                 tracing::info!(job = %job.name, why, "cron: the run's target is missing");
                 FireOutcome::Missed { reason: MissReason::TargetMissing }
@@ -138,8 +138,8 @@ impl CronScheduler {
                 ActionOutcome::MessageHeld => {
                     return self.finish_undelivered(job, run_id, FireOutcome::Held, scheduled, delivery_started);
                 }
-                ActionOutcome::MessagePassedOn(why) => {
-                    return self.finish_undelivered(job, run_id, FireOutcome::PassedOn { why }, scheduled, delivery_started);
+                ActionOutcome::MessagePassedOn => {
+                    return self.finish_undelivered(job, run_id, FireOutcome::PassedOn, scheduled, delivery_started);
                 }
                 ActionOutcome::TargetMissing(why) => {
                     tracing::info!(job = %job.name, why, "cron: the run's target is missing");

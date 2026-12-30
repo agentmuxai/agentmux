@@ -137,16 +137,13 @@ pub(crate) async fn run_action(state: &AppState, job: CronJob, run_id: &str) -> 
     }
 }
 
-/// The run's summary when another computer holds its message.
-const HELD_ELSEWHERE: &str = "the message wasn't delivered yet: the computer the agent is on holds it, and what becomes of it isn't followed from here";
-
 /// What the run of a one-step Message job whose message came back held is recorded as. It waits only while this computer
 /// holds the message: one that another computer holds is never heard of here, so a run waiting for it would be counted
 /// as missed.
 fn held_outcome(mstore: &Store, run_id: &str) -> ActionOutcome {
     use crate::backend::storage::jekt_seen::HeldFate;
     match mstore.jekt_held_fate(run_id, agentmux_common::time::now_secs()) {
-        Ok(HeldFate::Gone) => ActionOutcome::MessagePassedOn(HELD_ELSEWHERE.to_string()),
+        Ok(HeldFate::Gone) => ActionOutcome::MessagePassedOn,
         _ => ActionOutcome::MessageHeld,
     }
 }
@@ -409,7 +406,7 @@ mod tests {
     async fn a_run_waits_for_a_held_message_only_while_this_computer_holds_it() {
         let state = crate::server::tests::test_state();
         let elsewhere = held_outcome(&state.mstore, "run-held-elsewhere");
-        assert_eq!(elsewhere, ActionOutcome::MessagePassedOn(HELD_ELSEWHERE.to_string()), "the run can't wait for it here");
+        assert_eq!(elsewhere, ActionOutcome::MessagePassedOn, "the run can't wait for it here");
 
         let req = InjectionRequest { target_agent: "kept".into(), message: "hi".into(), ..Default::default() };
         let mut row = held_row(&req, "run-held-here".into(), now_ms());
