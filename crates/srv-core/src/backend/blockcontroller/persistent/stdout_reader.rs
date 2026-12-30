@@ -400,6 +400,11 @@ impl StdoutReader {
         // stale-`--resume` retry tracking (pane-close spec §9.4).
         let closing_this_generation = is_result_frame
             && self.inner_read.lock().unwrap().shutdown_generation == Some(self.my_generation_read);
+        // A turn cut off to close the pane did not end: its process going does that.
+        if is_result_frame && !closing_this_generation {
+            let unreachable = parsed.get("is_error").and_then(|v| v.as_bool()) == Some(true) && crate::connectivity::is_offline(&self.model_api);
+            self.cli_native.turn_ended(early_failure.is_some() || unreachable);
+        }
         let is_error_result = is_result_frame
             && !closing_this_generation
             && ended_because.is_none()

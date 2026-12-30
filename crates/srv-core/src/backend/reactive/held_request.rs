@@ -7,6 +7,9 @@
 use crate::backend::reactive::types::{FilesDelivery, InjectionRequest, JektTier};
 use crate::backend::storage::jekt_held::HeldJekt;
 
+/// What a message given again says first, so that the agent does its work once.
+pub(super) const SENT_AGAIN: &str = "(Sent again: this message reached a turn that ended before you did anything with it. It is the same message, not a new request.)";
+
 /// The request a held row is delivered as: addressed by the target's UID,
 /// with the verdicts it was accepted with — never re-verified (a signature
 /// is valid for five minutes) and never raised — and its original send time.
@@ -19,6 +22,7 @@ pub fn request_from_held(row: &HeldJekt) -> InjectionRequest {
         marker_target: (!row.target_agent.is_empty() && row.target_agent != row.target_uid)
             .then(|| crate::backend::reactive::sanitize::route_name(&row.target_agent))
             .flatten(),
+        given_again: row.is_again(),
         message: row.message.clone(),
         source_agent: non_empty(&row.source_agent),
         request_id: Some(row.request_id.clone()),
@@ -166,7 +170,7 @@ pub fn held_marker(row: &HeldJekt, files: Option<&FilesDelivery>) -> HeldMarker 
     let body = if requires_stop {
         WITHHELD_BODY.to_string()
     } else {
-        crate::backend::reactive::sanitize::with_wan_pin_note(&sanitized, delivery_tier, &req)
+        crate::backend::reactive::sanitize::with_body_notes(&sanitized, delivery_tier, &req)
     };
     // A withheld body takes no file list either: `files.text` is built from sender-chosen names and
     // local attachment-store paths, which is part of what the person has not released yet.
@@ -213,6 +217,15 @@ mod tests {
             hold_reason: String::new(),
             wan_json: String::new(),
         }
+    }
+
+    /// Given again, a message as long as the limit still arrives whole: the note above it does not count.
+    #[test]
+    fn the_sent_again_note_takes_nothing_from_a_long_message() {
+        let mut held = row("", None, &"word ".repeat(2_000));
+        held.wan_json = r#"{"again":true}"#.into();
+        let marker = held_marker(&held, None).marker;
+        assert!(marker.contains("(Sent again:") && marker.contains(held.message.trim_end()), "cut");
     }
 
     /// A drone run's message that waited is shown in the inbox as it would have arrived: proven, naming its drone. The name alone,

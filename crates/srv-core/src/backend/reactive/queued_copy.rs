@@ -21,6 +21,11 @@ pub enum QueuedEnd {
     Lost,
     /// A turn began with it and ended without writing it.
     TryFailed,
+    /// Its process ended before doing anything with it: it is given again, saying it is the same message. `counted`:
+    /// that was a failed try.
+    Again { counted: bool },
+    /// Its turn was refused before doing anything: no failed try, and it is given again once its agent has waited.
+    Refused,
     /// Removed on purpose, and nobody is owed a word: its copy goes too.
     Discarded,
     /// Given up: its copy goes, and whoever sent it is told why.
@@ -50,6 +55,8 @@ struct State {
     end: Option<QueuedEnd>,
     /// After this it is not started any more.
     deadline_ms: Option<i64>,
+    /// The agent's program has it: its time no longer runs out.
+    handed_over: bool,
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -109,7 +116,7 @@ impl CopyTicket {
     pub fn expire(&self, now_ms: i64) {
         let due = {
             let state = lock(&self.0);
-            !state.turn_began && past(&state, now_ms)
+            !state.turn_began && !state.handed_over && past(&state, now_ms)
         };
         if due {
             finish(&self.0, QueuedEnd::Lost);
@@ -175,6 +182,33 @@ impl QueuedCopy {
         if let Some(marker) = &self.0 {
             let mut state = lock(&marker.0);
             (state.queued, state.turn_began) = (true, true);
+        }
+    }
+
+    /// Written to a program that will say what it does with it: the copy stays until then.
+    pub fn handed_over(&self) {
+        if let Some(marker) = &self.0 {
+            let mut state = lock(&marker.0);
+            (state.queued, state.handed_over) = (true, true);
+        }
+    }
+
+    /// The program that had it is gone without taking it up: its time runs out again while it waits.
+    pub fn taken_back(&self) {
+        if let Some(marker) = &self.0 {
+            lock(&marker.0).handed_over = false;
+        }
+    }
+
+    pub fn refused(&self) {
+        if let Some(marker) = &self.0 {
+            finish(&marker.0, QueuedEnd::Refused);
+        }
+    }
+
+    pub fn again(&self, counted: bool) {
+        if let Some(marker) = &self.0 {
+            finish(&marker.0, QueuedEnd::Again { counted });
         }
     }
 

@@ -107,6 +107,11 @@ impl HeldJekt {
         self.sender_expires_at_ms.map_or(held, |at| at.min(held))
     }
 
+    /// Given once more, because the turn it reached did nothing with it (`Store::jekt_held_mark_again`).
+    pub fn is_again(&self) -> bool {
+        serde_json::from_str::<serde_json::Value>(&self.wan_json).is_ok_and(|kept| kept["again"] == true)
+    }
+
     /// The receipt this machine owes the sender of the message, when its envelope asked for one (kept in `wan_json`).
     pub fn owed(&self) -> Option<crate::backend::jekt_receipts::Owed> {
         owed_in(&self.wan_json)
@@ -656,6 +661,21 @@ impl Store {
         claim_queued_locked(&conn, &held.request_id, &held.target_uid, now_ms)
     }
 
+    /// From now the message says that it is the same one as before. Noted beside what else is kept with the row; why it
+    /// was held, which decides how long it is kept, stays. What can't be read is left as it is.
+    pub fn jekt_held_mark_again(&self, request_id: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut found = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE request_id = ?1")?;
+        let Some(kept) = found.query_map(params![request_id], |row| row.get::<_, String>(0))?.next().transpose()? else {
+            return Ok(());
+        };
+        let kept = if kept.is_empty() { "{}" } else { kept.as_str() };
+        let Ok(serde_json::Value::Object(mut kept)) = serde_json::from_str(kept) else { return Ok(()) };
+        kept.insert("again".to_string(), true.into());
+        conn.execute("UPDATE db_jekt_held SET wan_json = ?2 WHERE request_id = ?1", params![request_id, serde_json::Value::Object(kept).to_string()])?;
+        Ok(())
+    }
+
     /// Give a claim back (the delivery did not happen), so the row can be replayed or read again.
     pub fn jekt_held_release_claim(&self, request_id: &str) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -784,6 +804,16 @@ impl Store {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A message given again is marked, and kept as long as what it was held for says.
+    #[test]
+    fn a_message_given_again_keeps_why_it_was_held() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&HeldJekt { hold_reason: "idle".into(), ..held("r-again", "uid-y", 100) }).unwrap();
+        s.jekt_held_mark_again("r-again").unwrap();
+        let row = s.jekt_held_unread_get("uid-y", "r-again").unwrap().expect("kept");
+        assert!(row.is_again() && row.is_idle(), "{} {}", row.hold_reason, row.wan_json);
+    }
 
     #[test]
     fn an_outside_assistants_row_owes_no_receipt() {

@@ -88,9 +88,6 @@ impl PersistentSubprocessController {
             format!("stdin send failed: {e}")
         })?;
         crate::backend::reactive::start_wait::end(block_id);
-        if let Some((record, _)) = whose {
-            record.origin.copy.written();
-        }
         // codex P1 + reagent P1 on PR #3523, found independently by both:
         // track this into the CURRENT generation's retry batch, exactly as
         // `send_message`'s `DeliverDirect` branch does. That fix covered the
