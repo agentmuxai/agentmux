@@ -81,7 +81,10 @@ function WorkRow(props: { item: WorkItem; now: number; selected: boolean; select
         <Button density="compact" pressed={props.selected} class={`drone-runs-row${props.selected ? " drone-runs-row--selected" : ""}`} onClick={() => props.select()}>
             <span class="drone-runs-cell drone-runs-when">{when(props.item, props.now)}</span>
             <span class="drone-runs-cell drone-runs-drone">{props.item.board.name}</span>
-            <span class="drone-runs-cell">{props.item.task.title}</span>
+            <span class="drone-runs-cell">
+                {props.item.task.title}
+                <Show when={props.item.task.start_why}>{(why) => <span class="factory-work__why">{why()}</span>}</Show>
+            </span>
             <span class="drone-runs-cell">{stepOf(props.item)}</span>
             <span class="drone-runs-cell">{props.item.who}</span>
             <span class="drone-runs-cell">{took(props.item, props.now)}</span>
@@ -157,6 +160,7 @@ function WorkDetail(props: {
                 {field(tr("factory.work.askedBy"), askedBy(props.item))}
                 {field(tr("factory.work.started"), when(props.item, props.now))}
                 {field(tr("factory.work.took"), took(props.item, props.now))}
+                {field(tr("factory.work.whyNot"), props.item.task.start_why ?? "")}
             </div>
             <Gates marks={detail()?.gate_marks ?? []} />
             <div class="drone-runs-steps">

@@ -40,7 +40,7 @@ const EVERY_TASK: usize = i64::MAX as usize;
 pub(super) static MOVES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// An agent `assign_next` may start. `qualifier` and `area` are its seat; either can match the stage.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct SeatCandidate {
     pub id: String,
     pub uid: String,

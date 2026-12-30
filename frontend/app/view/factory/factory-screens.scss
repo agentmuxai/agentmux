@@ -279,3 +279,11 @@
         display: none;
     }
 }
+
+// Why the factory has not started a task, under its title.
+.factory-work__why {
+    display: block;
+    color: var(--secondary-text-color);
+    font-size: var(--text-xs);
+    white-space: normal;
+}

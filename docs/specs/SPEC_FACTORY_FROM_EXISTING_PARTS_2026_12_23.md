@@ -1,6 +1,6 @@
 # Spec: a Factory built from the Kanban and the Drone, that works like the Drone
 
-**Status:** active. Approved 2026-12-30; the pane already offers factories only, links to each board and asks before it runs (PR #11507 and earlier). §1 to §4 ship with this spec; §5 is decided and not built.
+**Status:** active. Approved 2026-12-30; the pane already offers factories only, links to each board and asks before it runs (PR #11507 and earlier). §1 to §4 ship with this spec; §5 is decided and not built; §8 follows in its own change.
 Companion specs: `SPEC_FACTORY_FLOW_LIVE_GRAPH_2026_12_19.md` (pane and graph) and
 `SPEC_FACTORY_MUXAPI_TEMPLATES_AND_FIRST_RUN_2026_12_20.md` (templates, ledger, gates as data). Where they disagree with this
 one about how a person uses the pane, this one wins.
@@ -72,8 +72,6 @@ specified.
 
 ## 5. Decided, not built
 
-- **Adding a task to a factory's board starts work on it.** There is no Start button on a task. Today a filed task does not
-  wake an idle agent, so until this is built the work waits for an agent to claim it, or for Run.
 - **Kanban:** a task's gate marks in its drawer, and a stage's limit and hold on the board.
 - **Drone:** a link to the runs of one drone, and a run's task opening on its board.
 - **Factory MuxAPI:** `list` (so the pane stops asking each board's ledger which are factories) and `work` for agents, with
@@ -90,3 +88,14 @@ calls. Retiring a factory still archives its board, reversibly.
 - Moving a task between stages by itself.
 - A free-form factory canvas, or making a factory and a drone one object.
 - Migrating, deleting or hiding any existing task or board.
+
+## 8. Adding a task starts work
+
+A task filed on, or moved to, a factory's board is given to one of the factory's agents. There is no Start button and nobody is messaged by hand.
+
+- **What waits for it** is a row of its own, written only when the task is added to a board that is a factory then. So no task already on a board starts when this comes to the app, or when a board becomes a factory, and other boards are as they were.
+- **Once.** A claim by anyone removes the row, so a task is started once, across restarts and edits. A task handed back is not started again.
+- **Who.** An agent holding the seat of the step the task goes to, chosen as `Factory assign_next` chooses: idle, holding nothing, able to see the board, the task's aim and group respected. When the factory lists agents in that seat, only those. A closed agent is not opened.
+- **Limits** are the board's: a held stage, an enforced limit, a gate, and an account out of quota or signed out. The task's row says in words why it has not started.
+- **Not yet:** a task on hold, after another task, or with a later start time.
+- **Delivery** is the same message a start by `assign_next` sends. If it does not arrive the claim is taken back and tried again five minutes later.
