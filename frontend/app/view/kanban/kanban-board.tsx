@@ -20,7 +20,7 @@ import { formatAge } from "@/app/view/warden-shared/warden-shared";
 
 import { tip } from "@/app/element/tip";
 import { AgentChip, agentStateWords, KanbanCard, UntrackedCard } from "./kanban-card";
-import { backlogGroups, backlogOrder, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
+import { backlogGroups, backlogOrder, columnOf, columnStats, headingSizeOf, rankBetween, rankOf, reviewLoad, type BacklogGroup, type ColumnStats } from "./kanban-columns";
 import type { KanbanModel } from "./kanban-model";
 import { KanbanSectionBar, sectionOrder, useSectionBar, type SectionBarEntry } from "./kanban-section-bar";
 import { DEFAULT_SORT_DIR, flipSortDir, SORT_KEYS, sortKeyLabel, sortTip, type SortChoice } from "./kanban-sort";
@@ -35,9 +35,36 @@ import {
 } from "./kanban-stages";
 import { KanbanStageStrip } from "./kanban-stage-strip";
 import type { KanbanAgent, KanbanStageCounts, KanbanTask } from "./kanban-types";
-import { WindowedList } from "./kanban-window";
+import { useKeptTopCard } from "./kanban-top-card";
+import { LARGE_BOARD, LARGE_BOARD_WINDOW_MIN, WindowedList } from "./kanban-window";
 
 import "./kanban-stage-colours.scss";
+
+/** A reorder writes this list's id only when the card has none and the list has one. Every other reorder
+ *  changes rank only. A card from another list is given this list's id, or its slug when it has none. */
+function moveOnto(group: BacklogGroup, id: string): { action: "move"; id: string; rank: number; agent?: string } {
+    const last = [...group.tasks].sort(backlogOrder).pop();
+    const rank = rankBetween(last ? rankOf(last) : undefined, undefined);
+    const card = group.tasks.find((t) => t.id === id);
+    if (card) {
+        if (!card.target_agent_uid && group.uid) return { action: "move", id, agent: group.uid, rank };
+        return { action: "move", id, rank };
+    }
+    return { action: "move", id, agent: group.uid || group.key, rank };
+}
+
+/** The words srv uses when the id names an agent this computer no longer has. */
+const AGENT_GONE = "that agent is no longer on this computer";
+
+/** Drop `id` on `group`. A reorder whose list id is gone is refused whole, so the rank is sent on its own. */
+async function placeDropped(model: KanbanModel, group: BacklogGroup, id: string): Promise<void> {
+    const move = moveOnto(group, id);
+    const res = await model.act(move);
+    if (res !== null || !move.agent) return;
+    if (!group.tasks.some((t) => t.id === id)) return;
+    if (model.error() !== AGENT_GONE) return;
+    await model.act({ action: "move", id, rank: move.rank });
+}
 
 /** A drop target for Kanban cards; `hover` shows it will take the card. */
 export function useCardDrop(
@@ -75,23 +102,33 @@ function BacklogGroupView(props: {
     colors?: Record<string, string>;
     holding: (agent: string) => KanbanTask | undefined;
     onOpen: (t: KanbanTask) => void;
+    /** Longest list drawn whole (kanban-window.tsx). */
+    windowMin?: number;
+    /** The task whose drawer is open: its card is drawn wherever it is. */
+    openId?: string | null;
 }): JSX.Element {
     let el: HTMLDivElement | undefined;
-    // Dropped here: the task waits for this group's agent (or anyone), at the end of its backlog.
+    // Dropped here: at the end of this list's manual order, whatever sort the section shows (D10).
     const hover = useCardDrop(
         () => el,
         (id) => {
-            // The end of the group's manual order, whatever sort the section shows (D10).
-            const last = [...props.group.tasks].sort(backlogOrder).pop();
-            void props.model.act({
-                action: "move",
-                id,
-                agent: props.group.key,
-                rank: rankBetween(last ? rankOf(last) : undefined, undefined),
-            });
+            void placeDropped(props.model, props.group, id);
         }
     );
-    const busyOn = () => (props.group.key ? props.holding(props.group.key) : undefined);
+    // The list's id wins. A slug counts only for a holder that recorded no id, so two
+    // known ids that share a slug stay two holders.
+    const busyOn = () => {
+        const uid = props.group.uid;
+        const slug = props.group.key;
+        if (uid) {
+            const byUid = props.holding(uid);
+            if (byUid?.claimed_by_uid === uid) return byUid;
+        }
+        if (!slug) return undefined;
+        const bySlug = props.holding(slug);
+        if (bySlug && !bySlug.claimed_by_uid && bySlug.claimed_by === slug) return bySlug;
+        return undefined;
+    };
     return (
         <div ref={el} class="kanban-group" classList={{ "kanban-drop--hover": hover() }}>
             <div class="kanban-group__head">
@@ -99,7 +136,7 @@ function BacklogGroupView(props: {
                     <AgentChip
                         name={props.group.label}
                         agent={props.group.agent}
-                        uid={props.group.tasks[0]?.target_agent_uid}
+                        uid={props.group.uid || undefined}
                         colors={props.colors}
                     />
                 </Show>
@@ -125,6 +162,8 @@ function BacklogGroupView(props: {
             </div>
             <WindowedList
                 items={props.group.tasks}
+                min={props.windowMin}
+                keep={props.openId}
                 keyOf={(t) => t.id}
                 each={(t) => (
                     <KanbanCard
@@ -196,6 +235,8 @@ interface BoardProps {
     holding: (agent: string) => KanbanTask | undefined;
     onOpen: (t: KanbanTask) => void;
     onOpenAgent: (blockId: string) => void;
+    /** The task whose drawer is open: its card is drawn wherever it is in its list. */
+    openId?: string | null;
     /** The board's stages, in the order they are drawn (the person's own); the default eight when absent. */
     stages?: readonly KanbanStage[];
     /** Review's soft limit (`kanban:reviewlimit`): past it the header says so. 0: none. */
@@ -238,6 +279,8 @@ interface BoardState {
     stripped: (id: string) => boolean;
     gridColumns: () => string | undefined;
     review: () => ReturnType<typeof reviewLoad>;
+    /** Longest list drawn whole: shorter on a large board. */
+    windowMin: () => number | undefined;
     over: () => boolean;
     showCancelled: () => boolean;
     setShowCancelled: Setter<boolean>;
@@ -273,7 +316,13 @@ function createBoardState(props: BoardProps): BoardState {
         collapsedSet().size === 0
             ? undefined
             : stagesOf(props).map((s) => (stripped(s.id) ? "var(--kanban-strip-width)" : "minmax(160px, 1fr)")).join(" ");
-    const review = createMemo(() => reviewLoad(props.tasks, props.now));
+    // The tasks in Review are sorted out when the board changes; a tick only ages them.
+    const inReview = createMemo(() => props.tasks.filter((t) => columnOf(t) === "review"));
+    const review = createMemo(() => reviewLoad(inReview(), props.now));
+    // Once large, the board stays drawn as large: a task or a filter taking it back under the line would swap every
+    // middling list between drawn whole and drawn in part, and build all its cards again.
+    const large = createMemo<boolean>((was) => was || props.tasks.length > LARGE_BOARD, false);
+    const windowMin = () => (large() ? LARGE_BOARD_WINDOW_MIN : undefined);
     const over = () => props.reviewLimit > 0 && props.reviewTotal > props.reviewLimit;
     const [showCancelled, setShowCancelled] = createSignal(false);
     return {
@@ -289,6 +338,7 @@ function createBoardState(props: BoardProps): BoardState {
         stripped,
         gridColumns,
         review,
+        windowMin,
         over,
         showCancelled,
         setShowCancelled,
@@ -302,9 +352,12 @@ function stageCount(props: BoardProps, stage: KanbanStage): number {
     return finished.length + (stage.takes.includes("progress") ? props.untracked.length : 0);
 }
 
+type Keep = () => string | null | undefined;
+
 export function KanbanBoard(props: BoardProps): JSX.Element {
     const s = createBoardState(props);
     let board: HTMLDivElement | undefined;
+    const keptCard = useKeptTopCard(() => board, () => !!props.narrow);
     const sections = () => sectionOrder(stagesOf(props));
     const entries = (): SectionBarEntry[] =>
         sections().map((stage) => ({ id: stage.id, name: stage.name, colour: stage.colour, count: stageCount(props, stage) }));
@@ -362,14 +415,16 @@ export function KanbanBoard(props: BoardProps): JSX.Element {
                     bindBar={bar.bindBar}
                 />
             </Show>
-            <For each={stagesOf(props)}>{(stage) => <ColumnSection s={s} stage={stage} />}</For>
+            <For each={stagesOf(props)}>{(stage) => <ColumnSection s={s} stage={stage} keep={() => keptCard(stage.id) ?? props.openId} />}</For>
         </div>
     );
 }
 
-function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
+/** `keep`: the card this stage's lists draw wherever the view is. */
+function ColumnSection({ s, stage, keep }: { s: BoardState; stage: KanbanStage; keep: Keep }) {
     const { props, folded, stripped } = s;
-    const tasks = () => stageTasks(props.tasks, stage, s.sort(stage.id));
+    // Filtered and sorted once for each new set of tasks, not once for each reader (nor on each tick).
+    const tasks = createMemo(() => stageTasks(props.tasks, stage, s.sort(stage.id)));
     const holdsMerged = stage.takes.includes("merged");
     const holdsProgress = stage.takes.includes("progress");
     const finished = () => (holdsMerged ? tasks().filter((t) => t.state !== "cancelled") : tasks());
@@ -395,8 +450,11 @@ function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
         >
             <Show when={!stripped(stage.id)} fallback={<ColumnStrip s={s} stage={stage} tasks={tasks} />}>
                 <ColumnHead s={s} stage={stage} count={stageCount(props, stage)} />
-                <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} />}>
-                    <ColumnList s={s} stage={stage} finished={finished} cancelled={cancelled} />
+                {/* A folded section is its head alone: no cards are drawn for a list nobody can see. */}
+                <Show when={!folded(stage)}>
+                    <Show when={!isWaitingStage(stage)} fallback={<WaitingList s={s} stage={stage} keep={keep} />}>
+                        <ColumnList s={s} stage={stage} keep={keep} finished={finished} cancelled={cancelled} />
+                    </Show>
                 </Show>
             </Show>
         </section>
@@ -405,11 +463,13 @@ function ColumnSection({ s, stage }: { s: BoardState; stage: KanbanStage }) {
 
 function ColumnStrip({ s, stage, tasks }: { s: BoardState; stage: KanbanStage; tasks: () => KanbanTask[] }) {
     const { props } = s;
+    // Read in several places on the strip: worked out once a change.
+    const stats = createMemo(() => columnStats(tasks(), props.now, stage.takes.includes("progress") ? props.untracked.length : 0));
     return (
         <CollapsedColumn
             label={stage.name}
             drops={isWaitingStage(stage)}
-            stats={columnStats(tasks(), props.now, stage.takes.includes("progress") ? props.untracked.length : 0)}
+            stats={stats()}
             onExpand={() => props.onToggleCollapsed?.(stage.id)}
             onDrop={(id) => {
                 // Dropped on a waiting stage's strip: the task waits for anyone, at
@@ -585,15 +645,17 @@ function card(s: BoardState, t: () => KanbanTask) {
 
 /** A waiting stage: one group per agent, each a drop target. A stage that shows Backlog always shows Anyone,
  *  so a card can be given to anyone; one that shows only Spec'd has only the groups it has. */
-function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
+function WaitingList({ s, stage, keep }: { s: BoardState; stage: KanbanStage; keep: Keep }) {
     const { props, groups } = s;
+    // Grouped once per board update, not once per group that reads it.
+    const grouped = createMemo(() => groups(stage));
     return (
         <div class="kanban-column__list">
-            {/* Keyed by the group's agent name (a string), so a group, and its drop target, stays mounted
-                when the board refreshes. */}
-            <For each={groups(stage).map((g) => g.key)}>
-                {(key) => (
-                    <Show when={groups(stage).find((g) => g.key === key)}>
+            {/* Keyed by the list itself, so a group and its drop target stay mounted when the board
+                refreshes. Two agents can share a slug. A drop stores the list's id, or its slug when it has none. */}
+            <For each={grouped().map((g) => g.id)}>
+                {(id) => (
+                    <Show when={grouped().find((g) => g.id === id)}>
                         {(g) => (
                             <BacklogGroupView
                                 group={g()}
@@ -603,14 +665,16 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
                                 colors={props.colors}
                                 holding={props.holding}
                                 onOpen={props.onOpen}
+                                windowMin={s.windowMin()}
+                                openId={keep()}
                             />
                         )}
                     </Show>
                 )}
             </For>
-            <Show when={stage.takes.includes("backlog") && !groups(stage).some((g) => g.key === "")}>
+            <Show when={stage.takes.includes("backlog") && !grouped().some((g) => g.key === "")}>
                 <BacklogGroupView
-                    group={{ key: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
+                    group={{ id: "", key: "", uid: "", label: tr("kanban.drawer.anyone"), agent: undefined, tasks: [] }}
                     model={props.model}
                     now={props.now}
                     agents={props.agents}
@@ -625,6 +689,7 @@ function WaitingList({ s, stage }: { s: BoardState; stage: KanbanStage }) {
 function ColumnList(listProps: {
     s: BoardState;
     stage: KanbanStage;
+    keep: Keep;
     finished: () => KanbanTask[];
     cancelled: () => KanbanTask[];
 }) {
@@ -643,7 +708,7 @@ function ColumnList(listProps: {
                     )}
                 </For>
             </Show>
-            <WindowedList items={finished()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+            <WindowedList items={finished()} min={s.windowMin()} keep={listProps.keep()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
             <Show when={isFinishedStage(stage) && props.model.hasOlderFinished?.()}>
                 <Button
                     density="compact"
@@ -667,7 +732,7 @@ function ColumnList(listProps: {
                     {tr("kanbanBoard.column.cancelled", { n: cancelled().length })}
                 </Button>
                 <Show when={showCancelled()}>
-                    <WindowedList items={cancelled()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
+                    <WindowedList items={cancelled()} min={s.windowMin()} keep={listProps.keep()} keyOf={(t) => t.id} each={(t) => card(s, t)} />
                 </Show>
             </Show>
         </div>

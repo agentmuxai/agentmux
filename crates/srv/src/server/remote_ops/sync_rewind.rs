@@ -108,7 +108,7 @@ pub(super) async fn clean(state: &AppState, stores: &[Arc<Store>], verified: &BT
                     });
                 }
             }
-            *marks = Some(kept);
+            *marks = kept.kept(crate::identity::linux_keyring::is_locked());
             clean
         }
         Err(_) => BTreeSet::new(),

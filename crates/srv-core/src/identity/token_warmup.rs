@@ -26,6 +26,9 @@
 //! owner that never reports back costs one hold. The wait comes before the account is resolved
 //! (`inject_after_warmup`), so the status the spawn gate reads is the one after the refresh, not
 //! before it.
+//!
+//! A start made while the reactive handler's lock is held never waits here ([`without_waiting`]): it is turned away,
+//! and the message that asked for it is held until the dir is free.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -55,6 +58,18 @@ const POLL: Duration = Duration::from_millis(500);
 pub const STAGGER: Duration = Duration::from_millis(250);
 /// A token this close to expiry counts as expired: the CLI refreshes inside its own margin.
 const STALE_MARGIN_MS: i64 = 5 * 60 * 1000;
+
+tokio::task_local! {
+    /// Set for a start that may not wait for a dir: see [`without_waiting`].
+    static NO_WAIT: ();
+}
+
+/// Runs `turn` so that it never waits for a dir another spawn is renewing: [`inject_after_warmup`] answers
+/// `SignInRenewing` instead. For a start made while the reactive handler's lock is held, where a wait stops every
+/// other delivery and registration until it ends.
+pub async fn without_waiting<F: std::future::Future>(turn: F) -> F::Output {
+    NO_WAIT.scope((), turn).await
+}
 
 struct Entry {
     owner: String,
@@ -124,7 +139,9 @@ impl Warmup {
         at
     }
 
-    async fn enter(&self, dir: &Path, owner: &str, ambient: bool, is_stale: impl Fn() -> bool) {
+    /// `false` when `owner` would have to wait and may not ([`without_waiting`]); it then holds nothing.
+    async fn enter(&self, dir: &Path, owner: &str, ambient: bool, is_stale: impl Fn() -> bool) -> bool {
+        let may_wait = NO_WAIT.try_with(|_| ()).is_err();
         // A caller dropped while it waited out its stagger must not leave the dir it took held.
         let mut undo = ReleaseOnDrop { warmup: self, owner, armed: true };
         let mut waited = false;
@@ -136,6 +153,14 @@ impl Warmup {
             match self.step(dir, owner, is_stale(), ambient, now) {
                 Step::Go => break,
                 Step::Wait(deadline) => {
+                    if !may_wait {
+                        tracing::info!(target: "identity", dir = %dir.display(), owner, "token warm-up: {owner} gives up, this dir's sign-in is being renewed and this start may not wait");
+                        undo.armed = false;
+                        return false;
+                    }
+                    if !waited {
+                        tracing::info!(target: "identity", dir = %dir.display(), owner, "token warm-up: {owner} waits for this dir's sign-in to be renewed");
+                    }
                     waited = true;
                     let _ = timeout(POLL.min(deadline.saturating_duration_since(now)), notified).await;
                 }
@@ -145,6 +170,7 @@ impl Warmup {
             sleep_until(self.reserve_release(dir, Instant::now())).await;
         }
         undo.armed = false;
+        true
     }
 
     /// `owner`'s process is up: it now holds its dir for the first turn, up to [`WARM_MAX`].
@@ -210,7 +236,10 @@ fn token_is_stale(dir: &Path) -> bool {
 /// A spawn on `block_id`'s bound Claude dir is over, or its first turn is: whoever waited on it
 /// may go. Cheap and safe to call on every turn end and every process exit.
 pub fn release(block_id: &str) {
-    global().release(block_id);
+    if global().release(block_id) {
+        // A message held because this dir was taken goes now rather than at the next sweep.
+        crate::backend::reactive::held_jekt_wake().notify_one();
+    }
 }
 
 /// The CLI process for `block_id` is running: its first turn may take [`WARM_MAX`] to end.
@@ -242,7 +271,9 @@ pub async fn inject_after_warmup(
     };
     if let Some(dir) = dir {
         let probe = dir.clone();
-        global().enter(&key_of(&dir), &block_id, false, move || token_is_stale(&probe)).await;
+        if !global().enter(&key_of(&dir), &block_id, false, move || token_is_stale(&probe)).await {
+            return Err(SpawnGateError::SignInRenewing);
+        }
     }
     let result = crate::identity::resolver::inject_identity_env_async(
         mstore, id_store, identity_store, broker, block_id.clone(), env_vars, own_claude_endpoint,
@@ -327,6 +358,18 @@ mod tests {
         stale.store(false, Ordering::SeqCst);
         tokio::time::sleep(POLL * 2).await;
         second.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_that_may_not_wait_is_turned_away_until_the_dir_is_free() {
+        let w = Warmup::default();
+        assert!(w.enter(&dir(), "a", false, || true).await);
+        let before = Instant::now();
+        assert!(!without_waiting(w.enter(&dir(), "b", false, || true)).await, "a holds the dir");
+        assert_eq!(Instant::now(), before, "turned away at once, not after a poll");
+        assert!(without_waiting(w.enter(&dir(), "a", false, || true)).await, "the owner is not turned away");
+        assert!(w.release("a"), "and b's refusal left the hold with a");
+        assert!(without_waiting(w.enter(&dir(), "b", false, || true)).await);
     }
 
     #[tokio::test(start_paused = true)]

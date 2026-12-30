@@ -254,6 +254,23 @@ afterEach(() => {
     vi.useRealTimers();
 });
 
+describe("the sleep card's icon", () => {
+    it("is the site's, and the moon when its image doesn't load, until the site names another", async () => {
+        const v = mount({ visible: false, sleep: { favicon: "https://a.test/favicon.ico" } });
+        v.setVisible(true);
+        await v.settle(300);
+        const head = () => v.container.querySelector(".browser-sleep-card-head")!;
+        expect(head().querySelector("img")?.getAttribute("src")).toBe("https://a.test/favicon.ico");
+
+        fireEvent.error(head().querySelector("img")!);
+        expect(head().querySelector("img")).toBeNull();
+        expect(head().querySelector(".fa-moon")).not.toBeNull();
+
+        v.setSleep(sleepRecord({ favicon: "https://a.test/other.png" }));
+        expect(head().querySelector("img")?.getAttribute("src")).toBe("https://a.test/other.png");
+    });
+});
+
 describe("waking and sleeping", () => {
     it("a pane that mounts hidden as the window loads starts asleep, then wakes when shown and times its load", async () => {
         state.launchMount = true;

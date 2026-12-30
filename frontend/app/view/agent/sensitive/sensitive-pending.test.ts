@@ -4,6 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/mps", () => ({ onMuxEvent: () => () => {} }));
+vi.mock("@/app/store/domain-store", () => ({ onReconnectRefresh: () => () => {} }));
 vi.mock("@/app/store/mps-history", () => ({ readMuxEventHistory: () => Promise.resolve([]) }));
 vi.mock("@/app/notification/sound/sound-service", () => ({ playShutdownPendingTone: () => true }));
 import {
@@ -31,6 +32,7 @@ const view = (over: Record<string, unknown> = {}) => ({
 describe("sensitive countdowns", () => {
     it("reads a pending view and nothing else", () => {
         expect(parseCountdown(view())?.summary).toBe("install a widget (widget acme.clock)");
+        expect(parseCountdown(view())?.recording).toBe(false);
         expect(parseCountdown(view({ status: "proceeding" }))).toBeNull();
         expect(parseCountdown({ request_id: "r1" })).toBeNull();
         expect(parseCountdown(null)).toBeNull();
@@ -52,6 +54,13 @@ describe("sensitive countdowns", () => {
         expect(withoutCountdown(both, "r1").map((c) => c.request_id)).toEqual(["r2"]);
     });
 
+    it("a vetoed one keeps its place, so the other's buttons don't move", () => {
+        const a = parseCountdown(view())!;
+        const b = parseCountdown(view({ request_id: "r2" }))!;
+        const list = withCountdown([a, b], parseCountdown(view({ status: "vetoed" }))!);
+        expect(list.map((c) => [c.request_id, c.recording])).toEqual([["r1", true], ["r2", false]]);
+    });
+
     it("a replay shows every pending one not cleared since or past its deadline", () => {
         const a = view({ request_id: "a" });
         const b = view({ request_id: "b" });
@@ -63,9 +72,18 @@ describe("sensitive countdowns", () => {
         expect(replayCountdowns([a], [], 100_000)).toEqual([]);
     });
 
+    it("a vetoed one says that it is being recorded, and a replay shows it past its deadline until it is cleared", () => {
+        const vetoed = view({ status: "vetoed" });
+        expect(countdownText(parseCountdown(vetoed)!, 12)).toBe("Vetoed by you, being recorded: install a widget (widget acme.clock)");
+        const shown = replayCountdowns([view(), vetoed], [], 500_000);
+        expect(shown.map((c) => [c.request_id, c.recording])).toEqual([["r1", true]]);
+        expect(replayCountdowns([view(), vetoed], [{ request_id: "r1", outcome: "vetoed" }], 80_000)).toEqual([]);
+    });
+
     it("counts whole seconds and never below zero", () => {
         const c = parseCountdown(view())!;
         expect(secondsLeft(c, 99_100)).toBe(1);
         expect(secondsLeft(c, 200_000)).toBe(0);
+        expect(secondsLeft(c, 69_800)).toBe(30); // the pane's clock ticked just before the countdown began
     });
 });

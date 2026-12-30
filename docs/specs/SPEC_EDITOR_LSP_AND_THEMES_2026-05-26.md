@@ -177,7 +177,7 @@ Default discovery: try `which <binary>` (Rust's `which` crate). User overrides v
 | Language | Server binary | Discovery hint | Status |
 |---|---|---|---|
 | Rust | `rust-analyzer` | `rustup component add rust-analyzer` | Tier-1 MVP target |
-| TypeScript / JavaScript | `typescript-language-server` | `npm install -g typescript-language-server typescript` | Tier-1 MVP target |
+| TypeScript / JavaScript | `typescript-language-server` | `npm install -g typescript-language-server typescript@6` | Tier-1 MVP target |
 | Python | `pyright` (LSP variant) | `npm install -g pyright` or `pipx install pyright` | Tier-1 MVP target |
 | Go | `gopls` | `go install golang.org/x/tools/gopls@latest` | Tier-1 MVP target |
 | C / C++ | `clangd` | Distro-packaged | Phase 3 |
@@ -275,7 +275,7 @@ A small static table backs the banner's "Install:" line. Source of truth lives i
 | Language | Server binary | Install command (cross-platform default) | Docs link |
 |---|---|---|---|
 | Rust | `rust-analyzer` | `rustup component add rust-analyzer` | [rust-analyzer.github.io](https://rust-analyzer.github.io/manual.html#installation) |
-| TypeScript / JavaScript | `typescript-language-server` | `npm install -g typescript-language-server typescript` | [github.com/typescript-language-server/typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) |
+| TypeScript / JavaScript | `typescript-language-server` | `npm install -g typescript-language-server typescript@6` | [github.com/typescript-language-server/typescript-language-server](https://github.com/typescript-language-server/typescript-language-server) |
 | Python | `pyright` | `npm install -g pyright`  *(or `pipx install pyright`)* | [microsoft.github.io/pyright](https://microsoft.github.io/pyright/) |
 | Go | `gopls` | `go install golang.org/x/tools/gopls@latest` | [pkg.go.dev/golang.org/x/tools/gopls](https://pkg.go.dev/golang.org/x/tools/gopls) |
 | C / C++ | `clangd` | (distro-packaged: `brew install llvm` / `apt install clangd` / windows: LLVM installer) | [clangd.llvm.org/installation](https://clangd.llvm.org/installation) |

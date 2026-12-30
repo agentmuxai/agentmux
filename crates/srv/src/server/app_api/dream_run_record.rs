@@ -162,14 +162,15 @@ pub(crate) fn record(store: &Store, dream_id: &str, attempt: u32, runner: &Runne
     }
 }
 
-/// What a run counts for a spend cap: the cost it reported, else its tokens at the key route's price for its model (the dearest
-/// price when the model is not known), so a runner whose calls report no cost still reaches its cap.
+/// What a run counts for a spend cap: the cost it reported, else its tokens at the key route's price for its model (a high one
+/// when the model has no published price), so a runner whose calls report no cost still reaches its cap.
 pub(crate) fn counted_usd(run: &DreamRun) -> f64 {
     if run.cost_known {
         return run.cost_usd;
     }
     let model = if run.model.trim().is_empty() { run.asked_model.as_str() } else { run.model.as_str() };
-    let price = crate::backend::model_gateway::catalog::key_route_price(model);
+    use crate::backend::model_gateway::catalog::{key_route_price, rates_for};
+    let price = rates_for(key_route_price(model), run.input_tokens);
     (run.input_tokens as f64 * price.price_in + run.output_tokens as f64 * price.price_out) / 1_000_000.0
 }
 

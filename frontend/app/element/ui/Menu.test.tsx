@@ -545,3 +545,87 @@ describe("Menu", () => {
         });
     });
 });
+
+describe("Menu, a row of actions", () => {
+    beforeEach(() => {
+        frames = [];
+        vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => frames.push(cb));
+        vi.stubGlobal("cancelAnimationFrame", () => {});
+    });
+    afterEach(() => {
+        cleanup();
+        vi.unstubAllGlobals();
+        document.body.innerHTML = "";
+    });
+
+    const rowItems = (calls: string[]): MenuEntry[] => [
+        { label: "Above", testId: "above", onSelect: () => calls.push("above") },
+        {
+            label: "Split",
+            actions: [
+                { label: "Split Left", shortcut: "Ctrl+L", onSelect: () => calls.push("left") },
+                { label: "Split Right", disabled: true, onSelect: () => calls.push("right") },
+                { label: "Split Up", art: () => <svg data-testid="up-art" />, onSelect: () => calls.push("up") },
+            ],
+        },
+        { label: "Below", testId: "below", onSelect: () => calls.push("below") },
+    ];
+
+    const open = () => {
+        const calls: string[] = [];
+        const { menu } = mount({ items: rowItems(calls), onClose: () => void calls.push("close") });
+        const key = (name: string) => fireEvent.keyDown(menu, { key: name });
+        const on = () => [...menu.querySelectorAll(".ui-menu-action.active, .ui-menu-item.active")].map((e) => e.getAttribute("aria-label") ?? e.textContent);
+        return { calls, menu, key, on };
+    };
+
+    it("is a named group of buttons, each with its name for a screen reader and its shortcut in the tooltip", async () => {
+        const { menu } = open();
+        await placed();
+        const group = menu.querySelector('[role="group"]')!;
+        expect(group.getAttribute("aria-label")).toBe("Split");
+        const buttons = [...group.querySelectorAll('[role="menuitem"]')];
+        expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Split Left", "Split Right", "Split Up"]);
+        expect(buttons.map((b) => b.getAttribute("title"))).toEqual(["Split Left (Ctrl+L)", "Split Right", "Split Up"]);
+        expect(buttons[2].querySelector('[data-testid="up-art"]')).not.toBeNull();
+    });
+
+    it("is passed as one item by Up and Down, and Left and Right move along it over a disabled button", async () => {
+        const { key, on } = open();
+        await placed();
+        key("ArrowDown");
+        expect(on()).toEqual(["Above"]);
+        key("ArrowDown");
+        expect(on()).toEqual(["Split Left"]);
+        key("ArrowRight");
+        expect(on()).toEqual(["Split Up"]);
+        key("ArrowRight");
+        expect(on()).toEqual(["Split Left"]);
+        key("ArrowLeft");
+        expect(on()).toEqual(["Split Up"]);
+        key("ArrowDown");
+        expect(on()).toEqual(["Below"]);
+        // Coming back to the row starts at its first button again.
+        key("ArrowUp");
+        expect(on()).toEqual(["Split Left"]);
+    });
+
+    it("picks the button the keys are on with Enter, and a clicked one, and closes; a disabled one does nothing", async () => {
+        const first = open();
+        await placed();
+        first.key("ArrowDown");
+        first.key("ArrowDown");
+        first.key("ArrowRight");
+        first.key("Enter");
+        expect(first.calls).toEqual(["close", "up"]);
+        cleanup();
+        document.body.innerHTML = "";
+        const second = open();
+        await placed();
+        const button = (name: string) => second.menu.querySelector(`[aria-label="${name}"]`)!;
+        fireEvent.click(button("Split Right"));
+        expect(second.calls).toEqual([]);
+        fireEvent.click(button("Split Left"));
+        expect(second.calls).toEqual(["close", "left"]);
+    });
+});

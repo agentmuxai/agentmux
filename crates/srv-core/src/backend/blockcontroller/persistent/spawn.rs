@@ -250,6 +250,7 @@ impl PersistentSubprocessController {
             );
             return Err(e);
         }
+        inner.give_unread_again();
         // The replacement process is here, so the quiesce window is over —
         // messages may take `DeliverDirect` against this new `stdin_tx`
         // again. Cleared unconditionally rather than only when set: any
@@ -277,6 +278,7 @@ impl PersistentSubprocessController {
         // requested it, which is the only one it ever meant anything for.
         inner.restart_when_idle = false;
         inner.spawn_generation += 1;
+        inner.stop_watch.installed();
         crate::backend::mcp_rewrite::remember_workdir(&self.block_id, &config.working_dir);
         // Requests parked for the user belong to the process that asked: a new process is not
         // waiting on them. Left in place, an abandoned question would read the new turns as
@@ -634,7 +636,7 @@ fn nonce_on_record(block_id: &str) -> Option<u64> {
 
 /// Write the registration to the cross-instance (Tier-2) file registry and its host-global sibling (Tier
 /// 2b, #1916): the auto-register path bypasses the HTTP register handler, which does this for the others.
-fn mirror_registration_to_files(agent_id: &str, block_id: &str, my_registration_nonce: u64) {
+pub(in crate::backend::blockcontroller) fn mirror_registration_to_files(agent_id: &str, block_id: &str, my_registration_nonce: u64) {
     let Ok(local_url) = std::env::var("AGENTMUX_LOCAL_URL") else { return };
     let data_dir = crate::backend::base::get_mux_data_dir();
     crate::backend::reactive::registry::write_with_nonce(&data_dir, agent_id, &local_url, block_id, my_registration_nonce);

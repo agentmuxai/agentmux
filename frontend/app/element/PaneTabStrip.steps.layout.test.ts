@@ -186,8 +186,7 @@ interface Measured {
 
 let measured: Record<string, Measured> = {};
 
-beforeAll(async () => {
-    if (!BROWSER) return;
+if (BROWSER) beforeAll(async () => {
     const html =
         CASES.map(([id, w, n, step, z, renaming]) => row(id, w, n, step, z, renaming)).join("") +
         SELECTED_CASES.map(([id, w, n, step, z]) => selectedRow(id, w, n, step, z)).join("");

@@ -7,9 +7,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ writes: [] as Array<[string, unknown]>, copied: [] as string[], clipboardFails: false }));
+const h = vi.hoisted(() => ({ writes: [] as Array<[string, unknown]>, copied: [] as string[], clipboardFails: false, linux: false }));
 
-vi.mock("@/util/platformutil", () => ({ isMacOS: () => false, isLinux: () => false }));
+vi.mock("@/util/platformutil", () => ({ isMacOS: () => false, isLinux: () => h.linux }));
 vi.mock("@/app/store/keymodel", () => ({ disableGlobalKeybindings: () => {}, enableGlobalKeybindings: () => {} }));
 vi.mock("@/util/clipboard", () => ({ writeText: (t: string) => (h.clipboardFails ? Promise.reject(new Error("no clipboard tool")) : (h.copied.push(t), Promise.resolve())) }));
 vi.mock("@/app/store/global", async () => {
@@ -69,7 +69,18 @@ describe("Export", () => {
         expect(box.readOnly).toBe(true);
         expect(box.selectionStart).toBe(0);
         expect(box.selectionEnd).toBe(box.value.length);
-        expect(screen.getByText(/Could not copy to the clipboard \(on Linux it needs wl-clipboard, xclip or xsel\)\. The entries are selected below: copy from there\./)).toBeTruthy();
+        expect(screen.getByText("Could not copy to the clipboard. The entries are selected below: copy from there.")).toBeTruthy();
+    });
+
+    it("names the clipboard tools it needs on Linux", async () => {
+        h.clipboardFails = true;
+        h.linux = true;
+        useEntries(MINE);
+        render(() => <KeyboardSection />);
+        fireEvent.click(button("Export"));
+        await screen.findByLabelText("Exported keybindings");
+        expect(screen.getByText(/Could not copy to the clipboard \(it needs wl-clipboard, xclip or xsel\)\. The entries are selected below/)).toBeTruthy();
+        h.linux = false;
     });
 
     it("takes the text away again on the next export that copies", async () => {

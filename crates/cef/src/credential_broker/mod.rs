@@ -141,7 +141,7 @@ pub fn on_auth_challenge(
     match runtime_handle() {
         Some(handle) => {
             handle.spawn(run_challenge(
-                state, request_id, block_id, origin, host, port, realm, is_proxy, subresource,
+                state, request_id, block_id, origin, host, port, realm, is_proxy, subresource, Instant::now(),
             ));
         }
         None => {
@@ -173,7 +173,7 @@ fn fall_through_noticed(state: &Arc<AppState>, block_id: &str, request_id: &str,
 
 /// A re-challenge for the exact same protection space shortly after we auto-filled it means the stored credential was
 /// wrong (CEF gives no "auth succeeded" signal to hook — this is the only observable proxy). In a pane the person uses,
-/// delete it and fall through rather than looping the same bad credential forever. In a pane an agent drives, the entry is
+/// show the ordinary prompt rather than sending the same password forever. In a pane an agent drives, the entry is
 /// the person's and nobody is there to retype it: it is NOT deleted on one refusal; the agent is told the site refused it
 /// (a stale password), and the site's own 401 shows. In both, srv marks the sign-in refused (it stays in the Vault, not
 /// offered again), so the question does not come back for the same bad password.
@@ -205,10 +205,8 @@ async fn refused_again(
         return;
     }
     tracing::info!(
-        "[credential-broker] re-challenge within {:?} of an auto-fill for origin={} — \
-         treating the stored credential as wrong; deleting and falling through",
-        recent_fill::WINDOW,
-        origin,
+        "[credential-broker] origin={origin} asked again after its saved login was sent — \
+         marking it refused (it stays in the Vault) and showing the ordinary prompt",
     );
     let _ = call_credential_service(
         state,
@@ -234,6 +232,11 @@ pub(crate) fn fall_through_resolved(state: &Arc<AppState>, r: &approval::Resolve
     }
 }
 
+/// The panes of `requests` whose own request still waits for its answer.
+fn panes_still_waiting(requests: &[approval::ParkedRequest], is_parked: impl Fn(&str) -> bool) -> Vec<&str> {
+    requests.iter().filter(|p| is_parked(&p.request_id)).map(|p| p.block_id.as_str()).collect()
+}
+
 /// The person said yes (in the approval window, or earlier by choosing "always" for this agent): read the secret, answer
 /// every parked request riding the approval with it, and tell an agent driving a pane that it was answered.
 pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::ResolvedApproval) {
@@ -243,20 +246,22 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             let key = recent_fill::key(&resolved.identity_id, &resolved.origin, &resolved.realm, resolved.is_proxy);
             // A page loading says the answer was taken only where the page's own document asked for it: for anything
             // else on the page, the document loads whatever the password was.
-            // A box already up for this site and realm in one of these panes takes the same answer and comes down.
-            let blocks: Vec<&str> = resolved.auth_requests.iter().map(|p| p.block_id.as_str()).collect();
+            // A box already up for this site and realm in one of these panes takes the same answer and comes down. Only in a
+            // pane whose own approved request still waits: one that went to another page meanwhile was not asked about this.
+            let blocks = panes_still_waiting(&resolved.auth_requests, crate::browser_pane::auth::is_parked);
             let space = crate::browser_pane::auth::Space { origin: resolved.origin.clone(), realm: resolved.realm.clone(), is_proxy: resolved.is_proxy };
             let boxed: Vec<approval::ParkedRequest> = crate::browser_pane::auth::boxes(&blocks, &space).into_iter().map(|(request_id, block_id)| approval::ParkedRequest { request_id, block_id }).collect();
             let all = || resolved.auth_requests.iter().chain(&boxed);
-            let panes = all().filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect();
-            recent_fill::mark(key, &resolved.origin, panes);
+            // Taken before the fill is noted: only what still waits is sent the password.
+            let waiting: Vec<_> = all().filter_map(|p| crate::browser_pane::auth::take(&p.request_id).map(|cb| (p, cb))).collect();
+            if let Some(panes) = panes_to_note(waiting.iter().map(|(p, _)| *p)) {
+                recent_fill::mark(key, &resolved.origin, panes);
+            }
             let u = cef::CefString::from(username.as_str());
             let p = cef::CefString::from(password.as_str());
-            for parked in all() {
-                if let Some(cb) = crate::browser_pane::auth::take(&parked.request_id) {
-                    cb.cont(Some(&u), Some(&p));
-                    tell_parked(state, parked, "auth_answered", resolved);
-                }
+            for (parked, cb) in waiting {
+                cb.cont(Some(&u), Some(&p));
+                tell_parked(state, parked, "auth_answered", resolved);
             }
             boxes_settled(state, &all().map(|p| p.request_id.clone()).collect::<Vec<_>>());
         }
@@ -271,6 +276,14 @@ pub(crate) async fn answer_approved(state: &Arc<AppState>, resolved: &approval::
             fall_through_resolved(state, resolved);
         }
     }
+}
+
+/// The panes a fill that answers `answered` is noted against ([`recent_fill::mark`]): those whose own page asked. `None`
+/// when nothing was answered: the password was sent nowhere, so a later challenge says nothing about it.
+fn panes_to_note<'a>(answered: impl Iterator<Item = &'a approval::ParkedRequest>) -> Option<Vec<String>> {
+    let mut answered = answered.peekable();
+    answered.peek()?;
+    Some(answered.filter(|p| challenge_kind::is_page_challenge(&p.request_id)).map(|p| p.block_id.clone()).collect())
 }
 
 /// Whether the Vault's Lookup answer says this sign-in may be filled with no prompt. Anything other than the exact
@@ -322,6 +335,7 @@ async fn run_challenge(
     realm: String,
     is_proxy: bool,
     subresource: bool,
+    asked: Instant,
 ) {
     let miss = |request_id: &str| {
         if subresource {
@@ -345,14 +359,15 @@ async fn run_challenge(
     }
 
     // A re-challenge right after a fill means the stored credential was wrong.
-    // A subresource in that window is cancelled and leaves the mark: the page's
-    // own challenge is the one that records the refusal.
+    // A subresource in that window, or of a site that was sent the login too often,
+    // is cancelled and leaves the mark: the page's own challenge is the one that
+    // records the refusal.
     let recent_key = recent_fill::key(&identity_id, &origin, &realm, is_proxy);
-    if subresource && recent_fill::still_recent(&recent_key) {
+    if subresource && (recent_fill::still_recent(&recent_key) || recent_fill::sent_too_often(&recent_key)) {
         ask::quiet_cancel(&request_id, &origin);
         return;
     }
-    match recent_fill::take(&recent_key) {
+    match recent_fill::take_asked(&recent_key, asked) {
         recent_fill::Again::Refused => {
             refused_again(&state, &request_id, &block_id, &identity_id, &origin, &host, port, &realm, is_proxy).await;
             return;
@@ -617,14 +632,52 @@ mod recent_fill {
     /// took before can have been changed there, and it isn't tried for ever.
     const UNLOADED_ANSWERS: u32 = 3;
 
+    /// Answers further apart than this are not in a row: the count starts again.
+    pub const FORGET_AFTER: Duration = Duration::from_secs(60 * 60);
+
     struct Space {
         origin: String,
-        /// Answers since a page of the site last loaded.
+        /// Answers since a page of the site last loaded. Read it with [`Space::in_a_row`].
         answers: u32,
+        /// When the last answer was sent.
+        answered: Instant,
         /// An answer no page has loaded after: when, and the panes whose own page it answered.
         tried: Option<(Instant, Vec<String>)>,
         /// When the site was last seen to take this login.
         accepted: Option<Instant>,
+    }
+
+    impl Space {
+        /// Answers in a row with no page of the site loading; none once the last one is too long ago.
+        fn in_a_row(&self) -> u32 {
+            if since(self.answered) > FORGET_AFTER {
+                return 0;
+            }
+            self.answers
+        }
+    }
+
+    fn since(at: Instant) -> Duration {
+        now().saturating_duration_since(at)
+    }
+
+    #[cfg(not(test))]
+    fn now() -> Instant {
+        Instant::now()
+    }
+
+    #[cfg(test)]
+    thread_local!(static AHEAD: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) });
+
+    #[cfg(test)]
+    fn now() -> Instant {
+        Instant::now() + AHEAD.get()
+    }
+
+    /// Moves this test's clock on by `by`.
+    #[cfg(test)]
+    pub fn later(by: Duration) {
+        AHEAD.set(AHEAD.get() + by);
     }
 
     /// What a new challenge for a space means.
@@ -650,16 +703,23 @@ mod recent_fill {
     /// isn't worth the extra complexity here; a false-positive collision
     /// only ever causes an extra fall-through prompt, never a credential
     /// leak).
+    ///
+    /// By site, whatever page of it asked: `origin` can carry that page's path. A proxy's names the page asked for, not
+    /// the proxy, and is taken as it is.
     pub fn key(identity_id: &str, origin: &str, realm: &str, is_proxy: bool) -> String {
-        format!("{identity_id}\u{0}{origin}\u{0}{realm}\u{0}{is_proxy}")
+        let site = reqwest::Url::parse(origin).ok().map(|url| url.origin()).filter(|site| !is_proxy && site.is_tuple());
+        let site = site.map_or_else(|| origin.to_string(), |site| site.ascii_serialization());
+        format!("{identity_id}\u{0}{site}\u{0}{realm}\u{0}{is_proxy}")
     }
 
     /// The space `key` of `origin` was just answered; `panes` are those whose own document asked.
     pub fn mark(key: String, origin: &str, panes: Vec<String>) {
         let mut g = marks().lock();
-        let space = g.entry(key).or_insert_with(|| Space { origin: origin.to_string(), answers: 0, tried: None, accepted: None });
-        space.answers = space.answers.saturating_add(1);
-        space.tried = Some((Instant::now(), panes));
+        let at = now();
+        let space = g.entry(key).or_insert_with(|| Space { origin: origin.to_string(), answers: 0, answered: at, tried: None, accepted: None });
+        space.answers = space.in_a_row().saturating_add(1);
+        space.answered = at;
+        space.tried = Some((at, panes));
     }
 
     /// A main page loaded in `pane`. One that succeeded, of an answered site, starts its count of answers again, and
@@ -674,35 +734,55 @@ mod recent_fill {
                 continue;
             }
             space.answers = 0;
-            if space.tried.as_ref().is_some_and(|(at, panes)| at.elapsed() < WINDOW && panes.iter().any(|p| p == pane)) {
+            if space.tried.as_ref().is_some_and(|(at, panes)| since(*at) < WINDOW && panes.iter().any(|p| p == pane)) {
                 space.tried = None;
-                space.accepted = Some(Instant::now());
+                space.accepted = Some(now());
             }
         }
     }
 
     /// Whether `key` was answered within the last [`WINDOW`] and no page has loaded since, without consuming it.
     pub fn still_recent(key: &str) -> bool {
-        marks().lock().get(key).and_then(|s| s.tried.as_ref()).is_some_and(|(at, _)| at.elapsed() < WINDOW)
+        marks().lock().get(key).and_then(|s| s.tried.as_ref()).is_some_and(|(at, _)| since(*at) < WINDOW)
+    }
+
+    /// Whether `key` has had its answers in a row with no page of the site loading, without consuming anything.
+    pub fn sent_too_often(key: &str) -> bool {
+        marks().lock().get(key).is_some_and(|s| s.in_a_row() >= UNLOADED_ANSWERS)
     }
 
     /// Reads a new challenge for `key`, consuming the unconfirmed answer (so a THIRD challenge doesn't also read as
-    /// one right after it).
-    pub fn take(key: &str) -> Again {
+    /// one right after it). One raised before that answer was sent, by another page of the site, says nothing of it.
+    pub fn take_asked(key: &str, asked: Instant) -> Again {
         let mut g = marks().lock();
         let Some(space) = g.get_mut(key) else { return Again::No };
+        if space.tried.as_ref().is_some_and(|(at, _)| asked < *at) {
+            return Again::No;
+        }
+        let in_a_row = space.in_a_row();
         match space.tried.take() {
-            Some((at, _)) if at.elapsed() < WINDOW => {
-                if space.accepted.is_none() || space.answers >= UNLOADED_ANSWERS {
+            // However long the site took to ask again: one slower than `WINDOW` would be sent the same login for ever.
+            Some(_) if in_a_row >= UNLOADED_ANSWERS => {
+                g.remove(key);
+                Again::Refused
+            }
+            Some((at, _)) if since(at) < WINDOW => {
+                if space.accepted.is_none() {
                     g.remove(key);
                     return Again::Refused;
                 }
-                space.accepted = Some(Instant::now());
+                space.accepted = Some(now());
                 Again::Accepted
             }
-            _ if space.accepted.is_some_and(|at| at.elapsed() < WINDOW) => Again::Accepted,
+            _ if space.accepted.is_some_and(|at| since(at) < WINDOW) => Again::Accepted,
             _ => Again::No,
         }
+    }
+
+    /// [`take_asked`] for a challenge raised now.
+    #[cfg(test)]
+    pub fn take(key: &str) -> Again {
+        take_asked(key, now())
     }
 
     /// Drops what is known of `key`: its password was replaced.
@@ -718,6 +798,13 @@ mod tests {
         assert!(super::password_arg(&serde_json::json!({})).is_err());
         assert!(super::password_arg(&serde_json::json!({ "password": 1 })).is_err());
         assert!(super::password_arg(&serde_json::json!({ "username": "ada" })).is_err());
+    }
+
+    #[test]
+    fn a_pane_that_went_to_another_page_gets_no_part_of_the_approval() {
+        let parked = |request_id: &str, block_id: &str| super::approval::ParkedRequest { request_id: request_id.to_string(), block_id: block_id.to_string() };
+        let requests = [parked("r1", "stayed"), parked("r2", "moved-on")];
+        assert_eq!(super::panes_still_waiting(&requests, |id| id == "r1"), ["stayed"]);
     }
 
     #[test]
@@ -769,6 +856,16 @@ mod tests {
         for not in [serde_json::json!({}), serde_json::json!({ "first_use": false }), serde_json::json!({ "first_use": "true" }), serde_json::json!({ "first_use": 1 })] {
             assert!(!super::is_first_use(&not), "{not}");
         }
+    }
+
+    #[test]
+    fn a_fill_that_answered_nothing_is_not_noted() {
+        let parked = |request_id: &str, block_id: &str| super::approval::ParkedRequest { request_id: request_id.into(), block_id: block_id.into() };
+        assert_eq!(super::panes_to_note(std::iter::empty()), None, "every request left its page: nothing was sent");
+        super::challenge_kind::note_page_challenge("noted-page");
+        let both = [parked("noted-page", "pane-page"), parked("noted-part", "pane-part")];
+        assert_eq!(super::panes_to_note(both.iter()), Some(vec!["pane-page".to_string()]));
+        assert_eq!(super::panes_to_note(both[1..].iter()), Some(Vec::new()), "sent to a part of a page: noted, with no pane");
     }
 
     use super::recent_fill::{self, Again};
@@ -845,6 +942,73 @@ mod tests {
     }
 
     #[test]
+    fn a_site_slow_to_refuse_is_not_sent_the_same_login_for_ever() {
+        let (origin, pane) = ("https://slow.example", "pane-slow");
+        let key = recent_fill::key("id", origin, "realm", false);
+        let late = || {
+            recent_fill::mark(key.clone(), origin, vec![pane.to_string()]);
+            recent_fill::later(recent_fill::WINDOW);
+            recent_fill::take(&key)
+        };
+        assert_eq!(late(), Again::No, "one 401 long after an answer says nothing of the password");
+        assert_eq!(late(), Again::No);
+        // A page of the site that loads starts the count again.
+        recent_fill::page_loaded(pane, origin, 200);
+        assert_eq!([late(), late(), late()], [Again::No, Again::No, Again::Refused]);
+        assert_eq!(late(), Again::No, "and it starts over once the person has been asked");
+    }
+
+    #[test]
+    fn a_part_of_a_page_is_not_sent_the_login_too_often_and_leaves_the_verdict_to_the_page() {
+        let (origin, pane) = ("https://slow-part.example", "pane-slow-part");
+        let key = recent_fill::key("id", origin, "realm", false);
+        for sent in 0..3 {
+            assert!(!recent_fill::sent_too_often(&key), "{sent}");
+            recent_fill::mark(key.clone(), origin, Vec::new());
+            recent_fill::later(recent_fill::WINDOW);
+        }
+        assert!(recent_fill::sent_too_often(&key) && !recent_fill::still_recent(&key));
+        assert_eq!(recent_fill::take(&key), Again::Refused, "the page's own challenge says the password is wrong");
+        recent_fill::mark(key.clone(), origin, vec![pane.to_string()]);
+        recent_fill::page_loaded(pane, origin, 200);
+        assert!(!recent_fill::sent_too_often(&key));
+    }
+
+    #[test]
+    fn answers_more_than_an_hour_apart_are_not_in_a_row() {
+        let (origin, pane) = ("https://now-and-then.example", "pane-now-and-then");
+        let key = recent_fill::key("id", origin, "realm", false);
+        let asked_again_after = |wait| {
+            recent_fill::mark(key.clone(), origin, vec![pane.to_string()]);
+            recent_fill::later(wait);
+            recent_fill::take(&key)
+        };
+        let (soon, long) = (recent_fill::WINDOW, recent_fill::FORGET_AFTER + recent_fill::WINDOW);
+        // The third answer is long ago when the site asks again.
+        assert_eq!([asked_again_after(soon), asked_again_after(soon), asked_again_after(long)], [Again::No, Again::No, Again::No]);
+        // Two in a row, and the third long after the challenge that read the second.
+        assert_eq!([asked_again_after(soon), asked_again_after(soon)], [Again::No, Again::No]);
+        recent_fill::later(long);
+        assert_eq!([asked_again_after(soon), asked_again_after(soon)], [Again::No, Again::No]);
+        assert_eq!(asked_again_after(soon), Again::Refused, "three within the hour still are");
+    }
+
+    #[test]
+    fn a_part_of_a_page_is_sent_the_login_again_an_hour_after_the_last_answer() {
+        let origin = "https://part-now-and-then.example";
+        let key = recent_fill::key("id", origin, "realm", false);
+        for _ in 0..3 {
+            recent_fill::mark(key.clone(), origin, Vec::new());
+        }
+        recent_fill::later(recent_fill::FORGET_AFTER - recent_fill::WINDOW);
+        assert!(recent_fill::sent_too_often(&key), "not before the hour is over");
+        recent_fill::later(recent_fill::WINDOW * 2);
+        assert!(!recent_fill::sent_too_often(&key));
+        recent_fill::mark(key.clone(), origin, Vec::new());
+        assert!(!recent_fill::sent_too_often(&key), "and that answer is the first of a new count");
+    }
+
+    #[test]
     fn a_newly_saved_password_has_not_been_accepted_yet() {
         let origin = "https://renewed.example";
         let key = answered(origin, "pane-renewed");
@@ -859,5 +1023,29 @@ mod tests {
         let a = recent_fill::key("id", "https://a", "realm", false);
         let b = recent_fill::key("id", "https://b", "realm", false);
         assert_ne!(a, b);
+        assert_ne!(a, recent_fill::key("id", "https://a:8443", "realm", false));
+        assert_ne!(a, recent_fill::key("id", "http://a", "realm", false));
+    }
+
+    #[test]
+    fn a_page_that_asked_before_the_answer_was_sent_says_nothing_of_it() {
+        let asked = std::time::Instant::now();
+        recent_fill::later(std::time::Duration::from_millis(1));
+        let key = answered("https://two-at-once.example/one", "pane-one");
+        assert_eq!(recent_fill::take_asked(&key, asked), Again::No);
+        assert!(recent_fill::still_recent(&key), "and the answer still stands for what is asked after it");
+        assert_eq!(recent_fill::take(&key), Again::Refused);
+    }
+
+    #[test]
+    fn the_answers_to_all_pages_of_a_site_are_counted_together() {
+        let sent = |page: &str| {
+            let url = format!("http://127.0.0.1:18488/{page}");
+            let key = recent_fill::key("id", &url, "realm", false);
+            recent_fill::mark(key.clone(), &url, vec!["pane-pages".to_string()]);
+            recent_fill::later(recent_fill::WINDOW);
+            recent_fill::take(&key)
+        };
+        assert_eq!([sent("one"), sent("two"), sent("three")], [Again::No, Again::No, Again::Refused]);
     }
 }

@@ -40,7 +40,10 @@
 /agentmux/lan/pair/reveal	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/seal	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/share	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/pair/status	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/lan/pair/unpair	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer	app only	refused: this route is for other AgentMux instances, not for agents.
+/agentmux/lan/viewer-offer/ask	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/not-a-route-yet	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /agentmux/notify	everyone	open
 /agentmux/old-versions	everyone	open
@@ -83,6 +86,7 @@
 /agentmux/viewer/pair	app only	refused: this route is for other AgentMux instances, not for agents.
 /agentmux/widget-files/x/x/x/x	everyone	open
 /agentmux/widget-sdk/x	everyone	open
+/agentmux/widget/call	app only	refused: this route is for the AgentMux app itself, not for agents.
 /agentmux/work	everyone	open
 /agentmux/work/	no entry	refused: this route has not been classified for container agents yet. Ask your leader to have its audience set.
 /agentmux/work/act	everyone	open
@@ -158,6 +162,7 @@
 /api/v1/agent/import	everyone	open
 /api/v1/agent/keep-running	everyone	open
 /api/v1/agent/memory/diff	everyone	open
+/api/v1/agent/memory/dream-all	everyone	open
 /api/v1/agent/memory/history	everyone	open
 /api/v1/agent/memory/history/search	everyone	open
 /api/v1/agent/memory/list	everyone	open
@@ -278,6 +283,7 @@
 /api/v1/host/more	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/notice	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/operator_attest	app only	refused: this route is for the AgentMux app itself, not for agents.
+/api/v1/host/pack_approval	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/shutdown	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/upgrade_request	app only	refused: this route is for the AgentMux app itself, not for agents.
 /api/v1/host/vault	app only	refused: this route is for the AgentMux app itself, not for agents.
@@ -390,6 +396,7 @@
 /api/v1/ui/browser/terminal	everyone	open
 /api/v1/ui/browser/vault_fill	everyone	open
 /api/v1/ui/browser/wait_for	everyone	open
+/api/v1/ui/browser/watch	everyone	open
 /api/v1/ui/browser/zoom	everyone	open
 /api/v1/ui/capture_mask	everyone	open
 /api/v1/ui/click	everyone	open

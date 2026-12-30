@@ -11,7 +11,7 @@ export type UserAttentionEvent = { key: string,
 block_id: string, 
 /**
  * One of [`KINDS`]: `browser`, `consent`, `confirm` (a pane asks the person about their own click), `vault`,
- * `widget`, `upgrade` or `desktop`.
+ * `widget`, `upgrade`, `desktop` or `countdown` (something goes ahead unless the person stops it).
  */
 kind: string, text: string, 
 /**
@@ -21,4 +21,8 @@ window_ids: Array<string>, since_ms: number,
 /**
  * True while it's open; false once, when it ends.
  */
-active: boolean, };
+active: boolean, 
+/**
+ * What the call is about, where `kind` alone would say it wrongly: `changed-password`. Empty otherwise.
+ */
+about?: string, };

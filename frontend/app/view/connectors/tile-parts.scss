@@ -1,0 +1,142 @@
+// A vendor's open tile: one short line per service and per account (tile-parts.tsx).
+
+.tile-row-line,
+.tile-account-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+// A row's words read as the pane's text, not as a button's.
+.ui-button.tile-row-head {
+    min-height: 0;
+    padding: 2px 0;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    flex: 1 1 24ch;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    column-gap: 8px;
+    text-align: left;
+}
+
+.ui-button .tile-chevron {
+    flex: none;
+    width: 10px;
+    font-size: var(--glyph-mark);
+    opacity: 0.6;
+}
+
+.tile-row-icon {
+    flex: none;
+    width: 16px;
+    display: flex;
+    justify-content: center;
+}
+
+.ui-button .tile-row-icon i {
+    font-size: inherit;
+}
+
+// Name and state on one line; in a narrow pane the state goes under the name.
+.tile-row-text {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 8px;
+}
+
+.tile-row-name {
+    flex: none;
+    width: 76px;
+    font-weight: 600;
+}
+
+.tile-row-state {
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-size: var(--text-xs);
+    color: var(--secondary-text-color);
+}
+
+// In a very thin pane the button goes under the row's words, so an address is not broken to make room for it.
+.tile-row-line {
+    flex-wrap: wrap;
+}
+
+.tile-row-line .tile-row-action {
+    flex: none;
+    margin-left: auto;
+}
+
+.tile-row-body {
+    padding: 4px 0 8px 26px;
+}
+
+.tile-account-line {
+    flex-wrap: wrap;
+}
+
+// The mark stays beside the address when a long one wraps.
+.tile-account-who {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.tile-account-name {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+// The status dot follows the address's last letter. It is one unbreakable piece with the last few letters, so a wrap
+// takes them to the next line together and never the dot alone.
+.tile-account-end {
+    white-space: nowrap;
+
+    .ui-status-dot {
+        margin-left: 8px;
+    }
+}
+
+.tile-account-state {
+    color: var(--secondary-text-color);
+}
+
+.tile-account-note {
+    color: var(--warning-text-color);
+}
+
+.tile-account.is-attention > .tile-account-line {
+    border-bottom-color: var(--error-color);
+}
+
+.ui-button.ui-button--link.tile-account-details-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--text-xs);
+    font-weight: normal;
+    color: var(--secondary-text-color);
+    text-decoration: none;
+}
+
+// A sign-in that needs attention but has nothing to offer here (an agent's own CLI login) draws no empty box.
+.tile-account-details:empty {
+    display: none;
+}
+
+.tile-account-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 6px;
+}

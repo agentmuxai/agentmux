@@ -199,7 +199,7 @@ async fn remote_agents(cx: &ToolCtx<'_>, action: &str, args: &Value, host: &str)
 /// pane (srv's `agent_notice`), then an `agent.open` that may
 /// install the worker's CLI (150 s), with room to spare. A wait that ran out
 /// while srv carried on would launch a worker that never gets its brief.
-const SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(360);
+pub(super) const SPAWN_WAIT: std::time::Duration = std::time::Duration::from_secs(360);
 
 /// `spawn`: srv builds a worker from this agent's definition and opens it next to it
 /// (`/api/v1/agent/spawn`), then the brief goes to the worker as this
@@ -908,7 +908,7 @@ async fn import_agent(arguments: &Value, cx: &ToolCtx<'_>) -> Result<String> {
 
 /// The fields `update` may change (`/api/v1/agent/update`); the name, provider, environment, accounts and
 /// seat have their own actions.
-const DEFINITION_FIELDS: &[&str] = &["description", "icon", "auto_start", "restart_on_crash", "idle_timeout_minutes", "route", "model", "effort", "spend_cap_usd", "reset_spend_today", "fresh", "handoff"];
+const DEFINITION_FIELDS: &[&str] = &["description", "icon", "auto_start", "restart_on_crash", "idle_timeout_minutes", "route", "model", "effort", "spend_cap_usd", "reset_spend_today", "fresh", "handoff", "message_digest", "compact_at"];
 /// What decides what an agent runs, where its traffic goes or which project files it reads: the operator's to set in
 /// My Agents, as `env_set` refuses the same.
 const OPERATOR_FIELDS: &[&str] = &["shell", "provider_flags", "working_directory", "model_vendor_base_url"];
@@ -971,14 +971,12 @@ async fn lifecycle(cx: &ToolCtx<'_>, action: &str, args: &Value) -> Result<Strin
     require_agent_env(cx.local_url, cx.auth_key, cx.block_id)?;
     let agent = str_arg(args, "agent").ok_or_else(|| anyhow::anyhow!("missing required parameter: agent"))?;
     let url = format!("{}/api/v1/agent/{action}", cx.local_url.trim_end_matches('/'));
-    let resp = cx
-        .client
-        .post(&url)
-        .header(AUTH_KEY_HEADER, cx.auth_key)
-        .json(&json!({ "agent": agent }))
-        .send()
-        .await
-        .map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
+    let mut request = cx.client.post(&url).header(AUTH_KEY_HEADER, cx.auth_key).json(&json!({ "agent": agent }));
+    if action == "start" {
+        // srv may first install the agent's CLI.
+        request = request.timeout(SPAWN_WAIT);
+    }
+    let resp = request.send().await.map_err(|e| anyhow::anyhow!("request failed: {e}"))?;
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -1083,6 +1081,15 @@ async fn message_stats(cx: &ToolCtx<'_>, args: &Value) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::test_stub::{stub_srv_after, Fixture};
+
+    #[tokio::test]
+    async fn a_start_outwaits_the_clients_own_limit() {
+        let wait = std::time::Duration::from_millis(600);
+        let srv = stub_srv_after(wait, "200 OK", json!({ "block_id": "b1" }).to_string());
+        let fx = Fixture::impatient(&srv, wait / 3);
+        lifecycle(&fx.cx(), "start", &json!({ "agent": "x" })).await.unwrap();
+    }
 
     #[test]
     fn every_action_is_in_the_schema() {
@@ -1153,7 +1160,7 @@ mod tests {
             let e = call("Agents", &json!({ "action": "update", "agent": "pulse", field: "x" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains(&format!("does not take {field}")), "{field}: {e}");
             // Over host too: it is refused here, not dropped on its way to the other machine.
-            let e = call("Agents", &json!({ "action": "update", "agent": "pulse", "host": "narko", "model": "sonnet", field: "x" }), &cx).await.unwrap_err().to_string();
+            let e = call("Agents", &json!({ "action": "update", "agent": "pulse", "host": "niche", "model": "sonnet", field: "x" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains(&format!("does not take {field}")), "host {field}: {e}");
         }
     }
@@ -1225,7 +1232,7 @@ mod tests {
         let counter = std::sync::atomic::AtomicU64::new(0);
         let cx = ToolCtx { local_url: "", auth_key: "", block_id: "", client: &client, loops: &loops, loop_counter: &counter };
         for action in ["spawn", "detach", "watch", "rotate_token"] {
-            let e = call("Agents", &json!({ "action": action, "host": "narko" }), &cx).await.unwrap_err().to_string();
+            let e = call("Agents", &json!({ "action": action, "host": "niche" }), &cx).await.unwrap_err().to_string();
             assert!(e.contains("host applies to start, open, stop, set_seat, rename, update (model and effort), env_get and env_set"), "{action}: {e}");
         }
     }

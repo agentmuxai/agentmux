@@ -24,26 +24,18 @@ import { resolveTermScrollback } from "@/app/view/term/termscrollback";
 import { resolveTermScrollSensitivity } from "@/app/view/term/termscrollsensitivity";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
+import { BlockService } from "@/app/store/services";
 import { onReconnectRefresh } from "@/app/store/domain-store";
 import { onMuxEvent } from "@/app/store/mps";
 import { WpsEvent } from "@/app/store/mps-events";
 import { pushNotification } from "@/app/store/flash-notifications";
 import { BlockInputSender } from "@/app/view/term/block-input-sender";
 import { TermWrap } from "@/app/view/term/termwrap";
+import { registerShellDrawer, shellScreen } from "../flows/shell-sign-in";
 import { readText as clipboardReadText, writeText as clipboardWriteText } from "@/util/clipboard";
 import { handleShellDrawerKeydown } from "./shell-drawer-keys";
 import { buildShellDrawerClipboardItems, type ShellDrawerMenuDeps } from "./shell-drawer-menu";
-import {
-    createEffect,
-    createMemo,
-    createSignal,
-    onCleanup,
-    onMount,
-    Show,
-    type Accessor,
-    type JSX,
-    type Setter,
-} from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor, type JSX, type Setter } from "solid-js";
 import { readZoom } from "@/app/store/zoom-factor";
 import { usePaneZoomWheel } from "@/app/store/zoom";
 import { Tag } from "@/app/element/ui";
@@ -347,6 +339,7 @@ export const AgentShellSubblock = (props: AgentShellSubblockProps): JSX.Element 
 
     onMount(() => {
         registerShellMenu(s);
+        registerForSignIn(s);
         void attachShell(s, s.subBlockId());
     });
 
@@ -407,8 +400,27 @@ function watchShellExit(s: ShellState): void {
     createEffect(() => {
         const id = s.subBlockId();
         if (!id) return;
-        const unsub = onMuxEvent(WpsEvent.ControllerStatus, createExitHandler(s, id), MOS.makeORef("block", id));
-        onCleanup(() => unsub());
+        const handle = createExitHandler(s, id);
+        let heard = false; // an event has landed, so an answer asked for is older than it
+        let over = false;
+        const onStatus = (data: BlockControllerRuntimeStatus) => {
+            heard = true;
+            handle(data);
+        };
+        const unsub = onMuxEvent(WpsEvent.ControllerStatus, onStatus, MOS.makeORef("block", id));
+        // The saved status is replayed only on a connection's first subscribe to a shell. A drawer closed and opened
+        // again hears no "running", and would take the next exit for an old one: ask for it. Only "running" is taken
+        // from the answer: an exit recorded from it lets a failed reattach delete the block and its output.
+        // Untracked: the call reads the active tab, and a tab switch must not start this watch over.
+        untrack(() => BlockService.GetControllerStatus(id))
+            .then((status) => {
+                if (status?.shellprocstatus === "running" && !heard && !over) handle(status);
+            })
+            .catch(() => {}); // a failed request: live events still apply
+        onCleanup(() => {
+            over = true;
+            unsub();
+        });
     });
 }
 
@@ -567,6 +579,22 @@ function registerShellMenu(s: ShellState): void {
             })
         );
     }
+}
+
+// The pane's sign-in buttons type a container agent's sign-in command into this shell (flows/shell-sign-in.ts).
+function registerForSignIn(s: ShellState): void {
+    onCleanup(
+        registerShellDrawer(s.props.parentBlockId, {
+            screen: () => shellScreen(s.termWrap?.terminal),
+            type: (text) => {
+                const id = s.subBlockId();
+                // No shell to take it, or the agent is driving this one.
+                if (!id || !s.termWrap || s.lastObservedExit?.id === id || s.agentLocked()) return false;
+                new BlockInputSender(id).send(text);
+                return true;
+            },
+        })
+    );
 }
 
 // Re-attach when the parent's `term:shellsubblockid` meta repoints at a

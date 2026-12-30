@@ -47,6 +47,32 @@ pub fn files_not_sent(plain: &str) -> String {
     format!("files refused: {plain} Nothing was sent: neither the message nor its files.")
 }
 
+/// The month's relay messages are spent: what the person's notice needs from the refusal the sender is told in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessagesSpent {
+    /// The month that is used up, `2026-12`.
+    pub period: String,
+    /// The day the messages come back, `2027-01-01`; `None` when the cloud names none.
+    pub back_on: Option<String>,
+}
+
+/// `Some` for a 402 `quota_exceeded` of `jekt_messages`, `None` for every other refusal.
+pub fn messages_spent(status: u16, body: &str) -> Option<MessagesSpent> {
+    let v: Value = serde_json::from_str(body.trim()).ok()?;
+    let text = |key: &str| v.get(key).and_then(Value::as_str);
+    if status != 402 || text("error") != Some("quota_exceeded") || text("resource") != Some("jekt_messages") {
+        return None;
+    }
+    let back_on = text("next_reset").and_then(utc_words).map(|t| t[..10].to_string());
+    let period = text("period").map(str::to_string).or_else(|| back_on.clone())?;
+    Some(MessagesSpent { period, back_on })
+}
+
+/// The UTC month of `now_secs`, as `2026-12`: the form the cloud names a period in.
+pub fn month_of(now_secs: i64) -> String {
+    utc_midnight_after(now_secs - 86_400)[..7].to_string()
+}
+
 /// The cloud's own sentence, trimmed to one line and a sensible length.
 fn sentence(v: &Value) -> Option<&str> {
     let m = v.get("message")?.as_str()?.trim();
@@ -147,6 +173,18 @@ mod tests {
     const WORKSPACE_SOME_LEFT: &str = r#"{"error":"quota_exceeded","service":"workspace","resource":"workspace_hours","unit":"hours","used":9.9,"limit":10,"period":"2026-12","next_reset":"2027-01-01T00:00:00.000Z","message":"You have 6 minutes of free workspace time left for December, and starting this size needs 30. It comes back on January 1.","add_credit_url":null,"retryable":false,"request_id":null,"minutesLeft":6}"#;
     const CREDIT: &str = r#"{"error":"quota_exceeded","service":"credit","resource":"credit","unit":"USD","used":5,"limit":5,"period":null,"next_reset":null,"message":"Your credit is used up.","add_credit_url":null,"retryable":false,"request_id":null}"#;
     const CAPACITY: &str = r#"{"error":"free_capacity","service":"workspace","message":"Free workspaces are paused for today. This is on our side, not your allowance. Try again after midnight UTC.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true,"request_id":null}"#;
+    #[test]
+    fn only_spent_messages_are_the_persons_to_be_told_of() {
+        let spent = MessagesSpent { period: "2026-12".to_string(), back_on: Some("2027-01-01".to_string()) };
+        assert_eq!(messages_spent(402, RELAY), Some(spent));
+        assert_eq!(messages_spent(402, CREDIT), None);
+        assert_eq!(messages_spent(402, WORKSPACE_SOME_LEFT), None);
+        assert_eq!(messages_spent(429, SLOW_DOWN), None);
+        assert_eq!(messages_spent(402, "not json"), None);
+        // 2026-12-31 23:59:59 and a second later.
+        assert_eq!((month_of(1_798_761_599).as_str(), month_of(1_798_761_600).as_str()), ("2026-12", "2027-01"));
+    }
+
     const SLOW_DOWN: &str = r#"{"error":"slow-down","service":"workspace","message":"You have started free workspaces 20 times today, the most that can be started in a day. Try again after midnight UTC.","next_reset":"2026-12-09T00:00:00.000Z","retry_after_seconds":43200,"retryable":true,"request_id":null}"#;
 
     #[test]

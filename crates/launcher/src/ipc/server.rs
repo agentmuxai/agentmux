@@ -217,6 +217,7 @@ pub fn run_ipc_server(
     listener: tokio::net::UnixListener,
     ctx: ServerCtx,
 ) -> tokio::task::JoinHandle<()> {
+    crate::fault_stop::STARTED.socket(std::path::Path::new(&socket_path));
     tokio::spawn(async move {
         let ctx = Arc::new(ctx);
         crate::log(&format!("[ipc] server starting on {}", socket_path));
@@ -572,24 +573,7 @@ where
         // `LAUNCHER_START_INSTANT` is a once-init `Instant`; the
         // first request seeds it, subsequent ones read its delta.
         let now_ms = launcher_start_ms();
-        // SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1 — record UI-liveness
-        // telemetry at the transport layer, before the reducer (whose arm
-        // for this variant is a deliberate no-op: this is host-thread
-        // telemetry, not domain state). Latency logged only for a
-        // nonce-matched reply; any reply updates `last_alive`.
-        if let Command::ReportUiThreadAlive { nonce } = &cmd {
-            match crate::ui_liveness::record_alive(*nonce) {
-                Some(rtt) => crate::logging::log(&format!(
-                    "[ui-liveness] UI thread alive — probe nonce={} rtt={}ms",
-                    nonce,
-                    rtt.as_millis()
-                )),
-                None => crate::logging::log(&format!(
-                    "[ui-liveness] UI thread alive — unmatched/late reply nonce={}",
-                    nonce
-                )),
-            }
-        }
+        read_at_transport(registered_kind, &cmd);
         let (reducer::Reduced { events, diagnostics }, resting) = {
             let mut state = ctx.state.lock().await;
             let rctx = reducer::Ctx {
@@ -619,6 +603,8 @@ where
         // `WindowOpened` (covers crash-reproject re-opening windows within
         // the grace, and ordinary re-opens). The supervisor additionally
         // disarms on every host exit (the crash-restart-gap guard).
+        // Whether a window has opened: a start that ends before one is said, and the portable Linux command waits for it.
+        crate::last_words::note(&events);
         for ev in &events {
             if let Some(why) = crate::teardown_backstop::arm_reason(ev, resting) {
                 if crate::teardown_backstop::arm() {
@@ -797,6 +783,28 @@ async fn dispatch_synthetic_goodbye(
     }
 }
 
+/// What the launcher takes from a command before the reducer sees it, whose arms for these are deliberate no-ops:
+/// telemetry about the host's UI thread (SPEC_LAUNCHER_TEARDOWN_BACKSTOP Phase 1), and the host asking for a quit.
+/// A UI reply's latency is logged only when its nonce matches; any reply updates `last_alive`.
+fn read_at_transport(from: Option<ClientKind>, cmd: &Command) {
+    if crate::host_quit::host_asks_to_quit(from, cmd) {
+        crate::host_quit::quit_asked_by_host();
+    }
+    if let Command::ReportUiThreadAlive { nonce } = cmd {
+        match crate::ui_liveness::record_alive(*nonce) {
+            Some(rtt) => crate::logging::log(&format!(
+                "[ui-liveness] UI thread alive — probe nonce={} rtt={}ms",
+                nonce,
+                rtt.as_millis()
+            )),
+            None => crate::logging::log(&format!(
+                "[ui-liveness] UI thread alive — unmatched/late reply nonce={}",
+                nonce
+            )),
+        }
+    }
+}
+
 /// Phase B.9.1 — milliseconds since the launcher's IPC server
 /// started (first call seeds the epoch). Used as the monotonic
 /// clock for WRR observability timestamps in `reducer::Ctx::now_ms`.
@@ -838,7 +846,7 @@ async fn enforce_register_first(
         Command::NotifySrvLatency { .. } => {
             ("NotifySrvLatency before Register (wrong direction)".to_string(), false)
         }
-        Command::QuitApp => ("QuitApp before Register (wrong direction)".to_string(), false),
+        Command::QuitApp | Command::QuitHeld | Command::ReportLastWindowClosed => ("a quit command before Register".to_string(), false),
         Command::Goodbye => ("Goodbye before Register".to_string(), true),
         Command::ReportWindowOpened { .. } => {
             ("ReportWindowOpened before Register".to_string(), true)

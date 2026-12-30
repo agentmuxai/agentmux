@@ -80,7 +80,7 @@ fn main() {
     // app_server_controller.rs's own tests (as opposed to the transport-level
     // tests above, which never get this far).
     let with_a_thread =
-        ["exit-after-thread-start", "exit-on-turn-start", "exit-in-turn", "exit-after-turn", "ready-for-turn", "requeue-after-turn-completes"];
+        ["exit-after-thread-start", "exit-on-turn-start", "exit-in-turn", "exit-after-turn", "ready-for-turn", "refuses-turns", "requeue-after-turn-completes"];
     if with_a_thread.contains(&mode.as_str()) {
         let thread_start = lines.next().transpose().unwrap().unwrap_or_default();
         let thread_request_id = request_id(&thread_start).unwrap_or_else(|| {
@@ -100,6 +100,15 @@ fn main() {
         if mode == "exit-after-thread-start" {
             eprintln!("fake server crashing after thread/start");
             std::process::exit(42);
+        }
+
+        if mode == "refuses-turns" {
+            for line in lines {
+                let Some(id) = line.as_deref().ok().and_then(request_id) else { continue };
+                stdout.write_all(format!("{{\"id\":{id},\"error\":{{\"code\":-32000,\"message\":\"no turn now\"}}}}\n").as_bytes()).unwrap();
+                stdout.flush().unwrap();
+            }
+            return;
         }
 
         // Every other mode is sent one `turn/start`, and all but "exit-on-turn-start"

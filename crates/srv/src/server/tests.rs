@@ -17,11 +17,13 @@ mod listener_itest;
 mod memory_history_search_tests;
 mod tower_peers_tests;
 mod turn_itest;
+mod two_people_send_tests;
 pub(crate) mod two_srv;
 mod two_srv_attachment_tests;
 mod two_srv_audit_tests;
 mod two_srv_canary_tests;
 mod two_srv_computer_tests;
+mod two_srv_list_tests;
 mod two_srv_history_tests;
 mod two_srv_identity_tests;
 mod two_srv_pending_tests;
@@ -169,6 +171,7 @@ pub(crate) fn test_state() -> AppState {
         identity_store: mstore.clone(),
         work_store: mstore.clone(),
         cron_store: None,
+        jobs_are_the_hosts: false,
         filestore,
         global_transcript_store: None,
         event_bus: event_bus.clone(),
@@ -1304,7 +1307,7 @@ async fn ui_browser_navigate_surfaces_the_host_side_shared_target_rejection() {
 async fn ui_browser_eval_returns_host_result() {
     let state = test_state();
     let port = spawn_fake_browser_api(
-        r#"{"ok":true,"data":{"result":"hello","type":"string","exception":null}}"#,
+        r#"{"ok":true,"data":{"text":"hello","type":"string","cut":false,"frames":[]}}"#,
         "tok-abc",
     )
     .await;
@@ -1312,7 +1315,11 @@ async fn ui_browser_eval_returns_host_result() {
         port,
         token: "tok-abc".to_string(),
     });
-    let (_agent_id, auth) = signed_ui_auth(&state, "b1");
+    let (agent_id, auth) = signed_ui_auth(&state, "b1");
+    let mut pane = crate::backend::obj::Block { oid: agent_id.replacen("test-agent", "b1", 1), ..Default::default() };
+    pane.meta.insert("view".into(), serde_json::json!("browser"));
+    pane.meta.insert("browser:identity".into(), serde_json::json!("incognito:3f0c1a2b"));
+    state.mstore.insert(&mut pane).unwrap();
     let mut body = auth;
     body["script"] = serde_json::json!("document.title");
     let app = build_router(state);
@@ -1330,7 +1337,7 @@ async fn ui_browser_eval_returns_host_result() {
         .await
         .unwrap();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(json["data"]["result"], "hello");
+    assert_eq!(json["data"]["text"], "hello");
 }
 
 #[tokio::test]
@@ -2427,7 +2434,7 @@ async fn layout_seeders_route_through_reducer_coherently() {
     // asserts on, not reducer-assigned) — required since
     // prune_dangling_block_refs (added alongside LayoutSetTree/the
     // reducer-routed seeders — see
-    // docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+    // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08)
     // now prunes any seeded leaf whose block_id isn't live.
     for bid in ["b-agent", "b-swarm", "b-sysinfo"] {
         srv_state.lock().await.blocks.insert(
@@ -2603,7 +2610,7 @@ async fn layout_stays_coherent_across_full_mutation_lifecycle() {
     // asserts on throughout, not reducer-assigned) — required since
     // prune_dangling_block_refs (added alongside every reducer-routed
     // layout-tree write in this lifecycle — see
-    // docs/investigations/INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08.md)
+    // INVESTIGATION_LAYOUT_DEAD_SPACE_STALE_TREE_RESURRECTION_2026_07_08)
     // now prunes any leaf whose block_id isn't live.
     for bid in ["b1", "b3", "b-fe"] {
         srv_state.lock().await.blocks.insert(
@@ -5227,20 +5234,19 @@ async fn a_running_ptyshell_on_another_connection_is_refused_and_left_running() 
 }
 
 /// pane.open over HTTP (the agents' path) on an SSH host: refused without
-/// the agent's signed identity, whether the host is the `connection` field or
-/// sits in a caller's `meta`; this computer and WSL open as before.
+/// the agent's signed identity when the host is the `connection` field, and
+/// refused outright in a caller's `meta`; this computer and WSL open as before.
 #[tokio::test]
 async fn http_pane_open_on_an_ssh_host_needs_the_agents_identity() {
     let state = test_state();
     let app = build_router(state.clone());
-    for body in [
-        serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" }),
-        serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } }),
-    ] {
-        let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
-        assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
-    }
+    let body = serde_json::json!({ "view": "editor", "file": "/home/u/a.txt", "connection": "user@pane-open-test" });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json:?}");
+    assert!(json["error"].as_str().unwrap_or("").contains("signed identity"), "{json:?}");
+    let body = serde_json::json!({ "view": "files", "meta": { "view": "files", "files:path": "~", "connection": "user@pane-open-test" } });
+    let (status, json) = post_json(&app, "/api/v1/pane/open", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{json:?}");
     let (status, json) = post_json(
         &app,
         "/api/v1/pane/open",
@@ -5270,7 +5276,7 @@ async fn askpass_answers_only_a_live_secret_and_only_through_the_user() {
     let secret = askpass::grant(askpass::AskpassGrant {
         agent_block_id: "askpass-no-such-block".into(),
         agent: "korp".into(),
-        connection: "area54".into(),
+        connection: "atrium".into(),
         user_pane: false,
     });
     let (status, json) = post_json(
@@ -7781,7 +7787,7 @@ fn a_peers_unavailable_refusal_is_its_answer_not_a_stale_route() {
     assert!(!peer_refused(&refused("rate limit exceeded")));
 }
 
-/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5: an agent defined in this
+/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5: an agent defined in this
 /// channel that no tier found live is held here by default, so messaging
 /// works without the relay. A `test_state()` has no muxbus login, which is
 /// exactly the no-relay case. The relay keeps it only for a name that is

@@ -389,6 +389,24 @@ fn an_unattested_person_pass_still_counts_as_waiting_and_a_counted_one_does_not(
     assert_eq!(quoted["quote"]["text"], "yes", "a person's words appear only as the quote the machine heard");
 }
 
+#[test]
+fn a_task_answers_with_its_own_marks_and_their_gates_names() {
+    let (s, _d) = store();
+    add(&s, "t1");
+    add(&s, "t2");
+    mark(&s, "t1", "look-check", "failed", json!({ "note": "icon clipped" })).unwrap();
+    mark(&s, "t1", "operator-word", "passed", json!({})).unwrap();
+    mark(&s, "t2", "look-check", "passed", json!({})).unwrap();
+    let t1 = s.work_board_get("t1").unwrap().unwrap();
+    let mut marks = marks_of_task(&s, &t1, NOW);
+    marks.sort_by(|a, b| a["gate"].as_str().cmp(&b["gate"].as_str()));
+    assert_eq!(marks.len(), 2, "t2's mark is not t1's");
+    assert_eq!((marks[0]["gate"].as_str(), marks[0]["effect"].as_str(), marks[0]["by"].as_str()), (Some("look-check"), Some("failed"), Some("agent-a")));
+    assert_eq!(marks[0]["note"], "icon clipped");
+    assert_eq!(marks[1]["effect"], "passed_unattested");
+    assert!(marks[0]["label"].as_str().is_some_and(|l| !l.is_empty()));
+}
+
 // ---- watching ----
 
 #[derive(Default)]
@@ -440,6 +458,7 @@ fn unwatch_stops_it_and_says_whether_there_was_one() {
 fn outcome(s: &Store, state: &str, gate: &str, task: &str) -> MarkOutcome {
     let board = s.work_board_default().unwrap();
     MarkOutcome {
+        failed_point: None,
         board_id: board.id,
         board: board.slug,
         gate: gate.into(),

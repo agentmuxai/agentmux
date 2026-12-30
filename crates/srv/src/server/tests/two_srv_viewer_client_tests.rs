@@ -43,7 +43,8 @@ async fn a_computer_pairs_with_its_own_key_then_watches_and_sends_signed() {
 
     // Not while the host's person doesn't allow computers: the refusal says where to allow it, and nothing is kept.
     let err = host::pair(peers, &link(&host), "laptop").await.unwrap_err();
-    assert!(err.contains("Allow other computers to watch agents here"), "{err}");
+    assert!(err.contains("Allow computers paired by link to watch agents here"), "{err}");
+    assert!(err.contains("Block every computer"), "{err}");
     assert!(peers.computers().is_empty() && tokens.0.lock().unwrap().is_empty());
 
     host.allow_computers(true);

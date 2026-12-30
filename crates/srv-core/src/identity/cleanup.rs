@@ -4,7 +4,7 @@
 //! On-disk / keychain credential cleanup for a deleted identity account.
 //!
 //! Layer 1 of the account-delete auth-lifecycle remediation
-//! (`docs/analysis/ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14.md`
+//! (`ANALYSIS_ACCOUNT_DELETE_AUTH_LIFECYCLE_GAP_2026_07_14`
 //! §4 option 1): deleting an account row must not leave its credential
 //! material behind. Two secret backends carry on-host state:
 //!
@@ -95,6 +95,12 @@ impl SecretCleanup {
             SecretCleanup::NoOp => serde_json::json!({ "outcome": "none" }),
         }
     }
+}
+
+/// A locked keyring would keep this account's secret while its row went, with nothing left to remove it by: nothing of
+/// such an account is removed until the keyring is unlocked.
+pub fn kept_by_a_locked_keyring(acct: &IdentityAccount) -> bool {
+    matches!(acct.secret_ref, SecretRef::Keychain { .. }) && crate::identity::linux_keyring::is_locked()
 }
 
 /// Best-effort removal of the on-host credential material behind

@@ -33,7 +33,7 @@ function InstallationRows(props: {
         <>
             <For each={props.linked}>
                 {(row) => (
-                    <div class="identity-detail-field">
+                    <div class="identity-detail-field github-installation-row">
                         <span class="identity-detail-label">@{row.accountLogin}</span>
                         <span class="identity-detail-value">
                             {reposLine(row)}
@@ -47,7 +47,7 @@ function InstallationRows(props: {
             </For>
             <For each={props.unlinked}>
                 {(row) => (
-                    <div class="identity-detail-field">
+                    <div class="identity-detail-field github-installation-row">
                         <span class="identity-detail-label">@{row.accountLogin}</span>
                         <span class="identity-detail-value">{t("githubInstallations.unlinkedByYou")}</span>
                         <Button density="compact" icon="link" disabled={props.busy} onClick={() => props.onLink(row.installationId)}>

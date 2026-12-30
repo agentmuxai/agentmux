@@ -68,6 +68,42 @@ pub fn withhold_owner(token_hash: &str) -> String {
     format!("viewer-token:{token_hash}")
 }
 
+/// How long a challenge given to one of my computers works.
+pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
+
+/// The challenges a computer of mine must sign to connect with no code (`server::http_viewer_computer_pair`): one
+/// outstanding per computer, each used once.
+#[derive(Default)]
+pub struct Challenges {
+    open: HashMap<String, (String, Instant)>,
+}
+
+impl Challenges {
+    /// A new challenge for `computer`, cancelling its last.
+    pub fn issue(&mut self, computer: &str) -> String {
+        self.issue_at(computer, Instant::now())
+    }
+
+    fn issue_at(&mut self, computer: &str, now: Instant) -> String {
+        self.open.retain(|_, (_, until)| *until > now);
+        let challenge = hex::encode(random_bytes::<32>());
+        self.open.insert(computer.to_string(), (challenge.clone(), now + CHALLENGE_TTL));
+        challenge
+    }
+
+    /// Whether `presented` is the challenge `computer` was given, still good. It is spent either way.
+    pub fn take(&mut self, computer: &str, presented: &str) -> bool {
+        self.take_at(computer, presented, Instant::now())
+    }
+
+    fn take_at(&mut self, computer: &str, presented: &str, now: Instant) -> bool {
+        match self.open.remove(computer) {
+            Some((challenge, until)) => until > now && secret_eq(challenge.as_bytes(), presented.as_bytes()),
+            None => false,
+        }
+    }
+}
+
 /// The outcome of presenting a code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Redeem {
@@ -172,6 +208,22 @@ mod tests {
 
     fn addr(last: u8) -> Option<IpAddr> {
         Some(IpAddr::from([198, 51, 100, last]))
+    }
+
+    #[test]
+    fn a_challenge_works_once_for_the_computer_it_was_given_to() {
+        let mut c = Challenges::default();
+        let a = c.issue("a");
+        assert!(!c.take("b", &a), "another computer's");
+        assert!(c.take("a", &a));
+        assert!(!c.take("a", &a), "single use");
+        let old = c.issue("a");
+        let new = c.issue("a");
+        assert!(!c.take("a", &old), "a newer one cancels it");
+        assert!(!c.take("a", &new), "and a wrong answer spends it");
+        let t0 = Instant::now();
+        let late = c.issue_at("a", t0);
+        assert!(!c.take_at("a", &late, t0 + CHALLENGE_TTL));
     }
 
     #[test]

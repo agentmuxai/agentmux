@@ -154,6 +154,36 @@ describe("the Vaults row", () => {
         await waitFor(() => expect(screen.queryByRole("region", { name: "Change Work" })).toBeNull());
     });
 
+    it("renaming sends no agents, so access changed while the form was open stays as stored", async () => {
+        render(() => <VaultPicker value="personal" onChange={() => {}} />);
+        fireEvent.click(screen.getByRole("button", { name: "Change Personal" }));
+        setListed(vaults.map((v) => (v.id === "personal" ? { ...v, agents: { mode: "none" as const } } : v)));
+        fireEvent.input(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Mine" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(updateVault).toHaveBeenCalled());
+        expect(updateVault).toHaveBeenCalledWith("personal", "Mine", undefined);
+    });
+
+    it("sends no agents when the access was changed and put back, or the same ids were typed another way", async () => {
+        render(() => <VaultPicker value="vault-w" onChange={() => {}} />);
+        fireEvent.click(screen.getByRole("button", { name: "Change Work" }));
+        fireEvent.click(screen.getByRole("radio", { name: "None" }));
+        fireEvent.click(screen.getByRole("radio", { name: "Named agents" }));
+        fireEvent.input(screen.getByRole("textbox", { name: "Agent ids" }), { target: { value: "builder agent2-6" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(updateVault).toHaveBeenCalled());
+        expect(updateVault).toHaveBeenCalledWith("vault-w", "Work", undefined);
+    });
+
+    it("sends the agents when the ids were changed", async () => {
+        render(() => <VaultPicker value="vault-w" onChange={() => {}} />);
+        fireEvent.click(screen.getByRole("button", { name: "Change Work" }));
+        fireEvent.input(screen.getByRole("textbox", { name: "Agent ids" }), { target: { value: "builder" } });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(updateVault).toHaveBeenCalled());
+        expect(updateVault).toHaveBeenCalledWith("vault-w", "Work", { mode: "named", agents: ["builder"] });
+    });
+
     it("deletes the chosen Vault after a yes, and goes back to all of them", async () => {
         const onChange = vi.fn();
         render(() => <VaultPicker value="vault-n" onChange={onChange} />);

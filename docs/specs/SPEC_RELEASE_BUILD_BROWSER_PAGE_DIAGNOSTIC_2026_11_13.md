@@ -6,7 +6,7 @@ Task #47543 (spec first, then the build). Loap-3@narko, 2026-11-13.
 
 ## 1. The problem
 
-The CPU-floor RCA ([RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md](../analysis/RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md) §6 item 5, §7.2, §7.3) lost most of its time on one question: *which page is this busy renderer drawing, and what is that page doing?* A release build has no DevTools server (#3681), so the answer needed a second instance started with `AGENTMUX_CDP_PORT`, a script to match `Performance.getMetrics` `ProcessTime` against `Get-Process` CPU, and a guess when two renderers looked alike. The runbook ([RUNBOOK_ATTRIBUTE_AGENTMUX_CPU_ON_WINDOWS.md](../debug/RUNBOOK_ATTRIBUTE_AGENTMUX_CPU_ON_WINDOWS.md) §4, §5) still tells the next agent to do that.
+The CPU-floor RCA (RCA_IDLE_CPU_FLOOR_PREWARMED_POOL_WINDOWS_2026_10_21.md §6 item 5, §7.2, §7.3) lost most of its time on one question: *which page is this busy renderer drawing, and what is that page doing?* A release build has no DevTools server (#3681), so the answer needed a second instance started with `AGENTMUX_CDP_PORT`, a script to match `Performance.getMetrics` `ProcessTime` against `Get-Process` CPU, and a guess when two renderers looked alike. The runbook ([RUNBOOK_ATTRIBUTE_AGENTMUX_CPU_ON_WINDOWS.md](../debug/RUNBOOK_ATTRIBUTE_AGENTMUX_CPU_ON_WINDOWS.md) §4, §5) still tells the next agent to do that.
 
 The task says the pid-to-page mapping is "the hard part" and that nothing exposes a pid. **That was true on 2026-10-21 and is not true now.** The pieces exist; none of them answers the question on its own:
 

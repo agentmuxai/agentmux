@@ -129,6 +129,7 @@ fn a_linked_worktree_writes_to_the_main_repositorys_exclude() {
     fs::create_dir_all(&git_dir).unwrap();
     fs::create_dir_all(&work).unwrap();
     fs::write(git_dir.join("commondir"), "../..\n").unwrap();
+    fs::write(git_dir.join("gitdir"), format!("{}\n", work.join(".git").display())).unwrap();
     fs::write(
         work.join(".git"),
         format!("gitdir: {}\n", git_dir.display()),
@@ -363,4 +364,126 @@ fn another_harnesss_file_edited_with_no_copy_to_compare_is_left_and_shown_to_git
     write_startup_instructions_respecting_existing(dir.path(), "AGENTS.md", "second rules").unwrap();
     assert_eq!(read(dir.path(), "AGENTS.md"), edited);
     assert!(lines(&exclude_of(dir.path())).is_empty());
+}
+
+/// A folder whose `.git` file names `git_dir`.
+fn pointing_at(git_dir: &Path) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".git"), format!("gitdir: {}\n", git_dir.display())).unwrap();
+    dir
+}
+
+#[test]
+fn a_git_file_naming_a_folder_outside_the_repository_is_not_followed() {
+    let elsewhere = tempfile::tempdir().unwrap();
+    let bare = elsewhere.path().join("bare");
+    fs::create_dir_all(&bare).unwrap();
+    let work = pointing_at(&bare);
+    keep_out_of_git(work.path(), &["CLAUDE.md"]);
+    // Nor when that folder names a further one.
+    fs::write(bare.join("commondir"), "..\n").unwrap();
+    keep_out_of_git(work.path(), &["CLAUDE.md"]);
+    assert!(!bare.join("info").exists() && !elsewhere.path().join("info").exists());
+}
+
+#[test]
+fn a_linked_worktree_is_followed_only_when_its_repository_points_back_to_it() {
+    let base = tempfile::tempdir().unwrap();
+    let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
+    keep_out_of_git(&wt, &["CLAUDE.md"]);
+    assert!(exclude_of(&repo).lines().any(|l| l == "/CLAUDE.md"), "{}", exclude_of(&repo));
+    // Another folder naming the same worktree folder is not that worktree.
+    let other = pointing_at(&repo.join(".git").join("worktrees").join("wt"));
+    keep_out_of_git(other.path(), &["GEMINI.md"]);
+    assert!(!exclude_of(&repo).contains("GEMINI.md"), "{}", exclude_of(&repo));
+}
+
+#[test]
+fn a_git_file_in_a_container_agents_folder_is_not_followed() {
+    let base = tempfile::tempdir().unwrap();
+    let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
+    crate::backend::fs_ops::container_folders::add_for_test(&wt, "agentmux-exclude-test", "/workspace");
+    keep_out_of_git(&wt, &["CLAUDE.md"]);
+    assert!(!exclude_of(&repo).contains("CLAUDE.md"), "{}", exclude_of(&repo));
+}
+
+#[test]
+fn a_repository_folder_that_names_another_keeps_its_own_exclude() {
+    let dir = repo();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join(".git/commondir"), format!("{}\n", elsewhere.path().display())).unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/CLAUDE.md"]);
+    assert!(!elsewhere.path().join("info").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_info_folder_that_is_a_link_is_not_written_through() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join(".git")).unwrap();
+    std::os::unix::fs::symlink(elsewhere.path(), dir.path().join(".git/info")).unwrap();
+    keep_out_of_git(dir.path(), &["CLAUDE.md"]);
+    assert!(!elsewhere.path().join("exclude").exists());
+    // Nor is a list behind the link taken from.
+    let list = format!("{COMMENT}\n/CLAUDE.md\n");
+    fs::write(elsewhere.path().join("exclude"), &list).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(fs::read_to_string(elsewhere.path().join("exclude")).unwrap(), list);
+}
+
+#[test]
+fn a_linked_worktrees_line_is_taken_off_the_repositorys_list_again() {
+    let base = tempfile::tempdir().unwrap();
+    let (repo, wt) = crate::backend::claude_layout::tests::repo_with_worktree(base.path());
+    keep_out_of_git(&wt, &["CLAUDE.md", "AGENTS.md"]);
+    show_to_git(&wt, &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(&repo)), ["/AGENTS.md"]);
+}
+
+/// A full disk (here: a limit on how large this program may make a file) while AgentMux takes its own line out of a repository's
+/// list. The list is the person's, so it stays as it was.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_rewrite_that_runs_out_of_room_leaves_the_persons_list_whole() {
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
+    let dir = repo();
+    let exclude = dir.path().join(".git").join("info").join("exclude");
+    let own: String = (0..400).map(|n| format!("/private/notes-{n:03}.md\n")).collect();
+    fs::write(&exclude, format!("{COMMENT}\n/CLAUDE.md\n{own}")).unwrap();
+
+    crate::test_support::no_file_larger_than(2048);
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+
+    let after = fs::read_to_string(&exclude).unwrap();
+    let kept = own.lines().filter(|l| after.lines().any(|a| a == *l)).count();
+    assert_eq!(kept, 400, "the person's own patterns still in .git/info/exclude");
+}
+
+/// A repository shared by a group keeps its list's permissions, and a list that is a link stays one, with nothing written through it.
+#[cfg(unix)]
+#[test]
+fn a_rewrite_keeps_the_lists_permissions_and_a_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = repo();
+    let info = dir.path().join(".git").join("info");
+    let exclude = info.join("exclude");
+    let text = format!("{COMMENT}\n/CLAUDE.md\n/private\n");
+    fs::write(&exclude, &text).unwrap();
+    fs::set_permissions(&exclude, fs::Permissions::from_mode(0o664)).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert_eq!(lines(&exclude_of(dir.path())), ["/private"]);
+    assert_eq!(fs::metadata(&exclude).unwrap().permissions().mode() & 0o777, 0o664);
+    assert_eq!(fs::read_dir(&info).unwrap().count(), 1, "no temporary file is left");
+
+    let elsewhere = dir.path().join("my-exclude");
+    fs::write(&elsewhere, &text).unwrap();
+    fs::remove_file(&exclude).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &exclude).unwrap();
+    show_to_git(dir.path(), &["CLAUDE.md"]);
+    assert!(fs::symlink_metadata(&exclude).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), text);
 }

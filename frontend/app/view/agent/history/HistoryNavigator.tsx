@@ -18,6 +18,7 @@ import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import type { AgentArchiveRow } from "@/types/rpc/AgentArchiveRow";
 import type { HistorySession } from "@/types/rpc/HistorySession";
+import type { HistorySessionPart } from "@/types/rpc/HistorySessionPart";
 
 import "./history-navigator.scss";
 
@@ -35,6 +36,8 @@ export interface HistoryNavigatorProps {
     /** Lines above what is loaded: "Show older" has something to show. */
     hasOlder?: Accessor<boolean>;
     onOpenArchive: (zone: string | null) => void;
+    /** A place was picked whose line must be found first. Answers whether it is still the newest one asked for. */
+    onPick: () => () => boolean;
     /** Show the conversation up to line `line`. */
     onJump: (line: number) => void;
     onShowNewer: () => void;
@@ -60,12 +63,31 @@ export function endOfDayMs(day: string): number | null {
     return Number.isFinite(end) ? end : null;
 }
 
+/** A session as one conversation holds it: its end and its times there. */
+type SessionThere = Pick<HistorySession, "session_id"> & HistorySessionPart;
+
+/**
+ * Every session with lines in the conversation `zone`, oldest first. A session
+ * that carried on after the archive is in each conversation it has lines in.
+ */
+function sessionsIn(zone: string, sessions: HistorySession[]): SessionThere[] {
+    return sessions
+        .flatMap((s) => s.conversations.filter((c) => c.zone === zone).map((c) => ({ ...c, session_id: s.session_id })))
+        .sort((a, b) => a.first_ms - b.first_ms);
+}
+
 /** A session in the "Jump to" list. */
-export function sessionLabel(s: HistorySession): string {
+export function sessionLabel(s: Pick<HistorySession, "session_id" | "first_ms" | "last_ms">): string {
     const id = t("historyNav.session", { id: s.session_id.slice(0, 8) });
     // Sessions older than the receive-time sidecar have no times.
     if (!s.first_ms && !s.last_ms) return `${id} · ${t("historyNav.noTime")}`;
     return `${id} · ${shortWhen(s.first_ms)} – ${shortWhen(s.last_ms)}`;
+}
+
+/** The line of a position in the conversation shown: an archive's, or the current one's. */
+async function lineAt(blockId: string, archive: string | null, at: { at_ms?: number; at_byte?: number }): Promise<number> {
+    const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, { block_id: blockId, ...(archive ? { archive_zone: archive } : {}), ...at });
+    return loc.line;
 }
 
 export function HistoryNavigator(props: HistoryNavigatorProps): JSX.Element {
@@ -106,22 +128,18 @@ export function HistoryNavigator(props: HistoryNavigatorProps): JSX.Element {
     /** The zone the reader shows: the archive, or the agent's current conversation. */
     const zone = (): string => props.archiveZone() ?? `agent:${props.agentId}:current`;
     /** Its sessions, oldest first. */
-    const shown = createMemo(() =>
-        (sessions() ?? []).filter((s) => s.zone === zone()).sort((a, b) => a.first_ms - b.first_ms)
-    );
+    const shown = createMemo(() => sessionsIn(zone(), sessions() ?? []));
 
     const locate = async (at: { at_ms?: number; at_byte?: number }) => {
+        const newest = props.onPick();
         setJumping(true);
         try {
-            const loc = await RpcApi.HistoryLocateCommand(TabRpcClient, {
-                block_id: props.readBlockId,
-                ...(props.archiveZone() ? { archive_zone: props.archiveZone()! } : {}),
-                ...at,
-            });
+            const line = await lineAt(props.readBlockId, props.archiveZone(), at);
+            if (!newest()) return;
             setError(null);
-            props.onJump(loc.line);
+            props.onJump(line);
         } catch (e) {
-            setError(String(e));
+            if (newest()) setError(String(e));
         } finally {
             setJumping(false);
             setPicked("");

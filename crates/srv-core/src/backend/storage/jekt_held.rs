@@ -89,6 +89,11 @@ impl HeldJekt {
         self.hold_reason == crate::backend::cold_hold::REASON_IDLE
     }
 
+    /// Held for a digest (`backend::message_digest`): it goes with others, within ten minutes.
+    pub fn is_digest(&self) -> bool {
+        self.hold_reason == crate::backend::message_digest::REASON_DIGEST
+    }
+
     /// Held by quota mode, and delivered once the agent is active or the mode is off.
     pub fn is_quota(&self) -> bool {
         self.hold_reason == crate::backend::cold_hold::REASON_QUOTA
@@ -115,6 +120,8 @@ pub struct ReplayGate {
     pub quota_open: bool,
     /// When the agent last wrote output: a quota row sent before it goes (the agent has been active since).
     pub active_at_ms: i64,
+    /// The waiting digest is due, a turn is in flight, or the digest is off: rows held for a digest go, warm or not.
+    pub digest_open: bool,
 }
 
 /// One agent's held messages, counted by why they are held, with when the oldest was sent. Counts only: no body, no sender.
@@ -160,6 +167,15 @@ fn resend_claim(resend: &str) -> String {
 
 fn drop_replaced(conn: &rusqlite::Connection, resend: &str) -> Result<usize, StoreError> {
     Ok(conn.execute("DELETE FROM db_jekt_held WHERE claimed_by = ?1", params![resend_claim(resend)])?)
+}
+
+fn claim_queued_locked(conn: &rusqlite::Connection, request_id: &str, target_uid: &str, now_ms: i64) -> Result<bool, StoreError> {
+    let changed = conn.execute(
+        "UPDATE db_jekt_held SET claimed_at_ms = ?3, claimed_by = 'queued'
+          WHERE request_id = ?1 AND target_uid = ?2 AND read_at_ms = 0",
+        params![request_id, target_uid, now_ms],
+    )?;
+    Ok(changed > 0)
 }
 
 fn row_to_held(row: &Row) -> rusqlite::Result<HeldJekt> {
@@ -322,7 +338,7 @@ impl Store {
     }
 
     /// Delete held messages past their expiry; returns how many. A message
-    /// held for a cold session, or by quota mode, is not dropped at its expiry:
+    /// held for a cold session, by quota mode or for a digest is not dropped at its expiry:
     /// the replay delivers it then, so a quiet agent still gets it. It is dropped a
     /// whole TTL later, if its agent never came back to receive it. A message
     /// whose SENDER'S expiry has passed (issue #3894) is dropped whatever its
@@ -335,22 +351,86 @@ impl Store {
     /// [`Self::jekt_held_delete_expired`], and the receipts owed for the unread messages it dropped because their sender's
     /// expiry passed: the sender is told those `expired`. A message dropped for staying held a whole TTL, or one already read,
     /// owes none: the sender never said it was worth less than waiting.
-    pub fn jekt_held_delete_expired_owed(&self, now_ms: i64) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>), StoreError> {
+    ///
+    /// The last of the three is each unread message dropped, as `(request_id, target_uid, is it a digest's)`, for who
+    /// watches its agent.
+    pub fn jekt_held_delete_expired_owed(&self, now_ms: i64) -> Result<(usize, Vec<crate::backend::jekt_receipts::Owed>, Vec<(String, String, bool)>), StoreError> {
         let conn = self.conn().lock().unwrap();
         let owed = {
             let mut stmt = conn.prepare("SELECT wan_json FROM db_jekt_held WHERE sender_expires_at_ms <= ?1 AND read_at_ms = 0 AND wan_json != ''")?;
             let rows = stmt.query_map(params![now_ms], |r| r.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?;
             rows.iter().filter_map(|json| owed_in(json)).collect()
         };
-        let dropped = conn.execute(
+        // A message held for another computer's agent is owed its ending: noted before the row goes, by the same conditions.
+        conn.execute_batch(super::jekt_peer_ends::SCHEMA)?;
+        conn.execute(
+            "INSERT OR IGNORE INTO db_jekt_peer_ends (request_id, from_agent, to_agent, state, at_ms)
+             SELECT request_id, lower(source_agent), target_agent, 'expired', ?1 FROM db_jekt_held
+              WHERE target_uid LIKE 'peer:%' AND target_uid NOT LIKE 'peer:person|%' AND source_agent <> '' AND (expires_at_ms <= ?1 OR sender_expires_at_ms <= ?1)
+                AND (hold_reason NOT IN (?2, ?4, ?5) OR expires_at_ms + ?3 <= ?1 OR sender_expires_at_ms <= ?1)",
+            params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+        )?;
+        let mut stmt = conn.prepare(
             "DELETE FROM db_jekt_held
               WHERE (read_at_ms > 0 AND expires_at_ms <= ?1)
-                 OR (hold_reason NOT IN (?2, ?4) AND expires_at_ms <= ?1)
+                 OR (hold_reason NOT IN (?2, ?4, ?5) AND expires_at_ms <= ?1)
                  OR expires_at_ms + ?3 <= ?1
-                 OR sender_expires_at_ms <= ?1",
-            params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA],
+                 OR sender_expires_at_ms <= ?1
+              RETURNING request_id, target_uid, read_at_ms, hold_reason",
         )?;
-        Ok((dropped, owed))
+        let gone = stmt
+            .query_map(
+                params![now_ms, crate::backend::cold_hold::REASON_IDLE, HELD_TTL_MS, crate::backend::cold_hold::REASON_QUOTA, crate::backend::message_digest::REASON_DIGEST],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, String>(3)?)),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        let dropped = gone.len();
+        let unread = gone
+            .into_iter()
+            .filter(|(_, _, read_at, _)| *read_at == 0)
+            .map(|(id, uid, _, reason)| (id, uid, reason == crate::backend::message_digest::REASON_DIGEST))
+            .collect();
+        Ok((dropped, owed, unread))
+    }
+
+    /// How many of `target_uid`'s unread messages wait in a digest, and when the oldest of them was sent.
+    pub fn jekt_held_digest_waiting(&self, target_uid: &str) -> Result<Option<(i64, i64)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let (count, oldest): (i64, Option<i64>) = conn.query_row(
+            "SELECT COUNT(*), MIN(sent_at_ms) FROM db_jekt_held WHERE target_uid = ?1 AND hold_reason = ?2 AND read_at_ms = 0",
+            params![target_uid, crate::backend::message_digest::REASON_DIGEST],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(oldest.map(|oldest| (count, oldest)))
+    }
+
+    /// Whether any message of any agent waits in a digest.
+    pub fn jekt_held_any_digest(&self) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let found: Option<i64> = conn
+            .query_row(
+                "SELECT 1 FROM db_jekt_held WHERE hold_reason = ?1 AND read_at_ms = 0 LIMIT 1",
+                params![crate::backend::message_digest::REASON_DIGEST],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// The messages of `source_agent` waiting in a digest for `target_uid`, oldest first, none of them claimed.
+    pub fn jekt_held_digest_from(&self, target_uid: &str, source_agent: &str, now_ms: i64) -> Result<Vec<HeldJekt>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT * FROM db_jekt_held
+              WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason = ?3 AND read_at_ms = 0
+                AND (claimed_at_ms = 0 OR claimed_at_ms < ?4)
+              ORDER BY sent_at_ms ASC, request_id ASC",
+        )?;
+        let rows = stmt.query_map(
+            params![target_uid, source_agent, crate::backend::message_digest::REASON_DIGEST, now_ms.saturating_sub(CLAIM_TTL_MS)],
+            row_to_held,
+        )?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
     /// Every target UID with a held message, the one waiting longest first.
@@ -393,30 +473,40 @@ impl Store {
     /// cold) only those not held for the cold session, and those that have
     /// waited out their expiry at `now_ms`.
     pub fn jekt_held_ready(&self, target_uid: &str, limit: usize, warm: bool, now_ms: i64) -> Result<Vec<HeldJekt>, StoreError> {
-        self.jekt_held_ready_for(target_uid, limit, &ReplayGate { now_ms, warm, quota_open: warm, active_at_ms: 0 })
+        self.jekt_held_ready_for(target_uid, limit, &ReplayGate { now_ms, warm, quota_open: warm, active_at_ms: 0, digest_open: warm })
     }
 
     /// [`Self::jekt_held_ready`] with the quota gate: a row held by quota mode goes when
     /// `gate.quota_open`, when the agent wrote output after it was sent, or at its expiry.
     ///
+    /// A row held for a digest goes when `gate.digest_open`, warm or not (it has waited as long as its sender was told
+    /// it would); while the agent is warm, when its sender has a later message for the agent that does not wait in one
+    /// (a sender's messages keep their order); or at its expiry.
+    ///
     /// Never a row `Message inbox` marked read (it is kept for its expiry, not replayed), and never one
     /// a replay pass has claimed (it is being delivered now).
     pub fn jekt_held_ready_for(&self, target_uid: &str, limit: usize, gate: &ReplayGate) -> Result<Vec<HeldJekt>, StoreError> {
         use crate::backend::cold_hold::{REASON_IDLE, REASON_QUOTA};
+        use crate::backend::message_digest::REASON_DIGEST;
         let conn = self.conn().lock().unwrap();
         let stale_claim = gate.now_ms.saturating_sub(CLAIM_TTL_MS);
         let mut stmt = conn.prepare(
-            "SELECT * FROM db_jekt_held
+            "SELECT * FROM db_jekt_held AS h
               WHERE target_uid = ?1
                 AND read_at_ms = 0
                 AND (claimed_at_ms = 0 OR claimed_at_ms < ?9)
-                AND (hold_reason NOT IN (?5, ?6)
+                AND (hold_reason NOT IN (?5, ?6, ?10)
                      OR (hold_reason = ?5 AND (?3 OR expires_at_ms <= ?4))
-                     OR (hold_reason = ?6 AND (?7 OR sent_at_ms <= ?8 OR expires_at_ms <= ?4)))
+                     OR (hold_reason = ?6 AND (?7 OR sent_at_ms <= ?8 OR expires_at_ms <= ?4))
+                     OR (hold_reason = ?10 AND (?11 OR expires_at_ms <= ?4
+                         OR (?3 AND EXISTS(
+                             SELECT 1 FROM db_jekt_held AS later
+                              WHERE later.target_uid = h.target_uid AND later.source_agent = h.source_agent
+                                AND later.hold_reason != ?10 AND later.read_at_ms = 0 AND later.sent_at_ms >= h.sent_at_ms)))))
               ORDER BY sent_at_ms ASC, request_id ASC LIMIT ?2",
         )?;
         let rows = stmt.query_map(
-            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim],
+            params![target_uid, limit as i64, gate.warm, gate.now_ms, REASON_IDLE, REASON_QUOTA, gate.quota_open, gate.active_at_ms, stale_claim, REASON_DIGEST, gate.digest_open],
             row_to_held,
         )?;
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
@@ -516,6 +606,18 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Claim the row of a message that waits in its agent's queue, and again while it waits. `false`: there is none.
+    pub fn jekt_held_claim_queued(&self, request_id: &str, target_uid: &str, now_ms: i64) -> Result<bool, StoreError> {
+        claim_queued_locked(&self.conn().lock().unwrap(), request_id, target_uid, now_ms)
+    }
+
+    /// [`Self::jekt_held_insert`] for such a message, claimed in the same step so no replay takes it. `false`: not kept.
+    pub fn jekt_held_insert_queued(&self, held: &HeldJekt, now_ms: i64) -> Result<bool, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        insert_locked(&conn, held)?;
+        claim_queued_locked(&conn, &held.request_id, &held.target_uid, now_ms)
+    }
+
     /// Give a claim back (the delivery did not happen), so the row can be replayed or read again.
     pub fn jekt_held_release_claim(&self, request_id: &str) -> Result<(), StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -546,12 +648,12 @@ impl Store {
         // so the copies are those that end in the message and are it once that prefix is off.
         let mut stmt = conn.prepare(
             "SELECT request_id, message, wan_json, read_at_ms FROM db_jekt_held
-              WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason IN (?3, ?4) AND substr(message, -length(?5)) = ?5
+              WHERE target_uid = ?1 AND source_agent = ?2 AND hold_reason IN (?3, ?4, ?7) AND substr(message, -length(?5)) = ?5
                 AND (claimed_at_ms = 0 OR claimed_at_ms < ?6 OR claimed_by LIKE 'resend:%')",
         )?;
         let copies: Vec<(String, String, bool)> = stmt
             .query_map(
-                params![target_uid, source_agent, crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, message, now_ms.saturating_sub(CLAIM_TTL_MS)],
+                params![target_uid, source_agent, crate::backend::cold_hold::REASON_IDLE, crate::backend::cold_hold::REASON_QUOTA, message, now_ms.saturating_sub(CLAIM_TTL_MS), crate::backend::message_digest::REASON_DIGEST],
                 |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?, row.get::<_, i64>(3)?)),
             )?
             .collect::<Result<Vec<_>, _>>()?
@@ -587,6 +689,42 @@ impl Store {
         Ok(conn.execute("DELETE FROM db_jekt_held WHERE request_id = ?1 AND read_at_ms = 0", params![request_id])? > 0)
     }
 
+    /// Notes what the last try of a held message met, counting nothing.
+    pub fn jekt_held_note_error(&self, request_id: &str, error: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute("UPDATE db_jekt_held SET last_error = ?2 WHERE request_id = ?1", params![request_id, error])?;
+        Ok(())
+    }
+
+    /// Keeps a message that will not be sent until its sender can be told so: until `until_ms`, whatever its own deadline
+    /// was, with `note` in place of the last error.
+    pub fn jekt_held_keep_to_tell(&self, request_id: &str, until_ms: i64, note: &str) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "UPDATE db_jekt_held SET expires_at_ms = ?2, sender_expires_at_ms = NULL, last_error = ?3 WHERE request_id = ?1",
+            params![request_id, until_ms, note],
+        )?;
+        Ok(())
+    }
+
+    /// A note about a failed try of the message is due, or (`heard`) a watcher has it. A later call never takes it back.
+    pub fn jekt_held_mark_failed_note(&self, request_id: &str, heard: bool) -> Result<(), StoreError> {
+        let conn = self.conn().lock().unwrap();
+        conn.execute(
+            "UPDATE db_jekt_held SET failed_note = MAX(failed_note, ?2) WHERE request_id = ?1",
+            params![request_id, if heard { 2 } else { 1 }],
+        )?;
+        Ok(())
+    }
+
+    /// The held messages for which a note about a failed try was due, each with whether a watcher has it.
+    pub fn jekt_held_failed_notes(&self) -> Result<Vec<(String, bool)>, StoreError> {
+        let conn = self.conn().lock().unwrap();
+        let mut stmt = conn.prepare("SELECT request_id, failed_note FROM db_jekt_held WHERE failed_note > 0")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? >= 2)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     /// Count a failed replay; returns the new attempt count.
     pub fn jekt_held_record_failure(&self, request_id: &str, error: &str) -> Result<i64, StoreError> {
         let conn = self.conn().lock().unwrap();
@@ -606,7 +744,7 @@ impl Store {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -847,7 +985,63 @@ mod idle_tests {
     }
 
     fn gate(quota_open: bool, active_at_ms: i64, now_ms: i64) -> ReplayGate {
-        ReplayGate { now_ms, warm: false, quota_open, active_at_ms }
+        ReplayGate { now_ms, warm: false, quota_open, active_at_ms, digest_open: false }
+    }
+
+    fn digest(id: &str, source: &str, sent_at_ms: i64) -> HeldJekt {
+        HeldJekt { hold_reason: crate::backend::message_digest::REASON_DIGEST.into(), source_agent: source.into(), ..held(id, "uid-y", sent_at_ms) }
+    }
+
+    fn open_to(s: &Store, warm: bool, digest_open: bool, now_ms: i64) -> Vec<String> {
+        let g = ReplayGate { now_ms, warm, quota_open: false, active_at_ms: 0, digest_open };
+        s.jekt_held_ready_for("uid-y", 20, &g).unwrap().into_iter().map(|r| r.request_id).collect()
+    }
+
+    #[test]
+    fn a_digest_row_goes_when_the_digest_is_open_even_if_the_session_has_gone_cold() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&digest("d1", "qa", 100)).unwrap();
+        s.jekt_held_insert(&digest("d2", "ops", 200)).unwrap();
+        assert!(open_to(&s, true, false, 1_000).is_empty());
+        assert_eq!(open_to(&s, false, true, 1_000), ["d1", "d2"], "due: its senders were told when it goes");
+        assert_eq!(open_to(&s, true, true, 1_000), ["d1", "d2"], "oldest first");
+        assert_eq!(open_to(&s, false, false, HELD_TTL_MS + 200), ["d1", "d2"], "waited out its 24 h: delivered anyway");
+        assert_eq!(s.jekt_held_digest_waiting("uid-y").unwrap(), Some((2, 100)));
+        assert!(s.jekt_held_any_digest().unwrap());
+        assert!(s.jekt_held_for_target("uid-y", 10).unwrap()[0].is_digest());
+    }
+
+    /// An old "ready" must not land behind the same sender's correction.
+    #[test]
+    fn a_senders_later_message_takes_its_waiting_ones_along_and_no_one_elses() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&digest("d1", "qa", 100)).unwrap();
+        s.jekt_held_insert(&digest("d2", "ops", 150)).unwrap();
+        s.jekt_held_insert(&HeldJekt { source_agent: "qa".into(), ..held("later", "uid-y", 200) }).unwrap();
+        assert_eq!(open_to(&s, true, false, 1_000), ["d1", "later"]);
+        let from = s.jekt_held_digest_from("uid-y", "qa", 1_000).unwrap();
+        assert_eq!(from.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["d1"]);
+    }
+
+    #[test]
+    fn a_digest_row_outlives_our_own_holding_limit_but_never_its_senders_expiry() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&digest("d1", "qa", 0)).unwrap();
+        s.jekt_held_insert(&HeldJekt { sender_expires_at_ms: Some(5_000), ..digest("d2", "qa", 0) }).unwrap();
+        assert_eq!(s.jekt_held_delete_expired(4_999).unwrap(), 0);
+        assert_eq!(s.jekt_held_delete_expired(5_000).unwrap(), 1, "the sender's expiry");
+        assert_eq!(s.jekt_held_delete_expired(HELD_TTL_MS).unwrap(), 0, "our limit does not drop it unsent");
+        assert_eq!(s.jekt_held_delete_expired(2 * HELD_TTL_MS).unwrap(), 1, "a whole TTL later");
+        assert!(!s.jekt_held_any_digest().unwrap());
+    }
+
+    #[test]
+    fn an_urgent_resend_takes_the_place_of_a_waiting_copy() {
+        let s = Store::open_in_memory().unwrap();
+        s.jekt_held_insert(&digest("d1", "qa", 100)).unwrap();
+        let words = s.jekt_held_for_target("uid-y", 10).unwrap().remove(0).message;
+        assert_eq!(replaced(&s, "uid-y", "qa", &words), 1);
+        assert!(s.jekt_held_for_target("uid-y", 10).unwrap().is_empty());
     }
 
     #[test]
@@ -963,15 +1157,22 @@ mod idle_tests {
         s.jekt_held_insert(&row("no-expiry", None, wan_json("m-none"))).unwrap();
         s.jekt_held_insert(&row("asked-nothing", Some(1_000), String::new())).unwrap();
         s.jekt_held_insert(&row("verdict-only", Some(1_000), "{\"verified\":true}".into())).unwrap();
-        let (dropped, told) = s.jekt_held_delete_expired_owed(1_000).unwrap();
+        let (dropped, told, mut unread) = s.jekt_held_delete_expired_owed(1_000).unwrap();
         assert_eq!(dropped, 3, "the three the sender's expiry passed for");
         assert_eq!(told, vec![owed("m-expired")], "owed for the one that asked for a receipt");
-        assert_eq!(s.jekt_held_delete_expired_owed(1_000).unwrap(), (0, vec![]), "told once");
+        unread.sort();
+        assert_eq!(unread, ["asked-nothing", "sender-expired", "verdict-only"].map(|id| (id.to_string(), "uid-y".to_string(), false)), "each unread one dropped");
+        assert_eq!(s.jekt_held_delete_expired_owed(1_000).unwrap(), (0, vec![], vec![]), "told once");
         assert_eq!(s.jekt_held_for_target("uid-y", 10).unwrap().len(), 2);
         // One the agent already read through the inbox was delivered, and is not told expired.
         s.jekt_held_insert(&row("read", Some(2_000), wan_json("m-read"))).unwrap();
         s.jekt_held_mark_read("uid-y", &["read".to_string()], 1_500).unwrap();
-        assert_eq!(s.jekt_held_delete_expired_owed(2_000).unwrap().1, vec![]);
+        let (dropped, told, unread) = s.jekt_held_delete_expired_owed(2_000).unwrap();
+        assert_eq!((dropped, told, unread), (1, vec![], vec![]), "read, so neither owed nor named");
+        let mut digest = row("digest", Some(3_000), String::new());
+        digest.hold_reason = crate::backend::message_digest::REASON_DIGEST.to_string();
+        s.jekt_held_insert(&digest).unwrap();
+        assert_eq!(s.jekt_held_delete_expired_owed(3_000).unwrap().2, [("digest".to_string(), "uid-y".to_string(), true)], "named as a digest's");
     }
 
     #[test]
@@ -1025,7 +1226,7 @@ mod idle_tests {
         assert_eq!(s.jekt_held_mark_read("uid-y", &["old".to_string()], 1_001).unwrap(), 0, "idempotent");
         let left = s.jekt_held_unread_for_target("uid-y", 10, 1_000).unwrap();
         assert_eq!(left.iter().map(|r| r.request_id.as_str()).collect::<Vec<_>>(), ["new"], "a read one is out of the inbox");
-        let gate = ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0 };
+        let gate = ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0, digest_open: true };
         assert!(s.jekt_held_ready_for("uid-y", 10, &gate).unwrap().iter().all(|r| r.request_id != "old"), "and never replayed");
 
         // A read row is kept in the table until its 24 h expiry, then dropped (an idle/quota row that
@@ -1044,7 +1245,7 @@ mod idle_tests {
     fn a_replay_claim_and_the_inbox_never_hand_out_the_same_row() {
         let s = Store::open_in_memory().unwrap();
         s.jekt_held_insert(&held("r1", "uid-y", 100)).unwrap();
-        let gate = ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0 };
+        let gate = ReplayGate { now_ms: 1_000, warm: true, quota_open: true, active_at_ms: 0, digest_open: true };
 
         // The replay gets it first: the inbox does not see it.
         assert!(s.jekt_held_claim_for_replay("r1", 1_000).unwrap());

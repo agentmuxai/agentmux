@@ -11,7 +11,7 @@
  * `useGlobalLogin()`, never set `loginWaiting` while its async credential-seed
  * work was in flight, leaving that guard no signal to check. That function was
  * removed outright 2026-08-31 (per-channel auth enforcement — see
- * docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md), so the
+ * ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31), so the
  * remaining flows here are `relogin()` and `loginViaTerminal()`.
  */
 
@@ -25,6 +25,8 @@ const hub = vi.hoisted(() => ({
     // existingAccountIdFor's ListAgentIdentitiesCommand lookup.
     agentDefinitionId: undefined as string | undefined,
     agentMode: undefined as string | undefined,
+    // The CLI path in block meta; "" is a pane whose launch never stored one.
+    cliPath: "claude-cli",
 }));
 
 vi.mock("@/app/store/block-layout-actions", () => ({}));
@@ -34,7 +36,7 @@ vi.mock("@/app/store/global", () => ({
         ensureAuthDir: () => Promise.resolve("/tmp/auth-dir"),
     }),
     getBlockMetaKeyAtom: (_blockId: string, key: string) => () => {
-        if (key === "cmd") return "claude-cli";
+        if (key === "cmd") return hub.cliPath;
         if (key === "agentId") return hub.agentDefinitionId;
         if (key === "agentMode") return hub.agentMode;
         return undefined;
@@ -47,6 +49,7 @@ vi.mock("@/app/store/rpc-api", () => ({
         LinkAgentIdentityCommand: vi.fn().mockResolvedValue(undefined),
         ListAgentIdentitiesCommand: vi.fn().mockResolvedValue([]),
         SetMetaCommand: vi.fn().mockResolvedValue(undefined),
+        ResolveCliCommand: vi.fn(),
         AgentAccountSwitchCommand: vi.fn().mockResolvedValue({ failed: [], status: "done", account_label: "work" }),
     },
 }));
@@ -56,12 +59,14 @@ vi.mock("@/app/store/services", () => ({
     BlockService: { GetControllerStatus: vi.fn().mockResolvedValue(undefined) },
 }));
 vi.mock("@/app/store/mos", () => ({ makeORef: () => ({}) }));
-vi.mock("../flows/launch-flow", () => ({ runLaunchFlow: vi.fn(), prestartContainerAgent: vi.fn() }));
+vi.mock("../flows/launch-flow", () => ({ runLaunchFlow: vi.fn(), prestartContainerAgent: vi.fn(), boundAccountDir: vi.fn() }));
 vi.mock("../flows/run-provider-login", () => ({
     persistAndLinkAccount: vi.fn(),
     runProviderLogin: (...args: unknown[]) => hub.runProviderLogin(...args),
 }));
 
+import { forgetRefusedSend, rememberRefusedSend } from "../failure/refused-send";
+import { noteSrvHolds, noteSrvRuns, rememberOwnSend } from "../offline/own-send";
 import { useAgentControllerStatus } from "./useAgentControllerStatus";
 import { RpcApi } from "@/app/store/rpc-api";
 import { prestartContainerAgent } from "../flows/launch-flow";
@@ -73,7 +78,15 @@ afterEach(() => {
     vi.useRealTimers();
     hub.agentDefinitionId = undefined;
     hub.agentMode = undefined;
+    hub.cliPath = "claude-cli";
 });
+
+/** The pane as "Log in" finds it: its launch found nobody signed in. */
+async function launchSignedOut(status: ReturnType<typeof useAgentControllerStatus>) {
+    const { runLaunchFlow } = await import("../flows/launch-flow");
+    vi.mocked(runLaunchFlow).mockResolvedValueOnce("auth_failed");
+    await status.startLaunchFlow();
+}
 
 describe("useAgentControllerStatus — binding an account answers the transcript's sign-in line", () => {
     const account = { id: "acct-1", name: "work", display_name: "Work (me@example.com)" } as any;
@@ -187,7 +200,7 @@ describe("useAgentControllerStatus — binding an account answers the transcript
 //
 // `useGlobalLogin()` itself is gone: it seeded this agent from the operator's
 // personal ~/.claude, defeating per-channel isolation (see
-// docs/analysis/ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31.md #3). These
+// ANALYSIS_PER_CHANNEL_AUTH_BYPASSES_2026_08_31 #3). These
 // tests could not be retargeted verbatim — the third one's whole premise was
 // TWO independent in-flight guards (seedInFlight vs. reloginInFlight), and only
 // reloginInFlight now remains.
@@ -275,6 +288,27 @@ describe("useAgentControllerStatus — in-app login session (SPEC_INAPP_CLAUDE_O
             // offering paste/cancel/"use terminal instead") after a login
             // that already succeeded.
             expect(status.authUrl()).toBeNull();
+            dispose();
+        });
+    });
+
+    it("sends what was typed while signed out, after a sign-in made here before any turn", async () => {
+        hub.runProviderLogin.mockImplementation(async (opts: any) => {
+            opts.onAccountRegistered?.("acct-inapp", "/tmp/acct-inapp");
+            return "inapp-success";
+        });
+        rememberRefusedSend("block-1", { text: "hi", attachments: [] });
+        const onReady = vi.fn();
+        const onSignedInUnsent = vi.fn();
+        await createRoot(async (dispose) => {
+            const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {}, onReady, onSignedInUnsent });
+            await status.relogin({ retryAfterLogin: false });
+            expect(onSignedInUnsent).toHaveBeenCalledOnce();
+            expect(onReady).not.toHaveBeenCalled();
+            forgetRefusedSend("block-1");
+            await status.relogin({ retryAfterLogin: false });
+            expect(onReady).toHaveBeenCalledOnce();
+            expect(onSignedInUnsent).toHaveBeenCalledOnce();
             dispose();
         });
     });
@@ -510,6 +544,7 @@ describe("useAgentControllerStatus — loginViaTerminal clears canRetry on succe
             // (:894) — a succeeding one would leave it false and make this
             // test vacuous, which an earlier version of it was.
             hub.runProviderLogin.mockResolvedValue("terminal-unavailable");
+            await launchSignedOut(status);
             await status.relogin({ retryAfterLogin: false });
             expect(status.canRetry()).toBe(true); // precondition, not the assertion
 
@@ -604,6 +639,22 @@ describe("useAgentControllerStatus — loginViaTerminal routes by retryAfterLogi
             await status.loginViaTerminal({ retryAfterLogin: true });
 
             expect(onRecovered).toHaveBeenCalled();
+            dispose();
+        });
+    });
+
+    it("says srv runs what it held, though the restarted agent accepts it before the restart is answered", async () => {
+        rememberOwnSend("block-held", { id: "m1", text: "deploy X" });
+        noteSrvHolds("block-held", "m1");
+        vi.mocked(RpcApi.ControllerResyncCommand).mockImplementationOnce(async () => noteSrvRuns("block-held", "m1"));
+        const onRecovered = vi.fn();
+        await createRoot(async (dispose) => {
+            const status = useAgentControllerStatus({ blockId: "block-held", provider: () => claude, log: () => {}, onRecovered });
+            terminalSuccess();
+            await status.loginViaTerminal({ retryAfterLogin: true });
+
+            expect(RpcApi.ControllerResyncCommand).toHaveBeenCalled();
+            expect(onRecovered).toHaveBeenCalledWith(true);
             dispose();
         });
     });
@@ -1015,6 +1066,7 @@ describe("useAgentControllerStatus — launch-phase reducer wiring", () => {
         });
         await createRoot(async (dispose) => {
             const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
+            await launchSignedOut(status);
             const live = status.relogin({ retryAfterLogin: false });
             for (let i = 0; i < 10; i++) await Promise.resolve();
             expect(status.launchPhase()?.kind).toBe("waiting-for-login-link");
@@ -1115,6 +1167,109 @@ describe("useAgentControllerStatus — recheckAuthAfterBind for a container agen
         await createRoot(async (dispose) => {
             const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
             expect(await status.recheckAuthAfterBind()).toBe(false);
+            dispose();
+        });
+    });
+});
+
+describe("useAgentControllerStatus — a sign-in that is still starting when it stops being wanted", () => {
+    /** A "Log in" held while the pane looks for (or installs) the CLI it signs in with. */
+    async function startingSignIn() {
+        hub.cliPath = "";
+        let found: () => void = () => {};
+        vi.mocked(RpcApi.ResolveCliCommand).mockReturnValue(
+            new Promise((resolve) => (found = () => resolve({ cli_path: "claude-cli" } as any))) as any,
+        );
+        hub.runProviderLogin.mockResolvedValue("terminal-unavailable");
+        const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {} });
+        await launchSignedOut(status);
+        const flow = status.relogin({ retryAfterLogin: false });
+        return { status, flow, found: () => found() };
+    }
+
+    it("opens no browser sign-in once the agent was signed in elsewhere, and leaves the pane signed in", async () => {
+        await createRoot(async (dispose) => {
+            const { status, flow, found } = await startingSignIn();
+            await vi.waitFor(() => expect(RpcApi.ResolveCliCommand).toHaveBeenCalled());
+            expect(status.signInPending()).toBe(true);
+            status.endSignInDoneElsewhere();
+            found();
+            await flow;
+            expect(hub.runProviderLogin).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(false);
+            expect(status.authStatus()).toBe("authenticated");
+            expect(status.signInPending()).toBe(false);
+            expect(status.loginWaiting()).toBe(false);
+            dispose();
+        });
+    });
+
+    it("opens no browser sign-in after Cancel either, and offers Log in again", async () => {
+        await createRoot(async (dispose) => {
+            const { status, flow, found } = await startingSignIn();
+            await vi.waitFor(() => expect(RpcApi.ResolveCliCommand).toHaveBeenCalled());
+            status.cancelLogin();
+            found();
+            await flow;
+            expect(hub.runProviderLogin).not.toHaveBeenCalled();
+            expect(status.canRetry()).toBe(true);
+            dispose();
+        });
+    });
+});
+
+describe("useAgentControllerStatus — a launch stopped on a rejected key", () => {
+    /** The pane as a rejected key leaves it, and what it takes to watch it launch again. */
+    async function stoppedOnKey(onReady = vi.fn()) {
+        const { runLaunchFlow } = await import("../flows/launch-flow");
+        vi.mocked(runLaunchFlow).mockReset();
+        vi.mocked(runLaunchFlow).mockImplementationOnce(async (o: any) => {
+            o.onStoppedOnKey();
+            return "auth_failed";
+        });
+        vi.mocked(runLaunchFlow).mockResolvedValue("success");
+        const status = useAgentControllerStatus({ blockId: "block-1", provider: () => claude, log: () => {}, onReady });
+        await status.startLaunchFlow();
+        return { status, launches: () => vi.mocked(runLaunchFlow).mock.calls.length, onReady };
+    }
+    const boundKey = async (keyValid: boolean) => {
+        const { boundAccountDir } = await import("../flows/launch-flow");
+        vi.mocked(boundAccountDir).mockResolvedValue({ key: true, keyValid });
+        hub.agentDefinitionId = "def-1";
+    };
+
+    it("launches once the key is good again, and only once", async () => {
+        await boundKey(true);
+        await createRoot(async (dispose) => {
+            const { status, launches, onReady } = await stoppedOnKey();
+            expect(launches()).toBe(1);
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            expect(launches()).toBe(2);
+            dispose();
+        });
+    });
+
+    it("stays stopped while the key is still rejected", async () => {
+        await boundKey(false);
+        await createRoot(async (dispose) => {
+            const { status, launches } = await stoppedOnKey();
+            expect(await status.recheckAuthAfterBind()).toBe(false);
+            expect(launches()).toBe(1);
+            dispose();
+        });
+    });
+
+    it("leaves a container agent's starter prompt to that launch when another account is picked", async () => {
+        hub.agentDefinitionId = "def-1";
+        hub.agentMode = "container";
+        await createRoot(async (dispose) => {
+            const { status, onReady } = await stoppedOnKey();
+            await status.bindExistingAccount({ id: "acct-2", name: "other" } as any);
+            expect(onReady).not.toHaveBeenCalled();
+            expect(await status.recheckAuthAfterBind()).toBe(true);
+            await vi.waitFor(() => expect(onReady).toHaveBeenCalledTimes(1));
             dispose();
         });
     });

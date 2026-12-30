@@ -13,6 +13,10 @@ pub mod file_rename_types;
 pub mod ui_record_types;
 pub mod ui_screenshot_types;
 pub mod gateway_stamp;
+#[cfg(windows)]
+pub mod background_call;
+#[cfg(windows)]
+pub mod call_job;
 pub mod browser_control_types;
 pub mod build_kind;
 pub mod build_slot;
@@ -33,6 +37,7 @@ pub mod credential_prompt;
 pub mod errors;
 pub mod event_log;
 pub mod hash16;
+pub mod home;
 pub mod ipc;
 pub mod jekt_files;
 pub mod jekt_local;
@@ -56,6 +61,7 @@ pub mod log_retention;
 pub mod macos_protected;
 pub mod muxbus_reconnect;
 pub mod incidents;
+pub mod left_running;
 pub mod log_address;
 pub mod login_pty;
 pub mod owner_only;
@@ -89,6 +95,7 @@ pub mod shown_url;
 pub mod secret_eq;
 pub mod secret_env;
 pub mod system_certs;
+pub mod task_scheduler;
 #[cfg(feature = "local-http")]
 pub mod local_http;
 pub mod settings_file;

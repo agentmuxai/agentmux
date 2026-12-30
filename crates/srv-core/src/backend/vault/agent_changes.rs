@@ -336,6 +336,7 @@ fn restore_details(store: &Store, entry: &VaultRow, row: &VaultActivityRow, rows
         }
     }
     let now = DetailsKept {
+        id: 0,
         entry_id: entry.id.clone(),
         entry_created_at: entry.created_at,
         label: entry.label.clone(),

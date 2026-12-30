@@ -619,7 +619,7 @@ describe("an unencrypted file", () => {
         expect(where.textContent).toContain("It will be saved as agentmux-test.csv in /home/a/Documents.");
         expect(within(where).queryByRole("alert")).toBeNull();
         expect(
-            screen.getByText("Windows or macOS then asks you to confirm it is you, as it does for Show and Copy.")
+            screen.getByText("You are then asked to confirm it is you, as for Show and Copy.")
         ).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: /Choose where to save/ })).toBeNull();
         expect(exportButton()).toBeDisabled();

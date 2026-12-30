@@ -1078,8 +1078,9 @@ async fn an_upgrade_is_never_started_for_a_run_that_is_not_the_persons_own() {
     for how in [ConfirmHow::Refused("agent:ghost".into()), ConfirmHow::Refused("not-an-agent".into()), ConfirmHow::Unknown, ConfirmHow::Forwarded] {
         let answer = decide(&state, &how, &available, None, false).await;
         let UpdateAnswer::NotPerson { message } = &answer else { panic!("{how:?}: {answer:?}") };
-        assert!(message.contains("in their own terminal"), "{message}");
-        assert_eq!(message.contains("update:autoapply"), cfg!(target_os = "linux") && how == ConfirmHow::Unknown, "a scheduled job on Linux is told what works instead: {message}");
+        let terminal = if cfg!(target_os = "linux") { "in a terminal they logged in to (a plain ssh login or tmux, " } else { "in their own terminal, " };
+        assert!(message.contains(terminal), "{message}");
+        assert_eq!(message.contains("update:autoapply"), cfg!(any(target_os = "linux", target_os = "macos")) && how == ConfirmHow::Unknown, "a scheduled job is told what works instead: {message}");
     }
     // Whoever asks, the same rule says what may be installed.
     let current = release_status("0.60.55", "0.60.55");

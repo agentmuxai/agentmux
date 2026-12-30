@@ -152,6 +152,22 @@ async fn a_new_job_defaults_to_catch_up_skip_and_refuses_another_value() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
 }
 
+/// A name is shown where the message is not (a widget granted `drones:read`), so one is never made from the message.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_without_a_name_is_refused_not_named_after_its_message() {
+    let (state, owner, _) = state();
+    for name in [None, Some(""), Some("  ")] {
+        let mut body = json!({"expression": "0 0 1 1 *", "prompt": "write to the client", "target": "jobs-target"});
+        if let Some(name) = name {
+            body["name"] = json!(name);
+        }
+        let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/cron", Some(body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{name:?}: {v}");
+        assert!(v.to_string().contains("name"), "it says what is missing: {v}");
+    }
+    assert!(state.mstore.cron_list().unwrap().is_empty());
+}
+
 /// Run now: the owner and the operator may; another agent may not. The run
 /// shows in the history and in list's last run.
 #[tokio::test]
@@ -220,6 +236,39 @@ async fn run_now_is_for_the_owner_or_the_operator_and_shows_in_history() {
 /// reason, not a delivered one counted at start and not a held copy per slot.
 #[tokio::test]
 async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
+    assert_missed_and_not_held(fire_a_prompt_at(None).await);
+}
+
+/// The same while the stopped agent's pane is still registered for delivery.
+#[tokio::test]
+async fn a_scheduled_prompt_to_a_stopped_agent_with_its_pane_open_is_missed_and_not_held() {
+    assert_missed_and_not_held(fire_a_prompt_at(Some(true)).await);
+}
+
+/// An agent that only has no process is started by a scheduled prompt: it is delivered.
+#[tokio::test]
+async fn a_scheduled_prompt_to_an_agent_never_started_is_delivered() {
+    let fired = fire_a_prompt_at(Some(false)).await;
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Delivered { .. })), "{:?}", fired.outcome);
+    assert!(fired.held.is_empty());
+}
+
+struct FiredPrompt {
+    outcome: Option<crate::backend::cron::FireOutcome>,
+    job: crate::backend::storage::cron::CronJob,
+    held: Vec<crate::backend::storage::jekt_held::HeldJekt>,
+}
+
+fn assert_missed_and_not_held(fired: FiredPrompt) {
+    assert!(matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Missed { .. })), "{:?}", fired.outcome);
+    let job = fired.job;
+    assert_eq!((job.fire_count, job.missed_count, job.last_miss_reason.as_str()), (0, 1, "target_stopped"));
+    assert!(fired.held.is_empty(), "a scheduled prompt is never held");
+}
+
+/// Fires one scheduled prompt at `stopped-target`. `registered` puts it on a pane registered for delivery with no process,
+/// stopped on purpose or never started; `None` leaves it with no pane.
+async fn fire_a_prompt_at(registered: Option<bool>) -> FiredPrompt {
     let mut state = crate::server::tests::test_state();
     crate::server::cron::use_test_store_for_jobs(&mut state);
     // The scheduler persists fires/misses to db_jobs; test_state's scheduler has no store.
@@ -230,7 +279,17 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
         "test-secret-key".to_string(),
         state.broker.clone(),
     );
-    for (uid, slug) in [("uid-stopped-owner", "stopped-owner"), ("uid-stopped-target", "stopped-target")] {
+    // A registered agent's definition comes with its pane, under the one id.
+    let target_uid = if registered.is_some() { "stopped-target" } else { "uid-stopped-target" };
+    let mut agents = vec![("uid-stopped-owner", "stopped-owner")];
+    match registered {
+        Some(stopped) => {
+            crate::server::jekt_start::waits_tests::registered_without_process(&state, "stopped-target", stopped).await;
+            state.reactive_handler.set_message_sender(Arc::new(|_, _, _, _, _| Ok(crate::backend::reactive::types::SenderDelivery::Delivered)));
+        }
+        None => agents.push((target_uid, "stopped-target")),
+    }
+    for (uid, slug) in agents {
         let mut def = test_agent_def(uid, slug, "claude", "agent", 1, "");
         def.slug = slug.to_string();
         state.mstore.agent_def_insert(&mut def).unwrap();
@@ -246,33 +305,29 @@ async fn a_scheduled_prompt_to_a_stopped_agent_is_missed_and_not_held() {
         &state,
         &owner,
         json!({
-            "name": "stopped prompt", "target": "stopped-target", "target_uid": "uid-stopped-target",
+            "name": "stopped prompt", "target": "stopped-target", "target_uid": target_uid,
             "created_by": "stopped-owner",
         }),
     )
     .await;
     let job = state.mstore.cron_get(&id).unwrap().unwrap();
     state.cron_scheduler.cancel_job(&id);
-    let fired = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await;
-    assert!(
-        matches!(fired.outcome, Some(crate::backend::cron::FireOutcome::Missed { .. })),
-        "{fired:?}"
-    );
-    let stored = state.mstore.cron_get(&id).unwrap().unwrap();
-    assert_eq!(
-        (stored.fire_count, stored.missed_count, stored.last_miss_reason.as_str()),
-        (0, 1, "target_stopped")
-    );
-    assert!(
-        state.mstore.jekt_held_for_target("uid-stopped-target", 10).unwrap().is_empty(),
-        "a scheduled prompt is never held"
-    );
+    let outcome = state.cron_scheduler.fire(&job, crate::backend::cron::Slot::Scheduled(1)).await.outcome;
+    FiredPrompt {
+        outcome,
+        job: state.mstore.cron_get(&id).unwrap().unwrap(),
+        held: state.mstore.jekt_held_for_target(target_uid, 10).unwrap(),
+    }
 }
 
 /// The prompt a scheduled one-step Message sends carries its run id (the
 /// jobs ledger's closing line), while a slash command is left exactly as written.
 #[tokio::test]
 async fn a_scheduled_prompt_carries_its_run_line_and_a_slash_command_stays() {
+    // What delivers a message is one for the whole process, and the tests beside this one set their own.
+    if crate::test_support::ran_in_own_process() {
+        return;
+    }
     let block = "b-scheduled-line";
     let uid = "uid-scheduled-line";
     let mut state = crate::server::tests::test_state();
@@ -765,6 +820,28 @@ async fn a_job_without_a_creator_is_rewritten_only_by_the_operator() {
     state.cron_scheduler.cancel_job("jobs-nobody");
 }
 
+/// Pause calls off a one-time job's run that waits for its agent: the job, once fired, was switched off already.
+#[tokio::test(flavor = "multi_thread")]
+async fn pausing_a_one_time_job_ends_its_waiting_run() {
+    let (state, owner, _other) = state();
+    let now = agentmux_common::time::now_ms();
+    let mut job = crate::backend::cron::test_job("jobs-once", "later", "jobs-other", "uid-jobs-other", "uid-jobs-owner");
+    job.created_at = now / 1000;
+    job.trigger_kind = "once".into();
+    job.expression = String::new();
+    job.once_at_ms = Some(now - 60_000);
+    job.enabled = false;
+    state.mstore.cron_create(&job).unwrap();
+    let ledger = state.cron_scheduler.runs().unwrap().clone();
+    let crate::backend::jobs::Begin::Run(run_id) = ledger.begin_cron(&job, "schedule", job.once_at_ms, "scheduler") else { panic!("no ledger row") };
+    state.identity_store.job_run_set_undelivered(&run_id, "pending", "target_stopped", now).unwrap();
+
+    let (status, v) = send(&state, Method::PATCH, Some(&owner), "/agentmux/jobs/jobs-once", Some(json!({ "action": "pause" }))).await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    let run = state.identity_store.job_run_get(&run_id).unwrap().unwrap();
+    assert_eq!((run.reason.as_str(), run.ended_at_ms.is_some()), ("paused", true), "{run:?}");
+}
+
 // ── task and spawn jobs, and the other trigger kinds ────────────────────
 
 fn spawn_definition(leader: &str) -> Value {
@@ -1214,4 +1291,54 @@ async fn schedule_create_validates_an_agents_drone_job_up_front() {
     let (status, v) = send(&state, Method::POST, Some(&owner), "/agentmux/jobs", Some(make(&theirs.id))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
     assert!(v["error"].as_str().unwrap().contains("isn't yours"), "{v}");
+}
+
+/// Over a real connection: the caller of Run now hangs up while the message is being delivered. The run ends as any other
+/// and doesn't hold the job's place, so its next slot isn't skipped as an overlap.
+#[tokio::test(flavor = "multi_thread")]
+async fn run_now_ends_its_run_when_the_caller_hangs_up() {
+    let mut state = crate::server::tests::test_state();
+    crate::server::cron::use_test_store_for_jobs(&mut state);
+    let ledger = RunLedger::new(state.identity_store.clone(), Some(state.mstore.clone()), state.broker.clone());
+    ledger.install_jobs(state.mstore.clone());
+    state.cron_scheduler.install_runs(ledger);
+    let (go, wait) = tokio::sync::watch::channel(false);
+    let (reached, mut at_delivery) = tokio::sync::mpsc::unbounded_channel();
+    state.cron_scheduler.install_delivery(Arc::new(move |_, _| {
+        let (mut wait, reached) = (wait.clone(), reached.clone());
+        Box::pin(async move {
+            let _ = reached.send(());
+            let _ = wait.wait_for(|go| *go).await;
+            json!({ "success": true, "block_id": "b-target" })
+        })
+    }));
+    let job = crate::backend::cron::test_job("j-hang-up", "p", "AgentY", "uid-y", "");
+    state.mstore.cron_create(&job).unwrap();
+
+    // The handler as the route calls it, without the route's sign-in.
+    let asked = (state.clone(), job.clone());
+    let app = axum::Router::new().route(
+        "/run",
+        axum::routing::post(move || {
+            let (state, job) = asked.clone();
+            async move { crate::server::cron::run_job_now(&state, &job, "operator").await }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let mut caller = tokio::net::TcpStream::connect(addr).await.unwrap();
+    tokio::io::AsyncWriteExt::write_all(&mut caller, b"POST /run HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), at_delivery.recv()).await.expect("it is delivered").unwrap();
+    drop(caller);
+    // Long enough for the server to see the closed connection.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    go.send(true).unwrap();
+    for _ in 0..100 {
+        if state.identity_store.job_runs_for_job(&job.id, 1, None).unwrap()[0].state != "scheduled" {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the run still holds the job's place: {:?}", state.identity_store.job_runs_for_job(&job.id, 1, None).unwrap());
 }

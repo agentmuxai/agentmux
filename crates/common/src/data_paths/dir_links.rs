@@ -190,7 +190,7 @@ pub enum OwnerOnlyOutcome {
 /// Follows a symlinked root to its target, as every other access to the root
 /// already does. Errors if `dir` exists but is not a directory.
 pub fn ensure_owner_only_dir(dir: &Path) -> std::io::Result<OwnerOnlyOutcome> {
-    ensure_owner_only_dir_inner(dir, dirs::home_dir().as_deref())
+    ensure_owner_only_dir_inner(dir, crate::home::dir().as_deref())
 }
 
 pub(super) fn ensure_owner_only_dir_inner(dir: &Path, user_home: Option<&Path>) -> std::io::Result<OwnerOnlyOutcome> {

@@ -11,6 +11,7 @@ import {
     formatFreeGb,
     lowDiskText,
     readingFromSysinfo,
+    SHARE_DISK_LEVELS,
     type DiskReading,
 } from "./low-disk";
 
@@ -113,7 +114,7 @@ describe("the words", () => {
         expect(text.title).toBe("Disk space is running low");
         expect(text.free).toBe("9.5 GB free on /data, 9.5% of 100 GB.");
         expect(text.how).toContain("Delete files");
-        expect(text.how).toContain("Cloud Console");
+        expect(text.how).not.toContain("bigger");
     });
 
     it("name the level, and leave the volume out when it has no label", () => {
@@ -131,5 +132,29 @@ describe("the words", () => {
     it("write sizes the way the desktop's notice does", () => {
         expect(formatFreeGb(9.5)).toBe("9.5 GB");
         expect(formatFreeGb(222.4)).toBe("222 GB");
+    });
+});
+
+describe("a volume warned by the share used (a web workspace)", () => {
+    const level = (freeGb: number, totalGb: number) => classifyDisk(gb(freeGb, totalGb), "normal", SHARE_DISK_LEVELS);
+
+    it("warns past 80% used and again past 90%, at every size offered", () => {
+        for (const total of [20, 50, 100, 200]) {
+            expect(level(total * 0.21, total)).toBe("normal");
+            expect(level(total * 0.19, total)).toBe("warn");
+            expect(level(total * 0.09, total)).toBe("critical");
+        }
+    });
+
+    it("says nothing on a small volume that is half full, which the free-space lines would", () => {
+        expect(level(9.5, 20)).toBe("normal");
+        expect(classifyDisk(gb(9.5, 20), "normal")).toBe("warn");
+    });
+
+    it("needs a point of headroom to leave a level, and takes the lines given with each reading", () => {
+        const tracker = createLowDiskTracker();
+        expect(tracker.observe(gb(3.8, 20), SHARE_DISK_LEVELS)).toEqual({ level: "warn", crossed: true });
+        expect(tracker.observe(gb(4.1, 20), SHARE_DISK_LEVELS)).toEqual({ level: "warn", crossed: false });
+        expect(tracker.observe(gb(4.3, 20), SHARE_DISK_LEVELS)).toEqual({ level: "normal", crossed: false });
     });
 });

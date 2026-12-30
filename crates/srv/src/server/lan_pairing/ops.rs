@@ -14,7 +14,9 @@ use crate::backend::lan::pairing::session::Peer;
 use crate::backend::lan::pairing::wire::{self, NoticeData, Opened, ShareData, SharedAgent, Signed};
 use crate::backend::storage::people::PersonRow;
 use crate::backend::storage::wan_identity::pairings::{Pairing, Relation};
-use crate::server::AppState;
+use crate::backend::storage::wan_identity::WanIdentityStore;
+use crate::server::lan_gate::people::{meant, Meant};
+use crate::server::{people, AppState};
 use axum::http::StatusCode;
 use axum::response::Response;
 
@@ -36,32 +38,74 @@ pub(crate) fn finish(state: &AppState, me: &Me, sid: &str, peer: &Peer, relation
     record::check(&mine(me), peer, relation, theirs).map_err(str::to_string)?;
     let wan = wan(state).ok_or("this machine has no identity store to keep a pairing in")?;
     let now = now();
-    let mut person_id = peer.person_id.clone();
-    if relation == Relation::Own {
+    let person_id = if relation == Relation::Own {
         // Two machines of one person have one id: the smaller of the two, on both sides. A machine that is signed in keeps the id its account makes.
         let adopted = crate::backend::lan::pairing::person::adopted(&me.person_id, &peer.person_id);
         if me.person_id.starts_with("loc:") {
             let _ = wan.lan_person_set(&adopted, &me.name);
         }
-        person_id = adopted;
-    } else if person_id == me.person_id || wan.lan_pairings_list().map_err(|e| format!("the pairings could not be read: {e}"))?.iter().any(|p| p.install_id != peer.install_id && p.person_id == person_id) {
-        // A person id is announced to the whole network. Another person's machine is never kept under mine, or under one a different install is
-        // already paired as, or it would be taken for that person: it is kept as a person of its own, the same person's second machine included.
-        person_id = crate::backend::lan::pairing::person::new_local_person_id();
-        tracing::info!(install_id = %peer.install_id, "lan pairing: that machine announces a person already known here; it is kept as a person of its own");
-    }
+        adopted
+    } else {
+        id_of_their_computer(state, &wan, me, peer)?
+    };
     let nickname = registry().nickname_of(sid);
     let pairing = record::pairing_of(peer, &person_id, relation, theirs, &nickname, now)?;
     wan.lan_pairing_put(&pairing).map_err(|e| format!("the pairing could not be kept: {e}"))?;
+    // A record already here keeps the person it had: this pairing is the person's own word for who it is now.
+    wan.lan_pairing_confirm_person(&peer.install_id, &person_id, &pairing.person_name).map_err(|e| format!("the pairing could not be kept: {e}"))?;
     if relation == Relation::Other {
         let row = PersonRow { person_id: person_id.clone(), name: peer.name.clone(), nickname: String::new(), sources: vec!["lan".to_string()], added_ms: 0 };
-        if let Err(e) = state.mstore.people_person_upsert(&row, now * 1000) {
+        if let Err(e) = state.work_store.people_person_upsert(&row, now * 1000) {
             tracing::warn!(error = %e, "lan pairing: the person could not be added to People");
         }
+        people::changed(state, None);
     }
     registry().done(sid, now);
     publish(state, &peer.install_id, &person_id, "paired", if relation == Relation::Own { "paired as my own machine" } else { "paired as another person's machine" });
     Ok(())
+}
+
+/// What a pairing says when what is kept about a computer's person can't be read: nothing is paired then.
+fn unread(e: impl std::fmt::Display) -> String {
+    format!("what is kept here about that person could not be read: {e}")
+}
+
+/// Whether the computer `install_id` may be kept under `id` again: not an id this machine's person has had, and not another computer's.
+fn may_keep(id: &str, install_id: &str, me: &Me, held: &[String], pairings: &[Pairing]) -> bool {
+    id != me.person_id && !held.iter().any(|h| h == id) && !pairings.iter().any(|p| p.install_id != install_id && p.person_id == id)
+}
+
+/// The id another person's computer `install_id` was kept under when its pairing here last ended, if it may be kept under it again.
+pub(super) fn id_before(wan: &WanIdentityStore, me: &Me, install_id: &str) -> Result<Option<String>, String> {
+    let Some(before) = wan.lan_past_person(install_id).map_err(unread)? else { return Ok(None) };
+    let held = wan.lan_person_held().map_err(unread)?;
+    let pairings = wan.lan_pairings_list().map_err(unread)?;
+    Ok(Some(before).filter(|id| may_keep(id, install_id, me, &held, &pairings)))
+}
+
+/// The id another person's computer is kept under. Chats, shares and blocks are kept by it. The same install keeps the id
+/// it was kept under before, so what is kept under it, a block too, still holds. Another install gets an id under which
+/// this machine keeps nothing of its own yet.
+fn id_of_their_computer(state: &AppState, wan: &WanIdentityStore, me: &Me, peer: &Peer) -> Result<String, String> {
+    let pairings = wan.lan_pairings_list().map_err(unread)?;
+    let held = wan.lan_person_held().map_err(unread)?;
+    let may = |id: &str| may_keep(id, &peer.install_id, me, &held, &pairings);
+    if let Some(paired) = pairings.iter().find(|p| p.install_id == peer.install_id && p.relation == Relation::Other) {
+        return Ok(if may(&paired.person_id) { paired.person_id.clone() } else { crate::backend::lan::pairing::person::new_local_person_id() });
+    }
+    if let Some(before) = id_before(wan, me, &peer.install_id)? {
+        return Ok(before);
+    }
+    let id = peer.person_id.as_str();
+    let kept = !may(id)
+        || wan.lan_person_known(id).map_err(unread)?
+        || state.mstore.chat_knows_person(&id.replacen(':', "_", 1)).map_err(unread)?
+        || state.work_store.people_knows(id).map_err(unread)?;
+    if !kept {
+        return Ok(id.to_string());
+    }
+    tracing::info!(install_id = %peer.install_id, "lan pairing: kept as a person of its own");
+    Ok(crate::backend::lan::pairing::person::new_local_person_id())
 }
 
 /// End a pairing here: the record goes (and the agents that install shared with this machine), a revoked entry stays, what this machine shared with
@@ -70,13 +114,35 @@ pub(crate) fn end(state: &AppState, install_id: &str, by: &str) -> Option<Pairin
     let wan = wan(state)?;
     let pairing = wan.lan_pairing_get(install_id).ok().flatten()?;
     let now = now();
+    // The handle it went by, while the record still says.
+    let handle = (pairing.relation == Relation::Other).then(|| crate::server::lan_gate::people::handle_for(state, &pairing, &wan.lan_pairings_list().unwrap_or_default()));
+    // Before the record goes: the computer's devices are revoked and its views closed.
+    let (who, why) = if by == "me" { ("operator", "unpaired here") } else { ("peer", "the other computer unpaired") };
+    crate::server::lan_computers::end_list(state, install_id, who, why);
     wan.lan_pairing_end(install_id, now, by).ok()?;
+    if let Some(handle) = handle {
+        crate::server::lan_gate::address::note_unpaired(state, &handle);
+    }
+    // This computer's own side of it, what it kept to watch that one. Keychain deletes may wait on the OS.
+    if let (Some(panes), Ok(runtime)) = (crate::backend::remote_panes::pane::Panes::installed(), tokio::runtime::Handle::try_current()) {
+        let install_id = install_id.to_string();
+        runtime.spawn_blocking(move || crate::server::lan_viewer_offer::unpaired(panes, &install_id));
+    }
     let others = wan.lan_pairings_list().unwrap_or_default();
     if !others.iter().any(|p| p.person_id == pairing.person_id) {
         let _ = wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &[], now);
         if pairing.relation == Relation::Other {
-            let _ = state.mstore.people_remove(&pairing.person_id);
+            crate::server::leaving_pane::drop_queued_from(std::slice::from_ref(&pairing.person_id));
         }
+    }
+    // An entry that stands for two merged ids stays while a computer of either is paired.
+    if pairing.relation == Relation::Other {
+        let entry = state.work_store.people_entry_of(&pairing.person_id).unwrap_or_else(|_| pairing.person_id.clone());
+        let ids = state.work_store.people_ids_of(&entry).unwrap_or_else(|_| vec![entry.clone()]);
+        if !others.iter().any(|p| ids.contains(&p.person_id)) {
+            let _ = state.work_store.people_remove(&entry);
+        }
+        people::changed(state, None);
     }
     publish(state, install_id, &pairing.person_id, if by == "me" { "unpaired" } else { "revoked" }, if by == "me" { "you unpaired it" } else { "the other machine unpaired it" });
     Some(pairing)
@@ -236,34 +302,72 @@ pub(crate) fn on_notice(state: &AppState, me: &Me, notice: &Signed) -> Response 
     ok(serde_json::json!({}))
 }
 
-/// The agents of mine with a key to give, by name, among `names`.
-fn shareable(state: &AppState, names: &[String]) -> Vec<SharedAgent> {
-    let mut out = Vec::new();
-    for name in names.iter().take(MAX_SHARED) {
-        let mut slugs = vec![name.trim().to_string()];
-        if let Ok(defs) = state.mstore.agent_defs_for_target(name) {
-            slugs.extend(defs.into_iter().map(|d| d.slug));
+/// The agent of mine `asked` means (its id, the name it signs as, or its display name) and its key, under the name it signs
+/// as. `None` when no one agent is meant, or its key cannot be read.
+fn shared_agent(state: &AppState, asked: &str) -> Option<SharedAgent> {
+    match meant(state, asked) {
+        Meant::One(def) => {
+            // An agent made in another channel has no row here until it first runs: it gets one now, as that run would.
+            let _ = state.mstore.agent_row_ensure_local(&def.id);
+            let def = state.mstore.agent_def_get(&def.id).ok().flatten().map(Box::new).unwrap_or(def);
+            let slug = def.slug.trim();
+            if slug.is_empty() || !crate::server::actor::uid_owns_name(&state.mstore, &def.id, slug) {
+                return None;
+            }
+            // Made now for an agent that has not run here yet, as its first launch would.
+            let key = state.mstore.agent_lan_key_ensure(slug).ok()?.public_key;
+            Some(SharedAgent { name: slug.to_string(), key })
         }
-        let Some(key) = slugs.iter().find_map(|s| state.mstore.agent_lan_public_key_load(s).ok().flatten()) else { continue };
-        out.push(SharedAgent { name: name.trim().to_string(), key });
+        // An agent with no definition: a key kept under the name.
+        Meant::NoDefinition => {
+            let key = state.mstore.agent_lan_public_key_load(asked).ok().flatten()?;
+            Some(SharedAgent { name: asked.to_string(), key })
+        }
+        Meant::Several => None,
     }
-    out
+}
+
+/// What a share did: the agents shared, by the name each signs as, and what was asked for and could not be.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shares {
+    pub shared: Vec<String>,
+    pub not_shared: Vec<String>,
 }
 
 /// Share exactly `names` of my agents with the person behind the pairing `install_id`, and tell that install, which keeps their keys (the pins of
-/// another person's agents). Returns the names that were shared.
-pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[String]) -> Result<Vec<String>, String> {
+/// another person's agents).
+pub(crate) async fn share(state: &AppState, me: &Me, install_id: &str, names: &[String]) -> Result<Shares, String> {
     let wan = wan(state).ok_or("this machine has no identity store")?;
     let pairing = wan.lan_pairing_get(install_id).ok().flatten().ok_or("that machine is not paired with this one")?;
     if pairing.relation != Relation::Other {
         return Err("my own machines are not shared with: they are mine".to_string());
     }
-    let agents = shareable(state, names);
-    let shared: Vec<String> = agents.iter().map(|a| a.name.clone()).collect();
-    wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &shared, now()).map_err(|e| e.to_string())?;
+    let mut agents: Vec<SharedAgent> = Vec::new();
+    let mut out = Shares::default();
+    let before = wan.lan_shares_get(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT).unwrap_or_default();
+    for asked in names.iter().take(MAX_SHARED).map(|n| n.trim()).filter(|n| !n.is_empty()) {
+        match shared_agent(state, asked) {
+            Some(agent) if out.shared.iter().any(|n| n.eq_ignore_ascii_case(&agent.name)) => {}
+            Some(agent) => {
+                out.shared.push(agent.name.clone());
+                agents.push(agent);
+            }
+            // Save replaces the whole list, so one shared already and not found now stays shared until it is unticked.
+            None => match before.iter().find(|n| n.eq_ignore_ascii_case(asked)) {
+                Some(name) => {
+                    let key = state.mstore.agent_lan_public_key_load(name).ok().flatten();
+                    agents.extend(key.map(|key| SharedAgent { name: name.clone(), key }));
+                    out.shared.push(name.clone());
+                }
+                None => out.not_shared.push(asked.to_string()),
+            },
+        }
+    }
+    wan.lan_shares_set(&pairing.person_id, crate::server::lan_gate::people::SHARE_AGENT, &out.shared, now()).map_err(|e| e.to_string())?;
     announce_with(state, me, install_id, agents).await;
     publish(state, install_id, &pairing.person_id, "shared", "the agents shared changed");
-    Ok(shared)
+    people::changed(state, None);
+    Ok(out)
 }
 
 async fn announce_with(state: &AppState, me: &Me, install_id: &str, agents: Vec<SharedAgent>) {

@@ -64,6 +64,21 @@ describe("Changes by agents", () => {
     });
     afterEach(cleanup);
 
+    it("marks each row whose buttons answer as the person's own, and not the strip", () => {
+        setChanges([proposal, replaced, added, change({ seq: 4, kind: "changed details", undo: "" })]);
+        render(() => <VaultChangesStrip />);
+        fireEvent.click(screen.getByRole("button", { name: "Review" }));
+        const row = (seq: number) => document.querySelector(`.vault-change[data-seq="${seq}"]`)!;
+        for (const seq of [1, 2, 3]) {
+            expect(row(seq).hasAttribute("data-operator-only"), `row ${seq}`).toBe(true);
+            // Holds nothing else in the pane back.
+            expect(row(seq).hasAttribute("data-operator-item")).toBe(true);
+        }
+        // Seen only takes the line away.
+        expect(row(4).hasAttribute("data-operator-only")).toBe(false);
+        expect(document.querySelector(".vault-changes")!.hasAttribute("data-operator-only")).toBe(false);
+    });
+
     it("shows nothing at all while there is nothing to look at", () => {
         render(() => <VaultChangesStrip />);
         expect(document.querySelector(".vault-changes")).toBeNull();

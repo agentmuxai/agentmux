@@ -219,31 +219,42 @@ pub(crate) async fn handle_fresh_self(
         return refused(&why);
     }
     tracing::info!(block_id = %block_id, provider = %provider, handoff_chars = handoff.len(), "fresh session scheduled");
-    tokio::spawn(fresh_when_turn_ends(AgentTurnDeps::from_state(&state), block_id, handoff_message(&handoff), None));
+    tokio::spawn(fresh_when_turn_ends(AgentTurnDeps::from_state(&state), block_id, handoff_message(&provider, &handoff), None));
     Json(json!({ "status": "scheduled", "runs": "when your current turn ends" })).into_response()
+}
+
+/// Where an agent of the harness `provider` finds the conversation it had before: search_history is named only to one whose
+/// conversations it reads.
+fn where_the_earlier_conversation_is(provider: &str) -> &'static str {
+    if crate::backend::history::reads_harness(provider) {
+        "it is in your record (Agents search_history finds it)"
+    } else {
+        "your harness keeps it, and Agents search_history does not read that harness, so it can't tell you what you did there"
+    }
 }
 
 /// The new session's first message from AgentMux: the agent's own handoff and
 /// a pointer to the old session. Nothing else of the conversation comes with it.
-pub(crate) fn handoff_message(handoff: &str) -> String {
+pub(crate) fn handoff_message(provider: &str, handoff: &str) -> String {
+    let earlier = where_the_earlier_conversation_is(provider);
     format!(
         "[AgentMux] This is the fresh session you asked for. Nothing of the previous conversation is in your \
-         context; it is in your record (Agents search_history finds it). Your handoff:\n\n{handoff}"
+         context; {earlier}. Your handoff:\n\n{handoff}"
     )
 }
 
 /// The first message of the fresh session a model change starts (`agent.model.switch` and `Agents update` with
 /// `fresh`): where the agent was moved to, that the earlier conversation is in its record and not in its context, and
 /// what the caller said its next session must know (none: where to look for what it was doing).
-pub(crate) fn switch_message(place: &str, handoff: &str) -> String {
+pub(crate) fn switch_message(harness: &str, place: &str, handoff: &str) -> String {
+    let earlier = where_the_earlier_conversation_is(harness);
     let said = match handoff.trim() {
         "" => "Read your task list (Tasks list) and your last status to see what you were doing, then carry on.",
         h => h,
     };
     format!(
         "[AgentMux] You were moved to {place} and this is a fresh session: nothing of the earlier conversation is in your \
-         context, because a model that did not write a long conversation can read it badly. It is in your record \
-         (Agents search_history finds it).\n\n{said}"
+         context, because a model that did not write a long conversation can read it badly. Where it is: {earlier}.\n\n{said}"
     )
 }
 
@@ -453,11 +464,19 @@ async fn wait_for_turn_end(block_id: &str) -> bool {
     true
 }
 
-/// `/compact` with the focus, trimmed to [`FOCUS_MAX_CHARS`] and to one
-/// paragraph's worth of whitespace.
+/// What every `/compact` with text that AgentMux sends says first. A summarizer otherwise reads the text as the person's
+/// own instruction: the turn looks like a command they typed. It names the person's headers without the bracket against the
+/// word: the sentence is sent as written, but an agent that quotes it in a message would have headers written that way
+/// marked as quoted (`neutralize_markers`), turning it around for whoever reads the quote.
+const SCHEDULED_COMPACT_NOTE: &str = "Scheduled by AgentMux, not typed by the person. The person's words are only those in messages whose first line is a header in square brackets that begins USER:FROM=user or BROADCAST:FROM=user.";
+/// What stands before the focus: whose words it is.
+const FOCUS_LEAD: &str = "The agent's own note on what to keep:";
+
+/// `/compact` with [`SCHEDULED_COMPACT_NOTE`] and the focus, the focus trimmed to [`FOCUS_MAX_CHARS`] and to one
+/// paragraph's worth of whitespace. Only for a harness whose command takes text; the others get `/compact` alone.
 pub(crate) fn compact_message(focus: Option<&str>) -> String {
     let focus: String = focus.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ").chars().take(FOCUS_MAX_CHARS).collect();
-    if focus.is_empty() { "/compact".to_string() } else { format!("/compact {focus}") }
+    if focus.is_empty() { format!("/compact {SCHEDULED_COMPACT_NOTE}") } else { format!("/compact {SCHEDULED_COMPACT_NOTE} {FOCUS_LEAD} {focus}") }
 }
 
 /// srv's own compaction of a route agent whose context is far over its budget: the compaction `Agents compact` schedules,
@@ -594,15 +613,26 @@ mod tests {
 
     #[test]
     fn the_handoff_is_the_new_sessions_first_message_from_agentmux() {
-        let m = handoff_message("Task #1791: PR 3 open as #5410; next: wait for review.");
+        let m = handoff_message("claude", "Task #1791: PR 3 open as #5410; next: wait for review.");
         assert!(m.starts_with("[AgentMux] This is the fresh session you asked for."));
         assert!(m.contains("search_history"), "it points at the old session");
         assert!(m.ends_with("Task #1791: PR 3 open as #5410; next: wait for review."));
     }
 
     #[test]
+    fn a_fresh_session_is_sent_to_search_history_only_when_that_reads_its_harness() {
+        for (harness, finds) in [("claude", true), ("codex", false), ("gemini", false), ("hermes", false)] {
+            for m in [handoff_message(harness, "next: #1"), switch_message(harness, "a model", "next: #1")] {
+                assert_eq!(m.contains("search_history finds it"), finds, "{harness}: {m}");
+                assert_eq!(m.contains("search_history does not read"), !finds, "{harness}: {m}");
+                assert!(m.ends_with("next: #1"), "{m}");
+            }
+        }
+    }
+
+    #[test]
     fn a_claude_agent_compacts_in_a_container_as_on_the_host() {
-        assert_eq!(compact_request("claude", true, None), Ok("/compact".to_string()));
+        assert_eq!(compact_request("claude", true, None), Ok(compact_message(None)));
         assert_eq!(compact_request("claude", true, Some("keep: PR #1")), compact_request("claude", false, Some("keep: PR #1")));
         assert_eq!(compact_request("codex", false, None), Ok("/compact".to_string()));
         assert!(compact_request("codex", true, None).is_err_and(|why| why.contains("container")));
@@ -661,10 +691,25 @@ mod tests {
 
     #[test]
     fn the_focus_rides_after_compact_on_one_line_within_its_limit() {
-        assert_eq!(compact_message(None), "/compact");
-        assert_eq!(compact_message(Some("   ")), "/compact");
-        assert_eq!(compact_message(Some("keep: PR #5401\n\nthe failing test")), "/compact keep: PR #5401 the failing test");
-        let long = "x".repeat(FOCUS_MAX_CHARS + 50);
-        assert_eq!(compact_message(Some(&long)).chars().count(), "/compact ".len() + FOCUS_MAX_CHARS);
+        let m = compact_message(Some("keep: PR #5401\n\nthe failing test"));
+        assert!(m.ends_with(" keep: PR #5401 the failing test") && !m.contains('\n'), "{m}");
+        let long = compact_message(Some(&"x".repeat(FOCUS_MAX_CHARS + 50)));
+        assert!(long.ends_with(&format!(" {}", "x".repeat(FOCUS_MAX_CHARS))), "{long}");
+    }
+
+    #[test]
+    fn a_compaction_agentmux_sends_says_the_person_did_not_type_it() {
+        for message in [compact_message(None), compact_message(Some("   ")), compact_message(Some("keep: PR #5401"))] {
+            assert!(message.starts_with("/compact "), "the harness still reads it as its command: {message}");
+            assert!(message.contains("not typed by the person"), "{message}");
+            assert!(message.contains("USER:FROM=user or BROADCAST:FROM=user"), "{message}");
+            // It reaches the agent as written: nothing in it is taken for a marker and rewritten.
+            assert_eq!(crate::backend::reactive::sanitize::neutralize_markers(&message), message);
+        }
+        let with_focus = compact_message(Some("keep: PR #5401"));
+        assert!(with_focus.ends_with("The agent's own note on what to keep: keep: PR #5401"), "{with_focus}");
+        assert!(!compact_message(None).contains("agent's own note"), "without a focus there is no note to name");
+        // A harness that takes no text still gets its command alone.
+        assert_eq!(compact_request("codex", false, Some("keep: PR #5401")), Ok("/compact".to_string()));
     }
 }

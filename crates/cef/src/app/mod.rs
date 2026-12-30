@@ -42,7 +42,9 @@ pub(crate) use monitor::display_work_area_at;
 #[cfg(target_os = "linux")]
 pub(crate) use monitor::primary_work_area;
 #[cfg(target_os = "windows")]
-pub use monitor::{dpi_scale_at, get_monitor_work_area_physical, window_work_area_physical};
+pub(crate) use monitor::all_screens;
+#[cfg(target_os = "windows")]
+pub use monitor::{dpi_scale_at, get_monitor_work_area_physical};
 #[cfg(target_os = "linux")]
 pub use window_settings::{install_linux_window_properties_override, SELECTED_OZONE_PLATFORM};
 
@@ -128,9 +130,8 @@ wrap_window_delegate! {
             // Position: use explicit bounds if provided, else 70% centered.
             // A test build (AGENTMUX_TEST_OFFSCREEN) creates every window off-screen, here for all of them.
             let bounds = self.initial_bounds.or_else(|| get_monitor_centered_70pct(window)).or_else(|| agentmux_common::test_offscreen::initial_rect(None));
-            if let Some((x, y, w, h)) = bounds.map(agentmux_common::test_offscreen::place_rect) {
-                window.set_bounds(Some(&Rect { x, y, width: w, height: h }));
-            }
+            // Before any maximize: the rect set here is where a maximized window goes when restored.
+            window_settings::place_new_window(window, bounds, self.window_registration.as_ref().map(|(_, l)| l.as_str()));
             // The main window was maximized when it last ran: its rect above is where
             // it goes when restored (a test build stays off-screen: maximizing puts it on a display).
             if self.window_registration.as_ref().is_some_and(|(_, label)| label == "main")
@@ -348,6 +349,8 @@ wrap_window_delegate! {
                 crate::browser_panes::bounds::forget_window(label);
                 #[cfg(target_os = "macos")]
                 crate::ui_tasks::clear_window_pane_swizzle_statics(state, label);
+                #[cfg(target_os = "macos")]
+                crate::ui_tasks::first_press::forget(label);
                 tracing::info!(
                     window_label = %label,
                     "[browser-pane] unregistered Window on destroy"
@@ -492,25 +495,14 @@ wrap_browser_view_delegate! {
             } else {
                 RuntimeStyle::ALLOY
             };
-            // OAuth sign-in popup (non-DevTools): a tall, centered, portrait-ish
-            // window suits a sign-in form. NOTE: this Views-delegate path only
-            // sizes an **Alloy/Views-hosted** popup. Under the shipping **Chrome
-            // runtime**, CEF creates and owns the popup window itself and this
-            // `on_popup_browser_view_created` callback does not fire for it, so
-            // the sizing below is currently inert on the shipping build (the
-            // popup comes up at CEF's default size). Sizing the Chrome-runtime
-            // popup needs a different hook (the CEF `on_before_popup`
-            // window_info out-param, not exposed by the current cef-rs wrapper)
-            // — tracked as a follow-up ("circle back on login-window sizing").
-            // The bounds are still computed/passed so the Alloy path (and a
-            // future Chrome-sizing hook) get correct geometry. Linux returns
-            // None from get_monitor_work_area (stub) → default sizing.
+            // A popup of a page (non-DevTools): the place `on_before_popup` found for a sign-in
+            // popup, at the size its page asked for, else a tall, centered window
+            // (`client/popup_size.rs`). This Views-delegate path runs for a pane that is a view
+            // (macOS). For a pane that is a window of its own (Windows) CEF creates the popup's
+            // window itself, at the place given in `on_before_popup`, and this doesn't fire.
+            // Linux returns None from get_monitor_work_area (stub) → default sizing.
             let initial_bounds = if is_devtools == 0 {
-                get_monitor_work_area(0, 0).map(|(wx, wy, ww, wh)| {
-                    let w = (ww as f64 * 0.55).round() as i32;
-                    let h = (wh as f64 * 0.95).round() as i32;
-                    (wx + (ww - w) / 2, wy + (wh - h) / 2, w, h)
-                })
+                crate::client::popup_size::for_views_window(get_monitor_work_area(0, 0))
             } else {
                 None
             };
@@ -518,7 +510,7 @@ wrap_browser_view_delegate! {
                 tracing::info!(
                     target: "oauth-popup",
                     ?initial_bounds,
-                    "[oauth-popup] step 2/4: on_popup_browser_view_created — creating tall frameless popup window",
+                    "[oauth-popup] step 2/4: on_popup_browser_view_created — creating frameless popup window",
                 );
             }
             let mut window_delegate = AgentMuxWindowDelegate::new(
@@ -872,7 +864,7 @@ wrap_app! {
                             if platform == "x11" {
                                 agentmux_common::xauthority::ensure_xauthority();
                             }
-                            tracing::info!(platform = %platform, "[startup] Linux ozone platform selected"); std::env::set_var(OZONE_CHOICE_ENV, &platform);
+                            tracing::info!(platform = %platform, answers_without_a_key_layout = crate::no_key_layout::in_place(), "[startup] Linux ozone platform selected"); std::env::set_var(OZONE_CHOICE_ENV, &platform);
                         }
                         let oz_val = CefString::from(platform.as_str());
                         cmd.append_switch_with_value(Some(&oz_key), Some(&oz_val));
@@ -1128,8 +1120,8 @@ wrap_app! {
                 // CEF4Delphi sets it by default for the same reason
                 // (sister binding hitting the same surface).
                 //
-                // Tracking: docs/research/
-                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25.md
+                // Tracking:
+                //   RESEARCH_CEF_AUTH_CALLBACK_SUPPRESSED_2026_05_25
                 // Upstream: https://github.com/chromiumembedded/cef/issues/3603
                 cmd.append_switch(Some(&CefString::from("disable-chrome-login-prompt")));
 
@@ -1278,7 +1270,7 @@ wrap_browser_process_handler! {
                 } else {
                     // Dev mode only: Vite HMR server. Honor AGENTMUX_VITE_PORT
                     // (per-clone port from Taskfile.yml dev:serve); see
-                    // docs/analysis/ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.md.
+                    // ANALYSIS_DEV_VITE_PORT_HARDCODE_2026-05-26.
                     let port: u16 = std::env::var("AGENTMUX_VITE_PORT")
                         .ok()
                         .and_then(|s| s.parse().ok())

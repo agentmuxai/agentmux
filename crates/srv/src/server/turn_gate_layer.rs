@@ -31,19 +31,31 @@ pub(super) fn mode(state: &AppState) -> GateMode {
     mode
 }
 
+/// Whether no agent is registered in the block and the store has no such block. A store that can't be read says nothing is gone.
+fn block_is_gone(state: &AppState, block_id: &str) -> bool {
+    state.reactive_handler.get_agent_by_block(block_id).is_none() && matches!(state.mstore.get::<crate::backend::obj::Block>(block_id), Ok(None))
+}
+
 /// Start the gate: the marks kept across a restart, and who is marked announced to the windows while the setting is `shadow` or `enforce`
 /// (the panel itself is drawn only under `enforce`).
 pub(crate) fn start(state: &AppState) {
     turn_gate::open(crate::backend::base::get_mux_data_dir().join("turn_gate_marks.json"));
     // The messages that wait on the person go to the receiving agent's lead first, and to the person when it does not answer.
     crate::backend::leader_waiting::install(state.mstore.clone());
+    crate::backend::leader_waiting::attach_desk(Box::new(super::lead_desk::Desk(state.clone())));
     static TIMER: std::sync::Once = std::sync::Once::new();
     match tokio::runtime::Handle::try_current() {
         Ok(runtime) => TIMER.call_once(|| {
             let store = state.mstore.clone();
+            let swept = state.clone();
             runtime.spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                    let gate = swept.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        turn_gate::expire_marks(mode(&gate), agentmux_common::time::now_ms_u64(), |block| block_is_gone(&gate, block))
+                    })
+                    .await;
                     let store = store.clone();
                     let _ = tokio::task::spawn_blocking(move || crate::backend::leader_waiting::tick(&store)).await;
                 }
@@ -149,10 +161,15 @@ pub(crate) async fn handle_check(State(state): State<AppState>, caller: Option<a
     axum::Json(body).into_response()
 }
 
-/// Whether `target` is one of the sender's leads (primary or further), or a lead of one of those, up the seats.
+/// Whether `target` is one of the sender's leads (primary or further), or a lead of one of those, up the seats. Where a
+/// pane answers to the name, the agent asked about is that pane's, by its UID and id.
 fn is_lead_of(state: &AppState, sender_uid: &str, target: &str) -> bool {
-    let target_uid = super::reactive::defined_here(&state.mstore, target).map(|(uid, _)| uid);
-    turn_gate_send::leads_include(sender_uid, target, target_uid.as_deref(), |id| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, id).map(|seat| crate::backend::agent_seat::all_leads(&seat).map(str::to_string).collect()).unwrap_or_default())
+    let defined = |name: &str| super::reactive::defined_here(&state.mstore, name);
+    let (name, target_uid) = match super::jekt_hold::pane_uid(state, target) {
+        Some(pane) => (defined(&pane).map_or_else(|| pane.clone(), |(_, slug)| slug), Some(pane)),
+        None => (target.to_string(), defined(target).map(|(uid, _)| uid)),
+    };
+    turn_gate_send::leads_include(sender_uid, &name, target_uid.as_deref(), |id| crate::backend::agent_seat::effective_seat_by_id(&state.mstore, id).map(|seat| crate::backend::agent_seat::all_leads(&seat).map(str::to_string).collect()).unwrap_or_default())
 }
 
 /// A message of a marked agent that the gate holds (`enforce`) or counts (`shadow`), asked where the signed send is accepted, the one place

@@ -16,9 +16,11 @@ use crate::backend::rpc_types::{
     AgentMoveAnswer, CommandDreamGroupsData, COMMAND_DREAM_GROUPS, CommandDreamsMetricsData, CommandPollinationData, COMMAND_POLLINATION, CommandHistoryLayerData, CommandHistoryUndoPassData, COMMAND_DREAMS_METRICS, COMMAND_HISTORY_LAYER, COMMAND_HISTORY_UNDO_PASS, CommandDreamApplyData, CommandDreamGetData, CommandDreamNowData, CommandDreamRejectData, CommandDreamRevertData, CommandDreamsListData,
     DreamDecisionResult, DreamGetResult, DreamNowResult, DreamOpView, DreamsListResult, HistoryUndoPassResult, RpcContext, COMMAND_DREAMS_LIST,
     COMMAND_DREAM_APPLY, COMMAND_DREAM_GET, COMMAND_DREAM_NOW, COMMAND_DREAM_REJECT, COMMAND_DREAM_REVERT,
+    CommandDreamAllData, CommandDreamAllPlanData, CommandDreamAllStopData, DreamAllPlan, DreamAllResult, COMMAND_DREAM_ALL,
+    COMMAND_DREAM_ALL_PLAN, COMMAND_DREAM_ALL_STOP,
 };
 use crate::backend::storage::dreams::trigger;
-use crate::server::app_api::dream_run;
+use crate::server::app_api::{dream_all as all_agents, dream_run};
 use crate::server::app_api::dream_exec::{dream_apply_impl, dream_reject_impl, dream_revert_impl, Ran};
 use crate::server::app_api::dream_undo::{dream_apply_op_impl, dream_undo_op_impl, restore_preview};
 
@@ -173,6 +175,54 @@ fn dream_now(state: &AppState, ctx: &RpcContext, cmd: CommandDreamNowData) -> Re
     dream_run::dream_now(state, &cmd.agent_id, agentmux_common::time::now_ms()).map(|id| DreamNowResult { id })
 }
 
+/// What "All agents" would do now.
+async fn dream_all_plan(state: &AppState, ctx: &RpcContext) -> Result<DreamAllPlan, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::plan(&state, agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all_plan: {e}"))?
+}
+
+/// Queue a dream for every agent that has something new (the passes run in the loop).
+async fn dream_all(state: &AppState, ctx: &RpcContext) -> Result<DreamAllResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::queue_all(&state, "person", agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all: {e}"))?
+        .map(|count| DreamAllResult { count })
+}
+
+/// Stop the passes of the last "All agents" that have not started.
+async fn dream_all_stop(state: &AppState, ctx: &RpcContext) -> Result<DreamAllResult, String> {
+    ctx.operator_only(WHY_DECIDE)?;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || all_agents::stop_all(&state, agentmux_common::time::now_ms()))
+        .await
+        .map_err(|e| format!("agent:memory:dream_all_stop: {e}"))?
+        .map(|count| DreamAllResult { count })
+}
+
+/// "Dream now" for all agents: what it would do, starting it, and stopping it.
+fn register_dream_all(engine: &Arc<WshRpcEngine>, state: &AppState) {
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL_PLAN, move |_cmd: CommandDreamAllPlanData, ctx| {
+        let s = s.clone();
+        async move { dream_all_plan(&s, &ctx).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL, move |_cmd: CommandDreamAllData, ctx| {
+        let s = s.clone();
+        async move { dream_all(&s, &ctx).await }
+    });
+    let s = state.clone();
+    engine.register_typed(COMMAND_DREAM_ALL_STOP, move |_cmd: CommandDreamAllStopData, ctx| {
+        let s = s.clone();
+        async move { dream_all_stop(&s, &ctx).await }
+    });
+}
+
 pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     // A dream recorded or moved to another state tells the window, so the status bar's count is not polled.
     let s = state.clone();
@@ -182,6 +232,7 @@ pub fn register(engine: &Arc<WshRpcEngine>, state: &AppState) {
     dream_run::start_loop(state);
     // The loop of retiring lost agents starts beside it: both are the background care of the roster and its memory.
     super::app_api::agent_retire::start_loop(state);
+    register_dream_all(engine, state);
     let s = state.clone();
     engine.register_typed(COMMAND_DREAMS_LIST, move |cmd: CommandDreamsListData, ctx| {
         let s = s.clone();

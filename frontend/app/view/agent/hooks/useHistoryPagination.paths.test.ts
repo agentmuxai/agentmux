@@ -54,13 +54,18 @@ vi.mock("../../../agent-model/task-outcomes", async (original) => ({
 vi.mock("../parseHistoryLines", async (original) => {
     const actual = await original<typeof import("../parseHistoryLines")>();
     hub.actualParse = actual.parseHistoryLines as never;
-    return { ...actual, parseHistoryLines: (...args: unknown[]) => hub.parse(...args) };
+    return {
+        ...actual,
+        parseHistoryLines: (...args: unknown[]) => hub.parse(...args),
+        parseHistoryLinesInSlices: async (...args: unknown[]) => hub.parse(...args),
+    };
 });
 
 import type { AgentPaneModel } from "@/app/store/agent-pane-model";
 import { setLastInputForTests } from "@/app/store/last-input";
 import { sleep } from "@/util/util";
 import { __resetOpenTailForTests } from "./open-tail";
+import { CONNECTION_LOST } from "@/app/store/connection-lost";
 import { isRetriableHistoryError, useHistoryPagination } from "./useHistoryPagination";
 
 let RpcApi: typeof import("@/app/store/rpc-api").RpcApi;
@@ -79,6 +84,7 @@ const mount = (over: Record<string, unknown> = {}) => {
     const model = {
         blockId: "blk-1",
         disposed: false,
+        document: () => [],
         dispatchPane: (cmd: Event) => (paneEvents.push(cmd), []),
         dispatchDoc: (cmd: Event) => (docEvents.push(cmd), []),
     } as unknown as AgentPaneModel;
@@ -160,10 +166,11 @@ afterEach(() => {
 });
 
 describe("isRetriableHistoryError", () => {
-    it("retries what srv says to retry, an unavailable index and a timeout, and nothing else", () => {
+    it("retries what srv says to retry, an unavailable index, a timeout and a closed connection, and nothing else", () => {
         expect(isRetriableHistoryError("please retry")).toBe(true);
         expect(isRetriableHistoryError("history is unavailable right now")).toBe(true);
         expect(isRetriableHistoryError("request timed out")).toBe(true);
+        expect(isRetriableHistoryError(CONNECTION_LOST)).toBe(true);
         expect(isRetriableHistoryError("no such file")).toBe(false);
     });
 });
@@ -193,6 +200,7 @@ describe("the usual open", () => {
         const model = {
             blockId: "blk-1",
             disposed: false,
+            document: () => [],
             dispatchPane: (cmd: Event) => (events.push(cmd.type), []),
             dispatchDoc: () => [],
         } as unknown as AgentPaneModel;
@@ -390,6 +398,28 @@ describe("a history read that fails", () => {
     });
 });
 
+describe("whether the first read has ended", () => {
+    it("is still opening until the history is there, and an offset of 0 says nothing before that", async () => {
+        count(500);
+        range();
+        const m = mount();
+        expect(m.hook.opening()).toBe(true);
+        expect(m.hook.historyOffset()).toBe(0);
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(false);
+        expect(m.hook.historyOffset()).toBe(300);
+    });
+
+    it("says when it ended without the history", async () => {
+        vi.mocked(RpcApi.BlockfileLineCountCommand).mockRejectedValue(new Error("no such block"));
+        const m = mount();
+        await flush();
+        expect(m.hook.opening()).toBe(false);
+        expect(m.hook.openFailed()).toBe(true);
+    });
+});
+
 describe("a snapshot read for the agent", () => {
     const v2 = (over: Record<string, unknown> = {}) => ({
         schemaVersion: 2,
@@ -400,12 +430,12 @@ describe("a snapshot read for the agent", () => {
     });
     const open = (over: Record<string, unknown> = {}) => mount({ definitionId: "def-claude", ...over });
 
-    it("restores the newest 10,000 lines of the window, and none when the snapshot is of this block", async () => {
+    it("restores the newest 10,000 lines of the window, after reading the live count once", async () => {
         snapshot(v2());
         range({ total: 25_000, offset: undefined });
         const m = open();
         await flush();
-        expect(vi.mocked(RpcApi.BlockfileLineCountCommand)).not.toHaveBeenCalled();
+        expect(vi.mocked(RpcApi.BlockfileLineCountCommand)).toHaveBeenCalledTimes(1);
         expect(rangeCalls()[0][1]).toEqual({ block_id: "blk-1", filename: "output", offset: 15_000, limit: 10_000 });
         expect(rangeCalls()[0][2]).toEqual({ timeout: 30_000 });
         expect(m.docEvents[0]).toMatchObject({ type: "HistoryRestored", fromSnapshot: true });
@@ -441,7 +471,16 @@ describe("a snapshot read for the agent", () => {
         const m = open();
         await flush();
         expect(rangeCalls()[0][1]).toMatchObject({ offset: 0, limit: 5_000 });
-        expect(logged(m, "v2 cross-channel: hwm 15 → 5000 (global zone)")).toBe(true);
+        expect(logged(m, /hwm 15 → 5000/)).toBe(true);
+    });
+
+    it("reads on past a mark this block wrote, when the transcript grew after the save", async () => {
+        snapshot(v2({ highWaterMark: 100 }));
+        count(130);
+        range();
+        open();
+        await flush();
+        expect(rangeCalls()[0][1]).toMatchObject({ offset: 0, limit: 130 });
     });
 
     it("keeps the stored mark when the live count is not larger, or cannot be read", async () => {
@@ -451,7 +490,7 @@ describe("a snapshot read for the agent", () => {
         const smaller = open();
         await flush();
         expect(rangeCalls()[0][1]).toMatchObject({ limit: 15 });
-        expect(logged(smaller, /cross-channel/)).toBe(false);
+        expect(logged(smaller, /hwm 15 →/)).toBe(false);
         smaller.unmount();
 
         vi.mocked(RpcApi.BlockfileReadRangeCommand).mockClear();
@@ -545,27 +584,16 @@ describe("a snapshot read for the agent", () => {
         expect(m.paneEvents.filter((e) => e.type === "InitReady")).toHaveLength(1);
     });
 
-    it("restores a v1 snapshot's own nodes", async () => {
-        const nodes = [{ id: "n1" }, { id: "n2" }];
+    it("replays the transcript for a v1 snapshot, showing none of the rows it embeds", async () => {
+        const nodes = [{ id: "n1", type: "user_message", message: "deploy X" }];
         snapshot({ schemaVersion: 1, nodes, historyOffset: 7, highWaterMark: 99, savedAt: "2026-11-03" });
+        count(10);
+        range();
         const m = open();
         await flush();
-        expect(m.docEvents[0]).toEqual({ type: "HistoryRestored", fromSnapshot: true, nodes });
-        expect(m.settled).toEqual([null]);
-        expect(m.hook.historyOffset()).toBe(7);
-        expect(m.hook.historyTotal()).toBe(99);
-        expect(logged(m, "v1 restore: 2 nodes from snapshot (savedAt=2026-11-03, loadOlder offset=7)")).toBe(true);
-        expect(m.paneEvents.at(-1)).toEqual({ type: "InitReady", at: expect.any(Number) });
-        expect(m.onHistoryReady).toHaveBeenCalledOnce();
-    });
-
-    it("reads a v1 snapshot without a usable offset or mark from the start, totalled by its nodes", async () => {
-        snapshot({ schemaVersion: 1, nodes: [{ id: "n1" }], historyOffset: -4 });
-        const m = open();
-        await flush();
-        expect(m.hook.historyOffset()).toBe(0);
-        expect(m.hook.historyTotal()).toBe(1);
-        expect(logged(m, "v1 restore: 1 nodes from snapshot (savedAt=unknown, loadOlder offset=0)")).toBe(true);
+        expect(logged(m, "snapshot schema mismatch (got v1); falling back to NDJSON replay")).toBe(true);
+        expect(m.docEvents[0]).toMatchObject({ type: "HistoryLoaded" });
+        expect(JSON.stringify(m.docEvents)).not.toContain("deploy X");
     });
 
     it("gives parse the agent's name, the stamps and where the restored window starts", async () => {
@@ -1219,6 +1247,7 @@ describe("a remote pane (SPEC_REMOTE_PANES phase 2)", () => {
         stream: "r:c1:korp",
         open: vi.fn(async () => first),
         older: vi.fn(async () => pages.shift() ?? null),
+        onStartOver: (_fn: (from: number) => void) => () => {},
     });
 
     it("opens on its feed's newest lines and reads nothing of this block", async () => {
@@ -1253,6 +1282,46 @@ describe("a remote pane (SPEC_REMOTE_PANES phase 2)", () => {
         await flush();
         expect(m.settled).toEqual([null]);
         expect(m.paneEvents.at(-1)).toMatchObject({ type: "InitFailed", reason: "That computer isn't paired here." });
+    });
+
+    /** `remote`, with a way to say the feed's transcript started over at a line. */
+    const restartable = (first: { gen: string; from_line: number; lines: string[] }) => {
+        const listeners = new Set<(from: number) => void>();
+        return {
+            ...remote(first),
+            onStartOver: (fn: (from: number) => void) => (listeners.add(fn), () => listeners.delete(fn)),
+            startOver: (from: number) => listeners.forEach((fn) => fn(from)),
+        };
+    };
+
+    it("scrolls up from where a new transcript starts, and drops an older page still on its way from the old one", async () => {
+        const source = restartable({ gen: "g1", from_line: 0, lines: [user("a")] });
+        const m = mount({ remote: source });
+        await flush();
+        await m.hook.loadOlder();
+        expect(source.older).not.toHaveBeenCalled();
+
+        source.startOver(900);
+        expect(m.hook.historyOffset()).toBe(900);
+        let answer!: (page: unknown) => void;
+        source.older.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+        const loading = m.hook.loadOlder();
+        await flush();
+        expect(source.older).toHaveBeenLastCalledWith(900, 2000);
+        source.startOver(300);
+        const dispatched = m.docEvents.length;
+        answer(null);
+        await loading;
+        expect(m.hook.historyOffset()).toBe(300);
+        expect(m.docEvents).toHaveLength(dispatched);
+    });
+
+    it("keeps a new transcript the feed had waiting when the history settled", async () => {
+        const source = restartable({ gen: "g1", from_line: 40, lines: [user("a")] });
+        // Settling lets the held events through at once, the start-over among them.
+        const m = mount({ remote: source, transcriptSettle: { settle: () => source.startOver(700) } });
+        await flush();
+        expect(m.hook.historyOffset()).toBe(700);
     });
 
     it("scrolls up through its feed's older pages, and stops when there are none", async () => {

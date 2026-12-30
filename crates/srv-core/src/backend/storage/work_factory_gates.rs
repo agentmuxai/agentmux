@@ -19,6 +19,7 @@
 
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::store::Store;
 use super::StoreError;
@@ -203,7 +204,7 @@ pub struct FactoryWatch {
     pub agent: String,
     /// The agent's UID when the request proved it: a board's agent list may name it instead of the slug.
     pub agent_uid: String,
-    /// Any of `over_limit`, `age_limit`, `gate_failed`, `gate_waiting_over`.
+    /// Any of `over_limit`, `age_limit`, `gate_failed`, `gate_waiting_over`, `task_failed`.
     pub on: Vec<String>,
     /// For `gate_waiting_over`: how long a task may wait.
     pub minutes: Option<i64>,
@@ -214,6 +215,16 @@ pub struct FactoryWatch {
 
 fn clip(text: &str, max: usize) -> String {
     text.trim().chars().take(max).collect()
+}
+
+/// What marks a quote as used: all of the person's words. A long message is told from another that starts the same
+/// way by the digest of the whole of it.
+fn quote_key(text: &str) -> String {
+    let kept = clip(text, MAX_QUOTE_CHARS);
+    if kept.len() == text.trim().len() {
+        return kept;
+    }
+    format!("{kept}\n{:x}", Sha256::digest(text.trim().as_bytes()))
 }
 
 fn row_to_mark(r: &rusqlite::Row) -> rusqlite::Result<GateMark> {
@@ -234,6 +245,14 @@ fn row_to_mark(r: &rusqlite::Row) -> rusqlite::Result<GateMark> {
 }
 
 const MARK_COLS: &str = "board, gate, work_id, state, by_agent, at, note, evidence, head_key, quote_person, quote_text, quote_at";
+
+/// The marks of one task's "done means" points (`work_done.rs`).
+pub(crate) fn done_marks(conn: &rusqlite::Connection, work_id: &str) -> Result<Vec<GateMark>, StoreError> {
+    let sql = format!("SELECT {MARK_COLS} FROM db_factory_gate_marks WHERE work_id = ?1 AND gate LIKE 'done-%' ORDER BY at DESC");
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![work_id], row_to_mark)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
 
 impl Store {
     /// Record a mark: replaces the task's current mark for the gate and adds a line to the history.
@@ -272,6 +291,7 @@ impl Store {
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             params![mark.board, mark.gate, mark.work_id, mark.state, mark.by, mark.at, mark.note, mark.evidence, mark.quote_at.is_some()],
         )?;
+        super::work_done::mark_card_changed(&tx, &mark.work_id)?;
         tx.commit()?;
         Ok(mark)
     }
@@ -280,8 +300,26 @@ impl Store {
     /// mark has no quote; else where they first passed. Kept when the mark is cleared or reset.
     pub fn factory_quote_use(&self, m: &NewMark, now_ms: i64) -> Result<Option<QuoteUse>, StoreError> {
         let Some(quote_at) = m.quote_at.filter(|_| !m.quote_text.trim().is_empty()) else { return Ok(None) };
-        let (person, text) = (clip(&m.quote_person, 80), clip(&m.quote_text, MAX_QUOTE_CHARS));
+        let (person, text) = (clip(&m.quote_person, 80), quote_key(&m.quote_text));
         let conn = self.conn().lock().unwrap();
+        let first_use = |key: &str| {
+            conn.query_row(
+                "SELECT board, gate, work_id, head_key, at, spent FROM db_factory_quote_uses
+                  WHERE quote_person = ?1 AND quote_at = ?2 AND quote_text = ?3",
+                params![person, quote_at, key],
+                |r| {
+                    Ok(QuoteUse { board: r.get(0)?, gate: r.get(1)?, work_id: r.get(2)?, head_key: r.get(3)?, at: r.get(4)?, spent: r.get::<_, i64>(5)? != 0 })
+                },
+            )
+            .optional()
+        };
+        // Versions before this change recorded a long message by its first words alone: a row of that shape is this quote too.
+        let first_words = clip(&m.quote_text, MAX_QUOTE_CHARS);
+        if first_words != text {
+            if let Some(first) = first_use(&first_words)? {
+                return Ok(Some(first));
+            }
+        }
         let fresh = conn.execute(
             "INSERT OR IGNORE INTO db_factory_quote_uses (quote_person, quote_at, quote_text, board, gate, work_id, at, head_key)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -290,15 +328,8 @@ impl Store {
         if fresh > 0 {
             return Ok(None);
         }
-        let first = conn.query_row(
-            "SELECT board, gate, work_id, head_key, at, spent FROM db_factory_quote_uses
-              WHERE quote_person = ?1 AND quote_at = ?2 AND quote_text = ?3",
-            params![person, quote_at, text],
-            |r| {
-                Ok(QuoteUse { board: r.get(0)?, gate: r.get(1)?, work_id: r.get(2)?, head_key: r.get(3)?, at: r.get(4)?, spent: r.get::<_, i64>(5)? != 0 })
-            },
-        )?;
-        Ok(Some(first))
+        // Nothing was written, so a row has this quote. None found is an error, never a free quote.
+        Ok(Some(first_use(&text)?.ok_or(StoreError::NotFound)?))
     }
 
     /// Return a task's gate to `waiting`. Whether there was a mark to clear.
@@ -312,6 +343,7 @@ impl Store {
                  VALUES (?1, ?2, ?3, 'cleared', ?4, ?5, '', '', 0)",
                 params![board, gate, work_id, by, now_ms],
             )?;
+            super::work_done::mark_card_changed(&tx, work_id)?;
         }
         tx.commit()?;
         Ok(n > 0)
@@ -339,6 +371,7 @@ impl Store {
                 params![board, gate, work_id, now_ms],
             )?;
         }
+        super::work_done::mark_card_changed(&tx, work_id)?;
         tx.commit()?;
         Ok(gone.len())
     }

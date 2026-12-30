@@ -30,7 +30,7 @@ feature that happens to share the word "splash" in some doc titles.
 Two prior investigations already exist and are not re-derived here, only
 verified against current code and extended:
 
-- [`docs/analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md`](../analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md) (2026-07-20) —
+- `ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md` (2026-07-20) —
   diagnosed macOS's count-up race and the total-vs-items gap, macOS only.
 - [`docs/retro/retro-splash-screen-rows-dont-count-up-2026-07-22.md`](../retro/retro-splash-screen-rows-dont-count-up-2026-07-22.md)
   (2026-07-22) — confirmed PR #2244 fixed the gap-accounting complaint but
@@ -305,7 +305,7 @@ timer label, not extending native-splash lifetime to reach it.
 
 ## 7. References
 
-- [`docs/analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md`](../analysis/ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md)
+- `ANALYSIS_SPLASH_SCREEN_TIMING_2026_07_20.md`
 - [`docs/retro/retro-splash-screen-rows-dont-count-up-2026-07-22.md`](../retro/retro-splash-screen-rows-dont-count-up-2026-07-22.md)
 - [`docs/reports/REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md`](REPORT_SPLASH_TO_FIRST_PAINT_BLANK_WINDOW_GAP_2026_09_03.md)
 - [`docs/specs/PLAN_SPLASH_TELEMETRY_OPEN_ITEMS_2026_07_22.md`](../specs/PLAN_SPLASH_TELEMETRY_OPEN_ITEMS_2026_07_22.md)

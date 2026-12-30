@@ -120,6 +120,31 @@ pub(super) fn handle_pop_and_promote_front_pool_window(state: &mut HostState) ->
     }
 }
 
+/// A spare window's page died, in either pool. It leaves the queue, so no tear-off is handed a dead page, and stays
+/// pool inventory (`unpromoted`), which quit closes. With `reload` it counts as the spawn in flight until its page
+/// reports ready again; without, it is left unloaded and the pool may spawn another.
+pub(super) fn handle_spare_pool_page_died(state: &mut HostState, label: String, reload: bool) -> DispatchOutput {
+    let (queue, unpromoted, in_flight) = if label.starts_with("floating-pool-") {
+        (&mut state.pane_pool.queue, &mut state.pane_pool.unpromoted, &mut state.pane_pool.respawn_in_flight)
+    } else {
+        (&mut state.pool.queue, &mut state.pool.unpromoted, &mut state.pool.respawn_in_flight)
+    };
+    let queued_before = queue.len();
+    queue.retain(|l| l != &label);
+    let was_queued = queue.len() < queued_before;
+    if !was_queued && !unpromoted.contains(&label) {
+        return DispatchOutput::default();
+    }
+    if reload {
+        *in_flight = true;
+    } else if !was_queued {
+        // It was the spawn in flight, and now never reports.
+        *in_flight = false;
+    }
+    unpromoted.insert(label);
+    DispatchOutput { was_spare_pool: true, ..Default::default() }
+}
+
 /// Atomically pop the front of the top-level window-pool queue for eviction
 /// under memory pressure — mirrors `pane_pool::handle_pop_front_pane_pool_for_eviction`
 /// exactly (issue #1936/#2218 follow-up: active eviction for this pool was

@@ -277,7 +277,7 @@ impl ProviderConfig {
     /// `@mariozechner/...` name stops at 0.73.1).
     pub fn companion_npm_packages(&self) -> &'static [(&'static str, &'static str)] {
         match self.id {
-            "pi" => &[("@earendil-works/pi-coding-agent", "1.10.0")],
+            "pi" => &[("@earendil-works/pi-coding-agent", pins::PI_EARENDIL_WORKS_PI_CODING_AGENT)],
             _ => &[],
         }
     }
@@ -309,6 +309,7 @@ impl ProviderConfig {
 //
 // One file per provider under providers/, so adding a provider adds a file.
 
+mod pins;
 pub mod claude;
 pub mod codex;
 pub mod gemini;
@@ -398,15 +399,15 @@ pub fn resolve_provider_alias(id: &str) -> &'static str {
 /// would read as missing until AgentMux restarts.
 pub fn known_install_paths(provider_id: &str) -> Vec<std::path::PathBuf> {
     match resolve_provider_alias(provider_id) {
-        "grok" => grok_install_paths(dirs::home_dir()),
+        "grok" => grok_install_paths(agentmux_common::home::dir()),
         "muse" => muse_install_paths(
             std::env::var_os("MUSE_INSTALL_DIR")
                 .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| std::path::PathBuf::from(d).join("Programs").join("muse").into()))
                 .map(std::path::PathBuf::from),
-            dirs::home_dir(),
+            agentmux_common::home::dir(),
         ),
-        "agy" => agy_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
-        "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), dirs::home_dir()),
+        "agy" => agy_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), agentmux_common::home::dir()),
+        "hermes" => hermes_install_paths(std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from), agentmux_common::home::dir()),
         _ => Vec::new(),
     }
 }
@@ -847,6 +848,11 @@ pub fn install_config(config: std::sync::Arc<crate::backend::wconfig::ConfigStat
 pub fn live_setting_str(key: &str) -> Option<String> {
     let value = CONFIG.get()?.get_settings().extra.get(key)?.as_str()?.trim().to_string();
     (!value.is_empty()).then_some(value)
+}
+
+/// A numeric setting now.
+pub fn live_setting_u64(key: &str) -> Option<u64> {
+    CONFIG.get()?.extra_u64(key)
 }
 
 /// `cli:usepath`: the ids of the providers whose CLI is the person's own copy on

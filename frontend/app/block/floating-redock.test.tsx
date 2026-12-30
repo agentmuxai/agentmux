@@ -24,6 +24,16 @@ const hub = vi.hoisted(() => ({
     backendTab: undefined as unknown,
     // What the guard read at each step (the saga calls and the focus call).
     guardAt: [] as string[],
+    // What the Editors answer before a move: false when the person keeps their unsaved text.
+    moveAllowed: true,
+    askedAbout: [] as string[][],
+}));
+vi.mock("@/app/view/editor/editor-unsaved-reveal", () => ({
+    askBeforeMoving: async (blockIds: string[]) => {
+        hub.askedAbout.push(blockIds);
+        return hub.moveAllowed;
+    },
+    blocksOfTab: () => ["b1"],
 }));
 
 vi.mock("@/store/global", () => ({
@@ -161,6 +171,17 @@ describe("redockFloaterInto", () => {
 });
 
 describe("redockThisFloater", () => {
+    it("asks about unsaved text first, and docks and closes nothing when the person keeps it", async () => {
+        hub.moveAllowed = false;
+        hub.askedAbout.length = 0;
+        expect(await redockThisFloater()).toBe(false);
+        expect(hub.askedAbout).toEqual([["b1"]]);
+        expect(hub.redocks).toHaveLength(0);
+        expect(hub.closed).toHaveLength(0);
+        expect(hub.focused).toHaveLength(0);
+        hub.moveAllowed = true;
+    });
+
     // The floater's own empty-tab watcher can be lost to an error in the update that empties the tab: the redock
     // closes the window itself once it has returned.
     it("closes the floater itself as soon as the redock has returned and its tab is empty", async () => {

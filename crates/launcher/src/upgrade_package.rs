@@ -21,6 +21,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::srv_spawner::GoBack;
+
 /// Where a package puts AgentMux's programs.
 pub const INSTALL_BIN: &str = "/opt/agentmux/bin";
 /// The helper's name in [`INSTALL_BIN`].
@@ -170,14 +172,15 @@ fn leave_result(up: &PackageUpgrade, error: &str) {
 /// helper's output in files the launcher and the waiter read (the files are opened
 /// here, as the user, so root never needs a path in the user's folders).
 /// Arguments: pkexec, helper, file, version, launcher pid, out, err, result, the
-/// command that starts AgentMux.
+/// command that starts AgentMux, the systemd user service it runs in (or nothing).
 ///
 /// Before the helper printed `READY` (password refused or unavailable, or the file
 /// failed a check) AgentMux is still running: the exit status tells the launcher
 /// what happened, and nothing else is done. After it, the waiter outlives the
 /// launcher: it leaves why the install failed (a success leaves nothing), waits for
-/// the launcher to be gone and starts AgentMux again, the old version or the new.
-const WAITER: &str = r#"pkexec="$1"; helper="$2"; file="$3"; ver="$4"; lpid="$5"; out="$6"; err="$7"; result="$8"; start="$9"
+/// the launcher to be gone and starts AgentMux again, the old version or the new:
+/// through its service where that ended with the launcher, and otherwise by the command.
+const WAITER: &str = r#"pkexec="$1"; helper="$2"; file="$3"; ver="$4"; lpid="$5"; out="$6"; err="$7"; result="$8"; start="$9"; unit="${10}"
 "$pkexec" "$helper" "$file" "$ver" "$lpid" >"$out" 2>"$err" </dev/null
 rc=$?
 grep -qx READY "$out" 2>/dev/null || exit "$rc"
@@ -196,6 +199,16 @@ while kill -0 "$lpid" 2>/dev/null; do
     sleep 1
     n=$((n + 1))
 done
+# The service ends moments after the launcher. One that still runs is not AgentMux's own: a terminal's, for example.
+state() { systemctl --user show -p SubState --value "$unit" 2>/dev/null; }
+if [ -n "$unit" ]; then
+    sleep 1
+    case "$(state)" in
+    running) ;;
+    exited) systemctl --user restart "$unit" && sleep 3 && [ "$(state)" = running ] && exit "$rc" ;;
+    *) systemctl --user start "$unit" && sleep 3 && [ "$(state)" = running ] && exit "$rc" ;;
+    esac
+fi
 exec "$start"
 "#;
 
@@ -236,29 +249,31 @@ pub fn go_back_question(from: &str, to: &str, why: &str) -> String {
 }
 
 /// The new version could not be kept running (`why` finishes "AgentMux X ___"): offer to
-/// go back to the version the last upgrade replaced. `true` once the helper has
+/// go back to the version the last upgrade replaced. [`GoBack::Accepted`] once the helper has
 /// accepted and is waiting for this launcher to exit: the caller exits, and the waiter
 /// starts the old version. Only for a `.deb`/`.rpm` install, one upgrade from the app
 /// ago (the helper's record), and the user's yes.
-pub fn offer_go_back(own_version: &str, own_dir: &Path, data_dir: &Path, why: &str) -> bool {
+pub fn offer_go_back(own_version: &str, own_dir: &Path, data_dir: &Path, why: &str) -> GoBack {
     if own_dir != Path::new(INSTALL_BIN) || !own_dir.join(HELPER_NAME).is_file() {
-        return false;
+        return GoBack::NotOffered;
     }
     let record = Path::new(STATE_DIR).join("last-upgrade");
-    let Some(from) = go_back_version(&record, own_version, std::time::SystemTime::now()) else { return false };
+    let Some(from) = go_back_version(&record, own_version, std::time::SystemTime::now()) else { return GoBack::NotOffered };
     crate::log(&format!("upgrade: {own_version} {why}; offering to go back to {from}"));
-    if !crate::upgrade_linux::confirm_labelled("Go back to the previous AgentMux?", &go_back_question(&from, own_version, why), "Go back") {
-        return false;
+    match crate::upgrade_linux::ask_labelled("Go back to the previous AgentMux?", &go_back_question(&from, own_version, why), "Go back") {
+        None => return GoBack::NotOffered,
+        Some(false) => return GoBack::Declined,
+        Some(true) => {}
     }
     let up = PackageUpgrade::go_back(&from, data_dir);
     if authorize(&up, std::process::id(), GO_BACK_AUTHORIZE_WITHIN) {
-        return true;
+        return GoBack::Accepted;
     }
     // Nothing was installed: the reason is the result file's, if there is one (a cancelled prompt has none).
     if let Some(error) = read_result(&up) {
         crate::upgrade_linux::notify("AgentMux couldn't go back", &format!("The install didn't finish: {error}"));
     }
-    false
+    GoBack::Declined
 }
 
 /// Close the password prompt (and with it the waiter), as "Not now".
@@ -276,44 +291,85 @@ fn last_reason(err: &Path) -> Option<String> {
     Some(line.strip_prefix("agentmux-install-update: ").unwrap_or(line).chars().take(300).collect())
 }
 
+/// The systemd user service this launcher runs in. systemd ends every process of a service with its main one, so the waiter
+/// has to be out of it before the launcher leaves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Service {
+    unit: String,
+    /// systemd starts it again as soon as the launcher leaves, whatever the reason: the old version, before the new one is installed.
+    comes_back: bool,
+}
+
+impl Service {
+    fn of_this_launcher() -> Option<Service> {
+        let unit = crate::upgrade_linux::user_service_of(&std::fs::read_to_string("/proc/self/cgroup").ok()?)?;
+        let shown = std::process::Command::new("systemctl").args(["--user", "show", "-p", "MainPID", "-p", "Restart"]).arg(&unit).output();
+        let shown = shown.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        Some(Service { comes_back: comes_back(&shown, std::process::id()), unit })
+    }
+
+    /// Why nothing is installed from here, and what to do instead.
+    fn by_hand(&self, up: &PackageUpgrade, why: &str) -> String {
+        let unit = &self.unit;
+        format!(
+            "AgentMux runs as the service {unit}, and {why}. Do it yourself in this order: systemctl --user stop {unit}; then {}; then systemctl --user start {unit}",
+            up.manual_command()
+        )
+    }
+}
+
+/// From `systemctl show`: whether the service whose main process is `launcher_pid` is started again when that one ends well.
+fn comes_back(shown: &str, launcher_pid: u32) -> bool {
+    let value = |key: &str| shown.lines().find_map(|l| l.strip_prefix(key));
+    value("MainPID=") == Some(launcher_pid.to_string().as_str()) && matches!(value("Restart="), Some("always" | "on-success"))
+}
+
 /// Ask for permission to install `up` (the desktop's password prompt, through
 /// polkit) and have its helper check the file. `true` once the helper is waiting
 /// for AgentMux to quit: the waiter then carries on without the launcher.
 /// `false` (with the reason left for srv, unless the user simply said no) when
 /// nothing will be installed, so AgentMux keeps running.
 pub fn authorize(up: &PackageUpgrade, launcher_pid: u32, within: std::time::Duration) -> bool {
-    authorize_with(Path::new("/usr/bin/pkexec"), &Path::new(INSTALL_BIN).join(HELPER_NAME), Path::new(START_COMMAND), up, launcher_pid, within)
+    authorize_with(Path::new("/usr/bin/pkexec"), &Path::new(INSTALL_BIN).join(HELPER_NAME), Path::new(START_COMMAND), up, launcher_pid, within, Service::of_this_launcher())
 }
 
-fn authorize_with(pkexec: &Path, helper: &Path, start: &Path, up: &PackageUpgrade, launcher_pid: u32, within: std::time::Duration) -> bool {
+/// The command that runs [`WAITER`], in a scope of its own when this launcher runs in a service.
+fn waiter(pkexec: &Path, helper: &Path, start: &Path, up: &PackageUpgrade, launcher_pid: u32, service: Option<&Service>) -> std::process::Command {
     use std::os::unix::process::CommandExt;
+    let (out, err, result) = up.files();
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg("-c").arg(WAITER).arg("agentmux-install-waiter").arg(pkexec).arg(helper).arg(&up.installer).arg(&up.version).arg(launcher_pid.to_string());
+    cmd.arg(&out).arg(&err).arg(&result).arg(start).arg(service.map_or("", |s| s.unit.as_str()));
+    crate::upgrade_restart::restart_env(&mut cmd, std::env::vars_os());
+    if service.is_some() {
+        cmd = crate::upgrade_linux::in_own_scope(&cmd, &format!("{}-{launcher_pid}", agentmux_common::time::now_secs_u64()));
+    }
+    // Its own process group: it outlives this launcher, and a signal to this one's group never reaches it.
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).process_group(0);
+    cmd
+}
+
+fn authorize_with(
+    pkexec: &Path,
+    helper: &Path,
+    start: &Path,
+    up: &PackageUpgrade,
+    launcher_pid: u32,
+    within: std::time::Duration,
+    service: Option<Service>,
+) -> bool {
     let (out, err, result) = up.files();
     let _ = std::fs::remove_file(&result);
     if !pkexec.is_file() {
         leave_result(up, &format!("this computer has no pkexec to ask for permission. Install it yourself: {}", up.manual_command()));
         return false;
     }
+    if let Some(service) = service.as_ref().filter(|s| s.comes_back) {
+        leave_result(up, &service.by_hand(up, "systemd starts it again as soon as it closes, before the new version is installed"));
+        return false;
+    }
     let _ = std::fs::remove_file(&out);
-    let mut cmd = std::process::Command::new("/bin/sh");
-    cmd.arg("-c")
-        .arg(WAITER)
-        .arg("agentmux-install-waiter")
-        .arg(pkexec)
-        .arg(helper)
-        .arg(&up.installer)
-        .arg(&up.version)
-        .arg(launcher_pid.to_string())
-        .arg(&out)
-        .arg(&err)
-        .arg(&result)
-        .arg(start)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        // Its own session: it outlives this launcher, and a signal to this one's group never reaches it.
-        .process_group(0);
-    crate::upgrade_restart::restart_env(&mut cmd, std::env::vars_os());
-    let mut child = match cmd.spawn() {
+    let mut child = match waiter(pkexec, helper, start, up, launcher_pid, service.as_ref()).spawn() {
         Ok(c) => c,
         Err(e) => {
             leave_result(up, &format!("couldn't start the installer: {e}"));
@@ -328,6 +384,12 @@ fn authorize_with(pkexec: &Path, helper: &Path, start: &Path, up: &PackageUpgrad
             break true;
         }
         match child.try_wait() {
+            // The waiter makes that file first: without it, systemd-run ended before the waiter began.
+            Ok(Some(status)) if service.is_some() && !out.exists() => {
+                crate::log(&format!("upgrade: no scope of its own for the installer's waiter (systemd-run ended with {status})"));
+                leave_result(up, &service.iter().map(|s| s.by_hand(up, "systemd would end the installer together with it")).collect::<String>());
+                break false;
+            }
             Ok(Some(status)) => {
                 // It stopped before the helper was ready: the exit status says why.
                 match status.code() {
@@ -478,7 +540,7 @@ mod tests {
         let (start, marker) = start_script(dir.path());
         // A process standing in for the launcher, which is still quitting.
         let mut launcher = std::process::Command::new("sleep").arg("60").spawn().unwrap();
-        assert!(authorize_with(&pkexec, &bin.join(HELPER_NAME), &start, &up, launcher.id(), Duration::from_secs(10)));
+        assert!(authorize_with(&pkexec, &bin.join(HELPER_NAME), &start, &up, launcher.id(), Duration::from_secs(10), None));
         assert!(wait_for(|| result_error(&up).is_some()));
         assert_eq!(result_error(&up).as_deref(), Some("apt-get couldn't install it"));
         std::thread::sleep(Duration::from_millis(1500));
@@ -544,7 +606,7 @@ mod tests {
         // A process standing in for the launcher, which exits once the helper says READY.
         let mut launcher = std::process::Command::new("sleep").arg("60").spawn().unwrap();
         let pid = launcher.id();
-        assert!(authorize_with(&pkexec, Path::new("/opt/agentmux/bin/agentmux-install-update"), &start, &up, pid, Duration::from_secs(10)));
+        assert!(authorize_with(&pkexec, Path::new("/opt/agentmux/bin/agentmux-install-update"), &start, &up, pid, Duration::from_secs(10), None));
         launcher.kill().unwrap();
         launcher.wait().unwrap();
         assert!(wait_for(|| marker.exists()), "the old version is started once the launcher is gone");
@@ -554,11 +616,80 @@ mod tests {
     }
 
     #[test]
+    fn a_service_that_systemd_starts_again_is_told_apart() {
+        assert!(comes_back("Restart=always\nMainPID=41\n", 41));
+        assert!(comes_back("Restart=on-success\nMainPID=41\n", 41));
+        assert!(!comes_back("Restart=on-failure\nMainPID=41\n", 41), "the launcher ends well");
+        assert!(!comes_back("Restart=always\nMainPID=7\n", 41), "a terminal's service, which goes on without AgentMux");
+        assert!(!comes_back("", 41));
+    }
+
+    #[test]
+    fn a_service_that_would_bring_the_old_version_back_is_left_as_it_is_and_the_person_is_told_what_to_do() {
+        let (dir, installer, data, bin) = layout("AgentMux_0.60.2_amd64.deb");
+        let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
+        let asked = dir.path().join("asked");
+        let pkexec = fake_pkexec(dir.path(), &format!("touch {}; exit 126", asked.display()));
+        let service = Some(Service { unit: "agentmux.service".into(), comes_back: true });
+        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10), service));
+        assert!(!asked.exists(), "no password is asked for");
+        let error = result_error(&up).unwrap();
+        let steps = ["systemctl --user stop agentmux.service", "sudo apt install", "systemctl --user start agentmux.service"].map(|s| error.find(s));
+        assert!(steps.iter().all(Option::is_some) && steps.is_sorted(), "{error}");
+        // Where systemd can't be reached the waiter's own failure names the same steps, so the reason tells the two apart.
+        assert!(error.contains("before the new version is installed"), "{error}");
+    }
+
+    /// systemd ends every process of a service with its main one, the waiter included.
+    #[test]
+    fn from_a_service_the_waiter_runs_in_a_scope_of_its_own() {
+        let (dir, installer, data, bin) = layout("AgentMux_0.60.2_amd64.deb");
+        let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
+        let command = |service: Option<&Service>| {
+            let cmd = waiter(Path::new("/usr/bin/pkexec"), &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 41, service);
+            (cmd.get_program().to_owned(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>())
+        };
+        let service = Service { unit: "agentmux.service".into(), comes_back: false };
+        let (program, args) = command(Some(&service));
+        assert_eq!(program, "systemd-run");
+        assert!(args.contains(&"--scope".to_string()) && args.last().unwrap() == "agentmux.service", "{args:?}");
+        assert_eq!(command(None).0, "/bin/sh");
+    }
+
+    /// `systemctl` stands in: it says `state` of the unit until it is asked to start it, and what it was asked to do.
+    fn after_the_install(state: &str, start_works: bool) -> (String, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let (start, marker) = start_script(dir.path());
+        let pkexec = fake_pkexec(dir.path(), "echo READY; exit 0");
+        let (asked, now) = (dir.path().join("asked"), dir.path().join("state"));
+        std::fs::write(&now, state).unwrap();
+        let on_start = if start_works { format!("echo running > {}", now.display()) } else { "exit 5".into() };
+        let ctl = dir.path().join("systemctl");
+        std::fs::write(&ctl, format!("#!/bin/sh\nif [ \"$2\" = show ]; then cat {}; else echo \"$2 $3\" >> {}; {on_start}; fi\n", now.display(), asked.display())).unwrap();
+        std::fs::set_permissions(&ctl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let file = |name: &str| dir.path().join(name);
+        let mut waiter = std::process::Command::new("/bin/sh");
+        waiter.arg("-c").arg(WAITER).arg("waiter").arg(&pkexec).arg("helper").arg("file").args(["0.60.2", "999999"]);
+        waiter.args([file("out"), file("err"), file("result"), start]).arg("agentmux.service");
+        waiter.env("PATH", format!("{}:{}", dir.path().display(), std::env::var("PATH").unwrap()));
+        assert!(waiter.status().unwrap().success());
+        (std::fs::read_to_string(&asked).unwrap_or_default(), marker.exists())
+    }
+
+    #[test]
+    fn after_the_install_agentmux_runs_once_and_under_its_service_where_that_can_be() {
+        assert_eq!(after_the_install("dead", true), ("start agentmux.service\n".into(), false));
+        assert_eq!(after_the_install("exited", true), ("restart agentmux.service\n".into(), false), "RemainAfterExit: `start` would do nothing");
+        assert_eq!(after_the_install("dead", false), ("start agentmux.service\n".into(), true), "a unit of systemd-run is gone with its program");
+        assert_eq!(after_the_install("running", true), (String::new(), true), "a terminal's service still runs, without AgentMux");
+    }
+
+    #[test]
     fn a_dismissed_prompt_installs_nothing_and_says_nothing() {
         let (dir, installer, data, bin) = layout("AgentMux_0.60.2_amd64.deb");
         let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
         let pkexec = fake_pkexec(dir.path(), "exit 126");
-        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10)));
+        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10), None));
         assert_eq!(result_error(&up), None, "the user said no: not an error");
     }
 
@@ -567,11 +698,11 @@ mod tests {
         let (dir, installer, data, bin) = layout("AgentMux_0.60.2_amd64.deb");
         let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
         let pkexec = fake_pkexec(dir.path(), "exit 127");
-        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10)));
+        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10), None));
         let error = result_error(&up).unwrap();
         assert!(error.contains(&format!("sudo apt install {}", installer.display())), "{error}");
         // No pkexec at all says the same.
-        assert!(!authorize_with(&dir.path().join("none"), &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10)));
+        assert!(!authorize_with(&dir.path().join("none"), &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10), None));
         assert!(result_error(&up).unwrap().contains("no pkexec"));
     }
 
@@ -580,7 +711,7 @@ mod tests {
         let (dir, installer, data, bin) = layout("AgentMux_0.60.2_amd64.deb");
         let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
         let pkexec = fake_pkexec(dir.path(), "echo 'agentmux-install-update: the file doesn'\\''t match the checksum GitHub lists for it' >&2; exit 1");
-        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10)));
+        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_secs(10), None));
         assert_eq!(result_error(&up).as_deref(), Some("the file doesn't match the checksum GitHub lists for it"));
     }
 
@@ -590,7 +721,7 @@ mod tests {
         let up = check(&installer, SHA, "0.60.2", &bin, &data, &bin).unwrap();
         let pkexec = fake_pkexec(dir.path(), "exec sleep 30");
         let started = std::time::Instant::now();
-        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_millis(600)));
+        assert!(!authorize_with(&pkexec, &bin.join(HELPER_NAME), &no_start(dir.path()), &up, 1, Duration::from_millis(600), None));
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(result_error(&up), None);
     }

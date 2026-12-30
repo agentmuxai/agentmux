@@ -451,7 +451,7 @@ pub(super) fn file_mtime(path: &Path) -> std::time::SystemTime {
 /// protects. Returns `None` (giving up on watching rather than risking that)
 /// if `path` isn't under the home directory, or if no such ancestor exists.
 pub(super) fn nearest_existing_ancestor(path: &Path) -> Option<PathBuf> {
-    let floor = dirs::home_dir()?;
+    let floor = agentmux_common::home::dir()?;
     // Judged before `exists()` runs, so a protected folder is never even stat'ed.
     path.ancestors()
         .skip(1)
@@ -475,7 +475,7 @@ pub(super) fn watch_dir_for_missing(config_dir: &Path) -> Option<PathBuf> {
 /// Whether `dir` may be created and then watched recursively: strictly inside the user's home, and
 /// not one of the folders macOS asks the person about.
 pub(super) fn safe_to_create_and_watch(dir: &Path) -> bool {
-    dirs::home_dir().is_some_and(|home| dir.starts_with(&home) && dir != home.as_path())
+    agentmux_common::home::dir().is_some_and(|home| dir.starts_with(&home) && dir != home.as_path())
         && agentmux_common::macos_protected::protected_place(dir).is_none()
 }
 
@@ -566,7 +566,7 @@ pub(super) use agentmux_common::time::now_ms_u64 as now_millis;
 /// reality for an agent with an explicit per-account auth dir —
 /// prefer `resolve_claude_config_dir` when the block's meta is available.
 pub fn derive_claude_config_dir(agent_id: &str) -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
+    let home = agentmux_common::home::dir()?;
     let config_dir = home
         .join(".config")
         .join(format!("claude-{}", agent_id.to_lowercase()));
@@ -610,6 +610,19 @@ pub fn resolve_claude_config_dir(
     bound_dir: Option<PathBuf>,
 ) -> Option<PathBuf> {
     resolve_claude_config_dir_with(meta, agent_id, bound_dir, crate::identity::foreign_dir::is_foreign_to_this_channel)
+}
+
+/// The config dir the pane `block_id`'s Claude runs in: the private one of an agent with its own model server, else
+/// [`resolve_claude_config_dir`]'s answer.
+pub fn resolve_run_config_dir(
+    mstore: &crate::backend::storage::store::Store,
+    block_id: &str,
+    meta: &crate::backend::obj::MetaMapType,
+    agent_id: &str,
+    bound_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    crate::backend::spawn_env::endpoint::private_config_dir_of_block(mstore, block_id, meta)
+        .or_else(|| resolve_claude_config_dir(meta, agent_id, bound_dir))
 }
 
 /// [`resolve_claude_config_dir`] with the "another channel's dir" test given (the process's own

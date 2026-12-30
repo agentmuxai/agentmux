@@ -125,11 +125,11 @@ impl Env {
             docker_host: var("DOCKER_HOST").map(|v| v.to_string_lossy().trim().to_string()).filter(|v| !v.is_empty()),
             tls_verify: var("DOCKER_TLS_VERIFY").is_some(),
             xdg_runtime_dir: var("XDG_RUNTIME_DIR").map(PathBuf::from).filter(|p| p.is_absolute()),
-            home: dirs::home_dir(),
+            home: agentmux_common::home::dir(),
             cert_dir: var("DOCKER_CERT_PATH")
                 .or_else(|| var("DOCKER_CONFIG"))
                 .map(PathBuf::from)
-                .or_else(|| dirs::home_dir().map(|h| h.join(".docker"))),
+                .or_else(|| agentmux_common::home::dir().map(|h| h.join(".docker"))),
             os: if cfg!(windows) {
                 Os::Windows
             } else if cfg!(target_os = "macos") {
@@ -589,8 +589,15 @@ impl ContainerRuntimeHandle {
         }
     }
 
+    /// Test-only: a handle on the daemon at `url`, a stand-in that another crate's test listens on.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test_daemon(url: &str) -> Self {
+        let docker = bollard::Docker::connect_with_http(url, 30, bollard::API_DEFAULT_VERSION).expect("a client for the test daemon");
+        Self::connected_for_test(ContainerManager::with_docker(docker, None))
+    }
+
     /// Test-only: a handle that already holds `mgr`.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn connected_for_test(mgr: ContainerManager) -> Self {
         Self {
             slot: tokio::sync::RwLock::new(RuntimeSlot::Connected(mgr)),

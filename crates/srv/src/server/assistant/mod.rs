@@ -27,7 +27,11 @@ mod memory_read;
 mod outbound_scan;
 mod public_mark;
 mod pull;
+mod released;
 mod roster;
+#[cfg(test)]
+mod answer_tests;
+pub(crate) use write::{answered, holds_task};
 mod write;
 #[cfg(test)]
 mod tests;

@@ -13,6 +13,8 @@ import { AgentHeldPane, HELD_META_KEY } from "./components/AgentHeldPane";
 import { AgentPicker } from "./components/AgentPicker";
 import { AgentHistoryTabView } from "./history/AgentHistoryTabView";
 import { HISTORY_TAB_FOR_META_KEY } from "./open-history-tab";
+import { paneLoad } from "./unavailable/keyring-wait";
+import { claimForBlock } from "@/util/pane-claim";
 
 /**
  * Content half of the agent pane — becomes `AgentViewModel.viewComponent`.
@@ -30,8 +32,9 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
     const agentId = () => block()?.meta?.["agentId"];
     // A remote pane (another computer's agent) says so before anything below it mounts, so none of the
     // pane's calls for its agent are sent (remote-pane-guard.ts).
+    const markIsMine = claimForBlock("remote-mark", model.blockId);
     createRenderEffect(() => markRemotePane(model.blockId, remoteTargetOf(block()?.meta) != null));
-    onCleanup(() => markRemotePane(model.blockId, false));
+    onCleanup(() => markIsMine() && markRemotePane(model.blockId, false));
     // A block opened as a read-only history reader (openOrFocusHistoryTab)
     // — takes priority over the live/picker gate below, and never toggles
     // back: closing this reading posture is closing the tab, not swapping
@@ -71,12 +74,17 @@ export const AgentBlockContent = ({ model }: { model: AgentViewModel }): JSX.Ele
                                 <Show
                                     when={moved()?.handover}
                                     fallback={
-                                        <AgentPresentationView
-                                            model={model}
-                                            agentId={agentId()}
-                                            agentDefinitions={agentDefinitions}
-                                            progressBarMount={model.progressBarMount}
-                                        />
+                                        // Loaded anew after a wait for the keyring (keyring-wait.ts).
+                                        <Show when={paneLoad(model.blockId)} keyed>
+                                            {(_load) => (
+                                                <AgentPresentationView
+                                                    model={model}
+                                                    agentId={agentId()}
+                                                    agentDefinitions={agentDefinitions}
+                                                    progressBarMount={model.progressBarMount}
+                                                />
+                                            )}
+                                        </Show>
                                     }
                                 >
                                     {(handover) => <AgentMovedPane blockId={model.blockId} agentId={moved()?.agent_id ?? ""} name={moved()?.name ?? ""} handover={handover()} />}

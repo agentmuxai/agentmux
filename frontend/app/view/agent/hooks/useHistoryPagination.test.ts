@@ -44,6 +44,7 @@ const makeMockModel = (): AgentPaneModel & {
     const docEvents: any[] = [];
     const m: any = {
         blockId: "blk-1",
+        document: () => [],
         disposed: false,
         dispatchPane: (cmd: any) => {
             paneEvents.push(cmd);
@@ -76,7 +77,7 @@ afterEach(() => {
 });
 
 describe("useHistoryPagination — Option E agent-anchored snapshot read", () => {
-    it("reads from agent:session:read when definitionId is set and restores nodes", async () => {
+    it("reads from agent:session:read when definitionId is set, and draws none of a v1 snapshot's rows", async () => {
         const snapshot = {
             schemaVersion: 1,
             savedAt: "2026-05-23T00:00:00Z",
@@ -92,6 +93,7 @@ describe("useHistoryPagination — Option E agent-anchored snapshot read", () =>
             modts: Date.now() - 3_600_000, // 1h ago
         });
 
+        vi.mocked(RpcApi.BlockfileLineCountCommand).mockResolvedValue({ count: 0 });
         const model = makeMockModel();
 
         createRoot((d) => {
@@ -120,11 +122,9 @@ describe("useHistoryPagination — Option E agent-anchored snapshot read", () =>
         // when the agent-zone read succeeded.
         expect(RpcApi.BlockfileReadStateCommand).not.toHaveBeenCalled();
 
-        // HistoryRestored dispatched with snapshot nodes.
-        const restored = model.docEvents.find((e) => e.type === "HistoryRestored");
-        expect(restored).toBeTruthy();
-        expect(restored.nodes).toEqual(snapshot.nodes);
-        expect(restored.fromSnapshot).toBe(true);
+        // The transcript is read instead of the rows the snapshot embeds.
+        expect(RpcApi.BlockfileLineCountCommand).toHaveBeenCalled();
+        expect(model.docEvents.find((e) => e.type === "HistoryRestored")).toBeFalsy();
 
         // InitReady fired.
         expect(model.paneEvents.some((e) => e.type === "InitReady")).toBe(true);
@@ -428,14 +428,15 @@ describe("useHistoryPagination — restore only the live feed's turns (SPEC_AGEN
         const text = (content: string) => JSON.stringify({ type: "text", content });
         vi.mocked(RpcApi.BlockfileReadRangeCommand)
             .mockResolvedValueOnce({ lines: [text("NEW-1"), text("NEW-2")], total: HWM, offset: HWM - 2 })
-            .mockResolvedValueOnce({ lines: [text("OLD-1"), text("OLD-2")], total: HWM, offset: HWM - 2 - OLDER_PAGE_LINES });
+            .mockResolvedValueOnce({ lines: ['{"type":"user","message":{"content":"OLD-1"}}', text("OLD-2")], total: HWM, offset: HWM - 2 - OLDER_PAGE_LINES });
         const { model, hook } = mount(() => 7);
         await flush();
         await hook().loadOlder();
         const restored = model.docEvents.find((e) => e.type === "HistoryRestored").nodes.map((n: any) => n.id);
         const older = model.docEvents.find((e) => e.type === "HistoryLoaded").nodes.map((n: any) => n.id);
         expect(restored).toEqual([`node_L${HWM - 2}_0`]);
-        expect(older[0]).toBe(`node_L${HWM - 2 - OLDER_PAGE_LINES}_0`);
+        // The page starts at a turn's start, as a scroll up does.
+        expect(older[0]).toMatch(new RegExp(`_L${HWM - 2 - OLDER_PAGE_LINES}_\\d+$`));
         expect(older.filter((id: string) => restored.includes(id))).toEqual([]);
     });
 

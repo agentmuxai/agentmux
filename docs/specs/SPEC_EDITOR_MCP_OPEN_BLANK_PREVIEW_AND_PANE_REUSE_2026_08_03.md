@@ -3,7 +3,7 @@
 **Status:** active — Part 2 pane reuse shipped (PR #2404) and Part 1 dead-meta cleanup shipped (PR #2403); Part 1's blank-preview root-cause fix remains open pending a live repro. Verified 2026-08-10.
 **Author:** AgentY
 **Date:** 2026-08-03
-**Related:** [`docs/analysis/ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md`](../analysis/ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md) (the original
+**Related:** `ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md` (the original
 "Bug 3" analysis this plan's Part 1 re-investigates), `agentmux-srv/src/server/app_api/mod.rs`
 (`find_agent_block`, `resolve_tab_id` — the exact precedent Part 2's design
 mirrors), `agentmux-srv/src/backend/editor_file_watcher.rs` (the WPS
@@ -33,7 +33,7 @@ a new pane.
 
 ## What's already known (verified, not assumed)
 
-An existing analysis, [`docs/analysis/ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md`](../analysis/ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md)
+An existing analysis, `ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md`
 ("Bug 3"), described this exact symptom on 2026-06-20 and was marked
 "Analysis only — no code changed" at the time. A background investigation
 for this plan found that its root cause **was in fact fixed**, in commit
@@ -405,4 +405,4 @@ assumed correct from the finding alone:
 | `frontend/app/store/wps-events.ts` | New `EditorOpenFileRequest` entry |
 | [`frontend/app/view/editor/editor-model.ts:214-221`](../../frontend/app/view/editor/editor-model.ts) | New twin WPS subscription calling `this.openFile(path)`, alongside the existing `EditorFileChanged` one |
 | `agentmux-srv/src/server/app_api/agent_open.rs:84` | Precedent this design's reuse-detection directly mirrors |
-| [`docs/analysis/ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md`](../analysis/ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md) | Part 1's starting point — re-investigated, its Bug 3 fix confirmed already shipped (commit `5c6bc11af`), current symptom's cause still open pending live repro |
+| `ANALYSIS_EDITOR_MD_BUGS_2026_06_20.md` | Part 1's starting point — re-investigated, its Bug 3 fix confirmed already shipped (commit `5c6bc11af`), current symptom's cause still open pending live repro |

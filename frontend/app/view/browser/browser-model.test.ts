@@ -127,6 +127,24 @@ function makeVMWithNavStateHandler() {
     return { vm, navStateHandler };
 }
 
+describe("BrowserViewModel downloads", () => {
+    it("turns its running downloads to interrupted when its page closes", () => {
+        const vm = new BrowserViewModel(fakeCtx());
+        const handler = capturedHandler("pane-download-update");
+        handler({
+            block_id: "test-block-id",
+            download_id: 7,
+            name: "report.pdf",
+            state: "running",
+            received: 1,
+            total: 10,
+        });
+        expect(vm.downloadsAtom().map((r) => r.state)).toEqual(["running"]);
+        vm.setPageLive(false);
+        expect(vm.downloadsAtom().map((r) => r.state)).toEqual(["interrupted"]);
+    });
+});
+
 describe("BrowserViewModel lifecycle gating", () => {
     beforeEach(() => {
         vi.clearAllMocks();

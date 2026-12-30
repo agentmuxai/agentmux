@@ -55,7 +55,7 @@ export interface UseTurnLifecycleOptions {
 }
 
 interface UseTurnLifecycleResult {
-    finalizeTurn: (stats: SessionStats | null) => void;
+    finalizeTurn: (stats: SessionStats | null, failed?: boolean) => void;
 }
 
 /** What the timers and effects share: the options, the phase accessor, and the two pending timer handles. */
@@ -167,7 +167,7 @@ function pushInterruptedRow(opts: UseTurnLifecycleOptions): void {
  * by user" row to the document so the user has durable
  * confirmation that the stop landed.
  */
-function finalizeTurn(c: LifecycleState, stats: SessionStats | null): void {
+function finalizeTurn(c: LifecycleState, stats: SessionStats | null, failed?: boolean): void {
     c.opts.flushParserPending();
     recordTurnUsage(c.opts, stats);
     // Detect user-initiated stop via the reducer's turn phase.
@@ -179,7 +179,7 @@ function finalizeTurn(c: LifecycleState, stats: SessionStats | null): void {
     // in one shot: merges live tokens into stats, clears
     // tool/tokens, and transitions the phase to Done.
     const wasStopping = isStopping(c.getTurnPhase());
-    c.opts.model.dispatchPane({ type: "TurnEnd", stats });
+    c.opts.model.dispatchPane({ type: "TurnEnd", stats, ...(failed ? { failed: true } : {}) });
     if (wasStopping) pushInterruptedRow(c.opts);
 }
 
@@ -472,5 +472,5 @@ export function useTurnLifecycle(opts: UseTurnLifecycleOptions): UseTurnLifecycl
     watchSubmitAck(c);
     startWatchdog(opts);
     watchVisibility(opts);
-    return { finalizeTurn: (stats) => finalizeTurn(c, stats) };
+    return { finalizeTurn: (stats, failed) => finalizeTurn(c, stats, failed) };
 }

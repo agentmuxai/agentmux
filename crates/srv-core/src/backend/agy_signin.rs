@@ -9,7 +9,8 @@
 //!    when not.
 //! 2. Google Cloud's Application Default Credentials on this machine, with a project AgentMux can read from gcloud's own
 //!    configuration: the launch gets the variables agy needs for that route (`cloud_env`) from AgentMux, never from the
-//!    person's environment list. Only that those credentials exist is checked, never what is in them.
+//!    person's environment list. Picking the route checks only that those credentials exist; the address their file names, if
+//!    it names one, is read for the account chip (`run_identity`), and nothing else of the file.
 //! 3. Neither: the sign-in panel (`agy acp --login`), and the agent starts once it succeeds.
 //!
 //! A person who chose a route by hand (a Gemini API key, `AGY_ADC_AUTH`, or `GOOGLE_CLOUD_PROJECT` in the agent's environment)
@@ -34,6 +35,14 @@ pub fn has_own_account(env: &HashMap<String, String>) -> bool {
 
 /// The file agy keeps an account's sign-in in, inside the account's folder (with [`FILE_STORAGE_VAR`] set).
 const TOKEN_FILE: [&str; 2] = ["antigravity-cli", "antigravity-oauth-token"];
+
+/// When agy last wrote the sign-in in an account's folder, and how long that file is. A rejected sign-in's file is still
+/// there, so only a different answer shows that a reconnect wrote a new one. `None` when the folder holds none.
+pub fn sign_in_stamp(dir: &Path) -> Option<String> {
+    let file = std::fs::metadata(dir.join(TOKEN_FILE[0]).join(TOKEN_FILE[1])).ok()?;
+    let written = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(format!("{}:{}", written.as_nanos(), file.len()))
+}
 
 /// An agy agent whose account folder (`AGENTMUX_AGY_HOME`) holds a sign-in runs on it: the launch sets [`FILE_STORAGE_VAR`] (the
 /// sign-in wrote its token to a file because it was made with the switch, and agy reads that file only with it) so
@@ -93,7 +102,7 @@ pub fn signed_in_address(env: &HashMap<String, String>) -> Option<String> {
     if has_own_account(env) {
         return account_email(Path::new(env.get(ACCOUNT_DIR_VAR)?.trim()));
     }
-    account_email(&dirs::home_dir()?.join(".gemini"))
+    account_email(&agentmux_common::home::dir()?.join(".gemini"))
 }
 
 /// How long `agy usage` may take to answer.
@@ -150,14 +159,14 @@ pub struct Gcloud {
 }
 
 /// gcloud's configuration folder: `CLOUDSDK_CONFIG`, else `%APPDATA%\gcloud` on Windows and `~/.config/gcloud` elsewhere.
-fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+pub(crate) fn config_dir(var: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     if let Some(dir) = var("CLOUDSDK_CONFIG") {
         return Some(PathBuf::from(dir));
     }
     if cfg!(windows) {
         var("APPDATA").map(|a| PathBuf::from(a).join("gcloud"))
     } else {
-        dirs::home_dir().map(|h| h.join(".config").join("gcloud"))
+        agentmux_common::home::dir().map(|h| h.join(".config").join("gcloud"))
     }
 }
 
@@ -267,6 +276,19 @@ mod tests {
 
     fn env(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn the_sign_in_stamp_changes_only_when_the_file_is_written_again() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(sign_in_stamp(dir.path()), None, "no sign-in yet");
+        std::fs::create_dir_all(dir.path().join(TOKEN_FILE[0])).unwrap();
+        let token = dir.path().join(TOKEN_FILE[0]).join(TOKEN_FILE[1]);
+        std::fs::write(&token, "old").unwrap();
+        let old = sign_in_stamp(dir.path()).expect("a sign-in");
+        assert_eq!(sign_in_stamp(dir.path()).as_deref(), Some(old.as_str()), "read again, unchanged");
+        std::fs::write(&token, "a new one").unwrap();
+        assert_ne!(sign_in_stamp(dir.path()), Some(old));
     }
 
     fn gcloud_folder(active: Option<&str>, config: &str, config_text: &str, adc: bool) -> tempfile::TempDir {

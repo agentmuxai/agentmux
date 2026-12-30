@@ -12,7 +12,7 @@ import { clearLaunchBlocked } from "./launch-blocked";
  *  respawn it onto a new credential), then read its runtime status. Shared
  *  by the launch flow's Phase 3 and the pane's post-login restart.
  *  `termSize` seeds the PTY so the CLI wraps at the pane's width from its
- *  first byte (AGENT_PANE_PTY_RESIZE_RACE_2026_06_16.md). Throws what the
+ *  first byte (AGENT_PANE_PTY_RESIZE_RACE_2026_06_16). Throws what the
  *  RPCs throw. */
 export async function registerController(
     blockId: string,

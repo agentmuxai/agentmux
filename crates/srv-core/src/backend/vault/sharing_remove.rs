@@ -12,8 +12,6 @@
 //!
 //! Nothing is sent from here: the other members learn of the removal, and get the new key, in their next round.
 
-use std::collections::BTreeMap;
-
 use rusqlite::Connection;
 
 use super::seal::Key;
@@ -22,7 +20,7 @@ use crate::backend::storage::store::Store;
 use crate::backend::user_sync::members::{Change, Kind};
 use crate::backend::user_sync::ops::{self, Ctx, OpError};
 use crate::backend::user_sync::within::{within_keyed, Identity};
-use crate::backend::user_sync::{chain_store, log};
+use crate::backend::user_sync::{chain_store, log, reseal};
 
 /// A machine that is in a shared Vault: its install id and what it calls itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +55,15 @@ pub fn machines(conn: &Connection, collection: &str) -> Vec<Machine> {
     state.members.values().filter(|m| m.kind == Kind::Machine).map(|m| Machine { id: m.id.clone(), name: clean_label(&m.sealed_label) }).collect()
 }
 
+/// The machine that made the shared Vault `collection`, whether or not it is still in it.
+pub fn maker(conn: &Connection, collection: &str) -> Option<String> {
+    let chain = chain_store::load(conn, collection).ok()??;
+    match &chain.entries.first()?.change {
+        Change::Found { member, .. } => Some(member.id.clone()),
+        _ => None,
+    }
+}
+
 /// Whether this machine (`me`) was a member of the shared Vault `collection` and has been removed from it.
 pub fn was_removed(conn: &Connection, collection: &str, me: &str) -> bool {
     let Ok(Some(chain)) = chain_store::load(conn, collection) else { return false };
@@ -75,6 +82,10 @@ fn layer(e: OpError) -> ShareError {
     match e {
         OpError::NotActive => ShareError::NotActive,
         OpError::NoKey => ShareError::NoKey,
+        // Only `remove_again` is capped: a member can still be removed.
+        OpError::TooBig => ShareError::Layer(
+            "this Vault's list of machine changes is full, so that machine can't be taken out again: unpair it, then turn sharing for the Vault off and on again on the computer that made it".into(),
+        ),
         other => ShareError::Layer(format!("{other:?}")),
     }
 }
@@ -93,21 +104,41 @@ fn sign_removal(ctx: &mut Ctx, vault_id: &str, machine: &str) -> Result<(String,
     if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
         return Err(ShareError::Removed);
     }
-    let target = state.members.get(machine).filter(|m| m.kind == Kind::Machine).ok_or(ShareError::NoSuchMachine)?;
-    let name = clean_label(&target.sealed_label);
-    // Not while this machine is catching up with what the others hold of it, nor while an earlier removal is still being settled:
-    // the end named for each machine would be wrong, and the key made for the epoch might be replaced by another's.
-    if log::is_held(ctx.conn, &s.collection).map_err(db)? || !ops::may_seal(ctx, &s.collection) {
+    // One that only a change that lost had let in is taken out here on the person's word: offered to them again and not
+    // allowed, or one whose removal nobody signs again.
+    let chain = ctx.chains.get(&s.collection).ok_or(ShareError::NotShared)?;
+    let offered = chain.left_out(&s.collection).iter().any(|(m, by_a_member)| *by_a_member && m.id == machine);
+    let gone = !state.members.contains_key(machine) && (offered || reseal::to_decide(ctx.conn, &s.collection).iter().any(|m| m == machine));
+    let target = match state.members.get(machine) {
+        Some(member) => Some(member),
+        None if gone => ctx.chains.get(&s.collection).and_then(|c| c.subject_of(machine)),
+        None => None,
+    };
+    let name = clean_label(&target.filter(|m| m.kind == Kind::Machine).ok_or(ShareError::NoSuchMachine)?.sealed_label);
+    // Not while this machine is catching up with what the others hold of it: the end named for each machine would be wrong. A
+    // removal made apart that is still being settled doesn't block this one, which goes on from the chain and so settles it.
+    if log::is_held(ctx.conn, &s.collection).map_err(db)? {
         return Err(ShareError::Busy);
     }
-    // Each machine that remains, with the last record of it this machine holds: what the removal says each had written at the epoch it ends.
-    let held = log::vector(ctx.conn, &s.collection).map_err(db)?;
-    let mut ended: BTreeMap<String, u64> = state.members.values().filter(|m| m.kind == Kind::Machine && m.id != machine).map(|m| (m.id.clone(), held.get(&m.id).copied().unwrap_or(0))).collect();
-    // The machine removed too: what it wrote that this machine holds stays, and what it writes after is not taken in as a change.
-    ended.insert(machine.to_string(), held.get(machine).copied().unwrap_or(0));
-    ops::change(ctx, &s.collection, Change::Remove { id: machine.to_string(), ended }).map_err(layer)?;
-    let epoch = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).map_or(0, |st| st.epoch);
-    Ok((s.collection, name, epoch))
+    let signed = if gone {
+        ops::remove_again(ctx, &s.collection, machine)
+    } else {
+        ops::removal(ctx, &s.collection, machine).and_then(|change| ops::change(ctx, &s.collection, change).map(drop))
+    };
+    if let Err(e) = signed {
+        // A removal made apart can strike this one as it is signed: while that is open, it did not take.
+        let asks = ctx.chains.get(&s.collection).is_some_and(|chain| chain.verdict(&s.collection, ctx.me.id).asks());
+        return Err(if asks { ShareError::NotTaken } else { layer(e) });
+    }
+    if gone {
+        ctx.pending.retain(|p| !(p.collection == s.collection && p.subject.id == machine));
+    }
+    let now = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).ok_or(ShareError::NotShared)?;
+    // A removal made apart can strike this one: a machine is not said to be out while it is still listed.
+    if now.members.contains_key(machine) {
+        return Err(ShareError::NotTaken);
+    }
+    Ok((s.collection, name, now.epoch))
 }
 
 /// Removes the machine `machine` from the shared Vault `vault_id`, from this machine. Refused by an install that does not hold the
@@ -118,4 +149,28 @@ pub fn remove_machine(store: &Store, me: &Identity, key: &Key, vault_id: &str, m
     let rows = store.vault_list().map_err(|e| ShareError::Layer(e.to_string()))?;
     let held = rows.into_iter().filter(|r| r.vault_id == vault_id).map(|r| Held { id: r.id, label: r.label }).collect();
     Ok(Removed { collection, machine: machine.to_string(), name, epoch, held })
+}
+
+/// Keeps `machine` in the shared Vault `vault_id` after removing it did not go through and nobody can sign that removal
+/// again (`reseal::to_decide`): what was held back for it is shared, and the history says it was kept. Called for the
+/// person's own yes only. Refused for any other machine. The machine's name.
+pub fn keep_machine(store: &Store, me: &Identity, key: &Key, vault_id: &str, machine: &str, now_ms: i64) -> Result<String, ShareError> {
+    within_keyed(store, me, false, now_ms, Some(key.clone()), |ctx| {
+        if !ctx.active {
+            return Err(ShareError::NotActive);
+        }
+        let s = sharing::get(ctx.conn, vault_id).map_err(db)?.ok_or(ShareError::NotShared)?;
+        let state = ctx.chains.get(&s.collection).and_then(|c| c.state(&s.collection).ok()).ok_or(ShareError::NotShared)?;
+        if !state.members.get(ctx.me.id).is_some_and(|m| m.kind == Kind::Machine) {
+            return Err(ShareError::Removed);
+        }
+        let name = state.members.get(machine).map(|m| clean_label(&m.sealed_label)).ok_or(ShareError::NoSuchMachine)?;
+        reseal::keep(ctx, &s.collection, machine).map_err(|e| match e {
+            OpError::Bad => ShareError::Layer("there is nothing to decide about that machine".into()),
+            other => layer(other),
+        })?;
+        sharing::note_kept(ctx.conn, &s.collection, machine, ctx.now_ms).map_err(db)?;
+        Ok(name)
+    })
+    .map_err(ShareError::Layer)?
 }

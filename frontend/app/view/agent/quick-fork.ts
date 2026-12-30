@@ -29,6 +29,7 @@
  */
 
 import { errorDetail } from "@/app/notification/toast-debug";
+import { setNotificationAction } from "@/app/notification/usenotification";
 import { closeBlockInStack, getLayoutModelForStaticTab, openBlockInStack } from "@/layout/index";
 import { atoms, pushNotification, MOS } from "@/app/store/global";
 import { RpcApi } from "@/app/store/rpc-api";
@@ -47,6 +48,9 @@ import { Logger } from "@/util/logger";
 import type { AgentDefinition } from "@/app/store/rpc-api";
 import { setBlockMeta } from "@/app/store/block-meta";
 import { isContainerAgentType } from "@/util/runtime-kind";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { reasonText, withoutErrorCode } from "@/app/util/error-code";
+import { isKeyringLockedRefusal } from "./keyring-refusal";
 import { t } from "@/app/i18n/i18n";
 
 /** Block-meta key the non-Claude fallback banner (`ForkProviderFallbackBanner`,
@@ -54,6 +58,22 @@ import { t } from "@/app/i18n/i18n";
  *  provider couldn't carry conversation history forward — see
  *  `quickForkAgent`'s doc comment. */
 export const FORK_NO_HISTORY_FALLBACK_META_KEY = "quickfork:noHistoryFallback";
+
+/** Block-meta key of why a fork's pane lacks its parent's history, for the agent it names (`ForkProviderFallbackBanner`). */
+export const FORK_HISTORY_NOT_COPIED_META_KEY = "quickfork:historyNotCopied";
+
+/** Writes what `forkId`'s pane has to say about its fork (`ForkProviderFallbackBanner`); writes nothing when there is
+ *  nothing to say. `notCopied` is `copyForkHistory`'s answer. A failed write is logged. */
+export async function noteForkPane(blockId: string, forkId: string, notCopied: string | null, noHistoryFallback = false): Promise<void> {
+    const meta: Partial<MetaType> = {
+        ...(noHistoryFallback ? { [FORK_NO_HISTORY_FALLBACK_META_KEY]: true } : {}),
+        ...(notCopied ? { [FORK_HISTORY_NOT_COPIED_META_KEY]: { agentId: forkId, reason: notCopied } } : {}),
+    };
+    if (Object.keys(meta).length === 0) return;
+    await setBlockMeta(blockId, meta).catch((e: unknown) =>
+        Logger.warn("quick-fork", "failed to set the history note on the fork's pane", { error: String(e) }),
+    );
+}
 
 /**
  * The minimal slice of `AgentViewModel` this needs. A structural type
@@ -71,6 +91,8 @@ interface QuickForkModel {
     ) => Promise<boolean>;
     /** Set when the launch was held for the person's answer about a folder a container agent can write. */
     sharedFolder?: { hostName: string } | null;
+    /** Why the last launch did not start, when it can say. */
+    launchError?: string | null;
 }
 
 /**
@@ -80,8 +102,75 @@ interface QuickForkModel {
 function failedForkMessage(model: QuickForkModel, name: string): string {
     const held = model.sharedFolder;
     model.sharedFolder = null;
-    if (!held) return t("quickFork.launchFailed");
-    return t("quickFork.sharedFolder", { name });
+    const why = model.launchError;
+    model.launchError = null;
+    if (held) return t("quickFork.sharedFolder", { name });
+    return why || t("quickFork.launchFailed");
+}
+
+/** A fork srv would not make while the keyring is locked: said as it is, with the button that unlocks it. */
+function sayForkWaitsForKeyring(refusal: string): void {
+    const actionKey = "quick-fork-unlock-keyring";
+    const say = (message: string, unlock: boolean) =>
+        pushNotification({
+            ...(unlock
+                ? {
+                      id: actionKey,
+                      actions: [
+                          {
+                              label: t("muxbusDelivery.unlock"),
+                              actionKey,
+                              operatorOnly: "Only the person at this computer unlocks the keyring.",
+                          },
+                      ],
+                  }
+                : {}),
+            icon: "fa-triangle-exclamation",
+            title: t("quickFork.failed"),
+            message,
+            timestamp: new Date().toISOString(),
+            type: "error",
+            expiration: Date.now() + 8000,
+        });
+    setNotificationAction(actionKey, () => {
+        void unlockMuxBusKeyring().catch((e: any) => say(String(e?.message ?? e), false));
+    });
+    say(withoutErrorCode(refusal), true);
+}
+
+/** Why a fork failed on an error. A locked keyring's refusal is known by its code, and offers the unlock. */
+function sayForkFailed(e: unknown): void {
+    const why = e instanceof Error ? e.message : String(e);
+    if (isKeyringLockedRefusal(why)) {
+        sayForkWaitsForKeyring(why);
+        return;
+    }
+    pushNotification({
+        icon: "fa-triangle-exclamation",
+        title: t("quickFork.failed"),
+        message: why,
+        timestamp: new Date().toISOString(),
+        type: "error",
+        expiration: Date.now() + 8000,
+        debug: { code: "quick-fork", detail: errorDetail(e) },
+    });
+}
+
+/** The fork of a pane's agent. One that is to carry the pane's conversation says so before anything is made: srv makes
+ *  nothing when a locked keyring would leave its history behind. A pane that names no provider is taken to carry it. */
+async function forkPaneAgent(definitionId: string, meta: Record<string, unknown> | undefined, sessionId: string) {
+    const provider = resolveProviderAlias((meta?.["agentProvider"] as string) ?? "");
+    const carries = !!sessionId && (!provider || forkCarriesHistory(sessionId, provider));
+    return RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
+        source_id: definitionId,
+        branch_label: "",
+        ...(carries ? { carries_history: true } : {}),
+    });
+}
+
+/** Whether a fork that continues `sessionId` on `providerId` carries its source's history, which is copied into it. */
+export function forkCarriesHistory(sessionId: string, providerId: string): boolean {
+    return resolveForkSessionArgs({ continueSessionId: sessionId, forkSession: true }, providerId).appendForkFlag;
 }
 
 /**
@@ -90,13 +179,16 @@ function failedForkMessage(model: QuickForkModel, name: string): string {
  * `agent_session::fork_history`). Only when the launch continues the parent's
  * conversation (`resolveForkSessionArgs`: Claude, a real session); otherwise
  * the fork starts fresh and showing the parent's history would be wrong. The
- * server copies nothing unless the parent's history ends in `sessionId`.
- * A failure is logged and the fork launches anyway, as before, with an empty
- * pane. Forks only: a worker (the `Agents` `spawn` action) never comes here
- * ("Fork, spawn and worker" in `server/agent_handlers/mod.rs`).
+ * server copies nothing unless the parent's history ends in `sessionId`, or
+ * its record knows where that session ends.
+ * The fork launches either way. Returns why its pane is left without the
+ * history, as a person reads it, for the caller to say there
+ * ([`noteForkPane`]); null when nothing is missing. Forks only: a worker
+ * (the `Agents` `spawn` action) never comes here ("Fork, spawn and worker" in
+ * `server/agent_handlers/mod.rs`).
  */
-export async function copyForkHistory(forkId: string, sourceId: string, sessionId: string, providerId: string): Promise<void> {
-    if (!resolveForkSessionArgs({ continueSessionId: sessionId, forkSession: true }, providerId).appendForkFlag) return;
+export async function copyForkHistory(forkId: string, sourceId: string, sessionId: string, providerId: string): Promise<string | null> {
+    if (!forkCarriesHistory(sessionId, providerId)) return null;
     try {
         const result = await RpcApi.CopyForkHistoryCommand(TabRpcClient, {
             fork_id: forkId,
@@ -104,9 +196,12 @@ export async function copyForkHistory(forkId: string, sourceId: string, sessionI
             session_id: sessionId,
             provider: providerId,
         });
-        if (!result.copied) Logger.info("quick-fork", "fork starts without its parent's history", { forkId, reason: result.reason });
-    } catch (e: any) {
+        if (result.copied || result.reason === "fork_has_history") return null;
+        Logger.info("quick-fork", "fork starts without its parent's history", { forkId, reason: result.reason });
+        return t("forkHistory.noRecord");
+    } catch (e: unknown) {
         Logger.warn("quick-fork", "copying the parent's history failed", { forkId, error: String(e) });
+        return withoutErrorCode(reasonText(e).replace(/^copyforkhistory: /, ""));
     }
 }
 
@@ -219,10 +314,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
     };
 
     try {
-        const forkedDef = await RpcApi.ForkAgentDefinitionCommand(TabRpcClient, {
-            source_id: definitionId,
-            branch_label: "",
-        });
+        const forkedDef = await forkPaneAgent(definitionId, meta, sessionId);
 
         // Same resolution as launchAgentDefinition itself (agent-model.ts):
         // effective provider -> PROVIDERS lookup, with an alias fallback.
@@ -257,7 +349,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
 
         // Before the pane opens: it shows the parent's history from its
         // first render.
-        await copyForkHistory(forkedDef.id, definitionId, sessionId, provider?.id ?? canonicalForkProvider);
+        const notCopied = await copyForkHistory(forkedDef.id, definitionId, sessionId, provider?.id ?? canonicalForkProvider);
 
         // Create the new block as a tab of THIS pane. Null means the pane
         // closed while the RPCs above were in flight. Created already
@@ -273,6 +365,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
         });
         if (!newBlockId) return false;
 
+        model.launchError = null;
         const launched = await model.launchAgentDefinition(
             forkedDef,
             {
@@ -307,10 +400,8 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
                 type: "error",
                 expiration: Date.now() + 8000,
             });
-        } else if (showNoHistoryFallback) {
-            await setBlockMeta(newBlockId, { [FORK_NO_HISTORY_FALLBACK_META_KEY]: true }).catch((e: any) =>
-                Logger.warn("quick-fork", "failed to set no-history-fallback meta", { error: String(e) })
-            );
+        } else {
+            await noteForkPane(newBlockId, forkedDef.id, notCopied, showNoHistoryFallback);
         }
         return launched;
     } catch (e: any) {
@@ -325,15 +416,7 @@ export async function quickForkAgent(model: QuickForkModel): Promise<boolean> {
         // (e.g. ForkAgentDefinitionCommand itself failed, before any block
         // existed to clean up).
         await cleanupPushedBlock();
-        pushNotification({
-            icon: "fa-triangle-exclamation",
-            title: t("quickFork.failed"),
-            message: e instanceof Error ? e.message : String(e),
-            timestamp: new Date().toISOString(),
-            type: "error",
-            expiration: Date.now() + 8000,
-            debug: { code: "quick-fork", detail: errorDetail(e) },
-        });
+        sayForkFailed(e);
         return false;
     }
 }

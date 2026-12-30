@@ -48,7 +48,17 @@ pub(crate) fn html_escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
+impl crate::state::AppState {
+    /// `backend_close_window`'s `stays_running` for a window closing now.
+    pub(crate) fn stays_running_after_close(&self) -> bool {
+        self.host_state.lock().stays_running_after_close()
+    }
+}
+
 /// Tell the backend to close a window's workspace/tabs/shells.
+///
+/// `stays_running`: AgentMux goes on after this close (`HostState::stays_running_after_close`), so the backend
+/// keeps the last window's agents going. `false` for a row that never was a window on screen.
 ///
 /// Uses a raw TCP connection so no async runtime or extra crate is needed.
 /// Called from a background thread in `on_before_close` so the CEF UI thread
@@ -58,7 +68,7 @@ pub(crate) fn html_escape(s: &str) -> String {
 /// failure is logged via `tracing::error!` — still asynchronous from the
 /// caller's perspective (this whole function runs off the UI thread), but
 /// failures are no longer silently swallowed.
-pub(crate) fn backend_close_window(web_endpoint: &str, _instance_key: &str, window_id: &str) {
+pub(crate) fn backend_close_window(web_endpoint: &str, window_id: &str, stays_running: bool) {
     use std::io::Write;
 
     // Parse host:port from "http://127.0.0.1:PORT"
@@ -76,7 +86,7 @@ pub(crate) fn backend_close_window(web_endpoint: &str, _instance_key: &str, wind
     let body = serde_json::json!({
         "service": "window",
         "method": "CloseWindow",
-        "args": [window_id],
+        "args": [window_id, stays_running],
         "uicontext": null,
     }).to_string();
     // Auth via the X-AuthKey HEADER. The legacy `?authkey=` query param was
@@ -245,6 +255,13 @@ pub(crate) fn backend_widget_approval(
     post_as_host(web_endpoint, auth_key, ipc_token, "/api/v1/host/widget_approval", body)
         .map(|_| ())
         .map_err(|e| format!("srv refused the approval: {e}"))
+}
+
+/// Relay the person's answer about a pack to srv, as the host, for the same reason as a widget's.
+pub(crate) fn backend_pack_approval(web_endpoint: &str, auth_key: &str, ipc_token: &str, body: &serde_json::Value) -> Result<(), String> {
+    post_as_host(web_endpoint, auth_key, ipc_token, "/api/v1/host/pack_approval", body)
+        .map(|_| ())
+        .map_err(|e| format!("srv refused it: {e}"))
 }
 
 /// Relay one of the Vault pane's operations to srv, as the host: srv takes

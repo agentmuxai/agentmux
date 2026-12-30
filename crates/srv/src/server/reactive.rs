@@ -27,11 +27,26 @@ const LAN_ENVELOPE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 pub(super) use super::jekt_echo::{echo_jekt_to_sender, EchoTrust};
 use super::jekt_echo::{echo_jekt_to_sender_with_files, echo_trust_from_peer_body};
 use super::forward::{ForwardOutcome, ForwardPeer};
+use super::lan_retry::{self, Reach};
+
+/// The answer when `forwarded_req` may not be sent to `peer` at all.
+async fn refused_before_sending(state: &AppState, req: &InjectionRequest, forwarded_req: &InjectionRequest, peer: &ForwardPeer<'_>) -> Option<serde_json::Value> {
+    // The unproven label is server state (`#[serde(skip)]`), so a peer would tier the message from its
+    // text. It is never forwarded: the refusal is the answer, not another tier.
+    if forwarded_req.unproven {
+        return Some(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
+    }
+    if let Some(why) = lan_v2::refused_forward(forwarded_req) {
+        return Some(lan_v2::refusal(req, &why));
+    }
+    // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
+    super::lan_gate::forward_refusal(state, forwarded_req, peer.kind, peer.url, forwarded_req.files.is_some()).await
+}
 
 /// POSTs `forwarded_req` to a peer srv and echoes it to the sender if it lands: the one
 /// implementation every forwarding tier shares. As three copies, a tier that forgot the echo or
 /// passed `delivery_tier` wrong failed silently and differently from its siblings
-/// (`docs/reports/REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06.md` §4).
+/// (`REPORT_NETWORK_ARCHITECTURE_DRYNESS_AND_ROBUST_LAN_2026_09_06` §4).
 ///
 /// Delivered means `success: true` in the body, in every tier. The LAN tier used to accept a body
 /// that omitted `success`, which echoed a delivery confirmation for a message that may never have
@@ -43,16 +58,21 @@ pub(super) async fn forward_inject_to_peer(
     forwarded_req: &InjectionRequest,
     peer: ForwardPeer<'_>,
 ) -> ForwardOutcome {
-    // The unproven label is server state (`#[serde(skip)]`), so a peer would tier the message from its
-    // text. It is never forwarded: the refusal is the answer, not another tier.
-    if forwarded_req.unproven {
-        return ForwardOutcome::Refused(super::jekt_files::refused(req, "an unproven message cannot be forwarded to another AgentMux"));
+    forward_inject_reporting(state, req, forwarded_req, peer, &mut Reach::Known, None).await
+}
+
+/// [`forward_inject_to_peer`], also saying in `reach` what the attempt says about the peer (`lan_retry`).
+pub(super) async fn forward_inject_reporting(
+    state: &AppState,
+    req: &InjectionRequest,
+    forwarded_req: &InjectionRequest,
+    peer: ForwardPeer<'_>,
+    reach: &mut Reach,
+    theirs: Option<&str>,
+) -> ForwardOutcome {
+    if let Some(refusal) = refused_before_sending(state, req, forwarded_req, &peer).await {
+        return ForwardOutcome::Refused(refusal);
     }
-    if let Some(why) = lan_v2::refused_forward(forwarded_req) {
-        return ForwardOutcome::Refused(lan_v2::refusal(req, &why));
-    }
-    // This machine's own records decide whether it may send there at all (section 5.3 of the LAN gate), then a jekt with files carries them, after it (§4).
-    if let Some(refusal) = super::lan_gate::forward_refusal(state, req, peer.kind, peer.url, forwarded_req.files.is_some()).await { return ForwardOutcome::Refused(refusal); }
     let route = if forwarded_req.files.is_some() { "inject-files" } else { "inject" };
     let forward_url = format!("{}/agentmux/reactive/{route}", peer.url);
     let channel = peer.channel.unwrap_or("-");
@@ -90,9 +110,12 @@ pub(super) async fn forward_inject_to_peer(
                     channel,
                     "inject forward: 2xx with an unparseable body — not evicting"
                 );
+                *reach = Reach::MayHaveIt;
                 return ForwardOutcome::Inconclusive;
             };
-            if super::jekt_hold::peer_refused(&body) {
+            let body = person_send::as_read(body, theirs, forwarded_req);
+            // A `name@handle` message goes to one computer and no other, so whatever it answers is the sender's answer.
+            if super::jekt_hold::peer_refused(&body) || (req.target_agent.contains('@') && body["success"] != true) {
                 return ForwardOutcome::Refused(body);
             }
             if body.get("success").and_then(|v| v.as_bool()) != Some(true) {
@@ -128,10 +151,12 @@ pub(super) async fn forward_inject_to_peer(
                 channel,
                 "inject forward: non-success HTTP status — not evicting"
             );
+            *reach = lan_retry::reach_of_status(r.status());
             ForwardOutcome::Inconclusive
         }
         Err(e) => {
             tracing::warn!(target = %req.target_agent, error = %e, url = %forward_url, kind = peer.kind, channel, timed_out = e.is_timeout(), "inject forward: transport failure, candidate may be stale");
+            *reach = lan_retry::reach_of_error(&e);
             if e.is_timeout() { ForwardOutcome::NoAnswer } else { ForwardOutcome::Stale }
         }
     }
@@ -279,7 +304,7 @@ pub(crate) mod lan_signer;
 mod registration_flags;
 mod stopped_key;
 pub(crate) mod former_slug;
-mod lan_v2;
+mod lan_v2; pub(super) mod moved_sender; mod person_send;
 mod lan_v2_open; mod lan_v2_copy; mod lan_order; pub(crate) mod lan_outbox;
 use lan_v2_open::{made_here, open_envelope, take_receipt};
 pub(crate) mod lan_continuity; pub(crate) mod lan_handover;
@@ -492,7 +517,10 @@ pub(super) async fn handle_reactive_inject(
         "reactive inject request received"
     );
     let caller_uid = super::caller::attributed_uid(caller.as_deref());
-    Json(detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await)
+    let (target, answers) = (req.target_agent.clone(), req.in_reply_to.is_some());
+    let mut answer = detached::deliver_to_completion(&state, auth_via, &caller_uid, req).await;
+    super::factory_rules_notes::on_send(&state, &caller_uid, &target, answers, &mut answer);
+    Json(answer)
 }
 
 /// Deliver an inject — verify, try this instance, then forward
@@ -513,9 +541,24 @@ pub(crate) async fn deliver(
     if crate::backend::reactive::sanitize::is_assistant_address(&req.target_agent) {
         return super::assistant::reply_to_assistant(state, caller_uid, req).await;
     }
-    let mut replay = match admit(state, auth_via, caller_uid, &mut req).await {
+    let began_ms = agentmux_common::time::now_ms();
+    let mut answer = deliver_settled(state, auth_via, caller_uid, &mut req).await;
+    // Read after `settle_terms`: only a deadline it applied is one a held copy keeps.
+    super::jekt_terms::say_deadline(&mut answer, super::jekt_terms::own_deadline_s(&req, began_ms));
+    super::lan_gate::jekt::for_another_person(&req, &mut answer);
+    answer
+}
+
+/// [`deliver`] for a message to an agent: settles `req`'s terms as it goes.
+async fn deliver_settled(
+    state: &AppState,
+    auth_via: super::ReactiveAuthVia,
+    caller_uid: &str,
+    req: &mut InjectionRequest,
+) -> serde_json::Value {
+    let mut replay = match admit(state, auth_via, caller_uid, req).await {
         Ok(replay) => replay,
-        Err(answer) => return flow_notes::noted(state, &req, answer),
+        Err(answer) => return flow_notes::noted(state, req, answer),
     };
     if req.route_install.is_some() { return forward_tiers::to_install(state, auth_via, caller_uid, &req).await; } // a receipt srv made goes to the install it is for, never to an agent here of the sender's name
 
@@ -525,7 +568,8 @@ pub(crate) async fn deliver(
         replay.delivered();
         flow_notes::note_delivered(state, &req);
         echo_local_delivery(state, &req, &resp);
-        super::jekt_receipt_out::delivered(state, &req);
+        // A queued message's receipt goes when it is written (`jekt_queued`).
+        if !super::jekt_queued::is_waiting(&state.mstore, &resp.request_id) { super::jekt_receipt_out::delivered(state, &req); }
         return super::jekt_files::with_count(serde_json::to_value(&resp).unwrap_or_default(), &req);
     }
 
@@ -553,10 +597,17 @@ pub(crate) async fn deliver(
     // A message from another person's computer is answered here, never passed on: a forwarded copy would arrive without the fact of
     // whose it is (`PERSON`, the cap on its tier), and weaker for it.
     if is_not_found && req.person_other() {
-        return not_running_here(&resp.request_id, &req.target_agent);
+        return not_running_here(&resp.request_id, req.target_for_sender());
     }
 
-    if is_not_found && req.chat.is_none() { // a Chat message stays on this computer: a forwarded copy would be unproven
+    if let Some(answer) = Box::pin(person_send::route(state, auth_via, caller_uid, req, &resp)).await { return answer; }
+    if is_not_found && req.chat.is_some() {
+        // A Chat message stays on this computer (a forwarded copy would be unproven): an agent defined here gets it when it runs.
+        if let Some(held) = hold_for_absent_target(state, auth_via, &req, &resp, HoldReason::NotRunning, &mut replay).await {
+            return flow_notes::noted(state, &req, held);
+        }
+    } else if is_not_found {
+        replay.passed_on();
         if let Some(body) = super::lan_watch::during("forwarding", forward_tiers::Tiers::new(state, auth_via, caller_uid, &req, &resp).run(&mut replay)).await {
             return body;
         }
@@ -579,7 +630,7 @@ fn not_running_here(request_id: &str, target: &str) -> serde_json::Value {
 
 /// The answer to a copy of a message this machine delivered (or holds) already, which has no signature that holds: delivered is
 /// what the sender is told, because it was, and a sender told that stops sending it.
-fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
+pub(super) fn already_delivered(req: &InjectionRequest) -> serde_json::Value {
     serde_json::json!({
         "success": true,
         "duplicate": true,
@@ -611,11 +662,16 @@ async fn admit(
     verify_reagent_signature(req, now_unix_secs());
     super::lan_watch::during("sender signature check", verify_lan_signature(state, req)).await;
     super::lan_gate::jekt::late(state, auth_via, req).await?; // which install it came from, and whether this machine takes this of it
+    moved_sender::settle(state, auth_via, req);
     verify_cross_channel_signature(state, req);
     lan_v2::log_receipt(req);
     take_receipt(req, made_here(auth_via, caller_uid, req) && (req.route_install.is_some() || defined_here(&state.mstore, &req.target_agent).is_none()))?; // a Jekt v2 receipt is taken and never delivered; one this machine made, for a sender on a peer, goes on to it
     open_envelope(req)?; // a Jekt v2 envelope in the text is checked and unwrapped before anything else reads the text
-    let mut replay = replay::reserve(req, now_unix_secs());
+    // Both boxed, as the delivery future must not grow. A copy of a message already taken is answered, not delivered again; one whose
+    // first copy is still on its way waits for how that ends.
+    Box::pin(lan_v2_copy::answer_copy(req)).await?;
+    super::lan_gate::jekt::address_shared(state, req); // another person's message goes to the agent its share covers
+    let mut replay = super::lan_watch::during("the claim on the message", Box::pin(replay::reserve_in_turn(req))).await?;
     if replay.is_redelivery() { return Err(already_delivered(req)); } // a sender's own hold or outbox sent it again: answered as delivered, so it stops
     if let Some(answer) = super::quiet_remote::intercept(state, req, &mut replay).await { return Err(answer); } // a quiet note is answered, never delivered
     req.route_unsigned_target();
@@ -652,6 +708,8 @@ async fn admit(
     }
 
     if let Some(expired) = Box::pin(lan_order::take_turn(req, &mut replay)).await { return Err(*expired); } super::jekt_files::prepare(req).await;
+    // Another person's message may have waited since the gate passed it.
+    if let Err(refused) = super::lan_gate::jekt::still_stands(state, req) { super::jekt_files::settle(req, false); return Err(refused); }
     Ok(replay)
 }
 
@@ -685,10 +743,7 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
     let target = target.trim();
     let uid = match mstore.instance_get(target) {
         Ok(Some(row)) => row.id,
-        _ => match mstore.agents_matching_name(target) {
-            Ok(rows) if rows.len() == 1 => rows[0].id.clone(),
-            _ => return None,
-        },
+        _ => agent_named(mstore, target)?,
     };
     let slug = match mstore.agent_def_get(&uid) {
         Ok(Some(def)) if !def.slug.is_empty() => def.slug,
@@ -697,8 +752,23 @@ pub(super) fn defined_here(mstore: &crate::backend::storage::store::Store, targe
     Some((uid, slug))
 }
 
+/// The one agent `target` names: by id, display or instance name, else as delivery reads a name nothing is registered
+/// under: its route form as an id, whatever its case ("Noa-2" for noa-2), else as the route form of a current display
+/// name ("Tavi-2" for "Tavi #2"). `None` when no agent answers, or two do.
+fn agent_named(mstore: &crate::backend::storage::store::Store, target: &str) -> Option<String> {
+    let mut rows = mstore.agents_matching_name(target).ok()?;
+    if rows.is_empty() {
+        let route = crate::backend::reactive::sanitize::route_name(target)?.to_lowercase();
+        rows = mstore.agents_matching_name(&route).ok()?;
+        if rows.is_empty() {
+            return mstore.display_route_owner(&route).ok().flatten().map(|owner| owner.uid);
+        }
+    }
+    (rows.len() == 1).then(|| rows.remove(0).id)
+}
+
 /// Where a jekt goes when no tier found its target live
-/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md` §5-§6).
+/// (`PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02` §5-§6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AbsentRoute {
     /// Hold it on this instance (24 h) and deliver when the agent opens here.
@@ -770,6 +840,7 @@ pub(crate) use super::hold_reason::HoldReason;
 pub(in crate::server) use super::jekt_hold::hold_for_absent_target;
 use super::jekt_hold::{hold_applies, hold_before_delivery};
 
+mod cloud_month;
 mod cloud_tier;
 pub(in crate::server) use cloud_tier::{cloud_relay_verdict, try_cloud_relay, CloudVerdict};
 
@@ -944,11 +1015,11 @@ pub(super) struct UnregisterRequest {
 pub(super) async fn unregister_pane(state: &AppState, req: UnregisterRequest) -> Response {
     use crate::backend::reactive::handler::UnregisterOutcome;
 
-    // A detached agent's pane view unmounts and asks for this, though the agent stays and must stay reachable (and hold
-    // its name against an older pane of the same agent). The park is stored before the window is told: `close_pane`
-    // applies `BlockParked` to the store inside its dispatch, then tells the frontend.
-    if !req.explicit && super::app_api::agent_block::detached_and_not_stopped(&state.mstore, req.block_id.trim()) {
-        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent is detached and not stopped");
+    // An agent's pane view asks for this as it unmounts, though the agent may stay and must stay reachable (and hold its
+    // name against an older pane of the same agent): detached, or its pane closed. The × unmounts the view before
+    // `close_pane` parks the block, so a block the close will keep counts too.
+    if !req.explicit && super::app_api::agent_block::stays_without_its_view(state, req.block_id.trim()) {
+        tracing::info!(block_id = %req.block_id.trim(), agent_id = %req.agent_id, "reactive: unregister ignored: the agent stays without this view and is not stopped");
         return Json(json!({"success": true})).into_response();
     }
 
@@ -1364,12 +1435,22 @@ mod forward_inject_tests;
 #[path = "tests/reactive/lan_direct_tests.rs"]
 mod lan_direct_tests;
 
+/// A send just after the other computer's AgentMux restarted.
+#[cfg(test)]
+#[path = "tests/reactive/lan_retry_tests.rs"]
+mod lan_retry_tests;
+
 /// `deliver`'s forwarding tiers, end to end, against stub peers.
 #[cfg(test)]
 #[path = "tests/reactive/deliver_tiers_tests.rs"]
 mod deliver_tiers_tests;
 
-/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02.md §5-§6: the relay's lease
+/// Two copies of one message at the same time, and a first copy that fails.
+#[cfg(test)]
+#[path = "tests/reactive/one_delivery_tests.rs"]
+mod one_delivery_tests;
+
+/// PLAN_JEKT_LOCAL_FIRST_ROUTING_2026_10_02 §5-§6: the relay's lease
 /// answer as a route. Holding here is the default; only "another install
 /// runs it" or an answer the relay cannot give plainly sends it to the relay.
 #[cfg(test)]

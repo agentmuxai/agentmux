@@ -133,6 +133,26 @@ pub(super) fn name_taken(defs: &[AgentDefinition], name: &str) -> bool {
     defs.iter().any(|a| a.is_seeded == 0 && (a.name.eq_ignore_ascii_case(name) || a.branch_label.eq_ignore_ascii_case(name)))
 }
 
+/// Refuse a new agent's `name` when it would give it another user agent's folder or address (`Zed Bot`, `Zed-Bot` and
+/// `zed.bot` come to one). The other's stored folder counts too: a rename leaves it as it was.
+pub(super) fn refuse_too_close(defs: &[AgentDefinition], name: &str) -> Result<(), String> {
+    use agentmux_common::slug::{agent_route_name, path_slug};
+    let (route, folder) = (agent_route_name(name), path_slug(name));
+    let its_folder = format!("/agents/{folder}");
+    // A name with nothing to route by (another script, symbols) routes to a stand-in that all such names would share, which
+    // says nothing about two of them: their folders still do.
+    let routed = |n: &str| n.chars().any(|c| c.is_ascii_alphanumeric() || c == '_');
+    let same_route = |other: &str| routed(name) && routed(other) && agent_route_name(other).eq_ignore_ascii_case(&route);
+    let close = |other: &str| !other.trim().is_empty() && (same_route(other) || path_slug(other) == folder);
+    let other = defs.iter().filter(|a| a.is_seeded == 0).find(|a| {
+        close(&a.name) || close(&a.branch_label) || close(&a.slug) || a.working_directory.replace('\\', "/").trim_end_matches('/').to_lowercase().ends_with(&its_folder)
+    });
+    match other {
+        Some(a) => Err(format!("{name:?} is too close to the agent {:?}: the two would share a folder or an address. Pick a different name", a.name)),
+        None => Ok(()),
+    }
+}
+
 /// `name_taken`, or the store's own name resolution finds it (slug, name,
 /// a launched agent's instance name, or a slug an agent was renamed from):
 /// every name a fork could take is checked against both, automatic or typed
@@ -324,6 +344,10 @@ pub(crate) fn list_hidden_templates(state: &AppState) -> Result<Vec<AgentDefinit
 
 /// forkagentdefinition → a copy of the source definition under a branch label.
 pub(crate) fn fork_agent_definition(state: &AppState, cmd: CommandForkAgentDefinitionData) -> Result<AgentDefinition, String> {
+    // Before anything is made: a fork that is to carry history and could not be given it is not made.
+    if cmd.carries_history == Some(true) {
+        crate::backend::agent_session::fork_history::refuse_without_history_key()?;
+    }
     // An agent on a removed harness is copied onto an offered one (`template_switch`); any other fork keeps its provider.
     let fork = match cmd.provider.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(provider) => super::template_switch::switch_removed_harness(&state.mstore, &state.id_store, &state.identity_store, &cmd.source_id, provider)?,
@@ -420,6 +444,8 @@ pub(crate) fn copy_definition(
     // Source's EFFECTIVE provider, from the shared resolver
     // (#2594; same as the create-from-template clone site).
     let effective_provider = id_store.resolve_effective_provider_id(&source);
+    // Before anything is made: a route that can't be used refuses the fork. A worker is given its route by its caller.
+    let route = if as_fork { route_to_carry(mstore, &source, &effective_provider)? } else { None };
     let mut fork = copied_row(&source, effective_provider, fork_name, fork_slug, (as_fork, &label), now);
     mstore
         .agent_def_insert(&mut fork)
@@ -435,6 +461,10 @@ pub(crate) fn copy_definition(
         inherit_source_account_links(mstore, identity_store, &source, &fork);
     }
     copy_content_and_skills(mstore, &source, &fork, now)?;
+    if let Some(c) = route {
+        crate::backend::model_gateway::launch::set_choice(mstore, &fork.id, &fork.provider, &c.route, &c.model)
+            .map_err(|e| format!("forkagentdefinition: its model route could not be set: {e}"))?;
+    }
     mstore
         .agent_copy_bundles_and_skills(identity_store, &source.id, &fork.id, now)
         .map_err(|e| format!("forkagentdefinition bundles and skills: {e}"))?;
@@ -445,6 +475,22 @@ pub(crate) fn copy_definition(
             .map_err(|e| format!("forkagentdefinition connectors: {e}"))?;
     }
     Ok(fork)
+}
+
+/// The model route a fork takes from `source`, checked for `harness`. A fork stays where its source is: its copy of the
+/// conversation is never sent to the account's own sign-in instead, so a route that can't be used refuses the fork. A removed
+/// or replaced harness never ran on a route, so its agent has none to take.
+fn route_to_carry(mstore: &Store, source: &AgentDefinition, harness: &str) -> Result<Option<crate::backend::model_gateway::launch::Choice>, String> {
+    use crate::backend::providers::{retired_reason, superseded_by};
+    if retired_reason(harness).is_some() || superseded_by(harness).is_some() {
+        return Ok(None);
+    }
+    let saved = crate::backend::model_gateway::launch::saved_choice(mstore, &source.id)
+        .map_err(|e| format!("forkagentdefinition: {}'s saved model route can't be read ({e}). Pick a model for it, then fork it.", source.name))?;
+    let Some(choice) = saved else { return Ok(None) };
+    crate::backend::model_gateway::catalog::validate(harness, &choice.route, &choice.model)
+        .map_err(|e| format!("forkagentdefinition: {}'s model route can't be used: {e}. Pick another model for it, then fork it.", source.name))?;
+    Ok(Some(choice))
 }
 
 /// The new definition's name: the label it was given (checked against the reserved and taken names), or the next
@@ -525,6 +571,7 @@ fn copied_row(
         // over, even though other config like container image
         // and model vendor IS inherited).
         seat: None,
+        steward: None,
         conversation_visibility: crate::backend::storage::agents::default_conversation_visibility(),
     }
 }
@@ -536,7 +583,9 @@ fn copy_content_and_skills(mstore: &Store, source: &AgentDefinition, fork: &Agen
         .agent_content_get_all(&source.id)
         .map_err(|e| format!("forkagentdefinition content: {e}"))?;
     // A fork of a worker isn't its leader's worker (`agent_spawn::WORKER_OF_CONTENT`), nor made by the agent that made the source.
-    for c in source_contents.into_iter().filter(|c| !crate::server::app_api::agent_spawn::written_only_by_srv(&c.content_type)) {
+    // A template has no backdrop to hand down: the new agent follows its own border.
+    let kept = |content_type: &str| source.is_seeded == 0 || content_type != crate::backend::agent_backdrop::CONTENT_TYPE;
+    for c in source_contents.into_iter().filter(|c| !crate::server::app_api::agent_spawn::written_only_by_srv(&c.content_type) && kept(&c.content_type)) {
         let new_content = AgentContent {
             agent_id: fork.id.clone(),
             content_type: c.content_type,
@@ -589,6 +638,35 @@ mod tests {
     }
     use crate::backend::storage::bundles::Bundle;
     use crate::server::tests::test_state;
+
+    #[tokio::test]
+    async fn a_fork_that_is_to_carry_history_is_not_made_while_the_keyring_is_locked() {
+        use crate::identity::linux_keyring::fake;
+        let state = test_state();
+        let mut source = crate::backend::storage::agents::test_agent_def("src-1", "Source", "claude", "host", 0, "");
+        state.mstore.agent_def_insert(&mut source).unwrap();
+        let count = || state.mstore.agent_def_list().unwrap().len();
+        let fork = |carries: bool| {
+            fork_agent_definition(&state, CommandForkAgentDefinitionData {
+                source_id: "src-1".to_string(),
+                branch_label: String::new(),
+                provider: None,
+                carries_history: Some(carries),
+            })
+        };
+        let before = count();
+
+        fake::set_locked(true);
+        let refused = fork(true);
+        let after_the_refusal = count();
+        let with_no_history = fork(false);
+        fake::set_locked(false);
+
+        assert!(refused.is_err_and(|why| why.starts_with("KEYRING_LOCKED: ")));
+        assert_eq!(after_the_refusal, before, "nothing was made");
+        assert!(with_no_history.is_ok(), "a fork with no conversation to carry needs no key: {with_no_history:?}");
+        assert!(fork(true).is_ok(), "and after the unlock the other is made");
+    }
 
     fn seed_bundle(state: &AppState, id: &str, provider: &str) {
         let bundle = Bundle {
@@ -1241,6 +1319,33 @@ mod tests {
         let mut defs = lineage(&[("f2", "Loap #2")]);
         defs[1].branch_label = "Experiment".to_string();
         assert!(name_taken(&defs, "experiment"));
+    }
+
+    #[test]
+    fn a_name_that_comes_to_another_agents_folder_or_address_is_refused() {
+        let def = |id: &str, name: &str| crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 0, "");
+        let mut renamed = def("uid-renamed", "Quill");
+        renamed.working_directory = r"C:\Users\a\.agentmux\agents\old-name".to_string();
+        let mut template = def("uid-template", "Claude");
+        template.is_seeded = 1;
+        let defs = vec![def("uid-zed", "Zed Bot"), renamed, template];
+        for name in ["Zed-Bot", "zed bot", "zed.bot", "Old Name"] {
+            assert!(refuse_too_close(&defs, name).is_err(), "{name}");
+        }
+        for name in ["Zed Bot 2", "Zedbot", "Claude"] {
+            refuse_too_close(&defs, name).unwrap();
+        }
+    }
+
+    #[test]
+    fn names_with_nothing_to_route_by_refuse_each_other_only_for_a_shared_folder() {
+        let def = |id: &str, name: &str| crate::backend::storage::agents::test_agent_def(id, name, "claude", "host", 0, "");
+        let defs = vec![def("uid-cyrillic", "Анна"), def("uid-symbols", "✓✓")];
+        for name in ["Борис", "★", "Agent"] {
+            refuse_too_close(&defs, name).unwrap();
+        }
+        // Each symbol becomes a dash, so these two would have one folder.
+        assert!(refuse_too_close(&defs, "★★").is_err());
     }
 
     /// A slug an agent was renamed from is reserved (fork slug migration

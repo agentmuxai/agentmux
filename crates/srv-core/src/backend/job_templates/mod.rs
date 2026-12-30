@@ -30,6 +30,7 @@ use manifest::JobTemplateKind;
 pub use manifest::{JobTemplateManifest, RenderedBrief};
 use package::Package;
 
+use crate::backend::json_keep;
 use crate::backend::jobs::reporters::{Reporters, REPORTERS_FILE};
 use crate::backend::widget::packages as wp;
 use crate::backend::widget::signature::{self as sig, Pins, WidgetPublisherPin, WidgetSignatureInfo};
@@ -213,8 +214,13 @@ struct Found {
     package: Result<Package, String>,
 }
 
-fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
-    std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+/// What `path` holds, nothing when there is no such file; an error when it is there and can't be read, which is not the same.
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
@@ -244,6 +250,16 @@ struct Inner {
     approvals: BTreeMap<String, Approval>,
     pins: Pins,
     catalogs: Vec<catalog::Catalog>,
+    /// Those of the three files that could not be read, and why. What stands for them here is empty, so nothing is saved over
+    /// them; each use of the service tries them again ([`JobTemplates::lock`]).
+    unread: BTreeMap<&'static str, String>,
+}
+
+impl Inner {
+    fn unread_reason(&self, file: &str) -> Option<String> {
+        let error = self.unread.get(file)?;
+        Some(format!("AgentMux can't read {file} in its data folder ({error}). Try again; if the file is damaged, move it away first"))
+    }
 }
 
 static SERVICE: OnceLock<Arc<JobTemplates>> = OnceLock::new();
@@ -268,9 +284,43 @@ impl JobTemplates {
     pub fn new(templates_dir: PathBuf, data_dir: &Path, builtins: &'static [Builtin]) -> Self {
         let (approvals_path, pins_path, catalogs_path) =
             (data_dir.join(APPROVALS_FILE), data_dir.join(PUBLISHERS_FILE), data_dir.join(CATALOGS_FILE));
-        let inner = Inner { approvals: read_json(&approvals_path), pins: sig::read_pins(&pins_path), catalogs: read_json(&catalogs_path) };
+        let unread = [APPROVALS_FILE, PUBLISHERS_FILE, CATALOGS_FILE].map(|file| (file, String::new())).into();
         let reporters = Arc::new(Reporters::open(&data_dir.join(REPORTERS_FILE)));
-        Self { templates_dir, approvals_path, pins_path, catalogs_path, builtins, reporters, inner: Mutex::new(inner) }
+        let inner = Mutex::new(Inner { unread, ..Inner::default() });
+        let service = Self { templates_dir, approvals_path, pins_path, catalogs_path, builtins, reporters, inner };
+        for (file, error) in &service.lock().unread {
+            tracing::warn!(file, error, "job templates: a saved file can't be read; nothing is saved over it");
+        }
+        service
+    }
+
+    /// Reads the files that were not read yet.
+    fn read_unread(&self, inner: &mut Inner) {
+        for file in std::mem::take(&mut inner.unread).into_keys() {
+            let read = match file {
+                APPROVALS_FILE => read_json(&self.approvals_path).map(|approvals| inner.approvals = approvals),
+                CATALOGS_FILE => read_json(&self.catalogs_path).map(|catalogs| inner.catalogs = catalogs),
+                _ => match json_keep::unread_reason(&self.pins_path) {
+                    Some(e) => Err(e),
+                    None => {
+                        inner.pins = sig::read_pins(&self.pins_path);
+                        Ok(())
+                    }
+                },
+            };
+            if let Err(e) = read {
+                inner.unread.insert(file, e);
+            }
+        }
+    }
+
+    /// The saved state for a change to `files`: refused, with the reason, while one of them can't be read.
+    fn lock_to_change(&self, files: &[&str]) -> Result<std::sync::MutexGuard<'_, Inner>, String> {
+        let inner = self.lock();
+        match files.iter().find_map(|file| inner.unread_reason(file)) {
+            Some(why) => Err(format!("nothing was saved: {why}")),
+            None => Ok(inner),
+        }
     }
 
     pub fn reporters(&self) -> &Arc<Reporters> {
@@ -291,7 +341,11 @@ impl JobTemplates {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
-        self.inner.lock().unwrap_or_else(|p| p.into_inner())
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        if !inner.unread.is_empty() {
+            self.read_unread(&mut inner);
+        }
+        inner
     }
 
     /// Every template: the built-in ones, then each folder in the templates
@@ -415,12 +469,13 @@ impl JobTemplates {
         if pkg.signer.as_deref().map(sig::fingerprint).unwrap_or_default() != shown_signer {
             return Err("the template's signature changed since you were asked; review it again".to_string());
         }
+        let changed: &[&str] = if pkg.signer.is_some() { &[APPROVALS_FILE, PUBLISHERS_FILE] } else { &[APPROVALS_FILE] };
+        let mut inner = self.lock_to_change(changed)?;
         // A cloud template's reporter is pinned with it, so its events count from the moment it is approved. A name
         // already pinned to another key stops the approval: the operator forgets that key first.
         if let Some(r) = pkg.manifest.reporter.as_ref().filter(|_| pkg.manifest.kind == JobTemplateKind::Cloud) {
             self.reporters.add(&r.name, &r.key).map_err(|e| format!("the reporter can't be pinned: {e}"))?;
         }
-        let mut inner = self.lock();
         // The first signed template of a publisher pins it to its key; a
         // later one signed otherwise doesn't move the pin, and shows as
         // `key_changed` in its prompt.
@@ -465,7 +520,9 @@ impl JobTemplates {
         if let Some(version) = version.filter(|v| *v != pkg.manifest.version) {
             return Err(format!("{id} is at version {}, not {version}", pkg.manifest.version));
         }
-        let approved_at_ms = match self.lock().approvals.get(id) {
+        let inner = self.lock();
+        let approved_at_ms = match inner.approvals.get(id) {
+            None if inner.unread.contains_key(APPROVALS_FILE) => return Err(inner.unread_reason(APPROVALS_FILE).unwrap_or_default()),
             None => return Err(format!("{id} isn't approved: the operator approves a template before a job can use it")),
             Some(a) if a.hash != pkg.hash || a.signer != pkg.signer || a.source != f.source => {
                 return Err(format!("{id} changed since the operator approved it; it needs their approval again"))
@@ -500,8 +557,8 @@ impl JobTemplates {
     pub fn uninstall(&self, id: &str) -> Result<(), String> {
         let f = self.find(id).ok_or("no such job template")?;
         let dir = f.dir.ok_or("a built-in template can't be uninstalled")?;
+        let mut inner = self.lock_to_change(&[APPROVALS_FILE])?;
         std::fs::remove_dir_all(&dir).map_err(|e| format!("can't remove it: {e}"))?;
-        let mut inner = self.lock();
         inner.approvals.remove(id);
         write_json(&self.approvals_path, &inner.approvals)
     }
@@ -514,7 +571,7 @@ impl JobTemplates {
 
     /// Forget a publisher's key (the operator's, through the host route).
     pub fn forget_publisher(&self, publisher: &str) -> Result<(), String> {
-        let mut inner = self.lock();
+        let mut inner = self.lock_to_change(&[PUBLISHERS_FILE])?;
         if inner.pins.remove(publisher).is_none() {
             return Err(format!("no key is kept for {publisher:?}"));
         }
@@ -529,14 +586,14 @@ impl JobTemplates {
     /// host route).
     pub fn add_catalog(&self, url: &str, public_key: &str) -> Result<(), String> {
         let c = catalog::Catalog::new(url, public_key)?;
-        let mut inner = self.lock();
+        let mut inner = self.lock_to_change(&[CATALOGS_FILE])?;
         inner.catalogs.retain(|x| x.url != c.url);
         inner.catalogs.push(c);
         write_json(&self.catalogs_path, &inner.catalogs)
     }
 
     pub fn remove_catalog(&self, url: &str) -> Result<(), String> {
-        let mut inner = self.lock();
+        let mut inner = self.lock_to_change(&[CATALOGS_FILE])?;
         let before = inner.catalogs.len();
         inner.catalogs.retain(|x| x.url != url);
         if inner.catalogs.len() == before {

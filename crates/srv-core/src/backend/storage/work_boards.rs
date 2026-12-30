@@ -885,8 +885,23 @@ impl Store {
             "INSERT OR IGNORE INTO db_work_ui (work_id, ui_change, updated_at) SELECT ?2, ui_change, ?3 FROM db_work_ui WHERE work_id = ?1",
             params![item.id, new_id, now_ms],
         )?;
-        tx.execute("UPDATE db_work_media SET work_id = ?2 WHERE work_id = ?1", params![item.id, new_id])?;
+        // What was recorded on the task goes with it: its pull requests, its token tally and whether that is final, and its history, a hand-back
+        // among it, which would also be pruned with the closed card. Before the "moved" lines, so that card keeps its own.
+        for table in ["db_work_media", "db_work_events", "db_work_prs", "db_work_card_prs", "db_work_spend", "db_work_rounds", "db_work_weight", "db_work_waste", "db_work_closed"] {
+            tx.execute(&format!("UPDATE {table} SET work_id = ?2 WHERE work_id = ?1"), params![item.id, new_id])?;
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO db_work_done (work_id, id, position, kind, text, rounds)
+             SELECT ?2, id, position, kind, text, rounds FROM db_work_done WHERE work_id = ?1",
+            params![item.id, new_id],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO db_work_done_cards (work_id, next_id, waiting, unanswered, holder_changed, sent_back, told_closed)
+             SELECT ?2, next_id, waiting, unanswered, holder_changed, sent_back, told_closed FROM db_work_done_cards WHERE work_id = ?1",
+            params![item.id, new_id],
+        )?;
         let to_ref = target.task_ref(num);
+        move_job_incidents(&tx, &item.id, &new_id, (to_ref == format!("#{num}")).then_some(num))?;
         let (opened, closed) = (format!("moved from {from_ref} by {actor}"), format!("moved to {to_ref} by {actor}"));
         for (work_id, kind, from, to, body) in [
             (&new_id, "moved", "", moved_item.state.as_str(), opened.as_str()),
@@ -953,6 +968,13 @@ fn edges_of(conn: &Connection, work_id: &str) -> Result<Vec<String>, StoreError>
         Ok(if default { format!("#{num}") } else { format!("{slug}#{num}") })
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+/// A job's incident reads its task's state and writes to its history, so it follows a moved task to `new_id`.
+/// `num` is the task's short number, which only names a task of the default board.
+fn move_job_incidents(conn: &Connection, old_id: &str, new_id: &str, num: Option<i64>) -> Result<(), StoreError> {
+    conn.execute("UPDATE db_job_incidents SET work_id = ?2, task_num = ?3 WHERE work_id = ?1", params![old_id, new_id, num])?;
+    Ok(())
 }
 
 /// Remove a task and everything kept for it.

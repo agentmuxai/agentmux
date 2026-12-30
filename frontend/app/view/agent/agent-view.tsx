@@ -42,7 +42,7 @@ export const AgentPresentationView = ({
     /** Where the progress bar portals: a node AgentPaneChrome owns, bridged through the model (`progressBarMount` in agent-model.ts). */
     progressBarMount: () => HTMLDivElement | undefined;
 }): JSX.Element => {
-    const late = { scrollToBottom: null, composerIsEmpty: null } as PaneLate;
+    const late = { scrollToBottom: null, pageOlder: null, composerIsEmpty: null } as PaneLate;
     const found = usePaneFoundation(model, agentId, agentDefinitions);
     const feed = useHistoryAndFeed(found, model, agentId);
     const shown = useShownDocument(found, model, agentId, feed);

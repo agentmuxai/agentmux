@@ -18,7 +18,10 @@ import { LanLocalNetworkNotice } from "./LanLocalNetworkNotice";
 import { LanPeerList } from "./LanPeerRow";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
 import { MuxBusCodeEntry } from "@/app/view/accounts/muxbus-code-entry";
-import { isLinux, isMacOS } from "@/util/platformutil";
+import { unlockMuxBusKeyring } from "@/app/view/accounts/muxbus-keyring-unlock";
+import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
+import { knownSrvPlatform } from "@/app/store/srv-info";
+import { keyForSystem } from "@/app/store/system-words";
 import { Button, Switch } from "@/app/element/ui";
 import { CopyButton } from "@/app/element/copybutton";
 import { getApi } from "@/util/app-api";
@@ -26,6 +29,13 @@ import type { HostInfo, HostPanelState, HostPopoverPanelProps } from "./host-pop
 
 type Props = { p: HostPopoverPanelProps };
 type StateProps = Props & { t: HostPanelState };
+/** Turning LAN on can raise the server system's own prompt. */
+const lanEnableKey = () =>
+    keyForSystem(knownSrvPlatform(), "hostPopover.lanEnable", {
+        win32: "hostPopover.lanEnable.win32",
+        darwin: "hostPopover.lanEnable.darwin",
+    });
+
 /** The host's details; only rendered while there are some. */
 const info = (p: HostPopoverPanelProps): HostInfo => p.hostInfo()!;
 
@@ -120,7 +130,7 @@ export function LanRows(props: Props): JSX.Element {
                 </span>
                 <span
                     class="status-bar-toggle"
-                    data-tip={p.lanDiscoveryEnabled() ? tr("hostPopover.lanDisable") : tr("hostPopover.lanEnable")}
+                    data-tip={p.lanDiscoveryEnabled() ? tr("hostPopover.lanDisable") : tr(lanEnableKey())}
                     style={{ "margin-left": "auto" }}
                 >
                     <Switch
@@ -199,7 +209,7 @@ export function LanRows(props: Props): JSX.Element {
     );
 }
 
-/** The sign-in row: the account, or Sign in / Sign in again / Cancel. */
+/** The sign-in row: the account, Unlock while only the keyring is locked, or Sign in / Sign in again / Cancel. */
 function MuxBusRow(props: StateProps): JSX.Element {
     const { t } = props;
     const muxbus = t.muxbus;
@@ -209,36 +219,55 @@ function MuxBusRow(props: StateProps): JSX.Element {
             <Show
                 when={t.muxbusOk()}
                 fallback={
-                    <>
-                        {/* A dead sign-in names the account it was for
-                            (SPEC_CLOUD_SETTINGS_DISCOVERY_2026_09_27.md §3.5). */}
-                        <Show when={t.signInAgain()}>
-                            <span
-                                class="status-bar-popover-mono"
-                                style={{ "font-size": "0.85em", "margin-left": "auto" }}
+                    <Show
+                        when={!muxbusOnlyLocked(muxbusDelivery())}
+                        fallback={
+                            <>
+                                <span class="status-bar-popover-mono" style={{ "font-size": "0.85em", "margin-left": "auto" }}>
+                                    {tr("hostPopover.keyringLocked")}
+                                </span>
+                                <Button
+                                    density="compact"
+                                    style={{ "margin-left": "6px" }}
+                                    data-operator-only="Only the person at this computer unlocks the keyring."
+                                    onClick={() => unlockMuxBusKeyring().catch((e) => console.warn("muxbus: unlock was not asked", e))}
+                                >
+                                    {tr("muxbusDelivery.unlock")}
+                                </Button>
+                            </>
+                        }
+                    >
+                        <>
+                            {/* A dead sign-in names the account it was for
+                                (SPEC_CLOUD_SETTINGS_DISCOVERY_2026_09_27.md §3.5). */}
+                            <Show when={t.signInAgain()}>
+                                <span
+                                    class="status-bar-popover-mono"
+                                    style={{ "font-size": "0.85em", "margin-left": "auto" }}
+                                >
+                                    {muxbus.status()?.email}
+                                </span>
+                            </Show>
+                            <Button
+                                tone="danger"
+                                density="compact"
+                                class="muxbus-login-chip muxbus-login-chip-signin"
+                                style={{
+                                    "margin-left": t.signInAgain() ? "6px" : "auto",
+                                }}
+                                title={muxbus.loading() ? tr("signin.cancel") : undefined}
+                                onClick={() => void (muxbus.loading() ? muxbus.cancel() : muxbus.connect())}
                             >
-                                {muxbus.status()?.email}
-                            </span>
-                        </Show>
-                        <Button
-                            tone="danger"
-                            density="compact"
-                            class="muxbus-login-chip muxbus-login-chip-signin"
-                            style={{
-                                "margin-left": t.signInAgain() ? "6px" : "auto",
-                            }}
-                            title={muxbus.loading() ? tr("signin.cancel") : undefined}
-                            onClick={() => void (muxbus.loading() ? muxbus.cancel() : muxbus.connect())}
-                        >
-                            {muxbus.loading()
-                                ? tr("hostPopover.cancel")
-                                : t.signInAgain()
-                                  ? tr("signin.signInAgain")
-                                  : muxbus.status()?.connected
-                                    ? tr("hostPopover.expiredRelogin")
-                                    : tr("signin.signIn")}
-                        </Button>
-                    </>
+                                {muxbus.loading()
+                                    ? tr("hostPopover.cancel")
+                                    : t.signInAgain()
+                                      ? tr("signin.signInAgain")
+                                      : muxbus.status()?.connected
+                                        ? tr("hostPopover.expiredRelogin")
+                                        : tr("signin.signIn")}
+                            </Button>
+                        </>
+                    </Show>
                 }
             >
                 <span class="status-bar-popover-mono" style={{ "font-size": "0.85em" }}>{muxbus.status()?.email}</span>
@@ -255,7 +284,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
         <Show when={t.showMuxbusCloud() && muxbus.isConfigured() && accountSignInOffered()}>
             <div class="status-bar-popover-divider" />
             <MuxBusRow {...props} />
-            <Show when={isMacOS() && !t.muxbusOk()}>
+            <Show when={knownSrvPlatform() === "darwin" && !t.muxbusOk()}>
                 <div class="status-bar-popover-info-notice" role="status">
                     <span class="status-bar-popover-info-notice-icon" aria-hidden="true">
                         {"🔒"}
@@ -265,7 +294,7 @@ export function MuxBusCloud(props: StateProps): JSX.Element {
                     </span>
                 </div>
             </Show>
-            <Show when={isLinux() && !t.muxbusOk()}>
+            <Show when={knownSrvPlatform() === "linux" && !t.muxbusOk() && !muxbusOnlyLocked(muxbusDelivery())}>
                 <div class="status-bar-popover-info-notice" role="status">
                     <span class="status-bar-popover-info-notice-icon" aria-hidden="true">
                         {"🔒"}

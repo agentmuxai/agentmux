@@ -106,13 +106,14 @@ pub fn format_agent_bundle_block(bundles: &[Bundle]) -> String {
 }
 
 /// The bundles picked for `agent_id` (from `mstore`), looked up in
-/// `bundle_store`, in list order. A bundle that no longer exists is skipped.
+/// `bundle_store`, in list order. A bundle that no longer exists is skipped, and so is a deleted one:
+/// a delete takes it off the lists of its own channel only, so another channel's may still name it.
 pub fn agent_picked_bundles(mstore: &Store, bundle_store: &Store, agent_id: &str) -> Vec<Bundle> {
     mstore
         .agent_bundle_ids(agent_id)
         .unwrap_or_default()
         .iter()
-        .filter_map(|id| match bundle_store.bundle_get(id) {
+        .filter_map(|id| match bundle_store.bundle_get_undeleted(id) {
             Ok(Some(bundle)) => Some(bundle),
             Ok(None) => {
                 tracing::debug!(agent_id, bundle_id = %id, "agent bundles: skipping a bundle that no longer exists");
@@ -256,6 +257,28 @@ mod tests {
         s.agent_bundles_set("a1", &ids(&["b2", "gone", "b1"])).unwrap();
         let names: Vec<String> = agent_picked_bundles(&s, &s, "a1").into_iter().map(|b| b.name).collect();
         assert_eq!(names, ids(&["Two", "One"]));
+    }
+
+    // The channel that deletes an entry clears its own agents' lists; an agent of another channel still names it.
+    #[test]
+    fn a_pick_left_in_another_channel_is_skipped_while_its_entry_is_deleted_and_back_once_restored() {
+        let (channel, shared) = (store_with_agent(), Store::open_in_memory().unwrap());
+        shared.bundle_upsert_with_version(&Bundle { is_global: true, ..bundle("g1", "Rules", "be kind") }, "armory-ui", "", "human", "{}").unwrap();
+        shared.bundle_upsert(&bundle("b1", "One", "first")).unwrap();
+        channel.agent_bundles_set("a1", &ids(&["g1", "b1"])).unwrap();
+        let block = || format_agent_bundle_block(&agent_picked_bundles(&channel, &shared, "a1"));
+        let both = "# [Bundle] Rules\n\nbe kind\n\n---\n\n# [Bundle] One\n\nfirst";
+        assert_eq!(block(), both);
+
+        assert!(shared.bundle_delete("g1").unwrap());
+        assert_eq!(channel.agent_bundle_ids("a1").unwrap(), ids(&["g1", "b1"]), "the pick is still listed here");
+        assert!(shared.bundle_is_deleted("g1").unwrap() && !shared.bundle_is_deleted("b1").unwrap());
+        assert_eq!(block(), "# [Bundle] One\n\nfirst", "nothing of the deleted entry reaches the agent");
+
+        let restored = Bundle { is_global: true, updated_at: 1, ..bundle("g1", "Rules", "be kind") };
+        shared.bundle_upsert_with_version(&restored, "armory-ui", "", "revert", "{}").unwrap();
+        assert!(!shared.bundle_is_deleted("g1").unwrap());
+        assert_eq!(block(), both, "restored, it is back");
     }
 
     #[test]

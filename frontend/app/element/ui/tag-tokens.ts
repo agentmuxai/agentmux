@@ -42,7 +42,7 @@ export type TagGroup = keyof typeof TAG_GROUPS;
  * so a call site says which, never a colour. docs/specs/SPEC_SWARM_MODEL_AND_SEAT_TAGS_2026_11_20.md §4.2 and §5.
  */
 export const TAG_HUES = {
-    seat: ["seat-leader", "seat-super", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-worker"],
+    seat: ["seat-foreman", "seat-leader", "seat-super", "seat-specialist", "seat-platform-tester", "seat-analyst", "seat-worker"],
     model: ["model-fable", "model-opus", "model-sonnet", "model-haiku", "model-gpt", "model-gemini", "model-other"],
 } as const;
 

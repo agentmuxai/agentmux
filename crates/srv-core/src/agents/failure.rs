@@ -108,6 +108,9 @@ pub struct AgentFailure {
     pub holder_block_id: Option<String>,
 }
 
+/// The title of an `Auth` failure when an agent has no account linked (the spawn was refused before it could run).
+pub const NO_ACCOUNT_LINKED_TITLE: &str = "No account linked";
+
 /// The title of a `UsageLimit` failure whose cause is a model route with no credits left (HTTP 402).
 pub const ROUTE_CREDITS_TITLE: &str = "The model route is out of credits";
 
@@ -124,8 +127,10 @@ pub const ROUTE_REFUSED_TITLE: &str = "The model route refused the request";
 
 /// What the gateway's own refusals say, lower-cased: the sentence a route agent's harness shows for a provider that refused it
 /// (`bedrock::refusal`) and for a token the gateway would not serve. Each one is about the route, never about a sign-in.
-const ROUTE_REFUSAL_MARKS: [&str; 6] = [
+const ROUTE_REFUSAL_MARKS: [&str; 7] = [
     "bedrock refused",
+    // The spawn gate's own (`SpawnGateError::ModelRouteUnusable`).
+    "model route can't be used",
     "this agent is not set to use that route",
     "this token is not for that model route",
     "this token is not for this container",
@@ -133,6 +138,22 @@ const ROUTE_REFUSAL_MARKS: [&str; 6] = [
     "the model gateway needs the agent's gateway token",
     "this gateway token is not current",
 ];
+
+/// Whether `text` is a route's refusal and not words about one: a mark leads it, or follows only the error form a harness
+/// puts in front (`HTTP 401: `, `API call failed after 3 retries: HTTP 401: `, `API Error: 403 {...`), with or
+/// without a warning sign before it. A quote mark in front is not one: that is words about a refusal.
+pub(crate) fn leads_with_route_refusal(text: &str) -> bool {
+    const FORMS: [&str; 6] = ["http ", "api call failed", "api error", "error:", "non-retryable error", "{"];
+    /// What a harness puts before an error line (the last is the mark that turns a sign into an emoji).
+    const SIGNS: [char; 9] = ['\u{26A0}', '\u{274C}', '\u{2716}', '\u{2717}', '\u{26D4}', '\u{1F6AB}', '\u{2757}', '\u{1F6D1}', '\u{FE0F}'];
+    /// The longest such form.
+    const LONGEST: usize = 120;
+    let text = text.trim_start_matches(|c: char| c.is_whitespace() || SIGNS.contains(&c)).to_lowercase();
+    ROUTE_REFUSAL_MARKS.iter().filter_map(|mark| text.find(mark)).any(|at| {
+        let before = &text[..at];
+        before.is_empty() || (before.len() <= LONGEST && FORMS.iter().any(|form| before.starts_with(form)))
+    })
+}
 
 /// How long a route that answered 402 is held before a message may probe it again.
 pub(crate) const ROUTE_CREDITS_RETRY_MS: u64 = 10 * 60 * 1000;
@@ -843,6 +864,26 @@ mod tests {
             assert_eq!(classify(Some(1), None, stderr, None).code, FailureClass::Auth, "{stderr}");
         }
         assert_eq!(classify(Some(1), None, "Prompt is too long", None).code, FailureClass::ContextExceeded);
+    }
+
+    /// A CLI with no sign-in at all sends no request, so nothing was refused: the title the panes and the Swarm read says so.
+    #[test]
+    fn a_cli_with_no_sign_in_reads_as_not_signed_in_and_a_rejected_one_does_not() {
+        let never = classify(Some(1), None, "Not logged in · Please run /login", None);
+        assert_eq!((never.code, never.title.as_str()), (FailureClass::Auth, "Not signed in"));
+        let rejected = classify(Some(1), None, "API Error: 401 authentication_error", None);
+        assert_eq!((rejected.code, rejected.title.as_str()), (FailureClass::Auth, "Not authenticated"));
+        for refused in ["HTTP 401 Not logged in", "HTTP 401 Not logged in · Please run /login"] {
+            let got = classify(Some(1), None, refused, None);
+            assert_eq!((got.code, got.title.as_str()), (FailureClass::Auth, "Not authenticated"), "{refused}");
+        }
+        // Claude Code's words for a key the provider refused behind a gateway: only the frame says it was sent.
+        let frame = serde_json::json!({ "type": "result", "is_error": true, "api_error_status": 401, "result": "Not logged in · Please run /login" });
+        let got = classify(Some(1), None, "", Some(&frame));
+        assert_eq!((got.code, got.title.as_str()), (FailureClass::Auth, "Not authenticated"));
+        // Another tool's words about its own sign-in are not the agent's.
+        let other_tool = classify(Some(1), None, "You are not logged into any GitHub hosts.", None);
+        assert_ne!(other_tool.code, FailureClass::Auth);
     }
 
     /// Pi refuses `session/new` with this until a provider is signed in: the pane then offers "Log in".

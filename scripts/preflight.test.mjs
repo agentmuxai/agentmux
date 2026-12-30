@@ -2,6 +2,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,14 +35,41 @@ describe("preflight gates", () => {
 
     it("lists no script that CI does not run, and no gate twice", () => {
         const ci = new Set(docsJobScripts());
-        const own = GATES.map((g) => g.cmd[1]);
+        const own = GATES.filter((g) => !g.job).map((g) => g.cmd[1]);
         expect(own.filter((s) => !ci.has(s))).toEqual([]);
         const ids = [...GATES, ...HEAVY_GATES].map((g) => g.id);
         expect(new Set(ids).size).toBe(ids.length);
     });
 
+    it("has every check the frontend job makes before its tests, so preflight makes it too", () => {
+        const lines = readFileSync(join(repo, ".github/workflows/ci-pr.yml"), "utf8").split(/\r?\n/);
+        const start = lines.findIndex((l) => /^ {2}frontend:\s*$/.test(l));
+        const tests = lines.findIndex((l, i) => i > start && /^ {6}- name: vitest run\s*$/.test(l));
+        expect(start).toBeGreaterThan(-1);
+        expect(tests).toBeGreaterThan(start);
+        const ran = lines.slice(start, tests).flatMap((l) => l.match(/^\s*(?:- )?run:\s*(.+?)\s*$/)?.[1] ?? []);
+        // Getting the job ready, the type check (its own test below) and the list itself.
+        const own = [/^sleep \d+$/, /^npm ci$/, /^npx tsc /, /^node scripts\/preflight\.mjs --job frontend$/];
+        expect(ran.filter((c) => !own.some((o) => o.test(c))), 'add each to GATES with job: "frontend", not as a step').toEqual([]);
+        expect(ran).toContain("node scripts/preflight.mjs --job frontend");
+    });
+
+    it("names what fixes each check of a CI job", () => {
+        for (const g of [...GATES, ...HEAVY_GATES].filter((x) => x.job)) expect(g.fix, g.id).toBeTruthy();
+    });
+
     it("names scripts that exist", () => {
-        for (const g of GATES) expect(() => readFileSync(join(repo, g.cmd[1]))).not.toThrow();
+        for (const g of [...GATES, ...HEAVY_GATES]) expect(() => readFileSync(join(repo, g.cmd[1])), g.id).not.toThrow();
+    });
+
+    it("type-checks with the compiler and the arguments CI uses", () => {
+        const { cmd } = HEAVY_GATES.find((g) => g.id === "tsc");
+        const ci = readFileSync(join(repo, ".github/workflows/ci-pr.yml"), "utf8").match(/^\s*run: npx tsc (.+?)\s*$/m);
+        expect(cmd.slice(2).join(" ")).toBe(ci[1]);
+        const version = (argv, shell) => spawnSync(argv[0], [...argv.slice(1), "--version"], { cwd: repo, encoding: "utf8", shell }).stdout.trim();
+        const ours = version(cmd.slice(0, 2), false);
+        expect(ours).toMatch(/^Version \d/);
+        expect(ours).toBe(version(["npx", "--no-install", "tsc"], true));
     });
 });
 

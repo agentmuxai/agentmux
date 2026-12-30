@@ -238,8 +238,8 @@ pub(crate) fn list_in(fs: &FileStore, mstore: &Store, agent_uid: &str, own_dir: 
 /// The candidates for an agent, from its verified memory folder. `None`
 /// when the agent has none yet (no spawn, no working directory).
 pub fn list(fs: &FileStore, mstore: &Store, agent: &crate::backend::storage::AgentDefinition) -> Result<Option<AdoptionList>, StoreError> {
-    use crate::backend::memory::native_files::{resolve_memory_dir_by_id, MemoryDirProvenance};
-    let Some(own) = resolve_memory_dir_by_id(mstore, agent).filter(|r| r.provenance != MemoryDirProvenance::Unverified) else {
+    use crate::backend::memory::native_files::resolve_memory_dir_by_id;
+    let Some(own) = resolve_memory_dir_by_id(mstore, agent).filter(|r| r.provenance.is_verified()) else {
         return Ok(None);
     };
     let Some(shared) = crate::registry::resolve_state_root() else { return Ok(None) };

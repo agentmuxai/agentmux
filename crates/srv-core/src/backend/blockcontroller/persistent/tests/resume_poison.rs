@@ -40,6 +40,7 @@ fn inner_with_session_id(session_id: Option<&str>) -> PersistentInner {
         deferred_deliveries: VecDeque::new(),
         deferred_watchdog_armed: false,
         drain_claim: false,
+        sent: Default::default(),
         next_message_seq: 0,
         drain_send_in_flight: false,
         current_pid: None,

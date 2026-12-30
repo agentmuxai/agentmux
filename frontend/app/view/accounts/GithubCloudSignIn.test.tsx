@@ -46,7 +46,7 @@ describe("GithubCloudSignIn", () => {
     it("says in one sentence that GitHub is not available in a Web workspace, with no sign-in to click", () => {
         accountSignInOffered.mockReturnValue(false);
         render(() => <GithubCloudSignIn />);
-        expect(screen.getByText(/Connecting GitHub is not available in this workspace/)).toBeTruthy();
+        expect(screen.getByText(/GitHub can't be connected from a cloud workspace yet/)).toBeTruthy();
         expect(screen.queryByText(GITHUB_CLOUD_SIGN_IN_TEXT)).toBeNull();
         expect(screen.queryByRole("button", { name: /Continue with Google/ })).toBeNull();
         expect(screen.queryByRole("button", { name: /Sign in/ })).toBeNull();

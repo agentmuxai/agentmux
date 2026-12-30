@@ -238,3 +238,10 @@ fn the_runs_still_running_are_listed_and_a_restart_can_leave_some_alone() {
     assert_eq!(ids(store.drone_runs_running().unwrap()), ["kept", "late"], "the runs being taken up again stay running; a waiting one that cannot go on is closed");
     assert_eq!(store.drone_runs_for("a", 10).unwrap().iter().find(|r| r.id == "early").unwrap().status, "interrupted");
 }
+
+#[test]
+fn a_run_whose_bodies_were_removed_says_so_instead_of_reading_as_damaged() {
+    let gone = |step| crate::backend::storage::drone_store::CheckpointRow { step, kind: "dropped".to_string(), body: b"hash and size".to_vec() };
+    let err = crate::drone::recorder::load(&[gone(0), gone(1)]).unwrap_err().to_string();
+    assert!(err.contains("removed 30 days after the run ended"), "{err}");
+}

@@ -19,7 +19,9 @@
  * See docs/specs/archive/SPEC_TRUST_CENTER_2026_06_15.md and muxbus/pkce.rs.
  */
 
-import { createSignal, getOwner, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { createEffect, createRoot, createSignal, getOwner, on, onCleanup, Show, type Accessor, type JSX } from "solid-js";
+import { pushNotification, removeNotificationById } from "@/app/store/flash-notifications";
+import { setNotificationAction } from "@/app/notification/usenotification";
 import { RpcApi } from "@/app/store/rpc-api";
 import { TabRpcClient } from "@/app/store/rpc-util";
 import { ProviderLogo } from "@/element/ProviderLogo";
@@ -29,12 +31,13 @@ import { muxbusNeedsSignInAgain } from "./muxbus-session";
 import { OTHER_GATEWAY_STATE } from "./muxbus-gateway";
 import { CloseButton } from "@/app/element/ui";
 import { t } from "@/app/i18n/i18n";
-import { Rich } from "@/app/i18n/rich";
 import type { MuxBusDisconnectResp } from "@/types/rpc/MuxBusDisconnectResp";
 import type { MuxBusGatewayStatus } from "@/types/rpc/MuxBusGatewayStatus";
+import { muxbusDelivery, muxbusOnlyLocked } from "@/store/muxbus-delivery";
 import { acceptMuxbusDelivery, onMuxbusStatusEvent, type MuxBusDeliveryStatus } from "@/store/muxbus-delivery";
 import { MuxBusSignInChoices, type MuxBusIdentityProvider } from "./muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "./muxbus-sign-out";
+import { MuxBusKeyringUnlock } from "./muxbus-keyring-unlock";
 import { signInThroughThePage, signsInThroughTheAddress, signsInThroughThePage } from "./muxbus-page-sign-in";
 import { MuxBusCodeEntry } from "./muxbus-code-entry";
 import { CopyButton } from "@/app/element/copybutton";
@@ -62,6 +65,8 @@ interface MuxBusStatus {
     valid: boolean;
     /** Only a new sign-in helps — see `muxbusNeedsSignInAgain`. */
     needsReauth: boolean;
+    /** When this sign-in ends and only a new one carries on (unix seconds). */
+    signInEndsAt?: number;
     /** Whether cloud messages reach the agents (`@/store/muxbus-delivery`). */
     delivery?: MuxBusDeliveryStatus;
     /** Which AgentMux Cloud gateway srv uses and what is pending (`cloud:gateway`). */
@@ -174,6 +179,8 @@ async function connectThroughThePage(request: Parameters<typeof RpcApi.MuxBusLog
         if (end.kind === "signed-in") await effects.signedIn();
         else if (end.kind === "failed") effects.fail(end.error);
         else if (end.kind === "timeout") effects.fail(t("signin.timedOut"));
+        // Cancelled: not a failure, so why the page did not open is no longer an issue.
+        else effects.reason(null);
     } finally {
         effects.address(null);
     }
@@ -242,6 +249,33 @@ function followTheSession(refresh: () => Promise<void>): void {
         window.removeEventListener("focus", soon);
         window.clearTimeout(timer);
     });
+}
+
+/** The card's error, told apart by the action that set it. A sign-out the locked keyring refused is said until the
+ *  keyring is open. Anything else stays: a sign-in refused for the lock too, as the status reports no lock before
+ *  someone has signed in. */
+function muxbusError() {
+    const [error, setError] = createSignal<string | null>(null);
+    let fromSignOut = false;
+    let seenLocked = false;
+    return {
+        shown: (): string | null => {
+            const why = error();
+            const locked = muxbusDelivery()?.keyring_locked;
+            if (why === null || !fromSignOut) return why;
+            seenLocked ||= locked === true;
+            return seenLocked && locked === false ? null : why;
+        },
+        set: (why: string | null) => {
+            fromSignOut = false;
+            setError(why);
+        },
+        signOutRefused: (why: string) => {
+            fromSignOut = true;
+            seenLocked = muxbusDelivery()?.keyring_locked === true;
+            setError(why);
+        },
+    };
 }
 
 /** What a sign-in started from one surface writes to that surface, and reads of it. */
@@ -340,7 +374,7 @@ export function useMuxBusStatus(): MuxBusController {
     const [status, setStatus] = createSignal<MuxBusStatus | null>(null);
     const [loading, setLoading] = createSignal(false);
     const [signingIn, setSigningIn] = createSignal(false);
-    const [error, setError] = createSignal<string | null>(null);
+    const { set: setError, shown: shownError, signOutRefused } = muxbusError();
     const [signInUrl, setSignInUrl] = createSignal<string | null>(null);
 
     // Only the latest refresh may set the status: an older one still in flight
@@ -383,7 +417,7 @@ export function useMuxBusStatus(): MuxBusController {
             refreshOthers(refresh);
             setError(await afterSignOut(ended));
         } catch (e) {
-            setError(String(e));
+            signOutRefused((e as Error)?.message ?? String(e));
         } finally {
             setLoading(false);
         }
@@ -395,7 +429,7 @@ export function useMuxBusStatus(): MuxBusController {
         status,
         loading,
         signingIn,
-        error,
+        error: shownError,
         refresh,
         cancel: cancelMuxBusLogin,
         disconnect,
@@ -438,16 +472,20 @@ function AgentMuxConnectPanel(props: {
     );
 }
 
-/** The sign-in itself, without a dialog around it: Connectors shows it in the section that opens
- *  under the AgentMux card or tile. */
+/** The sign-in itself, without a dialog around it: Connectors shows it in the section that opens under the AgentMux
+ *  tile before anyone is signed in. Signed in, the tile has its own rows (connectors/agentmux-details.tsx). */
 export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.Element {
     const { muxbus } = props;
+    // A locked keyring keeps the stored sign-in from being read, so the status says "not connected" though it is there:
+    // unlocking is all that is needed, unless the sign-in itself was refused.
+    const onlyLocked = () => muxbusOnlyLocked(muxbusDelivery());
     return (
         <div class="accounts-chooser-modes">
             <Show when={accountSignInOffered()} fallback={<div class="oauth-byo-note">{t("signin.workspaceProvided")}</div>}>
                 <Show when={muxbus.error()}>
                     <CopyableErrorMessage class="identity-form-error" message={muxbus.error()!} />
                 </Show>
+                <MuxBusKeyringUnlock withLine />
 
             <Show
                 when={muxbus.isConfigured()}
@@ -457,81 +495,21 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
                     </div>
                 }
             >
-                <Show
-                    when={muxbus.status()?.connected}
-                    fallback={
-                        <>
-                            <div class="oauth-byo-note">{t("signin.panel.note")}</div>
-                            <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
-                                <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
-                                <div class="identity-key-actions">
-                                    <MuxBusSignOutButton
-                                        muxbus={muxbus}
-                                        class="identity-btn identity-btn-secondary"
-                                        label={t("signin.panel.disconnect")}
-                                    />
-                                </div>
-                            </Show>
-                            <Show when={muxbus.status()?.loginState !== OTHER_GATEWAY_STATE}>
-                                <MuxBusSignInChoices
-                                    identityProviders={muxbus.identityProviders()}
-                                    loading={muxbus.loading()}
-                                    label={t("signin.connectWithAgentMux")}
-                                    cancelLabel={t("signin.connectingCancel")}
-                                    onSignIn={(provider) => void muxbus.connect(provider)}
-                                    onCancel={() => void muxbus.cancel()}
-                                />
-                                <MuxBusCodeEntry muxbus={muxbus} />
-                                <Show when={muxbus.signInUrl()}>
-                                    {(url) => (
-                                        <div class="oauth-byo-note">
-                                            <a href={url()} target="_blank" rel="noopener noreferrer">
-                                                {t("signin.openPage")}
-                                            </a>
-                                            <CopyButton
-                                                title={t("signin.copyLink")}
-                                                onClick={async () => {
-                                                    await getApi().writeClipboardText(url());
-                                                }}
-                                            />
-                                        </div>
-                                    )}
-                                </Show>
-                            </Show>
-                        </>
-                    }
-                >
-                    <div class="oauth-byo-note">
-                        <Show
-                            when={muxbusNeedsSignInAgain(muxbus.status())}
-                            fallback={
-                                <>
-                                    <Rich k="signin.panel.connectedAs" params={{ who: muxbus.status()!.email || "AgentMux Cloud" }} />
-                                    <Show when={!muxbus.status()!.valid}>{t("signin.panel.tokenExpired")}</Show>
-                                </>
-                            }
-                        >
-                            <Rich k="signin.panel.signInNoLongerWorks" params={{ who: muxbus.status()!.email || "AgentMux Cloud" }} />
-                        </Show>
-                    </div>
-                    <Show when={muxbusNeedsSignInAgain(muxbus.status())}>
-                        <MuxBusSignInChoices
-                            identityProviders={muxbus.identityProviders()}
-                            loading={muxbus.loading()}
-                            label={t("signin.signInAgain")}
-                            cancelLabel={t("signin.connectingCancel")}
-                            onSignIn={(provider) => void muxbus.connect(provider)}
-                            onCancel={() => void muxbus.cancel()}
-                        />
-                        <MuxBusCodeEntry muxbus={muxbus} />
+                <Show when={!muxbus.status()?.connected && !onlyLocked()}>
+                    <div class="oauth-byo-note">{t("signin.panel.note")}</div>
+                    <Show when={muxbus.status()?.loginState === OTHER_GATEWAY_STATE}>
+                        <div class="oauth-byo-note">{muxbus.status()?.loginError}</div>
+                        <div class="identity-key-actions">
+                            <MuxBusSignOutButton
+                                muxbus={muxbus}
+                                class="identity-btn identity-btn-secondary"
+                                label={t("signin.panel.disconnect")}
+                            />
+                        </div>
                     </Show>
-                    <div class="identity-key-actions">
-                        <MuxBusSignOutButton
-                            muxbus={muxbus}
-                            class="identity-btn identity-btn-secondary"
-                            label={t("signin.panel.disconnect")}
-                        />
-                    </div>
+                    <Show when={muxbus.status()?.loginState !== OTHER_GATEWAY_STATE}>
+                        <MuxBusSignIn muxbus={muxbus} label={t("signin.connectWithAgentMux")} />
+                    </Show>
                 </Show>
             </Show>
             </Show>
@@ -539,4 +517,119 @@ export function AgentMuxConnectBody(props: { muxbus: MuxBusController }): JSX.El
     );
 }
 
+/** The ways to sign in, the wait with its Cancel, and the page's address when the sign-in runs through one. */
+export function MuxBusSignIn(props: { muxbus: MuxBusController; label: string }): JSX.Element {
+    const muxbus = props.muxbus;
+    return (
+        <>
+            <MuxBusSignInChoices
+                identityProviders={muxbus.identityProviders()}
+                loading={muxbus.loading()}
+                label={props.label}
+                cancelLabel={t("signin.connectingCancel")}
+                onSignIn={(provider) => void muxbus.connect(provider)}
+                onCancel={() => void muxbus.cancel()}
+            />
+            <MuxBusCodeEntry muxbus={muxbus} />
+            <Show when={muxbus.signInUrl()}>
+                {(url) => (
+                    <div class="oauth-byo-note">
+                        <a href={url()} target="_blank" rel="noopener noreferrer">
+                            {t("signin.openPage")}
+                        </a>
+                        <CopyButton
+                            title={t("signin.copyLink")}
+                            onClick={async () => {
+                                await getApi().writeClipboardText(url());
+                            }}
+                        />
+                    </div>
+                )}
+            </Show>
+        </>
+    );
+}
+
 AgentMuxConnectPanel.displayName = "AgentMuxConnectPanel";
+
+const ADDRESS_TOAST = "cloud-sign-in-address";
+const OPEN_ADDRESS = "cloud-sign-in:open";
+const COPY_ADDRESS = "cloud-sign-in:copy";
+
+// The address the waiting toast offers, so that a button does not bring back the toast of an attempt that has ended.
+let offeredAddress: string | null = null;
+
+/**
+ * A sign-in that runs through the page's address (a Linux desktop, a browser on a Headless server) has no panel here to
+ * show it: a toast does, with why the page did not open. The address is in its buttons only, not in the history.
+ */
+function showTheAddress(url: string, why: string | null): void {
+    // A button takes its toast away: it comes back while the sign-in still waits.
+    const again = () => {
+        if (offeredAddress === url) showTheAddress(url, why);
+    };
+    setNotificationAction(OPEN_ADDRESS, () => void openWhereThePersonIs(url, () => {}).finally(again));
+    setNotificationAction(COPY_ADDRESS, () => void getApi().writeClipboardText(url).finally(again));
+    pushNotification({
+        id: ADDRESS_TOAST,
+        icon: "arrow-up-right-from-square",
+        title: t("notices.cloudSignIn.address"),
+        message: why ?? t("signin.openPage"),
+        timestamp: new Date().toISOString(),
+        persistent: true,
+        actions: [
+            { label: t("notices.toast.open"), actionKey: OPEN_ADDRESS },
+            { label: t("signin.copyLink"), actionKey: COPY_ADDRESS, color: "grey" },
+        ],
+    });
+}
+
+// One sign-in from a notice at a time, the newest click's.
+let latestClick = 0;
+let waitingSignIn: Promise<void> | null = null;
+
+/**
+ * The sign-in, started from outside a panel (a notice's button): the same flow, with its address and a failure said as
+ * notifications. A click while one waits (its browser tab was closed, say) ends that one quietly and starts again.
+ */
+export async function signInToAgentMuxCloud(): Promise<void> {
+    const click = ++latestClick;
+    while (waitingSignIn) {
+        await cancelMuxBusLogin();
+        await waitingSignIn;
+    }
+    if (click !== latestClick) return;
+    waitingSignIn = signInFromANotice(() => click === latestClick).finally(() => {
+        waitingSignIn = null;
+    });
+    await waitingSignIn;
+}
+
+async function signInFromANotice(stillWanted: () => boolean): Promise<void> {
+    await createRoot(async (dispose) => {
+        const muxbus = useMuxBusStatus();
+        createEffect(
+            on([muxbus.signInUrl, muxbus.error], ([url, why]) => {
+                offeredAddress = url;
+                if (url) showTheAddress(url, why);
+                else removeNotificationById(ADDRESS_TOAST);
+            })
+        );
+        try {
+            await muxbus.connect();
+            const why = muxbus.error();
+            if (why && stillWanted()) {
+                pushNotification({
+                    icon: "triangle-exclamation",
+                    type: "error",
+                    title: t("notices.cloudSignIn.failed"),
+                    message: why,
+                    timestamp: new Date().toISOString(),
+                    expiration: Date.now() + 8000,
+                });
+            }
+        } finally {
+            dispose();
+        }
+    });
+}

@@ -26,7 +26,7 @@ fn plan(current: &str, state: &str) -> UpdatePlan {
 
 fn at(current: &str, state: &str, waiting_for: u32, error: Option<&str>) -> UpdatePlan {
     let mut p = plan(current, "available");
-    p.download = Some(PlanDownload { version: "0.60.55".into(), state: state.into(), waiting_for, error: error.map(str::to_string) });
+    p.download = Some(PlanDownload { version: "0.60.55".into(), state: state.into(), waiting_for, unsaved_files: None, terminal_command: false, error: error.map(str::to_string) });
     p
 }
 
@@ -212,6 +212,36 @@ async fn with_no_terminal_and_no_yes_it_refuses_and_says_why() {
 }
 
 #[tokio::test]
+async fn it_says_that_the_restart_waits_for_unsaved_files_and_where_to_go_on_without_them() {
+    let held = |files: u32| {
+        let mut p = at("0.60.54", "waiting", 0, None);
+        p.download.as_mut().unwrap().unsaved_files = Some(files);
+        Ok(p)
+    };
+    let server = Fake::new(plan("0.60.54", "available")).script(vec![held(1), held(0), Ok(plan("0.60.55", "up-to-date"))]);
+    let mut screen = Screen::person("y");
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Options::default()).await, 0);
+    assert!(screen.said_has("1 item has unsaved changes in an AgentMux window. Save or discard the changes there, or press Restart anyway in the page."));
+    assert!(screen.said_has("Something may have unsaved changes"), "a count that couldn't be read");
+    assert!(!screen.said_has("Waiting for 0 agents"), "{:?}", screen.said);
+}
+
+#[tokio::test]
+async fn it_says_that_the_restart_waits_for_a_command_in_a_terminal_not_for_an_agent() {
+    let held = |agents: u32| {
+        let mut p = at("0.60.54", "waiting", agents, None);
+        p.download.as_mut().unwrap().terminal_command = true;
+        Ok(p)
+    };
+    let server = Fake::new(plan("0.60.54", "available")).script(vec![held(1), held(0), Ok(plan("0.60.55", "up-to-date"))]);
+    let mut screen = Screen::person("y");
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &Options::default()).await, 0);
+    assert!(screen.said_has("Waiting for 1 agent to finish its turn."), "{:?}", screen.said);
+    assert!(screen.said_has("A command is still running in a terminal. The upgrade goes on when it ends"), "{:?}", screen.said);
+    assert!(!screen.said_has("Waiting for 0 agents"), "{:?}", screen.said);
+}
+
+#[tokio::test]
 async fn it_follows_the_server_through_the_restart_to_the_new_version() {
     let server = Fake::new(plan("0.60.54", "available")).script(vec![
         Ok(at("0.60.54", "downloading", 0, None)),
@@ -243,6 +273,57 @@ async fn the_old_version_answering_after_the_server_went_down_is_the_rollback_wi
     assert!(screen.said_has(reason));
     assert!(screen.said_has("0.60.54 is running again"));
     assert!(!screen.said_has("Upgraded to"));
+}
+
+/// The old version learns why from a report its helper writes once it has answered, so the reason comes a little later.
+#[tokio::test]
+async fn a_rolled_back_upgrade_says_why_once_the_old_version_knows() {
+    let line = "The upgrade to 0.60.55 did not finish: 0.60.55 did not answer within 300 seconds. 0.60.54 is running again.";
+    let mut told = plan("0.60.54", "available");
+    told.failure = Some(line.into());
+    let server = Fake::new(plan("0.60.54", "available")).script(vec![
+        Ok(at("0.60.54", "restarting", 0, None)),
+        Err("down".into()),
+        Ok(plan("0.60.54", "available")),
+        Ok(plan("0.60.54", "available")),
+        Ok(told),
+    ]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &yes()).await, 1);
+    assert!(screen.said_has("did not answer within 300 seconds"), "{:?}", screen.said);
+    assert_eq!(screen.said.iter().filter(|l| l.contains("is running again")).count(), 1, "{:?}", screen.said);
+}
+
+/// With no reason ever given, the watch still ends and says the old version is back.
+#[tokio::test]
+async fn a_rolled_back_upgrade_with_no_reason_still_ends_the_watch() {
+    let mut server = Fake::new(plan("0.60.54", "available")).script(vec![Ok(at("0.60.54", "restarting", 0, None)), Err("down".into())]);
+    server.after = Ok(plan("0.60.54", "available"));
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &yes()).await, 1);
+    assert!(screen.said_has("The upgrade to 0.60.55 did not finish."));
+    assert!(screen.said_has("0.60.54 is running again"));
+}
+
+#[tokio::test]
+async fn a_rollback_that_did_not_happen_waits_for_the_reason_too() {
+    let mut told = back("0.60.55");
+    told.failure = Some("The rollback to 0.60.54 did not finish: it did not answer".into());
+    let server = Fake::new(back("0.60.55")).script(vec![Ok(back("0.60.55")), Ok(going("0.60.55", "restarting", 0, None)), Err("down".into()), Ok(back("0.60.55")), Ok(told)]);
+    let mut screen = Screen::default();
+    assert_eq!(run(&server, &mut screen, &mut Script::default(), &rollback_options()).await, 1);
+    assert!(screen.said_has("it did not answer"), "{:?}", screen.said);
+}
+
+#[tokio::test]
+async fn check_and_a_run_with_no_terminal_show_why_the_last_upgrade_did_not_finish() {
+    let mut failed = plan("0.60.54", "available");
+    failed.failure = Some("The upgrade to 0.60.55 did not finish: it did not answer. 0.60.54 is running again.".into());
+    for options in [Options { check: true, ..Options::default() }, Options::default()] {
+        let mut screen = Screen::default();
+        run(&Fake::new(failed.clone()), &mut screen, &mut Script::default(), &options).await;
+        assert!(screen.said_has("Last attempt: The upgrade to 0.60.55 did not finish: it did not answer"), "{:?}", screen.said);
+    }
 }
 
 #[tokio::test]

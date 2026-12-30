@@ -12,7 +12,7 @@ spec.
 **Related:**
 - `per-pane-cpu-memory.md` and `per-pane-process-tree-metrics.md`: the
   `blockstats` badge this builds on.
-- [`docs/analysis/agent-spawned-process-tracking-2026-10-07.md`](../analysis/agent-spawned-process-tracking-2026-10-07.md): the per-agent
+- `agent-spawned-process-tracking-2026-10-07.md`: the per-agent
   process trackers (Job Object / cgroup / scan). Its §1/§2.1 predate the
   Linux cgroup and scan trackers.
 - `SPEC_AGENT_SHELL_DRAWER_INFO_PANEL_2026_09_19.md`: lists "a general task

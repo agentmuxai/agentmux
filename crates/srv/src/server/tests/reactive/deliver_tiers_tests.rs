@@ -110,6 +110,30 @@ fn person(relation: crate::backend::message_origin::OriginRelation) -> crate::ba
     crate::backend::reactive::types::LanPerson { id: "acct:0123456789abcdef".into(), name: "Someone".into(), handle: "someone".into(), relation, paired: true }
 }
 
+/// What the gate finds before it marks a message as that person's: their pairing, with `target` shared over it. The returned
+/// folder holds the store and must outlive the test.
+fn pair_and_share(state: &crate::server::AppState, target: &str) -> tempfile::TempDir {
+    use crate::backend::storage::wan_identity::pairings::{Made, Pairing, Relation};
+    let (dir, wan) = crate::backend::storage::wan_identity::attach_temp_wan_identity(&state.mstore);
+    let theirs = person(crate::backend::message_origin::OriginRelation::Other);
+    wan.lan_pairing_put(&Pairing {
+        install_id: "their-install".into(),
+        public_key: String::new(),
+        host_hint: String::new(),
+        person_id: theirs.id.clone(),
+        person_name: theirs.name,
+        nickname: String::new(),
+        relation: Relation::Other,
+        made: Made::Code,
+        paired_at: 0,
+        last_seen_at: 0,
+        seal: String::new(),
+    })
+    .unwrap();
+    wan.lan_shares_set(&theirs.id, "agent", &[target.to_string()], 0).unwrap();
+    dir
+}
+
 /// A forwarded copy would arrive without the fact of whose message it is (`PERSON`, the cap on its tier), so a message from another
 /// person's computer is answered here and never passed on to another channel or machine.
 #[tokio::test]
@@ -123,7 +147,9 @@ async fn another_persons_message_is_not_passed_on_and_is_told_the_agent_is_not_r
     agent_registry::write(home.path(), &target, &url, "block-person");
     let mut theirs = request(&target);
     theirs.lan_person = Some(person(Other));
-    let out = deliver(&test_state(), crate::server::ReactiveAuthVia::FullAuthKey, "", theirs).await;
+    let state = test_state();
+    let _wan = pair_and_share(&state, &target);
+    let out = deliver(&state, crate::server::ReactiveAuthVia::FullAuthKey, "", theirs).await;
     assert_eq!(out["success"], false, "a peer that would have taken it was not asked: {out}");
     assert!(out["error"].as_str().unwrap().contains("not running here"), "{out}");
     assert_eq!(out["refused_reason"], "not_running_here", "{out}");

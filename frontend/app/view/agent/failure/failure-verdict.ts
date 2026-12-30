@@ -16,6 +16,7 @@
 import type { PaneFailure } from "@/app/store/agent-pane-state/types";
 import type { AgentFailure } from "@/types/rpc/AgentFailure";
 import type { AgentRuntimeState } from "@/types/rpc/AgentRuntimeState";
+import { saysNotSent } from "./refused-message";
 
 export type FailureVerdict = "active" | "healed" | "lapsed";
 
@@ -61,6 +62,11 @@ export function isAccountCause(code: AgentFailure["code"]): boolean {
 export function failureVerdict(f: JudgedFailure, live: FailureLive, now: number): FailureVerdict {
     // The pre-launch "Not signed in" row is the pane's own: it ends with its login (`decideSyntheticRow`).
     if (f.turnAttempted === false) return "active";
+    // A message that was not sent is still not sent when a turn completes around it: the next send or Dismiss ends it.
+    if (saysNotSent(f.data)) return "active";
+    // The agent's turns in the other pane complete in this one too, which reads the same conversation. srv takes the
+    // stored refusal back once the agent is no longer open there, and that ends the row (`watchElsewhere`).
+    if (f.data.code === "open_in_other_pane") return "active";
     const completedSince = live.completedTurnAt != null && live.completedTurnAt > f.at;
     switch (f.data.code) {
         case "auth":

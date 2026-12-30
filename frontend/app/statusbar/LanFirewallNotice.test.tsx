@@ -1,7 +1,7 @@
 // Copyright 2026, AgentMux Corp.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The firewall verdict where pairing is turned on, and its one button (docs/specs/SPEC_LAN_FIREWALL_SETUP_2026_10_01.md
+// The firewall verdict where pairing is turned on, and its one button (SPEC_LAN_FIREWALL_SETUP_2026_10_01
 // 4.2, 4.3): a fixable verdict offers the setup, asks nothing by itself, and says how it ended.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@solidjs/testing-library";
@@ -31,7 +31,7 @@ describe("LanFirewallNotice", () => {
     it("shows nothing when Windows lets other computers in, or when there is no verdict", () => {
         const { container } = render(() => <LanFirewallNotice />);
         expect(container.textContent).toBe("");
-        for (const status of ["ok", "unknown", "off"]) {
+        for (const status of ["ok", "off"]) {
             verdict(status);
             expect(container.textContent).toBe("");
         }

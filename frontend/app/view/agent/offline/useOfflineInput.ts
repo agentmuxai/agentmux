@@ -30,7 +30,9 @@ import { clockTime } from "@/store/muxbus-delivery";
 import { Logger } from "@/util/logger";
 import type { AttachmentRef } from "@/types/rpc/AttachmentRef";
 import { clearFailure, raiseFailure } from "../failure/failure-writer";
+import { lastAccepted, refusalUnsaid } from "../failure/refusal-rows";
 import { useApiRetryState } from "../hooks/useApiRetryState";
+import { ownSendOf } from "./own-send";
 import type { ProviderDefinition } from "../providers";
 import {
     createFailedTurnRecovery,
@@ -52,7 +54,7 @@ import {
     serviceReachability,
 } from "./offline-input";
 
-export { lastUserMessage, retryMessage } from "./failed-turn";
+export { retryMessage } from "./failed-turn";
 
 export const HELD_INPUT_META_KEY = "agent:held_input";
 export const RETRY_MARK_META_KEY = "agent:retried_turn";
@@ -116,7 +118,9 @@ export function blockMetaStorage(blockId: string, agentId: () => string | undefi
         const cached = heldByBlock.get(blockId);
         if (cached?.agentId === id) return cached;
         const stored = untrack(() => getBlockMetaKeyAtom(blockId, HELD_INPUT_META_KEY)());
-        const own = stored && stored.agentId === id && Array.isArray(stored.messages) ? stored.messages : [];
+        const list: HeldInput[] = stored && stored.agentId === id && Array.isArray(stored.messages) ? stored.messages : [];
+        // Without the mark it can't be known to be the person's: shown as possibly gone, never sent by itself.
+        const own = stored?.proven === true ? list : list.map((m) => ({ ...m, unconfirmed: true }));
         const [get, set] = createSignal<HeldInput[]>(own);
         const made = { agentId: id, get, set };
         heldByBlock.set(blockId, made);
@@ -135,6 +139,48 @@ export function blockMetaStorage(blockId: string, agentId: () => string | undefi
 }
 
 /**
+ * The agent left this pane (Move here): srv put the messages held here in the message box of the pane it went to
+ * (`agent-words-returned`). They leave this pane's list too, or it would send or store them a second time. When a move
+ * fails, that is only the one this pane was sending just then, which is in its own box now. `sendIsOver`: that send, by its id.
+ */
+export function dropReturnedHeld(blockId: string, storage: OfflineStorage, sendIsOver?: (id: string) => void): () => void {
+    return onMuxEvent(
+        WpsEvent.AgentWordsReturned,
+        ({ from_block, messages }) => {
+            if (from_block !== blockId) return;
+            // Not a queued one: a message held here can say the same and still be held.
+            const went = messages.filter((m) => m.held).map((m) => m.text);
+            const held = untrack(storage.held);
+            const gone = held.filter((m) => {
+                const at = went.indexOf(m.text);
+                return at >= 0 && went.splice(at, 1).length > 0;
+            });
+            if (gone.length === 0) return;
+            storage.saveHeld(held.filter((m) => !gone.includes(m)));
+            for (const m of gone) if (m.unconfirmed && m.sentAs) sendIsOver?.(m.sentAs);
+        },
+        `block:${blockId}`
+    );
+}
+
+/** This block's held list for one mounted pane: what goes with the agent leaves it, and it is forgotten once no pane uses it. */
+function useHeldStorage(blockId: string, paneModel: AgentPaneModel, agentId: () => string | undefined): OfflineStorage {
+    const storage = blockMetaStorage(blockId, agentId);
+    onCleanup(
+        dropReturnedHeld(blockId, storage, (id) => {
+            paneModel.dispatchPane({ type: "PendingMessageRejected", id });
+            if (paneModel.state.turnPhase.kind === "Submitting") paneModel.dispatchPane({ type: "TurnStartFailed" }, "system");
+        })
+    );
+    bump(mounts, blockId, 1);
+    onCleanup(() => {
+        bump(mounts, blockId, -1);
+        evictHeldWhenUnused(blockId);
+    });
+    return storage;
+}
+
+/**
  * The failed turn's latest retry, stored with its agent like held input.
  * Read from the meta, one stored as on its way is from an earlier load,
  * which can't be sending it any more: its answer never came.
@@ -147,8 +193,8 @@ export function blockRetryMarkStorage(blockId: string, agentId: () => string | u
         const stored = untrack(() => getBlockMetaKeyAtom(blockId, RETRY_MARK_META_KEY)());
         let own: RetryMark | null = null;
         if (stored && stored.agentId === id && typeof stored.text === "string") {
-            const { agentId: _agent, ...mark } = stored;
-            own = mark.state === "sending" ? { ...mark, state: "unknown" } : mark;
+            const { agentId: _agent, proven, ...mark } = stored;
+            own = mark.state === "sending" || proven !== true ? { ...mark, state: "unknown" } : mark;
         }
         const [get, set] = createSignal<RetryMark | null>(own);
         const made = { agentId: id, get, set };
@@ -177,12 +223,7 @@ export function useOfflineInput(opts: {
 }): OfflineInput & { apiRetry: ReturnType<typeof useApiRetryState>; recovery: FailedTurnRecovery } {
     const apiRetry = useApiRetryState(opts.blockId);
     if (connectivity() === null) void loadConnectivity();
-    const storage = blockMetaStorage(opts.blockId, opts.agentId);
-    bump(mounts, opts.blockId, 1);
-    onCleanup(() => {
-        bump(mounts, opts.blockId, -1);
-        evictHeldWhenUnused(opts.blockId);
-    });
+    const storage = useHeldStorage(opts.blockId, opts.paneModel, opts.agentId);
     const state = opts.paneModel.state;
     const endpoint = getBlockMetaKeyAtom(opts.blockId, API_ENDPOINT_META_KEY);
     const service = () => paneModelApiService(opts.provider()?.supportedVendors, endpoint());
@@ -232,8 +273,11 @@ export function useOfflineInput(opts: {
         retrying: () => apiRetry() !== null,
         ready,
         working,
+        refusalUnsaid: () => refusalUnsaid(opts.blockId),
+        accepted: () => lastAccepted(opts.blockId),
         held: () => storage.held().length,
         document: () => opts.paneModel.document(),
+        ownSend: () => ownSendOf(opts.blockId),
         autoRetryOn: () => getSettingsKeyAtom(RETRY_ON_RECONNECT_SETTING)() !== false,
         deliver,
         restoreFailure: (f) =>

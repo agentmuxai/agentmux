@@ -26,13 +26,13 @@ const consent = {
     approval_id: "a1",
     block_id: "pane-1",
     kind: "consent",
-    title: "Agent access to area54",
-    message: "korp wants to run this on area54:\n\nuptime",
-    checkbox: "Always allow korp on area54",
+    title: "Agent access to atrium",
+    message: "korp wants to run this on atrium:\n\nuptime",
+    checkbox: "Always allow korp on atrium",
     ok_label: "Allow",
     cancel_label: "Deny",
 };
-const secret = { approval_id: "a2", block_id: "pane-1", kind: "secret", title: "SSH: area54", message: "Password:", checkbox: "", ok_label: "OK", cancel_label: "Cancel" };
+const secret = { approval_id: "a2", block_id: "pane-1", kind: "secret", title: "SSH: atrium", message: "Password:", checkbox: "", ok_label: "OK", cancel_label: "Cancel" };
 
 const panels = () => document.querySelectorAll(".ssh-approval-panel");
 const ask = (payload: object) => listeners.get("ssh-approval-ask")?.(payload);

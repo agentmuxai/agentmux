@@ -1,5 +1,1064 @@
 # AgentMux Version History
 
+## 0.60.103 — 2026-12-29
+
+- An answer to a connected assistant stays in its inbox until it has arrived, and a full inbox is handed over in parts
+- A sender is told that its message to another computer was not delivered, even when it could not be told at once or a later attempt was refused
+- A question or problem that comes up during quiet hours or a notification pause is shown when it ends, if it still needs you
+- A cloud message is no longer lost when the connection is down at the moment it has to be handed back
+- A message sent through the cloud to an agent's former name is delivered to it instead of being dropped
+- Messages are no longer marked as read while their pane is out of sight
+- A company network's own error page no longer signs you out of cloud messages
+- A leader's note about a quiet or stopped agent is no longer lost when it cannot be delivered the first time
+- A message still being sent to another computer is no longer answered as agent not found
+- A busy cloud is no longer asked once more for every agent on top of the one request it refused
+- Chat: a file received from another computer in a shared conversation is no longer removed after a week
+- Chat: a shared conversation is no longer deleted from the other computers when the one keeping it no longer has it
+- Chat: a reply to a message the other computer does not have now arrives there
+- Chat: a computer that was away over a day no longer misses messages for good
+- A bulletin held for an idle agent is no longer lost when AgentMux restarts before its next turn
+- A message held for an agent on another computer now tells its sender how it ended
+- A message still being resent to another computer is not answered as agent not found when signed in to the cloud
+- The Kanban board no longer drops unfinished tasks when there are many recently finished ones
+- Two long quoted messages that begin the same way now count as two different quotes
+- A task whose title an agent changed says so when it is started, and an agent's message counts as an agent's whatever its name
+- Chat: messages that arrive late stay in the order they were written after the pane is reopened
+- A message sent just after the other computer went off is now held for it instead of answered as agent not found
+- The sender of a message held for another computer is now told how it ended, and Message receipt answers for it
+- Vertex agents' spend: Gemini 3.1 Flash Lite and Helium are booked at their own price, and a turn stopped while it waits to retry a busy answer, with no call answered, is no longer counted against the monthly cap
+- Browser snapshot and eval no longer take ordinary code, paths and names in code blocks for a secret shown once
+- A stopped agent that is put on another account or model route no longer keeps what the old one failed on, so a message that waits for it as a lead starts it again
+- A message that waits for an agent's lead comes to you within about a minute when that lead was told of it and its turn then failed on its sign-in, its account or its quota
+- Helper rows now show for an agent that runs on its own model server.
+- macOS: a tab of a background window can be picked and dragged with one press; a first click anywhere else in a background window, a tab's close button included, only brings it forward (a window with a browser pane in it works as before)
+- Stopping an agent together with its background work takes that work off the pane's list at once, not up to five minutes later. On macOS and Linux it also ends a program the agent started just before the stop.
+- macOS and Linux: stopping an agent in the middle of a command ends the command too
+- Every agent the Share picker offers can be shared, and one of your computers that has quit reads as not reachable. Removing the row left from an earlier link pairing keeps that computer's ticks
+- A held message refused for good on its first try now tells whoever watches the agent that it was dropped
+- A message to an agent another person shares with you (name@person) is delivered, and a share covers exactly the agent you chose. A message from another person reaches only the agent shared with them. A sender is told when a kept message is given up, also if it was not there at that moment
+- A long account address is cut one way at every width and in nearly all cases not cut where a narrower pane shows it whole; in a wide pane the email box sits beside its label, with its error under the box.
+- Agent History keeps its place when its tab is moved to another pane, or its window reloads: the same conversation, the same message. In a pane of its own it reaches messages you send meanwhile, and Back brings the conversation to the front wherever its pane is, or goes away when it has none. A press on Up at your first message says so once, not twice, and a quick second press after Next is gone leaves the cursor in the message box
+- Moving an agent to another pane keeps every waiting message, also with the same words twice, after two moves in a row and during an outage, when the pane still offers Move here
+- A pane tab and its hover card say signed out, not idle, for an agent whose launch stopped at sign-in
+- Linking an agent's last account again clears the signed-out state left while it had none, and an API key saved without a name can be named by the label it is shown with.
+- Mind pane: move Skills between Agent memory and Dreams, and default to Workspace instructions when opened without naming a section.
+- Linux: after you unlock your keyring, the agents the lock kept from starting are started for you
+- Browser: a page that changes all the time no longer slows AgentMux down after an agent looked at it
+- A card that names no repository keeps its address and stays in Review while another pull request the holder opened is still open. When a merged pull request does not close that card, it says the card names no repository. A github.com address on the card is that repository for a merge and for replacing a link from another repository. An address on another host, or host/group/project, is not. A pull request GitHub does not show no longer keeps the task in Review, and one in a private repository still does.
+- Mind → Skills: upgrade a learned skill opened before the catalog loads once the catalog arrives, and keep the last learned-skills list on a failed reload.
+- Tell users in the New Agent intro that nearly everything can be done by asking their foreman first.
+- Stopping an agent: a command moved to the background goes on in every setup, and "stop background work too" ends that work also when the agent is started again at that moment
+- Kanban: the card at the top of a column stays there when the board switches between side by side and stacked columns.
+- Stopping an ACP agent in the middle of a turn is no longer now and then shown as a failure
+- A lead told that a held message failed now hears how it ended after a restart, a closed pane or a read in the inbox, and two endings are no longer merged into one
+- Kanban: a card in Review no longer asks you to accept it while its own pull request is still open.
+- Kanban: the board stays where you left it when you switch to another tab in its pane and back
+- Kanban: the card you were looking at stays in view when the columns get wider or narrower
+- Google sign-in: signing in again keeps the display name you gave the account
+- A suggested next step is withheld when the existing check would withhold it, and also when a later clause starts a deploy, a ship, or a release. A harmless line may be withheld. Starting the dev server, or promoting a note to a heading, is still offered.
+- Tests: the server's test that moves itself into a control group of its own runs in a program of its own, so the tmux tests beside it no longer fail
+- While an agent moves to another pane, messages from other agents go with it instead of to the pane it leaves, and a message Claude Code had not begun with yet is no longer lost
+- Move in: a memory pass keeps its session and token counts when its folder is marked private or skipped after it started
+- fix(agents): a move of an agent to another computer arrives when the person there takes longer than a minute to allow it, can be resumed later, and a move that was given up no longer keeps the next one out
+- Windows: a background command that a stop of its agent ended is listed as stopped, not as an error
+- Agent import: the readable conversation says whose each message is, and an agent made from a template is no longer called a fork or worker
+- A message that reaches an agent by its ID while its sign-in is being renewed, or while it is signed out, is kept and delivered later instead of being refused
+- A message sent by name to an agent whose name has a space or a # is kept while that agent can't take it, instead of being refused
+- The Windows desktop packages compile the server in 16 units, as the macOS ones do: less waiting on one core
+- Stopping an agent in the middle of a command and starting it again at once: the ended command leaves the list of running work
+- Shut down can keep an agent's background programs: it asks when some are running, and if you leave the box unticked they go on, listed in Fleet with a Stop button. On macOS, a detached program that comes with the system may not be listed
+- Drop a pending title request that was never scheduled when the next message is submitted.
+- Opening an agent that has no color yet no longer puts back its older name, folder and instructions when two AgentMux installs share it, and a color that could not be read is not replaced
+- A compaction that an ACP agent's harness makes by itself now counts: the compaction count, the calls since it and the context hint are right again
+- The size at which AgentMux compacts an ACP agent can now be set for that agent (Agents update, compact_at) or for its harness (agent:compactat:<harness>); Antigravity is also given it as its own compaction point, and Agents list shows which applies
+- Browser snapshot and find: a value that is masked is masked in the names of the elements around it as well
+- A message that waits for an agent's lead also comes to you within about a minute when the lead's turn was refused the moment it was told
+- A question from an agent stays open until it is really answered: Escape elsewhere in the pane no longer declines it, ticks and typed text go out together, and an answer that could not be sent is filled in again
+- A message Claude had not begun with comes back to the agent's message box when you shut the agent down, and goes to the next Claude after a model change or a crash
+- A message to an agent is no longer lost or stuck when the connection to AgentMux drops while it is sent or waits, and Back to My Agents and Start a new session keep a message that was not sent
+- Stopping an ACP agent that runs in a container can no longer leave a "harness stopped" error line in its pane
+- Windows: windows reopen where they were after a restart or an upgrade, including a second window you never moved, and at the right size on screens with different scaling; new windows open wholly on one screen
+- Connectors no longer takes the keyboard while a tile is open: the open tile's details get the focus only when you open it
+- CI: a pull request's Linux tests run as two legs, so they finish sooner and use less of the runner's memory
+- Connectors: allowing Gmail drafts, labels and sending now works for a Gmail account connected before Gmail had its own Google connection; agents that read it keep reading.
+- A question comes back when its answer or decline could not be sent, also with another question waiting that has the same answer
+- Editor: when a disk or network share is slow and the connection to AgentMux drops during a save, the older text can no longer land over a newer save that the tab shows as saved
+- Two copies of a message that arrive together with no proof of who sent them are delivered once, and a message waits when AgentMux can't read which messages it has delivered
+- A lead who looks at a waiting message is told which of AgentMux's checks of it failed
+- fix: bookmarks, an agent's instruction sets, a pane's settings, Grok's trusted folders and a repository's exclude list keep what another writer or a failed read or write would have wiped; the log of agents' commands is moved aside past 5 MB
+- Agents out of quota are noticed when the limit is lifted before its reset: a small check every 30 minutes, and each is told to check what its cut-off turn left and carry on
+- A message that waited for its agent keeps every check result it came with
+- Starts and updates lose less: an update that never came up opens your newest data, a damaged accounts database no longer blocks updates, a failed history repair keeps the last messages, paired devices and approved job templates survive a failed read, a start that waits for another AgentMux is no longer stopped as too slow, and a sign-in is refused instead of lost while another version uses your accounts
+- fix(agent): a send with files that the connection cut off puts its words back in the box at once, so a reload before the reconnect no longer loses them
+- Upgrade & restart asks about unsaved Editor files first, and an unattended restart waits until they are saved (from the next update on)
+- Going back to an older version and updating again keeps the work done in between. From the next update on, the question before an update's restart also names commands that run in terminals, and the Linux package comes back after an update when it runs as a systemd user service
+- fix(agent): a message cut off after its agent left the pane reaches that agent's draft, also when the window is reloaded before the connection is back
+- A task moved to another board keeps its pull requests, history and token count
+- A connected assistant gets its own task back when it claims it again, and claims that ran out no longer count against its limit
+- A connected assistant's tasks go back when its connection is ended in AgentMux Cloud or from another computer
+- A paired person's messages are always shown as theirs, and pairing a new computer never takes over what is kept for someone else
+- Upgrades: on Linux a new version that can't run gives way to the old one, which says why; Headless leaves alone a version you went back from and says how to start the server when it isn't running; on macOS a failed upgrade says why, and the app isn't replaced while another AgentMux runs from it
+- Agent pane: replies stay in order after a lost connection or while hidden, a reopened pane shows the newest messages, and live command output keeps its lines
+- drones: a step no longer reads done when a brief, message or write did not go through
+- The Slack bridge can connect again: its WebSocket request now carries the handshake headers
+- Start at login: the last session's other windows are no longer lost or shown; they stay hidden with the first one until you ask for a window
+- A torn-off pane or tab is no longer put into a spare window whose renderer had crashed
+- Tearing off a pane or tab whose window then can't open no longer leaves it in no window when its window tab had closed
+- Quit and Close on a crashed window's page close it on the first press
+- Windows: closing a terminal you opened, or typing exit, leaves the programs with windows you started from it running for as long as AgentMux keeps running; console programs still end with it, and so does a window of a script or Java program that runs in the terminal's own console
+- A cloud workspace now says that GitHub and Google can't be connected from it yet and points to the desktop app, and that it has no containers
+- Windows: quitting or updating AgentMux leaves open the browser it started for a link and the programs with windows you started from your terminals; everything AgentMux runs for itself still ends. The update that installs this version still closes them
+- Failures you asked for are now said: a Deny, Keep running or veto that did not go through, refused Opens, Starts, Archives and settings changes, and clearer messages for Paste, copy, save and a lost connection.
+- A reply is no longer shown twice when the pane reads it back before its live pieces arrive after a reconnect
+- A command's output is no longer lost in a tab that is not shown, and such a tab is written less often
+- The notice that an agent was shut down and its background programs go on now goes away by itself also when you shut the agent down from the "keeps running without a pane" notice
+- A running command's output is no longer shown twice after the connection drops and returns
+- The agent pane does less work nobody sees: a hidden tab's status line and spinner hold still, and a command's output and the transcript are handled once
+- A proven message from another computer that is sent again because the answer was lost is delivered once, and one whose files were cut off can be sent again whole
+- A locked or unanswering keyring is asked far less often: sign-in retries now wait longer, the status says since when the sign-in can't be read, and your other computers keep their place meanwhile
+- The merge queue gives up on a stopped Linux core test job sooner
+- A restart that lands just after an answer, such as an account move, no longer loses the messages still waiting
+- Developer tooling: preflight also runs the checks CI makes before the frontend tests; the build-slot shim no longer runs itself for ever; layout tests start a browser only when asked
+- A test of moving an agent between two computers no longer fails when a second turns over
+- Upgrades: the command shown to start the old version by hand works when the install path has a space
+- web demo: widget names and icons come from the app's widget list, so the demo says Mind
+- An agent no longer reads as idle while it works on a note AgentMux sent it at the end of a turn or during a compaction
+- Developer tooling: the unused-files check ignores files git does not track; every skipped layout test says how to run it
+- The agent pane no longer shows Worked while the agent is still working on a message that waited for the turn to end
+- Web demo: Drone's Runs tab shows an empty history instead of an error
+- A message queued for a Claude agent keeps a copy on disk until it is written to the agent
+
+## 0.60.102 — 2026-12-28
+
+0.60.101 was never released. This release includes all of its changes, listed further down.
+
+### Highlights
+
+- Watch your agents from another of your computers on the same network, and drive them if you allow it, from its row in the network panel
+- Move here moves an agent to the pane you are in and brings along the messages that were waiting for it; an agent runs in one pane at a time
+- Fleet rows read as one wrapping line, with the status at the top right
+- Account chips show the email address or the API key's name, and you can add an address where a sign-in reports none
+- The status bar lists the tasks that need you; click one to open its card
+- Connectors has one Google tile for Gmail, Calendar, Drive, Gemini and Vertex AI
+- Opening a long agent history no longer freezes the window
+- Tear a pane, pane tab or window tab off straight onto another monitor in one drag (Windows)
+- The pane colour menu is now Border Color, and agents get a backdrop in their border's colour
+
+### Since 0.60.101
+
+- Agent pane: the Next arrow goes away as soon as you stand on your latest message with the end in view, a click on Up at the first message leaves the cursor in the message box, and Next and Up keep working when Agent History is in a pane of its own
+- Allow opening and archiving learned skill cards even when the skill is not in the global catalog list.
+- A message asking for a sensitive action reaches an agent whose computer restarted AgentMux: it is looked up again instead of being told the computer takes words only
+- Sending a held message again now says it was already held and the new copy was not stored
+- A suggested next message is withheld when it asks to publish or cut a release, deploy to production, spend money, delete a secret, or send mail, and a short approval is not treated as the work.
+- A suggested next message that mails a draft or a template is withheld, and naming the release workflow or a publish command stays withheld too.
+- A link to an agent shows its harness's logo instead of the robot head, on agents this computer or another of yours knows.
+- Revive an errored turn when a follow-up pass starts under the same turn id, and only attach a stored failure's explanation to a worker failure note when its title matches.
+- Connectors: a Google service row says what is wrong with a lapsed sign-in instead of listing it as on, and the status dot stays beside a long address.
+- Agents get their new backdrop, at the upgrade or when launched from the app, without an older copy of an agent being written over its shared settings
+- Move here: the message the pane had not sent goes out at once, also when the move cuts off a turn that runs in the other pane
+
+### Known limits
+- If you use Move here while the agent is working, a message you typed during that turn may not come along; it stays visible in the old pane. Fixed in the next version.
+
+## 0.60.101 — 2026-12-28
+
+- An agent with no sign-in to use is said to be not signed in, not refused
+- A browser pane's tab shows a page's icon again when you return to that page
+- CI: the nightly macOS test legs' time limits are back to 150 minutes to compile and 240 for the job; the macOS release leg, which builds without a cache, keeps 330
+- A card no longer reads as released, or as another repository's work, because of a pull request that is not the task's own
+- A held message that expires sooner than 24 hours now says how long it is really kept
+- Lets another of your computers on the same network watch your agents, and drive them if you allow it, from its row in the network panel, with no link to paste
+- A message that waits for an agent's lead comes to you at once when that lead is stopped or can't be started, instead of after 30 minutes
+- Browser watch and eval: an agent can look inside a page in a pane it drives. watch tells what scrolls, resizes, jumps or takes the focus, and the script and line that did it; eval runs a script that can only read
+- Linux: with a locked keyring, AgentMux no longer asks to unlock it for the Vault. The Vault pane says it is locked and has an Unlock button, and one unlock brings the Vault back without a restart.
+- A hidden browser pane with DevTools open stays awake
+- Tear a pane, pane tab or window tab off straight onto another monitor in one drag (Windows)
+- The composer's account chip shows the whole email address when there is room for it
+- Saving an account again no longer erases the email address stored for it
+- An account whose sign-in reports no email address can be given one, in the agent's account chip or the account form
+- Browser eval judges the whole page before it reads it and again after: a key shown once stops it wherever a script could find it, also where the page doesn't draw it, by the same rule as a snapshot; and reading a page many times stays fast
+- Stopping a worker agent ends the retries of an urgent message its lead sent it before, and the repeated notes each failed start sent the lead
+- Move in: run and status name each approved agent that could not be created and why, and the step is recorded as failed or partly done instead of completed
+- Windows: a command an agent runs sees the agent's own environment variables, not older ones of the same name saved in Windows
+- Add unit tests for browser sign-in authentication queue, agent pane context figure reducer, and automatic question timeout panel countdown
+- Windows: a server or a build that an agent starts in the background keeps running after the command that started it
+- Add unit tests for slash command dispatch, browser driven-by strip state, and seeded account registration flow
+- The status bar's tasks panel lists the tasks that need you; click one to open its card on the Kanban.
+- Editor: a file whose loading was cut off by a lost connection loads by itself once the connection is back, and one that can't be read offers Try again
+- A Kanban agent keeps one list when its name is written two ways
+- test: cover question-panel-answers and decision-panel-keys
+- An agent that AgentMux stopped while idle shows as running again when you return to its workspace or reopen its window
+- A pane you close just before AgentMux ends no longer comes back at the next start: the close is finished then, and an agent it would have kept running in the background is kept.
+- test: cover composer-keys
+- tests: two srv-core tests, and three more that read the log, no longer fail now and then when the tests run side by side
+- Handle slash command handler exceptions and dynamic completion failures with error logging instead of silent no-ops
+- Fleet rows read as one wrapping line: the icon, name and every tag, with Supervisor beside the checkbox and the status at the top right (Spec: docs/specs/SPEC_FLEET_ROW_ONE_WRAPPING_LINE_2026_12_27.md)
+- A message held for a worker that cannot start tells its lead once, then once more when it gets through or is given up
+- An API key is saved only with a name, and agents, lists and notices show that name
+- tests for editor file tree state
+- tests for layout geometry and drop guides
+- Stopping an agent on Windows keeps the program it started in the background; choosing to stop its background work too now ends all of it
+- test: cover reducer-lifecycle and stream-pipeline
+- In Connectors, clicking anywhere on a tile under Available starts connecting, as its button does
+- A link to an agent opens it by its id too, and says which computer it runs on when it isn't on this one
+- Tests of the registry of withheld values no longer fail now and then when they run side by side
+- Editor's file tree: pressing Esc or F2 no longer opens the file the arrow keys just landed on.
+- Bound CI checkout steps to 3 minutes and ensure job timeout-minutes accommodate retries plus waits.
+- Tests of the Vault's DeepSeek key route no longer refuse each other's saves when they run side by side
+- An agent of any kind runs in one pane at a time: a second pane of it says where it is open, Move here moves it, and closing the other pane frees it
+- Keep the previous page's browser tab icon when the next page reports its icon early
+- Fleet says error, not idle, for an agent whose process ended with an error, and signed out for a new agent with no sign-in before its first message
+- A message that waits for an agent's lead comes to you at once when that lead is out of quota, also after AgentMux restarted and the lead has not run since
+- A task filed with no repository no longer takes the filer's checkout, so its own pull request stays its own
+- A message sent to an agent while it is being stopped starts it again without the pane still saying it is stopped
+- ACP turns that end in an error now show as Failed with Retry and omit the /login hint unless the error is about sign-in
+- Opening a long agent history no longer freezes the window: only a bounded number of rows stay mounted, even after a tool call that never finished
+- fleet: show only messages that were sent as latest line
+- Next pane and Previous pane go in the right order with more than ten panes in a row or column, and a full row no longer runs past its edge
+- fix(drone): every box in the trigger editor keeps its name beside it when filled
+- Agent History has its controls at the bottom, with Up where the conversation has it, and a Next button beside Up takes you forward through your messages, from History back into the conversation
+- Factory pane: align lazy manifest declared members with instance (drop unused liveTitle)
+- The page and the server judge a card repository from one shared list of names
+- test: the take-over test for a browser look no longer fails when a random pane id contains the stand-in's answer
+- A waiting list keeps its busy line when the holder has no id
+- panes in an unopened tab waiting for tab-turn do not log still assembling error after 8s
+- An agent whose account was linked again no longer gets a note that its login had expired
+- Opening a long agent history stalls less: a date is formatted only for a day divider, not for every entry on every update
+- Record: page growth warning compares by page age across restarts and refills
+- A held answer to a resent message says how long the copy already held is kept, and a longer deadline keeps its minutes
+- A merged pull request of another repository counts only when the agent who handed the task in linked it.
+- Files sent from another computer are no longer dropped when they arrive after a restart, before anything on this computer has used a file
+- an unlinked Claude agent whose account is linked drops the signed-out card, restores refused text, and accepts sends
+- A lead who heard that a held message's worker could not start now also hears when that message expires or is refused for good.
+- Fleet: lists an agent whose launch stopped at sign-in as a normal row after restart instead of under running with no pane
+- A message or file sent just after the other computer restarted is delivered
+- Release steps: check what holds the nightly test queue before dispatching the macOS tests, and cancel a superseded run
+- Connectors shows one Google tile holding Gmail, Calendar, Drive, Gemini and Vertex AI, with the Google accounts inside it (spec: docs/specs/SPEC_CONNECTORS_ONE_TILE_PER_VENDOR_2026_12_27.md)
+- On macOS, a window tab dropped on another window's tab strip joins that window instead of opening a new one
+- Fleet rows: in a narrow pane a status no longer covers the checkbox and Supervisor button, and its dot or spinner stays on the line with its word; the age or countdown moves first
+- Server log: the network library's own info lines are left out
+- Keep answers under their own message after a busy wait, let Escape stop retrying, and show when retrying
+- linking an API-key account clears the signed-out card without requiring a send
+- show not-signed-in text for unlinked agent with no account
+- Move here brings along what you had typed and the agent had not read yet, also behind a short turn: it is in the message box of the pane the agent goes to. A stopped pane whose agent runs in another pane says so, with Go there and Move here, and a message it could not send is never lost
+- A message that arrives while an agent is still starting is held and delivered, not refused
+- Agents get a backdrop in their border's color, existing agents once, and the pane color menu is called Border Color
+- fleet: preserve title request schedule and rollback baseline across submissions
+- A computer on your network whose AgentMux restarted is reached again without restarting this one
+- tests: streamed browser tests clean up noted ports so subsequent tests can reuse them
+- Move in: an agent that could not be created is no longer listed once its proposal has left the team
+- Hide Send now and say held messages go out when the current turn ends while a turn runs
+- Limits how often Fleet asks the account, and lays out the Watch and Drive switches like other form rows
+- Move here brings along messages from other agents that were waiting, in order and once each, and what you typed to Grok, other ACP agents and Muse too
+- Account notice: in a narrow pane its button's words wrap inside the notice instead of being cut
+- Fleet: another computer's long name wraps like a local one instead of leaving its icon alone on a line
+- Account notice: in the narrowest panes its button's words stay whole, and a picked account that doesn't fit ends in an ellipsis with the full name in its tooltip
+- Fleet: section headings wrap in a thin pane instead of making the list scroll sideways
+- End Working state immediately on refused starts and keep the Fleet row's last message when stopping an agent
+- On Windows and Linux, a window tab with unsaved Editor text asks before it joins another window, instead of losing the text
+- Fix held-waiting panel wording while API reachability is unchecked, avoid flashing the idle panel when a held message begins releasing, and clear the busy-retry countdown immediately when a new message is sent.
+- A note about a held message's failed try now counts as told only when it was delivered or kept; otherwise a later try tells the lead
+- Connectors, Google tile: Edit on a sign-in saves its name, a sign-in Google refused offers Reconnect, long addresses are shortened with a tooltip, a link with nothing connected opens Connect at its service, and early-access Gmail says how a second account is connected
+- Kanban: a long file path on a card no longer runs past its edge, and a large board no longer freezes for seconds after its pane is resized
+- A failed gate mark in the task drawer uses the menu danger text
+- An existing drone trigger's refusal says to press Resume
+- Connectors: the Edit Account drawer is solid, so the page no longer shows through it
+- test: the Editor's save order tests wait for the write they need instead of a fixed time
+- Linux: a tab let go on the border between two tabs of another window joins that window instead of becoming a window of its own
+- A merge in another repository reads the card's other pull requests before one left open can keep the task in Review.
+
+## 0.60.100 — 2026-12-27
+
+- Terminals: a long message reaches a command-line agent whole, closing a terminal ends its background jobs, and SSH sessions stay running when you quit, switch workspace or open them somewhere else
+- Claude agents: /compact and the pane's Compact button compact again (a command for the CLI no longer gets the person's mark in front of it)
+- A subagent that finishes leaves the running list at once, and opening a pane while its agent is mid-turn no longer shows finished subagents as running
+- Groundwork for skills learned from finished tasks: their rules, limits and tests (nothing visible yet)
+- The macOS app's server is compiled in 16 parts, so a release for macOS builds faster
+- The build slot's idle note counts what a build started under Git Bash runs, and says so when it can't see all of it
+- A locked Linux keyring is named as one, and MuxBus no longer counts as connected while the relay refuses the sign-in
+- On Linux, a locked keyring no longer opens an unlock dialog for the MuxBus sign-in; the sign-in is read again by itself once it is unlocked
+- Browser: a site that is slow to refuse a saved login is no longer sent the same wrong password again and again
+- Browser: scrolling a page from an agent no longer keeps parts of the page in memory after each scroll
+- Fix: quitting could wait 10 seconds and end with the background service being killed, when LAN discovery was on
+- Linux: a locked keyring is its own MuxBus status, with an Unlock button, instead of reconnecting or a sign-in request
+- A question about a changed password stays until you answer it or ten minutes pass, and one that is waiting doesn't come up after a newer sign-in
+- A message another agent sends, with files or without, relayed or held, no longer starts an agent you stopped, and one that asks for no reply no longer starts an agent whose process is gone; a scheduled prompt for a stopped agent is recorded as missed
+- agentmux update asks for a person's own run also when the server is not running
+- On Linux, agentmux status says when a server still stops at logout because it was started before lingering was turned on
+- After an update, a file that is only waited on no longer makes every start allow AgentMux's background service 30 minutes to come up
+- An agent somebody stopped is no longer started by the note about its Vault request when its pane can't be read at that moment: the note is tried again later
+- Status bar: Answer on an agent's Vault request goes to the card in that agent's pane, also after a restart or a long wait, while a window shows the pane. For an agent with no pane on screen it opens the Vault, as before
+- An agent hears your answer to its Vault request once. Before, it could get the answer from asking again and a second time as a message
+- A message that starts a stopped agent now reaches it once, not twice
+- History repair: notices no longer say the history is sound when conversations could not be put back, or promise a repair that is not set up; a later start keeps what an earlier rebuild lost; a rebuild that did not happen is not reported; conversations still to be put back survive a second repair
+- The notice of a damaged database of saved conversations says whether a repair comes at the next start, and changes when that changes
+- Dismissing the Signed out panel puts a message you couldn't send back in the box
+- A failed turn keeps its Retry when a later message is refused while it is coming back
+- Memory: a note renamed onto one that changed elsewhere keeps its text, a delete is not undone by an older write from another computer, and removing a memory says where to restore it
+- A message that gets through when sent again at once no longer shows a Not sent notice
+- A start refused for a billing reason no longer also says to reopen the pane
+- The note that tells an agent's lead about a message waiting for confirmation always arrives, shows in the lead's pane, and no longer causes a server panic
+- Quitting while an agent is being exported or imported now waits for it, and a cut export never leaves a half-written file under its own name
+- Kept SSH terminals on Windows no longer type "1;0c" at the prompt when the console answers tmux's device query twice
+- Agent pane: Up (previous message) waits for earlier messages that are still loading, shows that it does and then goes there, instead of doing nothing
+- A release pull request now runs the frontend tests, so a test that depends on the version number fails there and not in the merge queue
+- The line that says a browser pane is using your camera, microphone or screen goes away when that pane closes, names the site, and is no longer covered by the status bar. Stop now always does something you can see. Floating windows show it too.
+- New Agent and Drone templates: the introduction says which boxes it means ("Each tile below is a harness"), and calls them tiles everywhere
+- The answer to an agent's Vault request is kept until a reply or a message has given it to the agent
+- Web demo: agents answer a typed message with varied pretend work, three window tabs and five harnesses. Spec: docs/specs/SPEC_DEMO_MOCK_REPLIES_2026_12_26.md
+- A failed message's Retry no longer comes back after you send a newer message and stop its reply
+- The Memory editor's header keeps a memory's name when it is removed somewhere else while open
+- Learned skills: a heading or bullet is no longer read with the next one as one sentence, and a use of a skill bound to another agent is counted
+- Text drag on macOS: after a drag out of a text field, Shift with an arrow moves the same end as in any Mac text box, and a slow drag keeps the character next to the press
+- The host log now says when a browser pane's window flips between two sizes or places (Windows), to help trace a page that jumps by a pixel or two
+- An old message's Retry no longer comes back after a newer message with the same words but other files
+- The web demo remembers what each visitor did, across a refresh, a later visit and full screen, with a button to reset it
+- CI: the nightly's Windows tests run as two jobs, so they finish within their time limit.
+- History repair: a loss notice no longer names an agent that lost nothing, and no longer says the next start tries again after a repair was given up
+- A password change you make in a browser pane is always either asked about or noted in the Vault's Activity
+- Release checks: the macOS upgrade rehearsal starts the update from Apple's Terminal, as a person does.
+- the web demo keeps the replies it writes at load, so a second refresh shows the same ones
+- Learned skills: a lead-in reaches the rows of a table under it, and an added lead-in stops at a kept heading in a patch
+- A drag out of a text field keeps the character pressed on when the field scrolls under the held button before the drag is marked
+- The mark on the message a jump goes to is the same yellow in every theme, with a dark outline where the page is light
+- Browser panes: a page in a floating window can now ask for the camera or microphone, also right after its pane was moved there; and the Stop question names only what is in use
+- Release checks report which demo the website serves, as advisory: it never fails or reddens a release
+- Browser: on a site that takes long to answer a sign-in, a wrong password brings the sign-in box back, and an agent is told the site refused it
+- Tests for link detection, the line-by-line change view and the People list
+- An agent pane on an ACP harness (Antigravity, Grok, Copilot, Pi, Hermes, DeepSeek Harness) now shows how full its conversation is, the same figure Agents status reports
+- Tests for colours, file selection and drop splits
+- The account chip shows the key's email address for an Antigravity agent on a Google Cloud key, and never a bare "Logged in"
+- An open Kanban pane no longer freezes the window every few seconds while nothing on the board changes, and its clock and poll wait while you type
+- Tests for markdown blocks, Vault activity batches and file paths
+- Tests for tool and token reducers and nested block fix
+- Learned-skill rules: a table after a list item ending in a colon no longer takes the lead-in from before the list
+- fix(windows): closing a window that is already gone never closes another one: putting a floating pane back could close the whole app
+- Fix: just after AgentMux starts, an agent could be refused as running in another AgentMux while this one was clearing away its old session files
+- Tests for files keys, unsaved editor restore, and working row model
+- fix(windows): a browser pane or a fade never lands in another window when its own is gone
+- In the Mind pane, AgentMux's own Global Memory entries are named on their tiles by what differs (Building widgets, MuxAPI), so they can be told apart at any width
+- Drone: in a very narrow pane or at 200% zoom, the trigger editor no longer breaks words in the middle or cuts labels, choices and hints
+- Tests for drone node summary, move-in dreaming, and settle detector
+- An agent that keeps running after its pane is closed stays reachable: messages to it are delivered again
+- Tests for PDF document loading and editor file tree menu
+- Tests for editor save, history navigation, and panel wheel scrolling
+- fix(windows): closing a window ends the websites open in it: they stayed alive and covered the next new window
+- History ends on the place you asked for last: a second "In history" click, Latest, an archive or a line is no longer overridden by an earlier one that was still being found
+- Editor: saving a file twice in a row always leaves the last text in the file, and a save the server never confirms is said to have failed
+- Under Podman, an agent's container is now kept between turns.
+- Fix useBatchAnnouncement to announce only ready items when some failed, and add unit tests for attachment tray state, pane tab foreign drop, and memory history model
+- Browser: a snapshot's scope can be a bare role like main or tabpanel, which reads the first element with that role
+- Clicking a history link in two panes at once opens both conversations, instead of only the second. In History, scrolling away while Up reads again what it could not read keeps the view where you left it.
+- Editor: a Save As whose file was written is no longer said to have failed when only showing the file did
+- test: add tests for pending message queue, split tool calls, and autostart login setting
+- tests: a browser test sends its first key or press only once its own page is loaded, drawn and focused, so the status bar focus ring test no longer fails now and then
+
+## 0.60.99 — 2026-12-26
+
+- Memory: a note an agent deletes no longer comes back when the agent next starts under another account
+- My Agents: opening an agent that other agents had started keeps it in its own folder, with its files and notes, instead of starting it in a new, empty one
+- Global Memory: an entry deleted in Settings > Instruction sets stays deleted instead of coming back from your other machines, and can be restored from Memory
+- Kanban: a task's drawer shows its gate marks and who made them
+- Closing a pane in one AgentMux version no longer brings back an agent's old name, or an agent retired in another
+- An agent running in a container can write its personal memory without a relaunch
+- The Supervisor no longer starts an agent again that its leader stopped
+- Pausing or editing a schedule while it runs no longer blocks its later runs, and neither does a Run now whose caller went away
+- A schedule set to catch up no longer runs for a time that passed while it was paused
+- Importing an agent exported with a long history works, and says that the history is not imported
+- Waiting for you, the Swarm, the notifications badge and other lists catch up after a lost connection
+- Stopping an agent that still had a subagent running in the background no longer leaves it shown as working in Swarm and in its pane.
+- Swarm says stopped, not idle, for an agent somebody stopped, and a Broadcast that was only kept for later says so instead of "Sent to 0 agents".
+- The Supervisor chip stays on an agent's row in a narrow Swarm pane.
+- A sync round takes no further step once this install has lost the computer's sync lock
+- A collection with more than 64 key epochs keeps syncing
+- A sync membership exchange that changes nothing no longer reads the whole change log
+- The shared transcript store's write-ahead log no longer grows without limit while agents are busy: past 256 MB it is restarted, and a log that can't be restarted is logged with its size
+- After a membership change voids a sync write, the version before it becomes current, not an older one
+- An agent can be given initiatives: lasting aims its Supervisor reminds it of when one has slipped, set and seen from its Fleet card (Spec: docs/specs/SPEC_SWARM_SUPERVISOR_INITIATIVES_2026_12_24.md)
+- fix(agents): a Claude agent whose folder is reached through a symbolic link or junction resumes its conversation instead of starting a new session at every restart
+- fix(agents): an agent that was moved, imported or spawned resumes its conversation when it is opened again after its pane was closed
+- fix(agents): an agent that was not used for a week is given the record of its conversation when it starts again, and the pane says that a new session began
+- fix(agents): an agent that was out of quota when AgentMux restarted is started again when its limit resets
+- A recovery member of a synced collection is given its keys
+- fix(agents): My Agents also lists the workers that your agents started. You will see workers there that were never in the list before, and agents that an earlier version imported; their conversations are kept
+- Messages from an agent you moved to another computer are recognised again on the computer it left
+- Tidy how live Gemini and Muse messages are read, with no change in behaviour
+- LAN discovery: a computer is no longer mistaken for this one when both use the same port and have an address in common
+- The Files pane's copy and move messages are translated with the rest of the app
+- Editor: a file open in two windows keeps its errors in both, and closing it in one no longer clears them in the other
+- Windows: Show in File Explorer from the Editor and Files opens the window in front of the app
+- fix(agents): an agent whose pane a window opens just as AgentMux starts it is no longer started twice
+- Docking a floating pane no longer leaves it off screen when its window closes before the move finishes
+- Fleet no longer lists, counts or offers as a broadcast target an agent pane that has gone back to My Agents
+- LAN: don't announce addresses on container and virtual bridges, and pair over another of the other computer's addresses when the listed one does not answer
+- fix(agents): an agent that an earlier version put away after a week without use is given the record of its conversation when it starts again
+- Replacing a pane with Shortcuts now asks about unsaved Editor text first.
+- Schedule list now shows the enabled triggers by default, with mine, all and id for the rest, so checking a reminder no longer reads every paused one
+- Factory watch can now tell an agent when a task has failed (task_failed), so a failed card no longer sits unnoticed
+- When an agent's close of an Editor pane is refused because of unsaved text, the pane now says why it stayed open.
+- At startup, a pane that was in its tab but on no screen is put back.
+- drone: the trigger editor says when a step's agent runs on a provider the spending caps can't stop, and a one-step drone's trigger on one is saved with a timeout
+- Replacing a pane that has several tabs now replaces only the shown tab, and the other tabs stay
+- drone: an agent can't turn on a trigger that messages an agent on a provider that reports no cost; the person does, as for a scheduled job
+- The lines above the message box take the fewest lines their items fit, rearrange before adding one when a number grows, and go back to fewer on their own
+- Linux and macOS: closing a window right after closing a Browser pane in it no longer can crash every window
+- Dream now can start a pass for every agent with something new, with a plan before it, progress and Stop; a connected assistant's passes have no limit unless one is set
+- An agent's request for a Vault entry now waits until you answer it, for up to 7 days, also when AgentMux restarts or updates. Before, it disappeared after an hour or at a restart. When you fill it in or dismiss it, the agent that asked is told and carries on; one that is stopped is told when it is started again
+- fix(agents): an agent whose process has ended is no longer started twice when a window restarts it just as AgentMux does
+- A queued message that goes back to the message box keeps its attached files
+- A message's expires_in holds when it is kept for later: it is dropped after that time, not delivered
+- A notice three days before the AgentMux Cloud sign-in ends, and again on the last day, with a Sign in button
+- A new container agent that cannot start no longer shows Signed out and Worked before anything ran
+- Reconnecting a Google (agy) account waits for the new sign-in instead of reporting success from the old one
+- A compaction an agent or AgentMux schedules says the person did not type it, so its summary does not record the agent's own note as the person's instruction
+- Google's CLI installer pane runs the installer only on the click: a backend restart no longer runs it again
+- Upgrading: a record of installed packs that could not be copied is tried again at the next start, and the older version is kept until it is
+- CI: the Linux test job compiles and tests as two steps, so a lost runner says which half it was in.
+- A headless server started or updated over ssh on Linux keeps running after you log out. Where agents have no memory limit because lingering is off, or a logout would stop the server, start and update say so in one line with the command that changes it, and `agentmux status` says it of a server that would stop. A server that an update from an earlier version started still stops at that logout: `agentmux restart` from the terminal keeps it running.
+- A synced collection keeps the key of this computer's own removal that lost its place, and uses it again only if that removal returns
+- An agent's pane shows that it is stopped as soon as you stop it
+- A per-agent message digest, off by default: statuses that need no answer wait up to 10 minutes while the agent is idle and reach it together, so they don't each start a turn. Spec: docs/specs/SPEC_JEKT_HOLD_FOR_COLD_SESSIONS_2026_10_25.md
+- Windows: a new floating pane shown before its page has painted now gives the page the keyboard
+- A changing figure in the message-box row (CPU, memory, context, a countdown) keeps its room, so a digit more or less moves nothing and adds no line
+- fix(agents): Start a new session ends the old conversation for good: opening the agent again from My Agents no longer resumes it
+- The message-box row measures an item again when its text changes, uses one gap between its items, and keeps the account's name before the NATIVE or CONTAINER tag's full word
+- When the month's free cloud messages are used up, you now get a notification that says until when and which agent sent the most, not only the agent that tried to send.
+- Signing out stays signed out when a save finishes late.
+- Going back a version and forward again: a start that could not open the Kanban's data prepares it later, and a newer build's stamp is checked inside the write
+- Settings › Devices: the AgentMux Cloud gateway list only offers gateways you can use, Production or your own. A gateway you already set keeps working.
+- A sign-in that is cancelled or changes nothing no longer marks a signed-in agent as not signed in
+- Plainer refusal when a container cannot merge, a neutral example in a tool description, and Settings and --help show only what can be used.
+- two Codex sign-ins of one workspace are merged while their sign-ins are sealed
+- An agent with a linked account starts on that account, or not at all, however it is opened
+- Move in: waiting memory passes whose work you marked private or skipped are all held before the next pass starts, instead of each reading queued until its turn; a held pass's reason stays true after you unmark the work, and the summary marks skipped domains as well as private ones
+- Move in and agent import: removing kept sessions asks as a destructive step; a tool with no sessions shows 0 instead of "not found"; an imported agent's arrival note reads as text and a copy is told it is a copy; the import card says it goes ahead rather than that something starts; the note names a conversation file only when one is placed, and the import answer no longer says the note is sent to the agent
+- Mind > Dreams: All agents says when passes have no assistant available, and keeps a finished batch for a day after it ends
+- Kanban: a merged pull request of another repository no longer moves a task that is being worked on to Merged
+- Remove internal reports from the public repository
+- After AgentMux has repaired its database of saved conversations, the notice of the damage closes and one says what was repaired and what may be missing, instead of still asking for a restart
+- In a short agent pane, a request card's buttons no longer lie over its headline and countdown
+- An agent opened by another agent, a layout or an import is no longer started twice
+- Files pane: a copy or move over SSH says that tags and other extended attributes are not kept
+- When the server's runtime falls behind, the stall watch wakes a second worker and logs whether that brought it back
+- Move in: a tool whose sessions have no recorded end shows only the day they started
+- A test that bringing back an agent handed to another computer, with no record of the move, needs force
+- fix(agents): an agent that runs in the default folder of its name keeps automatic memory off there when it is opened again, because another agent of that name can use the same folder
+- fix(agents): an agent that never ran gets a folder of its own when you first open it from My Agents, not one that a deleted agent of the same name left behind
+- Deleting an imported agent copy pauses its jobs where the channel could not open the machine's job store and keeps its own
+- Move in: after going back to an earlier version, an undone import stays undone and a session isn't stored twice
+- Fleet and the Agents list: on your own model server, a Claude model picked in the Runtime menu is shown, and a running agent keeps the model it started with after its environment changes
+- A floating pane's working ring shows on all four sides on Windows, the same thickness
+- Move in: a project's own folder counts inside a skipped one, a private folder holds everything inside it, and the row says so
+- Agent pane: a window reloaded while a reply is streaming shows the whole reply once that part of it is complete, not only the words that arrived after the reload
+- Agents list and status across computers no longer drop computers that run the same release, and opening one computer's row in the host popover opens only that one
+- Fleet and tab icons: an agent on your own model server is no longer shown as running on Anthropic
+- fix(agents): My Agents looks up where an agent last ran when you open it, so an agent that ran while the list was open goes on in its folder and conversation; if it can't be read, it says so and opens nothing
+- fix(agents): the answer to deleting an agent says that the next agent of the same name uses its folder only when that is so
+- Drone: a trigger's kind wraps instead of being cut off, the Run on host box says "This computer", and the spending-caps line stays inside the editor
+- Remove internal reports from the public repository
+- Files: after copying or cutting several items, the message says to paste to copy or move them, not it
+- Upgrade checks: the Headless upgrade harness runs again on current servers
+- fix(windows): closing a floating pane from another window sends or keeps its queued messages also when the pane came from the warm pool
+- Pane tabs: a model badge with no mark of its own is no longer drawn as large as the logo it sits on
+- Global Memory: a deleted entry no longer reaches agents that had picked it in another channel, and saving over it in a window that still shows it is refused instead of bringing it back
+- Linux: the AppImage starts when the home folder, or a folder below it, is a link to another place
+- Examples and tests use made-up computer names
+- Remove internal reports from the public repository
+- Removing a widget pack leaves a widget you put back in the widgets folder yourself after the pack dropped it, and a version that brings that widget back says so before it replaces yours
+- The artwork credit for Factory and Drone moved from the version panel to the shipped third-party notices
+- Antigravity agents billed to a Google Cloud project are all under the monthly cap and billing confirmation, including those on this computer's Google Cloud sign-in or a hand-set project: they ask for the confirmation once after the upgrade (Settings > Advanced > Google Cloud billing), and only Gemini models can be booked.
+- Memory: a new agent's first notes come along when its account is switched, and notes an earlier switch left behind come back when the agent next starts
+- A message with files that goes back to the message box when a pane could not be closed has each file once, also when several messages had files
+- Shutting an agent down, or closing its pane, keeps the files of messages that were still waiting for it: they are back in its message box with the words
+- The card for a request that goes ahead on its own shows the time left on its Stop button in a narrow pane, so it is on screen at any zoom, and the headline comes first
+- A message that AgentMux refuses now says why in the agent's pane and stays in the message box; for Google Cloud billing, one click opens the setting
+- The card for a request that goes ahead on its own keeps all its buttons on screen in a middling pane: the text scrolls instead
+- A message from another computer that is held for an idle agent is delivered after a day, no longer dropped, unless a deadline its sender set has passed
+
+## 0.60.98 — 2026-12-25
+
+- Kanban list: counts/index-only callers, delta fixes, and non-blocking apply
+- AgentMux Away: the check code is made under a commitment from fresh values each time you pair
+- AgentMux Away: this computer signs its pairing offer and its key reveal with its own install key, so another computer of the account cannot make them
+- AgentMux Away panel: keeps reading while a pairing waits for the browser's key, the check code and its buttons fit a narrow popover, and an unconfirmed pairing is refused with its own reason
+- AgentMux Away: paired browsers stay listed with the setting off, a Disconnect not yet confirmed says so, and a stopped browser can be allowed to watch again
+- The permission mode picked for a Codex agent holds for its next turn, whoever starts it
+- Move in: the pane's routes are the window's alone, an answered Vault request stays answered, and the approval cards name a private mark an agent removed
+- Schedules: a run due after the computer slept now starts on time. A run that came due while the computer was asleep counts as missed and follows the job's "If a run was missed" setting: a job set to "Skip it" records the run as skipped, with the reason "the computer was asleep", where it used to run late, and a job set to run the latest one runs it once on waking. A one-time job still runs on waking.
+- Upgrades: widget pins, hidden widgets, pane colours and key bindings saved under a pane's old name are moved to its new one; desktop upgrades had skipped them
+- Container agents: a kept dev server whose port never listened is not started again at each turn
+- Container agents: when a turn's output stream breaks, the next message waits until that turn's CLI is gone
+- Container agents on ACP harnesses: updating or clearing caches no longer removes the container while a turn is running in it
+- Container agents: letters outside English are no longer garbled in long output lines
+- Container agents: a first Hermes install cut off by a Docker restart can be finished at the next start
+- Starting or opening an agent whose start is refused says why, instead of answering that it started
+- A message shown as Waiting stays in the agent pane until the agent takes it
+- Taking back a waiting message with ArrowUp returns its images too
+- Attached files survive a window reload that lands while they are still being put back in the composer
+- AgentMux's own error lines, such as a queued message that could not be sent, now show in Codex, Gemini and other non-Claude panes
+- An open question stays answerable after a reload when only messages and notes arrived after it
+- A launch that cannot start now says why, instead of staying on a Working row
+- A subagent with a worktree of its own now runs its shell commands there, not in the main agent's folder
+- Renaming an agent keeps its workspace folder, also when none was stored
+- Closing the pane you are dictating into turns the microphone off
+- After a Stop or a stalled turn that followed a compaction, the next reply shows again
+- A command that was running when a pane was reopened keeps its command text when it finishes
+- A pane watching an agent on another computer can load earlier lines after that agent's history moves on
+- An agent's instruction sets can't be overwritten from a list that failed to load
+- Changing an agent's model route twice during one turn no longer cuts the turn off
+- A busy provider of a free OpenRouter model is reported as busy, not as your free limit
+- Bash calls keep their live output and folder when the Claude CLI wraps the command in braces
+- A slow or unresponsive server no longer makes the agent miss the end of a command's output
+- Secure Lobby groundwork: Settings > Paired devices has a Lobby for message requests from people you have not accepted, which only you can read and answer; a request is never delivered to an agent (requests cannot arrive yet)
+- AgentMux Away: the pairing list keeps updating while a pairing waits for the browser, and the check panel's buttons are easier to hit
+- AgentMux Web: your time zone is taken up again when you come back to the page after closing another one
+- A pane watching another computer's agent now shows its new session in place of the old one, and scrolling up loads that session's earlier turns (#51357)
+- The macOS build checks the downloaded browser engine archive against a pinned hash before using it
+- History and search still show replies that only an ended session's own file held, after that file is removed
+- Agent pane: a message sent while idle that waits behind a command left running is shown and can be taken back
+- A renamed agent keeps automatic memory writes off in its shared folder
+- A renamed agent opened from the window keeps automatic memory off in the folder it shares by name
+- A pack folder can be checked and signed: agentmux-srv pack check and pack sign. Spec: docs/specs/SPEC_PACK_FILE_2026_12_23.md
+- Move in: work marked private or skipped is not sent, whenever it was marked
+- The Toolchain pane has an AgentMux Packs section, where packs of panes are installed, updated, put back and removed
+- A pack of widgets can be installed from a folder, updated, rolled back and removed, on your own approval
+- An agent says it moved to its fallback model, and starts its retries over, only when the harness shows the new model, and at most once a turn
+- Linux: the Hermes sign-in terminal keeps the link and code readable; the browser it starts no longer writes its log lines there
+- A saved record of a web address keeps no user name or password however the address is written
+- A Google service account key that is refused is cleared from memory too
+- The retry teaching drone says what happens when the site can't be reached
+- Settings > Widgets: in a narrow pane a widget's name stays whole and the rest of its card wraps under it
+- A widget's Save opens an ordinary Save As dialog on the desktop: AgentMux writes the file once and keeps no access to it
+- fix: say the launcher ends that were still silent, plainer start boxes, a working stop command and uninstall on Linux tarball installs, why a rolled-back Headless upgrade failed, and Quit from the tray while AgentMux is still starting
+- Linux AppImage: a package built again under the same version now unpacks again instead of running the older one
+- After an upgrade, a stopped agent move's files now leave the older version's folder even if the move was resumed at once
+- Windows: a floating pane an agent opens no longer keeps the foreground when no pre-warmed window was ready
+- AgentMux Away: once you confirm on the computer, the browser page can say it is paired, and the panel drops a browser that ended its pairing
+- An agent with a seat is told at launch how work runs, what its role does and whom it answers to. Spec: docs/specs/SPEC_FACTORY_RULES_2026_12_24.md
+- A running agent is told when its factory rules change, and is sent them again after a compaction
+- A claim, a filed task or a message that strays from the factory rules is answered with a one-line reminder; nothing is refused
+- Web demo: the visitor works with a foreman, who has a leader and a crew of workers, a specialist and a tester
+- App network, record, workspace and keep_running refuse a host instead of answering for this machine
+- After a reconnect, prompts for upgrades, desktop control and widget installs match what AgentMux still waits for, and one it no longer has closes
+- Agents search_history searches every argument of a tool call and says when a harness's conversations can't be searched
+- Agents search_history says so when it could not read every text
+- Agent shell jobs: output lines no longer run together, a job asked about at once reads as running, and oh-my-zsh's default prompt is recognised
+- Codex: a later turn's command no longer replaces an earlier turn's command row
+- A message refused in another pane or window no longer cuts the running agent's reply in two
+- Tests on Windows no longer write into the person's own home folder: a test program names a home of its own, and one that names none is stopped
+- A Gemini CLI agent no longer shows a Claude model in Fleet or the agent list
+- Fix a macOS test of the tmux attach command that depended on the shell and on timing
+- A kept SSH terminal to a machine that sets no locale now gets a UTF-8 character set, so accented and Japanese text can be typed
+- A failed scheduled run's notification and Kanban card are titled Drone failed
+- launcher: a pool respawn reply with no label is no longer counted as a pool window
+- The Editor's unsaved-changes question offers Save and continue, and goes away once the files are saved
+- Keep narrow agent, widget, identity and memory panes inside their edges
+- When Quit cannot ask about unsaved files, the window holding them comes forward and says why AgentMux stayed open
+- History compaction: a large conversation that a rewrite would barely shrink is kept as it is, and very large ones are no longer rewritten while the app runs. Spec: docs/specs/SPEC_HISTORY_LARGE_FILE_COMPACTION_2026_12_25.md
+- Tests of the command wrapper and the launcher no longer write into the person's own home folder
+- Vault sync (off by default): the pane says how sync stands, changes made apart are kept on both computers, and you are asked when your computers disagree
+- Updating agent ids now reaches the boards and queue of a build that keeps its own work store, such as a dev build
+- Updating agent ids now reaches a dev clone's data when the branch also has data of its own
+- An agent pane moved to another tab of the same window no longer goes blank until a reload
+- A queued message is no longer lost when its window is closed from another window
+- Only the person, the super agent or the foreman can now make an agent a leader or the foreman
+- A message queued for an agent is now kept in its message box when you close its pane and shut the agent down.
+- A floating pane dragged back onto a window keeps the keyboard in AgentMux
+- Docking a floating pane asks before unsaved Editor text would be lost
+- Deleting a container agent imported from another channel leaves the original agent's container and volumes in place, and clearing the copy's caches is refused.
+- An agent no longer drops unsaved Editor text: it cannot dock, float or close a pane that holds some, or close the tab that pane is in, until the text is saved
+- What you type into a newly floated pane while it is still loading is now typed into the pane once it is ready, instead of being lost.
+- A signed-out agent pane no longer says "No account linked" while an account is linked
+- An open signed-out agent pane recovers when its account is signed in again in Connectors
+- On macOS, Quit from the Dock menu, log out and restart now ask first when an Editor file has unsaved changes. Keeping AgentMux running cancels the log out or restart
+- On macOS, which agent a process belongs to is read when it is asked, so a process started a moment ago is counted
+- On macOS a sign-in confirm is taken as the person's only when something shows it
+- When the saved history database is damaged, AgentMux now tells you as soon as its regular check finds it and repairs it at the next start, keeps the agents' session files until then, and says plainly what may be missing
+- The Fleet list stays still when the other computers' agents report nothing new, and its rows don't slide in a window that isn't in use
+- Drone: an agent step's allowed command that the CLI reads as several (a && b, a | b) is now pointed out when the drone is checked
+- A floating pane closed by the system (Alt+F4, the window manager) now asks before unsaved editor text is lost
+- Development builds: a server or migration started by hand from a build folder leaves your real AgentMux data alone and says how to give it a folder of its own
+- fix(widgets): a widget that shows what is waiting for you is told only when the list has changed
+- Spend cap: a DeepSeek Harness agent's panel says its requests can't be refused, and the cap-reached card no longer offers an empty Details
+- test: a lead on another machine may clear its agent's stale sign-in or usage-limit state, and no one else from there
+- Schedules: a drone job that runs on another computer is no longer held to the spending limits of an account on this one
+- An agent's pane no longer says it is stopped after you start it, and the Vault card asking to save a changed password is headed Save? with what a no costs first
+- Fleet and Agents list no longer name a Claude model for an agent on its own model server: they show the model its environment names, or the one its replies came from, or none
+- While a pane border is dragged, streaming panes update about four times a second, and catch up when you let go
+- Saving a file outside the home folder in the Editor now says why in plain words, and save errors no longer name an internal command
+- Memory > Metrics: the 7, 30 and 90 day buttons line up where they wrap in a narrow pane
+- AgentMux Away pairing says when a pairing was stopped for safety or has to be made again, shows the check code only once it can be compared, and says when the list of paired browsers could not be read
+- DeepSeek Harness agents that share a folder are each charged only for their own sessions
+- Vault History says in plain words why a sign-in has no picture, shows a picture at the table's width, and the code file chooser follows the theme
+- A default answer is not sent to an agent that was stopped while its pane was away: the question waits for you
+- Agent panes: a message's sender label comes from what AgentMux checked
+- Vault requests show the site and user name they ask for, and the export note counts pasted links too
+- Narrow or zoomed panes: History's "Back to conversation" stays inside the pane, and My Agents shows a name on a line of its own
+- The note on a turn that failed now counts how long ago it was, instead of staying at just now
+- An ssh session is not taken as yours while this computer has an ssh connection to itself open
+- Stopping or quitting an agent no longer leaves the title of the task it gave up on its Fleet row
+- A question about a changed password stays up until a newer change of the same account replaces it
+- A prompt about a new version of an approved widget says it is an update and names both versions, however the request came
+- CI: stale generated RPC types now fail the Linux test job right after the build, not after the whole test run
+- A question asked from the bottom of a card's details, such as Delete account, is scrolled into view when it opens above
+- A Google account with no service turned on no longer makes the Gmail card say Connected
+- Vault shows a site's host and domain whole before you answer: long hosts are cut at the left, never at the domain
+- A clicked agentmux link to a place that does not exist says why instead of doing nothing
+- A window that is slow to answer a close from the system is no longer closed without asking about unsaved text
+- Going back a version after an upgrade that only added to the Kanban's data no longer locks the older AgentMux out of the Kanban and Vault. A computer that ran 0.60.97 can go back once this version has run on it and no other AgentMux on that computer is still on 0.60.97.
+- A failed upload no longer deletes the stored original of a file that was received unopened and not yet delivered
+- Container agents: the volumes of old versions of a shared CLI are removed once no container uses them
+- Releases: the run is red when the website was not asked to deploy, instead of green with a warning.
+- Agent pane: a message card's tags stay readable in a narrow pane
+- Deleting or retiring an agent imported from another channel no longer pauses the original's scheduled jobs or forgets the folder choices made for it
+- A Codex agent set to a sandboxed permission mode now runs its turns in a folder that is not a git repository
+- CI: the server's test builds need less memory, and the Linux nightly builds everything once, one compiler at a time
+- An agent you stopped stays stopped when its window reloads or AgentMux restarts or upgrades
+- Vault pane: an agent's waiting request is shown above the note on what the Vault may ask you
+- The card asking whether to save a password an agent typed names the account it is about
+- An agent's picture of a window no longer blacks out the closed command palette
+- Skills catalog: the signing key rotation is finished, and only the new key is trusted
+- AgentMux Away: a new code ends an earlier unfinished pairing, a stopped pairing stays listed until you have seen it, and a browser paired before this version has to pair once more
+- terminals: on Windows a kept SSH terminal notices that ssh has ended, so it reconnects or shows the shell as finished, and closing it does not end a session opened somewhere else
+- CI: the merge queue's Linux tests run as two legs on two runners, so one compile no longer runs past the job's limit
+- CI: CodeQL runs one scan of main at a time, so a burst of merges no longer takes the runners the merge queue needs
+- AgentMux Away: a stopped pairing stays listed until you have seen it, "It matches" waits a second again whenever the panel moves, and a new code ends only the earlier pairings that are still open
+- closing a floating pane frees its place under an agent's limit of four
+- Mind's Dreams page no longer scrolls sideways in a very narrow pane: a group's name and the page's texts wrap
+- Date fields and, on Windows and Linux, open drop-down lists follow the app's theme, not the system's light or dark setting (on macOS the opened list follows the Mac): in a dark theme on a light system the calendar icon in an agent's History was almost invisible
+- Container agents: a copy imported from another channel no longer updates or changes the image of the container it shares with the original
+- Typing stays fast while agents are working: the Atlas map and the Fleet lists update just after you pause, and panes you can't see catch up then
+- Running times show hours and no spaces, such as 1h3m43s
+- Global Memory changes, shared Vaults and the Audit no longer stop short of your other computers when the first running agent has a capital letter in its name (some agents only, for example one that works in a folder you chose)
+- Remove outdated internal documents and a stale workflow comment
+- Tests that use a temporary home folder pass on macOS, where the temp folder is a link
+
+## 0.60.97 — 2026-12-25
+
+- Container Claude agents sign in on their own: the host's Claude login is no longer copied into a container or synced back, so a container refreshing it can no longer blank the host's sign-in
+- A seat lead on another machine can clear an agent's stale signed-out or limited state with a start
+- An agent whose sealed environment can't be opened no longer gets memory writes or reverts into the default config folder
+- A container agent whose provider session is gone starts a new session with its message instead of failing every turn
+- A saved sign-in that lists a host in also_sites now answers that host's HTTP sign-in box, and the refusal says what would make one match
+- Undoing an environment change no longer takes a pane's endpoint that came from its definition's model vendor URL
+- A container agent's queued message runs with its own settings, and keeps its model access when its container is updated first
+- A model route running out of credits no longer marks the linked plan account as out of quota
+- An agent you stopped stays stopped when AgentMux moves it to another account by itself
+- A failover no longer overwrites the account you just chose for an agent
+- Moving an agent to another Claude account keeps its GitHub, Google and AWS accounts
+- An agent's signing key emptied by an older version running alongside is restored instead of failing
+- A saved environment change reaches the agent's open pane
+- Cancel during an account connect ends it in the window and in srv
+- Reconnecting an account while its token is being refreshed keeps the new sign-in
+- A container agent's Runtime menu offers only Bypass and Plan
+- A container agent's container is no longer rebuilt only because a mount it has is not asked for any more, and the pane says when one is rebuilt
+- A new agent's name can't give it another agent's folder or address, and Move in gives each missing project folder a workspace of its own.
+- Google grant and ungrant: a display name two agents share is refused with their ids, not applied to one of them
+- A change of account starts a new session for a Codex, Copilot, Grok or Gemini agent, and changing back resumes the earlier one.
+- Stopping git while AgentMux refreshes the GitHub sign-in no longer loses the new token
+- Signing in to Codex again just before an agent starts no longer loses the new sign-in
+- A conversation that can't be loaded is dropped once and the agent is told, and an agent opened after an account change resumes only that account's own conversation
+- An agent signs in with the account linked to it, even when AgentMux itself was started with an Anthropic key or token set
+- An agent's pane says when its saved key or sign-in could not be read at launch, and it does not run on another key instead
+- A new container agent opened while Docker is not running says so once and starts when Docker is back, a message sent meanwhile returns to the message box, and an old failure notice goes away when the agent starts working again
+- A connected assistant made with a token shows the day it ends, and stays listed as ended after it does
+- Accounts: import opens keys the source channel sealed, and a stale form can't undo a key's move into the Vault
+- Fix Editor language server diagnostics on Windows and release servers on disconnect and exit
+- Send links.unpr when a task holder updates the card's links
+- The Supervisor's judge reads an agent's conversation only where you allow: agents on their own model server stay local, Claude judges other providers' agents once you switch that on, and the pane names who judged (Spec: docs/specs/SPEC_SWARM_SUPERVISOR_REFINED_2026_12_22.md)
+- The Supervisor judges an agent once it has been quiet for 10 minutes rather than at every turn end, alerts once per ask and never for a held-back continuation, honours another agent's stop, records what each continuation led to, and has higher daily caps (2000 for the fleet, 200 per agent)
+- Headless on Linux: a login session counts as the person's only when the system recorded a person's login for it
+- An AgentMux Web workspace stays up while an agent's background job is still running, for up to four hours from when it started
+- On Linux, when memory runs out, the agents and shells are ended before AgentMux's own server
+- The browser a server runs can start again after the server moved to a new computer: a leftover profile lock is removed
+- A two-step shortcut works when its first keys are written in another order, so changing one Cmd+Shift+O shortcut on macOS no longer breaks the others
+- A half-written new task or broadcast is no longer lost when an idle window reloads itself
+- Changing the widget bar keeps the pin of a widget that isn't loaded at that moment
+- Task screenshots and recordings are no longer deleted by a second install that could not open the shared task store
+- Widgets: a save made as a pane closes is no longer lost
+- A connected assistant now sees why its task was sent back
+- A pairing panel stays open and keeps what you typed when the list of machines is read again, and a refused unpair says why
+- Cancelling a spec or research task now also cancels or holds everything further down its chain
+- A task that failed and was retried can be moved on again by a factory
+- An unsaved Memory or Global Memory edit holds back the idle window reload, which would have dropped it
+- Blocking someone in Chat now says what happens: their direct messages arrive collapsed, like their channel posts
+- A pane setting saved at the same moment as another change no longer undoes it
+- A Global Memory edit made on a computer with a slow clock is no longer undone by the next sync
+- A message from Chat that a repository channel would cut is refused with the limits, instead of being posted short
+- After a mistake in settings.json, the launcher and window also run on the last good settings, not the defaults
+- Quitting or stopping an agent no longer puts a task with an open pull request back in the pool
+- A running agent no longer loses its task to a second AgentMux on the computer, or to the first agent back after a restart
+- agentmux setup gets past a damaged agentmux-server.json, keeping a copy of it, and the file is written to disk before it replaces the old one
+- An agent waiting on its own background command is no longer stopped as idle
+- The token tally now counts Claude's full output, not just the first few tokens of each reply
+- A task's token total now includes rework after a send-back, and stops when an agent gives the task up
+- Updating agent ids keeps each agent in its Chat conversations and on the Kanban boards that list it
+- A question a connected assistant asks on a task can now be answered in the Kanban
+- Upgrading AgentMux no longer moves the git hooks folder a container mounts, and a container is remade only once its image can be had
+- A Start that can't reach its agent keeps the task aimed at its group
+- A merged pull request no longer re-accepts a task you reopened or sent back, and a build waiting on a spec is told when the merge closes it
+- A connected assistant's task list now says how many tasks there are and which ones it does not show
+- A factory can no longer move a spec to done before it is approved, and what it does accept can be reopened
+- A chat post an agent has refused no longer counts against its six posts a minute
+- Assistants limited to public work are given only the person's own answers and send-back reasons, not an agent's
+- Cancelling a spec names every task it takes with it, in the Kanban's confirm and in an agent's answer
+- LAN: the status bar shows a warning when AgentMux could not confirm that Windows Firewall lets other devices in
+- A rename, tab switch or layout change no longer writes over what was saved on the same object at the same moment
+- LAN: the firewall setup no longer says other computers can reach AgentMux while Windows blocks all incoming connections
+- Agent tools no longer give up after 10 seconds, and cancel the work, on another machine, on an SSH host, or while a CLI installs
+- Cancelling an agent CLI install on Windows stops npm, not only the shell around it
+- Opening an agent no longer cuts off its CLI download after five minutes
+- A Claude CLI whose program was removed is installed again instead of being reported as installed
+- A new Hermes environment in containers is installed beside the old one, not over a running agent's
+- The install script no longer replaces a working AgentMux with one an older Linux cannot start
+- Windows: start at login is no longer reported broken, and uninstall removes its task, when a folder name has an accented or non-Latin letter
+- A clicked agentmux:// link brings AgentMux forward, and one that is refused says why
+- Time the computer slept no longer counts as an agent's silence, so waking a laptop does not flag or cancel healthy turns
+- Chat shows messages that arrived while the connection was down, without reopening the pane.
+- A file on a network share or in WSL can be dragged out of the Files pane on Windows
+- Show in folder selects the file on Windows when its path has a space
+- A failed upload no longer deletes the stored original of a file an agent already received
+- The settings file now says old version folders are removed by default, as they are.
+- The Editor's file tree keeps its rows while a folder is re-read, so a rename or Refresh no longer blanks it
+- An agent can open a file in the Editor's table viewer by name
+- The idle window reload now waits for unsaved Drone edits and unapplied Kanban stage changes.
+- A repository's channel in Chat has a message box again, so the person can post there.
+- An agent's Chat reactions and read marks are rate limited, as its posts are.
+- A file open in two Editor panes keeps the language server's errors in both, also after one is closed or switched
+- The attachment retention setting and the Incognito card say only what holds.
+- GitHub installation rows stay readable in a narrow pane with a long organization name.
+- Agent pane: twelve fixes to History, links, the Swarm, playing media, /login, the Runtime menu and narrow panes
+- Windows and tabs: a restore opens the other windows when one fails; a pane closed during a border drag no longer leaves the window resizing; a crashed view shows the Reload panel; zoom shortcuts work on German, Swedish and similar keyboards (help opens with F1 there).
+- Chat keeps what you are typing in a message's emoji row, the focus and a selection when new messages arrive.
+- Desktop app: Export of a conversation and Save file in Chat ask where to save and write the file, instead of doing nothing
+- Widgets can ask to read agent details: seats and leads, state, status line, tasks, today's spend and plan use (agents:details); an account's name needs agents:accounts
+- Windows and tabs: keys typed right after a tab switch are no longer lost; a pane is not moved into a mirrored tmux tab; a floating window comes back when closing its last pane fails; an interrupted workspace switch no longer overwrites a workspace.
+- A dev or test build with its own data home keeps its Editor scratch files there, not in your ~/.agentmux
+- An Untitled note still in use is no longer deleted 30 days after it was made
+- Editor: naming or Save As on an Untitled tab saves that tab, even when another came to the front meanwhile
+- Widgets can ask to see what is waiting for you (waiting:read): its kind, which agent and since when, never what is asked, with a way to open where it is answered
+- Widgets can ask to see your drones (drones:read): which agents they use, when they run, how the last run went and what they cost, never what a drone tells its agent
+- Shortcuts pane: the "Set up a factory" card is gone from it; it stays on the Kanban and in the Factory pane
+- Kanban tasks can say what done means: up to five points that hand-in has to meet, a wait in Review for a merge or checks, and a hold after three rounds (docs/specs/SPEC_KANBAN_DONE_MEANS_2026_12_22.md)
+- Memory and Dreams fixes: an apply or restore no longer takes or loses a file's text it did not write; groups, scope, runner selection, cost cap, trust, the Dreams pane and the Global write reply are corrected
+- Claude's cost now shows in the pane's session total and the status bar's breakdown
+- The Editor now says when an open file has been deleted or moved on disk, keeps its text, and writes it again when saved
+- AgentMux no longer freezes while several agents' output waits for a slow history store
+- Files open in the Editor are read again after the app reconnects, so a change or a deletion made meanwhile is not missed
+- A copy or move in the Files pane that ended while the app was reconnecting no longer stays shown as running
+- Quitting from the tray or with Cmd+Q on macOS now asks first when an Editor file has unsaved changes. Quit from the Dock menu, log out and restart do not ask yet
+- A write to the shared transcript store no longer fails when another AgentMux instance holds its lock for more than a few seconds
+- Editor: after a language server exits, a restarted pane opens its file on the new one, so errors show again
+- Searching an agent's history no longer makes other agents wait to save their output
+- The skill, command and settings files AgentMux makes in a project, its own records there and a container agent's attachments stay out of the project's commits
+- AgentMux writes its git exclude lines only inside the working folder's own repository
+- A Hermes account's .env is read as Hermes reads it: the last value of a repeated key, and ${VAR} references expanded
+- AgentMux Web: a sign-in link that is ready before its new tab is no longer lost when the browser gives no handle to the tab
+- Agents: a model change ends when the agent stops, a fresh session starts on the model already picked, a quoted route refusal is not a failure, the Agents node reads live models, and nested sub-blocks belong to their pane
+- A moved agent's waiting model route now says in every place that it is taken by itself once the key is added, and what that costs
+- A Copilot, Grok or Antigravity agent moved to another account starts on that account, not the one it left
+- Two Codex workspaces of one email are two accounts across machines, not one
+- Windows and tabs: after a crash a window returns at its own size on scaled displays; a restored tab keeps its panes in place; a quick maximize and restore no longer blocks the layout; exported widget panes import; an agent is told what closing its window stopped.
+- A usage limit on one model is no longer cleared by another model's clean turn
+- An agent that a usage limit cut off is told to carry on once it is moved to another account
+- A sign-in file caught half written when an agent starts no longer signs its account out
+- Adding an Antigravity account no longer moves the agents that have no account onto it
+- A queued account move that AgentMux made itself is checked again before it is carried out
+- The Vertex billing guardrails are confirmed per billed project, so a project set in an agent's environment, or two agents on two projects, keep their confirmation
+- Confirmed Vertex billing projects are read back and confirmed in one write; a dropped account switch no longer blocks the account that works again; turns resumed after a usage limit are spaced out
+- Deleting an account no longer closes a delete question asked about another account while it ran.
+- Gmail: a reply draft answers the last mail of the thread, not an unsent draft in it
+- A refused agent name no longer shows an internal method name, and connecting an account no longer opens an empty link.
+- Gmail: update_draft no longer overwrites a draft that was saved since the agent last wrote or saw it, or one with attached files
+- Agent pane: the Load earlier messages button no longer covers the first row or date divider
+- Docker and other tools started from cmd or PowerShell get their arguments unchanged, and the macOS app states the macOS version it really needs
+- A sealed Codex account keeps its id between runs; a pane that did not restart is not told it moved; Hermes .env references read what the agent gets; the Vertex refusal names the project
+- The agent id update can still be undone after one of the agent's chat conversations has ended.
+- Opening a chat conversation while it is read again after a reconnect no longer drops its older messages.
+- When pairing with another computer fails because it can't be reached, say that and point at its firewall and port, not that the pairing did not match.
+- A long DeepSeek Harness session still counts toward the day's spend
+- Editor: a tab whose file was deleted on disk counts as unsaved, so closing it or quitting asks first
+- The question before deleting a Google account names the agents that lose Gmail, Calendar or Drive, and says the record of their use goes too.
+- Editor: a deleted image or read-only file no longer counts as unsaved or says saving writes it again
+- An account's used-by list, and the question before deleting it, include agents that use their template's account.
+- Setup on a damaged server settings file no longer treats the secret store named on the command line as the one in use.
+- A chat conversation whose re-read after a reconnect failed is read as far back the next time.
+- A connector card's used-by count includes agents that use their template's account.
+- Setup on a damaged server settings file stops, rather than guess, when it can't tell where secrets were kept and nobody is asked.
+- The Connectors used-by counts are worked out once per change, not once per card.
+- The Load earlier messages bar no longer blocks clicks on the rows under it, or shifts them when you scroll up
+- fix(sensitive): a request waiting for approval no longer disappears in silence when AgentMux restarts; it ends, nothing is run, and the agent that asked is told
+- Drone: a run's cost no longer reads as known when part of it is unknown: a retried step, a looped step, or a called drone with a step that did not say its cost.
+- A widget update still waiting for your approval is asked about again after a restart
+- A task claim no longer lapses while its agent says it is waiting on long work
+- A dialog closed or a command picked in a hidden window no longer waits for the window to be shown again
+- The command palette's close is timed however it is closed, not only by its shortcut
+- Factory gates: a late notice about an old commit no longer brings back a mark that a newer commit had undone.
+- Updating an approved widget from the catalog keeps your approved version running until you approve the new one
+- A widget update prompt that no agent asked for says where it comes from
+- A sign-in replaced before its CLI started ends quietly instead of showing an error
+- A long conversation's history is read in steps, so other panes keep answering while it opens
+- fix(sensitive): when AgentMux stops in the middle of a sensitive operation and can't say whether it happened, the person is told, until they have seen it
+- fix(sensitive): a widget install, upgrade or rollback waiting for approval when AgentMux restarts is asked again, exactly as it was, instead of being dropped
+- Drone: a run stopped mid-step can be answered in its own row; Resume asks before turning on a drone that changes things outside; refused actions say why; finished runs' bodies are dropped after 30 days; fixes to templates, task notes, memory limits, spend and pane placement.
+- Move in: earlier move-ins stay listed when the latest plan was undone without keeping its record
+- The Supervisor's mode, mute and limits stay with their agent in a pane; an Off you set stays until you change it; the hourly limit survives a restart
+- fix(sensitive): agents are offered only the sensitive operations that AgentMux can carry out; a request for any other is refused at once instead of waiting for an approval that can't come
+- Gemini CLI agents: a real sign-in check, and what to add when there is none, instead of commands the CLI doesn't have
+- A message for a container agent is kept when its container cannot start, and runs once it is signed in to Claude.
+- An agent waiting for the build slot is not stopped as idle, and the log no longer says a finished turn ended because the process exited
+- A program srv is starting is no longer taken for a second srv, so history compression does not wait a round
+- Tidying saved history keeps each history's last-written time, so it no longer puts off the rest of a large backlog as if an agent were writing
+- A password you change on a site is saved to the Vault once the site has taken it
+- A password change on a form with no user name asks to update the site's saved sign-in; with several saved sign-ins, none of them changes
+- A password an agent types into a change form is saved to the Vault only when you say yes
+- A task filed from a pane that has since closed stops carrying its warning mark once you have answered the agent that filed it
+- fix(spend): a container DeepSeek Harness agent's day is read log by log, only what changed, so it no longer stops being counted past 64 MB; every pane and container of an agent is counted, and the spend chip says "at least" when some of a day could not be
+- macOS and Linux: a window served from the warm pool is reported to the launcher, so it is counted while open and its close is seen
+- A floating pane served from the warm pool is reported to the launcher, so it counts as an open window and its close is seen
+- a Gemini or Muse Code pane shows another agent's message as it arrives, not only after a reload
+- activity summaries are no longer started with Claude Code's options on agents of another harness
+- a Gemini pane no longer says a new conversation will start when it resumes the old one
+- The launch test for Antigravity CLI no longer fails on a computer that has it installed; a copy that is found no longer asks for AgentMux's own folders
+- The logo menu's last item says Exit when closing the last window will quit AgentMux, including on a desktop with no tray
+- A one-time or catch-up job past its age limit no longer runs when AgentMux starts again
+- The Schedule tool no longer calls a waiting run that has ended pending: it reads skipped or missed
+- An open menu is no longer covered by the status bar's tooltips or the agent pane's hover previews
+- Drone: a run whose message waits for its agent says it is waiting, not that its step failed
+- Chat: reopening a cached conversation keeps edits, deletions and reactions pushed during the refresh
+- Settings: environment variable names like constructor keep their saved value in the editor
+- A slash command that fails, or answers in text such as /runtime, now opens the drawer that shows it instead of saying nothing
+- A tool result can still be opened in an open agent pane after its history file was rewritten
+- A floating pane you closed no longer comes back in place of your window after a restart, even when the computer was very slow at the close
+- An agent can be given the steward duty for its computer: its disk space, updates and agents. One agent on a computer holds it, shown as a second tag, and it gets the computer's notes
+- Agent History counts and lists every session an archived conversation holds, also one that carried on after the archive, instead of showing "0 sessions" above its messages.
+- Release run: a demo that does not build, or a refused website token, no longer stops a release or the jobs that follow it
+- Layout tests end the whole browser process tree so a busy page cannot stay behind
+- uninstall --remove-data says that agents' folders in the channel's folder are deleted with it
+- Test: the session-restore end-to-end test signs in as the host, so it passes wherever the build folder is
+- Vault: with two Vault panes open, an entry's details now open in the pane you click in.
+- Linux: AgentMux starts when the system keyring is there but never answers, and says so, instead of failing with "Failed to start backend" after 30 seconds.
+- Supervisor: an agent's lead is told when the agent waits on the person, an open question stays on the pane, and merged pull requests and mere mentions no longer raise one
+- An AgentMux Web workspace warns when its saved storage is 80% and then 90% used
+- Closing the last window now asks about unsaved Editor files in floating panes, which close with it
+- move in: after an Undo, the line saying what it did is scrolled into view
+- In a chat shared between computers, the person on the other computer is shown by their own name, not as You
+- after an update, a retired agent's archive is listed at its place in the current version
+- Supervisor: a look that fell inside a mute is taken when the mute ends, none is taken for an agent wanted stopped, and another agent's Stop is not shown as yours
+- move in: a found value's request answered in another version is not offered again after updating
+- App text names only the system you are on: settings rows and descriptions, process viewers, the LAN and sign-in prompts, clipboard tools and the New agent list
+- A sign-in refresh is no longer cut off when the request waiting for it gives up, and a cancelled one is not logged as being offline
+- Vault: AgentMux asks before using a saved login at another of its sites, and names the site it was saved for.
+- The Editor now saves files over 5 MB, up to the size it opens, instead of saying the file is too large
+- An agent putting a floating pane back into a tab, or a Stop doing it, no longer takes the focus from where you are working
+- Headless: start and service install no longer say running when another server holds the port, setup checks a newly asked port before stopping the server, and reinstalling the Windows service keeps its port
+- A seat refusal no longer starts with an internal method name, and the Omarchy hint on New agent is readable in a light theme
+- fix(agent-pane): in a long row with buttons, a failure or a request to approve, the icon stays on the first line of the text instead of alone above it
+- Tools: an install that is cut short no longer leaves a broken tool that counts as installed
+- Vault: a row's details panel now opens above the row when there is no room under it, and another row's panel replaces one that has focus.
+- Release steps: run the macOS tests on the commit being released and read their jobs before the release publishes
+- README: the demo picture and link open the full-page demo
+- test: the launcher's dev-build guard test runs from a dev folder of its own and cannot reach the person's home
+- Kanban: on a wide, tall pane the columns start right under the stage strip instead of below a blank band
+- Agent pane: a message typed while the agent is signed out returns to the message box when the sign-in is made elsewhere
+- Memory > Dreams, Groups: the explainer shows once, agents that dream elsewhere are italic so they stand apart in light themes, and Refresh keeps its own width
+- Agent pane: a sign-in you started is dropped when the agent turns out to be signed in already, so no browser sign-in stays up over a working agent
+- Shut down: what you typed and hadn't been sent is put in the agent's message box instead of being dropped
+- On Linux with Wayland, the window no longer closes at start after a virtual keyboard was used
+- macOS: typing in a page's sign-in field is no longer lost when the list of saved sign-ins opens, and a tooltip over a page leaves it the keyboard
+- AgentMux keeps running while many requests wait behind a slow write to its local database
+- Status bar: summary items and version chip show the focus ring
+- Starting a new session no longer leaves the agent pane on the old conversation
+- macOS and Linux: closing the last main window also closes floating panes, so AgentMux ends instead of staying open with only a pane (Keep running is unchanged)
+- A question card in a small pane shows the question first, and the recommended answer is not picked for up to five minutes while someone is there who can't read it yet
+- Links in conversations, Chat and Kanban show a small icon for what they open: an agent, GitHub, a task, a file, a place in AgentMux or a web page
+- Fleet: a narrow agent row that says "not judged" takes a second line for it, so nothing runs past the pane and the agent's name stays whole.
+- Agent pane: "Working…" no longer stays for the life of the pane when its launch check failed (for example a container agent opened while Docker was not running), or in a pane over another computer's agent
+- A reopened task stays open until someone accepts it again, and any task accepted in the last week can be reopened
+- A place an agent names by its label, such as Connectors > Assistants, is a link in its reply, and agents are told to link places
+- spend: a DeepSeek Harness agent at its cap is no longer told its requests are refused, or offered a reset that can't be done
+- CI: the merge queue's Linux test job ends a stuck run sooner (step limit 31 min, job limit 35)
+- spend: the open cap panel on a Swarm card shows the same figure as the chip, as it changes
+- Drone: a step whose message is held for later now reads held, not done
+- An agent failure that is already over no longer comes back, or retries the turn, after a window reload, a reconnect or moving the pane to another window
+- With 'Keep running after all windows are closed' on, closing the last window keeps its agents running and the next window brings them back
+- Picking a harness's own model with Start a fresh session now starts a new session, and a failed runtime save no longer ends the conversation.
+- Kanban: a pull request added by hand to a card that has none left is now checked for its merge
+- Saving a change to a Vault now changes which agents may use it only when you changed that in the form
+- A container agent's Shell finds claude and the other installed CLIs, so the sign-in the pane asks for can be done there
+- Windows: a container agent's Shell opens again with Docker Desktop
+- Test: the tests of a veto that is recorded late wait until it has been said, so a busy machine no longer fails them
+- A message still queued in an agent pane is no longer lost when its window or pane closes, or the page reloads: it is sent to the running agent or put back in the message box
+- Closing an agent pane after New session or Back to My Agents now closes it, and opening that agent again no longer brings the empty pane back
+- The first click on New session is no longer lost when the pane was not focused and had turns to report
+- An agent pane opened on a working agent no longer shows AgentMux's own start-up text as a queued message
+- Drone: a message run that waited for its agent is one run, and says how long it took
+- A message typed while signed out comes back without AgentMux's start-up text, and signing in from the pane sends it
+- A message held while signed out is no longer sent twice after signing in from the pane
+- The start-up document is no longer lost after a sign-in made elsewhere: it goes once, before your next message
+- Sign in again pressed just after a refused turn is no longer cancelled by the app
+- In a container Claude agent's pane with an account, the sign-in buttons and /login now start the container's own sign-in in the agent's Shell drawer, instead of signing in this computer.
+
+## 0.60.96 — 2026-12-24
+
+- Memory History opens an entry's message range in Agent History
+- Memory > Dreams: a Groups part lists the dream groups with the agents each picks, saying which of them dream under another group or never dream, and each runner's privacy level
+- Chat: a file you send an agent in a direct message reaches it, also when it is not running or a file is all you send, and the agent is told which conversation to answer in
+- An update carries Move in's state, retired agents' archives, keyed Antigravity agents' conversations, sign-in pictures and the last download folder to the new version
+- Validate quiet hours in Settings before saving
+- Environment variables editor builds changes from its working copy
+- Fix browser download rows losing Cancel and running downloads outliving their page
+- Carry browser profiles' per-site zoom levels across upgrades
+- Fix Kanban board/row behaviors, held stage offers, merge stamps, blocked task completion, hand-back notes and group claiming
+- The loading mark's four blocks turn as thin boxes with shaded sides, and rest as the flat logo
+- Tests: the core's and the server's tests never use the machine's own AgentMux folder, home, keychain or login service
+- Opening the command palette no longer sends pinned floating panes behind the window.
+- An agent's pane shows its role, and New agent explains operator, leaders, specialists and workers
+- Drone: the App query for tasks applies its filters before its limit, so tasks left idle are found on a large board, the longest untouched first
+- Agents now read the pane's new name, Fleet, in tool descriptions, Operator Config and messages. Global Memory reach reads "every host on the network", and the Memory tool accepts "network" for it.
+- Factory: an open factory's chart is one straight line, as in the template view, showing where it stops for you and where it checks
+- Factory: a checkpoint's rule stays in view as the chart scrolls
+- Agent pane: a message you send an agent from Chat, and a Fleet broadcast, shows as yours at once instead of as an "Earlier message"
+- Drone: leaving a drone with unsaved edits asks first, and saving includes an open trigger form
+- A schedule deleted, paused or changed by another AgentMux on this computer is read again before this one's timer fires it
+- The New agent pane's text can be selected and copied, and two of its lines are said plainly
+- With Keep running on, the logo menu's last item reads Close Window, not Exit
+- A window, tab or pane that is read again no longer goes back to an older version of itself
+- Move in fixes: Undo takes back changed copies and no longer lists removed agents; Aider prompts and times; ongoing mode, unfinished-work cards, Vault requests, team names and memory-pass progress
+- Escape on a confirm in the version panel cancels only the confirm, not the whole panel
+- A pane tab renamed by double-click shows later renames too
+- A tab keeps its colour when a workspace is exported or rebuilt from its saved record
+- Linux: a service that starts AgentMux while it is already running no longer opens a new window
+- Windows: a floating pane an agent opens no longer takes the foreground when no pane was pre-warmed
+- A floating pane the window refuses to open is reported to the agent that asked, and nothing is left behind
+- Floating panes an agent opens at the same moment can no longer pass its limit of four
+- Linux and macOS: a closed floating pane's status bar chip and row go with its window
+- Agent pane: the jump to your last message stays in the bottom row at every width, and agents saved under the old host name show their NATIVE label again; in a narrow pane the label shortens to N or C
+- Agents no longer wait tens of seconds on the machine-wide history store: the background rewrite of saved conversations stopped rebuilding the same large file on every pass, stands back for other work, exchanges large files only while no agent is writing, and tool permission requests are answered without waiting for the store.
+- The version panel no longer lists a just-closed window as still open
+- A pane no longer shows twice when a layout holds its block two times
+- A drone schedule that waited for a stopped agent now sends the drone's message when the agent is back
+- Atlas always shows the whole map: it opens fitted to its pane in any shape, stays fitted as agents start and stop, and Refit always ends with every agent in view. Dragging it is lighter, and in a small pane its toolbar and host list fold so the map has the room
+- An agent whose tools restart every turn is told that a repeating loop won't keep running, and to use a schedule instead
+- A drone trigger that reached its maximum runs stays off, and events waiting out a delay start no more runs than the maximum
+- A job's time limit no longer interrupts a turn the job only joined, such as one you were already running
+- A job run that was stopped before saying what it cost counts its cap toward the day's limit until the figure arrives
+- A poll or watched-job trigger no longer loses an item that was refused, and a refused local webhook call is answered with an error
+- A one-time job that came due while AgentMux was off runs late, and a run cut by a restart uses the job's retries
+- Upgrade and release fixes: the Linux portable command follows an in-app upgrade; an agent id rollback no longer stops halfway; retried starts no longer pile up upgrade backups; failed or slow starts are shown on screen
+- fix(model routes): a route agent's per-run cost cap sees its spend; a fork stays on its route; a saved route whose model is no longer offered, or that cannot be read, refuses the start; a chosen account or model drops a route still waiting for its key; an interrupted answer counts toward the daily cap; a container DeepSeek agent's spend is counted and capped
+- On the New agent pane, a narrow card without badges keeps its install ribbon in the bottom corner when the card beside it is taller
+- Terminal: with multi-input on, a paste by key or menu reaches every terminal, on Windows and Linux too
+- A closed terminal is freed: its idle save stops, and one closed while starting gets no shell
+- A form sent in a browser pane is no longer replaced by a timeout page when its server takes longer than 20 seconds
+- A restored terminal no longer stays in full-screen mode after its program ended with the app
+- Approving a saved sign-in no longer answers a sign-in box that a browser pane raised after it went to another page
+- An approved click on a canvas in a small browser pane now reaches the canvas
+- A screenshot of a canvas the page shows stretched no longer loses detail, and says it is not the size it was drawn at
+- An agent with four floating panes can open a background browser session, and sessions opened at the same moment stay under the limit
+- An agent can no longer hide a browser pane while it shows you a question
+- A durable SSH pane reports its shell's exit even while a background job holds the terminal open, and closing it leaves that job running
+- A background command's output goes on past bytes that are not UTF-8, instead of silently ending there
+- Terminal run with a Vault card or a new SSH host still answers with the job's id instead of timing out
+- A Git Bash pane reopens in its folder instead of the home folder, and zsh with oh-my-zsh keeps folders with spaces
+- tmux mirroring no longer drops a pane you split into a mirrored tab when tmux's layout changes
+- Terminal run answers name the shell the command ran in, so variables can be written in its syntax
+- Browser pane: the sleep card shows a moon instead of an empty square when the site's icon doesn't load
+- Browser pane: the address bar's suggestions show over a site's sign-in box instead of under it
+- Browser pane: the Save to Vault question and the saved sign-in labels can be translated
+- A terminal with a lot of text can save its state through a signed service call
+- tmux tests read a carriage return back correctly on tmux 3.4
+- Earlier zsh history is back in the up-arrow from the first start after an update
+- Browser scroll: says where a list or panel that scrolls inside the page is, and how much of it is left
+- Browser wait: says when the text it waited for was found only in the page's menu or header
+- Browser pane on macOS and Linux: a page with no styles of its own shows on white, not black on black
+- Browser pane: a sign-in popup opens tall, in the middle of the screen, at the size its page asked for
+- A terminal that fails to start says why, with a Retry button, instead of staying blank
+- Drone: an agent can run a command on this computer from a drone, after the person is shown it whole and has a countdown to stop it
+- A closed window or floating pane no longer comes back in the version panel on macOS and Linux
+- Move in and Move fixes: sources re-read when events change, forked sub-sessions kept apart, secrets never read, import and kept history can be undone, ready-step notes shown, a move finishes even if the pane closes and can be resumed, export warnings and agent instructions travel with a move
+- Agents: a stopped move can still be resumed after a start where the shared agent definitions did not open
+- A widget's request of 4 to 10 MB now gets through instead of never being answered, and a bigger one is refused with a reason
+- Browser pane: a sign-in popup opens on the screen its AgentMux window is on, also when that window is maximised.
+- Pausing a one-time job, or giving it another time, ends the run that was still waiting to be sent; a run on another machine no longer holds this computer's daily cap, and a run cut by a restart and retried counts toward it
+- Browser: an approved click or drag in a canvas lands in a small pane too, and locate and click_at find the right element on a scrolled page.
+- Browser pane: a sign-in popup has its full size, in the middle of the screen, on a display that is scaled up.
+- On macOS, Quit from the app menu, ⌘Q, the Dock or logging out quits AgentMux, instead of the window coming back
+- importing an agent says which of its skills and instruction sets the file does not hold; counts after a move-in undo read correctly
+- Fix a lock-up at start when a message reaches an agent while its account's sign-in is being renewed: the message is now held and delivered once the sign-in is ready
+- agents: an imported agent is listed in My Agents before its first start
+- The factory's history line and setup steps say 1 gate and 1 seat, not 1 gates and 1 seats
+- Changing the time of a one-time drone trigger that is off now says it stays off until Resume
+- A warning mark on an agent now ends when it should: while the gate only counts, a day after the last unproven message sent to the agent itself, and with a confirmed message for the agents it was passed to
+- Pausing a one-time job no longer marks a run skipped when another AgentMux has just started it
+- upgrade: after a rollback, the version you were using stays the way back and gives its browser sign-ins to the next one
+- upgrade: one missing old version folder no longer stops the cleanup of the others, and only data shown to be in your version is removed
+- The macOS and Windows desktop apps are built with thin link-time optimisation, so a release is ready sooner
+- A release stops before it changes anything when the nightly package build of main is not green, and the Windows test job of a pull request gets 25 minutes
+- Vault: the unencrypted export works on Linux, asking to confirm it is you as Show and Copy do; putting back a changed entry drops only that change's kept copy.
+- A Drone query for idle tasks can be read page by page, so idle tasks past the first answer are not hidden
+- vault: Confirm it's you scrolls fully into view when it opens
+- vault: the confirm panel is the person's to answer
+- Messages typed while the model API was out are kept to be sent only as the AgentMux window stored them; ones saved before this update show as possibly sent and wait for you
+- A retry sends your message again only when this window sent it, and otherwise asks the agent to go on; message rows come only from the records of messages
+- A DeepSeek agent's request for its API key shows and can be answered in a browser page with no desktop host
+- an update that was stopped partway and tried again no longer leaves its first copy of the data on disk once the new version has been running for a while
+- On macOS, a browser pane's sign-in popup opens at the size its page asked for
+- On macOS, the address bar's suggestions show whole over a site's sign-in box, where the page was drawn over them
+- Web demo: the tour and the widget bar say Fleet
+- README: the Swarm pane is called Fleet, and it has no sections
+- Factory: the open factory fills its pane, so a wide pane is laid out as wide and a tall chart scrolls
+- Factory: on the first-run card, a repeated Enter after Create opens nothing else
+- Factory: the focus ring of Create on the first-run card is no longer cut off
+- old versions: a version folder that holds work from an update that was undone is no longer removed by the cleanup
+- updates: what could not be copied to the new version is tried again at each start, item by item and without replacing anything there, and the older version is kept until it has arrived
+- The release checklist opens the docs pin pull request after publish
+- move in: once a found value is filled, dismissed or undone, that holds for earlier versions too
+- move in undo: a session that could not be removed can be removed by undoing again, and a line a person made longer than the import line is left as it is
+- CI starts no log guard job after a skipped review run
+- Restoring a maximized pane shows one cover over the whole tab, as switching tabs does, instead of a logo on each pane.
+- The release checklist marks the Homebrew pull request ready only after the upgrade tests pass
+- The pane menu has one row of four buttons to split left, right, up or down, and there are new Split Left and Split Up commands and shortcuts
+- The nightly tmux tests get the extra swap and mold linker the other Linux test jobs have
+- The loading page's mark no longer jumps when its line of words appears, and the words no longer blink
+- Linux CI gives a pull request's tests time to finish and retry, ends a starved runner early, and skips Rust for a README under scripts
+- A terminal that failed to start retries on Enter, says Not started, and gives the message room in a narrow pane
+- Script tests get 30 seconds, and a text-only merge queue entry runs no vitest, build or Rust job
+- fix(model routes): each Claude model on an API key is counted at its published price; a move offer keeps the route of an agent on its bundle's provider; export, move and retirement say when a saved route cannot be read; a held or scheduled message waits when its route refuses it
+- Agent pane: a reopened Muse Code pane shows who each message came from
+- Agent pane: a reopened Gemini pane shows your message as you typed it
+- Drone: a pane marks its base from one definition read so a concurrent save is not overwritten
+- The tmux test jobs run without the mold linker and extra swap again, which were hanging their runners
+- Older history in an agent pane keeps a tool call's name and input when the call and its result are loaded apart.
+- The widget SDK's guide and types say what each call does when the user cancels, a permission is missing or a limit is hit. Too much text for the clipboard is now `limit_exceeded`, and a `net.fetch` address that isn't absolute is `invalid_params`
+- CI: the Linux tmux jobs build under the memory guard with the extra swap restored and without mold, and the guard no longer sets TERM for the command it runs
+- After a reload, an agent pane's message-box row draws with its final number of lines
+- An agent pane's history that starts partway through a turn names every tool call, also the first one.
+- Moving an agent to a web workspace no longer leaves a key request nobody there can see
+- Browser layout tests skip cleanly without a browser, find Google Chrome stable on Linux, fail in CI when no browser is found, and the path-comparison tests work on Windows
+- fix(model routes): a saved route that can't be used says to pick a model instead of blaming the route, and the failure goes once one is picked; a new message to such an agent is held, not returned
+- In a narrow pane the Global Memory reach switch wraps its words, and the last screenshot titles say Fleet
+- In a narrow Agents pane the search box and the sort menu each take their own row instead of overlapping
+- A scheduled run that stopped waiting for its agent shows as skipped or missed instead of pending, and no longer marks its drone as running
+- Release: the container image's :latest, :developer and X.Y tags move only when the release is published
+- CI: one list of the places that start a program, shared by both tests and checked before the Rust suites run
+- Tests of the browser pane's sign-in script stop its timers, so a late one cannot fail a passing run
+- People: the page lists the agents a paired person may message, and Remove ends their pairing and everything shared with them.
+- Kanban and the factory offer card take their text colour from the pane's backdrop ink, so the "Set up a factory" title and template card titles stay readable on a light pane in a dark app theme.
+- Kanban's New task placeholder and the "What's a factory?" link meet 4.5:1 on dark and light themes and on white, light grey and dark pane backdrops. Placeholders use a shared per-theme token: the muted ink pulled toward the surface as far as AA allows, so hints stay quieter than typed text; popovers outside a pane (including the Share panel) use the panel's ink instead of the window's text colour, and opening another task clears a failed task-open message.
+- macOS: the startup splash's "other" and "total" lines are no longer cut off at the right edge
+- A pane's menu has the keyboard even when a web page had it, and tooltips no longer cover it
+- move in: a found value that is filled, dismissed or undone has its request settled in earlier versions too
+- A widget can send a text of up to 10 MB whatever its characters; one full of control characters was refused above about 5 MB
+- On a pane with a backdrop, an agent's colour on Swarm card borders, a Kanban card's left edge and the Files changed-by dots is now adjusted to stay visible on it
+- Agent History: the line count in the header can be read in a light theme
+- Agent pane: the History session select fits a narrow or zoomed pane, and the jump mark shows on your own messages
+- The project's script tests run on a stock Mac
+- agents made by Move in keep their folders when old versions are cleaned up
+- A foreman seat role, shown on the agent's tag, and New agent explains the operator, foreman, leaders, workers, specialists and testers; its intro text reads clearly in light themes
+- An agent pane with a single message no longer keeps reloading the list of agents.
+
 ## 0.60.95 — 2026-12-23
 
 - Windows service: a first start that takes more than five minutes is waited for, a stop ends the data copy too, and a failed update leaves the previous version's data and service as they were
@@ -9830,8 +10889,7 @@
 
 - perf(pane-focus): skip updateTree for FocusNode + drop diag console.logs
 - Two small, all-cross-platform wins on the click → focused-border-paint
-- chain (issue #1136, full analysis in
-- `docs/analysis/ANALYSIS_PANE_FOCUS_PAINT_LATENCY_2026-05-28.md`):
+- chain (issue #1136):
 - - **Skip `updateTree()` for `FocusNode` actions**
 -   (`frontend/layout/lib/layoutModel.ts`). The reducer previously ran
 -   a full rebalance + per-leaf transform recompute after every action.

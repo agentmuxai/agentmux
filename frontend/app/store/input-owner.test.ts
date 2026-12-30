@@ -33,7 +33,8 @@ import {
     registerInputOwnerTracking,
     userInThisWindow,
 } from "./input-owner";
-import { registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
+import { onPaneOverlayReleased, registerPaneOverlay, type PaneOverlayHandle } from "@/app/platform/pane-overlay";
+import { menuAtOpening } from "@/app/util/menu-at-open";
 import { __resetPaneRectRegistry, registerPaneRect } from "@/app/platform/pane-rect-registry";
 
 let n = 0;
@@ -184,6 +185,125 @@ describe("a menu opened over the page that has the keyboard", () => {
         show(beside, { keys: true });
         vi.advanceTimersByTime(1);
         expect(asked()).toBe(false);
+    });
+
+    it("a pane's menu takes the keyboard from a page it is not over, and the selection gets it when it closes", () => {
+        const released = vi.fn();
+        const stop = onPaneOverlayReleased(released);
+        const close = menuAtOpening()!;
+        expect(host.reclaimWindowFocus).toHaveBeenCalledWith("main");
+        report({ keys: "app" });
+        close(false);
+        vi.advanceTimersByTime(50);
+        expect(released).toHaveBeenCalledTimes(1);
+        stop();
+    });
+
+    // As focusManager.ts does: the selection gets the keyboard when nothing has the caret.
+    const handedBack = (): { count: () => number; stop: () => void } => {
+        let count = 0;
+        const stop = onPaneOverlayReleased(() => {
+            if (document.activeElement === document.body) count++;
+        });
+        return { count: () => count, stop };
+    };
+
+    it("a picked row that opens something a frame later keeps the keyboard, the menu over the page too", () => {
+        const back = handedBack();
+        const field = document.body.appendChild(document.createElement("input"));
+        const menu = show(over, { keys: true });
+        const close = menuAtOpening()!;
+        menu.handle.release();
+        close(true);
+        requestAnimationFrame(() => field.focus());
+        vi.advanceTimersByTime(2000);
+        expect(document.activeElement).toBe(field);
+        expect(back.count()).toBe(0);
+        back.stop();
+    });
+
+    it("a picked row that opens nothing gives the keyboard back a moment later", () => {
+        const back = handedBack();
+        menuAtOpening()!(true);
+        vi.advanceTimersByTime(100);
+        expect(back.count()).toBe(0);
+        vi.advanceTimersByTime(600);
+        expect(back.count()).toBe(1);
+        back.stop();
+    });
+
+    it("a menu opened in another's place takes the keyboard over, though the app is said to have it by then", () => {
+        const first = menuAtOpening()!;
+        report({ keys: "app" });
+        const second = menuAtOpening();
+        expect(second).not.toBeNull();
+        first(false);
+        second!(false);
+        vi.advanceTimersByTime(2000);
+        expect(menuAtOpening()).toBeNull();
+    });
+
+    it("a replaced menu gives nothing back while the one in its place is open, not even for its hole over the page", () => {
+        const back = handedBack();
+        const hole = show(over, { keys: true });
+        const first = menuAtOpening()!;
+        report({ keys: "app" });
+        const second = menuAtOpening()!;
+        hole.handle.release();
+        first(false);
+        vi.advanceTimersByTime(2000);
+        expect(back.count()).toBe(0);
+        second(false);
+        vi.advanceTimersByTime(50);
+        expect(back.count()).toBe(1);
+        back.stop();
+    });
+
+    // A right click beside an open menu: the press closes it, and only then does the next one open.
+    it.each([
+        ["before the give-back is sent", 0],
+        ["after it is sent, the host not yet saying the page has the keys", 100],
+    ])("a menu opened just after a press closed the one before takes over, %s", (_when, later) => {
+        const back = handedBack();
+        const first = menuAtOpening()!;
+        report({ keys: "app" });
+        first(false);
+        vi.advanceTimersByTime(later);
+        const sent = back.count();
+        host.reclaimWindowFocus.mockClear();
+        const second = menuAtOpening();
+        expect(second).not.toBeNull();
+        expect(host.reclaimWindowFocus).toHaveBeenCalledWith("main");
+        vi.advanceTimersByTime(2000);
+        expect(back.count()).toBe(sent);
+        second!(false);
+        vi.advanceTimersByTime(50);
+        expect(back.count()).toBe(sent + 1);
+        back.stop();
+    });
+
+    it("a picked row's late give-back does not take the keyboard from a menu opened since", () => {
+        const back = handedBack();
+        const first = menuAtOpening()!;
+        report({ keys: "app" });
+        first(true);
+        vi.advanceTimersByTime(100);
+        const second = menuAtOpening();
+        expect(second).not.toBeNull();
+        vi.advanceTimersByTime(2000);
+        expect(back.count()).toBe(0);
+        second!(false);
+        vi.advanceTimersByTime(50);
+        expect(back.count()).toBe(1);
+        back.stop();
+    });
+
+    it("a menu opened well after the last one closed, the app holding the keys, takes nothing", () => {
+        const first = menuAtOpening()!;
+        report({ keys: "app" });
+        first(false);
+        vi.advanceTimersByTime(2000);
+        expect(menuAtOpening()).toBeNull();
     });
 
     it("a tooltip or a toast over the page leaves the page its keyboard", () => {

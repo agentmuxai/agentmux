@@ -29,6 +29,8 @@ pub enum WindowKind {
     FullInstance,
     /// Hidden from the taskbar; closes when its parent FullInstance closes.
     Subwindow,
+    /// A floating pane's window. It goes with the last main window, so it does not keep the app open.
+    FloatingPane,
 }
 
 /// Phase D.1 — serializable view of one window in the launcher

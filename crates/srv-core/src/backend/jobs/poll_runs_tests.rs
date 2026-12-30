@@ -171,6 +171,34 @@ async fn include_existing_runs_for_what_is_there_and_a_flood_is_taken_a_few_at_a
     until_runs(&rig, "j-all", 25).await;
 }
 
+/// An item that the overlap policy refuses is not used up: the next look offers it again, and the ones after it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_item_that_was_refused_is_offered_again() {
+    let rig = rig();
+    let open: Arc<Mutex<Vec<String>>> = Arc::default();
+    let (sink, ledger) = (open.clone(), rig.ledger.clone());
+    // Each run stays open until the test ends it.
+    rig.sched.install_actions(Arc::new(move |_, run_id| {
+        sink.lock().unwrap().push(run_id.clone());
+        ledger.drone_attached(&run_id, &format!("dr-{run_id}"), &Value::Null, agentmux_common::time::now_ms());
+        Box::pin(async { ActionOutcome::Drone })
+    }));
+    let job = poll_job(&rig, "j-refused", json!({ "query": "tasks", "every_minutes": 1 }));
+    let answer = Arc::new(Mutex::new(tasks(&[])));
+    let check = fake(&answer, &Arc::default());
+    let all = [job];
+    let t0 = agentmux_common::time::now_ms();
+    let mut state = PollState::default();
+    assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut state, t0).await, 0);
+    *answer.lock().unwrap() = tasks(&[3, 4, 5]);
+    for look in 1..=3 {
+        assert_eq!(poll::poll_due(&rig.sched, &all, &check, &mut state, t0 + look * MIN).await, 1, "look {look}");
+        let run = open.lock().unwrap().last().cloned().unwrap();
+        rig.ledger.drone_finished(&run, true, &Default::default(), "");
+    }
+    assert_eq!(open.lock().unwrap().len(), 3, "one run for each item");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_that_fails_is_skipped_and_an_edited_question_starts_from_what_is_there() {
     let rig = rig();
@@ -203,8 +231,8 @@ fn each_query_names_its_items_and_a_problem_is_new_when_the_agent_goes_down_anot
     assert_eq!(ids, ["agent2:stopped", "agent3:error"], "one per id; an item with no id is not one");
     let runs = json!({ "runs": [{ "id": "r1" }, { "id": "r2" }] });
     assert_eq!(poll::items_of_for_test("jobs", &runs).len(), 2);
-    let peers = json!({ "peers": [{ "host": "narko" }] });
-    assert_eq!(poll::items_of_for_test("lan_peers", &peers)[0].0, "narko");
+    let peers = json!({ "peers": [{ "host": "niche" }] });
+    assert_eq!(poll::items_of_for_test("lan_peers", &peers)[0].0, "niche");
     assert!(poll::items_of_for_test("tasks", &json!({ "count": 0 })).is_empty());
 }
 

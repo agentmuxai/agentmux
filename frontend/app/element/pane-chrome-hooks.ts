@@ -29,6 +29,8 @@ import { t } from "@/app/i18n/i18n";
 import { remoteDisplay } from "@/app/store/remote-display";
 import { isContainerRuntime, runtimeKindOfBlockMeta } from "@/util/runtime-kind";
 import { heldTaskOf } from "@/app/store/held-tasks";
+import { sharedAgentRuntime } from "@/app/store/agent-runtime-live";
+import { waitsForSignIn } from "@/app/store/agent-sign-in";
 import { unavailableOfMeta } from "@/app/store/agent-unavailable";
 import { contextReadingFromMeta } from "@/app/store/agent-pane-state/context-reading";
 import { readSeatMeta, seatTooltipLine } from "@/app/agent-model/seat-format";
@@ -42,10 +44,13 @@ import {
     type NodeModel,
 } from "@/layout/index";
 import { placePill, type PillZone } from "@/layout/lib/paneBodyDrop";
+import { findNodeByBlockId } from "@/layout/lib/layoutNode";
+import { effectiveStack } from "@/layout/lib/stackMembers";
 import { paneStackIds } from "@/layout/lib/layoutNodeModels";
 import { allBlockIds } from "@/layout/lib/stackOrder";
 import { clampCrossTabDirection } from "@/layout/lib/crossTabDrag";
 import { foreignTabMoves } from "./pane-foreign-tab";
+import { movingTabs } from "./pane-tab-move-guard";
 import { useWindowTabDisplayed } from "@/app/workspace/window-tab-visibility";
 import { clearPaneTabSelection, paneTabSelection, prunePaneTabSelection } from "./pane-tab-selection";
 import { openPaneTabWidgetPicker } from "./pane-tab-picker";
@@ -421,11 +426,15 @@ export function tabTaskOf(id: string): string | undefined {
 
 /**
  * Whether an agent tab's agent can start a turn now, so its card may call it idle. An agent with a usage limit that has not
- * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle.
+ * lifted, or a refused sign-in, has no progress line either, and reads as unavailable, not idle. srv's runtime row is asked
+ * too: a launch that stopped at sign-in stores no failure on the block.
  */
 export function tabIdleOf(id: string): boolean {
     const meta = blockMeta(id);
-    return meta?.view === "agent" && unavailableOfMeta(meta, false, Date.now()) === null;
+    if (meta?.view !== "agent") return false;
+    const state = sharedAgentRuntime().rowOfBlock(id)?.state;
+    if (waitsForSignIn(meta, state) || state === "limited") return false;
+    return unavailableOfMeta(meta, false, Date.now()) === null;
 }
 
 /** How full an agent tab's context window is, for its hover card ("41% of context"); undefined when the window is not known. */
@@ -466,20 +475,37 @@ export function tabSeatOf(id: string): string | undefined {
     return seat ? seatTooltipLine(seat) : undefined;
 }
 
+/** A name shown in place of a pill's label while the label is still one of `from`. */
+type TitleOverride = { title: string; from: string[] };
+
 /**
  * Rename (double-click a pill). The override shows the new name at once, before the write round-trips
- * back through the block's meta, and is rolled back with a notice if the write fails.
+ * back through the block's meta, and is rolled back with a notice if the write fails. It goes as soon
+ * as the label moves on, so a later rename from anywhere else shows too.
  */
 export function createTabRename(tabInfos: Accessor<Map<string, PaneTabInfo>>) {
     const [renamingId, setRenamingId] = createSignal<string | null>(null);
-    const [titleOverrides, setTitleOverrides] = createSignal<Record<string, string>>({});
-    const labelOf = (id: string) => titleOverrides()[id] ?? tabInfos().get(id)?.label ?? "";
+    const [titleOverrides, setTitleOverrides] = createSignal<Record<string, TitleOverride>>({});
+    const realLabel = (id: string) => tabInfos().get(id)?.label ?? "";
+    const standing = (id: string): TitleOverride | undefined => {
+        const o = titleOverrides()[id];
+        return o && o.from.includes(realLabel(id)) ? o : undefined;
+    };
+    const labelOf = (id: string) => standing(id)?.title ?? realLabel(id);
+    // One the label has moved past is dropped, so it can't come back if the label later returns to an old name.
+    createEffect(() => {
+        const passed = Object.keys(titleOverrides()).filter((id) => !standing(id));
+        if (passed.length === 0) return;
+        setTitleOverrides((o) => Object.fromEntries(Object.entries(o).filter(([id]) => !passed.includes(id))));
+    });
     const confirmRename = async (id: string, title: string) => {
         setRenamingId(null);
         const rename = tabInfos().get(id)?.rename;
         if (!rename) return;
-        const prev = titleOverrides()[id];
-        setTitleOverrides((o) => ({ ...o, [id]: title }));
+        const prev = standing(id);
+        // Renamed again before the first write landed: that name may still arrive, and isn't a move past this one.
+        const from = [realLabel(id), ...(prev ? [prev.title, ...prev.from] : [])];
+        setTitleOverrides((o) => ({ ...o, [id]: { title, from } }));
         try {
             await rename(title);
         } catch (e: unknown) {
@@ -579,9 +605,15 @@ export function createPaneTabHandlers(
 export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<string[]>, activeBlockId: Accessor<string>) {
     const layoutModel = nodeModel.layoutModel;
     const foreign = foreignTabMoves(layoutModel, activeBlockId); // a pill from another window tab goes through the one cross-tab move
+    const notHere = (blockIds: readonly string[]) => blockIds.filter((id) => !stackIds().includes(id));
+    // A pane's only tab takes its pane along, view and all.
+    const alone = (blockId: string) => {
+        const data = layoutModel.treeState.rootNode && findNodeByBlockId(layoutModel.treeState.rootNode, blockId)?.data;
+        return !!data && effectiveStack(data).length <= 1;
+    };
     // `target` is any current member of THIS pane (its active tab), which is all `moveBlockInStack`
     // needs to resolve the destination; the dragged block's own pane is resolved from `blockId`.
-    const handleReceiveForeignTab = (blockId: string, opts?: { keepSeparate?: boolean }) => {
+    const moveTabHere = (blockId: string, opts?: { keepSeparate?: boolean }) => {
         const target = activeBlockId();
         if (!target) return false;
         if (foreign.isForeign(blockId)) return foreign.move([blockId], blockId, { asTab: true });
@@ -592,10 +624,11 @@ export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<stri
         // (pane-tab-gesture.ts), never a drop.
         return moved;
     };
+    const handleReceiveForeignTab = (blockId: string, opts?: { keepSeparate?: boolean }) => movingTabs(notHere([blockId]), () => moveTabHere(blockId, opts));
     // Several tabs (a Ctrl/Cmd+click selection) dropped on this pane, in one move. The anchor is
     // this pane's visible tab, which is never one of the moved tabs (blocks already here are left
     // alone). SPEC_PANE_TAB_MULTI_SELECT_MOVE_AND_COLLAPSED_EXPAND_2026_10_24.md §4.3.
-    const handleReceiveForeignTabs = (blockIds: readonly string[], grabbed: string, opts?: { keepSeparate?: boolean }) => {
+    const moveTabsHere = (blockIds: readonly string[], grabbed: string, opts?: { keepSeparate?: boolean }) => {
         const target = activeBlockId();
         if (!target) return false;
         if (blockIds.length > 0 && foreign.isForeign(blockIds[0])) return foreign.move(blockIds, grabbed, { asTab: true });
@@ -604,6 +637,8 @@ export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<stri
         clearPaneTabSelection();
         return moved;
     };
+    const handleReceiveForeignTabs = (blockIds: readonly string[], grabbed: string, opts?: { keepSeparate?: boolean }) =>
+        movingTabs(notHere(blockIds), () => moveTabsHere(blockIds, grabbed, opts));
     // A single pill dropped on this pane's body, outside its middle, becomes a pane of its own on that
     // side; the new pane's key is where the pill bounces.
     // SPEC_PANE_TAB_DRAG_BODY_PLACEMENT_AND_EDGE_GLOW_2026_10_29.md.
@@ -612,12 +647,13 @@ export function createPaneTabDrops(nodeModel: NodeModel, stackIds: Accessor<stri
         // No body zones while a pane is maximized: the layout keeps every pane's tiled rectangle, which is
         // not where the displayed pane is, so the pointer could not be placed against it.
         hasBody: () => !(nodeModel.isMinimized?.() ?? false) && !layoutModel.treeState.magnifiedNodeId,
-        place: (blockId: string, zone: Extract<PillZone, { kind: "place" }>): string | false => {
-            if (foreign.isForeign(blockId)) return foreign.move([blockId], blockId, { direction: clampCrossTabDirection(zone.direction)! });
-            const landedIn = placePill(layoutModel, blockId, nodeModel.nodeId, zone);
-            if (landedIn !== false && paneTabSelection().has(blockId)) clearPaneTabSelection();
-            return landedIn;
-        },
+        place: (blockId: string, zone: Extract<PillZone, { kind: "place" }>): string | false =>
+            movingTabs(!foreign.isForeign(blockId) && alone(blockId) ? [] : [blockId], (): string | false => {
+                if (foreign.isForeign(blockId)) return foreign.move([blockId], blockId, { direction: clampCrossTabDirection(zone.direction)! });
+                const landedIn = placePill(layoutModel, blockId, nodeModel.nodeId, zone);
+                if (landedIn !== false && paneTabSelection().has(blockId)) clearPaneTabSelection();
+                return landedIn;
+            }),
     };
     const acceptsForeignTabs = (blockIds: readonly string[]) => {
         const here = new Set(stackIds());

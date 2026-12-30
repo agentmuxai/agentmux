@@ -16,6 +16,7 @@ import {
     usePaneKinds,
     useScopedNodeModel,
     useShownBlockId,
+    useTabGettingReady,
     useStackMembers,
 } from "./pane-leaf-state";
 
@@ -70,6 +71,7 @@ export function PaneLeafChrome(props: { nodeModel: NodeModel }): JSX.Element {
         scopedNodeModel,
         mountedBlockIds: members.mountedBlockIds,
         activeBlockId: shownBlockId,
+        gettingReady: useTabGettingReady(nodeModel, shownBlockId),
         keepAliveNodeModelFor: scopes.keepAliveNodeModelFor,
         lands: members.lands,
     });

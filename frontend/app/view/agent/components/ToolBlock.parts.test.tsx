@@ -14,7 +14,7 @@
  */
 
 import { cleanup, fireEvent, render } from "@solidjs/testing-library";
-import { createSignal } from "solid-js";
+import { batch, createMemo, createSignal, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ToolNode } from "../../../agent-model/types";
@@ -42,6 +42,7 @@ vi.mock("./ToolBlockOverlay", async () => {
     };
 });
 
+import { Key } from "@/util/keyed";
 import { ToolBlock } from "./ToolBlock";
 import { BODY_LINGER_MS } from "./body-mount";
 import { PEEK_ENTER_DELAY_MS } from "./hover-anchor";
@@ -323,6 +324,38 @@ describe("the panel's actions", () => {
         const noFiles = render(() => <ToolBlock node={md} pinned={true} onTogglePin={noop} />);
         h.log.push(`outside an agent pane: ${actions(noFiles.container)}`);
         return expect(out()).toMatchFileSnapshot(snap("panel-actions-markdown"));
+    });
+});
+
+// Leaving an agent takes the whole list away while its rows may still have a change to come. A row's cleanup that read
+// its node then made Solid bring it up to date mid-disposal, which disposed the tree a second time: it threw "Cannot
+// read properties of null" and left the pane on the old conversation.
+describe("a row that goes away with its list", () => {
+    it("leaves cleanly while its node has a change still to come", () => {
+        const [agent, setAgent] = createSignal("a1");
+        const [rev, setRev] = createSignal(0);
+        const Pane = () => {
+            const rows = createMemo(() => new Map([["tc-1", { ...baseTool, summary: `run ${rev()}` }]]));
+            return (
+                <Show when={agent()}>
+                    <Key each={[...rows().keys()]} by={(id) => id}>
+                        {(id) => (
+                            <Show when={rows().get(id())}>
+                                {(node) => <ToolBlock node={node()} pinned={true} onTogglePin={noop} />}
+                            </Show>
+                        )}
+                    </Key>
+                </Show>
+            );
+        };
+        const view = render(() => <Pane />);
+        expect(view.container.textContent).toContain("body of tc-1");
+        // The pane's change is written first, so the list is disposed before its rows are worked out again.
+        batch(() => {
+            setAgent("");
+            setRev(1);
+        });
+        expect(view.container.textContent).toBe("");
     });
 });
 

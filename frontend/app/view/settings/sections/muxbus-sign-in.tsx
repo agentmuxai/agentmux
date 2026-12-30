@@ -9,6 +9,7 @@ import { onMount, Show, type JSX } from "solid-js";
 
 import { useMuxBusStatus } from "@/app/view/accounts/AgentMuxConnectPanel";
 import { MuxBusCodeEntry } from "@/app/view/accounts/muxbus-code-entry";
+import { MuxBusKeyringUnlock } from "@/app/view/accounts/muxbus-keyring-unlock";
 import { t } from "@/app/i18n/i18n";
 import { MuxBusSignInChoices } from "@/app/view/accounts/muxbus-sign-in-choices";
 import { MuxBusSignOutButton } from "@/app/view/accounts/muxbus-sign-out";
@@ -43,6 +44,7 @@ export function MuxBusSignIn(): JSX.Element {
                     <MuxBusSignOutButton muxbus={muxbus} />
                 </Show>
             </div>
+            <MuxBusKeyringUnlock />
             <Show when={offersSignIn()}>
                 <div class="setting-presence-note">
                     <MuxBusSignInChoices

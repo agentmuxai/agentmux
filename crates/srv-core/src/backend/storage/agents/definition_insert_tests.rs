@@ -44,6 +44,7 @@ fn definition(is_seeded: i64) -> AgentDefinition {
         model_vendor_base_url: "https://the.vendor".to_string(),
         memory_id: "the-memory".to_string(),
         seat: None,
+        steward: None,
         conversation_visibility: "shared".to_string(),
     }
 }

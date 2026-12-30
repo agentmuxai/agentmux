@@ -63,16 +63,16 @@ async fn a_callers_tab_is_made_once_without_changing_the_tab_the_person_is_on() 
     let state = bare_state();
     let (ws, persons_tab) = persons_workspace(&state).await;
 
-    let (first, name) = callers_tab(&state, "agenty@narko").await.unwrap();
-    assert_eq!(name, "Team (agenty@narko)");
-    assert_eq!(tab_name_of(&state, &first), "Team (agenty@narko)");
+    let (first, name) = callers_tab(&state, "agenty@niche").await.unwrap();
+    assert_eq!(name, "Team (agenty@niche)");
+    assert_eq!(tab_name_of(&state, &first), "Team (agenty@niche)");
     let workspace = state.mstore.must_get::<Workspace>(&ws).unwrap();
     assert!(workspace.tabids.contains(&first));
     assert_eq!(workspace.activetabid, persons_tab, "the person's view stays where it is");
 
-    let (again, _) = callers_tab(&state, "agenty@narko").await.unwrap();
+    let (again, _) = callers_tab(&state, "agenty@niche").await.unwrap();
     assert_eq!(again, first, "reused");
-    let (other, _) = callers_tab(&state, "agentx@narko").await.unwrap();
+    let (other, _) = callers_tab(&state, "agentx@niche").await.unwrap();
     assert_ne!(other, first, "each caller has its own");
     assert_eq!(state.mstore.must_get::<Workspace>(&ws).unwrap().tabids.len(), 3);
 }
@@ -82,11 +82,11 @@ async fn with_no_workspace_the_tab_goes_in_one_made_for_it_and_no_window_is_open
     let state = bare_state();
     assert!(state.mstore.get_all::<Workspace>().unwrap().is_empty());
 
-    let (tab, _) = callers_tab(&state, "agenty@narko").await.unwrap();
+    let (tab, _) = callers_tab(&state, "agenty@niche").await.unwrap();
     let workspaces = state.mstore.get_all::<Workspace>().unwrap();
     assert_eq!(workspaces.len(), 1);
     assert_eq!(workspaces[0].tabids, vec![tab.clone()]);
-    assert_eq!(tab_name_of(&state, &tab), "Team (agenty@narko)");
+    assert_eq!(tab_name_of(&state, &tab), "Team (agenty@niche)");
     assert!(crate::server::service::live_windows(&state.mstore).is_empty(), "nothing is shown or brought forward");
 }
 
@@ -94,7 +94,7 @@ async fn with_no_workspace_the_tab_goes_in_one_made_for_it_and_no_window_is_open
 async fn an_agent_that_is_not_here_makes_no_tab() {
     let state = bare_state();
     let (_, persons_tab) = persons_workspace(&state).await;
-    let (status, message) = run_remote(&state, "agenty@narko", "nobody-here").await.unwrap_err();
+    let (status, message) = run_remote(&state, "agenty@niche", "nobody-here").await.unwrap_err();
     assert_eq!(status, StatusCode::NOT_FOUND, "{message}");
     let tabs = state.mstore.get_all::<Tab>().unwrap();
     assert_eq!(tabs.iter().map(|t| t.oid.as_str()).collect::<Vec<_>>(), vec![persons_tab.as_str()]);
@@ -108,9 +108,9 @@ async fn a_start_counts_against_the_senders_limit_and_a_refused_one_makes_no_tab
     let mut def = test_agent_def(&id, &format!("Open {}", &id[..8]), "claude", "host", 1, "");
     state.mstore.agent_def_insert(&mut def).unwrap();
     for _ in 0..crate::server::start_rate::DEFAULT_PER_MINUTE {
-        crate::server::start_rate::allow(&state, "remote:limited@narko").unwrap();
+        crate::server::start_rate::allow(&state, "remote:limited@niche").unwrap();
     }
-    let (status, message) = run_remote(&state, "limited@narko", &id).await.unwrap_err();
+    let (status, message) = run_remote(&state, "limited@niche", &id).await.unwrap_err();
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{message}");
     assert_eq!(state.mstore.get_all::<Tab>().unwrap().len(), 1, "no tab for a refused open");
 }

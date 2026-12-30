@@ -482,7 +482,7 @@ async fn a_key_written_by_an_agent_on_another_machine_may_not_name_a_vault_entry
     let lolly = agent(&state, "host", false);
     let key = vault_key(&state, &[&lolly]);
     let req: AgentEnvRequest = serde_json::from_value(with_key(&lolly, &format!("vault:{key}"))).unwrap();
-    let (status, _) = run_remote(&state, "narko-2@elsewhere", req).unwrap_err();
+    let (status, _) = run_remote(&state, "niche-2@elsewhere", req).unwrap_err();
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(stored(&state, &lolly), None);
 }
@@ -561,7 +561,7 @@ async fn a_key_is_written_only_with_the_address_of_a_server_of_its_own() {
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": lolly.id, "set": { "API_TIMEOUT_MS": "5" }, "unset": unset })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // A key the person wrote in the clear is theirs, and stays.
-    write_env(&state, &lolly, "ANTHROPIC_BASE_URL=http://192.0.2.68:11434\nANTHROPIC_API_KEY=sk-ant-person-owned-key\n");
+    write_env(&state, &lolly, "ANTHROPIC_BASE_URL=http://192.0.2.64:11434\nANTHROPIC_API_KEY=sk-ant-person-owned-key\n");
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": lolly.id, "unset": ["ANTHROPIC_BASE_URL"] })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(stored(&state, &lolly).unwrap().contains("ANTHROPIC_API_KEY"));
@@ -773,7 +773,7 @@ async fn a_container_agent_and_an_agent_on_another_machine_get_no_provider_key_r
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     assert_eq!(stored(&state, &container), None);
     let req: AgentEnvRequest = serde_json::from_value(json!({ "action": "set", "agent": host.id, "set": { "XAI_API_KEY": format!("vault:{key}") } })).unwrap();
-    let (status, _) = run_remote(&state, "narko-2@elsewhere", req).unwrap_err();
+    let (status, _) = run_remote(&state, "niche-2@elsewhere", req).unwrap_err();
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(stored(&state, &host), None);
 }
@@ -845,4 +845,52 @@ async fn a_key_is_never_written_into_an_agent_pointed_at_a_server_by_any_harness
     write_env(&state, &wired, "ANTHROPIC_BASE_URL=https://api.anthropic.com\n");
     let (status, body) = call(&state, Some(&me), json!({ "action": "set", "agent": wired.id, "set": { "GOOGLE_API_KEY": format!("vault:{key}") } })).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// A parked pane of `agent` with this launch environment.
+fn pane_with_env(state: &AppState, agent: &AgentDefinition, env: Value) -> String {
+    let mut block = crate::backend::obj::Block { oid: uuid::Uuid::new_v4().to_string(), ..Default::default() };
+    block.meta.insert("agentId".into(), json!(agent.id));
+    block.meta.insert(crate::persist_subscriber::parked::PARKED_META_KEY.into(), json!(true));
+    block.meta.insert("cmd:env".into(), env);
+    state.mstore.insert(&mut block).unwrap();
+    block.oid
+}
+
+fn pane_env(state: &AppState, block_id: &str) -> Value {
+    state.mstore.get::<crate::backend::obj::Block>(block_id).unwrap().unwrap().meta.get("cmd:env").cloned().unwrap()
+}
+
+/// The pane holds the address from the definition's model vendor URL, which the launch puts first. The text naming the same
+/// address and then taking it away again (an Undo) must not take the provider's own address from the pane.
+#[tokio::test]
+async fn taking_a_line_out_of_the_text_keeps_the_address_the_model_vendor_url_gave_the_pane() {
+    let state = test_state();
+    let mut served = agent(&state, "host", false);
+    served.model_vendor_base_url = SERVER.to_string();
+    state.mstore.agent_def_update(&mut served).unwrap();
+    let pane = pane_with_env(&state, &served, json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
+    let with_line = format!("ANTHROPIC_BASE_URL={SERVER}
+TZ=1
+");
+
+    assert_eq!(update_panes(&state, &served.id, "TZ=1
+", &with_line), 0, "the pane already has the address: nothing to write");
+    assert_eq!(update_panes(&state, &served.id, &with_line, "TZ=1
+"), 0, "and the undo takes nothing from it");
+    assert_eq!(pane_env(&state, &pane), json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
+}
+
+/// An address only the text gave the pane goes back out with the text, as before.
+#[tokio::test]
+async fn an_address_only_the_text_gave_the_pane_is_taken_out_with_it() {
+    let state = test_state();
+    let plain = agent(&state, "host", false);
+    let pane = pane_with_env(&state, &plain, json!({ "ANTHROPIC_BASE_URL": SERVER, "TZ": "1" }));
+    let with_line = format!("ANTHROPIC_BASE_URL={SERVER}
+TZ=1
+");
+    assert_eq!(update_panes(&state, &plain.id, &with_line, "TZ=1
+"), 1);
+    assert_eq!(pane_env(&state, &pane), json!({ "TZ": "1" }));
 }

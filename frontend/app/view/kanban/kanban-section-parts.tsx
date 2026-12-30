@@ -175,7 +175,8 @@ function SectionBoard(props: Part & { tasks: KanbanTask[]; untracked: KanbanAgen
             reviewLimit={s.reviewLimit()}
             reviewTotal={s.reviewTotal()}
             stages={s.stages()}
-            colors={s.board()?.agent_colors}
+            colors={s.agentColors()}
+            openId={s.openId()}
             narrow={s.narrow()}
             sectionBar={props.sectionBar}
             collapsed={s.collapsed()}
@@ -249,7 +250,7 @@ export function BoardArea(props: Part): JSX.Element {
     return (
         <Show
             when={s.board()}
-            fallback={<p class="warden-manager-dim">{s.model.error() ? "" : t("kanbanBoard.loading")}</p>}
+            fallback={<p class="warden-manager-dim">{s.model.loadError() ? "" : t("kanbanBoard.loading")}</p>}
         >
             <Show when={s.lanes()} fallback={<SectionBoard s={s} tasks={s.tasks()} untracked={s.untracked()} sectionBar />}>
                 <LanesView s={s} />
@@ -271,7 +272,7 @@ export function OpenDrawer(props: Part): JSX.Element {
                     now={s.now()}
                     onClose={() => s.setOpenId(null)}
                     onOpenAgent={s.openAgent}
-                    onOpenTask={(id) => s.setOpenId(id)}
+                    onOpenTask={s.openById}
                     place={s.linked()?.id === t().id ? s.linked() : null}
                     onPlaced={() => s.setLinked(null)}
                 />

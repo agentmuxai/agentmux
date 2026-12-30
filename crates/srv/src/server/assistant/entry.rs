@@ -6,7 +6,7 @@
 use serde::Deserialize;
 
 /// One entry of the connections list (`GET /api/assistant/v1/connections`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub(crate) struct Entry {
     pub id: String,
     pub name: String,
@@ -27,6 +27,9 @@ pub(crate) struct Entry {
     /// Seconds since 1970: when that pause ends by itself.
     #[serde(default)]
     pub paused_until: Option<i64>,
+    /// Seconds since 1970: when a connection made with a token ends.
+    #[serde(default)]
+    pub expires_at: Option<i64>,
     /// The computer that answers its calls, as AgentMux Cloud holds it. `None` when the answer has no `home` at all
     /// (a Cloud that keeps none); `Some(None)` when it says none is set yet.
     #[serde(default, deserialize_with = "said")]
@@ -57,15 +60,42 @@ pub(crate) fn answers(home: Option<&Home>, install: Option<&str>, name: &str) ->
     }
 }
 
+/// A connection that ran out: nobody ended it, its token's time was up. Listed apart from the live ones for a while.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct Ended {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub vendor: String,
+    /// Seconds since 1970.
+    pub ended_at: i64,
+}
+
 #[derive(Debug, Deserialize)]
 struct List {
     #[serde(default)]
     connections: Vec<Entry>,
+    #[serde(default)]
+    ended: Vec<Ended>,
 }
 
 /// The entries of a connections answer: the ones that parse, and none when the answer isn't one.
 pub(crate) fn parse_list(body: &str) -> Vec<Entry> {
     serde_json::from_str::<List>(body).map(|l| l.connections).unwrap_or_default()
+}
+
+/// The entries of an answer that is a connections list; `None` for anything else, which `parse_list` reads as empty.
+pub(crate) fn read_list(body: &str) -> Option<Vec<Entry>> {
+    #[derive(Deserialize)]
+    struct Whole {
+        connections: Vec<Entry>,
+    }
+    serde_json::from_str::<Whole>(body).ok().map(|l| l.connections)
+}
+
+/// The ones that ran out, from the same answer: none when it gives none, as an older AgentMux Cloud does.
+pub(crate) fn parse_ended(body: &str) -> Vec<Ended> {
+    serde_json::from_str::<List>(body).map(|l| l.ended).unwrap_or_default()
 }
 
 /// The display name of a vendor, by the id AgentMux Cloud's vendor profiles give it; a vendor this build does not know is "Assistant".

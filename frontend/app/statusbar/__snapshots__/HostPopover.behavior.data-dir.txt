@@ -5,7 +5,7 @@ host openDataDirInFileManager
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -32,7 +32,7 @@ host openDataDirInFileManager
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -43,7 +43,7 @@ host openDataDirInFileManager
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
@@ -91,7 +91,7 @@ host openDataDirInFileManager
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -122,7 +122,7 @@ host openDataDirInFileManager
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -133,7 +133,7 @@ host openDataDirInFileManager
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
@@ -181,7 +181,7 @@ host openDataDirInFileManager
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -208,7 +208,7 @@ host openDataDirInFileManager
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -219,7 +219,7 @@ host openDataDirInFileManager
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
@@ -266,7 +266,7 @@ host openDataDirInFileManager
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -293,7 +293,7 @@ host openDataDirInFileManager
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -304,7 +304,7 @@ host openDataDirInFileManager
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">
@@ -352,7 +352,7 @@ host openDataDirInFileManager
   <div data-popover="" role="dialog" aria-label="Host info" class="status-bar-popover host-popover" style="width: 320px;">
     <div class="status-bar-popover-row">
       <span style="font-weight:bold;font-size:1.05em">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row">
       <span class="status-bar-popover-label">
         "OS"
@@ -383,7 +383,7 @@ host openDataDirInFileManager
       <span class="status-bar-popover-label">
         "This computer"
       <span class="status-bar-popover-mono">
-        "NARKO"
+        "NICHE"
     <div class="status-bar-popover-row" data-testid="lan-state">
       <span class="status-bar-popover-label">
         "LAN"
@@ -394,7 +394,7 @@ host openDataDirInFileManager
       <span style="display:inline-flex;align-items:center;gap:var(--space-2)">
         <span class="status-bar-popover-label">
           "LAN discovery"
-      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable (may prompt Windows Firewall)">
+      <span class="status-bar-toggle" style="margin-left:auto" data-tip="Enable">
         <button type="button" role="switch" class="ui-switch ui-density-compact" aria-checked="false" aria-label="LAN discovery">
           <span class="ui-switch-thumb">
     <section class="status-bar-pair-choice" data-testid="pair-choice" aria-label="Pair">

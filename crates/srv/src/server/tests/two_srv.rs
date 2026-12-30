@@ -39,7 +39,7 @@ pub(crate) struct Host {
     pub addr: SocketAddr,
     /// The certificate fingerprint a viewer pins, as a pairing link carries it.
     pub fingerprint: String,
-    stop: CancellationToken,
+    pub(crate) stop: CancellationToken,
     _cert_dir: tempfile::TempDir,
 }
 
@@ -129,6 +129,32 @@ pub(crate) fn start_host() -> Host {
         stop.clone(),
     );
     Host { state, addr, fingerprint: tls.fingerprint.clone(), stop, _cert_dir: cert_dir }
+}
+
+/// A second viewer listener of `host`, on another port: what it has after a restart that found its port taken.
+pub(crate) fn listen_again(host: &Host) -> (std::net::SocketAddr, CancellationToken) {
+    listen_on(host, 0)
+}
+
+/// A viewer listener of `host` on `port` (0: any free one).
+pub(crate) fn listen_on(host: &Host, port: u16) -> (std::net::SocketAddr, CancellationToken) {
+    listen_at(host, "127.0.0.1", port)
+}
+
+/// A viewer listener of `host` at the loopback address `ip`.
+pub(crate) fn listen_at(host: &Host, ip: &str, port: u16) -> (std::net::SocketAddr, CancellationToken) {
+    let tls = host.state.viewer.tls().unwrap();
+    let listener = std::net::TcpListener::bind((ip, port)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = CancellationToken::new();
+    crate::backend::lan::listeners::LanListenerSupervisor::serve_tls(
+        crate::server::build_viewer_router(host.state.clone()),
+        listener,
+        tokio_rustls::TlsAcceptor::from(tls.server_config().unwrap()),
+        stop.clone(),
+    );
+    (addr, stop)
 }
 
 /// The viewer: its own srv state, and an HTTPS client that accepts only the certificate it was pinned to.

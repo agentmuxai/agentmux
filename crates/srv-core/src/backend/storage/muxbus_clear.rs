@@ -84,6 +84,9 @@ fn agent_credential_prefix_for_scope(scope: Option<&str>) -> String {
     crate::muxbus::gateway::scoped_prefix_in(agent_credential_prefix_for(channel().as_deref(), store_is_channel_local()), scope)
 }
 
+/// What a sign-out is told while the keyring that holds the sign-in is locked.
+pub const SIGN_OUT_LOCKED: &str = "The keyring is locked. Unlock it first, then sign out.";
+
 impl Store {
     /// Clear the sign-in stored for the gateway recorded in `cloud-gateway.json`, when it differs from the gateway in
     /// use: the keychain entries, the SQL row and the per-agent credentials under that gateway's scope. A sign-out
@@ -107,6 +110,30 @@ impl Store {
             Some(SignInToEnd { other_gateway, creds, keep })
         });
         found.collect()
+    }
+
+    /// Where the count of sign-outs stands: taken when a sign-in or a refresh finishes, for the save that follows.
+    pub fn muxbus_sign_out_mark(&self) -> u64 {
+        self.muxbus_sign_outs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Save a finished sign-in, unless the person has signed out since `mark`, however late the keychain takes it.
+    pub fn muxbus_save_unless_signed_out(&self, creds: &MuxBusCredentials, mark: u64) -> Result<bool, StoreError> {
+        self.muxbus_save_if(creds, mark, &|| Ok(true))
+    }
+
+    /// Save a refreshed sign-in only while the store still holds the one the refresh began with: the same account and
+    /// refresh token. `Ok(false)` after a sign-out, or a sign-in made meanwhile, which stays as it is.
+    pub fn muxbus_save_refreshed(&self, began_with: &MuxBusCredentials, refreshed: &MuxBusCredentials) -> Result<bool, StoreError> {
+        let kept = self.muxbus_save_if(refreshed, self.muxbus_sign_out_mark(), &|| {
+            // Read as the load that gave `began_with` reads it, so the two can't disagree about which entry is live.
+            let held = self.muxbus_read_locked(false)?;
+            Ok(held.is_some_and(|held| held.user_sub == began_with.user_sub && held.refresh_token == began_with.refresh_token))
+        })?;
+        if !kept {
+            tracing::info!("muxbus: the stored sign-in changed while it was being refreshed and stays as it is");
+        }
+        Ok(kept)
     }
 
     /// What is stored under a gateway's scope: its sign-in service, client and refresh token. `None` with no row there.
@@ -134,6 +161,10 @@ impl Store {
     }
 
     pub(super) fn muxbus_clear_scoped(&self, scope: Option<&str>) -> Result<(), StoreError> {
+        // Refused before anything goes: a locked keyring keeps the tokens, so removing the row would only look like a sign-out.
+        if crate::identity::linux_keyring::refuse_while_locked().is_err() {
+            return Err(StoreError::Other(SIGN_OUT_LOCKED.to_string()));
+        }
         // reagent P1 on #2260: without this lock, a concurrent muxbus_save
         // (broker refresh or muxbus.login) can commit its keychain + SQL
         // write after this function's own delete runs, silently
@@ -143,6 +174,11 @@ impl Store {
         let _clear_guard = lock_keychain(&self.muxbus_save_lock, LOCAL_LOCK_WAIT)?;
         let ns = namespace_for_scope(scope);
         let _xproc = lock_namespace(&ns)?;
+        self.muxbus_delete_scoped(scope, &ns)
+    }
+
+    /// The clear itself, for a caller that already holds the save locks.
+    pub(super) fn muxbus_delete_scoped(&self, scope: Option<&str>, ns: &str) -> Result<(), StoreError> {
         // Best-effort — a missing/inaccessible keychain entry must not block
         // clearing the (still-useful) SQL row. Clears every chunk + count/gen
         // entry the Windows-only chunked layout could have written (harmless
@@ -151,8 +187,8 @@ impl Store {
         // plus the single combined-blob key every platform's CURRENT write
         // path (`write_single_blob` on macOS/Linux) or legacy migration
         // source (Windows) uses.
-        delete_split_tokens(&ns);
-        let _ = secret_store::delete(&blob_key(&ns));
+        delete_split_tokens(ns);
+        let _ = secret_store::delete(&blob_key(ns));
         {
             let conn = self.conn.lock().unwrap();
             conn.execute("DELETE FROM db_muxbus_credentials WHERE id = ?1", params![row_id_for_scope(scope)])?;

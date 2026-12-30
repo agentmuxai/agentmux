@@ -685,38 +685,17 @@ wrap_display_handler! {
         /// from grants instead would leave it lit after a page stopped using
         /// the camera, training users to ignore it — the opposite of the point.
         ///
-        /// Routed to the window that owns the pane, for the same reason the
-        /// prompt is (a torn-off pane's window, not unconditionally "main").
+        /// CEF does not call this for a page that goes away with its browser:
+        /// `browser_panes/media_capture.rs` ends those when the browser closes.
         fn on_media_access_change(
             &self,
             browser: Option<&mut Browser>,
             has_video_access: ::std::os::raw::c_int,
             has_audio_access: ::std::os::raw::c_int,
         ) {
-            let has_video_access = has_video_access != 0;
-            let has_audio_access = has_audio_access != 0;
-            let state = &self.state;
-            let Some(block_id) = browser.and_then(|b| state.block_id_for_browser(b)) else {
-                return; // main client or a browser that isn't a live pane
-            };
-            let window_label = state
-                .browser_pane_window_label(&block_id)
-                .unwrap_or_else(|| "main".to_string());
-            tracing::info!(
-                target: "pane-media",
-                %block_id, has_video_access, has_audio_access,
-                "pane media capture state changed"
-            );
-            crate::events::emit_event_to_window(
-                state,
-                &window_label,
-                "pane-media-capture-changed",
-                &serde_json::json!({
-                    "blockId": block_id,
-                    "hasVideo": has_video_access,
-                    "hasAudio": has_audio_access,
-                }),
-            );
+            if let Some(browser) = browser {
+                crate::browser_panes::media_capture::changed(&self.state, browser, has_video_access != 0, has_audio_access != 0);
+            }
         }
 
         fn on_title_change(&self, browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -809,15 +788,17 @@ wrap_life_span_handler! {
             _target_frame_name: Option<&CefString>,
             target_disposition: WindowOpenDisposition,
             user_gesture: ::std::os::raw::c_int,
-            _popup_features: Option<&PopupFeatures>,
-            _window_info: Option<&mut WindowInfo>,
+            popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
             _client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>,
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let mut inner = self.inner.lock();
-            if inner.on_before_popup(browser, frame, target_url, target_disposition, user_gesture != 0) {
+            super::popup_size::begin();
+            let window = super::popup_size::NewWindow { features: popup_features, info: window_info };
+            if inner.on_before_popup(browser, frame, target_url, target_disposition, user_gesture != 0, window) {
                 1
             } else {
                 0
@@ -1235,11 +1216,7 @@ wrap_permission_handler! {
                 return 1;
             }
 
-            let covered = self
-                .state
-                .media_grants
-                .lock()
-                .covers(&block_id, &origin, requested_permissions);
+            let covered = self.state.media_grants.lock().covers(&block_id, &origin, requested_permissions);
 
             if covered {
                 // Echo the request EXACTLY. Per the CEF contract,
@@ -1252,6 +1229,7 @@ wrap_permission_handler! {
                     requested = requested_permissions,
                     "allowing media access — covered by an existing grant"
                 );
+                crate::browser_panes::media_capture::allowed(&self.state, &block_id, &origin, requested_permissions);
                 cb.cont(requested_permissions);
             } else if super::agent_permission::hold(&self.state, cb, &block_id, &origin, requested_permissions) {
                 // An agent's pane: srv decides, not the page and not the agent (agent_permission.rs).
@@ -1291,16 +1269,12 @@ wrap_permission_handler! {
                 // would show the prompt in the wrong window — or nowhere — and
                 // the request would silently time out to denial. Same defect
                 // already fixed twice for other pane events (#2548, #2597).
-                let window_label = self
-                    .state
-                    .browser_pane_window_label(&block_id)
-                    .unwrap_or_else(|| "main".to_string());
-                let payload = serde_json::json!({
-                    "requestId": request_id,
-                    "blockId": block_id,
-                    "origin": origin,
-                    "requested": requested_permissions,
-                });
+                //
+                // The window may not listen yet (it is loading): it asks for
+                // its open questions once it does (`open_in_window`).
+                let window_label = crate::browser_panes::media_prompt::window_of(&self.state, &block_id);
+                let question = crate::browser_panes::media_prompt::ask_person(request_id);
+                let payload = serde_json::to_value(question).unwrap_or_default();
                 let delivered = crate::events::emit_event_to_window(
                     &self.state,
                     &window_label,

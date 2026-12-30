@@ -102,7 +102,7 @@ vi.mock("@/app/platform/pane-overlay", () => ({
 }));
 
 import { push as pushModal, remove as removeModal } from "@/app/element/modal-stack";
-import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, ORPHAN_RETURNS_MAX, resetFocusEchoGuard, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
+import { FOCUS_RETRY_FRAMES, focusBlockAfterShown, focusManager, installFocusFollowsSelection, ORPHAN_RETURNS_MAX, personActedInPage, resetFocusEchoGuard, WINDOW_FOCUS_ECHO_MS, WINDOW_FOCUS_SETTLE_MS } from "./focusManager";
 import { registerInputOwnerTracking } from "./input-owner";
 import { holdPaneFocus } from "@/util/link-focus";
 import { keepFocusOutOfHiddenTab } from "@/app/workspace/tab-focus-guard";
@@ -393,7 +393,7 @@ describe("focusManager", () => {
 
     // SPEC_FOCUS_FOLLOWS_SELECTION_2026_10_08.md R1: one reconciler behind
     // every "the selection changed without the user placing the caret" path.
-    // ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30.md §5.3: a warm tab is shown
+    // ANALYSIS_WINDOW_TAB_SWITCH_PAINT_2026_09_30 §5.3: a warm tab is shown
     // from the switch intent, before the backend commits it as the active tab.
     describe("focusShownTab", () => {
         it("puts the caret in the shown tab's own selected pane, not the committed tab's", () => {
@@ -824,6 +824,37 @@ describe("focusManager", () => {
                 now.mockRestore();
                 vi.useRealTimers();
             }
+        });
+
+        it("returns the keys after a second shortcut pressed in a page, however soon", () => {
+            vi.useFakeTimers({ toFake: ["setTimeout"] });
+            try {
+                (document.activeElement as HTMLElement | null)?.blur();
+                window.dispatchEvent(new Event("focus"));
+                vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                expect(giveFocus).toHaveBeenCalledTimes(1);
+                // The person presses a shortcut in the page: the app takes the keys for it, at once.
+                personActedInPage();
+                window.dispatchEvent(new Event("focus"));
+                vi.advanceTimersByTime(WINDOW_FOCUS_SETTLE_MS);
+                expect(giveFocus).toHaveBeenCalledTimes(2);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("leaves no caret in a browser pane's hidden field once its page has the keys", () => {
+            document.body.innerHTML = `<div data-blockid="block-1"><input id="block-1-dummy-focus" class="dummy-focus" /></div>`;
+            const anchor = document.body.querySelector<HTMLInputElement>("input")!;
+            anchor.focus();
+            bcmForBlockId = { "block-1": { viewModel: { viewType: "browser", giveFocus } } };
+
+            focusManager.ensureSelectionFocused("selection");
+            runFrames(2);
+
+            expect(document.activeElement).toBe(document.body);
+            // Our own blur is not a caret that fell: the page is asked once.
+            expect(giveFocus).toHaveBeenCalledTimes(1);
         });
 
         it("does not drop a real return because an earlier window focus asked for nothing", () => {

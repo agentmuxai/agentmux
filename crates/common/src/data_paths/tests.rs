@@ -61,7 +61,7 @@ fn agentmux_root_honours_srvs_env_var_for_existing_installs() {
 
 /// With neither var set the answer is `~/.agentmux` — unchanged from both
 /// pre-consolidation resolvers, which is the case every default install is
-/// in. Asserted against dirs::home_dir() rather than a literal so this
+/// in. Asserted against crate::home::dir() rather than a literal so this
 /// fails if the default layout ever moves.
 #[test]
 fn agentmux_root_defaults_to_home_dot_agentmux() {
@@ -69,7 +69,7 @@ fn agentmux_root_defaults_to_home_dot_agentmux() {
     std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
     std::env::remove_var("AGENTMUX_DATA_HOME");
     let got = agentmux_root().expect("root resolves");
-    let want = dirs::home_dir().expect("home").join(".agentmux");
+    let want = crate::home::dir().expect("home").join(".agentmux");
     assert_eq!(got, want);
 }
 
@@ -101,7 +101,7 @@ fn agentmux_root_ignores_empty_env_values() {
     let got = agentmux_root().expect("root resolves");
     std::env::remove_var("AGENTMUX_HOME_OVERRIDE");
     std::env::remove_var("AGENTMUX_DATA_HOME");
-    assert_eq!(got, dirs::home_dir().expect("home").join(".agentmux"));
+    assert_eq!(got, crate::home::dir().expect("home").join(".agentmux"));
 }
 
 #[test]

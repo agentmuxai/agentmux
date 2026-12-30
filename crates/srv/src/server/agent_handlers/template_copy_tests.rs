@@ -234,3 +234,34 @@ async fn a_link_to_a_deleted_skill_does_not_stop_a_copy() {
 
     assert_eq!(bound_skills(&state, &fork.id).len(), 1);
 }
+
+#[tokio::test]
+async fn a_fork_of_an_agent_on_a_model_route_stays_on_that_route() {
+    use crate::backend::model_gateway::launch;
+    let state = test_state();
+    let src = source(&state, "Route Source");
+    launch::set_choice(&state.mstore, &src.id, "claude", "openrouter", "").unwrap();
+
+    let fork = copy(&state, &src.id, "Route Fork", true).unwrap();
+
+    assert!(launch::choice_of(&state.mstore, &src.id).is_some());
+    assert_eq!(launch::choice_of(&state.mstore, &fork.id), launch::choice_of(&state.mstore, &src.id), "never on the account's own sign-in");
+}
+
+/// A route that can't be used refuses the fork: its conversation is not sent to another provider instead.
+#[tokio::test]
+async fn a_fork_whose_route_is_no_longer_offered_is_refused_and_makes_nothing() {
+    use crate::backend::model_gateway::launch;
+    let state = test_state();
+    let src = source(&state, "Gone Route Source");
+    state
+        .mstore
+        .agent_content_set(&AgentContent { agent_id: src.id.clone(), content_type: launch::CONTENT_TYPE.into(), content: r#"{"route":"openrouter","model":"gone/model"}"#.into(), updated_at: 1 })
+        .unwrap();
+    let before = names(&state);
+
+    let err = copy(&state, &src.id, "Gone Route Fork", true).unwrap_err();
+
+    assert!(err.contains("gone/model"), "{err}");
+    assert_eq!(names(&state), before);
+}

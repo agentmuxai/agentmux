@@ -66,7 +66,8 @@
       "data": {
         "agent_id": "agent-1",
         "content_type": "ui:color",
-        "content": "#00afdc"
+        "content": "#00afdc",
+        "only_if_missing": true
       }
     },
     {
@@ -140,6 +141,12 @@
           },
           "term:zoom": null,
           "frame:activebordercolor": "#00afdc",
+          "backdrop": {
+            "kind": "builtin",
+            "id": "sky",
+            "polarity": "follow",
+            "version": 1
+          },
           "agentInstanceId": "inst-1"
         }
       }
@@ -230,7 +237,8 @@
       "data": {
         "agent_id": "agent-1",
         "content_type": "ui:color",
-        "content": "#00afdc"
+        "content": "#00afdc",
+        "only_if_missing": true
       }
     },
     {
@@ -303,6 +311,12 @@
           },
           "term:zoom": null,
           "frame:activebordercolor": "#00afdc",
+          "backdrop": {
+            "kind": "builtin",
+            "id": "sky",
+            "polarity": "follow",
+            "version": 1
+          },
           "agentInstanceId": "inst-1"
         }
       }

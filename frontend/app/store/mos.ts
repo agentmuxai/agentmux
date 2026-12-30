@@ -250,18 +250,31 @@ function getMuxObjectValue<T extends MuxObj>(oref: string, createIfMissing = tru
     return wov;
 }
 
-function reloadMuxObject<T extends MuxObj>(oref: string): Promise<T> {
+/** `sameVersion` also takes what is read at the cached version: for an object srv reads differently without having
+ *  changed it (a value it can open only now). A newer cached version, or a delete meanwhile, still wins. */
+function reloadMuxObject<T extends MuxObj>(oref: string, opts?: { sameVersion?: boolean }): Promise<T> {
     let wov = muxObjectValueCache.get(oref);
     if (wov === undefined) {
         wov = getMuxObjectValue<T>(oref, true);
         return wov.pendingPromise!;
     }
-    const prtn = GetObject<T>(oref);
-    // The caller gets the rejection from `prtn`; this branch of the chain has nobody to tell.
-    prtn.then((val) => {
+    const before = wov.getData();
+    const read = GetObject<T>(oref).then((val) => {
+        // As in startFetch: a push that landed while this was on its way may be newer than what was read, or a
+        // delete. Then what is cached stays, and the caller gets that too.
+        const cur = wov!.getData();
+        const deleted = cur !== before && cur.value == null;
+        const keep =
+            val != null &&
+            cur.value != null &&
+            (opts?.sameVersion ? cur.value.version > val.version : cur.value.version >= val.version);
+        if (deleted || keep) return cur.value as T;
         wov!.setData({ value: val, loading: false });
-    }).catch(() => {});
-    return prtn;
+        return val;
+    });
+    // A caller that waits gets the rejection; for one that doesn't, there is nobody to tell.
+    read.catch(() => {});
+    return read;
 }
 
 // ---------------------------------------------------------------------------

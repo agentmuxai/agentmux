@@ -36,10 +36,14 @@ export interface LoginAttempt {
     /** Retry the failed turn on success (true), or send the startup
      *  sequence instead (false: no turn ever ran). */
     retryAfterLogin: boolean;
+    /** The pane said signed out when the sign-in was asked for: a failed one puts that back, and only then. */
+    startedSignedOut: boolean;
     /** Still counted in `recoveryFlows`. Released early on success so the
      *  retried send doesn't see `loginWaiting()` still true. */
     holdsRecoverySlot: boolean;
     succeeded: boolean;
+    /** The agent turned out to be signed in while this login was still pending: however it ends now, it changes nothing. */
+    signedInElsewhere?: boolean;
 }
 
 export interface LaunchPhaseState {
@@ -111,7 +115,7 @@ export type LoginStep =
  *  that couldn't be found (the hook supplies the text). */
 export type LoginFailure =
     | { kind: "save-failed" }
-    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" }
+    | { kind: "not-detected"; stage: "link" | "inapp" | "terminal" | "terminal-closed" | "unchanged" }
     | { kind: "not-stored"; why: NotStoredWhy }
     | { kind: "unavailable" }
     | { kind: "error"; message: string };
@@ -130,6 +134,8 @@ export type LaunchPhaseCommand =
     /** Give back this login's recovery slot before the retry/startup send. */
     | { type: "LoginRecoveryReleased"; id: number }
     | { type: "LoginEnded"; id: number }
+    /** The agent ran a turn while the pane's own login was still pending: it was signed in from outside. */
+    | { type: "SignedInElsewhere" }
     /** `/login` or a bind joins the shared recovery counter. */
     | { type: "RecoveryBegan"; retryAfterLogin?: boolean }
     | { type: "RecoveryEnded" }
