@@ -252,8 +252,34 @@ const endsLine = (content: string): boolean => content.includes("\n");
 
 /** A chunk the command wrapper marks as redrawing the open line (a lone `\r` in front): it replaces that line of
  *  the same stream, whatever either says. No guessing, unlike `looksLikeRedraw`. */
+const marked = (chunk: { content: string }): boolean => /^\r[^\r\n]/.test(chunk.content);
 const redraws = (prev: { kind: string }, next: { kind: string; content: string } | undefined): boolean =>
-    next !== undefined && next.kind === prev.kind && /^\r[^\r\n]/.test(next.content);
+    next !== undefined && next.kind === prev.kind && marked(next);
+
+/**
+ * The shown chunks that make up each stream's open line. Another stream can write between a line and its redraw, so
+ * the line to replace isn't always the one just before: stdout's progress, a warning on stderr, stdout's next frame.
+ */
+function openLines<T extends { kind: string; content: string }>() {
+    const open = new Map<string, T[]>();
+    return {
+        /** `shown` went into the list; `raw` is the last chunk of the stream that it stands for. */
+        note(shown: T, raw: T): void {
+            if (endsLine(raw.content)) open.delete(shown.kind);
+            else open.set(shown.kind, [...((!marked(raw) && open.get(shown.kind)) || []), shown]);
+        },
+        /** `next` begins anew in `list`: if it redraws a line of its stream still open there, take that line out. */
+        replacedBy(next: T, list: T[]): void {
+            if (!marked(next)) return;
+            for (const gone of open.get(next.kind) ?? []) {
+                const at = list.lastIndexOf(gone);
+                if (at !== -1) list.splice(at, 1);
+            }
+            open.delete(next.kind);
+        },
+        clear: (): void => open.clear(),
+    };
+}
 
 /** What a run shows of its newest frame. A frame the wrapper marked keeps the spaces in front of it: they are the
  *  command's own (a right-aligned percentage), and the line must not shift while it is redrawn. */
@@ -303,9 +329,11 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
     chunks: ReadonlyArray<T>,
 ): SpinnerCollapseResult<T> {
     const display: T[] = [];
+    const open = openLines<T>();
     let spinnerSlot: { content: string; kind: string } | null = null;
     for (let i = 0; i < chunks.length; i++) {
         const chunk = chunks[i];
+        open.replacedBy(chunk, display);
         let lastTrimmed = capChars(chunk.content).trim();
         let last = chunk;
         const nextTrimmed = i + 1 < chunks.length ? capChars(chunks[i + 1].content).trim() : null;
@@ -320,11 +348,14 @@ export function collapseSpinnerChunks<T extends { kind: string; content: string 
             if (i === chunks.length - 1) {
                 spinnerSlot = { content: frameText(last.content), kind: last.kind };
             } else {
-                display.push({ ...last, content: frameText(last.content) });
+                const frame = { ...last, content: frameText(last.content) };
+                display.push(frame);
+                open.note(frame, last);
                 spinnerSlot = null;
             }
         } else {
             display.push(chunk);
+            open.note(chunk, chunk);
             spinnerSlot = null;
         }
     }
@@ -359,6 +390,7 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
     let pendingLastTrimmed = "";
     let processedCount = 0;
     let anchor: T | undefined;
+    const openInFinalized = openLines<T>();
 
     return function collapse(chunks: ReadonlyArray<T>): SpinnerCollapseResult<T> {
         // Reset on non-append (new stream / shrink) — same contract as
@@ -370,6 +402,7 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
             pendingLastTrimmed = "";
             processedCount = 0;
             anchor = chunks[0];
+            openInFinalized.clear();
         }
 
         for (; processedCount < chunks.length; processedCount++) {
@@ -398,7 +431,10 @@ export function createSpinnerCollapser<T extends { kind: string; content: string
                 pendingLastTrimmed = nextTrimmed;
             } else {
                 const last = pending[pending.length - 1];
-                finalized.push(pending.length > 1 ? ({ ...last, content: frameText(last.content) } as T) : last);
+                const shown = pending.length > 1 ? ({ ...last, content: frameText(last.content) } as T) : last;
+                finalized.push(shown);
+                openInFinalized.note(shown, last);
+                openInFinalized.replacedBy(next, finalized);
                 pending = [next];
                 pendingLastTrimmed = nextTrimmed;
             }
