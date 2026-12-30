@@ -54,6 +54,16 @@ describe("the card", () => {
         expect(notSignedInText("ended").lead).toContain("sign-in has ended");
         expect(notSignedInText("none").lead).toContain("hasn't been signed in");
     });
+
+    it("says a sign-in lasts 7 days once this tab's one is that old, and never blames a restart", () => {
+        const day = 24 * 60 * 60 * 1000;
+        sessionStorage.setItem("amx-session-since", String(Date.now() - 6 * day));
+        expect(notSignedInText("ended").lead).not.toContain("lasts 7 days");
+        expect(notSignedInText("ended").lead).not.toContain("restarted");
+        sessionStorage.setItem("amx-session-since", String(Date.now() - 7 * day));
+        expect(notSignedInText("ended").lead).toContain("lasts 7 days");
+        sessionStorage.removeItem("amx-session-since");
+    });
 });
 
 describe("starting the page", () => {
