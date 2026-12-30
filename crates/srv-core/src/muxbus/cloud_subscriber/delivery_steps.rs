@@ -479,12 +479,54 @@ fn tell_sender_of(receipt: &str, kept: &crate::backend::jekt_receipts::Kept) {
     crate::backend::jekt_receipts::tell_sender(&crate::backend::reactive::get_global_handler(), &msg, kept);
 }
 
+/// The deadline the relay passed on from the sender. Not the relay's own limit, which it puts on a message that came with none: a
+/// message handed out just before that is still delivered, and one that has to wait here waits as long as any other.
+pub(super) fn passed_on_deadline(inj: &PendingInj) -> Option<i64> {
+    let at = |raw: &Option<String>| raw.as_deref().and_then(delivery_status::notes::parse_created_at);
+    let hold = i64::try_from(crate::muxbus::relay_watch::RELAY_HOLD_MS).unwrap_or(i64::MAX);
+    let limit = at(&inj.created_at).map(|came| came.saturating_add(hold));
+    at(&inj.expires_at).filter(|ends| limit.is_none_or(|limit| ends.abs_diff(limit) > 1_000))
+}
+
+/// The receipt owed for a claimed envelope that was refused as `Expired`: what it asked for, read as of the second before its
+/// deadline. Its signature and its age passed before that refusal. `None` when it asked for none, or does not open then either.
+pub(super) fn owed_when_expired(inj: &PendingInj, polled: &str, checked: &Checked) -> Option<Owed> {
+    let before = crate::backend::jekt_v2::pinned_by(&inj.message)?.expires?.checked_sub(1)?;
+    let (message, v2) = open_envelope_at(inj, polled, checked, before).ok()??;
+    owed_receipt(&InjectionRequest { source_agent: inj.source_agent.clone(), message, v2, ..Default::default() })
+}
+
+/// Whether `deadline` has passed, `since` after the relay gave the claim the time `claimed_at`. Counted from the relay's
+/// clock, so a wrong one on this computer ends no message. A claim time that can't be read is taken as this computer's.
+pub(super) fn past_deadline(deadline: Option<i64>, claimed_at: &str, since: std::time::Duration) -> bool {
+    let Some(deadline) = deadline else { return false };
+    let since = i64::try_from(since.as_millis()).unwrap_or(i64::MAX);
+    let now = delivery_status::notes::parse_created_at(claimed_at).map_or_else(now_ms, |at| at.saturating_add(since));
+    deadline <= now
+}
+
 /// The receipt a relayed message is owed (`Owed::of`), taken before it is delivered or held.
 pub(super) use crate::backend::jekt_receipts::Owed;
 
 /// The receipt `req` is owed, if its signed envelope asked for one.
 pub(super) fn owed_receipt(req: &InjectionRequest) -> Option<Owed> {
     Owed::of(req)
+}
+
+/// A message came after its deadline: its sender gets the receipt it is owed for how the message stands here, which is `expired`
+/// unless another copy of it was taken. `false` when there is none to send, or how it stands can't be read.
+pub(super) fn tell_late(owed: Option<Owed>) -> bool {
+    let Some(owed) = owed else { return false };
+    match crate::backend::jekt_dedup::came_late(&owed, now_unix_secs()) {
+        Ok((state, reason)) => {
+            owed.transmit(state, reason);
+            true
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "cloud_subscriber: a message came late, and whether a copy of it was taken can't be read; its claim goes back");
+            false
+        }
+    }
 }
 
 /// The message was delivered to its agent: send its sender the `delivered` receipt. Quiet when it can't be made; it never fails
@@ -522,6 +564,11 @@ pub(super) type Opened = (String, Option<crate::backend::jekt_v2::Delivery>);
 /// that is not an envelope; a message with no key to check it against gives its words and no envelope's values. `Err` for an
 /// envelope that fails a check: it is not delivered.
 pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -> Result<Option<Opened>, jekt_core::Refusal> {
+    open_envelope_at(inj, target, checked, now_unix_secs())
+}
+
+/// [`open_envelope`], with its times judged as of `now`, in seconds.
+fn open_envelope_at(inj: &PendingInj, target: &str, checked: &Checked, now: i64) -> Result<Option<Opened>, jekt_core::Refusal> {
     use crate::backend::jekt_v2::{self, Expect, Inbound, QuoteTie};
     // Asked here as well as at delivery: a late message gets a note in front of it before it is delivered.
     if crate::backend::contact_requests::is_contact_request(&inj.message) {
@@ -540,7 +587,7 @@ pub(super) fn open_envelope(inj: &PendingInj, target: &str, checked: &Checked) -
         source: inj.source_agent.as_deref().unwrap_or(""),
         target,
         key: key.as_ref().map(|k| &k[..]),
-        now: now_unix_secs(),
+        now,
         window_secs: agentmux_common::jekt_windows::WAN_SIG_MAX_AGE_SECS,
         quote_tie,
         seal_secret: seal_secret.as_ref(),
@@ -870,15 +917,20 @@ mod tests {
 
     /// A claimed message whose text is a Jekt v2 envelope from `beeb` to `lazo`, made now.
     fn enveloped(text: &str) -> PendingInj {
+        enveloped_ago(text, 0, None)
+    }
+
+    /// [`enveloped`], made `ago` seconds ago and good for `expires_in`.
+    fn enveloped_ago(text: &str, ago: i64, expires_in: Option<u64>) -> PendingInj {
         let out = crate::backend::jekt_v2::Outgoing {
             msgid: "msg-0001-abcd",
             source: "beeb",
             target: "lazo",
             instance_id: INSTANCE,
-            created: now_unix_secs(),
+            created: now_unix_secs() - ago,
             text,
             priority: Some("urgent"),
-            terms: crate::backend::jekt_v2::Terms { reply: Some("none"), ..Default::default() },
+            terms: crate::backend::jekt_v2::Terms { reply: Some("none"), expires_in, ..Default::default() },
             in_reply_to: None,
         };
         let wire = crate::backend::jekt_v2::wrap(&out, &SENDER_SEED).unwrap();
@@ -949,6 +1001,16 @@ mod tests {
         other_id.wan_msg_id = Some("msg-9999-wxyz".into());
         assert_eq!(open_envelope(&other_id, "lazo", &proved(Some(true), Some(sender_key()))).unwrap_err(), Refusal::Malformed);
         assert_eq!(open_envelope(&inj, "someone", &proved(Some(true), Some(sender_key()))).unwrap_err(), Refusal::Malformed);
+    }
+
+    #[test]
+    fn a_signed_envelope_past_its_deadline_is_refused_and_its_sender_can_still_be_told() {
+        let (late, proven) = (enveloped_ago("hello", 600, Some(60)), proved(Some(true), Some(sender_key())));
+        assert_eq!(open_envelope(&late, "lazo", &proven).unwrap_err(), jekt_core::Refusal::Expired);
+        let owed = owed_when_expired(&late, "lazo", &proven).expect("it asked for a receipt");
+        assert_eq!((owed.msg.as_str(), owed.from.as_str(), owed.to.as_str()), ("msg-0001-abcd", "lazo", "beeb"));
+        let other = ed25519_dalek::SigningKey::from_bytes(&[6; 32]).verifying_key().to_bytes();
+        assert!(owed_when_expired(&late, "lazo", &proved(Some(true), Some(other))).is_none(), "nothing is told for one that is not proven");
     }
 
     #[test]
